@@ -26,3 +26,5 @@
 - half a binding refuses to start.
 
 Proved by revert: without the binding, the first three fail.
+
+**Found and strengthened.** The interpreter's job executor read a job's arguments with `conv::json_to_value`, a converter of its own, not the public JSON mapping that `T.from_json`, routes and compiled code use. It also fingerprinted results with `value_to_json`. A compiled runner would have accepted different payloads and fingerprinted results differently. Now `corvid_runtime::job_arguments` holds the schedule-envelope unwrapping, the shape, arity, type and action-body refusals, and the success fingerprint, for every executor. The interpreter decodes each argument through the public mapping, strictly, and encodes the result the same way. A payload with an unknown key in a record is now refused (`PayloadType`, naming the key) instead of silently dropping the key. Test: `an_argument_is_read_by_the_public_mapping_strictly`.

@@ -128,6 +128,7 @@ pub mod queue;
 pub mod mcp;
 pub mod rag;
 /// Slice 38K: multi-worker durable-queue runner over `queue`.
+pub mod job_arguments;
 pub mod worker_pool;
 pub mod record;
 pub mod redact;

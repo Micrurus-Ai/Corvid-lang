@@ -19,3 +19,5 @@ Each later run checks the same batch, and the run that finds the answer carries 
 Setting only one of `CORVID_JOB_QUEUE` and `CORVID_JOB_ID` stops the binary before it runs.
 
 Not yet: `corvid jobs` does not launch compiled binaries, and the binary runs `main` rather than a named task with typed arguments. Both are planned in [native durable jobs](../docs/proposals/native-durable-jobs.md).
+
+A job's arguments are now read the way `T.from_json_strict` reads them. A record argument carrying a key its type does not declare is refused (`PayloadType`, naming the key) instead of having the key dropped.

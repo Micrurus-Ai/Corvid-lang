@@ -30,13 +30,14 @@ use corvid_runtime::queue::QueueJob;
 use corvid_runtime::tracing::Tracer;
 use corvid_runtime::worker_pool::{JobExecutor, JobOutcome};
 use corvid_runtime::{Runtime, RuntimeError};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
-use crate::conv::{json_to_value, value_to_json};
+use crate::public_json::{decode_public_json, encode_public_json};
+use corvid_public_json::UnknownFields;
+use corvid_runtime::job_arguments;
 use crate::interp::run_agent;
 
 /// Executes one leased `QueueJob` against a Runtime. Implementors translate
@@ -62,12 +63,14 @@ pub trait JobRuntimeExecutor: Send + Sync {
 ///   `PayloadShape`. Retry/backoff follows the queue's normal policy.
 /// - Payload arity does not match the agent's params → [`JobOutcome::Failure`]
 ///   with kind `PayloadArity`.
-/// - JSON → typed `Value` conversion fails for any arg →
-///   [`JobOutcome::Failure`] with kind `PayloadType`.
+/// - An argument is not a value of its parameter's type, read by the
+///   public JSON mapping with unknown keys refused, as a compiled job
+///   runner reads it → [`JobOutcome::Failure`] with kind `PayloadType`.
 /// - Agent body executes and the interpreter returns an error →
 ///   [`JobOutcome::Failure`] with kind `AgentInterpreter`.
 /// - Success → [`JobOutcome::Success`] with `output_fingerprint` =
-///   `sha256:<hex(value_to_json)>` and `output_kind` = the JSON shape
+///   `sha256:<hex>` of the result's public JSON, as a compiled job runner
+///   writes it (`corvid_runtime::job_arguments::succeeded_with`), and `output_kind` = the JSON shape
 ///   label (operator-visible metadata only; the canonical replay
 ///   comparison happens through Phase 21's `TraceEvent::RunCompleted`).
 pub struct DefaultJobRuntimeExecutor {
@@ -124,75 +127,26 @@ impl JobRuntimeExecutor for DefaultJobRuntimeExecutor {
         let Some(agent) = self.ir.agents.iter().find(|a| a.name == job.task) else {
             return Ok(JobOutcome::Skip);
         };
-        // An action is never run here: its input is public JSON, its
-        // `requires` is checked against a caller this path cannot supply,
-        // and a payload could otherwise carry a forged `Caller`. Workers
-        // run actions through the action path (B10-4b).
         if self.ir.actions.iter().any(|action| action.agent == agent.id) {
-            return Ok(JobOutcome::Failure {
-                failure_kind: "ActionNotRunAsAgent".to_string(),
-                failure_fingerprint: format!(
-                    "`{}` is an action's body; enqueue the action by its name, and a worker runs it through the action path, which checks its input and its `requires`",
-                    agent.name
-                ),
-                base_delay_ms: 1_000,
-            });
+            return Ok(job_arguments::action_body_refused(&agent.name));
         }
-
-        // A job fired by a queue schedule arrives wrapped in the
-        // schedule-fire envelope `{ "schedule_id", "scheduled_fire_ms",
-        // "payload": [...] }` (see `enqueue_schedule_fire`); unwrap it
-        // so scheduled agents receive the same positional-args array a
-        // directly-enqueued job carries. The envelope metadata stays in
-        // the queue row for audit.
-        let effective_payload = match &job.payload {
-            serde_json::Value::Object(fields)
-                if fields.contains_key("schedule_id") && fields.contains_key("payload") =>
-            {
-                &fields["payload"]
-            }
-            other => other,
+        let payload_items = match job_arguments::job_arguments(&job.payload) {
+            Ok(items) => items,
+            Err(refused) => return Ok(refused),
         };
-        let serde_json::Value::Array(payload_items) = effective_payload else {
-            return Ok(JobOutcome::Failure {
-                failure_kind: "PayloadShape".to_string(),
-                failure_fingerprint:
-                    "expected a JSON array of agent arguments (or a schedule-fire envelope \
-                     wrapping one); got a different JSON shape"
-                        .to_string(),
-                base_delay_ms: 1_000,
-            });
-        };
-
         if payload_items.len() != agent.params.len() {
-            return Ok(JobOutcome::Failure {
-                failure_kind: "PayloadArity".to_string(),
-                failure_fingerprint: format!(
-                    "agent `{}` expects {} arguments; payload supplied {}",
-                    agent.name,
-                    agent.params.len(),
-                    payload_items.len()
-                ),
-                base_delay_ms: 1_000,
-            });
+            return Ok(job_arguments::arity_refused(&agent.name, agent.params.len(), payload_items.len()));
         }
 
-        let types_by_id: HashMap<DefId, &IrType> =
-            self.ir.types.iter().map(|t| (t.id, t)).collect();
+        // Each argument is read by the public JSON mapping, strictly, as a
+        // compiled job runner reads it: an unknown key is refused, never
+        // ignored.
+        let types_by_id: HashMap<DefId, &IrType> = self.ir.types.iter().map(|t| (t.id, t)).collect();
         let mut args = Vec::with_capacity(agent.params.len());
-        for (param, raw) in agent.params.iter().zip(payload_items.iter().cloned()) {
-            match json_to_value(raw, &param.ty, &types_by_id) {
+        for (param, raw) in agent.params.iter().zip(payload_items) {
+            match decode_public_json(raw, &param.ty, &types_by_id, UnknownFields::Reject) {
                 Ok(value) => args.push(value),
-                Err(err) => {
-                    return Ok(JobOutcome::Failure {
-                        failure_kind: "PayloadType".to_string(),
-                        failure_fingerprint: format!(
-                            "agent `{}` param `{}`: {}",
-                            agent.name, param.name, err
-                        ),
-                        base_delay_ms: 1_000,
-                    });
-                }
+                Err(error) => return Ok(job_arguments::argument_refused(&agent.name, &param.name, &error.message())),
             }
         }
         self.run_job_agent(runtime, job, &agent.name, args)
@@ -258,19 +212,11 @@ impl DefaultJobRuntimeExecutor {
 
         match interp_result {
             Ok(value) => {
-                let json = value_to_json(&value);
-                let canonical = serde_json::to_string(&json).map_err(|err| {
-                    RuntimeError::Other(format!(
-                        "failed to canonicalise agent output for fingerprint: {err}"
-                    ))
-                })?;
-                let mut hasher = Sha256::new();
-                hasher.update(canonical.as_bytes());
-                let fingerprint = format!("sha256:{:x}", hasher.finalize());
-                Ok(JobOutcome::Success {
-                    output_kind: Some(json_kind_label(&json).to_string()),
-                    output_fingerprint: Some(fingerprint),
-                })
+                // The result's public JSON, as a compiled job runner writes it.
+                let types_by_id: HashMap<DefId, &IrType> = self.ir.types.iter().map(|t| (t.id, t)).collect();
+                let output = encode_public_json(&value, &agent.return_ty, &types_by_id)
+                    .map_err(|err| RuntimeError::Other(format!("the job's result has no public JSON form: {err}")))?;
+                Ok(job_arguments::succeeded_with(&output))
             }
             // The job waits for something outside the program, such as a
             // provider's batch (batch requests BR-2): released, not failed.
@@ -286,16 +232,6 @@ impl DefaultJobRuntimeExecutor {
     }
 }
 
-fn json_kind_label(json: &serde_json::Value) -> &'static str {
-    match json {
-        serde_json::Value::Null => "null",
-        serde_json::Value::Bool(_) => "bool",
-        serde_json::Value::Number(_) => "number",
-        serde_json::Value::String(_) => "string",
-        serde_json::Value::Array(_) => "array",
-        serde_json::Value::Object(_) => "object",
-    }
-}
 
 /// Adapt a [`JobRuntimeExecutor`] into the sync closure shape the
 /// `WorkerPool` consumes. The `Runtime` is captured in an `Arc` so the
@@ -316,6 +252,7 @@ mod tests {
     use corvid_runtime::approvals::ProgrammaticApprover;
     use corvid_syntax::{lex, parse_file};
     use corvid_types::typecheck;
+    use sha2::{Digest, Sha256};
 
     /// Compile `source` all the way to IR through the workspace's lex →
     /// parse → resolve → typecheck → lower path. Mirrors the pattern in
@@ -550,6 +487,44 @@ agent greet(name: String) -> String:
             }
             other => panic!("expected PayloadArity failure, got {other:?}"),
         }
+    }
+
+    /// An argument is read by the public JSON mapping, strictly, as a
+    /// compiled job runner reads it: an unknown key and a wrong type are
+    /// refused by name, and a record the mapping reads runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn an_argument_is_read_by_the_public_mapping_strictly() {
+        let ir = Arc::new(compile(
+            r#"
+type Ticket:
+    id: Int
+    text: String
+
+agent sort(ticket: Ticket) -> String:
+    return ticket.text
+"#,
+        ));
+        let run = |payload: serde_json::Value| {
+            let ir = ir.clone();
+            async move {
+                let executor = DefaultJobRuntimeExecutor::new(ir);
+                let job = fake_job("sort", payload);
+                tokio::task::spawn_blocking(move || executor.execute(&empty_runtime(), &job)).await.unwrap().unwrap()
+            }
+        };
+        let JobOutcome::Failure { failure_kind, failure_fingerprint, .. } = run(serde_json::json!([{"id": 1, "text": "late", "urgent": true}])).await else {
+            panic!("an unknown key is refused")
+        };
+        assert_eq!(failure_kind, "PayloadType");
+        assert!(failure_fingerprint.starts_with("agent `sort` param `ticket`: ") && failure_fingerprint.contains("urgent"), "{failure_fingerprint}");
+        let JobOutcome::Failure { failure_kind, .. } = run(serde_json::json!([{"id": "one", "text": "late"}])).await else {
+            panic!("a wrong type is refused")
+        };
+        assert_eq!(failure_kind, "PayloadType");
+        let JobOutcome::Success { output_fingerprint, .. } = run(serde_json::json!([{"id": 1, "text": "late"}])).await else {
+            panic!("a record the mapping reads runs")
+        };
+        assert_eq!(output_fingerprint.unwrap(), format!("sha256:{:x}", Sha256::digest(b"\"late\"")));
     }
 
     /// Slice C-2 positive: a `@replayable` agent's run emits a per-job
