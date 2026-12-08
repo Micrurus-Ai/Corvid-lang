@@ -57,7 +57,7 @@ agent overnight(tickets: List<Ticket>) -> Int:
 
 ## Slices
 
-- [ ] ND-1. The runtime binds a native run to a durable job from `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`, and reports `JobWaiting` through a distinct exit status and a wait record. Tests:
+- [x] ND-1. The runtime binds a native run to a durable job from `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`, and reports `JobWaiting` through a distinct exit status and a wait record. Done 2026-12-09. The record is the worker's own `JobOutcome` as JSON tagged by `"outcome"`, written to the file `CORVID_JOB_OUTCOME` names; a wait exits 75. Tests (`crates/corvid-driver/tests/native_durable_jobs.rs`):
   - a native run bound to a job serves a journal the interpreter wrote;
   - the interpreter serves one a native run wrote;
   - a batch prompt waits and reports its wait.
