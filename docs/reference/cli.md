@@ -61,6 +61,7 @@ corvid new <name> --web                 # scaffold a page, GET / route and rende
 corvid build <file>                     # compile to target (default native)
 corvid build <file> --target=wasm       # WASM target
 corvid build <file> --target=server     # rendered axum binary
+corvid build <file> --target=jobs       # a job runner: runs the agent its durable job names
 corvid build src/main.cor --target web  # package routes and browser assets in target/web.tar
 corvid build <file> --sign              # sign the cdylib + receipts
 corvid run <file>                       # build and run an agent
@@ -70,6 +71,32 @@ corvid test <file> --live               # ask a model for each prompt instead (c
 corvid test <file> --update-baseline    # record the evals' scores in .corvid-evals/ (docs/reference/evals.md)
 corvid bench <file>                     # run a benchmark
 ```
+
+### Job runners
+
+`corvid build src/main.cor --target=jobs` writes `target/bin/main-jobs`: one binary that runs any agent of the program as a durable job. A worker starts it once per job with the job's queue and id:
+
+```sh
+CORVID_JOB_QUEUE=jobs.sqlite CORVID_JOB_ID=job-42 CORVID_JOB_OUTCOME=outcome.json target/bin/main-jobs
+```
+
+The runner reads the job's task and arguments from the queue and refuses a job the way the interpreter's worker does. Each refusal has the same failure kind and message:
+- a payload that is not an array (`PayloadShape`);
+- the wrong number of arguments (`PayloadArity`);
+- an argument its parameter's type does not accept, read strictly by the [public JSON mapping](stdlib/json.md#public-json-mapping) (`PayloadType`);
+- an action's body (`ActionNotRunAsAgent`).
+
+A task the program does not declare is skipped. Otherwise the runner runs the agent with every model and tool call journaled in the job's rows, prints the result's public JSON, and exits 0.
+
+The outcome goes to the file `CORVID_JOB_OUTCOME` names, or to standard error without one, as JSON tagged by `"outcome"`:
+- `success`, with `output_kind` and `output_fingerprint`, the result's fingerprint as the interpreter computes it;
+- `failure`, with `failure_kind` and `failure_fingerprint`;
+- `wait`, with `until_ms` and `reason`. A run waiting for a provider's batch exits 75;
+- `skip`.
+
+A refusal exits 1. An agent that fails while it runs exits non-zero with its message on standard error and leaves no record; the worker records that as the job's failure. An agent whose parameters or result have no native JSON form is refused as `NativeUnsupported`, naming the type. A runner started outside a job stops before it runs.
+
+Not yet: `corvid jobs` and `corvid serve` still run every job on the interpreter. Choosing where a project's jobs run (`[jobs] run = "native"`), and the worker launching this runner, come next. See [native durable jobs](../proposals/native-durable-jobs.md).
 
 ### Web packages
 

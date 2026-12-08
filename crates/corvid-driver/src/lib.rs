@@ -148,7 +148,7 @@ pub use replay::{
 pub use replay_job::replay_job_from_source;
 pub use trace_fresh::run_fresh_from_source_async;
 pub use build::{
-    build_catalog_descriptor_for_source, build_native_to_disk, build_target_to_disk,
+    build_catalog_descriptor_for_source, build_job_runner_to_disk, build_native_to_disk, build_target_to_disk,
     build_server_to_disk, build_wasm_to_disk, build_wasm_with_component_locations, wasm_output_dir_for, AbiBuildOutput,
     BuildTarget, NativeBuildOutput, ServerBuildOutput, SigningRequest, TargetBuildOutput,
     WasmBuildOutput,

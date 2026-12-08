@@ -41,13 +41,36 @@ pub fn build_native_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<NativeBuildOutput> {
-    build_native_entry(source_path, extra_tool_libs, false)
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::Entry)
+}
+
+/// Build `source_path` into a job runner (native durable jobs ND-2): one
+/// binary that runs whichever agent its durable job names, bound to the job
+/// by `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`. It is written beside the
+/// program's native binary as `<stem>-jobs`, with the same `corvid.toml`
+/// and models.
+pub fn build_job_runner_to_disk(
+    source_path: &Path,
+    extra_tool_libs: &[&Path],
+) -> anyhow::Result<NativeBuildOutput> {
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::JobRunner)
+}
+
+/// Which native binary a build produces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NativeProduct {
+    /// The entry agent's program.
+    Entry,
+    /// The entry program a built server's wrapper launches per request.
+    ServerEntry,
+    /// A job runner.
+    JobRunner,
 }
 
 fn build_native_entry(
     source_path: &Path,
     extra_tool_libs: &[&Path],
-    for_server_wrapper: bool,
+    product: NativeProduct,
 ) -> anyhow::Result<NativeBuildOutput> {
     let source = std::fs::read_to_string(source_path)
         .map_err(|e| anyhow::anyhow!("cannot read `{}`: {}", source_path.display(), e))?;
@@ -60,7 +83,7 @@ fn build_native_entry(
             diagnostics,
         }),
         Ok(mut ir) => {
-            if for_server_wrapper {
+            if product == NativeProduct::ServerEntry {
                 // The wrapper launches the CLI entry point. Synthetic handlers
                 // take HTTP context supplied only by the source-backed router.
                 let handlers: std::collections::HashSet<_> = ir
@@ -96,16 +119,23 @@ fn build_native_entry(
                 .and_then(|s| s.to_str())
                 .unwrap_or("program")
                 .to_string();
-            let requested = bin_dir.join(&stem);
+            let requested = match product {
+                NativeProduct::JobRunner => bin_dir.join(format!("{stem}-jobs")),
+                NativeProduct::Entry | NativeProduct::ServerEntry => bin_dir.join(&stem),
+            };
             // Production users pass `--with-tools-lib` to the CLI;
             // this path is the one hit by that flow and by tool-free
             // `corvid build --target=native`.
             // Empty tools-lib list = no user tool crates linked — tool-using
             // programs fail at link time with an unresolved-symbol
             // error that surfaces the missing tool by name.
-            let produced =
-                corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
-                    .map_err(|e| anyhow::anyhow!("native codegen failed: {e}"))?;
+            let produced = match product {
+                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs),
+                NativeProduct::Entry | NativeProduct::ServerEntry => {
+                    corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
+                }
+            }
+            .map_err(|e| anyhow::anyhow!("native codegen failed: {e}"))?;
             carry_config_beside(source_path, &produced)?;
             // The models it imports travel beside it too (NL-2b).
             for placed in place_models_beside(source_path, &ir, &produced)? {
@@ -413,7 +443,7 @@ pub fn build_server_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<ServerBuildOutput> {
-    let native = build_native_entry(source_path, extra_tool_libs, true)?;
+    let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry)?;
     let Some(handler_path) = native.output_path else {
         return Ok(ServerBuildOutput {
             source: native.source,

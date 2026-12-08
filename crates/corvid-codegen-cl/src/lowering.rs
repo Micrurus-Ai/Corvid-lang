@@ -53,16 +53,25 @@ pub(crate) use entry::check_entry_boundary;
 mod public_json;
 mod runtime_call;
 mod parallel;
+mod job_runner;
 pub use public_json::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
 
 pub fn lower_file(
     ir: &IrFile,
     module: &mut ObjectModule,
-    entry_agent_name: Option<&str>,
+    entry: crate::ObjectEntry<'_>,
     tools_via_registry: bool,
     connector_specs: Option<&str>,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
+    let entry_agent_name = match entry {
+        crate::ObjectEntry::Agent(name) => Some(name),
+        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner => None,
+    };
+    // A job runner runs the agents the program declares, as the
+    // interpreter's executor sees them: its table is read before any
+    // codegen lifting adds agents of its own.
+    let job_runner_table = matches!(entry, crate::ObjectEntry::JobRunner).then(|| job_runner::runner_table(ir));
     // A `match` arm that can raise an outage becomes a call to an agent
     // of its own, so the outage unwinds by ordinary returns
     // (recoverable failures TE-3).
@@ -334,7 +343,7 @@ pub fn lower_file(
     // A library installs its declarations through one exported function,
     // which its runtime calls before it starts and each wrapper calls too
     // (library failures LF-2b).
-    if tools_via_registry && entry_agent_name.is_none() {
+    if tools_via_registry && matches!(entry, crate::ObjectEntry::Library) {
         let declare = library_declare::declare_library_declarations(module)?;
         library_declare::define_library_declarations(module, &runtime, declare)?;
         runtime.library_declare = Some(declare);
@@ -381,6 +390,10 @@ pub fn lower_file(
             uses_runtime || connector_specs.is_some(),
             connector_specs,
         )?;
+    }
+
+    if let Some(table) = &job_runner_table {
+        job_runner::emit_job_runner_main(module, ir, table, &func_ids_by_def, &runtime, connector_specs)?;
     }
 
     // Emit the `corvid_stack_maps` table after every

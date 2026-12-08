@@ -61,7 +61,11 @@ agent overnight(tickets: List<Ticket>) -> Int:
   - a native run bound to a job serves a journal the interpreter wrote;
   - the interpreter serves one a native run wrote;
   - a batch prompt waits and reports its wait.
-- [ ] ND-2. `corvid build --target=jobs`: the runner that takes a task name and JSON arguments, decodes them through the typed-JSON plan, and refuses an action's body. Tests: parity with `DefaultJobRuntimeExecutor` on every payload refusal (shape, arity, type) and on a successful run's output fingerprint.
+- [x] ND-2. `corvid build --target=jobs`: the runner that takes a task name and JSON arguments, decodes them through the typed-JSON plan, and refuses an action's body. Tests: parity with `DefaultJobRuntimeExecutor` on every payload refusal (shape, arity, type) and on a successful run's output fingerprint. Done 2026-12-09, with these refinements:
+  - *The runner reads its job, not its command line.* Bound by `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`, it reads the task and the payload from the queue row. Nothing is copied into arguments or the environment, where a large payload would not fit.
+  - *The runtime makes the refusals; the compiler writes the table.* `main` hands the runtime a table of the program's agents, taken before codegen lifts anything into agents of its own: the runnable ones by position, the actions' bodies, and those native code cannot run, with why. `corvid_job_select` makes every refusal through `corvid_runtime::job_arguments`, the same functions the interpreter's executor now calls, and answers with the agent's position. Each argument is decoded by its parameter's plan, strictly (`corvid_job_argument`), and the result is recorded by its declared type's plan (`corvid_job_succeeded`).
+  - *The outcome is a `JobOutcome` record.* It uses the same file as ND-1's wait. A refusal exits 1, a skip or success 0, a wait 75. An agent that fails while it runs exits non-zero with no record, and the worker records that as the job's failure (ND-3).
+  - *An agent native code cannot run is refused by name* (`NativeUnsupported`, naming the type). The rest of the program still builds.
 - [ ] ND-3. The worker's native executor and `[jobs] run`, with the refusal when the program cannot compile natively. Tests:
   - a job enqueued, waiting on a batch and resumed natively, answered from the journal, with the provider asked once;
   - a crash in one job's process recorded as that job's failure while the worker keeps running.

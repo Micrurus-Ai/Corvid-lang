@@ -4,7 +4,7 @@
 //! Two entry points:
 //!
 //! - [`cmd_build`] dispatches on `--target`
-//!   (`python` / `wasm` / `native` / `cdylib` / `staticlib` /
+//!   (`python` / `wasm` / `native` / `jobs` / `cdylib` / `staticlib` /
 //!   `typescript` / `server`) and writes the per-target
 //!   artifact through `corvid_driver::build_*_to_disk` helpers.
 //!   Optional flags emit a generated header file, the ABI
@@ -14,7 +14,7 @@
 
 use anyhow::{Context, Result};
 use corvid_driver::{
-    build_native_to_disk, build_server_to_disk, build_target_to_disk,
+    build_job_runner_to_disk, build_native_to_disk, build_server_to_disk, build_target_to_disk,
     build_wasm_to_disk, render_all_pretty, BuildTarget,
 };
 use std::path::Path;
@@ -66,6 +66,25 @@ pub(crate) fn cmd_build(
             if let Some(path) = out.output_path {
                 println!("built: {} -> {}", file.display(), path.display());
                 note_recorded_answers(file, &out.source);
+                Ok(0)
+            } else {
+                eprint!("{}", render_all_pretty(&out.diagnostics, file, &out.source));
+                Ok(1)
+            }
+        }
+        // A job runner (native durable jobs ND-2): one binary that runs
+        // whichever agent its durable job names, as a worker's job.
+        "jobs" => {
+            if header || abi_descriptor {
+                anyhow::bail!(
+                    "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
+                );
+            }
+            let out = build_job_runner_to_disk(file, &extra_libs_owned)
+                .with_context(|| format!("failed to build `{}` (jobs)", file.display()))?;
+            if let Some(path) = out.output_path {
+                println!("built: {} -> {}", file.display(), path.display());
+                println!("run a job with: CORVID_JOB_QUEUE=<queue database> CORVID_JOB_ID=<job id> {}", path.display());
                 Ok(0)
             } else {
                 eprint!("{}", render_all_pretty(&out.diagnostics, file, &out.source));

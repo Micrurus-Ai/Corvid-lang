@@ -1,0 +1,204 @@
+//! A compiled job runner's `main` (native durable jobs ND-2): one binary
+//! that runs whichever agent its durable job names.
+//!
+//! The runner is bound to its job by `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`
+//! and reads the job's task and arguments from the queue row. `main` hands
+//! the runtime a table of the program's agents (`corvid_job_select`), which
+//! makes every refusal the interpreter's executor makes and answers with the
+//! agent's position. `main` then decodes each argument by its parameter's
+//! type through the public JSON mapping (`corvid_job_argument`), calls the
+//! agent as the entry `main` calls its agent, and records the result
+//! (`corvid_job_succeeded`).
+
+use super::*;
+use corvid_ir::IrFile;
+
+/// The program's agents as a job runner sees them, taken from the program
+/// as checked, before codegen lifts match arms, routes and lambdas into
+/// agents of their own: what the interpreter's executor sees.
+pub(super) struct RunnerTable {
+    /// The table `corvid_job_select` reads.
+    pub json: String,
+    /// The agents a job may run, in the table's order.
+    pub runnable: Vec<DefId>,
+}
+
+/// The runner's table for `ir`: the agents a job may run; the actions'
+/// bodies, which a job never runs; and the agents native code cannot run as
+/// a job, with why.
+pub(super) fn runner_table(ir: &IrFile) -> RunnerTable {
+    let mut agents = Vec::new();
+    let mut runnable = Vec::new();
+    let mut actions = Vec::new();
+    let mut unsupported = Vec::new();
+    for agent in &ir.agents {
+        if ir.actions.iter().any(|action| action.agent == agent.id) {
+            actions.push(serde_json::json!(agent.name));
+            continue;
+        }
+        match job_boundary_refusal(agent, &ir.types) {
+            Some(reason) => unsupported.push(serde_json::json!({ "name": agent.name, "reason": reason })),
+            None => {
+                let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
+                agents.push(serde_json::json!({ "name": agent.name, "params": params }));
+                runnable.push(agent.id);
+            }
+        }
+    }
+    let json = serde_json::json!({ "agents": agents, "actions": actions, "unsupported": unsupported }).to_string();
+    RunnerTable { json, runnable }
+}
+
+/// Why `agent` cannot run as a compiled job, or `None`: each argument is
+/// decoded from public JSON and the result encoded to it, so each
+/// parameter's type and the result's must have a native JSON form.
+fn job_boundary_refusal(agent: &IrAgent, types: &[corvid_ir::IrType]) -> Option<String> {
+    for param in &agent.params {
+        if !native_public_json_type(&param.ty, types) {
+            return Some(format!(
+                "parameter `{}` of type `{}` has no native JSON form",
+                param.name,
+                corvid_ir::type_name_among(types, &param.ty)
+            ));
+        }
+    }
+    if !matches!(agent.return_ty, Type::Nothing) && !native_json_encodable_type(&agent.return_ty, types) {
+        return Some(format!("its result of type `{}` has no native JSON form", corvid_ir::type_name_among(types, &agent.return_ty)));
+    }
+    None
+}
+
+/// Emit the job runner's `main`: start the runtime, select the job's agent,
+/// and run it.
+pub(super) fn emit_job_runner_main(
+    module: &mut ObjectModule,
+    ir: &IrFile,
+    table: &RunnerTable,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    runtime: &RuntimeFuncs,
+    connector_specs: Option<&str>,
+) -> Result<(), CodegenError> {
+    let span = Span::new(0, 0);
+    let mut sig = module.make_signature();
+    sig.params.push(AbiParam::new(I32));
+    sig.params.push(AbiParam::new(I64));
+    sig.returns.push(AbiParam::new(I32));
+    let main_id = module
+        .declare_function("main", Linkage::Export, &sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare main: {e}"), span))?;
+
+    let mut ctx = Context::new();
+    ctx.func = Function::with_name_signature(
+        UserFuncName::user(0, main_id.as_u32()),
+        module.declarations().get_function_decl(main_id).signature.clone(),
+    );
+    let mut bctx = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut ctx.func, &mut bctx);
+        let entry_block = builder.create_block();
+        builder.append_block_params_for_function_params(entry_block);
+        builder.switch_to_block(entry_block);
+        builder.seal_block(entry_block);
+
+        let init_ref = module.declare_func_in_func(runtime.entry_init, builder.func);
+        builder.ins().call(init_ref, &[]);
+        // A job runner always starts the runtime: it is bound to its job
+        // there.
+        super::entry::emit_runtime_start(&mut builder, module, runtime, true, connector_specs, span)?;
+
+        let table_text = super::prompt::emit_string_const(&mut builder, module, runtime, &table.json, span)?;
+        let select = module.declare_func_in_func(runtime.job_select, builder.func);
+        let call = builder.ins().call(select, &[table_text]);
+        let selected = builder.inst_results(call)[0];
+        emit_release(&mut builder, module, runtime, table_text);
+
+        // One block per runnable agent, reached by its position; the
+        // runtime answers with no other.
+        let mut switch = cranelift_frontend::Switch::new();
+        let agent_blocks: Vec<_> = table.runnable.iter().map(|_| builder.create_block()).collect();
+        for (index, block) in agent_blocks.iter().enumerate() {
+            switch.set_entry(index as u128, *block);
+        }
+        let unreachable_b = builder.create_block();
+        switch.emit(&mut builder, selected, unreachable_b);
+
+        builder.switch_to_block(unreachable_b);
+        builder.seal_block(unreachable_b);
+        builder.ins().trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+
+        for (block, agent_id) in agent_blocks.into_iter().zip(&table.runnable) {
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let agent = ir.agents.iter().find(|agent| agent.id == *agent_id).ok_or_else(|| {
+                CodegenError::cranelift("a job runner's agent is missing from the lowered program".to_string(), span)
+            })?;
+            let func_id = *func_ids_by_def.get(agent_id).expect("every agent is declared before the job runner's main");
+            emit_job_run(&mut builder, module, runtime, agent, func_id)?;
+            let zero = builder.ins().iconst(I32, 0);
+            builder.ins().return_(&[zero]);
+        }
+        builder.finalize();
+    }
+    define_function_with_stack_maps(module, main_id, &mut ctx, runtime, span, "main")
+}
+
+/// Decode `agent`'s arguments, call it as a run, and record its result.
+fn emit_job_run(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    agent: &IrAgent,
+    func_id: FuncId,
+) -> Result<(), CodegenError> {
+    let mut args = Vec::with_capacity(agent.params.len());
+    let mut refcounted = Vec::with_capacity(agent.params.len());
+    for (index, param) in agent.params.iter().enumerate() {
+        let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &param.ty, param.span)?;
+        let plan = module.declare_data_in_func(plan, builder.func);
+        let plan = builder.ins().symbol_value(I64, plan);
+        let plan_len = builder.ins().iconst(I64, plan_len);
+        let table = module.declare_data_in_func(table, builder.func);
+        let table = builder.ins().symbol_value(I64, table);
+        let index = builder.ins().iconst(I64, index as i64);
+        let argument = module.declare_func_in_func(runtime.job_argument, builder.func);
+        let call = builder.ins().call(argument, &[index, plan, plan_len, table]);
+        let bits = builder.inst_results(call)[0];
+        args.push(match cl_type_for(&param.ty, param.span)? {
+            I8 => builder.ins().ireduce(I8, bits),
+            F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
+            _ => bits,
+        });
+        refcounted.push(is_refcounted_type(&param.ty));
+    }
+
+    let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, &refcounted, true)?;
+    let succeeded = module.declare_func_in_func(runtime.job_succeeded, builder.func);
+    match result {
+        Some(value) => {
+            // The result's public JSON by its declared type, a grounded
+            // value with its sources, as the interpreter's executor encodes
+            // it, before the trace reads the plain value out.
+            let word = match builder.func.dfg.value_type(value) {
+                I8 => builder.ins().uextend(I64, value),
+                F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
+                _ => value,
+            };
+            let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &agent.return_ty, agent.span)?;
+            let plan = module.declare_data_in_func(plan, builder.func);
+            let plan = builder.ins().symbol_value(I64, plan);
+            let plan_len = builder.ins().iconst(I64, plan_len);
+            let table = module.declare_data_in_func(table, builder.func);
+            let table = builder.ins().symbol_value(I64, table);
+            builder.ins().call(succeeded, &[word, plan, plan_len, table]);
+            let (shown_ty, shown) = super::entry::shown_result(builder, module, runtime, &agent.return_ty, value);
+            super::entry::emit_trace_run_completed(builder, module, runtime, shown_ty, shown, agent.span)?;
+        }
+        None => {
+            // An agent with no result succeeds with `null`, as the
+            // interpreter encodes `Nothing`.
+            let zero = builder.ins().iconst(I64, 0);
+            builder.ins().call(succeeded, &[zero, zero, zero, zero]);
+        }
+    }
+    Ok(())
+}
