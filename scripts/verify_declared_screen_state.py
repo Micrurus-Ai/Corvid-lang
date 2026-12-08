@@ -81,6 +81,23 @@ def trial(cli, root, browser=None):
             assert json.loads(result["content"][0]["text"]) == state
 
         check_state(False)
+        # The grant names one action. `finish_review` has no `assistants:`
+        # line, so the assistant is refused it by name, direct call or not,
+        # and the desk is unchanged.
+        status, body = rpc("tools/call", name="finish_review", arguments={"revision": 1})
+        assert status == 200 and json.loads(body)["error"]["message"] == "Unknown tool: finish_review", body
+        check_state(False)
+        # The grant is the person's authority, not a copy of it: with the
+        # reviewer role removed the assistant reads nothing, and with it
+        # restored the same grant reads again.
+        set_role(auth, "reviewer-1", "reviewer", False)
+        status, body = rpc("tools/call", name=action, arguments={})
+        assert status == 200 and "error" in json.loads(body), body
+        assert document not in body and note not in body
+        status, body = rpc("tools/list")
+        assert status == 200 and json.loads(body)["result"]["tools"] == [], body
+        set_role(auth, "reviewer-1", "reviewer", True)
+        check_state(False)
         if browser:
             with browser.new_context() as context:
                 for key, cookie in SimpleCookie(person["Cookie"]).items():
@@ -104,7 +121,8 @@ def trial(cli, root, browser=None):
         status, body = rpc("tools/call", name=action, arguments={})
         assert status == 401 and document not in body and note not in body
         assert request(url + "/desk", person)[0] == 200
-    print("Verified the custom desk, private-field omission, fresh state and revoked grant.")
+    print("Verified the custom desk, private-field omission, an unoffered action refused, "
+          "a removed role ending the read, fresh state and revoked grant.")
 
 
 if __name__ == "__main__":

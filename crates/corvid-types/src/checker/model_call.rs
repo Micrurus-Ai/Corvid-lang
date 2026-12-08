@@ -80,7 +80,7 @@ impl<'a> Checker<'a> {
         };
         let signature = file.signature().clone();
         let arg_types: Vec<(Type, Span)> = args.iter().map(|arg| (self.check_expr(arg), arg.span())).collect();
-        let result = match model_result_type(model, &file) {
+        let result = match model_result_type(model, &file, self.model_output_names(model)) {
             Ok(result) => result,
             Err(reason) => {
                 self.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
@@ -351,27 +351,101 @@ impl<'a> Checker<'a> {
 }
 
 /// What a call of the model imported as `model` returns: its one output's
-/// tensor, or `model.Outputs`, a record with a field per output, named and
-/// typed as the file declares them (Native model inference N6). The call
-/// and the type written as `model.Outputs` both take it from here. An
-/// output whose name cannot be a field is refused by name, never renamed.
-pub(crate) fn model_result_type(model: &str, file: &corvid_models::ModelFile) -> Result<Type, String> {
+/// tensor, or `model.Outputs`, a record with a field per output, typed as
+/// the file declares them (Native model inference N6). Each field is named
+/// by the import's `output "<name in the file>" as <name>` line, or else by
+/// the file (model output names OM-1). The call and the type written as
+/// `model.Outputs` both take it from here. An output whose file name cannot
+/// be a field and that no line names is refused by name, never renamed.
+pub(crate) fn model_result_type(
+    model: &str,
+    file: &corvid_models::ModelFile,
+    names: &[corvid_ast::ModelOutputName],
+) -> Result<Type, String> {
     let tensor = |output: &corvid_models::TensorSpec| Type::Tensor { element: output.element, shape: output.shape.clone() };
     match file.signature().outputs.as_slice() {
         [] => Err("its file declares no outputs".to_string()),
         [output] => Ok(tensor(output)),
         outputs => {
-            if let Some(output) = outputs.iter().find(|output| !corvid_syntax::is_plain_name(&output.name)) {
-                return Err(format!(
-                    "its output `{}` cannot be a field name, so its outputs cannot be read by name; name the outputs with plain names when the model is exported",
-                    output.name
-                ));
+            let mut fields = Vec::with_capacity(outputs.len());
+            for output in outputs {
+                let field = match names.iter().find(|line| line.file_name == output.name) {
+                    Some(line) => line.name.name.clone(),
+                    None if corvid_syntax::is_plain_name(&output.name) => output.name.clone(),
+                    None => {
+                        return Err(format!(
+                            "its output `{}` cannot be a field name; name it on the import: output \"{}\" as <name>",
+                            output.name, output.name
+                        ))
+                    }
+                };
+                if fields.iter().any(|(taken, _): &(String, Type)| *taken == field) {
+                    return Err(format!("two of its outputs would be the field `{field}`; give one another name with an `output` line"));
+                }
+                fields.push((field, tensor(output)));
             }
-            Ok(Type::ModelOutputs(crate::ModelOutputs {
-                model: model.to_string(),
-                sha256: file.identity().sha256.clone(),
-                fields: outputs.iter().map(|output| (output.name.clone(), tensor(output))).collect(),
-            }))
+            Ok(Type::ModelOutputs(crate::ModelOutputs { model: model.to_string(), sha256: file.identity().sha256.clone(), fields }))
+        }
+    }
+}
+
+impl<'a> Checker<'a> {
+    /// The `output` lines on this file's import of `model`.
+    pub(super) fn model_output_names(&self, model: &str) -> &[corvid_ast::ModelOutputName] {
+        self.file
+            .decls
+            .iter()
+            .find_map(|decl| match decl {
+                corvid_ast::Decl::Import(import)
+                    if import.source == corvid_ast::ImportSource::Model
+                        && import.alias.as_ref().is_some_and(|alias| alias.name == model) =>
+                {
+                    Some(import.model_outputs.as_slice())
+                }
+                _ => None,
+            })
+            .unwrap_or(&[])
+    }
+
+    /// Refuse, at the line, each `output` line that cannot name an output
+    /// (model output names OM-1): a name the file does not have, a second
+    /// line for one output, a model with one output, whose call returns the
+    /// tensor itself, or a model not called with tensors. A field name two
+    /// outputs would share is refused where the record is typed.
+    pub(super) fn validate_model_output_names(&mut self, file: &corvid_ast::File) {
+        for decl in &file.decls {
+            let corvid_ast::Decl::Import(import) = decl else { continue };
+            if import.source != corvid_ast::ImportSource::Model || import.model_outputs.is_empty() {
+                continue;
+            }
+            let Some(alias) = &import.alias else { continue };
+            let model = alias.name.as_str();
+            let refuse = |checker: &mut Self, reason: String, span: Span| {
+                checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
+            };
+            let Some(loaded) = self.models.and_then(|models| models.get(model)).cloned() else { continue };
+            let LoadedModel::Tensors(opened) = loaded else {
+                refuse(self, "only a model called with tensors has outputs to name; remove the `output` lines".to_string(), import.model_outputs[0].span);
+                continue;
+            };
+            let outputs: Vec<String> = opened.signature().outputs.iter().map(|output| output.name.clone()).collect();
+            if outputs.len() == 1 {
+                refuse(
+                    self,
+                    "it has one output, so a call returns the tensor itself and there is no field to name; remove the `output` line".to_string(),
+                    import.model_outputs[0].span,
+                );
+                continue;
+            }
+            let mut seen = std::collections::HashSet::new();
+            for line in &import.model_outputs {
+                if !outputs.contains(&line.file_name) {
+                    let listed = outputs.iter().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ");
+                    refuse(self, format!("its file has no output \"{}\"; its outputs are {listed}", line.file_name), line.span);
+                } else if !seen.insert(line.file_name.clone()) {
+                    refuse(self, format!("the output \"{}\" is named twice; keep one `output` line for it", line.file_name), line.span);
+                }
+            }
         }
     }
 }

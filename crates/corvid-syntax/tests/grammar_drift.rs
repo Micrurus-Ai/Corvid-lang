@@ -291,6 +291,8 @@ import "./std/io" use io_read_text, io_write_text as write
 import python "mylib" as ml effects: network:
     fn lookup(key: String) -> List<String>
 import model "models/sentiment.onnx" hash:sha256:"1111111111111111111111111111111111111111111111111111111111111111" as sentiment effects: local_inference
+import model "models/detector.onnx" as detector effects: local_inference:
+    output "onnx::Gemm_12" as boxes
 "#,
     ),
     (
@@ -801,6 +803,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("import_decl", "imports"),
     ("import_constraint", "imports"),
     ("python_signature", "imports"),
+    ("model_output", "imports"),
     ("import_target", "imports"),
     ("import_list", "imports"),
     ("import_item", "imports"),

@@ -926,6 +926,31 @@ prompt classify(ctx: String) -> String:
     }
 
     #[test]
+    fn parses_the_output_lines_under_a_model_import() {
+        let file = parse_file_src(
+            "import model \"models/detector.onnx\" as detector effects: local_inference:\n    output \"onnx::Gemm_12\" as boxes\n    output \"output.1\" as scores\n\nagent a() -> Int:\n    return 1\n",
+        );
+        let Decl::Import(import) = &file.decls[0] else { panic!("expected a model import") };
+        let lines: Vec<(&str, &str)> =
+            import.model_outputs.iter().map(|line| (line.file_name.as_str(), line.name.name.as_str())).collect();
+        assert_eq!(lines, [("onnx::Gemm_12", "boxes"), ("output.1", "scores")]);
+        assert!(matches!(file.decls[1], Decl::Agent(_)), "the block ends at the dedent");
+    }
+
+    #[test]
+    fn an_output_line_is_written_output_name_as_name() {
+        for (src, needle) in [
+            ("import model \"m.onnx\" as m:\n    outputs \"a.1\" as a\n", "`output \\\"<name in the file>\\\" as <name>`"),
+            ("import model \"m.onnx\" as m:\n    output a as b\n", "quoted"),
+            ("import model \"m.onnx\" as m:\n    output \"a.1\"\n", "`as` before the name"),
+        ] {
+            let tokens = lex(src).expect("lex failed");
+            let (_, errors) = parse_file(&tokens);
+            assert!(errors.iter().any(|e| format!("{e:?}").contains(needle)), "{src}: {errors:?}");
+        }
+    }
+
+    #[test]
     fn a_model_import_needs_a_name_and_takes_no_use_list() {
         for (src, needle) in [
             ("import model \"m.onnx\"\n", "`as <name>`"),

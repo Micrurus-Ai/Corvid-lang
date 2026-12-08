@@ -162,6 +162,9 @@ impl OutagePlan {
         match kind {
             IrCallKind::Tool { .. } | IrCallKind::Prompt { .. } => true,
             IrCallKind::Agent { def_id } => self.fallible.contains(def_id),
+            // Which closure runs is not known where it is called, and a
+            // lambda's failure is held in a library (LF-4b).
+            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => self.library,
             _ => false,
         }
     }
@@ -193,6 +196,9 @@ impl OutagePlan {
                 kind: IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. },
                 ..
             } => self.refined_constructors.contains(def_id),
+            // A list transform runs a callback, whose failure is held in a
+            // library (LF-4b).
+            IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_integer_list_transform(*kind, &receiver.ty, args) => true,
             // Text cut by an empty separator or into chunks smaller than
             // one character (LF-3c), and a value with no JSON form, such
             // as a NaN Float, written as JSON (LF-2).
@@ -278,6 +284,17 @@ impl OutagePlan {
             found |= runs_fan_out(e);
         });
         found
+    }
+
+    /// Whether `expr` can raise an outage, or, in a library build, fail at
+    /// an operation that would otherwise trap: what a `match` arm or guard
+    /// must be lifted into an agent for, so its failure unwinds (library
+    /// failures LF-4). A `try` still asks [`OutagePlan::can_fail`], since
+    /// no `try` takes a library failure.
+    pub fn can_fail_or_trap(&self, expr: &IrExpr) -> bool {
+        let mut traps = false;
+        corvid_ir::for_each_subexpr(expr, &mut |e| traps |= self.traps(e));
+        traps || self.can_fail(expr)
     }
 
     /// Whether `expr` is a `try` the expansion pass turns into native

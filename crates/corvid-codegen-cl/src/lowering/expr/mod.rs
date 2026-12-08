@@ -1255,6 +1255,9 @@ pub(super) fn lower_expr(
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
             IrCallKind::ClosureLocal { local_id, signature } if crate::native_callback_type(signature) => {
+                // In a library the call is hoisted and tested (LF-4b); its
+                // mark is this call's, not a later operation's.
+                runtime.outage_checked.set(false);
                 let var = env.get(local_id).ok_or_else(|| CodegenError::cranelift("unbound callback", expr.span))?.0;
                 let handle = builder.use_var(var);
                 let mut operands = vec![handle];
@@ -2008,6 +2011,11 @@ fn lower_outage(
             if holds {
                 set_runtime_may_hold(builder, module, runtime, false);
             }
+            // The mark is for the inner expression's own operation; one it
+            // did not take (a Decimal method, a list transform) must not
+            // reach the next operation lowered, such as the first one in a
+            // lambda compiled inline, which has no test after it (LF-4b).
+            runtime.outage_checked.set(false);
             value
         }
         corvid_ir::IrOutage::Pending => {

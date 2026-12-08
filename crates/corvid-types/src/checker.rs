@@ -222,6 +222,7 @@ fn typecheck_with_everything(
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
     c.validate_python_import_effects(file);
+    c.validate_model_output_names(file);
     c.check_file(file);
     c.errors
         .extend(crate::approval_reachability::check_approval_reachability(

@@ -75,7 +75,11 @@ pub fn lower_file(
     let ir = routes_lifted.as_ref().unwrap_or(ir);
     let parallel_lifted = crate::outage_lift::lift_parallel_arms(ir);
     let ir = parallel_lifted.as_ref().unwrap_or(ir);
-    let lifted = crate::outage_lift::lift_failing_arms(ir);
+    let lifted = if tools_via_registry {
+        crate::outage_lift::lift_failing_arms_in_library(ir)
+    } else {
+        crate::outage_lift::lift_failing_arms(ir)
+    };
     let ir = lifted.as_ref().unwrap_or(ir);
     let mut func_ids: HashMap<String, FuncId> = HashMap::new();
     let mut func_ids_by_def: HashMap<DefId, FuncId> = HashMap::new();

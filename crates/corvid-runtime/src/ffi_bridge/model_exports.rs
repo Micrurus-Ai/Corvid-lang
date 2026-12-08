@@ -309,7 +309,14 @@ pub unsafe extern "C" fn corvid_model_call_record(
 ) -> i64 {
     let model = unsafe { alias.as_str() }.to_string();
     let outputs = unsafe { run_model(alias, declared_in, inputs, count) };
-    let record: serde_json::Map<String, serde_json::Value> = outputs.iter().map(|(name, tensor)| (name.clone(), tensor.to_json())).collect();
+    // The record's fields name the outputs in the file's order, as the
+    // import's `output` lines name them (model output names OM-1); the
+    // trace kept the file's names.
+    let fields = unsafe { super::typed_json::record_field_names(plan, plan_len) }
+        .filter(|fields| fields.len() == outputs.len())
+        .unwrap_or_else(|| outputs.iter().map(|(name, _)| name.clone()).collect());
+    let record: serde_json::Map<String, serde_json::Value> =
+        fields.into_iter().zip(&outputs).map(|(field, (_, tensor))| (field, tensor.to_json())).collect();
     match unsafe { super::typed_json::native_value_from_json_checked(&serde_json::Value::Object(record), plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
         Err(reason) => super::native_scalar::runtime_trap(&format!("the model `{model}` answered with outputs that do not fit `{model}.Outputs`: {reason}")),
