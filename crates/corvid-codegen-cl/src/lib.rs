@@ -411,8 +411,14 @@ pub fn native_lambda_locals(body: &corvid_ir::IrExpr) -> Option<Vec<(corvid_reso
                 collect(right, locals)?;
             }
             IrExprKind::Call { kind: corvid_ir::IrCallKind::Agent { .. }, args, .. } => {
-                for arg in args { collect(arg, locals)?; }
+                // A lifted lambda body passes the integer lists it reads
+                // through to its agent (LF-4b).
+                for arg in args {
+                    if matches!(&arg.ty, Type::List(_)) { list(arg, locals)?; } else { collect(arg, locals)?; }
+                }
             }
+            // A library's lifted lambda body is a checked call (LF-4b).
+            IrExprKind::Outage(corvid_ir::IrOutage::Checked(inner)) => collect(inner, locals)?,
             IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => collect(operand, locals)?,
             _ => return None,
         }
