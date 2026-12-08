@@ -979,15 +979,12 @@ agent main() -> Float:
             "{models}type Verdict:\n    ok: Bool\n\nprompt answer(question: String) -> Verdict:\n    ensemble [fast, careful] vote majority\n    \"Answer {{question}}\"\n\nagent main() -> Bool:\n    return answer(\"why\").ok\n"
         );
         assert!(native_ability(&crate::compile_to_ir(&voted).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "an ensemble on a record runs natively");
-        // `progressive` stages with a grounded argument are still refused,
-        // by name.
+        // `progressive` stages with a grounded argument run natively, the
+        // argument's confidence capping the stages' (NC-7).
         let staged = format!(
             "{models}effect retrieval:\n    data: grounded\n\nprompt find(question: String) -> Grounded<String> uses retrieval:\n    \"Find {{question}}\"\n\nprompt answer(found: Grounded<String>) -> String:\n    progressive:\n        fast below 0.9\n        careful\n    \"Answer {{found}}\"\n\nagent main() -> String:\n    return answer(find(\"why\"))\n"
         );
-        match native_ability(&crate::compile_to_ir(&staged).unwrap_or_else(|e| panic!("{e:#?}"))) {
-            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("progressive"), "{clause}"),
-            other => panic!("expected a refusal naming the progressive stages, got {other:?}"),
-        }
+        assert!(native_ability(&crate::compile_to_ir(&staged).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "progressive stages with a grounded argument run natively");
     }
 
     /// A loop over a `Stream<String>` prompt runs natively; a streamed

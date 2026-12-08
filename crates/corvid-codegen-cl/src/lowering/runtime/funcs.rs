@@ -29,6 +29,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// records it.
     pub grounded_sources_derive: FuncId,
     pub grounded_sources_attach: FuncId,
+    /// `corvid_grounded_value_confidence(value) -> f64`: the confidence a
+    /// native grounded value's attestation carries (NC-7).
+    pub grounded_value_confidence: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
     pub equality_layouts: std::cell::RefCell<HashMap<Type, cranelift_module::DataId>>,

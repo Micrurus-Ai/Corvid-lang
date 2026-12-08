@@ -1107,6 +1107,80 @@ async fn progressive_stages_escalate_alike_on_both_tiers() {
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select, escalate and sample alike");
 }
 
+/// A progressive prompt's stages compare the answer's confidence capped by
+/// its grounded arguments' own, on both tiers: an answer the model is sure
+/// of (0.95) still escalates when the grounded value it was given is only
+/// 0.5 sure. Native code refused a progressive prompt with a grounded
+/// argument by name, since it did not read the argument's confidence
+/// (native prompt clauses NC-7).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn progressive_stages_count_a_grounded_arguments_confidence_alike() {
+    let program = "model cheap:\n    temperature: 0.1\n\nmodel deep:\n    temperature: 0.9\n\neffect retrieval:\n    data: grounded\n\nprompt find(question: String) -> Grounded<String> uses retrieval:\n    \"\"\"Find {question}\"\"\"\n\nprompt answer(found: Grounded<String>) -> String:\n    progressive:\n        cheap below 0.9\n        deep\n    \"\"\"Answer {found}\"\"\"\n\nagent main() -> String:\n    return answer(find(\"why\"))\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a progressive prompt with a grounded argument runs natively");
+
+    let recorded = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::ProgressiveEscalation { prompt, from_stage, to_stage, confidence_observed, threshold, .. } => {
+                    Some(format!("{prompt}: escalated {from_stage}->{to_stage} at {confidence_observed} below {threshold}"))
+                }
+                TraceEvent::ProgressiveExhausted { prompt, stages, .. } => Some(format!("{prompt}: exhausted {stages:?}")),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = |name: &str| {
+        Arc::new(
+            MockAdapter::new(name)
+                .reply_with_confidence("find", serde_json::json!("the doc"), Default::default(), 0.5)
+                .reply_with_confidence("answer", serde_json::json!("."), Default::default(), 0.95),
+        )
+    };
+    let runtime = Runtime::builder().llm(adapter("cheap")).llm(adapter("deep")).default_model("cheap").trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let interpreted_record = recorded(runtime.tracer().path());
+    assert_eq!(
+        interpreted_record,
+        ["answer: escalated 0->1 at 0.5 below 0.9", "answer: exhausted [\"cheap\", \"deep\"]"],
+        "the grounded argument's 0.5 caps the model's 0.95"
+    );
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    corvid_test_paths::linked_test_tools_staticlib();
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_MODEL", "cheap")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"find": ["the doc"], "answer": [".", "."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_CONFIDENCE", r#"{"find": 0.5, "answer": 0.95}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers escalate alike");
+}
+
 /// A call to an `adversarial:` prompt asks its proposer, its challenger
 /// and its adjudicator in turn and records the verdict, on both tiers: the
 /// same three model calls in the same order, each shown the earlier
