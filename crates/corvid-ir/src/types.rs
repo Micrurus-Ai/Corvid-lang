@@ -14,6 +14,11 @@ use corvid_types::Type;
 pub struct IrFile {
     /// Digest of the resolved import graph used by the native executable cache.
     pub import_fingerprint: Option<[u8; 32]>,
+    /// The directory of the program's root file, set by the driver when it
+    /// compiles a file on disk; `None` for a source with no path. Native
+    /// code finds a model an imported module declares by the module's path
+    /// relative to it ([`crate::module_key`], native local models NL-6).
+    pub root_dir: Option<std::path::PathBuf>,
     pub imports: Vec<IrImport>,
     pub types: Vec<IrType>,
     pub tools: Vec<IrTool>,

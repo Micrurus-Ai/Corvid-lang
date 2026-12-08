@@ -139,6 +139,7 @@ pub fn lower_file(
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
     runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
+    runtime.root_dir = ir.root_dir.clone();
     for agent in &ir.agents {
         if let Some(budget) = agent.cost_budget {
             runtime.agent_budgets.insert(agent.id, budget);

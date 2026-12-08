@@ -143,6 +143,7 @@ pub(crate) fn lower_driver_file(
     file: &File,
     resolved: &Resolved,
     typechecked: &DriverTypecheck,
+    source_path: Option<&std::path::Path>,
 ) -> Result<IrFile, Vec<Diagnostic>> {
     let mut ir = match &typechecked.modules {
         Some(modules) => lower_with_modules(
@@ -155,6 +156,8 @@ pub(crate) fn lower_driver_file(
         None => lower(file, resolved, &typechecked.checked),
     };
     ir.import_fingerprint = typechecked.import_fingerprint;
+    // Native code keys a module's models by its path from here (NL-6).
+    ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
     // Each model import carries the file the driver opened (B51), so the
     // run uses the same model or tokenizer the program was checked against.
     for import in &mut ir.imports {

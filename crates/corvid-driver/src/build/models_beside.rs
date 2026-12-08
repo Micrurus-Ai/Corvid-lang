@@ -13,20 +13,28 @@
 
 use std::path::{Path, PathBuf};
 
-/// Place each model the program's own file imports beside `binary`, at its
-/// path from `source_path`; the placed paths. Native code calls no other
-/// model (`native_ability`).
+/// Place each model the program imports beside `binary`, at the path
+/// `corvid_ir::native_model_place` gives (a module's model under the
+/// module's directory from the program's root, NL-6); the placed paths.
 pub(crate) fn place_models_beside(source_path: &Path, ir: &corvid_ir::IrFile, binary: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let Some(beside) = binary.parent() else { return Ok(Vec::new()) };
     let source_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
     let mut placed = Vec::new();
-    for import in ir.imports.iter().filter(|import| import.declared_in.is_none()) {
+    for import in &ir.imports {
         // The model kinds native code calls: tensor models, tokenizers and
         // local embedding models.
         let Some(model @ (corvid_models::LoadedModel::Tensors(_) | corvid_models::LoadedModel::Tokenizer(_) | corvid_models::LoadedModel::Embedder(_) | corvid_models::LoadedModel::Language(_))) = &import.model else { continue };
         let wanted = &model.identity().sha256;
-        let from = source_dir.join(&import.module);
-        let to = beside.join(&import.module);
+        // A module's model is relative to the module's file, and placed at
+        // the module's directory from the program's root (NL-6).
+        // A module outside the program's directory has no place; a call of
+        // its model is refused by name before the build (`native_ability`).
+        let Some((_, placed_path)) = corvid_ir::native_model_place(ir.root_dir.as_deref(), import) else { continue };
+        let from = match &import.declared_in {
+            Some(module) => module.parent().unwrap_or(source_dir).join(&import.module),
+            None => source_dir.join(&import.module),
+        };
+        let to = beside.join(&placed_path);
         if from == to {
             placed.push(to);
             continue;

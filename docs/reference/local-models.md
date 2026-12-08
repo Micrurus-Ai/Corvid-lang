@@ -359,6 +359,10 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 
 [Proposal](../proposals/native-model-inference.md).
 
+## Models a module imports, in a native build
+
+A model an imported module imports runs in a native build too. `corvid build` places it beside the binary under the module's directory from the program's root: a module `lib/scoring.cor` importing `models/minilm.onnx` has it placed at `lib/models/minilm.onnx`, and one importing `../models/minilm.onnx` shares the program's `models/` folder. Two modules may each import a different file under the same name. The binary finds each model by the module's path from the program's root, so it holds no path of the machine it was built on. A module outside the program's directory cannot have its model placed beside the binary, so a native build of a program calling it is refused, naming the reason; move the module under the program's directory, or run the program on the interpreter.
+
 ## In a compiled library
 
 A library built with `corvid build --target=cdylib` or `--target=staticlib` runs the models it imports, as a binary does. The build places each model beside the library, at its path from the source, and the library opens and hash-checks it there at its first call, wherever the host runs from. A model that is missing or is not the file the library was built against is refused on each call as `CORVID_CALL_RUNTIME_ERROR`, naming the model and the path; once the host places the right file, the next call runs. A call the model refuses (an input of the wrong shape, for one) returns the model's message as the call's status, and the host keeps running. A static library opens its models beside the program that links it. See [the exported ABI](exported-abi.md#when-a-call-fails).
