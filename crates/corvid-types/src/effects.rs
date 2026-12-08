@@ -685,7 +685,10 @@ mod grounded;
 mod trust;
 
 pub(crate) use analyze::python_call_target;
-pub use analyze::{analyze_effects, analyze_effects_with_imports, AgentEffectSummary};
+pub use analyze::{
+    analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_callee_needs_approval,
+    AgentEffectSummary,
+};
 pub use compose::{canonical_dimension_name, compose_dimension_public};
 use compose::{
     compose_dimension, default_for_dimension, dimension_satisfies, format_dim_value,
@@ -700,7 +703,7 @@ pub use grounded::{
     check_grounded_returns, effect_row_is_grounded, effect_row_is_untrusted, ProvenanceResult,
     ProvenanceViolation,
 };
-pub use trust::effect_row_trust_requires_approval;
+pub use trust::{effect_requires_approval, effect_row_trust_requires_approval};
 
 #[cfg(test)]
 mod tests {

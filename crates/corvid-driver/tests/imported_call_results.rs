@@ -40,6 +40,13 @@ public prompt reword(text: String) -> String:
 
 public agent read_page(url: String) -> String uses web_content:
     return "a page read from " + url
+
+public agent settle(to: String) -> String:
+    approve SendWire(to, 5.0)
+    return send_wire(to, 5.0)
+
+public agent harmless() -> String:
+    return "ok"
 "#;
 
 const PAY: &str = "effect send_money:\n    trust: human_required\n    reversible: false\n\n\
@@ -59,7 +66,7 @@ fn errors(main: &str) -> Vec<String> {
 /// The agent body under both import forms: `web.name(...)` and a `use`d
 /// bare name.
 fn both_forms(body: &str) -> [String; 2] {
-    let names = "fetch_page, lookup, search, send_wire, extract_recipient, reword, read_page";
+    let names = "fetch_page, lookup, search, send_wire, extract_recipient, reword, read_page, settle, harmless";
     [
         format!("import \"./web\" as web\n\n{PAY}{body}"),
         format!("import \"./web\" use {names}\n\n{PAY}{}", body.replace("web.", "")),
@@ -155,4 +162,44 @@ fn an_imported_plain_tools_answer_is_not_a_source() {
         assert!(found.iter().any(|m| m.contains("ungrounded return")), "{main}
 got {found:#?}");
     }
+}
+
+/// Untrusted content cannot choose whether an approval-requiring call
+/// runs, when that call is in another module: an imported tool called in
+/// the branch, an imported agent that reaches one, and an agent of this
+/// file that calls into a module to reach one. An imported agent that
+/// reaches none may be called there.
+#[test]
+fn an_untrusted_branch_cannot_reach_an_approval_requiring_call_in_a_module() {
+    let branch = |call: &str| {
+        let relay = "agent relay() -> String:
+    return web.settle(\"boss\")
+
+";
+        let head = "agent run(url: String) -> String:
+    page = web.fetch_page(url)
+    if page.contains(\"urgent\"):
+";
+        format!("{relay}{head}        {call}
+    return \"done\"
+")
+    };
+    let refused = [
+        "approve SendWire(\"boss\", 5.0)
+        return web.send_wire(\"boss\", 5.0)",
+        "return web.settle(\"boss\")",
+        "return relay()",
+    ];
+    for call in refused {
+        for main in both_forms(&branch(call)) {
+            let found = errors(&main);
+            assert!(
+                found.iter().any(|m| m.contains("untrusted content decides whether")),
+                "expected the branch to be refused:
+{main}
+got {found:#?}"
+            );
+        }
+    }
+    assert_compiles(&branch("return web.harmless()"));
 }
