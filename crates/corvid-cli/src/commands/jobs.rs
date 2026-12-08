@@ -160,10 +160,28 @@ pub(crate) fn job_worker(
     let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
     let runtime_handle = Arc::new(corvid_driver::apply_model_wiring(builder, answers).build());
     let ir = Arc::new(ir);
-    let executor: Arc<dyn JobRuntimeExecutor> = Arc::new(crate::jobs_actions::ActionJobExecutor::new(
+    // Where the project runs its jobs (native durable jobs ND-3): with
+    // `[jobs] run = "native"`, every job that names no action runs in its
+    // own process, the program's compiled job runner, built now. A program
+    // native code cannot compile is refused here, by name, never run on the
+    // interpreter instead.
+    let tier = native_jobs_tier(source_path)?;
+    let mut executor = crate::jobs_actions::ActionJobExecutor::new(
         ir.clone(),
-        DefaultJobRuntimeExecutor::new(ir).with_durable_queue(queue),
-    )?);
+        DefaultJobRuntimeExecutor::new(ir).with_durable_queue(queue.clone()),
+    )?;
+    match tier {
+        corvid_types::JobTier::Interpreter => println!("jobs run: interpreter"),
+        corvid_types::JobTier::Native => {
+            let Some(database) = queue.database_path() else {
+                anyhow::bail!("`[jobs] run = \"native\"` runs each job in its own process, which opens the queue's database; this queue is in memory");
+            };
+            let runner = build_job_runner(source_path)?;
+            println!("jobs run: native ({})", runner.display());
+            executor = executor.with_plain_jobs(Arc::new(crate::native_jobs::NativeJobExecutor::new(runner, &database)?));
+        }
+    }
+    let executor: Arc<dyn JobRuntimeExecutor> = Arc::new(executor);
     Ok(into_pool_executor(executor, runtime_handle))
 }
 
@@ -887,4 +905,32 @@ pub(crate) fn cmd_jobs_checkpoint_resume(state: &Path, job_id: &str, json: bool)
         println!("last_checkpoint: ");
     }
     Ok(0)
+}
+
+/// The tier the project at `source_path` runs its jobs on (`[jobs] run`).
+/// A `corvid.toml` that cannot be read, or a value that names no tier,
+/// refuses to start rather than guess.
+fn native_jobs_tier(source_path: &std::path::Path) -> Result<corvid_types::JobTier> {
+    if let Some((path, error)) = corvid_driver::unreadable_config_for(source_path) {
+        anyhow::bail!("`{}` cannot be read, so where jobs run is unknown: {error}", path.display());
+    }
+    match corvid_driver::load_corvid_config_for(source_path) {
+        Some(config) => config.jobs.tier().map_err(anyhow::Error::msg),
+        None => Ok(corvid_types::JobTier::Interpreter),
+    }
+}
+
+/// Build the program's job runner for `[jobs] run = "native"`, or refuse
+/// to start with why native code cannot run it.
+fn build_job_runner(source_path: &std::path::Path) -> Result<std::path::PathBuf> {
+    let built = corvid_driver::build_job_runner_to_disk(source_path, &[])
+        .with_context(|| format!("`[jobs] run = \"native\"`: failed to build the job runner for `{}`", source_path.display()))?;
+    match built.output_path {
+        Some(runner) => Ok(runner),
+        None => anyhow::bail!(
+            "`[jobs] run = \"native\"`, and `{}` cannot run as compiled code:\n{}Run its jobs on the interpreter with `[jobs] run = \"interpreter\"`.",
+            source_path.display(),
+            corvid_driver::render_all_pretty(&built.diagnostics, source_path, &built.source)
+        ),
+    }
 }

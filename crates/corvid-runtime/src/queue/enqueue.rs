@@ -41,6 +41,13 @@ impl DurableQueueRuntime {
         Ok(runtime)
     }
 
+    /// The database file this queue is stored in, or `None` for a queue in
+    /// memory: what a job's own process opens to reach the same rows
+    /// (native durable jobs).
+    pub fn database_path(&self) -> Option<std::path::PathBuf> {
+        self.conn.lock().unwrap().path().filter(|path| !path.is_empty()).map(std::path::PathBuf::from)
+    }
+
     pub fn open_in_memory() -> Result<Self, RuntimeError> {
         let conn = Connection::open_in_memory()
             .map_err(|err| RuntimeError::Other(format!("failed to open durable queue: {err}")))?;

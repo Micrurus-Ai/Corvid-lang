@@ -133,7 +133,7 @@ pub mod eval_baseline;
 mod eval_runner;
 mod test_runner;
 mod trace_fresh;
-pub use config_loader::{load_corvid_config_for, load_corvid_config_with_path_for};
+pub use config_loader::{load_corvid_config_for, load_corvid_config_with_path_for, unreadable_config_for};
 pub use pipeline::{
     compile, compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config,
     compile_to_ir, compile_to_ir_with_config,
