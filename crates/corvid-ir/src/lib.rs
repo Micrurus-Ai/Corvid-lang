@@ -65,3 +65,94 @@ mod tests {
     #[path = "types.rs"]
     mod types;
 }
+
+/// The portable name native code finds a module's models by: the module's
+/// path relative to the program's root directory, with `/` between parts
+/// (`lib/scoring.cor`), so a binary never holds the build machine's
+/// absolute paths (native local models NL-6). The embedded model list and
+/// each compiled model call both take the key from here. A module outside
+/// the root directory has no key.
+pub fn module_key(root_dir: &std::path::Path, module: &std::path::Path) -> Option<String> {
+    let relative = module.strip_prefix(root_dir).ok()?;
+    let parts: Vec<String> = relative
+        .components()
+        .map(|part| match part {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// Where a native program finds the model file `import` names, relative to
+/// the directory that holds the binary or library, and the key its calls
+/// find it by: `("", "models/a.onnx")` for the program's own file, and for
+/// a module `lib/scoring.cor` importing `models/a.onnx`,
+/// `("lib/scoring.cor", "lib/models/a.onnx")`. `None` when a module lies
+/// outside the program's root directory, or the program has none, which
+/// native code refuses by name (native local models NL-6). The embedded
+/// model list, each compiled call and the build's placement all take the
+/// paths from here.
+pub fn native_model_place(root_dir: Option<&std::path::Path>, import: &IrImport) -> Option<(String, String)> {
+    let Some(module) = &import.declared_in else { return Some((String::new(), import.module.clone())) };
+    let key = module_key(root_dir?, module)?;
+    let joined = match key.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{}", import.module),
+        None => import.module.clone(),
+    };
+    // `lib/../models/a.onnx` is `models/a.onnx`; a path that climbs above
+    // the program's directory could not travel with the binary.
+    let mut parts: Vec<&str> = Vec::new();
+    for part in joined.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    (!parts.is_empty()).then(|| (key, parts.join("/")))
+}
+
+#[cfg(test)]
+mod native_model_place_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn import(module: &str, declared_in: Option<&str>) -> IrImport {
+        IrImport {
+            id: corvid_resolve::DefId(0),
+            source: IrImportSource::Model,
+            module: module.to_string(),
+            content_hash: None,
+            alias: Some("scorer".to_string()),
+            span: corvid_ast::Span::new(0, 0),
+            model: None,
+            declared_in: declared_in.map(PathBuf::from),
+        }
+    }
+
+    #[test]
+    fn a_models_key_and_path_are_relative_to_the_programs_root() {
+        let root = Path::new("/work/app");
+        assert_eq!(native_model_place(Some(root), &import("models/a.onnx", None)), Some((String::new(), "models/a.onnx".into())));
+        assert_eq!(
+            native_model_place(Some(root), &import("models/a.onnx", Some("/work/app/lib/scoring.cor"))),
+            Some(("lib/scoring.cor".into(), "lib/models/a.onnx".into()))
+        );
+        assert_eq!(
+            native_model_place(Some(root), &import("../models/a.onnx", Some("/work/app/lib/scoring.cor"))),
+            Some(("lib/scoring.cor".into(), "models/a.onnx".into()))
+        );
+    }
+
+    #[test]
+    fn a_module_or_model_outside_the_root_has_no_place() {
+        let root = Path::new("/work/app");
+        assert_eq!(native_model_place(Some(root), &import("a.onnx", Some("/work/shared/scoring.cor"))), None);
+        assert_eq!(native_model_place(Some(root), &import("../../a.onnx", Some("/work/app/lib/scoring.cor"))), None);
+        assert_eq!(native_model_place(None, &import("a.onnx", Some("/work/app/lib/scoring.cor"))), None);
+    }
+}
+

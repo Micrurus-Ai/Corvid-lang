@@ -531,7 +531,7 @@ fn build_frontend_bundle_with_parser(
         .collect::<Vec<_>>();
     let effect_registry = EffectRegistry::from_decls_with_config(&effect_decls, config);
     let checked = typechecked.result.checked.clone();
-    let ir = lower_driver_file(&file, &resolved, &typechecked.result)?;
+    let ir = lower_driver_file(&file, &resolved, &typechecked.result, Some(source_path))?;
     Ok(FrontendBundle {
         modules: typechecked.result.modules,
         source: source.to_string(),

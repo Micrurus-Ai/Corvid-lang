@@ -38,25 +38,25 @@ pub struct NativeModelImport {
 
 /// The model imports a native program embeds, as JSON, from the models the
 /// driver opened when it checked the program; `None` when it imports none.
-/// Only a tensor model imported by the program's own file is embedded:
-/// native code calls nothing else yet, and `native_ability` refuses the
-/// rest by name.
+/// The kinds native code calls are embedded: a tensor model (NL-2), a
+/// tokenizer (NL-3a), a local embedding model (NL-3b) or a GGUF language
+/// model prompts route to (NL-4), whether the program's own file or an
+/// imported module imports it (NL-6), each under the key and path
+/// `corvid_ir::native_model_place` gives.
 pub fn native_model_imports_json(ir: &corvid_ir::IrFile) -> Option<String> {
     let imports: Vec<serde_json::Value> = ir
         .imports
         .iter()
-        .filter(|import| import.declared_in.is_none())
         .filter_map(|import| match (&import.model, &import.alias) {
-            // A tensor model (NL-2) or a tokenizer (NL-3a).
-            // A tensor model (NL-2), a tokenizer (NL-3a) or a local
-            // embedding model (NL-3b).
-            // A tensor model (NL-2), a tokenizer (NL-3a), a local embedding
-            // model (NL-3b) or a GGUF language model prompts route to (NL-4).
-            (Some(model @ (LoadedModel::Tensors(_) | LoadedModel::Tokenizer(_) | LoadedModel::Embedder(_) | LoadedModel::Language(_))), Some(alias)) => Some(serde_json::json!({
-                "alias": alias,
-                "path": import.module,
-                "sha256": model.identity().sha256,
-            })),
+            (Some(model @ (LoadedModel::Tensors(_) | LoadedModel::Tokenizer(_) | LoadedModel::Embedder(_) | LoadedModel::Language(_))), Some(alias)) => {
+                let (declared_in, path) = corvid_ir::native_model_place(ir.root_dir.as_deref(), import)?;
+                Some(serde_json::json!({
+                    "alias": alias,
+                    "declared_in": declared_in,
+                    "path": path,
+                    "sha256": model.identity().sha256,
+                }))
+            }
             _ => None,
         })
         .collect();

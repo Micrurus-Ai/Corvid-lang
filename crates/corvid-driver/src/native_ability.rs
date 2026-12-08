@@ -378,12 +378,13 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
                     module: import.module.clone(),
                 });
             }
-            // Native local models NL-2b: a tensor model with one output,
-            // imported by the program's own file and run on the built-in
-            // engine, is called natively; every other model import is
-            // refused by name and runs on the interpreter.
+            // Native local models: the kinds native code calls, imported by
+            // the program's own file (NL-2b) or by a module under the
+            // program's directory (NL-6), and run on the built-in engine;
+            // every other model import is refused by name and runs on the
+            // interpreter.
             IrImportSource::Model => {
-                if let Some(reason) = model_import_not_native(import) {
+                if let Some(reason) = model_import_not_native(import, ir.root_dir.as_deref()) {
                     return Err(NotNativeReason::ModelNotNative { file: import.module.clone(), reason });
                 }
             }
@@ -645,9 +646,9 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             args,
         } => {
             match kind {
-                IrCallKind::Model { declared_in: None, .. } if matches!(expr.ty, Type::Tensor { .. } | Type::ModelOutputs(_)) => {}
+                IrCallKind::Model { .. } if matches!(expr.ty, Type::Tensor { .. } | Type::ModelOutputs(_)) => {}
                 // NL-3a: a tokenizer the program's own file imports.
-                IrCallKind::Tokenizer { declared_in: None, .. } => {}
+                IrCallKind::Tokenizer { .. } => {}
                 // NL-3b: `embed` on a hosted model the program declares or a
                 // local one its own file imports (other imports are refused
                 // where they are imported).
@@ -655,7 +656,6 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 // NL-3c: hosted speech and images on a declared model.
                 IrCallKind::Speak { .. } | IrCallKind::Draw { .. } => {}
                 IrCallKind::Model { name, .. }
-                | IrCallKind::Tokenizer { name, .. }
                 | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. }
                 | IrCallKind::TranscribeHosted { model: name } => {
                     return Err(NotNativeReason::ModelImport { file: name.clone() });
@@ -1219,6 +1219,7 @@ agent main() -> Int:
     fn stream_return_type_is_not_native() {
         let span = Span::new(0, 0);
         let ir = IrFile {
+            root_dir: None,
             agent_sources: Default::default(),
             import_fingerprint: None,
             imports: vec![],
@@ -1264,11 +1265,15 @@ agent main() -> Int:
 }
 
 /// Why native code cannot call the model `import` yet, or `None` when it
-/// can (native local models NL-2b, NL-2c): a tensor model imported by the
-/// program's own file, run on the built-in engine.
-fn model_import_not_native(import: &corvid_ir::IrImport) -> Option<String> {
-    if import.declared_in.is_some() {
-        return Some("an imported module declares; native code calls only the models the program's own file imports for now (native local models, planned)".into());
+/// can (native local models NL-2b, NL-2c, NL-6): a model run on the
+/// built-in engine, imported by the program's own file or by a module
+/// under the program's directory, where a build can place it.
+fn model_import_not_native(import: &corvid_ir::IrImport, root_dir: Option<&std::path::Path>) -> Option<String> {
+    if corvid_ir::native_model_place(root_dir, import).is_none() {
+        return Some(
+            "is imported by a module outside the program's directory, so a native build cannot place it beside the program; move the module under the program's directory"
+                .into(),
+        );
     }
     match &import.model {
         Some(corvid_models::LoadedModel::Tensors(file)) => {

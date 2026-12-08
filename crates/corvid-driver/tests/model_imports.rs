@@ -121,6 +121,80 @@ mod with_local_models {
         assert!(found.iter().any(|e| e.starts_with("[E0242]")), "{found:#?}");
     }
 
+    /// Native local models NL-6: a model an imported module imports runs
+    /// natively too, placed beside the binary under the module's directory
+    /// from the program's root, and found by that module's path, so two
+    /// modules may each import a different file as `scorer`.
+    #[test]
+    fn a_model_an_imported_module_imports_runs_natively() {
+        let main = "import \"./lib/scoring\" use score\nimport \"./lib/other/doubling\" use doubled\n\n\
+                    agent main() -> List<Float>:\n    return score(1.0, 1.0) + doubled(1.0, 2.5)\n";
+        let (dir, path) = project(main, Some(&linear_model()));
+        std::fs::create_dir_all(dir.path().join("lib").join("other").join("models")).unwrap();
+        std::fs::write(
+            dir.path().join("lib").join("scoring.cor"),
+            "import model \"../models/linear.onnx\" as scorer effects: local_inference\n\n\
+             effect local_inference:\n    cost: $0.01\n\n\
+             public agent score(a: Float, b: Float) -> List<Float>:\n    return scorer(Tensor.float32([a, b], [1, 2])).to_list()\n",
+        )
+        .unwrap();
+        // Another module imports a different file under the same alias.
+        std::fs::write(
+            dir.path().join("lib").join("other").join("models").join("pair.onnx"),
+            corvid_models::testing::two_output_model("doubled", "negated"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("lib").join("other").join("doubling.cor"),
+            "import model \"models/pair.onnx\" as scorer effects: local_inference\n\n\
+             effect local_inference:\n    cost: $0.01\n\n\
+             public agent doubled(a: Float, b: Float) -> List<Float>:\n    return scorer(Tensor.float32([a, b], [1, 2])).doubled.to_list()\n",
+        )
+        .unwrap();
+        let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+        assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+        let binary = built.output_path.expect("a binary");
+        let beside = binary.parent().unwrap();
+        assert!(beside.join("models").join("linear.onnx").exists(), "lib/../models is the program's models folder");
+        assert!(beside.join("lib").join("other").join("models").join("pair.onnx").exists(), "placed under the module's directory");
+        let output = std::process::Command::new(&binary).output().expect("runs");
+        assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[14.0,26.0,2.0,5.0]");
+        let image = std::fs::read(&binary).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(
+            !image.windows(root.as_os_str().len()).any(|window| window == root.as_os_str().as_encoded_bytes()),
+            "the binary holds no path of the build machine"
+        );
+    }
+
+    /// A module outside the program's directory has no place beside the
+    /// binary, so a native build of a program calling its model is refused
+    /// by name rather than built to fail at startup (NL-6).
+    #[test]
+    fn a_model_a_module_outside_the_program_imports_is_refused_natively() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let shared = dir.path().join("shared");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(shared.join("models")).unwrap();
+        std::fs::write(shared.join("models").join("linear.onnx"), linear_model()).unwrap();
+        std::fs::write(
+            shared.join("scoring.cor"),
+            "import model \"models/linear.onnx\" as scorer effects: local_inference\n\n\
+             effect local_inference:\n    cost: $0.01\n\n\
+             public agent score(a: Float, b: Float) -> List<Float>:\n    return scorer(Tensor.float32([a, b], [1, 2])).to_list()\n",
+        )
+        .unwrap();
+        let path = app.join("main.cor");
+        std::fs::write(&path, "import \"../shared/scoring\" use score\n\nagent main() -> List<Float>:\n    return score(1.0, 1.0)\n").unwrap();
+        let said = match corvid_driver::build_native_to_disk(&path, &[]) {
+            Ok(built) => format!("{:?}", built.diagnostics),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(said.contains("outside the program's directory"), "{said}");
+    }
+
     #[test]
     fn a_shape_that_does_not_fit_is_a_compile_error() {
         let main = format!(

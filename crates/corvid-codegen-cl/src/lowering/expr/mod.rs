@@ -60,6 +60,29 @@ pub(in crate::lowering) fn set_runtime_may_hold(
     builder.ins().store(MemFlags::trusted(), byte, address, 0);
 }
 
+/// The key a model call finds its model by: empty for the program's own
+/// file, or the importing module's path from the program's root (native
+/// local models NL-6, `corvid_ir::module_key`).
+fn model_module_key(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    declared_in: Option<&std::path::Path>,
+    name: &str,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let key = match declared_in {
+        None => String::new(),
+        Some(path) => runtime.root_dir.as_deref().and_then(|root| corvid_ir::module_key(root, path)).ok_or_else(|| {
+            CodegenError::not_supported(
+                format!("the model `{name}` is imported by a module outside the program's directory, so a native build cannot place it"),
+                span,
+            )
+        })?,
+    };
+    super::prompt::emit_string_const(builder, module, runtime, &key, span)
+}
+
 pub(super) fn checked_list_slot(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -1158,7 +1181,7 @@ pub(super) fn lower_expr(
             // NL-2c: a model with several outputs answers with its
             // `Outputs` record, built by the runtime from the record's
             // decode plan.
-            IrCallKind::Model { name, declared_in: None }
+            IrCallKind::Model { name, declared_in }
                 if matches!(expr.ty, Type::Tensor { .. })
                     || matches!(expr.ty, Type::Struct(id) if crate::model_outputs_record::is_model_outputs_record(id)) =>
             {
@@ -1186,7 +1209,7 @@ pub(super) fn lower_expr(
                 let inputs_ptr = builder.ins().stack_addr(I64, slot, 0);
                 let count = builder.ins().iconst(I64, inputs.len() as i64);
                 let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
-                let declared_in = super::prompt::emit_string_const(builder, module, runtime, "", expr.span)?;
+                let declared_in = model_module_key(builder, module, runtime, declared_in.as_deref(), name, expr.span)?;
                 if holds {
                     set_runtime_may_hold(builder, module, runtime, true);
                 }
@@ -1216,13 +1239,13 @@ pub(super) fn lower_expr(
             // NL-3a: `tok.encode(text)`, `tok.decode(ids)` and
             // `tok.count(text)` on a tokenizer the program's own file
             // imports, through the runtime's tokenizer path.
-            IrCallKind::Tokenizer { name, operation, declared_in: None } => {
+            IrCallKind::Tokenizer { name, operation, declared_in } => {
                 let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
                 let (input, borrowed) = lower_container_maybe_borrowed(
                     builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
                 )?;
                 let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
-                let declared_in = super::prompt::emit_string_const(builder, module, runtime, "", expr.span)?;
+                let declared_in = model_module_key(builder, module, runtime, declared_in.as_deref(), name, expr.span)?;
                 let index = match operation {
                     corvid_models::TokenizerOperation::Encode => 0,
                     corvid_models::TokenizerOperation::Decode => 1,
@@ -1272,7 +1295,7 @@ pub(super) fn lower_expr(
                 }
                 Ok(vector)
             }
-            IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::TranscribeHosted { .. } => {
+            IrCallKind::Model { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::TranscribeHosted { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
             IrCallKind::ClosureLocal { local_id, signature } if crate::native_callback_type(signature) => {

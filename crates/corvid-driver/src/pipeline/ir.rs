@@ -80,7 +80,7 @@ pub fn compile_program_at_path(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    let ir = lower_driver_file(&file, &resolved, &typechecked.result)?;
+    let ir = lower_driver_file(&file, &resolved, &typechecked.result, Some(source_path))?;
     let typechecked = typechecked.result;
     Ok(CompiledProgram {
         file,
@@ -128,5 +128,5 @@ pub fn compile_to_ir_with_config(
         module_models: std::collections::HashMap::new(),
         config: config.cloned(),
     };
-    lower_driver_file(&file, &resolved, &typechecked)
+    lower_driver_file(&file, &resolved, &typechecked, None)
 }

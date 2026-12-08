@@ -171,6 +171,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// NL-2b), with the JSON to install, or `None` when it imports none.
     pub register_local_models: FuncId,
     pub local_models_declaration: Option<String>,
+    /// The program's root directory, from which a module's models are
+    /// keyed (native local models NL-6).
+    pub root_dir: Option<std::path::PathBuf>,
     /// `corvid_model_call(alias, declared_in, inputs, count) -> tensor`.
     pub model_call: FuncId,
     /// `corvid_model_call_record(alias, declared_in, inputs, count, plan,

@@ -1137,6 +1137,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         register_traces: register_traces_id,
         register_local_models: register_local_models_id,
         local_models_declaration: None,
+        root_dir: None,
         model_call: model_call_id,
         model_call_record: model_call_record_id,
         tokenizer_calls,
