@@ -38,6 +38,7 @@ mod failure_values;
 mod parameter_refinements;
 mod prompt_json;
 mod tool_json;
+mod uncertain_values;
 
 /// Compile source text all the way down to IR. Panics on any frontend
 /// error — tests should pass clean programs.

@@ -175,3 +175,36 @@ agent main(topic: String) -> Stream<String>:
     );
     assert_eq!(ty("parts"), "Stream<String>");
 }
+
+/// `value.confidence()` is a plain `Float`, read from a value that
+/// carries one; a plain value has no such method (CV-3).
+#[test]
+fn confidence_is_read_only_from_a_value_that_carries_one() {
+    let ty = local_types(
+        "\
+agent main(ticket: String) -> Float:
+    label = classify(ticket)
+    sure = label.confidence()
+    shouted = label.to_upper().confidence()
+    return sure
+",
+    );
+    assert_eq!(ty("sure"), "Float");
+    assert_eq!(ty("shouted"), "Float");
+
+    let src = format!(
+        "{DECLS}\
+agent main(ticket: String) -> Float:
+    return ticket.confidence()
+"
+    );
+    let (_, _, checked) = checked_with_file(&src);
+    assert!(
+        matches!(
+            checked.errors.as_slice(),
+            [crate::errors::TypeError { kind: crate::errors::TypeErrorKind::UnknownMethod { method, .. }, .. }] if method == "confidence"
+        ),
+        "a plain value has no confidence: {:?}",
+        checked.errors
+    );
+}

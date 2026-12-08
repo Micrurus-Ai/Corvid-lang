@@ -164,6 +164,10 @@ struct Lowerer<'a> {
     /// value; this and the declared types (`remap_struct_type_deep`) are
     /// the two places that say so.
     types: std::borrow::Cow<'a, HashMap<Span, Type>>,
+    /// The checker's own expression types, `Uncertain` kept. Read only to
+    /// resolve a builtin method, since `value.confidence()` exists on the
+    /// wrapper and not on the value inside it.
+    checked_types: &'a HashMap<Span, Type>,
     /// Per-receiver-type method side-table from the
     /// resolver. `lower_file` walks `Decl::Extend` blocks and looks
     /// up each method's allocated DefId here so the IR emits methods
@@ -248,6 +252,7 @@ impl<'a> Lowerer<'a> {
             symbols: &resolved.symbols,
             bindings: &resolved.bindings,
             types: types_without_uncertain(&checked.types),
+            checked_types: &checked.types,
             methods: &resolved.methods,
             variant_owners: &resolved.variant_owners,
             confidence_gates: HashMap::new(),
@@ -2700,7 +2705,7 @@ impl<'a> Lowerer<'a> {
         field: &Ident,
         args: &[Expr],
     ) -> Option<IrExprKind> {
-        let recv_ty = self.types.get(&target.span())?;
+        let recv_ty = self.checked_types.get(&target.span())?;
         // The checker's own lookup, which looks through a grounded
         // receiver (grounded methods GM-1).
         let (sig, _) = corvid_types::builtin_method_on(recv_ty, &field.name)?;

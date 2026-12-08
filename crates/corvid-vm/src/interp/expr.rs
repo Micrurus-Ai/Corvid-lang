@@ -847,6 +847,11 @@ pub(super) fn eval_builtin_method(
             InterpErrorKind::Other("a JSON method was evaluated without its checked type".into()),
             span,
         )),
+        // Read from the wrapped receiver, before it is read as its type.
+        Confidence => Err(InterpError::new(
+            InterpErrorKind::Other("`confidence()` was evaluated on a value already read as its type".into()),
+            span,
+        )),
 
         _ if kind.is_decimal() => super::decimal::eval_decimal_method(kind, &recv, &args, span),
         _ if kind.is_time() => super::time::eval_time_method(kind, &recv, &args, span),

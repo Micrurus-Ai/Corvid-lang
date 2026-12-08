@@ -319,6 +319,11 @@ pub enum BuiltinMethodKind {
     /// non-finite Float, which has no JSON form. A receiver that
     /// contains `Tainted` data returns `Tainted<String>`.
     JsonEncode,
+    /// `Uncertain<T>.confidence() -> Float`, and on a
+    /// `Grounded<T>`: how sure a model was of the value, from 0 to 1, at
+    /// the least confidence of what it was computed from (confidence on
+    /// values CV-3). A plain value has no such method.
+    Confidence,
 
     // ----- text encoding and UUIDs (B03) --------------------------
     //
@@ -1082,6 +1087,7 @@ pub const BUILTIN_METHOD_NAMES: &[&str] = &[
     "body",
     "bytes",
     "ceil",
+    "confidence",
     "contains",
     "contains_key",
     "contains_regex",
@@ -1195,6 +1201,11 @@ pub fn closest_builtin_method(receiver: &Type, name: &str) -> Option<&'static st
 /// The source name of the builtin method `kind` on `receiver`, such as
 /// `unwrap_or`, for a message about the call. IR keeps only the kind.
 pub fn builtin_method_name(receiver: &Type, kind: BuiltinMethodKind) -> Option<&'static str> {
+    // `confidence` exists only on a wrapper, which lowering reads as the
+    // value inside it, so the receiver's type alone does not find it.
+    if kind == BuiltinMethodKind::Confidence {
+        return Some("confidence");
+    }
     BUILTIN_METHOD_NAMES
         .iter()
         .copied()
@@ -1583,6 +1594,9 @@ pub fn builtin_method(receiver: &Type, name: &str) -> Option<BuiltinMethodSig> {
         // refuses types with no JSON form (it can see record fields,
         // this table cannot) and marks a Tainted-bearing result.
         (_, "to_json") => sig(JsonEncode, vec![], Type::String),
+
+        // Only a value that carries a confidence can be asked for it.
+        (Type::Uncertain(_) | Type::Grounded(_), "confidence") => sig(Confidence, vec![], Type::Float),
 
         _ => None,
     }

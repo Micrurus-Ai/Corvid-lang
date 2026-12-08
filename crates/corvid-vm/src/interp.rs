@@ -756,6 +756,11 @@ impl<'ir> Interpreter<'ir> {
                     Ok(v) => v,
                     Err(v) => return Ok(ExprFlow::Propagate(v)),
                 };
+                // `value.confidence()` reads what rides on the value, so
+                // it is answered before the receiver is read as its type.
+                if matches!(kind, corvid_types::BuiltinMethodKind::Confidence) {
+                    return Ok(ExprFlow::Value(Value::Float(value_confidence(&recv))));
+                }
                 let mut arg_vals = Vec::with_capacity(args.len());
                 for a in args {
                     match self.eval_expr(a).await?.into_value() {
@@ -767,6 +772,20 @@ impl<'ir> Interpreter<'ir> {
                 // grounded runs on the plain values, and its result is
                 // grounded by the receiver's and the arguments' sources.
                 let mut grounded_by: Option<(crate::ProvenanceChain, f64)> = None;
+                // Confidence on values CV-3: the least confidence carried
+                // with no source (no retrieval in its chain) by the receiver and the arguments. A
+                // call typed plain gives a result that unsure, as an
+                // operator on them does. A method call once dropped it,
+                // so `classify(x).to_upper()` passed a confidence gate
+                // that `classify(x)` did not.
+                let mut unsure_by = 1.0_f64;
+                for value in std::iter::once(&recv).chain(arg_vals.iter()) {
+                    if let Value::Grounded(carried) = value {
+                        if !carried.provenance.has_retrieval() {
+                            unsure_by = unsure_by.min(carried.confidence);
+                        }
+                    }
+                }
                 let (recv, arg_vals) = if matches!(expr.ty, Type::Grounded(_)) {
                     let mut plain = |value: Value| match value {
                         grounded @ Value::Grounded(_) => {
@@ -893,6 +912,14 @@ impl<'ir> Interpreter<'ir> {
                     (ExprFlow::Value(value), Some((sources, least))) => Ok(ExprFlow::Value(Value::Grounded(
                         crate::value::GroundedValue::with_confidence(value, sources, least),
                     ))),
+                    // `Nothing`, a function and a stream are not values a
+                    // confidence rides on, as in the checker's rule.
+                    (ExprFlow::Value(value), None)
+                        if unsure_by < 1.0
+                            && !matches!(value, Value::Nothing | Value::Closure(_) | Value::Stream(_) | Value::Grounded(_)) =>
+                    {
+                        Ok(ExprFlow::Value(effect_compose::with_value_confidence(value, unsure_by)))
+                    }
                     (flow, _) => Ok(flow),
                 }
             },

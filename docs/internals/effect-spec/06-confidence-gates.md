@@ -114,7 +114,7 @@ agent auto_refund_bot(text: String, id: String, amount: Float) -> Receipt:
 ```
 
 Compile-time:
-- `classify_request` returns a plain `String` with unknown confidence (default 1.0 in absence of annotations).
+- `classify_request` is called at `Uncertain<String>`: the answer carries the confidence the model reported, capped by what the prompt's effect declares (1.0 when it declares none).
 - `issue_refund`'s trust composes as `autonomous_if_confident(0.90)`; static composition gives the agent trust level `autonomous_if_confident(0.90)`.
 - `@trust(autonomous)` — the checker treats the gated level as `autonomous` for this comparison. Compiles.
 
@@ -122,7 +122,36 @@ Runtime invocation 1: classify_request returns with confidence 0.95. The gate do
 
 Runtime invocation 2: classify_request returns with confidence 0.75. The gate fires. The runtime raises `ApprovalRequired { threshold: 0.90, observed: 0.75 }`. The caller's approver hook handles it — prompts the human, times out, or auto-rejects per policy.
 
-## 7. Implementation references
+## 7. Reading a confidence in a program
+
+A model's answer has the type `Uncertain<T>`, and so does what is computed from it: an operator, a built-in method, a field, an index, a loop item or a name bound by a pattern. `value.confidence()` reads the number, a `Float` from 0 to 1, at the least confidence of what went in. A grounded value answers too. A plain value has no such method, so asking is a compile error.
+
+```corvid
+# expect: compile
+effect model_answer:
+    confidence: 0.9
+
+effect paging:
+    trust: autonomous_if_confident(0.8)
+
+prompt classify(ticket: String) -> String uses model_answer:
+    """Classify {ticket}"""
+
+tool page_on_call(priority: String) -> String uses paging
+
+@trust(autonomous)
+agent triage(ticket: String) -> String:
+    priority = classify(ticket)
+    if priority.confidence() < 0.5:
+        return "needs a person"
+    return page_on_call(priority.to_upper())
+```
+
+The gate on `page_on_call` reads the confidence of `priority.to_upper()`, which is the answer's. Until 2026-12-08 a built-in method's result dropped it on the interpreter, so that call passed the gate where `page_on_call(priority)` did not.
+
+Limits today, each to be widened ([confidence on values](../../proposals/confidence-on-values.md)): a program that calls `confidence()` runs on the interpreter, and `corvid build` refuses it by name (CV-4); `Uncertain<T>` cannot be written in a signature yet; a compiled binary's gate reads the prompt's declared confidence, not the model's own.
+
+## 8. Implementation references
 
 - AST variant: `DimensionValue::ConfidenceGated` in [../../crates/corvid-ast/src/effect.rs](../../crates/corvid-ast/src/effect.rs).
 - IR field: `IrTool::confidence_gate: Option<f64>` in [../../crates/corvid-ir/src/types.rs](../../crates/corvid-ir/src/types.rs).

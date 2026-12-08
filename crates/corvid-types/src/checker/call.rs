@@ -1146,7 +1146,8 @@ impl<'a> Checker<'a> {
             // operand does, and a tainted argument taints it.
             let mut grounded_call = through_grounded;
             let mut tainted_call = through_tainted;
-            let uncertain_call = std::cell::Cell::new(through_uncertain);
+            // The confidence read out of a value is a plain number.
+            let uncertain_call = std::cell::Cell::new(through_uncertain && sig.kind != crate::builtin_methods::BuiltinMethodKind::Confidence);
             let wrapped = |ret: Type, grounded: bool, tainted: bool| {
                 let ret = if grounded { crate::builtin_methods::grounded_method_result(ret) } else { ret };
                 let ret = if uncertain_call.get() { ret.uncertain() } else { ret };
