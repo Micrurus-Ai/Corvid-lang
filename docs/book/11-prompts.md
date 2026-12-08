@@ -338,10 +338,12 @@ agent overnight(ticket: String) -> String:
   It writes `{"outcome": "wait", "until_ms", "reason"}` to the file named by
   `CORVID_JOB_OUTCOME`, or to standard error when that is unset, and
   exits with status 75. Naming only one of the two variables, or a queue
-  that cannot be opened, stops the binary before it starts. The worker does
-  not launch compiled binaries yet: `corvid jobs` still runs each job on the
-  interpreter. The compiled job runner and the worker's native executor are
-  [planned](../proposals/native-durable-jobs.md).
+  that cannot be opened, stops the binary before it starts. With
+  `[jobs] run = "native"` in `corvid.toml`, `corvid jobs run` builds the
+  program's job runner (`corvid build --target=jobs`) and runs each job this
+  way, one process per job ([job runners](../reference/cli.md#job-runners)).
+  `corvid schedule run` follows the same setting; `corvid serve` still runs its jobs on the
+  interpreter.
 - A prompt that calls functions sends each model turn as its own batch: the job
   waits for the turn's answer, runs the functions it asks for, journals their
   results, then sends the next turn. Each turn has its own custom id, so none is

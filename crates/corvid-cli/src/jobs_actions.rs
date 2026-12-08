@@ -61,23 +61,35 @@ pub(crate) fn check_enqueue(ir: &IrFile, task: &str, payload: &serde_json::Value
 }
 
 /// The workers' executor: a job whose task names an action runs through
-/// the action path; any other job runs as before.
+/// the action path, on the interpreter; any other job runs on the tier the
+/// project chose, the interpreter's executor unless `plain` is given.
 pub(crate) struct ActionJobExecutor {
     ir: Arc<IrFile>,
     actions: Vec<Arc<ActionEndpoint>>,
     agents: DefaultJobRuntimeExecutor,
+    plain: Option<Arc<dyn JobRuntimeExecutor>>,
 }
 
 impl ActionJobExecutor {
     pub(crate) fn new(ir: Arc<IrFile>, agents: DefaultJobRuntimeExecutor) -> anyhow::Result<Self> {
-        Ok(Self { actions: catalog(&ir)?, ir, agents })
+        Ok(Self { actions: catalog(&ir)?, ir, agents, plain: None })
+    }
+
+    /// Run every job that names no action with `plain` (native durable jobs
+    /// ND-3: the compiled job runner).
+    pub(crate) fn with_plain_jobs(mut self, plain: Arc<dyn JobRuntimeExecutor>) -> Self {
+        self.plain = Some(plain);
+        self
     }
 }
 
 impl JobRuntimeExecutor for ActionJobExecutor {
     fn execute(&self, runtime: &Runtime, job: &QueueJob) -> Result<JobOutcome, RuntimeError> {
         let Some(endpoint) = self.actions.iter().find(|a| a.name == job.task) else {
-            return self.agents.execute(runtime, job);
+            return match &self.plain {
+                Some(plain) => plain.execute(runtime, job),
+                None => self.agents.execute(runtime, job),
+            };
         };
         let failure = |kind: &str, detail: String| JobOutcome::Failure {
             failure_kind: kind.to_string(),

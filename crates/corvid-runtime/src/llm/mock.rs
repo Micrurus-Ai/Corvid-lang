@@ -200,7 +200,9 @@ pub struct EnvVarMockAdapter {
     latencies_ms: Mutex<HashMap<String, VecDeque<u64>>>,
     usage: TokenUsage,
     /// The batches checked in this process (batch requests BR-3): each is
-    /// running, 0 of 1, on its first check, and answered after.
+    /// running, 0 of 1, on its first check, and answered after. With
+    /// `CORVID_TEST_MOCK_LLM_BATCH_STATE`, the checks are kept in that
+    /// directory instead, across processes.
     batches_checked: Mutex<std::collections::HashSet<String>>,
     /// `CORVID_TEST_MOCK_LLM_CONFIDENCE`: a JSON object mapping a prompt's
     /// name, or `prompt@model` for one model's answers, to the confidence
@@ -477,7 +479,22 @@ impl crate::llm::batch::BatchApi for EnvVarMockAdapter {
 
     fn check<'a>(&'a self, req: &'a LlmRequestRef<'a>, batch_id: &'a str, _custom_id: &'a str) -> BoxFuture<'a, Result<crate::llm::batch::BatchState, RuntimeError>> {
         Box::pin(async move {
-            if self.batches_checked.lock().unwrap().insert(batch_id.to_string()) {
+            // `CORVID_TEST_MOCK_LLM_BATCH_STATE` names a directory that keeps
+            // the batches checked across processes, so a batch a job's first
+            // run checked is answered in its next, as a compiled job runner
+            // runs each job in a process of its own (native durable jobs).
+            let first_check = match std::env::var_os("CORVID_TEST_MOCK_LLM_BATCH_STATE") {
+                Some(dir) => {
+                    let mark = std::path::Path::new(&dir).join(batch_id.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_"));
+                    let first = !mark.exists();
+                    if first {
+                        std::fs::write(&mark, b"checked").map_err(|error| RuntimeError::Other(format!("the test batch state cannot be kept: {error}")))?;
+                    }
+                    first
+                }
+                None => self.batches_checked.lock().unwrap().insert(batch_id.to_string()),
+            };
+            if first_check {
                 return Ok(crate::llm::batch::BatchState::Running { finished: Some(0), total: Some(1) });
             }
             Ok(crate::llm::batch::BatchState::Answered(self.call(req).await?))

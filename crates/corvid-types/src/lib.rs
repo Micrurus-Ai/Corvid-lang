@@ -39,7 +39,7 @@ pub use checker::{
 };
 pub use config::{
     CorvidConfig, CustomDimensionConfig, CustomDimensionMeta, DimensionConfigError,
-    DimensionValueType, EffectSystemConfig, PackagePolicyConfig, BUILTIN_DIMENSION_NAMES,
+    DimensionValueType, EffectSystemConfig, JobTier, JobsConfig, PackagePolicyConfig, BUILTIN_DIMENSION_NAMES,
 };
 pub use determinism::{
     classify_call_target, NondeterminismSource, NondeterministicBuiltin,

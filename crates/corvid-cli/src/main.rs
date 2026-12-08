@@ -88,6 +88,7 @@ mod act_remote;
 mod act_run;
 mod action_calls;
 mod jobs_actions;
+mod native_jobs;
 mod request_text;
 mod serve_auth;
 mod serve_cmd;

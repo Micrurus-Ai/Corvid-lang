@@ -96,7 +96,18 @@ The outcome goes to the file `CORVID_JOB_OUTCOME` names, or to standard error wi
 
 A refusal exits 1. An agent that fails while it runs exits non-zero with its message on standard error and leaves no record; the worker records that as the job's failure. An agent whose parameters or result have no native JSON form is refused as `NativeUnsupported`, naming the type. A runner started outside a job stops before it runs.
 
-Not yet: `corvid jobs` and `corvid serve` still run every job on the interpreter. Choosing where a project's jobs run (`[jobs] run = "native"`), and the worker launching this runner, come next. See [native durable jobs](../proposals/native-durable-jobs.md).
+To have `corvid jobs run` and `corvid schedule run` use the runner, declare it in `corvid.toml`:
+
+```toml
+[jobs]
+run = "native"
+```
+
+The worker then builds the runner when it starts and runs every job that names no action in a process of its own. A job naming an action still runs through the action path on the interpreter. A program native code cannot compile is refused when the worker starts, naming why. Leaving the setting out, or writing `run = "interpreter"`, runs jobs on the interpreter. Both tiers give a job the same outcome. A job whose process ends without a record, a crash or an agent's failure, fails as `AgentNative` with the end of what it wrote to standard error, and the worker goes on to the next job.
+
+`corvid schedule run` builds its worker the same way, so scheduled jobs follow the setting too.
+
+Not yet: `corvid serve`'s durable runs still run on the interpreter. `corvid jobs run` takes no tools library, so a program that calls its own Rust tools cannot choose `native`. See [native durable jobs](../proposals/native-durable-jobs.md).
 
 ### Web packages
 

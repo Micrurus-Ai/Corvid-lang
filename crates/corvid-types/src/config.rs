@@ -67,6 +67,44 @@ pub struct CorvidConfig {
     /// them from the project's `answers/` files, offline and free;
     /// `"live"`, or no setting, asks the configured model.
     pub models: ModelsConfig,
+    /// Native durable jobs ND-3: `[jobs] run`, the tier a worker runs the
+    /// project's durable jobs on.
+    pub jobs: JobsConfig,
+}
+
+/// `[jobs]`: how a worker runs the project's durable jobs. An unknown key
+/// is an error, so a misspelled setting never leaves jobs on a tier nobody
+/// chose.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct JobsConfig {
+    /// `"interpreter"` or `"native"`; read by [`JobsConfig::tier`].
+    pub run: Option<String>,
+}
+
+/// The tier a worker runs durable jobs on. Both give a job the same
+/// outcome, refusals and result fingerprint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobTier {
+    /// The interpreter, which runs every program.
+    Interpreter,
+    /// The program's compiled job runner (`corvid build --target=jobs`),
+    /// one process per job.
+    Native,
+}
+
+impl JobsConfig {
+    /// The declared tier, `Interpreter` when the setting is left out (as
+    /// before ND-3), or why the value is not one of the two.
+    pub fn tier(&self) -> Result<JobTier, String> {
+        match self.run.as_deref() {
+            None | Some("interpreter") => Ok(JobTier::Interpreter),
+            Some("native") => Ok(JobTier::Native),
+            Some(other) => Err(format!(
+                "`[jobs] run = \"{other}\"` is not a tier; write `\"native\"` to run each job as compiled code, or `\"interpreter\"` to run it on the interpreter"
+            )),
+        }
+    }
 }
 
 /// B21: parsed `[models]` table. An unknown key is an error, so a misspelled

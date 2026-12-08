@@ -41,7 +41,7 @@ agent overnight(tickets: List<Ticket>) -> Int:
 - **The job runner.** `corvid build --target=jobs` compiles the program into one binary that runs any agent a job may name. It reads the task name and its JSON arguments, decodes the arguments by the agent's parameter types through the typed-JSON plan the catalog already uses, and writes the result as JSON. An action's body is never run this way, as on the interpreter: actions keep their own path, which checks input and `requires`.
 - **Bound to its job.** The worker passes the queue's location and the job's id to the runner (`CORVID_JOB_QUEUE`, `CORVID_JOB_ID`). The runner's runtime binds itself with the same `with_durable_job`, so its journal is the same rows in the same queue database. A job may start on the interpreter and resume natively, or the reverse, and still repeat nothing.
 - **Waiting is an outcome, not a failure.** When the runtime raises `JobWaiting`, the runner exits with a distinct status and writes `{"wait_until_ms", "reason"}`. The worker maps that to `JobOutcome::Wait`, exactly as `DefaultJobRuntimeExecutor` maps the interpreter's error. Any other failure is the job's failure, with the runtime's message.
-- **No hidden default.** A project chooses where its jobs run: `[jobs] run = "native"` or `"interpreter"` in `corvid.toml`, declared once. A program that cannot compile natively refuses `native` when the worker starts, naming the reason `native_ability` gives, rather than silently running on the interpreter.
+- **Native is chosen in source.** A project opts into native jobs with `[jobs] run = "native"` in `corvid.toml`, declared once. A program that cannot compile natively is refused when the worker starts, naming the reason `native_ability` gives, rather than running on the interpreter instead. Leaving the setting out keeps jobs on the interpreter, the tier that runs every program, as before. (Amended 2026-12-09 by ND-3. This was first written as a required declaration. It is not a consequential policy under "No hidden defaults": both tiers give every job the same outcome, refusals and fingerprint, ND-2's parity test shows it, and nothing about security, privacy, tenancy, cost or access changes with the tier. `[run] target` chooses `corvid run`'s tier the same way. Requiring it would break every existing project's worker for no safety gained. A value that names no tier is refused.)
 
 ## Alternatives considered
 
@@ -66,9 +66,18 @@ agent overnight(tickets: List<Ticket>) -> Int:
   - *The runtime makes the refusals; the compiler writes the table.* `main` hands the runtime a table of the program's agents, taken before codegen lifts anything into agents of its own: the runnable ones by position, the actions' bodies, and those native code cannot run, with why. `corvid_job_select` makes every refusal through `corvid_runtime::job_arguments`, the same functions the interpreter's executor now calls, and answers with the agent's position. Each argument is decoded by its parameter's plan, strictly (`corvid_job_argument`), and the result is recorded by its declared type's plan (`corvid_job_succeeded`).
   - *The outcome is a `JobOutcome` record.* It uses the same file as ND-1's wait. A refusal exits 1, a skip or success 0, a wait 75. An agent that fails while it runs exits non-zero with no record, and the worker records that as the job's failure (ND-3).
   - *An agent native code cannot run is refused by name* (`NativeUnsupported`, naming the type). The rest of the program still builds.
-- [ ] ND-3. The worker's native executor and `[jobs] run`, with the refusal when the program cannot compile natively. Tests:
-  - a job enqueued, waiting on a batch and resumed natively, answered from the journal, with the provider asked once;
-  - a crash in one job's process recorded as that job's failure while the worker keeps running.
+- [x] ND-3. The worker's native executor and `[jobs] run`, with the refusal when the program cannot compile natively. Done 2026-12-09 for `corvid jobs run` and `corvid schedule run`, which build their worker from one function (`job_worker`, from #368).
+  - It builds the runner when it starts and runs every job that names no action in its own process. Actions keep their path on the interpreter.
+  - A run that ends without an outcome record is the job's failure (`AgentNative`), with the end of its standard error.
+  - Tests in `crates/corvid-cli/tests/native_jobs.rs`:
+    - a job enqueued, waiting on a batch and resumed natively, answered from the journal, with the provider asked once;
+    - a crash in one job's process recorded as that job's failure while the worker keeps running;
+    - an unknown tier refused;
+    - no setting runs on the interpreter.
+- [ ] Widen native jobs, filed by ND-3:
+  - `corvid serve`'s durable runs still use the interpreter;
+  - `corvid jobs run` takes no `--with-tools-lib`, so a program that calls its own tools cannot choose native jobs;
+  - a program with an action taking a `Caller` cannot compile natively at all, though the runner never runs an action's body.
 
 ## Not in scope
 
