@@ -78,6 +78,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub bytes_operations: HashMap<crate::bytes_methods::BytesOperation, FuncId>,
     /// `corvid_json_decode_typed`: `T.from_json` through a compiler-written decode plan.
     pub json_decode_typed: FuncId,
+    /// `corvid_job_select`: the compiled job runner's agent, by its position
+    /// in the runner's table, after every refusal (native durable jobs ND-2).
+    pub job_select: FuncId,
+    /// `corvid_job_argument`: the selected agent's argument, decoded by its
+    /// parameter type's plan.
+    pub job_argument: FuncId,
+    /// `corvid_job_succeeded`: records the job's result and its fingerprint.
+    pub job_succeeded: FuncId,
     /// `corvid_json_encode_typed`: `value.to_json()` through the same plan.
     pub json_encode_typed: FuncId,
     /// `corvid_json_encode_tool_argument`: one argument of a runtime call

@@ -105,6 +105,20 @@ pub(crate) unsafe fn native_value_from_json_checked(
         .map_err(|error| error.message().to_string())
 }
 
+/// A native value of the plan's root type as its public JSON, for a
+/// runtime export that records the value rather than returning its text
+/// (a compiled job runner's result).
+///
+/// # Safety
+/// `value` must be a live value of the plan's root type; `plan`,
+/// `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn native_value_to_json(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<J, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
+}
+
 /// A model's reply to a native prompt, read as the plan's root type with
 /// the public mapping, as the interpreter's prompt reads it
 /// (`corvid_public_json::model_reply`, then the decoder ignoring

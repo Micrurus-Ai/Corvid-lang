@@ -191,6 +191,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for operation in crate::bytes_methods::BytesOperation::all() {
         bytes_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
     }
+    // A compiled job runner's calls (native durable jobs ND-2):
+    // corvid_job_select(table) -> agent index; corvid_job_argument(index,
+    // plan, plan_len, typeinfos) -> value; corvid_job_succeeded(value,
+    // plan, plan_len, typeinfos) -> 0.
+    let job_select = declare_word_import("corvid_job_select", 1)?;
+    let job_argument = declare_word_import("corvid_job_argument", 4)?;
+    let job_succeeded = declare_word_import("corvid_job_succeeded", 4)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
     for _ in 0..6 {
@@ -1100,6 +1107,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         bytes_operations,
         tensor_operations,
         json_decode_typed: json_decode_typed_id,
+        job_select,
+        job_argument,
+        job_succeeded,
         runtime_call: runtime_call_id,
         json_encode_typed: json_encode_typed_id,
         json_encode_tool_argument,

@@ -720,7 +720,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
 /// grounded number is a heap value in native code (grounded methods
 /// GM-4a): its number is read out and the value released, and it is shown
 /// as its plain type. Every other result is shown as it is.
-fn shown_result<'a>(
+pub(super) fn shown_result<'a>(
     builder: &mut FunctionBuilder<'_>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,

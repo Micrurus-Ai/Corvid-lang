@@ -80,6 +80,18 @@ use corvid_ir::IrFile;
 use cranelift_module::{DataDescription, Linkage, Module};
 use std::path::{Path, PathBuf};
 
+/// What a compiled object's `main` runs, if it has one.
+#[derive(Clone, Copy, Debug)]
+pub enum ObjectEntry<'a> {
+    /// No `main`: a library, called through its exported agents.
+    Library,
+    /// A `main` that runs this agent with its command-line arguments.
+    Agent(&'a str),
+    /// A `main` that runs whichever agent its durable job names, with the
+    /// job's arguments (native durable jobs ND-2).
+    JobRunner,
+}
+
 /// Compile `ir` to a relocatable object file at `object_path`. If
 /// `entry_agent_name` is provided, the object exports a `corvid_entry`
 /// trampoline symbol pointing at that agent — the C shim's link target.
@@ -93,6 +105,23 @@ pub fn compile_to_object(
     // True for library targets (cdylib/staticlib): tool calls dispatch
     // through the runtime registry so the binary links without the
     // host's tools. False for native binaries (linked tool wrappers).
+    tools_via_registry: bool,
+) -> Result<(), CodegenError> {
+    let entry = match entry_agent_name {
+        Some(name) => ObjectEntry::Agent(name),
+        None => ObjectEntry::Library,
+    };
+    compile_object(ir, module_name, object_path, entry, embedded_descriptor, embedded_attestation, tools_via_registry)
+}
+
+/// [`compile_to_object`] for any [`ObjectEntry`].
+fn compile_object(
+    ir: &IrFile,
+    module_name: &str,
+    object_path: &Path,
+    entry: ObjectEntry<'_>,
+    embedded_descriptor: Option<&[u8]>,
+    embedded_attestation: Option<&[u8]>,
     tools_via_registry: bool,
 ) -> Result<(), CodegenError> {
     if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some()) {
@@ -159,7 +188,7 @@ pub fn compile_to_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry_agent_name, tools_via_registry, connector_specs.as_deref())?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref())?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }
@@ -215,6 +244,31 @@ pub fn build_native_to_disk(
     // dispatch calls the typed `__corvid_tool_<name>` wrapper directly.
     compile_to_object(ir, module_name, &object_path, Some(&entry.name), None, None, false)?;
     link::link_binary(&object_path, &entry.name, &out_bin, extra_tool_libs)?;
+    Ok(out_bin)
+}
+
+/// Compile + link `ir` into a job runner at `bin_path` (native durable
+/// jobs ND-2): one binary, bound to a durable job by `CORVID_JOB_QUEUE`
+/// and `CORVID_JOB_ID`, that runs whichever agent the job names with the
+/// job's arguments and records the job's outcome for its worker.
+/// `extra_tool_libs` as for [`build_native_to_disk`].
+pub fn build_job_runner_to_disk(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+) -> Result<PathBuf, CodegenError> {
+    let out_bin = link::binary_path_for(
+        bin_path.parent().unwrap_or(Path::new(".")),
+        bin_path.file_stem().and_then(|s| s.to_str()).unwrap_or("jobs"),
+    );
+    let obj_dir = tempfile::Builder::new()
+        .prefix("corvid-obj-")
+        .tempdir()
+        .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
+    let object_path = obj_dir.path().join(format!("{module_name}.o"));
+    compile_object(ir, module_name, &object_path, ObjectEntry::JobRunner, None, None, false)?;
+    link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }
 
