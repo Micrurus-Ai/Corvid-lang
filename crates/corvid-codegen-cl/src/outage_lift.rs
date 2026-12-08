@@ -43,7 +43,19 @@ use std::collections::{BTreeMap, HashSet};
 /// `ir` with every liftable failing `match` arm lifted, or `None` when
 /// there is nothing to lift.
 pub fn lift_failing_arms(ir: &IrFile) -> Option<IrFile> {
-    let plan = OutagePlan::for_file(ir);
+    lift_arms(ir, false)
+}
+
+/// The same, for a library build, where an operation that can trap (integer
+/// arithmetic, a list read, a Decimal operation, ...) also fails, and its
+/// arm or guard is lifted so the failure unwinds to the host (library
+/// failures LF-4).
+pub fn lift_failing_arms_in_library(ir: &IrFile) -> Option<IrFile> {
+    lift_arms(ir, true)
+}
+
+fn lift_arms(ir: &IrFile, library: bool) -> Option<IrFile> {
+    let plan = if library { OutagePlan::for_library(ir) } else { OutagePlan::for_file(ir) };
     let mut lifted = Vec::new();
     let mut agents = ir.agents.clone();
     let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted };
@@ -58,7 +70,7 @@ pub fn lift_failing_arms(ir: &IrFile) -> Option<IrFile> {
     let mut out = ir.clone();
     out.agents = agents;
     out.agents.extend(lifted);
-    Some(lift_failing_arms(&out).unwrap_or(out))
+    Some(lift_arms(&out, library).unwrap_or(out))
 }
 
 /// `ir` with every `parallel:` arm that is not already one call of an
@@ -212,7 +224,7 @@ impl Lifter<'_> {
                 self.expr(scrutinee, owner);
                 for arm in arms {
                     if let Some(guard) = &mut arm.guard {
-                        if self.plan.can_fail(guard) && !self.is_checkable_call(guard) {
+                        if self.plan.can_fail_or_trap(guard) && !self.is_checkable_call(guard) {
                             self.lift(guard, owner);
                         }
                     }
@@ -220,7 +232,7 @@ impl Lifter<'_> {
                     // named is lifted too: in the lifted agent its body
                     // is a statement, where the expansion names each
                     // operand, as it does everywhere else.
-                    if (self.plan.can_fail(&arm.body) && !self.is_checkable_call(&arm.body)) || crate::grounded_number::needs_bound_operands(&arm.body) {
+                    if (self.plan.can_fail_or_trap(&arm.body) && !self.is_checkable_call(&arm.body)) || crate::grounded_number::needs_bound_operands(&arm.body) {
                         self.lift(&mut arm.body, owner);
                     }
                 }
@@ -269,7 +281,7 @@ impl Lifter<'_> {
     /// cannot fail needs no lifting: the call itself can be checked.
     fn is_checkable_call(&self, body: &IrExpr) -> bool {
         matches!(&body.kind, IrExprKind::Call { kind, args, .. }
-            if self.plan.call_can_fail(kind) && args.iter().all(|a| !self.plan.can_fail(a)))
+            if self.plan.call_can_fail(kind) && args.iter().all(|a| !self.plan.can_fail_or_trap(a)))
     }
 
     fn lift(&mut self, body: &mut IrExpr, owner: &Owner) {

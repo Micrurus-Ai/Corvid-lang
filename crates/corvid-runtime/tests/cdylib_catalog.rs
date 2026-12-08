@@ -2199,3 +2199,140 @@ agent shout(value: String) -> String:
         std::mem::forget(lib);
     }
 }
+
+/// A failure in a `match` arm's body or in a guard, inside a library,
+/// returns a runtime error to the host, which keeps running (LF-4): the arm
+/// or guard is lifted into an agent whose operations unwind.
+#[test]
+fn a_failure_in_a_match_arm_or_guard_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent grade(score: Int, bonus: Int) -> String:
+    return match Some(score):
+        Some(s) if s * bonus > 100 -> "over"
+        Some(s) -> (100 / (s - 5)).to_string()
+        None -> "none"
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let failed = |name: &str, args: &str| {
+            let (status, text) = call(name, args);
+            assert_eq!(status, CorvidCallStatus::RuntimeError, "{name}{args}: {text:?}");
+            assert!(text.as_deref().unwrap_or("").contains("runtime error"), "{name}{args}: {text:?}");
+        };
+        failed("grade", "[5, 1]");
+        failed("grade", "[9223372036854775807, 2]");
+        assert_eq!(call("grade", "[10, 1]"), (CorvidCallStatus::Ok, Some("\"20\"".to_string())), "the host is still running");
+        assert_eq!(call("grade", "[60, 2]"), (CorvidCallStatus::Ok, Some("\"over\"".to_string())));
+        std::mem::forget(lib);
+    }
+}
+
+/// A failure in a `parallel:` arm or a `parallel for` body, inside a
+/// library, returns a runtime error to the host, which keeps running
+/// (LF-4): both are lifted into agents, whose operations unwind.
+#[test]
+fn a_failure_in_parallel_work_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+agent halve(n: Int) -> Int:
+    return 100 / n
+
+pub extern "c"
+agent both(a: Int, b: Int) -> Int:
+    parallel:
+        left = halve(a)
+        right = halve(b)
+    return left + right
+
+pub extern "c"
+agent each(a: Int, b: Int) -> Int:
+    out = parallel for n in [a, b], at most 2:
+        100 / n
+    return out[0] + out[1]
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let failed = |name: &str, args: &str| {
+            let (status, text) = call(name, args);
+            assert_eq!(status, CorvidCallStatus::RuntimeError, "{name}{args}: {text:?}");
+            assert!(text.as_deref().unwrap_or("").contains("runtime error"), "{name}{args}: {text:?}");
+        };
+        for agent in ["both", "each"] {
+            failed(agent, "[5, 0]");
+            assert_eq!(call(agent, "[5, 10]"), (CorvidCallStatus::Ok, Some("30".to_string())), "{agent}: the host is still running");
+        }
+        std::mem::forget(lib);
+    }
+}
