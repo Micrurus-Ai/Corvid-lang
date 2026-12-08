@@ -28,6 +28,8 @@ public tool fetch_page(url: String) -> String uses web_content
 
 public tool lookup(question: String) -> String uses retrieval
 
+public tool search(question: String) -> String
+
 public tool send_wire(recipient: String, amount: Float) -> String uses wire
 
 public prompt extract_recipient(page: String) -> String uses web_content:
@@ -57,7 +59,7 @@ fn errors(main: &str) -> Vec<String> {
 /// The agent body under both import forms: `web.name(...)` and a `use`d
 /// bare name.
 fn both_forms(body: &str) -> [String; 2] {
-    let names = "fetch_page, lookup, send_wire, extract_recipient, reword, read_page";
+    let names = "fetch_page, lookup, search, send_wire, extract_recipient, reword, read_page";
     [
         format!("import \"./web\" as web\n\n{PAY}{body}"),
         format!("import \"./web\" use {names}\n\n{PAY}{}", body.replace("web.", "")),
@@ -123,14 +125,34 @@ fn an_imported_tool_needs_the_approval_its_private_effect_requires() {
     assert_compiles("agent run(to: String) -> String:\n    approve SendWire(to, 5.0)\n    return web.send_wire(to, 5.0)\n");
 }
 
-/// What an imported tool marked `data: grounded` returns has the type
-/// `Grounded<String>`: only a grounded value can discard its sources.
-///
-/// Returning it where `Grounded<String>` is declared is still refused,
-/// because the pass that proves a source on every return path does not
-/// look into a module yet. That refuses a correct program rather than
-/// accepting a wrong one, and is filed on the roadmap.
+/// What an imported tool marked `data: grounded` returns is grounded: it
+/// may be returned where a `Grounded<String>` is declared, directly, from
+/// a variable, or after a builtin method, and only a grounded value can
+/// discard its sources.
 #[test]
-fn an_imported_grounded_tools_answer_is_grounded() {
-    assert_compiles("agent run(question: String) -> String:\n    return web.lookup(question).unwrap_discarding_sources()\n");
+fn an_imported_grounded_tools_answer_is_a_proven_source() {
+    assert_compiles("agent run(question: String) -> Grounded<String>:
+    return web.lookup(question)
+");
+    assert_compiles(
+        "agent run(question: String) -> Grounded<String>:
+    found = web.lookup(question)
+    return found.trim()
+",
+    );
+    assert_compiles("agent run(question: String) -> String:
+    return web.lookup(question).unwrap_discarding_sources()
+");
+}
+
+/// An imported tool with no grounded effect is no source, as in one file.
+#[test]
+fn an_imported_plain_tools_answer_is_not_a_source() {
+    for main in both_forms("agent run(question: String) -> Grounded<String>:
+    return web.search(question)
+") {
+        let found = errors(&main);
+        assert!(found.iter().any(|m| m.contains("ungrounded return")), "{main}
+got {found:#?}");
+    }
 }

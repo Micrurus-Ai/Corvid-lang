@@ -17,4 +17,4 @@ Before, this compiled. If you upgrade and a program that imports a module stops 
 - **Grounded results.** The value is a `Grounded<T>`; it still goes wherever a `T` is wanted.
 - **Approval.** A tool whose effect has `trust: human_required` or `supervisor_required` needs `approve ToolName(...)` before the call, even when that effect is private to the module.
 
-Known limit: an agent declared `-> Grounded<T>` cannot yet return an imported grounded tool's answer directly; the check that proves a source on every return path does not look into modules.
+An agent declared `-> Grounded<T>` can return an imported grounded tool's answer, directly or after a builtin method, as it can a local one.

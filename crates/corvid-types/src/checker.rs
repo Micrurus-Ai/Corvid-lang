@@ -430,7 +430,7 @@ fn typecheck_with_everything(
     // actually have a provenance path from a data: grounded source.
     {
         let provenance_violations =
-            crate::effects::check_grounded_returns(file, resolved, &registry);
+            crate::effects::check_grounded_returns(file, resolved, &registry, &c.grounded_imported_calls);
         for violation in provenance_violations {
             c.errors.push(TypeError::with_guarantee(
                 TypeErrorKind::UngroundedReturn {
@@ -552,6 +552,10 @@ struct Checker<'a> {
     /// (`module_effect_registry`). What an imported declaration's effect
     /// row is read against.
     module_registries: Option<&'a HashMap<std::path::PathBuf, crate::effects::EffectRegistry>>,
+    /// The callee position of each call into another module whose result
+    /// is `Grounded<T>`, for the pass that proves a source on every return
+    /// path (`check_grounded_returns`), which cannot read a module itself.
+    grounded_imported_calls: HashSet<Span>,
 
     /// The model files the program imports, opened (B51).
     models: Option<&'a crate::model_table::ModelTable>,
@@ -977,6 +981,7 @@ impl<'a> Checker<'a> {
             untrusted_branch: None,
             pattern_untrusted: false,
             module_registries: None,
+            grounded_imported_calls: HashSet::new(),
             pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,
