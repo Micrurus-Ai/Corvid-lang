@@ -177,6 +177,11 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> *mut c_void {
+    // A failure already held in this statement (an argument outside its
+    // refinement, in a library) means the model is never asked (LF-3c).
+    if super::outage::library_stop_held() {
+        return std::ptr::null_mut();
+    }
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
         top_p: (!top_p.is_nan()).then_some(top_p),

@@ -336,7 +336,9 @@ pub(super) fn lower_prompt_call(
             held
         };
         // Checked before the model is called (parameter refinements PR-2).
-        super::expr::hold_parameter_refinement(builder, module, runtime, &prompt.name, param, v, false, a.span)?;
+        // In a library a hoisted call's failure is held, and the runtime
+        // then never asks the model (LF-3c).
+        super::expr::hold_parameter_refinement(builder, module, runtime, &prompt.name, param, v, runtime.outage_plan.library && checked, a.span)?;
         let pinned = is_string_like_prompt_arg(&a.ty)
             && matches!(&a.kind, IrExprKind::Local { .. })
             && pinned_locals.is_some_and(|set| {

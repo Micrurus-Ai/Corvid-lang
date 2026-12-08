@@ -398,6 +398,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // `{"items": [...]}`, read as its list, as on the interpreter.
     items_answer: i64,
 ) -> i64 {
+    // A failure already held in this statement (an argument outside its
+    // refinement, in a library) means the model is never asked (LF-3c).
+    if super::outage::library_stop_held() {
+        unsafe { payload.write(0) };
+        return 0;
+    }
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
         top_p: (!top_p.is_nan()).then_some(top_p),

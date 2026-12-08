@@ -211,6 +211,12 @@ pub unsafe extern "C" fn corvid_runtime_call(
     revealed: *const CorvidString,
     reversible: i64,
 ) -> i64 {
+    // A failure already held in this statement (an argument outside its
+    // refinement, in a library) means the tool never runs (LF-3c).
+    if super::outage::library_stop_held() {
+        unsafe { payload.write(0) };
+        return RESULT_TAG_OK;
+    }
     let name = unsafe { name.as_str() }.to_string();
     // A parallel arm whose group was cancelled stops before this call's
     // effect, as on the interpreter, and unwinds to its top.

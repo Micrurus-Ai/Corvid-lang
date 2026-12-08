@@ -148,6 +148,15 @@ pub(crate) fn hold_runtime_error(error: &dyn std::fmt::Display) -> bool {
     false
 }
 
+/// Whether a library call's failure is already held (library failures
+/// LF-3c): an argument outside its parameter's refinement, checked before
+/// a tool or prompt call in the same statement. The call then returns at
+/// once without running, since a tool's effect or a model's cost cannot be
+/// taken back, and the test after it unwinds.
+pub(crate) fn library_stop_held() -> bool {
+    corvid_outage_flag.load(Ordering::Acquire) == 1 && pending().as_ref().is_some_and(|held| held.stop.is_some())
+}
+
 /// A compound assignment to a map key the map lacks (`counts[k] += 1`),
 /// inside a library call whose code tests the slot next: held with the
 /// message a binary prints, returning 1 (LF-3c). Otherwise 0, and the

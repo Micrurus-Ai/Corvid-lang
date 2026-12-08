@@ -1433,7 +1433,7 @@ pub(super) fn lower_expr(
                 }
                 let value = super::runtime_call::lower_runtime_call(
                     builder, &plain, args, expr, current_return_ty, env, scope_stack,
-                    func_ids_by_def, module, runtime,
+                    func_ids_by_def, module, runtime, runtime.outage_plan.library && checked,
                 )?;
                 emit_outage_stop_unless_checked(builder, module, runtime, checked);
                 if grounded {
