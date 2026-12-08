@@ -280,6 +280,17 @@ impl OutagePlan {
         found
     }
 
+    /// Whether `expr` can raise an outage, or, in a library build, fail at
+    /// an operation that would otherwise trap: what a `match` arm or guard
+    /// must be lifted into an agent for, so its failure unwinds (library
+    /// failures LF-4). A `try` still asks [`OutagePlan::can_fail`], since
+    /// no `try` takes a library failure.
+    pub fn can_fail_or_trap(&self, expr: &IrExpr) -> bool {
+        let mut traps = false;
+        corvid_ir::for_each_subexpr(expr, &mut |e| traps |= self.traps(e));
+        traps || self.can_fail(expr)
+    }
+
     /// Whether `expr` is a `try` the expansion pass turns into native
     /// outage handling.
     pub fn catches_natively(&self, expr: &IrExpr) -> bool {
