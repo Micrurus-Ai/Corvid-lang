@@ -65,6 +65,7 @@ pub(crate) fn cmd_build(
                 .with_context(|| format!("failed to build `{}` (native)", file.display()))?;
             if let Some(path) = out.output_path {
                 println!("built: {} -> {}", file.display(), path.display());
+                note_recorded_answers(file, &out.source);
                 Ok(0)
             } else {
                 eprint!("{}", render_all_pretty(&out.diagnostics, file, &out.source));
@@ -223,3 +224,19 @@ fn cmd_build_library(
     }
 }
 
+
+/// A project that answers model calls from recordings under `corvid run`
+/// builds a binary that asks a live model, so the starter's binary stops at
+/// its first prompt with no model named. Say so when it is built, and how
+/// to run it either way (first-hour audit, macOS stumble 33).
+fn note_recorded_answers(file: &std::path::Path, source: &str) {
+    let calls_models = corvid_driver::program_requirements(source, file).is_ok_and(|requirements| requirements.calls_models);
+    let recorded = corvid_driver::load_recorded_answers(file).ok().flatten().is_some();
+    if calls_models && recorded {
+        eprintln!(
+            "note: `corvid run` answers this program's model calls from the recordings in `{dir}`; the built binary asks a live model. To run it from the recordings, set {env}={dir}; to ask a model, set CORVID_MODEL and the provider's key.",
+            dir = corvid_driver::answers_dir_for(file).display(),
+            env = corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV,
+        );
+    }
+}
