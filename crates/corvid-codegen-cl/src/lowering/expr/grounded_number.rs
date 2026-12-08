@@ -70,22 +70,23 @@ pub(in crate::lowering) fn attach_gathered_sources(
     } else {
         value
     };
-    // The kinds are the runtime's `GROUNDED_FIELD_*`.
+    // The kinds are the runtime's own codes, never a copy of them.
+    use corvid_runtime::catalog_c_api::{GROUNDED_FIELD_NUMBER, GROUNDED_FIELD_POINTER, GROUNDED_FIELD_STRING};
     let (word, kind) = if matches!(plain, Type::Int | Type::Bool | Type::Float) {
-        (number_bits(builder, value, plain), 0)
+        (number_bits(builder, value, plain), GROUNDED_FIELD_NUMBER)
     } else if *plain == Type::String {
-        (value, 2)
+        (value, GROUNDED_FIELD_STRING)
     } else if is_refcounted_type(plain) || matches!(plain, Type::Option(_)) {
-        (value, 1)
+        (value, GROUNDED_FIELD_POINTER)
     } else {
         // A value with no pointer to key sources by: the gathering is
         // ended and nothing is attached.
-        (builder.ins().iconst(I64, 0), 1)
+        (builder.ins().iconst(I64, 0), GROUNDED_FIELD_POINTER)
     };
     let kind_value = builder.ins().iconst(I64, kind);
     let attach = module.declare_func_in_func(runtime.grounded_sources_attach, builder.func);
     let call = builder.ins().call(attach, &[word, kind_value]);
-    Ok(if kind == 0 { builder.inst_results(call)[0] } else { value })
+    Ok(if kind == GROUNDED_FIELD_NUMBER { builder.inst_results(call)[0] } else { value })
 }
 
 /// Give `value`, of the plain type `plain`, the sources of the grounded

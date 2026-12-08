@@ -32,6 +32,9 @@ pub use grounded_bridge::{
     corvid_observation_cost_usd, corvid_observation_exceeded_bound, corvid_observation_latency_ms,
     corvid_observation_release, corvid_observation_tokens_in, corvid_observation_tokens_out,
 };
+// The kind codes compiled code passes to `corvid_grounded_sources_attach`;
+// codegen reads them from here rather than keeping a copy.
+pub use grounded_bridge::{GROUNDED_FIELD_NUMBER, GROUNDED_FIELD_POINTER, GROUNDED_FIELD_STRING};
 pub(crate) use invoke_matrix::build_scalar_invoker;
 
 use crate::catalog::{descriptor_hash, descriptor_json_ptr};

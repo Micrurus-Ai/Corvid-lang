@@ -357,12 +357,18 @@ pub unsafe extern "C" fn corvid_grounded_sources_derive(op: CorvidString) {
 pub unsafe extern "C" fn corvid_grounded_sources_attach(value: i64, kind: i64) -> i64 {
     let attestation = grounded_handles::gathered_sources();
     match kind {
+        GROUNDED_FIELD_NUMBER => return new_grounded_number(value, attestation),
         GROUNDED_FIELD_STRING => {
             // The codegen passes the string's descriptor word.
             attach_string_attestation(CorvidString::from_descriptor_word(value as usize), attestation);
         }
         GROUNDED_FIELD_POINTER => attach_heap_attestation(value as usize, attestation),
-        _ => return new_grounded_number(value, attestation),
+        other => {
+            // Codegen takes the codes from this module; any other is a
+            // compiler bug, never a number to guess at.
+            eprintln!("corvid: internal compiler error: grounded sources attached with unknown kind {other}");
+            std::process::abort()
+        }
     }
     value
 }
