@@ -6,7 +6,9 @@ developers to copy an example first makes it difficult to tell which files
 are necessary. A flag lets the web starter share the existing project
 manifest and directory checks. The Python tools option can accompany it.
 
-The starter uses `ui.page("Welcome", [ui.text("Hello, Corvid!")])`. The
+**Changed 2026-12-08:** the starter's page also shows an AI step. Its route asks the `summarize` prompt the plain starter asks, answered from the project's recorded answers, so the web first hour reaches the AI step with no account or key ([first run without an API key](first-run-offline.md), F3b). The page is still read with scripting disabled, and the app still declares no assistant actions: a route calling a prompt is ordinary backend code.
+
+The starter first used `ui.page("Welcome", [ui.text("Hello, Corvid!")])`. The
 backend serves the rendered page through an ordinary GET route. Browsers
 can read it with scripting disabled. The app declares no assistant actions.
 This slice introduces no grammar or runtime interface. The remaining F16

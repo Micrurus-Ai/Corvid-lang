@@ -1,5 +1,7 @@
 # Frontend session handoff (2026-12-03)
 
+> **Superseded 2026-12-08.** The owner closed the frontend session and gave its work to the backend and AI session on Windows, which now owns everything in the "Frontend" row below. There is no frontend reviewer: grammar both sides parse is decided by that session under `AGENTS.md`, with the proposal written first as before. This page is kept as the record of what the frontend session was handed.
+
 From 2026-12-03 a Claude Code session owns Corvid's frontend, taking over from Codex. This page is what that session needs on its first day: who else is working, the rules everyone follows, what blocks the launch, and what the backend changed or proposed that the frontend has not answered yet.
 
 ## Who is working where

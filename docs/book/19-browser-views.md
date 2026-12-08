@@ -10,7 +10,12 @@ corvid test src/main.cor
 corvid serve src/main.cor --listen 127.0.0.1:8080
 ```
 
-Open `http://127.0.0.1:8080/`. The GET route calls `welcome_page()`.
+Open `http://127.0.0.1:8080/`. The page greets you and shows an AI step:
+the GET route asks the `summarize` prompt and passes its answer to
+`welcome_page(...)`. No model is called and no key is needed: the answer
+comes from `answers/summarize.jsonl`, as in the [quickstart](02-quickstart.md),
+and `corvid serve` says so when it starts. To ask a real model, set a
+provider's key and `CORVID_MODEL`, and `CORVID_ANSWERS=live`.
 Change the greeting and its test in `src/main.cor`, stop the preview with
 Ctrl+C and start it again to see the edit. Build a distributable archive
 with `corvid build src/main.cor --target web`.

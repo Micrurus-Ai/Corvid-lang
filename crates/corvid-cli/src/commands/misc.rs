@@ -41,9 +41,11 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
     } else if web {
         std::fs::write(root.join("src/main.cor"), include_str!("web_starter.cor"))?;
     }
-    // The board and web starters call no model, so the AI starter's
-    // recorded answers would only puzzle someone reading the project.
-    if board || web {
+    // The board starter calls no model, so the AI starter's recorded
+    // answers would only puzzle someone reading the project. The web
+    // starter keeps them: its page shows the same AI step, answered from
+    // them with no account or key (first run without an API key, F3b).
+    if board {
         drop_recorded_answers(&root)?;
     }
     println!("created new Corvid project at `{}`", root.display());

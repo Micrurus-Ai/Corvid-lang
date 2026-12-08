@@ -79,8 +79,8 @@ fn shipping_without_a_host_is_refused_and_points_at_the_plan() {
 }
 
 /// Recorded answers matter to a deploy only when the program asks a model:
-/// a program that calls none is not refused for them, and the starters
-/// that call no model (`--web`, `board`) do not write them at all (Mac
+/// a program that calls none is not refused for them, and the starter
+/// that calls no model (`board`) does not write them at all (Mac
 /// first-hour audit, stumble 15).
 #[test]
 fn recorded_answers_are_refused_only_for_a_program_that_calls_a_model() {
@@ -100,15 +100,25 @@ fn recorded_answers_are_refused_only_for_a_program_that_calls_a_model() {
     assert!(out.contains("canned answers"), "{out}");
 }
 
+/// The board starter calls no model and keeps no recorded answers. The web
+/// starter's page has an AI step, so it keeps them, as the plain starter
+/// does (first run without an API key, F3b).
 #[test]
-fn the_web_starter_writes_no_recorded_answers() {
+fn a_starter_keeps_recorded_answers_only_when_it_asks_a_model() {
     let dir = tempfile::tempdir().unwrap();
-    let out = Command::new(corvid_bin()).args(["new", "site", "--web"]).current_dir(dir.path()).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let site = dir.path().join("site");
-    assert!(!site.join("answers").exists());
-    let config = std::fs::read_to_string(site.join("corvid.toml")).unwrap();
+    for args in [&["new", "board"][..], &["new", "site", "--web"][..]] {
+        let out = Command::new(corvid_bin()).args(args).current_dir(dir.path()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let board = dir.path().join("board");
+    assert!(!board.join("answers").exists());
+    let config = std::fs::read_to_string(board.join("corvid.toml")).unwrap();
     assert!(!config.contains("[models]") && config.contains("[http]"), "{config}");
+
+    let site = dir.path().join("site");
+    assert!(site.join("answers").join("summarize.jsonl").is_file());
+    let config = std::fs::read_to_string(site.join("corvid.toml")).unwrap();
+    assert!(config.contains("answers = \"recorded\"") && config.contains("[http]"), "{config}");
 }
 
 /// A declared model's provider key is part of the plan (SH-1d): unset, the
