@@ -57,7 +57,9 @@ pub fn call_agent(agent_name: &str, args_json: &str) -> OwnedCallOutcome {
 }
 
 fn begin_catalog_run(agent_name: &str, args: &[serde_json::Value]) -> Result<(), RuntimeError> {
-    crate::ffi_bridge::corvid_runtime_embed_init_default();
+    // A configuration the runtime refuses is this call's runtime error
+    // (LF-2b).
+    crate::ffi_bridge::embedded_start().map_err(RuntimeError::Other)?;
     let runtime = crate::ffi_bridge::runtime();
     runtime.prepare_run(agent_name, args)?;
     let tracer = runtime.tracer();
@@ -77,7 +79,7 @@ fn finish_catalog_run(
     result: Option<&serde_json::Value>,
     error: Option<&str>,
 ) -> Result<(), RuntimeError> {
-    crate::ffi_bridge::corvid_runtime_embed_init_default();
+    crate::ffi_bridge::embedded_start().map_err(RuntimeError::Other)?;
     let runtime = crate::ffi_bridge::runtime();
     runtime.complete_run(ok, result, error)?;
     let tracer = runtime.tracer();
@@ -443,7 +445,9 @@ fn build_approval_required(
 }
 
 fn emit_embedded_rejected_approval(approval: &OwnedApprovalRequired, args: &[serde_json::Value]) {
-    crate::ffi_bridge::corvid_runtime_embed_init_default();
+    if crate::ffi_bridge::embedded_start().is_err() {
+        return;
+    }
     let runtime = crate::ffi_bridge::runtime();
     let tracer = runtime.tracer();
     if !tracer.is_enabled() {

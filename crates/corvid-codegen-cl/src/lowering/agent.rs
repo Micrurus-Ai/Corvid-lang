@@ -91,19 +91,12 @@ pub(super) fn define_extern_c_wrapper(
         let enter_ref = module.declare_func_in_func(runtime.library_enter, builder.func);
         builder.ins().call(enter_ref, &[]);
 
-        // A library's runtime starts at its first call, so each exported
-        // agent installs the model declarations first; only the first counts.
-        if let Some(declarations) = &runtime.model_declarations {
-            let text = super::prompt::emit_string_const(&mut builder, module, runtime, declarations, agent.span)?;
-            let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
-            builder.ins().call(register_ref, &[text]);
-        }
-        // So is the `traces:` declaration, which says where its runs are
-        // recorded (L5).
-        if let Some(declaration) = &runtime.traces_declaration {
-            let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, agent.span)?;
-            let register_ref = module.declare_func_in_func(runtime.register_traces, builder.func);
-            builder.ins().call(register_ref, &[text]);
+        // A library's runtime starts at its first call, built from the
+        // declarations `corvid_library_declare` installs; a host may call
+        // this symbol directly, so the wrapper installs them first too.
+        if let Some(declare) = runtime.library_declare {
+            let declare_ref = module.declare_func_in_func(declare, builder.func);
+            builder.ins().call(declare_ref, &[]);
         }
         let embed_init_ref = module.declare_func_in_func(runtime.runtime_embed_init, builder.func);
         builder.ins().call(embed_init_ref, &[]);

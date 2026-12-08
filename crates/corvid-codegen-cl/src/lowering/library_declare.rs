@@ -1,0 +1,62 @@
+//! A library's declarations, installed before its runtime starts.
+//!
+//! A compiled library's runtime starts at its first call, and is built
+//! from the declarations the program embeds: its models' prices and its
+//! `traces:` block. Each exported agent's wrapper used to install them just
+//! before starting the runtime itself, but a call through
+//! `corvid_call_agent` starts the runtime before the wrapper runs, so the
+//! runtime was built without them: the library ignored its declared prices
+//! and where its `traces:` says to record (library failures LF-2b). One
+//! exported function, `corvid_library_declare`, now installs them; the
+//! runtime calls it before it starts, and each wrapper calls it too, for a
+//! host that calls the exported symbol directly.
+
+use super::*;
+
+/// The exported name the runtime looks up in the library it runs in.
+pub(super) const LIBRARY_DECLARE_SYMBOL: &str = "corvid_library_declare";
+
+/// Declare `corvid_library_declare() -> ()`.
+pub(super) fn declare_library_declarations(module: &mut ObjectModule) -> Result<FuncId, CodegenError> {
+    let sig = module.make_signature();
+    module
+        .declare_function(LIBRARY_DECLARE_SYMBOL, Linkage::Export, &sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare {LIBRARY_DECLARE_SYMBOL}: {e}"), Span::new(0, 0)))
+}
+
+/// Define it: install the model declarations and the `traces:`
+/// declaration the program embeds. The first installation counts.
+pub(super) fn define_library_declarations(
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    func_id: FuncId,
+) -> Result<(), CodegenError> {
+    let mut ctx = Context::new();
+    ctx.func = Function::with_name_signature(
+        UserFuncName::user(0, func_id.as_u32()),
+        module.declarations().get_function_decl(func_id).signature.clone(),
+    );
+    let mut builder_ctx = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut ctx.func, &mut builder_ctx);
+        let entry = builder.create_block();
+        builder.switch_to_block(entry);
+        builder.seal_block(entry);
+        let span = Span::new(0, 0);
+        if let Some(declarations) = &runtime.model_declarations {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, declarations, span)?;
+            let register = module.declare_func_in_func(runtime.register_models, builder.func);
+            builder.ins().call(register, &[text]);
+        }
+        if let Some(declaration) = &runtime.traces_declaration {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, span)?;
+            let register = module.declare_func_in_func(runtime.register_traces, builder.func);
+            builder.ins().call(register, &[text]);
+        }
+        builder.ins().return_(&[]);
+        builder.finalize();
+    }
+    module
+        .define_function(func_id, &mut ctx)
+        .map_err(|e| CodegenError::cranelift(format!("define {LIBRARY_DECLARE_SYMBOL}: {e:?}"), Span::new(0, 0)))
+}

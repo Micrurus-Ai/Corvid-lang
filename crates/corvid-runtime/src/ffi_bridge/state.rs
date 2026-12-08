@@ -166,14 +166,13 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
         panic!("corvid_runtime_init called twice");
     }
 
-    let corvid = build_corvid_runtime();
-    // A configuration that could not be read refuses to start the binary,
-    // naming it, instead of pricing calls as if it were absent (config
-    // location CL-1).
-    if let Some(error) = corvid.model_catalog_error() {
-        eprintln!("error: {error}");
+    // A configuration the runtime refuses (a model catalog that does not
+    // read, connectors without their mode, a trace export without its
+    // collector) stops the binary before it runs, naming it.
+    let corvid = build_corvid_runtime().unwrap_or_else(|refusal| {
+        eprintln!("{refusal}");
         std::process::exit(1);
-    }
+    });
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
         corvid: Arc::new(corvid),
@@ -201,15 +200,38 @@ fn register_all_inventoried_tools() -> i64 {
     count
 }
 
-/// Idempotent runtime init for embedded cdylib/staticlib calls.
+/// Idempotent runtime init for embedded cdylib/staticlib calls, made by each
+/// exported agent's wrapper. Through `corvid_call_agent` the runtime has
+/// already started, or the call returned its refusal, before the wrapper
+/// runs. A host calling the exported symbol directly has no status to read
+/// yet (LF-2c), so a refused configuration stops the program there, naming
+/// it, as it always has.
 #[no_mangle]
 pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
-    if !BRIDGE.load(Ordering::Acquire).is_null() {
-        return 0;
+    match embedded_start() {
+        Ok(()) => 0,
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            std::process::exit(1);
+        }
     }
+}
+
+/// Start a library's runtime on its first call, or name the configuration
+/// it refuses (library failures LF-2b): a model catalog that does not read,
+/// connectors without their mode or allowed hosts, or a trace export
+/// without its collector. Nothing is started then, so no call runs on a
+/// half-started runtime; each call returns the refusal to its host, and a
+/// later call starts the runtime once the host has fixed the configuration.
+pub(crate) fn embedded_start() -> Result<(), String> {
+    if !BRIDGE.load(Ordering::Acquire).is_null() {
+        return Ok(());
+    }
+    install_library_declarations();
+    let corvid = build_embedded_corvid_runtime()?;
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
-        corvid: Arc::new(build_embedded_corvid_runtime()),
+        corvid: Arc::new(corvid),
     }));
     match BRIDGE.compare_exchange(
         std::ptr::null_mut(),
@@ -220,16 +242,33 @@ pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
         Ok(_) => {
             // Won the race to install the bridge: register linked tools.
             record_registered_tool_count(register_all_inventoried_tools());
-            0
+            Ok(())
         }
         Err(_) => {
             // SAFETY: compare_exchange failure means we still own `ptr`.
             unsafe {
                 drop(Box::from_raw(ptr));
             }
-            0
+            Ok(())
         }
     }
+}
+
+/// Install the declarations the library this runtime runs in embeds (its
+/// models' prices, its `traces:` block) through its exported
+/// `corvid_library_declare`, before the runtime is built from them. A call
+/// through `corvid_call_agent` starts the runtime before any exported
+/// wrapper runs, so without this the runtime ignored them (LF-2b). A
+/// program with no such symbol has nothing to install.
+fn install_library_declarations() {
+    // SAFETY: the symbol is looked up in the library this code runs in.
+    let Ok(address) = (unsafe { crate::catalog_c_api::resolve_current_library_symbol("corvid_library_declare") }) else {
+        return;
+    };
+    // SAFETY: the compiler emits `corvid_library_declare` as a function
+    // that takes and returns nothing.
+    let declare: extern "C" fn() = unsafe { std::mem::transmute(address) };
+    declare();
 }
 
 /// Drop the bridge state cleanly.

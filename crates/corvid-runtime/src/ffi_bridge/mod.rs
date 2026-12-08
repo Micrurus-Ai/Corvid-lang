@@ -96,6 +96,7 @@ pub use state::{
     corvid_runtime_embed_init_default, corvid_runtime_init,
     corvid_runtime_probe, corvid_runtime_shutdown, runtime,
 };
+pub(crate) use state::embedded_start;
 use state::{record_json_bridge_ns, BridgeState};
 pub(crate) use strings::{borrow_corvid_string, read_corvid_string};
 pub use strings::{

@@ -1190,6 +1190,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_pending_for: outage_pending_for_id,
         outage_plan: Default::default(),
         outage_checked: Default::default(),
+        library_declare: None,
         arith_held: Default::default(),
         library_arithmetic_failed: library_arithmetic_failed_id,
         library_index_failed: library_index_failed_id,
