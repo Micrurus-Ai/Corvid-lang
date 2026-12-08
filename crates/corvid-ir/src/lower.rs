@@ -158,7 +158,12 @@ struct Lowerer<'a> {
     python_members: HashMap<(DefId, String), (DefId, String)>,
     symbols: &'a SymbolTable,
     bindings: &'a HashMap<Span, Binding>,
-    types: &'a HashMap<Span, Type>,
+    /// Expression types as lowering reads them: the checker's, with every
+    /// `Uncertain<T>` read as its `T`. Confidence has no run-time form of
+    /// its own until CV-3, so both tiers run an uncertain value as its
+    /// value; this and the declared types (`remap_struct_type_deep`) are
+    /// the two places that say so.
+    types: std::borrow::Cow<'a, HashMap<Span, Type>>,
     /// Per-receiver-type method side-table from the
     /// resolver. `lower_file` walks `Decl::Extend` blocks and looks
     /// up each method's allocated DefId here so the IR emits methods
@@ -242,7 +247,7 @@ impl<'a> Lowerer<'a> {
             python_members: HashMap::new(),
             symbols: &resolved.symbols,
             bindings: &resolved.bindings,
-            types: &checked.types,
+            types: types_without_uncertain(&checked.types),
             methods: &resolved.methods,
             variant_owners: &resolved.variant_owners,
             confidence_gates: HashMap::new(),
@@ -330,7 +335,7 @@ impl<'a> Lowerer<'a> {
             Type::List(inner) => Type::List(deep(inner)),
             Type::Stream(inner) => Type::Stream(deep(inner)),
             Type::Tainted(inner) => Type::Tainted(deep(inner)),
-            Type::Uncertain(inner) => Type::Uncertain(deep(inner)),
+            Type::Uncertain(inner) => self.remap_struct_type_deep(*inner),
             Type::Grounded(inner) => Type::Grounded(deep(inner)),
             Type::Partial(inner) => Type::Partial(deep(inner)),
             Type::ResumeToken(inner) => Type::ResumeToken(deep(inner)),
@@ -3128,6 +3133,17 @@ fn agent_cost_budget(agent: &AgentDecl) -> Option<corvid_decimal::Decimal> {
         .filter(|constraint| canonical_dimension_name(&constraint.dimension.name) == "cost")
         .filter_map(numeric_constraint_value)
         .min()
+}
+
+/// The checker's expression types with every `Uncertain<T>` read as its
+/// `T`; borrowed as they are when no type mentions one, which is every
+/// file that calls no prompt.
+fn types_without_uncertain(types: &HashMap<Span, Type>) -> std::borrow::Cow<'_, HashMap<Span, Type>> {
+    let uncertain = |ty: &Type| ty.mentions(&|part| matches!(part, Type::Uncertain(_)));
+    if !types.values().any(uncertain) {
+        return std::borrow::Cow::Borrowed(types);
+    }
+    std::borrow::Cow::Owned(types.iter().map(|(span, ty)| (*span, ty.clone().without_uncertain())).collect())
 }
 
 fn is_wrapping_int_binop(op: BinaryOp, ty: Option<&Type>) -> bool {

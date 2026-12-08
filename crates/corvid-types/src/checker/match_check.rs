@@ -61,6 +61,8 @@ impl<'a> Checker<'a> {
                     }
                     other => other,
                 };
+                self.record_if_grounded_coercion(&g_ty, &Type::Bool, guard.span());
+                let g_ty = g_ty.certain().clone();
                 if !matches!(g_ty, Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
@@ -80,6 +82,14 @@ impl<'a> Checker<'a> {
                     // An arm that is untrusted where another is plain
                     // gives an untrusted result: the taint is never
                     // dropped by choosing an arm.
+                    // An arm that is uncertain where another is plain
+                    // gives an uncertain result, whichever comes first.
+                    let (prev, body_ty) = match prev.join(&body_ty) {
+                        Some(joined) if joined.is_uncertain() && prev.is_uncertain() != body_ty.is_uncertain() => {
+                            (joined.clone(), joined)
+                        }
+                        _ => (prev, body_ty),
+                    };
                     let (plain_prev, plain_body) = (prev.untainted(), body_ty.untainted());
                     if matches!(prev, Type::Tainted(_)) != matches!(body_ty, Type::Tainted(_))
                         && (plain_body.is_assignable_to(plain_prev) || plain_prev.is_assignable_to(plain_body))
@@ -147,19 +157,31 @@ impl<'a> Checker<'a> {
     /// the same sources (grounded methods GM-3), as a field read is. A
     /// pattern that binds the whole value binds it as it is.
     fn check_pattern_in(&mut self, pattern: &Pattern, scrut_ty: &Type, grounded: bool) {
+        let binds_whole = match pattern {
+            Pattern::Wildcard { .. } | Pattern::At { .. } => true,
+            Pattern::Name { name, .. } => matches!(self.bindings.get(&name.span), Some(Binding::Local(_))),
+            _ => false,
+        };
         if let Type::Grounded(inner) = scrut_ty {
-            let binds_whole = match pattern {
-                Pattern::Wildcard { .. } | Pattern::At { .. } => true,
-                Pattern::Name { name, .. } => matches!(self.bindings.get(&name.span), Some(Binding::Local(_))),
-                _ => false,
-            };
             if !binds_whole {
                 return self.check_pattern_in(pattern, inner, true);
             }
         }
+        // Confidence on values CV-2: a pattern takes an `Uncertain<T>`
+        // apart as its `T`, and every name it binds is as uncertain.
+        if let Type::Uncertain(inner) = scrut_ty {
+            if !binds_whole {
+                let outer = std::mem::replace(&mut self.pattern_uncertain, true);
+                self.check_pattern_in(pattern, inner, grounded);
+                self.pattern_uncertain = outer;
+                return;
+            }
+        }
         let untrusted = self.pattern_untrusted;
+        let uncertain = self.pattern_uncertain;
         let bound = |ty: &Type| {
             let ty = if grounded { crate::builtin_methods::grounded_method_result(ty.clone()) } else { ty.clone() };
+            let ty = if uncertain { ty.uncertain() } else { ty };
             if untrusted { crate::builtin_methods::tainted_method_result(ty) } else { ty }
         };
         match pattern {
@@ -467,7 +489,7 @@ impl<'a> Checker<'a> {
     fn check_exhaustiveness(&mut self, scrut_ty: &Type, arms: &[MatchArm], span: Span) {
         // A `match` takes a grounded value apart by what is inside it.
         let scrut_ty = match scrut_ty {
-            Type::Grounded(inner) => &**inner,
+            Type::Grounded(inner) | Type::Uncertain(inner) => &**inner,
             other => other,
         };
         // A catch-all arm (no guard, irrefutable pattern) covers

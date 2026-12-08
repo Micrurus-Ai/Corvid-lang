@@ -51,6 +51,13 @@ pub struct Checked {
     /// Sound enumeration is the load-bearing property: a missed site
     /// is a silent moat hole.
     pub grounded_coercion_sites: HashSet<Span>,
+    /// Every value expression whose type differs from the slot it fills
+    /// by an `Uncertain` wrapper, in either direction: an uncertain value
+    /// read as its value, or a plain value held as an uncertain one
+    /// (confidence on values CV-2). Where the run-time value is unwrapped
+    /// or wrapped once confidence has a form of its own (CV-3), and where
+    /// the gate rule looks for a confidence lost (CV-5).
+    pub confidence_conversion_sites: HashSet<Span>,
     /// The type each type reference in this file resolved to, keyed by
     /// the reference's span. Aliases are expanded, including aliases
     /// declared in other modules. IR lowering reads its signature and
@@ -440,6 +447,7 @@ fn typecheck_with_everything(
         stream_views: c.stream_views,
         imported_calls: c.imported_calls,
         grounded_coercion_sites: c.grounded_coercion_sites,
+        confidence_conversion_sites: c.confidence_conversion_sites,
         type_refs: c.type_refs,
         secret_type_refs: c.secret_type_refs,
         local_prompts: c.local_prompts,
@@ -467,6 +475,7 @@ struct Checker<'a> {
     /// `Checked` so IR lowering can insert a visible `UnwrapGrounded`
     /// at each recorded span.
     grounded_coercion_sites: HashSet<Span>,
+    confidence_conversion_sites: HashSet<Span>,
     /// B06 — the span of the `Decimal` `/` being checked as the
     /// receiver of a `round_<mode>` call, the one place such a division
     /// is accepted. See `checker/decimal.rs`.
@@ -550,6 +559,10 @@ struct Checker<'a> {
     /// Whether the pattern being checked takes an untrusted value apart
     /// (tainted methods TM-3): each name it binds is untrusted.
     pattern_untrusted: bool,
+    /// Whether the pattern being checked takes an `Uncertain<T>` apart,
+    /// so every name it binds is uncertain too (confidence on values
+    /// CV-2).
+    pattern_uncertain: bool,
     /// Alias-expansion depth guard (slice 45n): `type A = B` chains
     /// expand through `named_type_to_type`; a cycle would recurse
     /// forever without this.
@@ -918,6 +931,7 @@ impl<'a> Checker<'a> {
             stream_views: HashMap::new(),
             imported_calls: HashMap::new(),
             grounded_coercion_sites: HashSet::new(),
+            confidence_conversion_sites: HashSet::new(),
             rounded_division: None,
             type_refs: HashMap::new(),
             secret_type_refs: HashSet::new(),
@@ -945,6 +959,7 @@ impl<'a> Checker<'a> {
             loop_depth: 0,
             untrusted_branch: None,
             pattern_untrusted: false,
+            pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,
             saw_stream_output: false,
@@ -1219,9 +1234,16 @@ impl<'a> Checker<'a> {
     /// lowering to emit visible `UnwrapGrounded` nodes; missing a
     /// site is a silent moat hole, so the enumeration is the
     /// load-bearing property here, not the helper's wording.
+    ///
+    /// The same sites are where a confidence is dropped or a plain value
+    /// becomes an uncertain one, so the one enumeration records both.
     fn record_if_grounded_coercion(&mut self, from: &Type, to: &Type, span: Span) {
         if matches!(from, Type::Grounded(_)) && !matches!(to, Type::Grounded(_)) {
             self.grounded_coercion_sites.insert(span);
+        }
+        let uncertain = |ty: &Type| ty.mentions(&|part| matches!(part, Type::Uncertain(_)));
+        if (uncertain(from) || uncertain(to)) && from != to && !matches!(from, Type::Unknown) && !matches!(to, Type::Unknown) {
+            self.confidence_conversion_sites.insert(span);
         }
     }
 

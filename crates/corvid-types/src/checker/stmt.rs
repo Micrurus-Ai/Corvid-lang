@@ -123,7 +123,7 @@ impl<'a> Checker<'a> {
                 // Tainted methods TM-1: a `Tainted<Bool>` decides a branch
                 // too. What it chooses may not hold a call that needs
                 // approval, which `untrusted_branch` carries to the sink.
-                if !matches!(cond_ty.untainted().ungrounded(), Type::Bool | Type::Unknown) {
+                if !matches!(cond_ty.bare(), Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Bool".into(),
@@ -223,7 +223,8 @@ impl<'a> Checker<'a> {
                 let untrusted = matches!(iter_ty, Type::Tainted(_));
                 let unwrapped = iter_ty.untainted();
                 let grounded = matches!(unwrapped, Type::Grounded(_));
-                let var_ty = match unwrapped.ungrounded() {
+                let uncertain = matches!(unwrapped, Type::Uncertain(_));
+                let var_ty = match unwrapped.bare() {
                     Type::List(elem) => (**elem).clone(),
                     Type::Stream(elem) => (**elem).clone(),
                     Type::String => Type::String,
@@ -232,7 +233,8 @@ impl<'a> Checker<'a> {
                 };
                 let var_ty = match var_ty {
                     Type::Unknown => Type::Unknown,
-                    item if grounded && !matches!(item, Type::Grounded(_)) => Type::Grounded(Box::new(item)),
+                    item if grounded => crate::builtin_methods::grounded_method_result(item),
+                    item if uncertain => item.uncertain(),
                     item => item,
                 };
                 let var_ty = match var_ty {
@@ -289,7 +291,7 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     let ty = self.check_expr(&arm.call);
-                    if matches!(ty.ungrounded(), Type::Stream(_)) {
+                    if matches!(ty.bare(), Type::Stream(_)) {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::ParallelArmInvalid {
                                 arm: arm.name.name.clone(),
@@ -336,7 +338,8 @@ impl<'a> Checker<'a> {
                 // Same Grounded<Bool> acceptance rule as `if`: the
                 // branch consumes the bool, it does not launder it.
                 let cond_ty = self.check_expr(cond);
-                if !matches!(cond_ty.untainted().ungrounded(), Type::Bool | Type::Unknown) {
+                self.record_if_grounded_coercion(cond_ty.untainted(), &Type::Bool, cond.span());
+                if !matches!(cond_ty.bare(), Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Bool".into(),

@@ -241,8 +241,10 @@ pub enum Type {
     /// that carries how sure a model was of it, a number from 0 to 1 and
     /// nothing else. A prompt declared `-> T` is called at this type.
     /// Assignable to `T`, as `Grounded<T>` is, so a program that never
-    /// reads the confidence is written as before. A `Grounded<T>` already
-    /// carries a confidence in its grounding and is never wrapped again.
+    /// reads the confidence is written as before, and a plain `T` fits
+    /// where an `Uncertain<T>` is held, as a value its program is sure
+    /// of. A `Grounded<T>` already carries a confidence in its grounding
+    /// and is never wrapped again.
     Uncertain(Box<Type>),
     /// Compiler-known `Grounded<T>` — a value whose provenance chain
     /// includes at least one `data: grounded` source. The compiler
@@ -625,6 +627,56 @@ impl Type {
         }
     }
 
+    /// The type of the value itself: this type without the wrappers that
+    /// only ride on a value (`Tainted`, `Grounded`, `Uncertain`), however
+    /// they are nested. What a site that routes on a value's shape reads:
+    /// an operator, an index, a condition, a loop.
+    pub fn bare(&self) -> &Type {
+        match self {
+            Type::Tainted(inner) | Type::Grounded(inner) | Type::Uncertain(inner) => inner.bare(),
+            other => other,
+        }
+    }
+
+    /// Whether a value of this type carries a confidence and no sources:
+    /// an `Uncertain<T>`, marked untrusted or not.
+    pub fn is_uncertain(&self) -> bool {
+        matches!(self.untainted(), Type::Uncertain(_))
+    }
+
+    /// This type as the result of an operation one of whose inputs was
+    /// uncertain (confidence on values CV-2): one `Uncertain` wrapper,
+    /// under a `Tainted` mark, never two. A grounded result keeps its
+    /// confidence in its grounding. `Nothing`, a function and a stream are
+    /// not values a confidence rides on, and stay as they are.
+    pub fn uncertain(self) -> Type {
+        match self {
+            Type::Tainted(inner) => Type::Tainted(Box::new(inner.uncertain())),
+            kept @ (Type::Uncertain(_)
+            | Type::Grounded(_)
+            | Type::Unknown
+            | Type::Nothing
+            | Type::Function { .. }
+            | Type::Stream(_)) => kept,
+            other => Type::Uncertain(Box::new(other)),
+        }
+    }
+
+    /// This type with every `Uncertain<T>` inside it read as its `T`: how
+    /// a value is laid out while confidence has no run-time form of its
+    /// own (until CV-3).
+    pub fn without_uncertain(mut self) -> Type {
+        fn erase(ty: &mut Type) -> bool {
+            let Type::Uncertain(inner) = ty else { return false };
+            let mut inner = std::mem::replace(&mut **inner, Type::Unknown);
+            inner.replace_within(&mut erase);
+            *ty = inner;
+            true
+        }
+        self.replace_within(&mut erase);
+        self
+    }
+
     /// Slice 50i — strip `Tainted<>` wrapper(s) for operator
     /// contagion, mirroring [`Self::ungrounded`].
     pub fn untainted(&self) -> &Type {
@@ -827,6 +879,12 @@ impl Type {
             // is silent in ordinary code, and refused only on the way to
             // a confidence gate (CV-5).
             (Type::Uncertain(inner), other) => inner.is_assignable_to(other),
+            // A plain value fits where an uncertain one is held, as a
+            // value the program is sure of: `label = classify(ticket)`
+            // followed by `label = "unknown"` is one variable. An
+            // untrusted value does not, since `Tainted` has no way out
+            // but `trusted(...)`.
+            (other, Type::Uncertain(inner)) => other.is_assignable_to(inner),
             (a, b) => a == b,
         }
     }
@@ -836,6 +894,12 @@ impl Type {
     /// different cases (an `insert`'s beside a `delete`'s), a conflict
     /// holding the cases of both. Match arms and branches join with it.
     pub fn join(&self, other: &Type) -> Option<Type> {
+        // An uncertain value beside a plain one joins as uncertain,
+        // whichever is written first: the plain one is sure, and the
+        // other's confidence is not dropped by the order of two arms.
+        if other.is_uncertain() && !self.is_uncertain() && self.is_assignable_to(other) && other.is_assignable_to(self) {
+            return Some(other.clone());
+        }
         if other.is_assignable_to(self) {
             return Some(self.clone());
         }
@@ -940,16 +1004,38 @@ mod uncertain_tests {
     }
 
     /// An uncertain value is its value wherever the value is wanted, and
-    /// never the other way round: nothing invents a confidence.
+    /// a plain value fits where an uncertain one is held, as a sure one.
     #[test]
     fn an_uncertain_value_goes_where_its_value_is_wanted() {
         let answer = uncertain(Type::Int);
         assert_eq!(answer.display_name(), "Uncertain<Int>");
         assert!(answer.is_assignable_to(&Type::Int), "the confidence is dropped silently");
         assert!(answer.is_assignable_to(&uncertain(Type::Int)), "or kept, where the type says so");
-        assert!(!Type::Int.is_assignable_to(&answer), "a plain value has no confidence to carry");
+        assert!(Type::Int.is_assignable_to(&answer), "a plain value is one the program is sure of");
+        assert!(!Type::Tainted(Box::new(Type::Int)).is_assignable_to(&answer), "an untrusted value keeps its mark");
         assert!(!answer.is_assignable_to(&Type::String));
         assert!(!answer.is_assignable_to(&uncertain(Type::String)));
+    }
+
+    /// Beside a plain value an uncertain one joins as uncertain, in
+    /// either order; an operation's result is wrapped once, under a
+    /// `Tainted` mark, and a grounded result is left as it is.
+    #[test]
+    fn uncertain_joins_and_results_keep_one_wrapper() {
+        let answer = uncertain(Type::String);
+        assert_eq!(answer.join(&Type::String), Some(answer.clone()));
+        assert_eq!(Type::String.join(&answer), Some(answer.clone()));
+        assert_eq!(Type::String.uncertain(), answer);
+        assert_eq!(answer.clone().uncertain(), answer);
+        let tainted = Type::Tainted(Box::new(Type::String));
+        assert_eq!(tainted.uncertain(), Type::Tainted(Box::new(answer.clone())));
+        let grounded = Type::Grounded(Box::new(Type::String));
+        assert_eq!(grounded.clone().uncertain(), grounded);
+        assert_eq!(Type::Nothing.uncertain(), Type::Nothing);
+        assert!(Type::Tainted(Box::new(answer.clone())).is_uncertain());
+        assert_eq!(Type::Tainted(Box::new(Type::Grounded(Box::new(Type::Int)))).bare(), &Type::Int);
+        let nested = Type::List(Box::new(uncertain(Type::Option(Box::new(uncertain(Type::Int))))));
+        assert_eq!(nested.without_uncertain(), Type::List(Box::new(Type::Option(Box::new(Type::Int)))));
     }
 
     /// It is found by a search through a type and stripped by `certain`,

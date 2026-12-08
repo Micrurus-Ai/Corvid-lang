@@ -33,6 +33,12 @@ impl<'a> Checker<'a> {
         // (D1) scopes them out of the contagion law. Original logic,
         // operating on the un-stripped operand types.
         if matches!(op, And | Or) {
+            // An `Uncertain<Bool>` decides as its `Bool` (confidence on
+            // values CV-2); the confidence ends at the operator, which is
+            // recorded as the conversion it is.
+            self.record_if_grounded_coercion(&lt, &Type::Bool, l.span());
+            self.record_if_grounded_coercion(&rt, &Type::Bool, r.span());
+            let (lt, rt) = (lt.certain().clone(), rt.certain().clone());
             if !matches!(lt, Type::Bool | Type::Unknown) {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
@@ -68,13 +74,16 @@ impl<'a> Checker<'a> {
         // before this slice — so for the current corpus this is purely
         // additive: it never changes an existing acceptance, only adds
         // new ones.
-        let contagious = matches!(lt, Type::Grounded(_)) || matches!(rt, Type::Grounded(_));
+        let contagious = matches!(lt.untainted(), Type::Grounded(_)) || matches!(rt.untainted(), Type::Grounded(_));
+        // Confidence on values CV-2: an uncertain operand gives an
+        // uncertain result, at the least confidence of what went in.
+        let uncertain = lt.is_uncertain() || rt.is_uncertain();
         // Slice 50i — taint contagion: an operator with a tainted
         // operand yields a tainted result. `"prefix " + untrusted`
         // does not launder the untrusted content.
         let tainted = matches!(lt, Type::Tainted(_)) || matches!(rt, Type::Tainted(_));
-        let lt = lt.ungrounded().untainted().clone();
-        let rt = rt.ungrounded().untainted().clone();
+        let lt = lt.bare().clone();
+        let rt = rt.bare().clone();
 
         // A side of a comparison written only as literals takes the other
         // side's type, as an annotated binding gives one its type:
@@ -171,6 +180,8 @@ impl<'a> Checker<'a> {
         // no information and could mask the error downstream).
         let result = if contagious && !matches!(result, Type::Unknown) {
             Type::Grounded(Box::new(result))
+        } else if uncertain {
+            result.uncertain()
         } else {
             result
         };
@@ -191,9 +202,10 @@ impl<'a> Checker<'a> {
         // strip `Grounded<>`, run the normal rule, re-wrap if the
         // operand was grounded. Dormant until slice 2b (see
         // `check_binop` for the full rationale).
-        let contagious = matches!(t, Type::Grounded(_));
+        let contagious = matches!(t.untainted(), Type::Grounded(_));
+        let uncertain = t.is_uncertain();
         let tainted = matches!(t, Type::Tainted(_));
-        let t = t.ungrounded().untainted().clone();
+        let t = t.bare().clone();
 
         let result = match op {
             UnaryOp::Neg | UnaryOp::Pos => match t {
@@ -235,6 +247,8 @@ impl<'a> Checker<'a> {
 
         let result = if contagious && !matches!(result, Type::Unknown) {
             Type::Grounded(Box::new(result))
+        } else if uncertain {
+            result.uncertain()
         } else {
             result
         };
@@ -376,10 +390,10 @@ impl<'a> Checker<'a> {
     fn read_literal_side_by_the_other(&mut self, l: &Expr, r: &Expr, lt: Type, rt: Type) -> (Type, Type) {
         let (left_literal, right_literal) = (self.is_literal_expr(l), self.is_literal_expr(r));
         if right_literal && !left_literal && !matches!(lt, Type::Unknown) {
-            let rt = self.check_expr_as(r, Some(&lt)).ungrounded().untainted().clone();
+            let rt = self.check_expr_as(r, Some(&lt)).bare().clone();
             (lt, rt)
         } else if left_literal && !right_literal && !matches!(rt, Type::Unknown) {
-            let lt = self.check_expr_as(l, Some(&rt)).ungrounded().untainted().clone();
+            let lt = self.check_expr_as(l, Some(&rt)).bare().clone();
             (lt, rt)
         } else {
             (lt, rt)

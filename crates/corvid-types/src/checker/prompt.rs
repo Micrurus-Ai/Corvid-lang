@@ -124,7 +124,7 @@ impl<'a> Checker<'a> {
             for arm in &route.arms {
                 if let corvid_ast::RoutePattern::Guard(expr) = &arm.pattern {
                     let ty = self.check_expr(expr);
-                    if !matches!(ty, Type::Bool | Type::Unknown) {
+                    if !matches!(ty.certain(), Type::Bool | Type::Unknown) {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::RouteGuardNotBool {
                                 prompt: p.name.name.clone(),
