@@ -144,8 +144,9 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     let runtime = with_model_declarations(refuse_unread_catalog(b.build())?);
     // The local embedding models the program imports (NL-3b).
     super::model_exports::register_opened_embedders(&runtime);
-    Ok(runtime)
+    super::durable_job::bound_to_durable_job(runtime)
 }
+
 
 /// A model catalog that could not be read is refused, naming it, instead
 /// of pricing calls as if it were absent (config location CL-1). A binary

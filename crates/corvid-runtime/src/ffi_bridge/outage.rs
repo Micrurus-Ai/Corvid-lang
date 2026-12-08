@@ -289,7 +289,25 @@ pub extern "C" fn corvid_library_failed() -> i64 {
 /// kind is the one outage rule's, and a timeout remembers the deadline
 /// that fired, so only the `try` that set it, or one inside it, catches
 /// it.
+/// The exit status of a durable job's run that waits for something outside
+/// the program, such as a provider's batch: `EX_TEMPFAIL`, "try again
+/// later" (native durable jobs ND-1). Any other failure exits 1.
+pub const JOB_WAIT_EXIT: i32 = 75;
+
+/// A durable job's run waits (`RuntimeError::JobWaiting`): its worker
+/// releases the job until `until_ms`, as the interpreter's worker does.
+/// The outcome is recorded (`JobOutcome::Wait`) and the run exits with
+/// [`JOB_WAIT_EXIT`]. Every model and tool call it made is already in the
+/// job's journal, so the next run repeats none.
+fn wait_for_job(until_ms: u64, reason: &str) -> ! {
+    super::durable_job::record(&crate::worker_pool::JobOutcome::Wait { until_ms, reason: reason.to_string() });
+    std::process::exit(JOB_WAIT_EXIT)
+}
+
 pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &str) {
+    if let crate::RuntimeError::JobWaiting { until_ms, reason } = error {
+        wait_for_job(*until_ms, reason);
+    }
     let deadline = matches!(error, crate::RuntimeError::TimedOut { .. })
         .then(|| DEADLINES.with(|stack| stack.borrow().last().map(|d| d.owner)))
         .flatten();
