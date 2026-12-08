@@ -44,6 +44,7 @@ pub(in crate::lowering) fn hold_refinement(
 /// against the parameter's refinement when the call starts (parameter
 /// refinements PR-2), with the interpreter's message:
 /// `` `limit` is 500, outside `between(1, 50)`, in this call to `page` ``.
+/// `holds` when the agent's body tests the slot first, in a library.
 pub(in crate::lowering) fn hold_parameter_refinement(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -51,12 +52,13 @@ pub(in crate::lowering) fn hold_parameter_refinement(
     callable: &str,
     param: &corvid_ir::IrParam,
     value: ClValue,
+    holds: bool,
     span: Span,
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &param.refinement else { return Ok(()) };
     let prefix = format!("`{}` is ", param.name);
     let suffix = format!(", outside `{}`, in this call to `{callable}`", refinement.describe());
-    emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, false, span)
+    emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, holds, span)
 }
 
 /// Stop with `prefix`, the value and `suffix` when `value`, of type `ty`,

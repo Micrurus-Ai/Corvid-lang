@@ -1744,3 +1744,80 @@ agent resize(n: Int) -> Int:
         std::mem::forget(lib);
     }
 }
+
+/// A call with an argument outside its parameter's refinement, from the
+/// host or from Corvid code in the library, returns a runtime error to the
+/// host, which keeps running (LF-3c).
+#[test]
+fn a_parameter_outside_its_refinement_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+agent clamp(limit: Int where between(1, 50)) -> Int:
+    return limit * 2
+
+pub extern "c"
+agent page(limit: Int where between(1, 50)) -> Int:
+    return limit
+
+pub extern "c"
+agent doubled(n: Int) -> Int:
+    return clamp(n) + 1
+
+pub extern "c"
+agent greet(name: String where len_between(1, 5)) -> String:
+    return "hi " + name
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let failed = |name: &str, args: &str, says: &str| {
+            let (status, text) = call(name, args);
+            assert_eq!(status, CorvidCallStatus::RuntimeError, "{name}{args}: {text:?}");
+            assert!(text.as_deref().unwrap_or("").contains(says), "{name}{args}: {text:?}");
+        };
+        let ok = |name: &str, args: &str, answer: &str| {
+            assert_eq!(call(name, args), (CorvidCallStatus::Ok, Some(answer.to_string())), "{name}{args}: the host is still running");
+        };
+        failed("page", "[500]", "`limit` is 500, outside `between(1, 50)`, in this call to `page`");
+        ok("page", "[50]", "50");
+        failed("doubled", "[0]", "in this call to `clamp`");
+        ok("doubled", "[4]", "9");
+        failed("greet", r#"["everyone"]"#, "in this call to `greet`");
+        ok("greet", r#"["ada"]"#, "\"hi ada\"");
+        std::mem::forget(lib);
+    }
+}
