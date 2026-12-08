@@ -198,6 +198,18 @@ fn typecheck_with_everything(
     // (analyze_effects, compute_worst_case_cost, check_grounded_returns)
     // reuse the same registry.
     let registry = effect_registry_for(file, modules, config);
+    // Each imported module's own registry. A call into a module is judged
+    // by the effects that module declares, its private ones included: the
+    // root file's registry sees only a module's public effects.
+    let module_registries: HashMap<std::path::PathBuf, crate::effects::EffectRegistry> = modules
+        .map(|modules| {
+            modules
+                .all_modules
+                .values()
+                .map(|module| (module.path.clone(), module_effect_registry(module, &modules.all_modules, config)))
+                .collect()
+        })
+        .unwrap_or_default();
     let effect_decls: Vec<&corvid_ast::EffectDecl> = file
         .decls
         .iter()
@@ -205,6 +217,7 @@ fn typecheck_with_everything(
         .collect();
 
     let mut c = Checker::new(file, resolved, modules, &registry);
+    c.module_registries = Some(&module_registries);
     c.models = models;
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
@@ -535,6 +548,10 @@ struct Checker<'a> {
     /// effect row carries `data: grounded` has its return type
     /// wrapped to `Grounded<T>`.
     registry: &'a crate::effects::EffectRegistry,
+    /// Each imported module's own effect registry, by the module's path
+    /// (`module_effect_registry`). What an imported declaration's effect
+    /// row is read against.
+    module_registries: Option<&'a HashMap<std::path::PathBuf, crate::effects::EffectRegistry>>,
 
     /// The model files the program imports, opened (B51).
     models: Option<&'a crate::model_table::ModelTable>,
@@ -959,6 +976,7 @@ impl<'a> Checker<'a> {
             loop_depth: 0,
             untrusted_branch: None,
             pattern_untrusted: false,
+            module_registries: None,
             pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,
@@ -1219,6 +1237,31 @@ impl<'a> Checker<'a> {
         self.check_schedule_policies(file);
     }
 
+    /// The effect registry a declaration's effect row is read against:
+    /// its own module's for an imported declaration, this file's
+    /// otherwise.
+    pub(super) fn registry_of(
+        &self,
+        declared_in: Option<&corvid_resolve::ResolvedModule>,
+    ) -> &'a crate::effects::EffectRegistry {
+        declared_in
+            .and_then(|module| self.module_registries.and_then(|registries| registries.get(&module.path)))
+            .unwrap_or(self.registry)
+    }
+
+    /// The type a signature's type reference stands for, resolved in the
+    /// module that declares it.
+    pub(super) fn signature_type(
+        &mut self,
+        tr: &corvid_ast::TypeRef,
+        declared_in: Option<&corvid_resolve::ResolvedModule>,
+    ) -> Type {
+        match declared_in {
+            Some(module) => self.imported_type_ref_to_type(tr, module),
+            None => self.type_ref_to_type(tr),
+        }
+    }
+
     fn has_known_approval_label(&self, label: &str) -> bool {
         self.tools_by_id.values().any(|tool| {
             matches!(tool.effect, Effect::Dangerous) && pascal_case(&tool.name.name) == label
@@ -1354,6 +1397,28 @@ fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what
 /// effect declarations, and the public effects of the modules it imports.
 /// Local declarations win on a name collision. The checker's `@budget`
 /// analysis and `corvid graph` both use it, so they agree on every cost.
+/// The effect registry of an imported `module`: its own effects, private
+/// ones included, and the public effects of the modules it imports. The
+/// one rule for "what does this module's effect row mean", read by the
+/// checker for a call into the module, by effect analysis and by costing.
+pub fn module_effect_registry(
+    module: &corvid_resolve::ResolvedModule,
+    all_modules: &HashMap<std::path::PathBuf, corvid_resolve::ResolvedModule>,
+    config: Option<&crate::config::CorvidConfig>,
+) -> crate::effects::EffectRegistry {
+    let find = |path: &std::path::PathBuf| {
+        all_modules.get(path).or_else(|| all_modules.values().find(|module| &module.path == path))
+    };
+    let imported: Vec<&corvid_resolve::ResolvedModule> = module
+        .imports
+        .aliases
+        .values()
+        .chain(module.imports.uses.values().map(|used| &used.module_path))
+        .filter_map(find)
+        .collect();
+    effect_registry_from(&module.file, imported, config)
+}
+
 pub fn effect_registry_for(
     file: &File,
     modules: Option<&corvid_resolve::ModuleResolution>,

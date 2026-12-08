@@ -1237,14 +1237,7 @@ impl<'a> CostAnalyzer<'a> {
             return Some(None);
         }
         let imports = self.imports?;
-        let imported: Vec<&corvid_resolve::ResolvedModule> = module
-            .imports
-            .aliases
-            .values()
-            .chain(module.imports.uses.values().map(|used| &used.module_path))
-            .filter_map(|path| imports.module(path))
-            .collect();
-        let registry = crate::checker::effect_registry_from(&module.file, imported, imports.config);
+        let registry = crate::checker::module_effect_registry(module, imports.all_modules, imports.config);
         let module_imports =
             CostImports { all_modules: imports.all_modules, here: module.imports.clone(), config: imports.config };
         let mut there = CostAnalyzer::new(&module.file, &module.resolved, &registry);
