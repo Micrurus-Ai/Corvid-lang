@@ -201,57 +201,7 @@ pub(super) fn emit_entry_main(
         // exit. Shutdown runs BEFORE the leak-counter atexit (atexit
         // is LIFO), so any refcount activity from the runtime settles
         // before the counter prints — that's the intended ordering.
-        if let Some(specs) = connector_specs {
-            let text = super::prompt::emit_string_const(&mut builder, module, runtime, specs, entry_agent.span)?;
-            let register_ref = module.declare_func_in_func(runtime.register_connectors, builder.func);
-            builder.ins().call(register_ref, &[text]);
-        }
-        if uses_runtime {
-            if let Some(declarations) = &runtime.model_declarations {
-                let text = super::prompt::emit_string_const(&mut builder, module, runtime, declarations, entry_agent.span)?;
-                let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
-                builder.ins().call(register_ref, &[text]);
-            }
-            // The run is recorded where the program's `traces:` says (L5).
-            if let Some(declaration) = &runtime.traces_declaration {
-                let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, entry_agent.span)?;
-                let register_ref = module.declare_func_in_func(runtime.register_traces, builder.func);
-                builder.ins().call(register_ref, &[text]);
-            }
-            // The models the program imports, opened beside the binary when
-            // the runtime is built (native local models NL-2b).
-            if let Some(imports) = &runtime.local_models_declaration {
-                let text = super::prompt::emit_string_const(&mut builder, module, runtime, imports, entry_agent.span)?;
-                let register_ref = module.declare_func_in_func(runtime.register_local_models, builder.func);
-                builder.ins().call(register_ref, &[text]);
-            }
-            let rt_init_ref = module.declare_func_in_func(runtime.runtime_init, builder.func);
-            builder.ins().call(rt_init_ref, &[]);
-            if runtime.outage_plan.catches {
-                let catching = module.declare_func_in_func(runtime.outage_catching, builder.func);
-                builder.ins().call(catching, &[]);
-            }
-            // A native binary stops when a spend passes a `@budget`, as the
-            // interpreter's run does; a library's host decides instead.
-            let stops = module.declare_func_in_func(runtime.budget_stops, builder.func);
-            builder.ins().call(stops, &[]);
-
-            // Register corvid_runtime_shutdown via libc atexit. atexit
-            // itself isn't in RuntimeFuncs because nothing else needs
-            // it; declare it inline. Signature: int atexit(void (*)(void)).
-            let mut atexit_sig = module.make_signature();
-            atexit_sig.params.push(AbiParam::new(I64));
-            atexit_sig.returns.push(AbiParam::new(I32));
-            let atexit_id = module
-                .declare_function("atexit", Linkage::Import, &atexit_sig)
-                .map_err(|e| {
-                    CodegenError::cranelift(format!("declare atexit: {e}"), entry_agent.span)
-                })?;
-            let atexit_ref = module.declare_func_in_func(atexit_id, builder.func);
-            let shutdown_ref = module.declare_func_in_func(runtime.runtime_shutdown, builder.func);
-            let shutdown_addr = builder.ins().func_addr(I64, shutdown_ref);
-            builder.ins().call(atexit_ref, &[shutdown_addr]);
-        }
+        emit_runtime_start(&mut builder, module, runtime, uses_runtime, connector_specs, entry_agent.span)?;
 
         // 2. Arity check.
         let n_params = entry_agent.params.len() as i64;
@@ -477,6 +427,73 @@ pub(super) fn emit_entry_main(
     }
 
     define_function_with_stack_maps(module, main_id, &mut ctx, runtime, entry_agent.span, "main")?;
+    Ok(())
+}
+
+/// Start what the program needs before its first call: the connectors'
+/// dispatch specs and, when it uses the async runtime, the declarations
+/// the runtime is built with, the runtime itself, outage catching, budget
+/// stops and the shutdown at exit. Every compiled `main` runs this: the
+/// entry agent's and a job runner's.
+pub(super) fn emit_runtime_start(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    uses_runtime: bool,
+    connector_specs: Option<&str>,
+    span: Span,
+) -> Result<(), CodegenError> {
+    if let Some(specs) = connector_specs {
+        let text = super::prompt::emit_string_const(builder, module, runtime, specs, span)?;
+        let register_ref = module.declare_func_in_func(runtime.register_connectors, builder.func);
+        builder.ins().call(register_ref, &[text]);
+    }
+    if uses_runtime {
+        if let Some(declarations) = &runtime.model_declarations {
+            let text = super::prompt::emit_string_const(builder, module, runtime, declarations, span)?;
+            let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
+            builder.ins().call(register_ref, &[text]);
+        }
+        // The run is recorded where the program's `traces:` says (L5).
+        if let Some(declaration) = &runtime.traces_declaration {
+            let text = super::prompt::emit_string_const(builder, module, runtime, declaration, span)?;
+            let register_ref = module.declare_func_in_func(runtime.register_traces, builder.func);
+            builder.ins().call(register_ref, &[text]);
+        }
+        // The models the program imports, opened beside the binary when
+        // the runtime is built (native local models NL-2b).
+        if let Some(imports) = &runtime.local_models_declaration {
+            let text = super::prompt::emit_string_const(builder, module, runtime, imports, span)?;
+            let register_ref = module.declare_func_in_func(runtime.register_local_models, builder.func);
+            builder.ins().call(register_ref, &[text]);
+        }
+        let rt_init_ref = module.declare_func_in_func(runtime.runtime_init, builder.func);
+        builder.ins().call(rt_init_ref, &[]);
+        if runtime.outage_plan.catches {
+            let catching = module.declare_func_in_func(runtime.outage_catching, builder.func);
+            builder.ins().call(catching, &[]);
+        }
+        // A native binary stops when a spend passes a `@budget`, as the
+        // interpreter's run does; a library's host decides instead.
+        let stops = module.declare_func_in_func(runtime.budget_stops, builder.func);
+        builder.ins().call(stops, &[]);
+
+        // Register corvid_runtime_shutdown via libc atexit. atexit
+        // itself isn't in RuntimeFuncs because nothing else needs
+        // it; declare it inline. Signature: int atexit(void (*)(void)).
+        let mut atexit_sig = module.make_signature();
+        atexit_sig.params.push(AbiParam::new(I64));
+        atexit_sig.returns.push(AbiParam::new(I32));
+        let atexit_id = module
+            .declare_function("atexit", Linkage::Import, &atexit_sig)
+            .map_err(|e| {
+                CodegenError::cranelift(format!("declare atexit: {e}"), span)
+            })?;
+        let atexit_ref = module.declare_func_in_func(atexit_id, builder.func);
+        let shutdown_ref = module.declare_func_in_func(runtime.runtime_shutdown, builder.func);
+        let shutdown_addr = builder.ins().func_addr(I64, shutdown_ref);
+        builder.ins().call(atexit_ref, &[shutdown_addr]);
+    }
     Ok(())
 }
 
