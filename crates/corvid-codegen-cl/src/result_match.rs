@@ -7,7 +7,12 @@ fn pattern_supported(p: &IrPattern) -> bool {
         IrPattern::Wildcard | IrPattern::Bind { .. } | IrPattern::None_ => true,
         // A number, a boolean or a text literal, compared with the value:
         // `0 -> ...`, `0.5 -> ...`, `"urgent" -> ...`, `Some(0) -> ...`.
-        IrPattern::Literal(IrLiteral::Int(_) | IrLiteral::Float(_) | IrLiteral::Bool(_) | IrLiteral::String(_)) => true,
+        // An exact decimal or a duration is compared by its type's own
+        // equality, as `==` compares two of them: `2.5` matches `2.50`,
+        // and `90 seconds` matches a minute and a half.
+        IrPattern::Literal(
+            IrLiteral::Int(_) | IrLiteral::Float(_) | IrLiteral::Bool(_) | IrLiteral::String(_) | IrLiteral::Decimal(_) | IrLiteral::Duration(_),
+        ) => true,
         IrPattern::Some_(p) | IrPattern::Ok_(p) | IrPattern::Err_(p) => pattern_supported(p),
         IrPattern::Variant { args, .. } => args.iter().all(pattern_supported),
         _ => false,
@@ -76,8 +81,22 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
     // A grounded number or boolean is read out of its heap value and
     // compared like a plain one; a name an arm binds is the grounded value.
     let grounded_number = crate::grounded_scalar(ty);
+    // A grounded `Option` is tested for `None` or `Some`, and `Some` binds
+    // its payload grounded by the option's sources (GO-1b). A pattern
+    // inside `Some(...)` other than a name or `_` is not built.
+    let grounded_option = crate::grounded_option(ty);
+    if grounded_option
+        && !arms.iter().all(|arm| match &arm.pattern {
+            IrPattern::Wildcard | IrPattern::Bind { .. } | IrPattern::None_ => true,
+            IrPattern::Some_(inner) => matches!(**inner, IrPattern::Wildcard | IrPattern::Bind { .. }),
+            _ => false,
+        })
+    {
+        return false;
+    }
     (grounded_number
-        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Float | Type::Bool | Type::String))
+        || grounded_option
+        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
         && !arms.is_empty()
         && arms.iter().all(|arm| {
             pattern_supported(&arm.pattern)

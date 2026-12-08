@@ -13,7 +13,10 @@
 //! ask a `progressive:` prompt's stages in turn, expands a call to an
 //! `adversarial:` prompt into its three calls, has the runtime ask an
 //! `ensemble`'s members and vote, records a `calibrated` answer, and sends
-//! a prompt's `system:`, `user:` and `assistant:` messages as role messages. Every other clause shapes what the call sends or
+//! a prompt's conversation: its role messages and the history a parameter
+//! holds, fitted to the answering model's context window. A streamed
+//! prompt's answer, text or typed items, is opened by its call and read by a `for` loop, held to
+//! its `max_tokens` and its `min_confidence` as it arrives. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -31,27 +34,78 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
     let holds_grounded = |ty: &corvid_types::Type| {
         crate::native_json_encodable_type(ty, types) && !crate::native_public_json_type(ty, types)
     };
-    // An ensemble votes on each answer's text. The interpreter writes a
-    // text as itself and any other answer in its own value form, which is
-    // the public JSON only for these three types.
-    let voted = match &prompt.return_ty {
-        corvid_types::Type::Grounded(inner) => inner.as_ref(),
-        other => other,
-    };
-    let clause = if prompt.history_param.is_some() {
-        "a conversation with a history parameter"
-    } else if prompt.min_confidence.is_some() {
+    // A streamed answer is read as it arrives, so native code runs only
+    // what can be honoured piece by piece (native streamed prompts NS-2).
+    // The interpreter answers a streamed prompt with a dispatch clause
+    // whole, as a stream of one item; native code has no such stream yet.
+    let streamed = matches!(prompt.return_ty, corvid_types::Type::Stream(_));
+    if streamed {
+        let typed = corvid_prompt_format::streamed_item(&prompt.return_ty).is_some();
+        let grounded_argument = prompt.produces_grounded
+            || prompt.params.iter().any(|param| matches!(param.ty, corvid_types::Type::Grounded(_)) || holds_grounded(&param.ty));
+        let clause = if !crate::native_stream_type(&prompt.return_ty) {
+            Some("a stream of partial snapshots or of grounded items")
+        } else if prompt.escalate_to.is_some()
+            && (prompt.cacheable || prompt.judged_guard.is_some() || prompt.calibrated || prompt.batch || !prompt.messages.is_empty() || prompt.history_param.is_some())
+        {
+            // The stronger model's request is the plain continuation; with
+            // one of these it would also be cached, judged, recorded or
+            // sent as a conversation, which native code does not do yet.
+            Some("`escalate_to` with role messages, a history, `cacheable`, a `judged` guard, `calibrated` or `with batch`")
+        } else if prompt.ensemble.is_some() {
+            Some("a streamed answer with an `ensemble`")
+        } else if prompt.adversarial.is_some() {
+            Some("a streamed answer with an `adversarial` pipeline")
+        } else if prompt.cites_strictly_param.is_some() {
+            Some("a streamed answer that `cites strictly`")
+        } else if streamed_whole(prompt) {
+            // Answered whole, with every clause applied as for any prompt,
+            // and delivered as a stream of one item (NS-5). Its confidence
+            // then depends on its arguments' own when one is grounded,
+            // which the native call does not read yet.
+            if typed && prompt.escalate_to.is_some() {
+                // The answer so far is a list of items there; what the
+                // stronger model is shown of it is not settled natively.
+                Some("`escalate_to` on a stream of typed items")
+            } else if grounded_argument {
+                Some("a streamed answer answered whole (with a `route`, a `rollout`, `progressive` stages, `cacheable`, a `judged` guard or `calibrated`) and a grounded argument")
+            } else {
+                None
+            }
+        // Read as it arrives: only what can be honoured piece by piece.
+        // The interpreter answers a typed stream with a repair or a
+        // grounded argument whole.
+        } else if typed && grounded_argument {
+            Some("a stream of typed items with a grounded argument")
+        } else if prompt.batch {
+            Some("a streamed answer `with batch`")
+        } else {
+            None
+        };
+        if clause.is_some() {
+            return clause;
+        }
+    }
+    // A streamed prompt's floor is held by its stream.
+    let clause = if prompt.min_confidence.is_some() && !streamed {
         "`min_confidence`"
-    } else if prompt.escalate_to.is_some() {
+    } else if prompt.escalate_to.is_some() && !streamed {
         "`escalate_to`"
     } else if !prompt.progressive.is_empty() && prompt.params.iter().any(|param| holds_grounded(&param.ty)) {
         "`progressive` stages with a grounded argument"
-    } else if prompt.ensemble.is_some() && !matches!(voted, corvid_types::Type::String | corvid_types::Type::Int | corvid_types::Type::Bool) {
-        "an `ensemble` whose answer is not text, a whole number or a boolean"
     } else {
         return None;
     };
     Some(clause)
+}
+
+/// Whether a streamed `prompt` is answered whole and delivered as a
+/// stream of one item, as the interpreter answers it: it has a clause
+/// only its whole answer can honour (`IrPrompt::stream_needs_whole_answer`,
+/// the rule the interpreter reads too; native streamed prompts NS-5). Any other streamed prompt is read from the provider as it
+/// arrives.
+pub fn streamed_whole(prompt: &IrPrompt) -> bool {
+    matches!(prompt.return_ty, corvid_types::Type::Stream(_)) && prompt.stream_needs_whole_answer()
 }
 
 /// The model a native call of `prompt` is sent to: the model its first

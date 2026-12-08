@@ -483,8 +483,11 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             "`ResumeToken<T>` - stream resumption is interpreter-only until native stream handles land",
             span,
         )),
+        // Native streamed prompts NS-2, NS-4: a stream of text or of
+        // typed items is the runtime's own object.
+        Type::Stream(_) if crate::native_stream_type(ty) => Ok(I64),
         Type::Stream(_) => Err(CodegenError::not_supported(
-            "`Stream<T>` - Stream lowering is not yet implemented",
+            "this `Stream<T>` - a stream of partial snapshots, of streams, or of grounded or untrusted items runs on the interpreter for now",
             span,
         )),
         Type::Nothing => Err(CodegenError::not_supported(

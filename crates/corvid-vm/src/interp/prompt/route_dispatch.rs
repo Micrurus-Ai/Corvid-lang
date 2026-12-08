@@ -52,17 +52,13 @@ impl<'ir> Interpreter<'ir> {
         ))
     }
 
-    /// A prompt streams live (46d) when it returns Stream<String>
-    /// and uses none of the multi-model dispatch clauses (those
-    /// need complete responses to compare/vote/escalate).
+    /// A prompt streams live (46d) when it returns Stream<String> and
+    /// declares nothing only its whole answer can honour
+    /// (`IrPrompt::stream_needs_whole_answer`, which native code reads
+    /// too). A text stream once skipped `cacheable`, a `judged` guard,
+    /// `calibrated` and `cites strictly` instead of answering whole.
     fn prompt_streams_live(prompt: &IrPrompt) -> bool {
-        matches!(&prompt.return_ty, Type::Stream(inner) if matches!(inner.as_ref(), Type::String))
-            && prompt.route.is_empty()
-            && prompt.progressive.is_empty()
-            && prompt.rollout.is_none()
-            && prompt.ensemble.is_none()
-            && prompt.adversarial.is_none()
-            && prompt.escalate_to.is_none()
+        matches!(&prompt.return_ty, Type::Stream(inner) if matches!(inner.as_ref(), Type::String)) && !prompt.stream_needs_whole_answer()
     }
 
     /// A prompt yields its typed items as they arrive (typed prompt streams
@@ -76,20 +72,34 @@ impl<'ir> Interpreter<'ir> {
         let Some(item) = corvid_prompt_format::streamed_item(&prompt.return_ty) else { return false };
         let mut sources = crate::ProvenanceChain::new();
         let grounded_input = arg_values.iter().fold(false, |held, arg| super::cost::merge_held_provenance(arg, &mut sources) | held);
-        prompt.route.is_empty()
-            && prompt.progressive.is_empty()
-            && prompt.rollout.is_none()
-            && prompt.ensemble.is_none()
-            && prompt.adversarial.is_none()
-            && prompt.escalate_to.is_none()
-            && prompt.repair_attempts.unwrap_or(0) == 0
-            && prompt.cites_strictly_param.is_none()
-            && prompt.judged_guard.is_none()
-            && !prompt.calibrated
+        !prompt.stream_needs_whole_answer()
             && !prompt.produces_grounded
             && !grounded_input
             && !matches!(item, Type::Grounded(_))
             && !super::super::grounding::holds_grounded_below_top(item)
+    }
+
+    /// A streamed prompt's conversation as its model is sent it: history is
+    /// dropped oldest-first to fit the model's declared context window,
+    /// keeping room for the answer, as a whole-answer call's is. A
+    /// streamed prompt once sent its whole history whatever the window.
+    fn fit_streamed_conversation(
+        &self,
+        segments: &mut corvid_runtime::conversation::MessageSegments,
+        callee_name: &str,
+        model: &str,
+        sampling: &corvid_runtime::llm::SamplingParams,
+        span: Span,
+    ) -> Result<(), InterpError> {
+        if segments.is_empty() {
+            return Ok(());
+        }
+        let answering = self.runtime.answering_model(model);
+        let window = self.ir.models.iter().find(|declared| declared.name == answering).and_then(|declared| declared.context_window);
+        let reserve = sampling.max_tokens.unwrap_or(super::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        segments
+            .fit_to_window(callee_name, window, reserve)
+            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))
     }
 
     /// Live typed-item dispatch (typed prompt streams TS-2b): the model is
@@ -111,7 +121,8 @@ impl<'ir> Interpreter<'ir> {
         let model = self.select_prompt_model(prompt, callee_name, &rendered, arg_values, span)
             .await?.unwrap_or_default();
         let sampling = self.resolve_sampling(prompt, &model);
-        let segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        let mut segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        self.fit_streamed_conversation(&mut segments, callee_name, &model, &sampling, span)?;
         let req = corvid_runtime::llm::LlmRequest {
             cache_point: super::cache_point_for(prompt),
             declared_in: prompt.declared_in.clone(),
@@ -133,15 +144,29 @@ impl<'ir> Interpreter<'ir> {
         let backpressure = super::super::effect_compose::prompt_backpressure(prompt);
         let (sender, stream) = crate::value::StreamValue::channel(backpressure);
         let token_limit = prompt.max_tokens;
+        let confidence_floor = prompt.min_confidence;
         let confidence = prompt.effect_confidence;
         let per_call_cost = prompt.effect_cost;
         let name = callee_name.to_string();
         stream.spawn_producer(async move {
             let types: std::collections::HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|(id, ty)| (*id, ty)).collect();
             let unusable = |problem: String| InterpErrorKind::UnusableReply(format!("prompt `{name}`: {problem}"));
-            let mut reader = corvid_runtime::llm::stream_items::StreamItemReader::new();
+            use corvid_runtime::prompt_stream::{ItemStreamStop, PromptItemMeter, StreamStop};
+            // What the answer is held to and how its items are read is the
+            // runtime's rule, which a native stream applies too (native
+            // streamed prompts NS-4).
+            let stopped = |stop: ItemStreamStop| match stop {
+                ItemStreamStop::Limit(StreamStop::TokenLimit { limit, used }) => InterpErrorKind::TokenLimitExceeded { limit, used },
+                ItemStreamStop::Limit(StreamStop::ConfidenceFloor { floor, actual }) => InterpErrorKind::ConfidenceFloorBreached { floor, actual },
+                ItemStreamStop::Unusable(problem) => unusable(problem),
+            };
+            let mut meter = PromptItemMeter::new(corvid_runtime::prompt_stream::PromptStreamLimits {
+                max_tokens: token_limit,
+                min_confidence: confidence_floor,
+                effect_confidence: confidence,
+                cost: per_call_cost,
+            });
             let mut chunks = chunk_stream;
-            let mut characters = 0u64;
             // The latest item, held until the next arrives or the answer
             // ends, so the last one can carry the call's cost and tokens.
             // A whole item is never lost: a failure delivers it first.
@@ -149,27 +174,19 @@ impl<'ir> Interpreter<'ir> {
             let item = |value: Value, cost: corvid_decimal::Decimal, tokens: u64| Ok(crate::value::StreamChunk::with_metrics(value, cost, confidence, tokens));
             let failure = loop {
                 let Some(next) = futures::StreamExt::next(&mut chunks).await else {
-                    break unusable("the answer ended before its list of items did".to_string());
+                    break stopped(PromptItemMeter::ended_early());
                 };
                 let chunk = match next {
                     Ok(chunk) => chunk,
                     Err(error) => break InterpErrorKind::Runtime(error),
                 };
-                characters = characters.saturating_add(chunk.delta.chars().count() as u64);
-                let tokens = match &chunk.usage {
-                    Some(usage) => u64::from(usage.completion_tokens),
-                    None => characters.div_ceil(4),
-                };
-                if let Some(limit) = token_limit.filter(|limit| tokens > *limit) {
-                    break InterpErrorKind::TokenLimitExceeded { limit, used: tokens };
-                }
-                let items = match reader.feed(&chunk.delta) {
+                let items = match meter.take(&chunk) {
                     Ok(items) => items,
-                    Err(error) => break unusable(error.to_string()),
+                    Err(stop) => break stopped(stop),
                 };
                 let mut malformed = None;
-                for json in items {
-                    match super::from_model_json(json, &item_ty, &types) {
+                for streamed in items {
+                    match super::from_model_json(streamed.json.clone(), &item_ty, &types) {
                         Ok(decoded) => {
                             if let Some(previous) = held.replace(decoded) {
                                 if !sender.send_chunk(item(previous, corvid_decimal::Decimal::ZERO, 0)).await {
@@ -178,7 +195,7 @@ impl<'ir> Interpreter<'ir> {
                             }
                         }
                         Err(problem) => {
-                            malformed = Some(unusable(format!("item {} of the answer: {problem}", reader.read())));
+                            malformed = Some(stopped(PromptItemMeter::malformed(&streamed, &problem.to_string())));
                             break;
                         }
                     }
@@ -187,11 +204,11 @@ impl<'ir> Interpreter<'ir> {
                     break failure;
                 }
                 if chunk.done {
-                    if let Err(error) = reader.finish() {
-                        break unusable(error.to_string());
+                    if let Err(stop) = meter.finish() {
+                        break stopped(stop);
                     }
                     if let Some(last) = held.take() {
-                        let _ = sender.send_chunk(item(last, per_call_cost, tokens)).await;
+                        let _ = sender.send_chunk(item(last, per_call_cost, meter.tokens())).await;
                     }
                     return;
                 }
@@ -230,7 +247,8 @@ impl<'ir> Interpreter<'ir> {
         let model = self.select_prompt_model(prompt, callee_name, &rendered, arg_values, span)
             .await?.unwrap_or_default();
         let sampling = self.resolve_sampling(prompt, &model);
-        let segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        let mut segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        self.fit_streamed_conversation(&mut segments, callee_name, &model, &sampling, span)?;
         let req = corvid_runtime::llm::LlmRequest {
             cache_point: super::cache_point_for(prompt),
             declared_in: prompt.declared_in.clone(),
@@ -252,75 +270,44 @@ impl<'ir> Interpreter<'ir> {
 
         let backpressure = super::super::effect_compose::prompt_backpressure(prompt);
         let (sender, stream) = crate::value::StreamValue::channel(backpressure);
-        let token_limit = prompt.max_tokens;
-        let confidence_floor = prompt.min_confidence;
-        let effect_confidence = prompt.effect_confidence;
-        let per_call_cost = prompt.effect_cost;
+        // What the answer is held to as it arrives is the runtime's rule,
+        // which a native stream applies too (native streamed prompts
+        // NS-1): the token limit, the confidence floor, and the cost on
+        // the last chunk.
+        let mut meter = corvid_runtime::prompt_stream::PromptStreamMeter::new(corvid_runtime::prompt_stream::PromptStreamLimits {
+            max_tokens: prompt.max_tokens,
+            min_confidence: prompt.min_confidence,
+            effect_confidence: prompt.effect_confidence,
+            cost: prompt.effect_cost,
+        });
         let feed_span = span;
         stream.spawn_producer(async move {
+            use corvid_runtime::prompt_stream::StreamStop;
             let mut chunks = chunk_stream;
-            let mut emitted_tokens = 0u64;
-            let mut characters = 0u64;
             while let Some(item) = futures::StreamExt::next(&mut chunks).await {
                 match item {
                     Ok(chunk) => {
-                        let done = chunk.done;
-                        // Provider-reported usage on the final chunk
-                        // is authoritative (the mock and whole-call
-                        // fallback report it); mid-stream deltas use
-                        // the text estimate.
-                        characters = characters.saturating_add(chunk.delta.chars().count() as u64);
-                        let total_tokens = match &chunk.usage {
-                            Some(usage) => u64::from(usage.completion_tokens),
-                            None if characters > 0 => (characters / 4).max(1),
-                            None => 0,
+                        let metered = match meter.take(chunk) {
+                            Ok(Some(metered)) => metered,
+                            Ok(None) => continue,
+                            Err(stop) => {
+                                let kind = match stop {
+                                    StreamStop::TokenLimit { limit, used } => InterpErrorKind::TokenLimitExceeded { limit, used },
+                                    StreamStop::ConfidenceFloor { floor, actual } => InterpErrorKind::ConfidenceFloorBreached { floor, actual },
+                                };
+                                let _ = sender.send_chunk(Err(InterpError::new(kind, feed_span))).await;
+                                return;
+                            }
                         };
-                        let tokens = total_tokens.saturating_sub(emitted_tokens);
-                        emitted_tokens = total_tokens;
-                        if let Some(limit) = token_limit {
-                            if total_tokens > limit {
-                                let _ = sender
-                                    .send_chunk(Err(InterpError::new(
-                                        InterpErrorKind::TokenLimitExceeded {
-                                            limit,
-                                            used: total_tokens,
-                                        },
-                                        feed_span,
-                                    )))
-                                    .await;
-                                return;
-                            }
-                        }
-                        let chunk_confidence =
-                            chunk.confidence.unwrap_or(effect_confidence);
-                        if let Some(floor) = confidence_floor {
-                            if chunk_confidence < floor {
-                                let _ = sender
-                                    .send_chunk(Err(InterpError::new(
-                                        InterpErrorKind::ConfidenceFloorBreached {
-                                            floor,
-                                            actual: chunk_confidence,
-                                        },
-                                        feed_span,
-                                    )))
-                                    .await;
-                                return;
-                            }
-                        }
-                        if !chunk.delta.is_empty() || done {
-                            // Cost rides the final chunk; deltas are
-                            // free so mid-stream budget checks see
-                            // the whole cost exactly once.
-                            let cost = if done { per_call_cost } else { corvid_decimal::Decimal::ZERO };
-                            let sc = crate::value::StreamChunk::with_metrics(
-                                Value::String(chunk.delta.into()),
-                                cost,
-                                chunk_confidence,
-                                tokens,
-                            );
-                            if !sender.send_chunk(Ok(sc)).await {
-                                return;
-                            }
+                        let done = metered.done;
+                        let sc = crate::value::StreamChunk::with_metrics(
+                            Value::String(metered.text.into()),
+                            metered.cost,
+                            metered.confidence,
+                            metered.tokens,
+                        );
+                        if !sender.send_chunk(Ok(sc)).await {
+                            return;
                         }
                         if done {
                             return;

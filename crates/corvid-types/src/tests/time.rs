@@ -66,3 +66,16 @@ fn methods_and_parsing_typecheck() {
     let errors = kinds("agent main() -> Instant:\n    return Instant.from_epoch_milliseconds(\"soon\")\n");
     assert!(errors.iter().any(|kind| matches!(kind, TypeErrorKind::TypeMismatch { .. })), "got {errors:?}");
 }
+
+/// A duration literal in a `match` pattern is held to the rules it has in
+/// an expression: an exact duration matches a `Duration`, a calendar unit
+/// is the same error, and against a subject that is not a `Duration` it
+/// is a mismatch.
+#[test]
+fn a_duration_literal_pattern_is_checked_like_the_literal() {
+    assert_clean("agent main(d: Duration) -> Int:\n    return match d:\n        90 seconds -> 1\n        1.5 hours -> 2\n        _ -> 0\n");
+    let errors = kinds("agent main(d: Duration) -> Int:\n    return match d:\n        2 days -> 1\n        _ -> 0\n");
+    assert!(errors.iter().any(|kind| matches!(kind, TypeErrorKind::DurationLiteralInvalid { .. })), "a day has no fixed length: {errors:?}");
+    let errors = kinds("agent main(n: Int) -> Int:\n    return match n:\n        90 seconds -> 1\n        _ -> 0\n");
+    assert!(errors.iter().any(|kind| matches!(kind, TypeErrorKind::TypeMismatch { .. })), "a duration is not an Int: {errors:?}");
+}

@@ -55,21 +55,27 @@ fn number_bits(builder: &mut FunctionBuilder, number: ClValue, plain: &Type) -> 
 /// End a gathering of sources (`corvid_grounded_sources_begin`) by
 /// attaching them to `value`, a value of the plain type `plain`, and
 /// answer the grounded value: `value` itself for a string or another heap
-/// value, and a new grounded number, with one reference, for a number or
-/// boolean.
+/// value, a new grounded number, with one reference, for a number or
+/// boolean, and a new holder, with one reference, for an `Option`, whose
+/// `None` has no address to key sources by (GO-1).
 pub(in crate::lowering) fn attach_gathered_sources(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
     value: ClValue,
     plain: &Type,
-) -> ClValue {
+) -> Result<ClValue, CodegenError> {
+    let value = if matches!(plain, Type::Option(_)) {
+        super::hold_grounded_option(builder, module, runtime, value, plain)?
+    } else {
+        value
+    };
     // The kinds are the runtime's `GROUNDED_FIELD_*`.
     let (word, kind) = if matches!(plain, Type::Int | Type::Bool | Type::Float) {
         (number_bits(builder, value, plain), 0)
     } else if *plain == Type::String {
         (value, 2)
-    } else if is_refcounted_type(plain) {
+    } else if is_refcounted_type(plain) || matches!(plain, Type::Option(_)) {
         (value, 1)
     } else {
         // A value with no pointer to key sources by: the gathering is
@@ -79,17 +85,14 @@ pub(in crate::lowering) fn attach_gathered_sources(
     let kind_value = builder.ins().iconst(I64, kind);
     let attach = module.declare_func_in_func(runtime.grounded_sources_attach, builder.func);
     let call = builder.ins().call(attach, &[word, kind_value]);
-    if kind == 0 {
-        builder.inst_results(call)[0]
-    } else {
-        value
-    }
+    Ok(if kind == 0 { builder.inst_results(call)[0] } else { value })
 }
 
 /// Give `value`, of the plain type `plain`, the sources of the grounded
 /// heap value `from` (a record its field was read from, a list its item
 /// was), and answer the grounded value: `value` itself, or a new grounded
-/// number with one reference for a number or boolean.
+/// number with one reference for a number or boolean, or a new holder with
+/// one reference for an `Option`.
 pub(in crate::lowering) fn give_sources(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -97,7 +100,7 @@ pub(in crate::lowering) fn give_sources(
     from: ClValue,
     value: ClValue,
     plain: &Type,
-) -> ClValue {
+) -> Result<ClValue, CodegenError> {
     let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
     builder.ins().call(begin, &[]);
     let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
@@ -182,5 +185,5 @@ pub(in crate::lowering) fn lower_grounded_operator(
         emit_release(builder, module, runtime, label);
     }
     let value = lower_expr(builder, &plain, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-    Ok(attach_gathered_sources(builder, module, runtime, value, &plain.ty))
+    attach_gathered_sources(builder, module, runtime, value, &plain.ty)
 }

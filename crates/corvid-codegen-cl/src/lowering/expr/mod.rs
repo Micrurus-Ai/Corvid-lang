@@ -5,6 +5,7 @@ mod binop;
 mod constructors;
 mod decimal;
 mod grounded_number;
+mod grounded_option;
 mod match_value;
 mod operand;
 mod overflow;
@@ -20,6 +21,7 @@ pub(super) use constructors::{
     lower_result_constructor, lower_string_literal, lower_struct_constructor,
 };
 pub(super) use grounded_number::{attach_gathered_sources, give_sources, lower_grounded_operator, read_grounded_number, take_grounded_number, ungrounded};
+pub(super) use grounded_option::{hold_grounded_option, take_grounded_option};
 pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
@@ -194,7 +196,46 @@ fn lower_grounded_method(
     };
     let result = lower_expr(builder, &call, current_return_ty, &numbers, scope_stack, func_ids_by_def, module, runtime)?;
     // A number or boolean result becomes a grounded number (GM-4a).
-    Ok(attach_gathered_sources(builder, module, runtime, result, &call.ty))
+    attach_gathered_sources(builder, module, runtime, result, &call.ty)
+}
+
+/// Look `key` up in the native map `map`, reading both and taking neither.
+/// The answer is of type `answer`: an `Option` of the value, with a
+/// reference of its own when the key is there, or whether it is there.
+fn find_in_map(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    map: ClValue,
+    key: ClValue,
+    answer: &Type,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let find = module.declare_func_in_func(runtime.map_find, builder.func);
+    let call = builder.ins().call(find, &[map, key]);
+    let slot = builder.inst_results(call)[0];
+    let Type::Option(element) = answer else {
+        return Ok(builder.ins().icmp_imm(IntCC::NotEqual, slot, 0));
+    };
+    let found = builder.create_block();
+    let done = builder.create_block();
+    let result = builder.append_block_param(done, I64);
+    builder.ins().brif(slot, found, &[], done, &[slot.into()]);
+    builder.switch_to_block(found);
+    builder.seal_block(found);
+    let item = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
+    if is_refcounted_type(element) {
+        emit_retain(builder, module, runtime, item);
+    }
+    let some = if option_uses_wrapper(answer) {
+        emit_option_wrapper_value(builder, module, runtime, answer, item, element, span)?
+    } else {
+        item
+    };
+    builder.ins().jump(done, &[some.into()]);
+    builder.switch_to_block(done);
+    builder.seal_block(done);
+    Ok(result)
 }
 
 pub(super) fn lower_expr(
@@ -222,31 +263,34 @@ pub(super) fn lower_expr(
             );
         }
     }
+    // A read out of a grounded map, or by a grounded key, answers a
+    // grounded `Option`: the plain read's answer is held and given the
+    // map's sources, then the key's, whether the key was there or not
+    // (native grounded option GO-3). The map and the key are heap values
+    // whose sources are read from their pointers before they are let go.
+    if let Some((receiver, index)) = crate::grounded_map_read(expr) {
+        let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        let answer = ungrounded(&expr.ty);
+        let found = find_in_map(builder, module, runtime, map, key, answer, expr.span)?;
+        let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+        builder.ins().call(begin, &[]);
+        let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+        if matches!(receiver.ty, Type::Grounded(_)) {
+            builder.ins().call(add, &[map]);
+        }
+        if matches!(index.ty, Type::Grounded(_)) {
+            builder.ins().call(add, &[key]);
+        }
+        let grounded = attach_gathered_sources(builder, module, runtime, found, answer)?;
+        if !key_borrowed { emit_release(builder, module, runtime, key); }
+        if !map_borrowed { emit_release(builder, module, runtime, map); }
+        return Ok(grounded);
+    }
     if let Some((receiver, index)) = crate::native_string_map_lookup(expr) {
         let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
         let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-        let find = module.declare_func_in_func(runtime.map_find, builder.func);
-        let call = builder.ins().call(find, &[map, key]);
-        let slot = builder.inst_results(call)[0];
-        let result = if let Type::Option(element) = &expr.ty {
-            let found = builder.create_block();
-            let done = builder.create_block();
-            let result = builder.append_block_param(done, I64);
-            builder.ins().brif(slot, found, &[], done, &[slot.into()]);
-            builder.switch_to_block(found);
-            builder.seal_block(found);
-            let item = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
-            if is_refcounted_type(element) { emit_retain(builder, module, runtime, item); }
-            let some = if option_uses_wrapper(&expr.ty) {
-                emit_option_wrapper_value(builder, module, runtime, &expr.ty, item, element, expr.span)?
-            } else { item };
-            builder.ins().jump(done, &[some.into()]);
-            builder.switch_to_block(done);
-            builder.seal_block(done);
-            result
-        } else {
-            builder.ins().icmp_imm(IntCC::NotEqual, slot, 0)
-        };
+        let result = find_in_map(builder, module, runtime, map, key, &expr.ty, expr.span)?;
         if !key_borrowed { emit_release(builder, module, runtime, key); }
         if !map_borrowed { emit_release(builder, module, runtime, map); }
         return Ok(result);
@@ -255,10 +299,9 @@ pub(super) fn lower_expr(
         IrExprKind::Match { scrutinee, arms } => match_value::lower_match(
             builder, expr, scrutinee, arms, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
         ),
-        IrExprKind::ParallelFor { .. } => Err(CodegenError::not_supported(
-            "`parallel for` runs on the interpreter only, until native fan-out is built",
-            expr.span,
-        )),
+        IrExprKind::ParallelFor { .. } => super::parallel::lower_fan_out(
+            builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        ),
         IrExprKind::Lambda { .. } | IrExprKind::Decl { .. } if crate::native_callback_type(&expr.ty) =>
             callback::create(builder, expr, env, func_ids_by_def, module, runtime),
         IrExprKind::Lambda { .. } => Err(CodegenError::not_supported(
@@ -1085,6 +1128,11 @@ pub(super) fn lower_expr(
             if crate::grounded_scalar(&value.ty) {
                 return Ok(take_grounded_number(builder, module, runtime, grounded, &expr.ty));
             }
+            // A grounded `Option` is a heap value holding the option
+            // (GO-1): the option is read out and the holder released.
+            if crate::grounded_option(&value.ty) {
+                return Ok(take_grounded_option(builder, module, runtime, grounded, &expr.ty));
+            }
             Ok(grounded)
         }
         IrExprKind::Call { kind, callee_name, args } => match kind {
@@ -1491,7 +1539,7 @@ pub(super) fn lower_expr(
             // is released and attached to the field. A number or boolean
             // field becomes a grounded number (GM-4a).
             let field_val = if matches!(target.ty, Type::Grounded(_)) {
-                give_sources(builder, module, runtime, struct_ptr, field_val, &field_meta.ty)
+                give_sources(builder, module, runtime, struct_ptr, field_val, &field_meta.ty)?
             } else {
                 field_val
             };
@@ -1522,7 +1570,15 @@ pub(super) fn lower_expr(
                 },
                 _ => None,
             };
-            let grounds_item = item_of_grounded.filter(|item| !matches!(item, Type::Grounded(_)));
+            // A grounded number as the index chooses what is read, so the
+            // item takes its sources too, after the list's: an item a
+            // grounded index chose is grounded though its list is not.
+            let grounded_index = crate::grounded_scalar(&index.ty);
+            let item_of_plain = match &target.ty {
+                Type::List(item) if grounded_index => Some(item.as_ref()),
+                _ => None,
+            };
+            let grounds_item = item_of_grounded.or(item_of_plain).filter(|item| !matches!(item, Type::Grounded(_)));
             // Element type from the Index expression's annotated type
             // (the type checker attaches the element type); the slot
             // holds the plain item.
@@ -1548,6 +1604,14 @@ pub(super) fn lower_expr(
                 module,
                 runtime,
             )?;
+            // A grounded index is a heap value holding the number: the
+            // number is read here, and the value is kept until its sources
+            // are given to the item.
+            let grounded_idx = grounded_index.then_some(idx_val);
+            let idx_val = match grounded_idx {
+                Some(cell) => read_grounded_number(builder, cell, &Type::Int),
+                None => idx_val,
+            };
 
             // A read the expansion hoisted in a library holds a bad index
             // instead of trapping (library failures LF-3b).
@@ -1570,10 +1634,24 @@ pub(super) fn lower_expr(
                 emit_retain(builder, module, runtime, elem_val);
             }
             let elem_val = if grounds_item.is_some() {
-                give_sources(builder, module, runtime, list_ptr, elem_val, &elem_ty)
+                // The list's sources, then the index's, in the order the
+                // interpreter records them.
+                let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+                builder.ins().call(begin, &[]);
+                let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+                if item_of_grounded.is_some() {
+                    builder.ins().call(add, &[list_ptr]);
+                }
+                if let Some(cell) = grounded_idx {
+                    builder.ins().call(add, &[cell]);
+                }
+                attach_gathered_sources(builder, module, runtime, elem_val, &elem_ty)?
             } else {
                 elem_val
             };
+            if let Some(cell) = grounded_idx {
+                emit_release(builder, module, runtime, cell);
+            }
             // Release the temp +1 on the list pointer only if we
             // actually took one. `list_borrowed = false` means the
             // target was a fresh temp, not a bare Local — the .6d

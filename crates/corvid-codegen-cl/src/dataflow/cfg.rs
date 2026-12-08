@@ -509,6 +509,8 @@ impl CfgBuilder {
 fn iter_element_type(e: &IrExpr) -> Type {
     match &e.ty {
         Type::List(inner) => (**inner).clone(),
+        // Each item of a stream is a new value the loop variable owns.
+        Type::Stream(inner) if crate::native_stream_type(&e.ty) => (**inner).clone(),
         _ => Type::Nothing,
     }
 }
@@ -564,10 +566,18 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 }
             }
         }
-        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
-            for part in [iterable, limit, body] {
-                out.extend(collect_reads(part, false));
-            }
+        // The items run at once, so the body only borrows what it reads,
+        // as a `parallel:` block's arms do; the item itself is the
+        // runtime's to hand each run, never a local of this agent.
+        IrExprKind::ParallelFor { var_local, iterable, limit, body, .. } => {
+            out.extend(collect_reads(iterable, false));
+            out.extend(collect_reads(limit, false));
+            out.extend(
+                collect_reads(body, false)
+                    .into_iter()
+                    .filter(|read| read.local_id != *var_local)
+                    .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
+            );
         }
         IrExprKind::Lambda { body, .. } => {
             out.extend(collect_reads(body, false));
@@ -622,7 +632,11 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
         IrExprKind::UnwrapGrounded { value } => walk_expr(value, true, out),
         IrExprKind::Index { target, index } => {
             walk_expr(target, false, out);
-            walk_expr(index, !crate::native_string_map(&target.ty), out);
+            // A map's key is read to look the value up, never kept: by a
+            // plain read, and by one whose answer is grounded (GO-3),
+            // which also reads the key's sources from it.
+            let key_is_read = crate::native_string_map(&target.ty) || crate::grounded_map_read(expr).is_some();
+            walk_expr(index, !key_is_read, out);
         }
         // Judged on the plain type, as the lowering lowers it: an untrusted
         // record is compared like a record, which borrows its operands.

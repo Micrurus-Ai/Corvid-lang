@@ -31,6 +31,8 @@
 pub mod abi;
 pub mod activity;
 pub mod adversarial;
+pub mod conversation;
+pub mod prompt_stream;
 pub mod judged_guard;
 pub mod approval_authorization;
 pub mod approval_policy;

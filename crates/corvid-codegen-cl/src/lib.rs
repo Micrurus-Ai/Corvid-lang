@@ -32,6 +32,8 @@ pub mod grounded_number;
 pub mod untrusted;
 pub use untrusted::untainted_operation;
 pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
+pub mod grounded_option;
+pub use grounded_option::{grounded_option, unsupported_grounded_option_use};
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;
@@ -64,7 +66,7 @@ mod text_chunk_record;
 mod scalar_compound;
 pub use scalar_compound::native_scalar_compound;
 mod map_support;
-pub use map_support::{native_string_map, native_string_map_lookup, NATIVE_MAP_REQUIREMENTS};
+pub use map_support::{grounded_map_read, native_string_map, native_string_map_lookup, NATIVE_MAP_REQUIREMENTS};
 pub mod scope_reduce;
 pub mod staticlib_discovery;
 pub mod target;
@@ -113,6 +115,14 @@ pub fn compile_to_object(
     if let Some(found) = unsupported_grounded_number_use(ir) {
         return Err(CodegenError::not_supported(
             format!("{found}: native code does not carry a grounded number's sources there yet"),
+            span_zero(),
+        ));
+    }
+    // A grounded `Option` is a heap value holding the option, and only
+    // the uses listed in `grounded_option` are lowered as one (GO-1).
+    if let Some(found) = unsupported_grounded_option_use(ir) {
+        return Err(CodegenError::not_supported(
+            format!("{found}: native code does not carry a grounded `Option`'s sources there yet"),
             span_zero(),
         ));
     }
@@ -338,6 +348,25 @@ pub fn requires_grounded_string_concat(
     use corvid_types::Type;
     op == corvid_ast::BinaryOp::Add
         && [left, right].iter().any(|ty| matches!(ty, Type::Grounded(inner) if **inner == Type::String))
+}
+
+/// The item type of a stream native code runs: a prompt's answer as it
+/// arrives, as text (`Stream<String>`, native streamed prompts NS-2) or
+/// as typed items (`Stream<Review>`, NS-4). A stream of partial
+/// snapshots, of streams, or of grounded or untrusted items runs on the
+/// interpreter. Whether the item type itself has a native form is asked
+/// where the stream is made (`native_public_json_type`).
+pub fn native_stream_item(ty: &corvid_types::Type) -> Option<&corvid_types::Type> {
+    use corvid_types::Type;
+    match ty {
+        Type::Stream(item) if !matches!(**item, Type::Partial(_) | Type::Stream(_) | Type::Grounded(_) | Type::Tainted(_) | Type::Unknown) => Some(item),
+        _ => None,
+    }
+}
+
+/// Whether `ty` is a stream native code runs ([`native_stream_item`]).
+pub fn native_stream_type(ty: &corvid_types::Type) -> bool {
+    native_stream_item(ty).is_some()
 }
 
 /// Integer callbacks share one native ABI: environment handle followed by arguments.

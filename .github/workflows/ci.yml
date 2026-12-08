@@ -28,9 +28,34 @@ jobs:
     name: Dependency advisories
     uses: ./.github/workflows/dependency-advisories.yml
 
-  workspace-tests:
-    name: cargo test --workspace
+  # The workspace's tests, split across three runners (2026-12-06). Run as
+  # one job they took about 39 minutes, 28 of them running test binaries
+  # one after another, and every job below waits for them. Each shard
+  # runs the tests of its packages; `rest` takes every package the other
+  # two do not name, so a new crate is tested without touching this list.
+  # The shards were balanced from measured runs. The first split left
+  # `rest` at 26 minutes against 12 and 17, so the ABI and differential
+  # verifier tests and the whole-workspace check moved to `cli`.
+  workspace-test-shards:
+    name: workspace tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # `--tests` alone covers each package's library, binary and
+          # integration tests, as `--lib --tests` does; corvid-cli has no
+          # library, and `--lib` is an error when no selected package
+          # has one.
+          - shard: cli
+            packages: -p corvid-cli -p corvid-abi -p corvid-differential-verify
+            targets: --tests
+          - shard: native
+            packages: -p corvid-host-compliance-tests -p corvid-codegen-cl
+            targets: --lib --tests
+          - shard: rest
+            packages: --workspace --exclude corvid-cli --exclude corvid-abi --exclude corvid-differential-verify --exclude corvid-host-compliance-tests --exclude corvid-codegen-cl
+            targets: --lib --tests
     steps:
       - uses: actions/checkout@v4
 
@@ -78,7 +103,10 @@ jobs:
       - name: Build the runtime archive for native integration tests
         run: cargo build --locked -p corvid-native-runtime -p corvid-python
 
+      # The whole workspace is checked once, on the shard with the most
+      # time to spare.
       - name: cargo check --workspace
+        if: matrix.shard == 'cli'
         run: cargo check --locked --workspace --all-targets
 
       # Enable coredumps + post-mortem backtrace capture for the
@@ -101,11 +129,11 @@ jobs:
           sudo chmod 1777 /tmp/cores
           cat /proc/sys/kernel/core_pattern
 
-      - name: cargo test --workspace
+      - name: cargo test (${{ matrix.shard }})
         run: |
           ulimit -c unlimited
           set +e
-          bash .github/scripts/annotate-test-failures.sh "cargo test --workspace" cargo test --locked --workspace --lib --tests --no-fail-fast
+          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" cargo test --locked ${{ matrix.packages }} ${{ matrix.targets }} --no-fail-fast
           EXIT=$?
           if [ $EXIT -ne 0 ]; then
             echo ""
@@ -199,7 +227,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: workspace-test-coredumps
+          name: workspace-test-coredumps-${{ matrix.shard }}
           path: /tmp/cores/
           if-no-files-found: ignore
           retention-days: 7
@@ -208,7 +236,25 @@ jobs:
       # narrow replay test in CI so new metadata-only events stay
       # replay-loadable without relying on broader workspace coverage.
       - name: trace replay compatibility (EnsembleVote + adversarial pipeline events)
+        if: matrix.shard == 'rest'
         run: cargo test -p corvid-repl replay_accepts_routing_trace_events --test replay
+
+  # The one result of the shards above, under the name the branch
+  # protection rule requires and the jobs below wait on. It passes only
+  # when every shard passed: a shard that failed, was cancelled or was
+  # skipped fails it.
+  workspace-tests:
+    name: cargo test --workspace
+    runs-on: ubuntu-latest
+    needs: workspace-test-shards
+    if: always()
+    steps:
+      - name: Every shard passed
+        run: |
+          if [ "${{ needs.workspace-test-shards.result }}" != "success" ]; then
+            echo "::error title=cargo test --workspace::a shard of the workspace tests did not pass (${{ needs.workspace-test-shards.result }}); see the 'workspace tests (...)' jobs"
+            exit 1
+          fi
 
   postgres-tables:
     # The table tests against a real PostgreSQL, with pgvector for embedding

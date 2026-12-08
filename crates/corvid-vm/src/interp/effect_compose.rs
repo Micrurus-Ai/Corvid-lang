@@ -2,7 +2,6 @@ use super::Interpreter;
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::{GroundedValue, Value};
 use crate::ProvenanceChain;
-use crate::value_to_json;
 use corvid_ast::{BackpressurePolicy, Span};
 use corvid_ir::IrPrompt;
 
@@ -54,14 +53,6 @@ pub(super) fn prompt_effective_confidence(prompt: &IrPrompt, value: &Value) -> f
 
 pub(super) fn stream_start_is_retryable(value: &Value) -> bool {
     matches!(value, Value::ResultErr(_) | Value::OptionNone)
-}
-
-pub(super) fn vote_text(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.to_string(),
-        Value::Grounded(g) => vote_text(&g.inner.get()),
-        other => value_to_json(other).to_string(),
-    }
 }
 
 pub(super) fn with_value_confidence(value: Value, confidence: f64) -> Value {

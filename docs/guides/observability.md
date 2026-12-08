@@ -34,7 +34,11 @@
 > (`POST /cards`). Traces older than `keep:` are deleted at start and
 > hourly. A program declares `traces:` once, in the file that serves: a
 > module it imports that declares `traces:` too is refused (`E0723`),
-> since only the program's own declaration is read. A compiled binary
+> since only the program's own declaration is read. The exception is a
+> module that is a served program itself: it has a `server` block, so it
+> declares `traces:` to be served on its own, and another program may
+> import what it declares. The importing program's declaration is still
+> the only one read. A compiled binary
 > follows the same declaration: a `traces:` block records each run under
 > its location, and `traces: none` or no declaration records nothing.
 > `corvid run` keeps recording under the project's `target/trace`.

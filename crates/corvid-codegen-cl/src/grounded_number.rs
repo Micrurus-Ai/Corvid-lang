@@ -74,6 +74,29 @@ pub fn grounded_operator(expr: &IrExpr) -> bool {
         )
 }
 
+/// Whether `expr` holds, at any depth, an operation on a grounded value
+/// whose operands native code reads from names (a grounded operator, or a
+/// built-in method on a grounded value) with an operand that is neither a
+/// name nor a literal. In a statement the expansion binds such an operand
+/// to a name first; a `match` arm has no statement to bind it in, so an
+/// arm that holds one is lifted into an agent of its own, where it is a
+/// statement (`outage_lift`).
+pub fn needs_bound_operands(expr: &IrExpr) -> bool {
+    let mut found = false;
+    corvid_ir::for_each_subexpr(expr, &mut |inner| {
+        let operands: Vec<&IrExpr> = match &inner.kind {
+            IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } if grounded_operator(inner) => vec![left.as_ref(), right.as_ref()],
+            IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } if grounded_operator(inner) => vec![operand.as_ref()],
+            IrExprKind::BuiltinMethod { receiver, args, .. } if crate::grounded_method_call(&inner.ty, receiver, args) => {
+                std::iter::once(receiver.as_ref()).chain(args).collect()
+            }
+            _ => Vec::new(),
+        };
+        found |= operands.iter().any(|operand| !matches!(operand.kind, IrExprKind::Local { .. } | IrExprKind::Literal(_)));
+    });
+    found
+}
+
 /// The first use of a grounded number in `ir` that native code does not
 /// compile yet, in words a build error can show; `None` when every use is
 /// one it handles.
@@ -157,9 +180,17 @@ fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
             // `total = total + n` (`scalar_compound`).
             if op.is_some() && grounded_scalar(&value.ty) && !crate::native_scalar_compound(stmt) {
                 Some("a compound assignment (`+=`) of a grounded number to a plain one".to_owned())
-            } else if indexed_by_one || (!path.is_empty() && grounded_scalar(&value.ty)) {
+            } else if indexed_by_one {
+                Some("a slot chosen by a grounded index assigned to".to_owned())
+            } else if !path.is_empty() && grounded_scalar(&value.ty) && op.is_some() {
+                Some("a compound assignment (`+=`) of a grounded number into a field or an item".to_owned())
+            } else if !path.is_empty() && grounded_scalar(&value.ty) && !(crate::native_record_assignment(stmt) || crate::native_indexed_assignment(stmt).is_some()) {
                 Some("a grounded number stored inside another value".to_owned())
             } else {
+                // A grounded number assigned into a record's field or a
+                // list's item is stored as its pointer, as any heap value
+                // is: the slot lets go of what it held and keeps the new
+                // value, sources and all (GM-4c-1, widened).
                 None
             }
         }
@@ -216,6 +247,10 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
         // A method reads the number and its result carries the sources
         // (GM-4b). One whose result is not grounded would drop them
         // unseen, and the checker types no such call.
+        // Its JSON form, sources included, is written by the encoder both
+        // tiers share, which reads the number out of its heap value.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, args }
+            if args.is_empty() && grounded_scalar(&receiver.ty) => {}
         IrExprKind::BuiltinMethod { kind, receiver, args } => {
             use corvid_types::BuiltinMethodKind::{ListAppend, ListFirst, ListLast, ListLength};
             // A list of grounded numbers is appended to and read
@@ -238,6 +273,18 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
         | IrExprKind::ResultOk { .. }
         | IrExprKind::ResultErr { .. }
         | IrExprKind::Call { kind: IrCallKind::StructConstructor { .. } | IrCallKind::EnumConstructor { .. }, .. } => {}
+        // A grounded number that chooses which item of a list is read: the
+        // number is read and its sources go to the item, after the list's
+        // when the list is grounded too.
+        IrExprKind::Index { target, index } if grounded_scalar(&index.ty) => {
+            let list = match &target.ty {
+                Type::Grounded(inner) => inner.as_ref(),
+                other => other,
+            };
+            if !matches!(list, Type::List(item) if !matches!(**item, Type::Grounded(_))) {
+                return Some("a grounded index into anything but a list of plain items".to_owned());
+            }
+        }
         // A field of a grounded record takes the record's sources. One
         // that is itself a grounded number has its own, and merging the
         // two is not built.

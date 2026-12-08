@@ -617,6 +617,7 @@ pub(crate) fn is_refcounted(ty: &Type) -> bool {
 pub(crate) fn is_strong_refcounted(ty: &Type) -> bool {
     match ty {
         Type::Map(_, _) => crate::native_string_map(ty),
+        Type::Stream(_) => crate::native_stream_type(ty),
         Type::String | Type::Decimal | Type::Duration | Type::Instant | Type::TimeZone | Type::ZonedTime | Type::Currency | Type::Locale | Type::Bytes | Type::Secret | Type::Tensor { .. } | Type::Embedding(_) | Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_) | Type::Result(_, _) => true,
         // Weak is never a strong edge — it carries a weak slot.
         Type::Weak(_, _) => false,

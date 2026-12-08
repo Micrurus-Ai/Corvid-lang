@@ -1,6 +1,13 @@
 use super::*;
 
 /// Each failed constructor branches to the next arm before reading its payload.
+///
+/// A name a pattern binds is a view into the subject, which the `match`
+/// keeps alive, so nothing is retained for it. The one exception is a
+/// value the pattern has to make: the payload of a grounded `Option`,
+/// which as a number or an `Option` becomes a new grounded value. Each is
+/// pushed to `made`, and the `match` releases them when the arm is done.
+#[allow(clippy::too_many_arguments)]
 fn match_pattern(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -10,10 +17,65 @@ fn match_pattern(
     value: ClValue,
     miss: clir::Block,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
+    made: &mut Vec<ClValue>,
     span: Span,
 ) -> Result<bool, CodegenError> {
     use corvid_ir::IrPattern;
     let (condition, payload) = match (pattern, ty) {
+        // A grounded `Option` is a heap value holding the plain option
+        // (native grounded option GO-1): `None` is an empty holder.
+        (IrPattern::None_, Type::Grounded(_)) if crate::grounded_option(ty) => {
+            let option = builder.ins().load(I64, MemFlags::trusted(), value, OPTION_PAYLOAD_OFFSET);
+            (builder.ins().icmp_imm(IntCC::Equal, option, 0), None)
+        }
+        // `Some(x)` on one binds the payload grounded by the holder's
+        // sources, as a field read out of a grounded record is grounded by
+        // the record's. A payload that is grounded already keeps its own.
+        (IrPattern::Some_(bound), Type::Grounded(inner)) if crate::grounded_option(ty) => {
+            let Type::Option(item) = inner.as_ref() else { unreachable!("a grounded `Option` holds an `Option`") };
+            let option = builder.ins().load(I64, MemFlags::trusted(), value, OPTION_PAYLOAD_OFFSET);
+            let condition = builder.ins().icmp_imm(IntCC::NotEqual, option, 0);
+            let matched = builder.create_block();
+            builder.ins().brif(condition, matched, &[], miss, &[]);
+            builder.switch_to_block(matched);
+            builder.seal_block(matched);
+            match bound.as_ref() {
+                IrPattern::Wildcard => {}
+                IrPattern::Bind { local_id, .. } => {
+                    let payload = if option_uses_wrapper(inner) {
+                        builder.ins().load(cl_type_for(item, span)?, MemFlags::trusted(), option, OPTION_PAYLOAD_OFFSET)
+                    } else {
+                        option
+                    };
+                    let (bound_ty, grounded) = if matches!(**item, Type::Grounded(_)) {
+                        ((**item).clone(), payload)
+                    } else {
+                        let makes_one = matches!(**item, Type::Int | Type::Bool | Type::Float | Type::Option(_));
+                        // A new holder takes a reference to what it holds.
+                        if matches!(**item, Type::Option(_)) && is_refcounted_type(item) {
+                            emit_retain(builder, module, runtime, payload);
+                        }
+                        let grounded = give_sources(builder, module, runtime, value, payload, item)?;
+                        if makes_one {
+                            builder.declare_value_needs_stack_map(grounded);
+                            made.push(grounded);
+                        }
+                        (Type::Grounded(item.clone()), grounded)
+                    };
+                    let layout = cl_type_for(&bound_ty, span)?;
+                    let var = runtime.declare_variable(builder, layout);
+                    builder.def_var(var, grounded);
+                    env.insert(*local_id, (var, layout));
+                }
+                _ => {
+                    return Err(CodegenError::not_supported(
+                        "a pattern inside `Some(...)` on a grounded `Option`, other than a name or `_`, requires the interpreter",
+                        span,
+                    ))
+                }
+            }
+            return Ok(true);
+        }
         (IrPattern::Wildcard, _) => return Ok(false),
         (IrPattern::Bind { local_id, .. }, _) => {
             let layout = cl_type_for(ty, span)?;
@@ -36,7 +98,7 @@ fn match_pattern(
                 if matches!(arg, IrPattern::Wildcard) { continue; }
                 let offset = (index as i32 + 1) * STRUCT_FIELD_SLOT_BYTES;
                 let payload = builder.ins().load(cl_type_for(&field.ty, span)?, MemFlags::trusted(), value, offset);
-                match_pattern(builder, module, runtime, arg, &field.ty, payload, miss, env, span)?;
+                match_pattern(builder, module, runtime, arg, &field.ty, payload, miss, env, made, span)?;
             }
             return Ok(true);
         }
@@ -81,6 +143,28 @@ fn match_pattern(
             let equal = builder.inst_results(call)[0];
             emit_release(builder, module, runtime, literal);
             (builder.ins().icmp_imm(IntCC::NotEqual, equal, 0), None)
+        }
+        // An exact decimal or a duration is held as its canonical text,
+        // and two texts can name one value (`2.5` and `2.50`). So the
+        // literal is compared by the type's own order, the comparison
+        // `==` makes between two of them, never as text.
+        (IrPattern::Literal(corvid_ir::IrLiteral::Decimal(_)), Type::Decimal) | (IrPattern::Literal(corvid_ir::IrLiteral::Duration(_)), Type::Duration) => {
+            let (text, compare) = match pattern {
+                IrPattern::Literal(corvid_ir::IrLiteral::Decimal(decimal)) => {
+                    (decimal.to_string(), runtime.decimal_operations.get(&crate::decimal_methods::DecimalOperation::Compare))
+                }
+                IrPattern::Literal(corvid_ir::IrLiteral::Duration(duration)) => {
+                    (duration.to_string(), runtime.time_operations.get(&crate::time_methods::TimeOperation::DurationCompare))
+                }
+                _ => unreachable!("matched above"),
+            };
+            let compare = compare.ok_or_else(|| CodegenError::cranelift("the comparison a literal pattern needs was not declared", span))?;
+            let wanted = lower_string_literal(builder, module, runtime, &text, span)?;
+            let compare = module.declare_func_in_func(*compare, builder.func);
+            let call = builder.ins().call(compare, &[value, wanted]);
+            let order = builder.inst_results(call)[0];
+            emit_release(builder, module, runtime, wanted);
+            (builder.ins().icmp_imm(IntCC::Equal, order, 0), None)
         }
         (IrPattern::None_, Type::Option(_)) => {
             (builder.ins().icmp_imm(IntCC::Equal, value, 0), None)
@@ -128,7 +212,7 @@ fn match_pattern(
                 }
                 None => value,
             };
-            match_pattern(builder, module, runtime, inner, t, value, miss, env, span)?;
+            match_pattern(builder, module, runtime, inner, t, value, miss, env, made, span)?;
         }
     }
     Ok(true)
@@ -177,6 +261,8 @@ pub(super) fn lower_match(
     for (arm_index, arm) in arms.iter().enumerate() {
         let next = builder.create_block();
         let mut arm_env = env.clone();
+        // What the pattern made for its names, let go when the arm is done.
+        let mut made = Vec::new();
         let can_miss = match_pattern(
             builder,
             module,
@@ -186,6 +272,7 @@ pub(super) fn lower_match(
             result,
             next,
             &mut arm_env,
+            &mut made,
             arm.span,
         )?;
         let lower_operand =
@@ -207,11 +294,28 @@ pub(super) fn lower_match(
         if let Some(guard) = &arm.guard {
             let test = lower_operand(builder, guard, module)?;
             let body = builder.create_block();
-            builder.ins().brif(test, body, &[], next, &[]);
+            if made.is_empty() {
+                builder.ins().brif(test, body, &[], next, &[]);
+            } else {
+                // A guard that fails lets go of what the pattern made
+                // before the next arm is tried.
+                let refused = builder.create_block();
+                builder.ins().brif(test, body, &[], refused, &[]);
+                builder.switch_to_block(refused);
+                builder.seal_block(refused);
+                for value in &made {
+                    emit_release(builder, module, runtime, *value);
+                }
+                builder.ins().jump(next, &[]);
+            }
             builder.switch_to_block(body);
             builder.seal_block(body);
         }
         let value = lower_operand(builder, &arm.body, module)?;
+        // The body took its own reference to anything it kept.
+        for made in &made {
+            emit_release(builder, module, runtime, *made);
+        }
         builder.ins().jump(join, &[value.into()]);
         if !can_miss && arm.guard.is_none() {
             break;

@@ -391,34 +391,19 @@ impl<'ir> Interpreter<'ir> {
             super::build_message_segments(prompt, arg_values, rendered, &self.types_by_id, span)?;
         let mut final_rendered = rendered.to_string();
         if !segments.is_empty() {
+            // A call that names no model is answered by the default
+            // model, whose declared window then applies.
+            let answering = self.runtime.answering_model(selected_model.as_deref().unwrap_or(""));
             let window = self
                 .ir
                 .models
                 .iter()
-                .find(|m| Some(m.name.as_str()) == selected_model.as_deref())
+                .find(|m| m.name == answering)
                 .and_then(|m| m.context_window);
-            if let Some(window) = window {
-                let reserve = sampling
-                    .max_tokens
-                    .unwrap_or(super::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
-                let budget = window.saturating_sub(reserve);
-                while super::super::effect_compose::estimate_tokens(&segments.concat()) > budget
-                    && !segments.history.is_empty()
-                {
-                    segments.history.remove(0);
-                }
-                if super::super::effect_compose::estimate_tokens(&segments.concat()) > budget {
-                    return Err(InterpError::new(
-                        InterpErrorKind::Runtime(corvid_runtime::errors::RuntimeError::AdapterFailed {
-                            adapter: "context-window".into(),
-                            message: format!(
-                                "prompt `{callee_name}` exceeds model context window ({window} tokens, {reserve} reserved for completion) even with all history dropped"
-                            ),
-                        }),
-                        span,
-                    ));
-                }
-            }
+            let reserve = sampling.max_tokens.unwrap_or(super::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+            segments
+                .fit_to_window(callee_name, window, reserve)
+                .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
             final_rendered = segments.concat();
         }
         let req = LlmRequest {

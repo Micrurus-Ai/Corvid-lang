@@ -72,6 +72,8 @@ mod traces;
 mod crypto;
 #[path = "parity/parallel.rs"]
 mod parallel;
+#[path = "parity/fan_out.rs"]
+mod fan_out;
 #[path = "parity/budget.rs"]
 mod budget;
 #[path = "parity/loop_ownership.rs"]

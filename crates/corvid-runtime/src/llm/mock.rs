@@ -203,7 +203,8 @@ pub struct EnvVarMockAdapter {
     /// running, 0 of 1, on its first check, and answered after.
     batches_checked: Mutex<std::collections::HashSet<String>>,
     /// `CORVID_TEST_MOCK_LLM_CONFIDENCE`: a JSON object mapping a prompt's
-    /// name to the confidence every answer to it reports, so a test can
+    /// name, or `prompt@model` for one model's answers, to the confidence
+    /// every answer to it reports, so a test can
     /// drive a clause that reads one (`progressive`).
     confidences: HashMap<String, f64>,
     /// `CORVID_TEST_MOCK_LLM_CALIBRATION`: a JSON object mapping
@@ -213,6 +214,19 @@ pub struct EnvVarMockAdapter {
     /// `CORVID_TEST_MOCK_LLM_REQUESTS`: a file each request is written to,
     /// one JSON line each, so a test can see what a built binary sent.
     requests_log: Option<std::path::PathBuf>,
+    /// `CORVID_TEST_MOCK_LLM_STREAM_CHARS`: a streamed answer arrives in
+    /// pieces of this many characters, the last one carrying its usage
+    /// and confidence, so a test can see a stream of several chunks.
+    /// Unset, a streamed answer is one chunk.
+    stream_chars: Option<usize>,
+    /// `CORVID_TEST_MOCK_LLM_STREAM_FAILS_AFTER`: a JSON object mapping a
+    /// prompt's name to how many chunks of its streamed answer arrive
+    /// before the stream fails, so a test can cut a stream midway.
+    stream_fails_after: HashMap<String, usize>,
+    /// `CORVID_TEST_MOCK_LLM_STREAM_CONFIDENCE`: a JSON object mapping a
+    /// prompt's name to the confidence each chunk of its streamed answer
+    /// reports, in order; a chunk past the list reports none.
+    stream_confidences: HashMap<String, Vec<f64>>,
 }
 
 impl EnvVarMockAdapter {
@@ -302,6 +316,15 @@ impl EnvVarMockAdapter {
                 .and_then(|raw| serde_json::from_str::<HashMap<String, bool>>(&raw).ok())
                 .unwrap_or_default(),
             requests_log: std::env::var_os("CORVID_TEST_MOCK_LLM_REQUESTS").map(std::path::PathBuf::from),
+            stream_chars: std::env::var("CORVID_TEST_MOCK_LLM_STREAM_CHARS").ok().and_then(|raw| raw.trim().parse().ok()).filter(|chars| *chars > 0),
+            stream_confidences: std::env::var("CORVID_TEST_MOCK_LLM_STREAM_CONFIDENCE")
+                .ok()
+                .and_then(|raw| serde_json::from_str::<HashMap<String, Vec<f64>>>(&raw).ok())
+                .unwrap_or_default(),
+            stream_fails_after: std::env::var("CORVID_TEST_MOCK_LLM_STREAM_FAILS_AFTER")
+                .ok()
+                .and_then(|raw| serde_json::from_str::<HashMap<String, usize>>(&raw).ok())
+                .unwrap_or_default(),
         }
     }
 }
@@ -337,7 +360,9 @@ impl LlmAdapter for EnvVarMockAdapter {
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         let prompt = req.prompt;
         self.log_request(req);
-        let confidence = self.confidences.get(prompt).copied();
+        // A confidence named `prompt@model` is that model's, so a test can
+        // have a stronger model answer more surely than the first.
+        let confidence = self.confidences.get(&format!("{prompt}@{}", req.model)).or_else(|| self.confidences.get(prompt)).copied();
         // A reply or a correctness named `prompt@model` is that model's:
         // an `ensemble` asks its members at once, so they cannot share
         // one queue in order.
@@ -392,6 +417,47 @@ impl LlmAdapter for EnvVarMockAdapter {
                 response.calibration = Some(crate::calibration::CalibrationObservation { actual_correct });
             }
             Ok(response)
+        })
+    }
+
+    fn stream<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<crate::llm::LlmChunkStream, RuntimeError>> {
+        Box::pin(async move {
+            let response = self.call(req).await?;
+            let text = match response.value {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            };
+            let characters: Vec<char> = text.chars().collect();
+            let mut pieces: Vec<String> = match self.stream_chars {
+                Some(size) => characters.chunks(size).map(|piece| piece.iter().collect()).collect(),
+                None => vec![text],
+            };
+            if pieces.is_empty() {
+                pieces.push(String::new());
+            }
+            let last = pieces.len() - 1;
+            let mut chunks: Vec<Result<crate::llm::LlmStreamChunk, RuntimeError>> = pieces
+                .into_iter()
+                .enumerate()
+                .map(|(index, delta)| {
+                    let done = index == last;
+                    Ok(crate::llm::LlmStreamChunk {
+                        delta,
+                        done,
+                        usage: done.then(|| response.usage.clone()),
+                        confidence: match self.stream_confidences.get(req.prompt) {
+                            Some(each) => each.get(index).copied(),
+                            None if done => response.confidence,
+                            None => None,
+                        },
+                    })
+                })
+                .collect();
+            if let Some(delivered) = self.stream_fails_after.get(req.prompt) {
+                chunks.truncate(*delivered);
+                chunks.push(Err(RuntimeError::AdapterFailed { adapter: self.name.clone(), message: "the stream was cut".into() }));
+            }
+            Ok(Box::pin(futures::stream::iter(chunks)) as crate::llm::LlmChunkStream)
         })
     }
 }

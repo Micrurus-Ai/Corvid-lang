@@ -115,6 +115,17 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub outage_flag: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Tensor` (native local models NL-1).
     pub tensor_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_Stream` (native streamed prompts NS-2).
+    pub stream_typeinfo: cranelift_module::DataId,
+    /// `corvid_prompt_stream_open`: opens a `Stream<String>` prompt's answer.
+    pub prompt_stream_open: FuncId,
+    /// `corvid_stream_of_items`: a stream of a typed stream's items
+    /// already whole.
+    pub stream_of_items: FuncId,
+    /// `corvid_stream_of_answer`: a stream of an answer already whole.
+    pub stream_of_answer: FuncId,
+    /// `corvid_stream_next`: a stream's next item, for a `for` loop.
+    pub stream_next: FuncId,
     /// The runtime entry points native tensors use (NL-1).
     pub tensor_operations: HashMap<crate::tensor_methods::TensorOperation, FuncId>,
     pub weak_box_typeinfo: cranelift_module::DataId,
@@ -248,8 +259,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_parallel_run(plan, plan_len, count, arms, envs, results)`:
     /// runs a `parallel:` block's arms (native parallel arms NP-3c).
     pub parallel_run: FuncId,
+    /// `corvid_parallel_for(plan, plan_len, arm, env, env_len, item_slot,
+    /// items, limit, results_info, results_counted)`: runs a `parallel
+    /// for`'s body for each item and answers the list of results (native
+    /// parallel arms NP-4).
+    pub parallel_for: FuncId,
     /// Each `parallel:` block's plan text, keyed by the agent its first
-    /// arm calls (`lowering::parallel::group_plans`).
+    /// arm calls, and each `parallel for`'s, keyed by the agent its body
+    /// calls (`lowering::parallel::group_plans`).
     pub parallel_plans: HashMap<DefId, String>,
     /// `corvid_deadline_begin(ms)` and `corvid_deadline_end()`: a
     /// `try ... timeout` attempt's deadline (TE-3e).

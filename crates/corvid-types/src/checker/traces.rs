@@ -6,6 +6,10 @@
 //! that offers `traces: none`. A program declares it once, across every
 //! file it loads: a module the program imports that declares `traces:`
 //! too is refused, since only the program's own declaration is read.
+//! The exception is a module that is a served program itself: it has a
+//! `server` block, so it must declare `traces:` to be served on its own,
+//! and another program may still import what it declares. The importing
+//! program's declaration is the one read.
 //!
 //! A block that records requests says where (`location:`) and how long
 //! (`keep:`, read by `crate::traces::keep_seconds`, the rule `corvid
@@ -51,6 +55,9 @@ impl<'a> Checker<'a> {
                 .all_modules
                 .values()
                 .filter(|module| module.file.decls.iter().any(|decl| matches!(decl, Decl::Traces(_))))
+                // A module with its own `server` is a program too, and
+                // has to declare `traces:` to be served by itself.
+                .filter(|module| !module.file.decls.iter().any(|decl| matches!(decl, Decl::Server(_))))
                 .map(|module| module.path.display().to_string())
                 .collect();
             also.sort();

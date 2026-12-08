@@ -418,6 +418,8 @@ agent main() -> Bool:\n    texts = failure(Ok(3)) == \"ok\" and failure(Err(Some
     );
 }
 
+/// A `match` on an exact decimal compares by value (`2.5` matches `2.50`),
+/// on both tiers; the checker once refused a decimal literal in a pattern.
 /// A `match` on a whole number, a boolean and a text compares each literal
 /// arm with the value, in a native binary as on the interpreter, and a
 /// literal inside `Some(...)` is compared too. The text subject is a

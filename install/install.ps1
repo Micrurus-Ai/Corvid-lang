@@ -216,7 +216,27 @@ try {
             Step "Downloading $assetName"
             $zip = Join-Path $tmp $assetName
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -ErrorAction Stop
+            # The archive is a few hundred megabytes, so its size is said
+            # before the wait. Windows PowerShell redraws its progress bar
+            # for every chunk, which made this download many times slower
+            # than the same file over curl (nine minutes against thirty
+            # seconds, first-hour audit run 7), so the bar is off here.
+            try {
+                $head = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -ErrorAction Stop
+                $bytes = [int64]("$($head.Headers['Content-Length'])".Split(',')[0])
+                if ($bytes -gt 0) { Write-Host ("    {0:N0} MB to download" -f ($bytes / 1MB)) }
+            } catch {
+                # The size is a courtesy. If it cannot be read, the
+                # download below still runs and reports its own failure.
+                Write-Verbose "Archive size unavailable: $($_.Exception.Message)"
+            }
+            $savedProgress = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -ErrorAction Stop
+            } finally {
+                $ProgressPreference = $savedProgress
+            }
             $installed = $true
         } catch {
             Warn2 "Prebuilt archive unavailable: $($_.Exception.Message)"

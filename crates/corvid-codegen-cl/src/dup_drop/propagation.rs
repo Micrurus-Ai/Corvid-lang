@@ -33,9 +33,17 @@ pub(super) fn expand_block(block: &mut IrBlock, cx: &Cx, next: &mut u32) {
                     expand_block(block, cx, next);
                 }
             }
-            IrStmt::For { iter, body, .. } => {
+            IrStmt::For { iter, body, span, .. } => {
                 expand_expr(iter, cx, next, &mut output);
                 expand_block(body, cx, next);
+                // A stream can fail at any item, as a call can (native
+                // streamed prompts NS-2). The loop then enters its body
+                // with an item nothing reads, and this test, the body's
+                // first statement, unwinds like the test after a call.
+                if crate::native_stream_type(&iter.ty) {
+                    debug_assert!(matches!(cx.unwind, super::outage::Unwind::Return), "a `for` statement is never inside a `try` attempt");
+                    body.stmts.insert(0, super::outage::test_after(cx, *span));
+                }
             }
             IrStmt::While { cond, body, span } => {
                 expand_block(body, cx, next);
@@ -278,6 +286,29 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             }
         }
         TryRetry { .. } => super::outage::expand_try(expr, cx, next, output),
+        // A fan-out is hoisted and tested like a failing call: the first
+        // failed item's outage is raised in this agent's own slot at the
+        // join (native parallel arms NP-4). Its items are bound to a name
+        // first, which the fan-out reads without owning; the name's own
+        // drop comes after the join. Nothing is hoisted out of the body,
+        // which the runtime runs for each item.
+        ParallelFor { iterable, limit, .. } => {
+            expand_operands([iterable.as_mut(), limit.as_mut()].into_iter(), cx, next, output);
+            if !matches!(iterable.kind, Local { .. }) {
+                let local_id = LocalId(*next);
+                *next += 1;
+                let name = "__corvid_fan_out_items".to_owned();
+                let local = IrExpr { kind: Local { local_id, name: name.clone() }, ty: iterable.ty.clone(), span: iterable.span };
+                output.push(IrStmt::Let {
+                    local_id,
+                    name,
+                    ty: iterable.ty.clone(),
+                    span: iterable.span,
+                    value: std::mem::replace(iterable.as_mut(), local),
+                });
+            }
+            super::outage::hoist_checked_call(expr, cx, next, output);
+        }
         _ => {}
     }
 }

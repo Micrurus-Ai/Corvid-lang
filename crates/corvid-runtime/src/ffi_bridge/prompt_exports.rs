@@ -257,7 +257,7 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
         Ok(chosen) => i64::from(std::ptr::eq(chosen, variant)),
         Err(e) => {
             panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
-            super::outage::fail(format!("corvid: prompt `{prompt_name}`: {e}"), None);
+            super::outage::fail(prompt_failure(&prompt_name, &e), None);
             0
         }
     }
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
     match selected {
         Ok(model) => crate::ffi_bridge::string_from_rust(model),
         Err(e) => {
-            super::outage::fail(format!("corvid: prompt `{prompt_name}`: {e}"), None);
+            super::outage::fail(prompt_failure(&prompt_name, &e), None);
             crate::ffi_bridge::string_from_rust(String::new())
         }
     }
@@ -380,6 +380,23 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     message_roles: CorvidString,
     message_count: i64,
     messages_ptr: i64,
+    // Which argument is the conversation's history (-1 for none), and the
+    // context window each declared model states, as a JSON object by name.
+    history_arg: i64,
+    context_windows: CorvidString,
+    // Where to write the answer's confidence and its tokens, as two
+    // floats, for a streamed prompt answered whole, which is held to its
+    // limits before its stream yields it; null for any other prompt.
+    answer_facts: *mut f64,
+    // A streamed prompt's `escalate_to` model with its resolved sampling,
+    // as JSON `{"model", "temperature", "top_p", "max_tokens"}` (empty
+    // for none), and the `min_confidence` below which an answer is handed
+    // to it (NaN when unset).
+    escalate: CorvidString,
+    min_confidence: f64,
+    // 1 for a stream of typed items answered whole: the reply is
+    // `{"items": [...]}`, read as its list, as on the interpreter.
+    items_answer: i64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -399,8 +416,13 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
-    let decode = |reply: serde_json::Value| unsafe {
-        crate::ffi_bridge::typed_json::native_answer_from_model_reply(reply, plan, plan_len, typeinfos)
+    let decode = |reply: serde_json::Value| {
+        let reply = if items_answer != 0 {
+            corvid_prompt_format::items_of_whole_answer(reply).map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))?
+        } else {
+            reply
+        };
+        unsafe { crate::ffi_bridge::typed_json::native_answer_from_model_reply(reply, plan, plan_len, typeinfos) }
             .map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))
     };
     let judge = (!judge_min.is_nan()).then(|| (unsafe { read_corvid_string(judge_criteria) }, judge_min));
@@ -410,18 +432,19 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
         .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
-    // Role messages go with the first request to each model, as on the
-    // interpreter; a repair's retry is its retry text alone.
-    let messages: Vec<crate::llm::LlmMessage> = {
-        let roles: Vec<String> = serde_json::from_str(unsafe { borrow_corvid_string(&message_roles) })
-            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` message roles are not JSON: {err}"));
-        let texts = unsafe { crate::native_trace::decode_trace_values(&"s".repeat(roles.len()), message_count, messages_ptr) };
-        roles
-            .into_iter()
-            .zip(texts)
-            .map(|(role, text)| crate::llm::LlmMessage { role, content: text.as_str().unwrap_or_default().to_owned(), images: Vec::new() })
-            .collect()
+    // The conversation: the system messages, the history an argument
+    // holds, and the turn.
+    let history_index = usize::try_from(history_arg).ok();
+    let conversation = unsafe {
+        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
     };
+    // A conversation with a history is recorded as its role-labeled text.
+    let rendered = if history_index.is_some() { conversation.concat() } else { rendered };
+    // An ensemble's members are sent the whole conversation, or none of it
+    // when its history names a role no model accepts, as on the
+    // interpreter.
+    let messages = if conversation.invalid_history_role().is_some() { Vec::new() } else { conversation.flatten() };
+    let windows = unsafe { super::prompt_conversation::context_windows_of(&prompt_name, &context_windows) };
     // Where the provider is asked to cache: after the first bytes of the
     // prompt's text, or (-2) after its system messages.
     let cache_point = match cache_prefix_bytes {
@@ -459,9 +482,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 unsafe { payload.write(answer.bits) };
                 0
             }
-            Err(EnsembleFailure::Stop(message)) => fail(format!("corvid: prompt `{prompt_name}`: {message}"), None, payload),
+            Err(EnsembleFailure::Stop(message)) => fail(prompt_failure(&prompt_name, &message), None, payload),
             Err(EnsembleFailure::Call(e)) => {
-                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
                 unsafe { payload.write(0) };
                 0
             }
@@ -476,7 +499,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     if route_arm == -2 {
         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
         let error = crate::RuntimeError::NoMatchingRoute { prompt: prompt_name.clone() };
-        return fail(format!("corvid: prompt `{prompt_name}`: {error}"), None, payload);
+        return fail(prompt_failure(&prompt_name, &error), None, payload);
     }
     // A routed prompt records which arm chose its model, through the
     // selection the interpreter makes too. A `rollout` (-3) chose its
@@ -498,7 +521,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             None,
         ) {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-            return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+            return fail(prompt_failure(&prompt_name, &e), None, payload);
         }
     }
     // A `progressive` prompt asks each stage's model in turn and keeps the
@@ -534,10 +557,28 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             Some(stage_index),
         ) {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-            return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+            return fail(prompt_failure(&prompt_name, &e), None, payload);
         }
     }
-    let mut attempt_rendered = rendered.clone();
+    // The conversation as this stage's model is sent it: history is
+    // dropped oldest-first to fit the model's declared context window,
+    // and one that cannot fit, or names a role no model accepts, fails
+    // the call, as on the interpreter.
+    let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+    let (stage_rendered, stage_messages) = match super::prompt_conversation::as_sent_to_model(&conversation, &prompt_name, &rendered, windows.get(state.corvid_runtime().answering_model(&model)).copied(), reserve) {
+        Ok(sent) => sent,
+        Err(super::prompt_conversation::ConversationRefusal::InvalidRole(message)) => {
+            record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+            return fail(message, None, payload);
+        }
+        Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
+            record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+            super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+            unsafe { payload.write(0) };
+            return 0;
+        }
+    };
+    let mut attempt_rendered = stage_rendered;
     last_failure.clear();
     for attempt in 0..=repair_attempts.max(0) {
         // A repair retry asks again because the answer was unusable, so it
@@ -545,13 +586,15 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         // interpreter.
         let through_cache = cacheable != 0 && attempt == 0;
         // Every attempt marks the same cache point, as on the interpreter.
-        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 { &messages } else { &[] };
+        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 { &stage_messages } else { &[] };
         let reply_confidence;
         let reply_calibration;
+        let reply_usage;
         let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, attempt_messages, sampling) {
             Ok(response) => {
                 reply_confidence = response.confidence.unwrap_or(1.0);
                 reply_calibration = response.calibration;
+                reply_usage = response.usage;
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never
                     // read as unpriced and charged the declared cost. A
@@ -560,14 +603,14 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // interpreter.
                     if let Err(e) = charge_declared_when_unpriced(state, &model, response.usage, declared) {
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                        return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+                        return fail(prompt_failure(&prompt_name, &e), None, payload);
                     }
                 }
                 response.value
             }
             Err(e) => {
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
                 unsafe { payload.write(0) };
                 return 0;
             }
@@ -609,7 +652,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             answer.discard();
                             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                             let message = crate::judged_guard::judged_guard_could_not_run(&prompt_name, &reason);
-                            return fail(format!("corvid: prompt `{prompt_name}`: {message}"), None, payload);
+                            return fail(prompt_failure(&prompt_name, &message), None, payload);
                         }
                     }
                 }
@@ -643,6 +686,88 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                         answer.discard();
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                         return fail(format!("corvid: prompt `{adversarial_of}`: {e}"), None, payload);
+                    }
+                }
+                let mut answer = answer;
+                if !answer_facts.is_null() {
+                    // As the interpreter computes them: the model's
+                    // confidence, never above what the prompt declares,
+                    // and the provider's count of the answer's tokens, or
+                    // an estimate from the answer's text.
+                    let answer_tokens = |usage: crate::llm::TokenUsage, answer: &crate::ffi_bridge::typed_json::NativeAnswer| {
+                        if usage.completion_tokens > 0 {
+                            u64::from(usage.completion_tokens)
+                        } else if usage.total_tokens > 0 {
+                            u64::from(usage.total_tokens)
+                        } else {
+                            let text = unsafe { crate::ffi_bridge::typed_json::answer_json(answer, plan, plan_len, typeinfos) }
+                                .map(|json| json.to_string())
+                                .unwrap_or_default();
+                            crate::estimate_tokens(&text)
+                        }
+                    };
+                    let mut confidence = effect_confidence.min(reply_confidence);
+                    let mut tokens = answer_tokens(reply_usage, &answer);
+                    // `escalate_to`: an answer below the prompt's floor is
+                    // handed to the stronger model to continue, once, as on
+                    // the interpreter. The runtime records the upgrade and
+                    // writes the continuation both tiers send.
+                    let escalation = unsafe { borrow_corvid_string(&escalate) };
+                    if !escalation.is_empty() && !min_confidence.is_nan() && confidence < min_confidence {
+                        let to: EnsembleMember = serde_json::from_str(escalation)
+                            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` escalation is not JSON: {err}"));
+                        let runtime = state.corvid_runtime();
+                        let partial = unsafe { crate::ffi_bridge::typed_json::answer_json(&answer, plan, plan_len, typeinfos) };
+                        answer.discard();
+                        let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
+                        let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+                        let selected = partial.map_err(crate::RuntimeError::Other).and_then(|partial| {
+                            let continuation = crate::Runtime::stream_continuation(&rendered, &partial);
+                            let model = runtime.select_named_model_recorded(
+                                &prompt_name,
+                                &to.model,
+                                (!required_output_format.is_empty()).then_some(required_output_format),
+                                crate::estimate_tokens(&continuation),
+                                completion,
+                                None,
+                                None,
+                            )?;
+                            runtime.escalate_stream_recorded(&prompt_name, &model, &rendered, confidence, min_confidence, &partial);
+                            Ok((model, continuation))
+                        });
+                        let (stronger, continuation) = match selected {
+                            Ok(selected) => selected,
+                            Err(e) => {
+                                record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                return fail(prompt_failure(&prompt_name, &e), None, payload);
+                            }
+                        };
+                        let stronger_sampling = crate::llm::SamplingParams { temperature: to.temperature, top_p: to.top_p, max_tokens: to.max_tokens };
+                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), false, false, cache_point, &[], stronger_sampling) {
+                            Ok(response) => response,
+                            Err(e) => {
+                                record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+                                unsafe { payload.write(0) };
+                                return 0;
+                            }
+                        };
+                        confidence = effect_confidence.min(response.confidence.unwrap_or(1.0));
+                        answer = match decode(response.value) {
+                            Ok(answer) => answer,
+                            Err(reason) => {
+                                record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                let unusable = format!("unusable reply: {reason}");
+                                let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
+                                return fail(format!("corvid: {unusable}"), Some(caught), payload);
+                            }
+                        };
+                        // The upgraded answer carries both answers' tokens.
+                        tokens += answer_tokens(response.usage, &answer);
+                    }
+                    unsafe {
+                        answer_facts.write(confidence);
+                        answer_facts.add(1).write(tokens as f64);
                     }
                 }
                 unsafe { payload.write(answer.bits) };
@@ -695,4 +820,31 @@ fn fail(message: String, caught: Option<super::outage::Caught>, payload: *mut i6
     super::outage::fail(message, caught);
     unsafe { payload.write(0) };
     0
+}
+
+/// The line a prompt's failure prints: the prompt's name, then the reason.
+/// A reason that already opens with the prompt's name (a missing recorded
+/// answer does) is not named twice.
+pub(super) fn prompt_failure(prompt: &str, reason: &dyn std::fmt::Display) -> String {
+    let reason = reason.to_string();
+    if reason.starts_with(&format!("prompt `{prompt}`")) {
+        format!("corvid: {reason}")
+    } else {
+        format!("corvid: prompt `{prompt}`: {reason}")
+    }
+}
+
+#[cfg(test)]
+mod prompt_failure_tests {
+    use super::prompt_failure;
+
+    /// A newcomer who changes the starter's notes reads this line first.
+    #[test]
+    fn a_reason_that_names_the_prompt_is_not_named_twice() {
+        let missing = "prompt `summarize` has no recorded answer for what it asked";
+        assert_eq!(prompt_failure("summarize", &missing), format!("corvid: {missing}"));
+        assert_eq!(prompt_failure("summarize", &"the model is down"), "corvid: prompt `summarize`: the model is down");
+        // Another prompt's name at the start is a different prompt's failure.
+        assert_eq!(prompt_failure("summarize", &"prompt `other` failed"), "corvid: prompt `summarize`: prompt `other` failed");
+    }
 }

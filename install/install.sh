@@ -144,6 +144,25 @@ dl() {
     fi
 }
 
+# Says what is about to be downloaded and, where it can be read, how big it
+# is: the archive is a few hundred megabytes, and a silent wait reads as a
+# hang on a slow link. The size is a courtesy, so nothing here can fail the
+# install.
+announce_download() {
+    step "Downloading $2"
+    megabytes=""
+    if have curl; then
+        megabytes="$(curl -fsSLI --proto '=https' --tlsv1.2 "$1" 2>/dev/null |
+            tr -d '' |
+            awk 'tolower($1) == "content-length:" { bytes = $2 } END { if (bytes > 0) printf "%d", bytes / 1048576 }' 2>/dev/null)" || megabytes=""
+    fi
+    if [ -n "$megabytes" ] && [ "$megabytes" -gt 0 ] 2>/dev/null; then
+        printf '    %s MB to download
+' "$megabytes"
+    fi
+    return 0
+}
+
 # The latest stable release's tag, read from where
 # `https://github.com/<repo>/releases/latest` redirects:
 # `.../releases/tag/<tag>`. Prints nothing and fails when there is no
@@ -280,7 +299,7 @@ installed=0
 # --- fast path: prebuilt archive -----------------------------------------
 if [ "$from_source" -eq 1 ]; then
     step "Building from the selected source release"
-elif dl "$url" "$tmp/$asset" 2>"$tmp/dl.log"; then
+elif announce_download "$url" "$asset" && dl "$url" "$tmp/$asset" 2>"$tmp/dl.log"; then
     step "Extracting to $ROOT"
     tar -xzf "$tmp/$asset" -C "$tmp/archive"
     payload="$tmp/archive/corvid-${target}"

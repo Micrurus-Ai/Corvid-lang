@@ -613,11 +613,15 @@ fn lower_for(
     };
     let grounds_items = matches!(grounded_iter.ty, Type::Grounded(_));
     let string_iter = matches!(&iter.ty, Type::String);
+    // A stream (native streamed prompts NS-2, NS-4): the loop asks the
+    // runtime for each item, a new value the loop variable owns.
+    let stream_iter = crate::native_stream_type(&iter.ty);
     let uses_item = block_mentions_local(body, var_local);
     let string_iter_needs_manual_cleanup = string_iter && !uses_item;
     let elem_ty = match &iter.ty {
         Type::List(elem) => (**elem).clone(),
         Type::String => Type::String,
+        Type::Stream(item) if stream_iter => (**item).clone(),
         other => {
             return Err(CodegenError::cranelift(
                 format!(
@@ -636,7 +640,7 @@ fn lower_for(
     let elem_refcounted = is_refcounted_type(&elem_ty);
     // A grounded number is a new value with its own reference; any other
     // item is the list's, which the loop takes a reference to.
-    let fresh_item = grounds_items && crate::grounded_scalar(&elem_ty);
+    let fresh_item = (grounds_items && crate::grounded_scalar(&elem_ty)) || stream_iter;
 
     let iter_ptr = lower_expr(
         builder,
@@ -664,7 +668,7 @@ fn lower_for(
         // The copy is what the loop reads its items' sources from, so it
         // is given the list's before the list is let go.
         if grounds_items {
-            super::expr::give_sources(builder, module, runtime, iter_ptr, copy, &iter.ty);
+            super::expr::give_sources(builder, module, runtime, iter_ptr, copy, &iter.ty)?;
         }
         emit_release(builder, module, runtime, iter_ptr);
         copy
@@ -682,8 +686,12 @@ fn lower_for(
             let call = builder.ins().call(fref, &[iter_ptr]);
             builder.inst_results(call)[0]
         }
+        // A stream has no length: its header asks for the next item.
+        Type::Stream(_) => builder.ins().iconst(I64, 0),
         _ => unreachable!("validated above"),
     };
+    let stream_item_slot = stream_iter
+        .then(|| builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3)));
 
     let loop_var = runtime.declare_variable(builder, elem_cl_ty);
     let zero_elem = if elem_cl_ty == F64 {
@@ -720,7 +728,23 @@ fn lower_for(
 
     builder.switch_to_block(header_b);
     let i_now = builder.use_var(i_var);
-    let keep_going = builder.ins().icmp(IntCC::SignedLessThan, i_now, length);
+    let keep_going = match stream_item_slot {
+        Some(slot) => {
+            let next = module.declare_func_in_func(runtime.stream_next, builder.func);
+            let item = builder.ins().stack_addr(I64, slot, 0);
+            let call = builder.ins().call(next, &[iter_ptr, item]);
+            let got = builder.inst_results(call)[0];
+            // A stream's failure is tested by the body's first statement,
+            // which the ownership pass's expansion places; without that
+            // pass nothing tests it, so the program stops here.
+            if !runtime.dup_drop_enabled {
+                let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+                builder.ins().call(stop, &[]);
+            }
+            builder.ins().icmp_imm(IntCC::NotEqual, got, 0)
+        }
+        None => builder.ins().icmp(IntCC::SignedLessThan, i_now, length),
+    };
     builder.ins().brif(keep_going, body_b, &[], exit_b, &[]);
 
     builder.switch_to_block(body_b);
@@ -742,12 +766,21 @@ fn lower_for(
             let call = builder.ins().call(fref, &[iter_ptr, i_now]);
             builder.inst_results(call)[0]
         }
+        Type::Stream(_) => {
+            // The runtime writes an item as 64 bits, as a prompt's reply.
+            let bits = builder.ins().stack_load(I64, stream_item_slot.expect("a stream loop has its item slot"), 0);
+            match slot_cl_ty {
+                I8 => builder.ins().ireduce(I8, bits),
+                F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
+                _ => bits,
+            }
+        }
         _ => unreachable!("validated above"),
     };
     // An item nothing reads is given no sources: a grounded number would
     // be made only to be dropped.
     let elem_val = if grounds_items && uses_item {
-        super::expr::give_sources(builder, module, runtime, iter_ptr, elem_val, &slot_ty)
+        super::expr::give_sources(builder, module, runtime, iter_ptr, elem_val, &slot_ty)?
     } else {
         elem_val
     };
@@ -773,7 +806,11 @@ fn lower_for(
             builder.def_var(loop_var, elem_val);
         }
     } else if fresh_item && !uses_item {
-        // The variable keeps its zero: no grounded number was made.
+        // The variable keeps its zero: no grounded number was made. A
+        // stream's item was made, and nothing else holds it.
+        if stream_iter && is_refcounted_type(&elem_ty) {
+            emit_release(builder, module, runtime, elem_val);
+        }
     } else {
         builder.def_var(loop_var, elem_val);
     }

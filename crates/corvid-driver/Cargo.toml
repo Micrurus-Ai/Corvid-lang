@@ -68,6 +68,9 @@ corvid-time = { workspace = true }
 # CORVID_TEST_POSTGRES_URL is set, on Postgres.
 rusqlite = { version = "0.43", features = ["bundled"] }
 tokio-postgres = "0.7"
+# Native streamed prompts NS-2: the stream tests give the interpreter a
+# model whose answer arrives in pieces.
+futures = "0.3"
 serde_json = { workspace = true }
 # Slice 33S2b — `executing_http_through_driver.rs` boots a
 # loopback HTTP responder via wiremock and tells reqwest to

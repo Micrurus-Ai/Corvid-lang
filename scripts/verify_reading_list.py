@@ -314,8 +314,11 @@ def check_suggestions(url, provider, original, channel, http_only, regression_di
     assert form.action == "/save" and form.fields == {"shelf": "2", "title": title}
     first = provider.requests.get(timeout=2)
     second = provider.requests.get(timeout=2)
-    variants = first["response_format"]["json_schema"]["schema"]["properties"]["action"]["oneOf"]
-    assert [v["properties"]["variant"]["const"] for v in variants] == ["Lookup", "Suggest"]
+    # The model is shown the sum type as OpenAI's strict mode accepts it
+    # (`openai_strict`): `anyOf` for the variants, each named by a
+    # one-value `enum`.
+    variants = first["response_format"]["json_schema"]["schema"]["properties"]["action"]["anyOf"]
+    assert [v["properties"]["variant"]["enum"] for v in variants] == [["Lookup"], ["Suggest"]]
     for request, context in [(first, "No lookup yet"), (second, "The Odyssey")]:
         assert request["messages"] == [
             {"role": "system", "content": SYSTEM},

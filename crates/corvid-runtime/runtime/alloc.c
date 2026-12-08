@@ -276,6 +276,29 @@ const corvid_typeinfo corvid_typeinfo_Tensor = {
     .name = "Tensor",
 };
 
+/* A native `Stream` (native streamed prompts NS-2): an 8-byte payload
+ * holding a pointer to the runtime's boxed stream of a prompt's answer.
+ * Compiled code only retains, releases and passes it; a `for` loop reads
+ * it through the runtime's exports. Dropped from `weak_fn`, on final
+ * release and collector sweep alike, as a tensor is: dropping it cancels
+ * a request whose answer was not read to its end. */
+extern void corvid_stream_drop_payload(void* payload);
+
+static void corvid_clear_stream(void* payload) {
+    corvid_weak_clear_self(payload);
+    corvid_stream_drop_payload(payload);
+}
+
+const corvid_typeinfo corvid_typeinfo_Stream = {
+    .size = 8,
+    .flags = 0,
+    .destroy_fn = NULL,
+    .trace_fn = corvid_trace_String_fn,
+    .weak_fn = corvid_clear_stream,
+    .elem_typeinfo = NULL,
+    .name = "Stream",
+};
+
 /* The sources of a grounded heap value (a string, a record, a list) are
  * an attestation the bridge keeps keyed by the value's address. They must
  * be forgotten when the value is freed, before the allocator can hand

@@ -328,6 +328,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let tensor_typeinfo = module
         .declare_data("corvid_typeinfo_Tensor", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Tensor typeinfo: {e}"), Span::new(0, 0)))?;
+    // Native streamed prompts NS-2 — the runtime's `Stream` object.
+    let stream_typeinfo = module
+        .declare_data("corvid_typeinfo_Stream", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare Stream typeinfo: {e}"), Span::new(0, 0)))?;
     let map_typeinfo = module
         .declare_data("corvid_typeinfo_OrderedMap", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Map typeinfo: {e}"), Span::new(0, 0)))?;
@@ -861,10 +865,74 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then which argument is the history (-1 for none), and the declared
+    // models' context windows as JSON.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then where a streamed prompt answered whole reads its answer's
+    // confidence and tokens; null for any other prompt. And its
+    // `escalate_to` model as JSON, with its confidence floor.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(F64));
+    // Then whether the reply is a typed stream's whole answer.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare prompt_call_typed: {e}"), Span::new(0, 0)))?;
+    // Opening a streamed prompt's answer: the request's strings and trace
+    // arguments, its sampling, its limits, and its conversation.
+    let mut stream_open_sig = module.make_signature();
+    for _ in 0..6 {
+        stream_open_sig.params.push(AbiParam::new(I64));
+    }
+    stream_open_sig.params.push(AbiParam::new(F64));
+    stream_open_sig.params.push(AbiParam::new(F64));
+    // The sampled and the prompt's own `max_tokens`, then its confidence
+    // floor and declared confidence.
+    stream_open_sig.params.push(AbiParam::new(I64));
+    stream_open_sig.params.push(AbiParam::new(I64));
+    stream_open_sig.params.push(AbiParam::new(F64));
+    stream_open_sig.params.push(AbiParam::new(F64));
+    // The cache prefix and the conversation, then a typed stream's schema
+    // and its item's plan.
+    for _ in 0..10 {
+        stream_open_sig.params.push(AbiParam::new(I64));
+    }
+    stream_open_sig.returns.push(AbiParam::new(I64));
+    let prompt_stream_open_id = module
+        .declare_function(PROMPT_STREAM_OPEN_SYMBOL, Linkage::Import, &stream_open_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare prompt_stream_open: {e}"), Span::new(0, 0)))?;
+    // A stream of an answer already whole: the prompt, the answer, its
+    // confidence and tokens, and the two limits.
+    let mut stream_of_answer_sig = module.make_signature();
+    for ty in [I64, I64, F64, F64, I64, F64] {
+        stream_of_answer_sig.params.push(AbiParam::new(ty));
+    }
+    stream_of_answer_sig.returns.push(AbiParam::new(I64));
+    let stream_of_answer_id = module
+        .declare_function(STREAM_OF_ANSWER_SYMBOL, Linkage::Import, &stream_of_answer_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare stream_of_answer: {e}"), Span::new(0, 0)))?;
+    // A stream of a typed stream's items already whole: the prompt, the
+    // list, whether an item is counted, the answer's confidence and
+    // tokens, and the two limits.
+    let mut stream_of_items_sig = module.make_signature();
+    for ty in [I64, I64, I64, F64, F64, I64, F64] {
+        stream_of_items_sig.params.push(AbiParam::new(ty));
+    }
+    stream_of_items_sig.returns.push(AbiParam::new(I64));
+    let stream_of_items_id = module
+        .declare_function(STREAM_OF_ITEMS_SYMBOL, Linkage::Import, &stream_of_items_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare stream_of_items: {e}"), Span::new(0, 0)))?;
+    // A stream's next item: the stream and the slot the item is written to.
+    let mut stream_next_sig = module.make_signature();
+    stream_next_sig.params.push(AbiParam::new(I64));
+    stream_next_sig.params.push(AbiParam::new(I64));
+    stream_next_sig.returns.push(AbiParam::new(I64));
+    let stream_next_id = module
+        .declare_function(STREAM_NEXT_SYMBOL, Linkage::Import, &stream_next_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare stream_next: {e}"), Span::new(0, 0)))?;
     // A rollout's choice: the prompt, the variant, the baseline and the
     // variant's percent.
     let mut rollout_sig = module.make_signature();
@@ -944,6 +1012,16 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let parallel_run_id = module
         .declare_function("corvid_parallel_run", Linkage::Import, &parallel_run_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare parallel_run: {e}"), Span::new(0, 0)))?;
+    // corvid_parallel_for(plan, plan_len, arm, env, env_len, item_slot,
+    // items, limit, results_info, results_counted) -> list.
+    let mut parallel_for_sig = module.make_signature();
+    for _ in 0..10 {
+        parallel_for_sig.params.push(AbiParam::new(I64));
+    }
+    parallel_for_sig.returns.push(AbiParam::new(I64));
+    let parallel_for_id = module
+        .declare_function("corvid_parallel_for", Linkage::Import, &parallel_for_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare parallel_for: {e}"), Span::new(0, 0)))?;
     let deadline_end_id = outage_fn(module, "corvid_deadline_end", false)?;
     let deadline_depth_id = outage_fn(module, "corvid_deadline_depth", true)?;
     let mut pending_for_sig = module.make_signature();
@@ -1025,6 +1103,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         grounded_number_typeinfo,
         outage_flag,
         tensor_typeinfo,
+        stream_typeinfo,
+        prompt_stream_open: prompt_stream_open_id,
+        stream_next: stream_next_id,
+        stream_of_answer: stream_of_answer_id,
+        stream_of_items: stream_of_items_id,
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
         entry_init: entry_init_id,
@@ -1095,6 +1178,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_stop_if_pending: outage_stop_if_pending_id,
         outage_catching: outage_catching_id,
         parallel_run: parallel_run_id,
+        parallel_for: parallel_for_id,
         parallel_plans: HashMap::new(),
         deadline_begin: deadline_begin_id,
         deadline_end: deadline_end_id,

@@ -126,6 +126,10 @@ struct CompiledArmPlan {
     name: String,
     cost: f64,
     reversible: bool,
+    /// The worst case as exact decimal text, which a fan-out's check
+    /// before it starts multiplies by its item count (NP-4).
+    #[serde(default)]
+    cost_exact: Option<String>,
 }
 
 impl CompiledGroupPlan {
@@ -184,6 +188,24 @@ pub(crate) unsafe fn run_compiled_group(
     arms: &[(CompiledArm, *const i64)],
     results: *mut i64,
 ) {
+    unsafe { run_compiled_arms(handle, runtime, plan.form(), plan.limit, &plan.arm_plans(), arms, results) };
+}
+
+/// [`run_compiled_group`] for arms described one by one, which a fan-out's
+/// are: one per item, known only at run time. Answers whether every arm
+/// completed.
+///
+/// # Safety
+/// As for [`run_compiled_group`].
+unsafe fn run_compiled_arms(
+    handle: &tokio::runtime::Handle,
+    runtime: &Arc<Runtime>,
+    form: GroupForm<'_>,
+    limit: Option<usize>,
+    arm_plans: &[ArmPlan],
+    arms: &[(CompiledArm, *const i64)],
+    results: *mut i64,
+) -> bool {
     let bodies: Vec<Box<dyn FnOnce() -> i64>> = arms
         .iter()
         .map(|&(arm, env)| {
@@ -195,7 +217,7 @@ pub(crate) unsafe fn run_compiled_group(
             }) as Box<dyn FnOnce() -> i64>
         })
         .collect();
-    let run = run_group(handle, runtime, plan.form(), plan.limit, &plan.arm_plans(), bodies, compiled_outcome);
+    let run = run_group(handle, runtime, form, limit, arm_plans, bodies, compiled_outcome);
     let mut failure = None;
     for (index, arm) in run.arms.into_iter().enumerate() {
         let bits = match arm {
@@ -216,9 +238,112 @@ pub(crate) unsafe fn run_compiled_group(
     }
     if let Some(failure) = failure {
         super::outage::raise_outage(failure);
+        false
     } else if run.cancelled {
         super::outage::hold_cancellation("corvid: a parallel arm beside the one running this group failed".to_string());
+        false
+    } else {
+        true
     }
+}
+
+extern "C" {
+    fn corvid_list_new(capacity: i64, info: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn corvid_list_append(list: *mut std::ffi::c_void, slot: i64);
+    fn corvid_list_slots(payload: u64) -> *const u64;
+    fn corvid_release(payload: *const u8);
+}
+
+/// Runs a `parallel for` from native code (native parallel arms NP-4):
+/// `arm` once per item of `items`, at most `limit` at a time, and answers
+/// a new list of the results in input order.
+///
+/// Each item's arm reads the environment `env` (`env_len` slots: the
+/// locals the body reads) with the item in slot `item_slot`. The limit is
+/// held to 1 to 256, and under a budget the whole fan-out's worst case
+/// must fit what is left before any item starts, with the interpreter's
+/// reasons; neither is an outage, so either stops the program. A failed
+/// item's outage is raised in the caller's slot, as a failed arm's is;
+/// the answer is then null, which nothing reads, and the results of the
+/// items that completed are let go.
+///
+/// # Safety
+/// `plan` and `plan_len` describe the compiler's read-only plan text, of
+/// form `fan_out` with one arm, the body's worst case; `env` holds
+/// `env_len` slots; `items` is a live native list; `results_info` is the
+/// type information of the list of results.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn corvid_parallel_for(
+    plan: *const u8,
+    plan_len: i64,
+    arm: CompiledArm,
+    env: *const i64,
+    env_len: i64,
+    item_slot: i64,
+    items: *const std::ffi::c_void,
+    limit: i64,
+    results_info: *const std::ffi::c_void,
+    results_counted: i64,
+) -> *mut std::ffi::c_void {
+    let plan = unsafe { cached_group_plan(plan, plan_len) };
+    if !(1..=corvid_types::FAN_OUT_MAX_LIMIT).contains(&limit) {
+        super::outage::fail(format!("corvid: {}", crate::parallel_group::fan_out_limit_message(limit)), None);
+        return std::ptr::null_mut();
+    }
+    let count = unsafe { *(items as *const i64) }.max(0) as usize;
+    let body = plan.arms.first().unwrap_or_else(|| panic!("internal compiler error: a native fan-out's plan names no body"));
+    // Under a budget, the whole fan-out's worst case must fit what is
+    // left before any item starts, exactly, as on the interpreter.
+    if let Some(remaining) = crate::observation_handles::budget_left() {
+        let per_item = body
+            .cost_exact
+            .as_deref()
+            .and_then(|text| corvid_decimal::Decimal::parse(text).ok())
+            .unwrap_or_else(|| panic!("internal compiler error: a native fan-out's plan has no exact cost"));
+        let worst = per_item.checked_mul(&corvid_decimal::Decimal::from_int(i64::try_from(count).unwrap_or(i64::MAX)));
+        if worst.map_or(true, |worst| worst > remaining) {
+            let message = crate::parallel_group::fan_out_over_budget_message(count, per_item.to_float(), remaining.to_float());
+            super::outage::fail(format!("corvid: {message}"), None);
+            return std::ptr::null_mut();
+        }
+    }
+    let var = plan.var.as_deref().unwrap_or("item");
+    let arm_plans: Vec<ArmPlan> =
+        (0..count).map(|index| ArmPlan { name: format!("{var}[{index}]"), cost: body.cost, reversible: body.reversible }).collect();
+    // One environment per item: the shared locals, with the item in its slot.
+    let shared = unsafe { std::slice::from_raw_parts(env, env_len.max(0) as usize) };
+    let slots = unsafe { corvid_list_slots(items as u64) };
+    let environments: Vec<Vec<i64>> = (0..count)
+        .map(|index| {
+            let mut own = shared.to_vec();
+            // A body that never reads its item has no slot for it.
+            if let Ok(slot) = usize::try_from(item_slot) {
+                own[slot] = unsafe { *slots.add(index) } as i64;
+            }
+            own
+        })
+        .collect();
+    let arms: Vec<(CompiledArm, *const i64)> = environments.iter().map(|own| (arm, own.as_ptr())).collect();
+    let mut results = vec![0i64; count];
+    let state = super::state::bridge();
+    let runtime = state.corvid_runtime();
+    let completed = unsafe {
+        run_compiled_arms(&state.tokio_handle(), &runtime, GroupForm::FanOut { var }, Some(limit as usize), &arm_plans, &arms, results.as_mut_ptr())
+    };
+    if !completed {
+        if results_counted != 0 {
+            for bits in results.into_iter().filter(|bits| *bits != 0) {
+                unsafe { corvid_release(bits as *const u8) };
+            }
+        }
+        return std::ptr::null_mut();
+    }
+    let list = unsafe { corvid_list_new(count as i64, results_info) };
+    for bits in results {
+        unsafe { corvid_list_append(list, bits) };
+    }
+    list
 }
 
 /// Runs a `parallel:` block or fan-out from native code (native parallel
@@ -347,6 +472,60 @@ mod tests {
         assert_eq!(run.outcomes, [ArmOutcome::Completed, ArmOutcome::Completed]);
         let last = progress.snapshot().groups[0].clone();
         assert_eq!((last.completed, last.running, last.closed), (2, 0, true));
+    }
+
+    /// Live progress of a native fan-out (FP-5): the group is labelled as
+    /// the interpreter labels it, and with the first item held open under
+    /// `at most 2`, a watcher sees the other two of three finish, one after
+    /// the other in the second slot, before the held item is released.
+    #[test]
+    fn a_native_fan_out_reports_its_items_as_they_finish() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
+        use crate::run_progress::RunProgress;
+        let rt = tokio();
+        let handle = rt.handle().clone();
+        let progress = RunProgress::new("r-native-fan-out");
+        let runtime = Arc::new(Runtime::builder().build().with_run_progress(progress.clone()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let watcher = {
+            let progress = progress.clone();
+            let release = release.clone();
+            std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                let seen = loop {
+                    let snapshot = progress.snapshot();
+                    if let Some(group) = snapshot.groups.first().filter(|group| group.completed == 2) {
+                        break Some((group.label.clone(), group.total, group.running, group.completed, group.closed));
+                    }
+                    if std::time::Instant::now() > deadline {
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                release.notify_one();
+                seen
+            })
+        };
+        let held = {
+            let handle = handle.clone();
+            let release = release.clone();
+            Box::new(move || {
+                wait(&handle, async move { release.notified().await });
+                1_i64
+            }) as Box<dyn FnOnce() -> i64>
+        };
+        let quick = |answer: i64| Box::new(move || answer) as Box<dyn FnOnce() -> i64>;
+        let plans = [plan("lead[0]"), plan("lead[1]"), plan("lead[2]")];
+        let run = run_group(&handle, &runtime, GroupForm::FanOut { var: "lead" }, Some(2), &plans, vec![held, quick(2), quick(3)], |_| ArmOutcome::Completed);
+        assert_eq!(
+            watcher.join().unwrap(),
+            Some(("parallel for lead".to_string(), 3, 1, 2, false)),
+            "two of three finished while the first was held"
+        );
+        assert_eq!(run.outcomes, [ArmOutcome::Completed, ArmOutcome::Completed, ArmOutcome::Completed]);
+        let last = progress.snapshot().groups[0].clone();
+        assert_eq!((last.completed, last.running, last.closed), (3, 0, true));
     }
 
     /// Two arms, the second finishing first: each arm's steps land in its own

@@ -199,6 +199,15 @@ fn emit_grounded_prompt_attestation(
     confidence: f64,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
+    // A grounded `Option` is a heap value holding the option (native
+    // grounded option GO-2), so an answer of `None` has an address for its
+    // sources: "nothing, according to this source" stays grounded.
+    let value = match grounded_ty {
+        Type::Grounded(inner) if matches!(**inner, Type::Option(_)) => {
+            super::expr::hold_grounded_option(builder, module, runtime, value, inner)?
+        }
+        _ => value,
+    };
     let source_name = emit_string_const(builder, module, runtime, prompt_name, span)?;
     let confidence_val = builder.ins().f64const(confidence);
     let attest_id = match grounded_ty {
@@ -218,7 +227,9 @@ fn emit_grounded_prompt_attestation(
             // A list is a heap value too, and its sources are kept by its
             // pointer as a record's are: the retrieval that answers with
             // several documents is the common grounded source.
-            Type::Struct(_) | Type::List(_) => runtime.grounded_attest_struct,
+            // An `Option`'s holder is a heap value keyed the same way.
+            // So is a map: a lookup table a retrieval answers with.
+            Type::Struct(_) | Type::List(_) | Type::Option(_) | Type::Map(_, _) => runtime.grounded_attest_struct,
             other => {
                 return Err(CodegenError::not_supported(
                     format!(
@@ -505,7 +516,23 @@ pub(super) fn lower_prompt_call(
     // schema, none for a `String`), reads the reply with the public
     // decoder through the embedded plan, and retries exactly as
     // `with repair N` says.
-    let reply_ty = bridge_return_ty;
+    // A `Stream<String>` prompt's answer is text that arrives in pieces
+    // (native streamed prompts NS-2): the call opens the stream, and a
+    // `for` loop reads it.
+    // A stream of typed items is asked for as a list of them, and each is
+    // decoded through the item type's plan as it completes (NS-4).
+    let streams = crate::native_stream_type(return_ty);
+    // A stream of typed items answered whole (NS-5c) is decoded as the
+    // list of its items, which a stream then hands over one at a time.
+    let typed_whole = crate::prompt_support::streamed_whole(&prompt) && corvid_prompt_format::streamed_item(return_ty).is_some();
+    let whole_items_ty = crate::native_stream_item(return_ty).map(|item| Type::List(Box::new(item.clone())));
+    let reply_ty = match (&whole_items_ty, typed_whole) {
+        (Some(list), true) => list,
+        _ => crate::native_stream_item(return_ty).unwrap_or(bridge_return_ty),
+    };
+    // The type the model is asked for: the stream itself, or the value a
+    // grounded reply holds.
+    let return_ty_shown = if streams { return_ty } else { bridge_return_ty };
     if !super::public_json::native_public_json_type(reply_ty, &types) {
         return Err(CodegenError::not_supported(
             format!(
@@ -517,7 +544,9 @@ pub(super) fn lower_prompt_call(
     }
     let types_by_id: std::collections::HashMap<DefId, &corvid_ir::IrType> =
         runtime.ir_types.iter().map(|(k, v)| (*k, v)).collect();
-    let schema_text = match corvid_prompt_format::reply_schema(reply_ty, &types_by_id) {
+    // What the model is asked for is the one rule every tier reads: a
+    // stream of typed items is asked for `{"items": [...]}`.
+    let schema_text = match corvid_prompt_format::prompt_reply_schema(return_ty_shown, &types_by_id) {
         Some(schema) => serde_json::to_string(&schema).map_err(|e| {
             CodegenError::cranelift(format!("failed to serialise schema for prompt `{callee_name}` return: {e}"), span)
         })?,
@@ -529,7 +558,10 @@ pub(super) fn lower_prompt_call(
     // The prompt's declared cost as exact decimal text, charged when its
     // model's price charges nothing, as the interpreter charges it (exact
     // money XM-2); empty when it declares none.
-    let declared_cost_text = if prompt.effect_cost.is_zero() { String::new() } else { prompt.effect_cost.canonical_text().to_string() };
+    // A streamed prompt's declared cost rides its stream's last item,
+    // which only a streaming agent's `yield` charges, on both tiers; the
+    // call itself charges none.
+    let declared_cost_text = if prompt.effect_cost.is_zero() || crate::prompt_support::streamed_whole(&prompt) { String::new() } else { prompt.effect_cost.canonical_text().to_string() };
     let declared_cost = emit_string_const(builder, module, runtime, &declared_cost_text, span)?;
     let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, reply_ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
@@ -656,6 +688,16 @@ pub(super) fn lower_prompt_call(
     };
     let ensemble = emit_string_const(builder, module, runtime, &ensemble_text, span)?;
     let calibrated = builder.ins().iconst(I64, i64::from(prompt.calibrated));
+    // A conversation: which argument is its history, and each declared
+    // model's context window, which the runtime fits the conversation to.
+    let history_arg = builder.ins().iconst(I64, prompt.history_param.and_then(|index| i64::try_from(index).ok()).unwrap_or(-1));
+    let windows: serde_json::Map<String, serde_json::Value> = runtime
+        .ir_models
+        .iter()
+        .filter_map(|model| model.context_window.map(|window| (model.name.clone(), serde_json::json!(window))))
+        .collect();
+    let windows_text = if windows.is_empty() { String::new() } else { serde_json::Value::Object(windows).to_string() };
+    let context_windows = emit_string_const(builder, module, runtime, &windows_text, span)?;
     // A judge's guard is the runtime's to run, after each decoded answer.
     let (criteria, floor) = prompt.judged_guard.as_ref().map_or(("", f64::NAN), |(criteria, min)| (criteria.as_str(), *min));
     let judge_criteria = emit_string_const(builder, module, runtime, criteria, span)?;
@@ -669,6 +711,57 @@ pub(super) fn lower_prompt_call(
         Some(corvid_ir::IrCachePoint::AfterSystem) => -2,
     };
     let cache_prefix_bytes = builder.ins().iconst(I64, cache_prefix);
+    // `with min_confidence`: the floor a streamed answer is held to, NaN
+    // for none.
+    let min_confidence = builder.ins().f64const(prompt.min_confidence.unwrap_or(f64::NAN));
+    // A streamed prompt answered whole (NS-5) makes the ordinary call,
+    // which also reports the answer's confidence and tokens here.
+    let whole_stream = streams && crate::prompt_support::streamed_whole(&prompt);
+    let facts_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 16, 3));
+    let answer_facts = if whole_stream { builder.ins().stack_addr(I64, facts_slot, 0) } else { builder.ins().iconst(I64, 0) };
+    // `escalate_to`: the stronger model an answer below the floor is
+    // handed to, with its own sampling.
+    let escalate_text = match prompt.escalate_to.as_deref().filter(|_| whole_stream) {
+        None => String::new(),
+        Some(name) => {
+            let own = prompt.sampling(model_decl(name));
+            serde_json::json!({ "model": name, "temperature": own.temperature, "top_p": own.top_p, "max_tokens": own.max_tokens }).to_string()
+        }
+    };
+    let escalate = emit_string_const(builder, module, runtime, &escalate_text, span)?;
+    let items_answer = builder.ins().iconst(I64, i64::from(typed_whole));
+    if streams && !whole_stream {
+        let open = module.declare_func_in_func(runtime.prompt_stream_open, builder.func);
+        let call = builder.ins().call(
+            open,
+            &[
+                prompt_name_val,
+                rendered,
+                model_val,
+                trace_payload.type_tags,
+                trace_payload.count,
+                trace_payload.values_ptr,
+                temperature,
+                top_p,
+                max_tokens,
+                prompt_max_tokens,
+                min_confidence,
+                effect_confidence,
+                cache_prefix_bytes,
+                message_roles,
+                message_count,
+                messages_ptr,
+                history_arg,
+                context_windows,
+                schema_val,
+                plan,
+                plan_len,
+                table,
+            ],
+        );
+        let stream = builder.inst_results(call)[0];
+        builder.ins().stack_store(stream, payload_slot, 0);
+    } else {
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -705,8 +798,15 @@ pub(super) fn lower_prompt_call(
             message_roles,
             message_count,
             messages_ptr,
+            history_arg,
+            context_windows,
+            answer_facts,
+            escalate,
+            min_confidence,
+            items_answer,
         ],
     );
+    }
     for (text, borrowed) in message_texts {
         if !borrowed {
             emit_release(builder, module, runtime, text);
@@ -715,6 +815,26 @@ pub(super) fn lower_prompt_call(
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
     let bits = builder.ins().stack_load(I64, payload_slot, 0);
     let result_value = match cl_type_for(reply_ty, span)? {
+        // The answer, held to its limits and wrapped as a stream of one
+        // item; a failed call's empty answer makes an empty stream.
+        _ if typed_whole => {
+            let confidence = builder.ins().stack_load(F64, facts_slot, 0);
+            let tokens = builder.ins().stack_load(F64, facts_slot, 8);
+            let item_counted = crate::native_stream_item(return_ty).is_some_and(is_refcounted_type);
+            let counted = builder.ins().iconst(I64, i64::from(item_counted));
+            let wrap = module.declare_func_in_func(runtime.stream_of_items, builder.func);
+            let call = builder.ins().call(wrap, &[prompt_name_val, bits, counted, confidence, tokens, prompt_max_tokens, min_confidence]);
+            builder.inst_results(call)[0]
+        }
+        _ if whole_stream => {
+            let confidence = builder.ins().stack_load(F64, facts_slot, 0);
+            let tokens = builder.ins().stack_load(F64, facts_slot, 8);
+            let wrap = module.declare_func_in_func(runtime.stream_of_answer, builder.func);
+            let call = builder.ins().call(wrap, &[prompt_name_val, bits, confidence, tokens, prompt_max_tokens, min_confidence]);
+            builder.inst_results(call)[0]
+        }
+        // The stream object, whatever its items are.
+        _ if streams => bits,
         I8 => builder.ins().ireduce(I8, bits),
         F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
         _ => bits,

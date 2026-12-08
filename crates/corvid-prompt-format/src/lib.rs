@@ -55,13 +55,30 @@ pub fn reply_schema(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Option<
 /// `{"items": [T, ...]}` (typed prompt streams TS-2).
 pub const STREAM_ITEMS_KEY: &str = "items";
 
-/// The item type of a prompt that streams items, if it does (typed prompt
-/// streams TS-2): `Stream<T>` for any `T` but `String`, which streams text,
-/// and `Partial<_>`, which streams snapshots of one value being written.
-pub fn streamed_item(return_ty: &Type) -> Option<&Type> {
-    match return_ty {
-        Type::Stream(item) if !matches!(**item, Type::String | Type::Partial(_)) => Some(item),
-        _ => None,
+/// The item type of a prompt that streams items, if it does: the IR's
+/// rule (`corvid_ir::streamed_item`), which decides how a streamed prompt
+/// is answered too.
+pub use corvid_ir::streamed_item;
+
+/// A prompt's whole answer as its decoder reads it: a prompt that streams
+/// items is answered `{"items": [...]}`, as [`prompt_reply_schema`] asks,
+/// and read as its list; any other answer is read as it is. An answer to
+/// a typed stream of another shape is refused by name, never read as one
+/// item. Both tiers unwrap through this, so they refuse the same answers.
+pub fn whole_answer_json(return_ty: &Type, json: Value) -> Result<Value, String> {
+    match streamed_item(return_ty) {
+        Some(_) => items_of_whole_answer(json),
+        None => Ok(json),
+    }
+}
+
+/// The list inside a typed stream's whole answer, `{"items": [...]}`.
+/// Native code, which knows from the compiler that the prompt streams
+/// items, asks this directly.
+pub fn items_of_whole_answer(json: Value) -> Result<Value, String> {
+    match json {
+        Value::Object(mut map) if map.get(STREAM_ITEMS_KEY).is_some_and(Value::is_array) => Ok(map.remove(STREAM_ITEMS_KEY).unwrap_or_default()),
+        other => Err(format!("a stream of items is answered as {{\"{}\": [...]}}, and the answer was {other}", STREAM_ITEMS_KEY)),
     }
 }
 

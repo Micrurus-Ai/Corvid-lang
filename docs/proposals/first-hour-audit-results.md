@@ -110,3 +110,75 @@ What worked:
 | 18 | 1 | **The README's install command installs an old build.** As written, it installs `latest`, the newest stable release, which is the old `corvid 0.0.1`. Its `corvid doctor` fails on a fresh machine ("cargo not found"). | Fixed by the launch: publishing `v0.2.0` makes it `latest`. Until then the README's command is right for the launch and wrong for today, and nothing should change it. |
 | 19 | 7 | The missing-`traces:` error said recording each request "is on the roadmap (lineage L3b)", but the `traces:` block that records them is built. | Fixed: the message offers both (`a traces: block to record them, or traces: none`), and the hint shows a block that compiles (`location: env("TRACE_DIR")`, `keep: 720 hours`). |
 | 20 | 1 | Found with run 4's installer work: an unknown `CORVID_VERSION` fell through to the source build and died inside `git clone` ("Remote branch … not found"), and the installer workflow's smoke jobs relied on a made-up tag to force a source build. | Fixed: both installers refuse a version that is neither a release nor a tag by name, before cloning (`… has no release or tag named …; check CORVID_VERSION, or use latest or nightly`). The smoke jobs build from source with `--from-source` / `-FromSource` and the newest nightly, and the Linux job checks the refusal. |
+
+## Run 5: Linux, a CLI built from `main` at `9b1be216`, 2026-12-07
+
+Run by the Windows session in an empty `HOME` with no provider key and no `CORVID_MODEL`. It was made against a source build because no current nightly existed: the scheduled release build had failed since 2026-12-01 (stumbles 21 to 24). So step 1, install, is not covered, and timings that depend on the build kind are not recorded. Steps 2, 3, 5, 6, 7 and 8 were run; step 4, the editor, needs a desktop.
+
+What worked:
+- **Doctor** says the first run is ready and lists every optional piece with how to get it.
+- **First project:** `corvid new notes && cd notes && corvid run` prints the greeting and the summary with no key; the second run takes 0.1 s. `corvid test` passes, `corvid trace list` lists both runs, and `corvid replay` prints the first run's timestamp.
+- **A changed question** is refused, naming the prompt, the command that records an answer, and the file it is kept in.
+- **A served app:** `corvid new site --web`, `corvid check`, `corvid test` and `corvid serve` work, and `GET /` answers the page.
+- **The tour:** `shared-actions`, `dynamic-fan-out` and `cost-budgets` each load and open their prompt.
+- **Wrong on purpose:** a type error, a `server` with no `traces:` and a `@budget` exceeded each name the problem and the fix.
+- **Ship:** `corvid ship --plan` refuses a project that answers from recorded answers and says what to set.
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 21 | 1 | **No current build to install.** The newest nightly was six days old: the release build had failed every day since 2026-12-01 on five of six platforms, and nothing showed it. | Fixed 2026-12-06 and 2026-12-07 (stumbles 22 to 24, and the reading-list check). Filed: the scheduled run opens an issue when it fails (backend roadmap, launch section). |
+| 22 | 2 | **On stock Ubuntu the first `corvid run` failed:** "`cc` (linker) is not installed … Without one, `corvid run` runs the program with the interpreter". The message promised a fallback the tool did not make. Found by the release check's clean container. | Fixed: `corvid run` runs the program on the interpreter and says what to install. `corvid build` and `--target native` still need the compiler. |
+| 23 | 2 | On macOS `corvid build` failed to link: `Undefined symbols: _MTLCreateSystemDefaultDevice`. | Fixed: the link names Metal when the runtime has the GPU model engine. Shown by an unpublished release run on both macOS targets. |
+| 24 | 5 | The reading-list example did not compile: one served file imports another, and both declare `traces:`. | Fixed: an imported module that is itself a served program keeps its declaration; the importing program's is the one read. A test compiles the example on every pull request. |
+| 25 | 3 | **The quickstart's "connect a model" step failed as written.** It said to set a provider's key and run `corvid run --live --record`. With a key and nothing else, the run stops: "no LLM model configured. Set CORVID_MODEL, …". A key alone does not choose a model, and neither the chapter nor the message said so; the message did not mention keys at all. | Fixed: the chapter sets the key and `CORVID_MODEL` together, with the PowerShell form. The message names both and says why a key does not choose a model. Corvid still never picks the model you pay for. |
+| 26 | 3 | After changing the notes, the native run's refusal named the prompt twice: "prompt `summarize`: prompt `summarize` has no recorded answer". | Fixed: a reason that already opens with the prompt's name is not named again (one function, every native prompt failure). |
+
+Still to do: this run again against a published nightly, install step included, on Linux and on Windows (FH-1, FH-2), once the release build publishes one.
+
+## Run 6: the candidate archives of a passing release build, Linux and Windows, 2026-12-07
+
+Run by the Windows session against the archives an unpublished release run kept (`e087834`, the build that first passed on all six platforms). Each archive was unpacked into a clean place and put on the path: Linux x64 in a fresh `ubuntu:24.04` container with no C compiler, and Windows x64 on a Windows Server machine with no Visual Studio Build Tools, no provider key and no `CORVID_MODEL`. **This is the first run on Windows.** It does not go through the installer scripts, which fetch only a published release, so step 1 is still open on both.
+
+What worked, on both systems: `corvid doctor`; `corvid new notes && cd notes && corvid run` (the greeting and the summary, with no key, in under half a second); a second run; `corvid test`; `corvid trace list`; a changed question refused with the command that records an answer; `corvid new site --web`, `check`, `test` and `serve`, with the page answered over HTTP; `corvid tour --list` and a topic; a pure program run with no compiler; `corvid build` refused with what to install; `corvid ship --plan` refusing recorded answers.
+
+The no-compiler fallback (stumble 22) is what made the first run work on both: neither machine has a C compiler, as most newcomers' machines do not. Before it, the first `corvid run` failed on both.
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 27 | 1 | `corvid --version` prints `corvid 0.0.1` in a build that is to be released as `0.2.0`, and the release workflow refuses a tag that disagrees with the package version. | The workspace version is set to `0.2.0` in its own change, which the tag needs first. |
+| 28 | 1 | On Windows, `corvid doctor` said how to get Python's shared library with `sudo apt install libpython3.12t64`. | Fixed: the hint names this system's way (`winget` or python.org on Windows, Homebrew or python.org on macOS, `apt` on Linux). |
+| 29 | 2 | With no C compiler, every `corvid run` printed a line as long as the install instructions for one. | Fixed: one short line that points at `corvid doctor`, which already says how. |
+
+Still to do: the installer scripts against a published build on Linux and Windows, the editor step, and macOS.
+
+## Run 7: the installers against `nightly-2026-12-07-dbed2d1`, Linux and Windows, 2026-12-07
+
+The first nightly since 2026-11-30, and the first build that calls itself `0.2.0`. Run by the Windows session with the README's install commands and `CORVID_VERSION=nightly`: on Linux in a fresh `ubuntu:24.04` container holding only `curl`, and on Windows with `CORVID_HOME` pointed at an empty directory and the profile and editor steps turned off, so the machine it ran on was left alone. This covers step 1, which runs 5 and 6 could not.
+
+What worked:
+- **Linux install:** 31 seconds from the command to "Corvid installed". A new shell finds `corvid`, and `corvid --version` prints `corvid 0.2.0 (dbed2d1, 2026-12-07)`.
+- **Windows install:** the installer resolves the newest nightly, downloads and unpacks it, runs `corvid doctor` and prints how to use the installation. `corvid --version` prints `0.2.0`.
+- **After the install, on both:** doctor (with this system's own hints), the first project and its AI step with no key, `corvid test`, the web starter's `corvid check`, and `--live` with no model named answering with what to set.
+- **With a compiler added on Linux** (`gcc`): `corvid run` builds and runs the starter natively, and `corvid build` writes `target/bin/main`.
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 30 | 1 | **The Windows download shows nothing while it runs.** The archive is 228 MB. On the slow link this ran on it took nine minutes, with "Downloading corvid-x86_64-pc-windows-msvc.zip" as the only line. On a fast link it is under a minute, but a newcomer cannot tell a slow download from a hung one. | Fixed 2026-12-07. It was not the link: Windows PowerShell's progress bar slows a large download many times over. The installer says the size and downloads with the bar off: 17 seconds where it had taken 510. |
+| 31 | 2 | **With a C compiler, the first `corvid run` is silent for about ten seconds** while it links the starter against the runtime; without one it answers in 40 ms. Later runs are fast. | Fixed 2026-12-07: a build that takes more than a second and a half says so in one line. |
+
+Neither stops a newcomer, so neither is fixed before this record is written. Still to do: the editor step, and macOS, where the release build's own install-and-run check on both macOS targets is the evidence while the Mac session is off.
+
+## Run 8: the stable release `v0.2.0`, Linux and Windows, 2026-12-07
+
+`v0.2.0` was tagged on `dbed2d1` and published at 15:13 UTC, after the release build passed on all six platforms. Run by the Windows session with the README's install commands exactly as written, with no version override: on Linux in a fresh `ubuntu:24.04` container, and on Windows into an empty `CORVID_HOME` with the profile and editor steps off.
+
+What worked:
+- **Linux:** installed in 28 seconds, `corvid 0.2.0 (dbed2d1, 2026-12-07)` in a new shell, then doctor, the first project and its AI step with no key, `corvid test`, `--live` with no model named answering what to set, the web starter, and with `gcc` added a native run and `corvid build`.
+- **Windows:** installed `corvid 0.2.0`, then doctor, the first project and its AI step, `corvid test`, `corvid trace list`, `--live` with no model named, the web starter's `check` and `test` and its page served over HTTP, and the tour.
+- **The release page:** six platform archives, a bill of materials for each, checksums and the notes. **Homebrew:** the formula was moved to 0.2.0 by the release.
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 32 | 1 | **`scoop install corvid` installs 0.1.0.** The release updates Homebrew but not the Scoop bucket; the workflow's comment said Scoop's bot would, which is true only of Scoop's own buckets. | The bucket's manifest is changed by hand for this release, on the owner's go-ahead (it is another repository). Filed: a job that does it at every release (backend roadmap, launch section). The workflow's comment now says what is true. |
+
+Still not covered: the editor step, and macOS beyond the release build's own install-and-run check on both macOS targets.

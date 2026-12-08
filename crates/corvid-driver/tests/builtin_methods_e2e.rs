@@ -855,7 +855,71 @@ agent main() -> Grounded<String>:
     let names: Vec<&str> = grounded.sources().iter().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["find_tags", "find_rank"], "the list's sources, then the index's");
 
-    // Native code does not carry a grounded index's sources yet: the
-    // program is refused by name and runs on the interpreter.
-    assert!(corvid_driver::native_ability(&ir).is_err(), "a grounded index is not native yet");
+    // Native code carries a grounded index's sources too
+    // (`a_grounded_index_grounds_what_it_reads_on_both_tiers`).
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a grounded index runs natively");
+}
+
+/// A value that carries a confidence below 1.0 is still the value its
+/// type says. The interpreter carries the confidence in a wrapper, and
+/// every read that goes by a plain type sees the value inside it: writing
+/// it as JSON, comparing it, finding it in a list, using it as a map key,
+/// and calling a method on it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_value_that_carries_a_confidence_is_read_as_its_type() {
+    let source = r#"
+effect unsure:
+    confidence: 0.6
+
+type Verdict:
+    ok: Bool
+    reason: String
+
+type Report:
+    verdict: Verdict
+    choice: String
+    known: Bool
+    score: Int
+    same: Bool
+    shout: String
+
+prompt review(change: String) -> Verdict uses unsure:
+    """Review {change}"""
+
+prompt pick(question: String) -> String uses unsure:
+    """Pick {question}"""
+
+agent main() -> String:
+    verdict = review("the patch")
+    choice = pick("which")
+    scores = {"yes": 7, "no": 0}
+    report = Report(verdict, choice, ["yes", "no"].contains(choice), scores[choice].unwrap_or(-1), [choice] == ["yes"], choice.to_upper())
+    return report.to_json()
+"#;
+    let ir = compile_to_ir(source).expect("the program compiles");
+    let adapter = corvid_runtime::MockAdapter::new("mock-1")
+        .reply("review", serde_json::json!({ "ok": true, "reason": "tested" }))
+        .reply("pick", serde_json::json!("yes"));
+    let runtime = Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("mock-1").build();
+    let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the program runs");
+    let text = match out {
+        Value::String(text) => text.to_string(),
+        Value::Grounded(grounded) => match grounded.inner.get() {
+            Value::String(text) => text.to_string(),
+            other => panic!("expected a String, got {other:?}"),
+        },
+        other => panic!("expected a String, got {other:?}"),
+    };
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "verdict": { "ok": true, "reason": "tested" },
+            "choice": "yes",
+            "known": true,
+            "score": 7,
+            "same": true,
+            "shout": "YES",
+        })
+    );
 }

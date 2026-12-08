@@ -1463,3 +1463,781 @@ async fn role_messages_are_sent_alike_on_both_tiers() {
         .collect();
     assert_eq!(native_requests, interpreted_requests, "both tiers send the same text, messages and cache point");
 }
+
+/// A prompt with a history parameter sends the conversation from a native
+/// binary as the interpreter does: the system message, the history in
+/// order and the turn, recorded as one role-labeled text, with the oldest
+/// history dropped to fit the answering model's declared context window.
+/// Native code once refused a history parameter by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_with_history_is_sent_alike_on_both_tiers() {
+    let program = "type AiMessage:\n    role: String\n    content: String\n\nmodel roomy:\n    context_window: 4000\n\nmodel tight:\n    context_window: 40\n\nprompt chat(history: List<AiMessage>, question: String) -> String:\n    route:\n        _ -> roomy\n    with max_tokens 10\n    system: \"Be terse.\"\n    user: \"{question}\"\n\nprompt squeezed(history: List<AiMessage>, question: String) -> String:\n    route:\n        _ -> tight\n    with max_tokens 10\n    system: \"Be terse.\"\n    user: \"{question}\"\n\nprompt plain(history: List<AiMessage>, question: String) -> String:\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    past = [AiMessage(\"user\", \"What is the capital of France, the country in Europe?\"), AiMessage(\"assistant\", \"Paris is the capital of France.\"), AiMessage(\"user\", \"And of Spain?\")]\n    return chat(past, \"Italy?\") + squeezed(past, \"Italy?\") + plain(past, \"Italy?\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a history parameter runs natively");
+
+    let seen = Arc::new(RequestsSeen(Default::default()));
+    let runtime = Runtime::builder().llm(seen.clone()).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_requests = seen.0.lock().unwrap().clone();
+    assert_eq!(interpreted_requests.len(), 3);
+    let roles = |request: &serde_json::Value| -> Vec<String> {
+        request["messages"].as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap().to_owned()).collect()
+    };
+    // The roomy model is sent everything; the tight one loses the oldest
+    // history message; a prompt with no role messages sends its text as
+    // the turn after the history.
+    assert_eq!(roles(&interpreted_requests[0]), ["system", "user", "assistant", "user", "user"]);
+    assert_eq!(roles(&interpreted_requests[1]), ["system", "assistant", "user", "user"]);
+    assert_eq!(roles(&interpreted_requests[2]), ["user", "assistant", "user", "user"]);
+    assert!(interpreted_requests[0]["rendered"].as_str().unwrap().starts_with("[system] Be terse.\n[user] What is the capital"), "{}", interpreted_requests[0]["rendered"]);
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let requests = dir.path().join("requests.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"chat": "Brief.", "squeezed": "Brief.", "plain": "Brief."}"#)
+        .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+
+    let native_requests: Vec<serde_json::Value> = std::fs::read_to_string(&requests)
+        .expect("the stand-in model wrote its requests")
+        .lines()
+        .map(|line| {
+            let request: serde_json::Value = serde_json::from_str(line).unwrap();
+            serde_json::json!({ "rendered": request["rendered"], "messages": request["messages"], "cache_point": request["cache_point"] })
+        })
+        .collect();
+    assert_eq!(native_requests, interpreted_requests, "both tiers send the same conversation");
+}
+
+/// An `ensemble` whose answer is a record votes on each answer's public
+/// JSON on both tiers, so two members that give the same record agree
+/// however the model ordered its keys, and both tiers record the same
+/// texts. Native code once refused an ensemble with such an answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ensemble_votes_on_a_record_alike_on_both_tiers() {
+    let program = "type Verdict:\n    ok: Bool\n    reason: String\n\nmodel a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nmodel c:\n    temperature: 0.9\n\nprompt review(change: String) -> Verdict:\n    ensemble [a, b, c] vote majority\n    \"\"\"Review {change}\"\"\"\n\nagent main() -> String:\n    return review(\"the patch\").reason\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "an ensemble with a record answer runs natively");
+
+    let votes = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::EnsembleVote { members, results, winner, agreement_rate, .. } => Some(format!("{members:?} answered {results:?}; {winner} won at {agreement_rate}")),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // `a` and `c` give the same record with their keys in different orders
+    // and one extra key; `b` disagrees.
+    let yes = serde_json::json!({ "ok": true, "reason": "tested" });
+    let yes_reordered = serde_json::json!({ "reason": "tested", "note": "ignored", "ok": true });
+    let no = serde_json::json!({ "ok": false, "reason": "untested" });
+    let traces = tempfile::tempdir().unwrap();
+    let runtime = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("a").reply("review", yes.clone())))
+        .llm(Arc::new(MockAdapter::new("b").reply("review", no.clone())))
+        .llm(Arc::new(MockAdapter::new("c").reply("review", yes_reordered.clone())))
+        .trace_to(traces.path())
+        .build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "tested");
+    let interpreted_votes = votes(runtime.tracer().path());
+    assert_eq!(interpreted_votes.len(), 1);
+    assert!(interpreted_votes[0].contains(r#"{"ok":true,"reason":"tested"} won at 0.66"#), "{interpreted_votes:#?}");
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let replies = serde_json::json!({ "review@a": yes, "review@b": no, "review@c": yes_reordered });
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(votes(&native_trace), interpreted_votes, "both tiers vote on and record the same texts");
+}
+
+/// A prompt that names no model is answered by the default model, and a
+/// context window that model declares applies to it on both tiers: the
+/// oldest history is dropped to fit. The window was once looked up by the
+/// call's own model name, which is empty then, so no window applied.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_default_models_context_window_applies_on_both_tiers() {
+    let program = "type AiMessage:\n    role: String\n    content: String\n\nmodel tight:\n    context_window: 40\n\nprompt chat(history: List<AiMessage>, question: String) -> String:\n    with max_tokens 10\n    system: \"Be terse.\"\n    user: \"{question}\"\n\nagent main() -> String:\n    past = [AiMessage(\"user\", \"What is the capital of France, the country in Europe?\"), AiMessage(\"assistant\", \"Paris is the capital of France.\"), AiMessage(\"user\", \"And of Spain?\")]\n    return chat(past, \"Italy?\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()));
+
+    let seen = Arc::new(RequestsSeen(Default::default()));
+    let runtime = Runtime::builder().llm(seen.clone()).default_model("tight").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_requests = seen.0.lock().unwrap().clone();
+    let roles = |request: &serde_json::Value| -> Vec<String> {
+        request["messages"].as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap().to_owned()).collect()
+    };
+    // The oldest history message does not fit the default model's window.
+    assert_eq!(roles(&interpreted_requests[0]), ["system", "assistant", "user", "user"]);
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let requests = dir.path().join("requests.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "tight")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"chat": "Brief."}"#)
+        .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+    let native_requests: Vec<serde_json::Value> = std::fs::read_to_string(&requests)
+        .expect("the stand-in model wrote its requests")
+        .lines()
+        .map(|line| {
+            let request: serde_json::Value = serde_json::from_str(line).unwrap();
+            serde_json::json!({ "rendered": request["rendered"], "messages": request["messages"], "cache_point": request["cache_point"] })
+        })
+        .collect();
+    assert_eq!(native_requests, interpreted_requests, "both tiers send the same fitted conversation");
+}
+
+/// A grounded number used as an index chooses what is read, so the item
+/// carries its sources, after the list's when the list is grounded too,
+/// in a built binary as on the interpreter: an item a grounded index chose
+/// out of a plain list is grounded by the index alone. Native code once
+/// refused a grounded index by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grounded_index_grounds_what_it_reads_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+prompt find_rank(topic: String) -> Grounded<Int> uses retrieval:
+    """Rank of {topic}"""
+
+prompt find_tags(topic: String) -> Grounded<List<String>> uses retrieval:
+    """Tags for {topic}"""
+
+prompt find_sizes(topic: String) -> Grounded<List<Int>> uses retrieval:
+    """Sizes for {topic}"""
+
+type Picks:
+    chosen: Grounded<String>
+    picked: Grounded<String>
+    size: Grounded<Int>
+
+agent main() -> String:
+    rank = find_rank("birds")
+    tags = find_tags("birds")
+    sizes = find_sizes("birds")
+    plain = ["a", "bcd", "ef"]
+    picks = Picks(tags[rank], plain[rank], sizes[rank])
+    return picks.to_json()
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a grounded index runs natively");
+
+    let adapter = MockAdapter::new("mock-1")
+        .reply("find_rank", serde_json::json!(1))
+        .reply("find_tags", serde_json::json!(["tit", "wren"]))
+        .reply("find_sizes", serde_json::json!([10, 20]));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"find_rank": 1, "find_tags": [["tit", "wren"]], "find_sizes": [[10, 20]]}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let form = |text: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        without_times(&mut value);
+        value
+    };
+    let native = form(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, form(interpreted.as_ref()), "both tiers write the same form");
+    let source = |name: &str| serde_json::json!({ "kind": "retrieval", "name": name });
+    assert_eq!(native["chosen"], serde_json::json!({ "value": "wren", "sources": [source("find_tags"), source("find_rank")] }), "the list's sources, then the index's");
+    assert_eq!(native["picked"], serde_json::json!({ "value": "bcd", "sources": [source("find_rank")] }), "a plain list's item is grounded by the index");
+    assert_eq!(native["size"], serde_json::json!({ "value": 20, "sources": [source("find_sizes"), source("find_rank")] }));
+}
+
+/// A `match` arm can work on a grounded value it has not named, in a
+/// built binary as on the interpreter: an operator on a grounded field
+/// and a method chain on one, each carrying the value's sources. Native
+/// code once refused such an arm and asked the author to bind the value
+/// to a name first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_match_arm_works_on_an_unnamed_grounded_value_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+prompt count_a(text: String) -> Grounded<Int> uses retrieval:
+    """Count a in {text}"""
+
+prompt name_of(text: String) -> Grounded<String> uses retrieval:
+    """Name {text}"""
+
+type Row:
+    size: Grounded<Int>
+    label: Grounded<String>
+
+type Out:
+    total: Grounded<Int>
+    width: Grounded<Int>
+
+agent pick(kind: Int) -> String:
+    row = Row(count_a("x"), name_of("x"))
+    total = match kind:
+        0 -> row.size + 1
+        _ -> row.size * 2
+    width = match kind:
+        0 -> row.label.length()
+        _ -> row.label.trim().length()
+    return Out(total, width).to_json()
+
+agent main() -> String:
+    return pick(0) + "|" + pick(1)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "an arm on an unnamed grounded value runs natively");
+
+    let adapter = MockAdapter::new("mock-1").reply("count_a", serde_json::json!(7)).reply("name_of", serde_json::json!(" Q3 "));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"count_a": [7, 7], "name_of": [" Q3 ", " Q3 "]}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let forms = |text: &str| -> Vec<serde_json::Value> {
+        text.split('|')
+            .map(|part| {
+                let mut value: serde_json::Value = serde_json::from_str(part).unwrap_or_else(|e| panic!("{e}: {part}"));
+                without_times(&mut value);
+                value
+            })
+            .collect()
+    };
+    let native = forms(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, forms(interpreted.as_ref()), "both tiers write the same forms");
+    assert_eq!((native[0]["total"]["value"].clone(), native[0]["width"]["value"].clone()), (serde_json::json!(8), serde_json::json!(4)));
+    assert_eq!((native[1]["total"]["value"].clone(), native[1]["width"]["value"].clone()), (serde_json::json!(14), serde_json::json!(2)));
+    assert!(!native[0]["total"]["sources"].as_array().unwrap().is_empty() && !native[1]["width"]["sources"].as_array().unwrap().is_empty(), "the arms' results keep their sources: {native:?}");
+}
+
+/// A grounded number assigned into a slot that already holds one, a
+/// record's field or a list's item, replaces it with its sources, in a
+/// built binary as on the interpreter, and the value the slot held is let
+/// go. Native code once refused the assignment by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grounded_number_is_assigned_into_a_slot_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+prompt count_a(text: String) -> Grounded<Int> uses retrieval:
+    """Count a in {text}"""
+
+prompt count_b(text: String) -> Grounded<Int> uses retrieval:
+    """Count b in {text}"""
+
+type Tally:
+    seen: Grounded<Int>
+
+type Out:
+    seen: Grounded<Int>
+    first: Grounded<Int>
+    second: Grounded<Int>
+
+agent main() -> String:
+    a = count_a("x")
+    b = count_b("x")
+    tally = Tally(a)
+    tally.seen = b
+    counts = [a, a]
+    counts[0] = b
+    return Out(tally.seen, counts[0], counts[1]).to_json()
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "assigning a grounded number into a slot runs natively");
+
+    let adapter = MockAdapter::new("mock-1").reply("count_a", serde_json::json!(7)).reply("count_b", serde_json::json!(30));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"count_a": 7, "count_b": 30}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let form = |text: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        without_times(&mut value);
+        value
+    };
+    let native = form(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, form(interpreted.as_ref()), "both tiers write the same form");
+    let source = |name: &str| serde_json::json!({ "kind": "retrieval", "name": name });
+    assert_eq!(native["seen"], serde_json::json!({ "value": 30, "sources": [source("count_b")] }), "the field holds the new value and its sources");
+    assert_eq!(native["first"], serde_json::json!({ "value": 30, "sources": [source("count_b")] }), "the item holds the new value and its sources");
+    assert_eq!(native["second"], serde_json::json!({ "value": 7, "sources": [source("count_a")] }), "the other item is untouched");
+}
+
+/// A grounded `Option` keeps its sources in a built binary whether it is
+/// `Some` or `None`, as on the interpreter (native grounded option GO-1).
+/// Natively a plain `None` is a null pointer with no address to key
+/// sources by, so an optional field read from a grounded record lost the
+/// record's sources when it was `None`. A grounded `Option` is now a heap
+/// value holding the option: made by a field read or an item read,
+/// passed through an agent, written as JSON,
+/// matched on, and read where its sources are dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grounded_option_keeps_its_sources_found_or_not_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+type Row:
+    label: String
+    size: Option<Int>
+    note: Option<String>
+    nick: Option<String>
+
+prompt find_row(topic: String) -> Grounded<Row> uses retrieval:
+    """Row for {topic}"""
+
+prompt find_nicks(topic: String) -> Grounded<List<Option<String>>> uses retrieval:
+    """Nicknames for {topic}"""
+
+agent pass_on(found: Grounded<Option<String>>) -> Grounded<Option<String>>:
+    return found
+
+agent number_form(n: Grounded<Int>) -> String:
+    return n.to_json()
+
+agent text_form(text: Grounded<String>) -> String:
+    return text.to_json()
+
+agent main() -> String:
+    row = find_row("owl")
+    note = row.note
+    size = row.size
+    nick = pass_on(row.nick)
+    nicks = find_nicks("birds")
+    first = nicks[0]
+    missing = nicks[1]
+    plain_size = match size.unwrap_discarding_sources():
+        Some(n) -> n
+        None -> -1
+    plain_note = match pass_on(note).unwrap_discarding_sources():
+        Some(text) -> text
+        None -> "no note"
+    size_seen = match size:
+        Some(n) -> number_form(n)
+        None -> "0"
+    nick_seen = match nick:
+        Some(text) -> text_form(text)
+        None -> "0"
+    note_seen = match note:
+        Some(text) -> text_form(text)
+        None -> "0"
+    missing_seen = match missing:
+        Some(_) -> "1"
+        None -> "0"
+    large = plain_size > 100
+    guarded = match size:
+        Some(n) if large -> number_form(n)
+        Some(_) -> "2"
+        None -> "0"
+    return "[" + note.to_json() + "," + size.to_json() + "," + nick.to_json() + "," + first.to_json() + "," + missing.to_json() + "," + plain_size.to_json() + "," + plain_note.to_json() + "," + size_seen + "," + nick_seen + "," + note_seen + "," + missing_seen + "," + guarded + "]"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a grounded `Option` runs natively");
+
+    let row = serde_json::json!({ "label": "owl", "size": 4, "note": null, "nick": "hooter" });
+    let adapter = MockAdapter::new("mock-1")
+        .reply("find_row", row.clone())
+        .reply("find_nicks", serde_json::json!(["tit", null]));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let replies = serde_json::json!({ "find_row": row, "find_nicks": [["tit", null]] });
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let form = |text: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        without_times(&mut value);
+        value
+    };
+    let native = form(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, form(interpreted.as_ref()), "both tiers write the same form");
+    let from = |name: &str| serde_json::json!([{ "kind": "retrieval", "name": name }]);
+    assert_eq!(native[0], serde_json::json!({ "value": null, "sources": from("find_row") }), "a missing field keeps the record's sources");
+    assert_eq!(native[1], serde_json::json!({ "value": 4, "sources": from("find_row") }), "a number that was found");
+    assert_eq!(native[2], serde_json::json!({ "value": "hooter", "sources": from("find_row") }), "through an agent and back");
+    assert_eq!(native[3], serde_json::json!({ "value": "tit", "sources": from("find_nicks") }), "an item of a grounded list");
+    assert_eq!(native[4], serde_json::json!({ "value": null, "sources": from("find_nicks") }), "an empty item keeps the list's sources");
+    assert_eq!(native[5], serde_json::json!(4), "the option read where its sources are dropped");
+    assert_eq!(native[6], serde_json::json!("no note"));
+    // A `match` on one, without dropping its sources: the payload `Some`
+    // binds is grounded by the option's sources (GO-1b).
+    assert_eq!(native[7], serde_json::json!({ "value": 4, "sources": from("find_row") }), "a number bound by `Some` is a grounded number");
+    assert_eq!(native[8], serde_json::json!({ "value": "hooter", "sources": from("find_row") }), "a text bound by `Some` keeps the sources");
+    assert_eq!(native[9], serde_json::json!(0), "`None` is matched on a missing field");
+    assert_eq!(native[10], serde_json::json!(0), "and on an empty item");
+    assert_eq!(native[11], serde_json::json!(2), "a guard that fails lets go of the number its pattern made (the leak count above)");
+}
+
+/// A use of a grounded `Option` native code does not hold yet is refused
+/// by name, never compiled as a plain option (native grounded option
+/// GO-1): the tier picker sends the program to the interpreter, which
+/// keeps the sources.
+#[test]
+fn a_method_on_a_grounded_option_is_refused_natively_by_name() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+type Row:
+    label: String
+    note: Option<String>
+
+prompt find_row(topic: String) -> Grounded<Row> uses retrieval:
+    """Row for {topic}"""
+
+agent main() -> String:
+    row = find_row("owl")
+    return row.note.unwrap_or("none").unwrap_discarding_sources()
+"#;
+    let ir = corvid_driver::compile_to_ir(program).expect("program compiles");
+    let reason = corvid_driver::native_ability(&ir).expect_err("refused natively").to_string();
+    assert!(reason.contains("grounded `Option`"), "{reason}");
+}
+
+/// A prompt that answers `Grounded<Option<T>>` is grounded in a built
+/// binary whether it answers a value or nothing, as on the interpreter
+/// (native grounded option GO-2). Native code once refused such a prompt:
+/// an answer of `None` had no address to keep the prompt as its source.
+/// A read out of a grounded map answers one too (GO-3), which native code
+/// also refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_answers_a_grounded_option_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+prompt find_size(topic: String) -> Grounded<Option<Int>> uses retrieval:
+    """Size of {topic}"""
+
+prompt find_gap(topic: String) -> Grounded<Option<Int>> uses retrieval:
+    """Gap of {topic}"""
+
+prompt find_note(topic: String) -> Grounded<Option<String>> uses retrieval:
+    """Note on {topic}"""
+
+prompt find_blank(topic: String) -> Grounded<Option<String>> uses retrieval:
+    """Blank on {topic}"""
+
+prompt find_counts(topic: String) -> Grounded<Map<String, Int>> uses retrieval:
+    """Counts for {topic}"""
+
+prompt find_key(topic: String) -> Grounded<String> uses retrieval:
+    """Key for {topic}"""
+
+agent text_form(text: Grounded<String>) -> String:
+    return text.to_json()
+
+agent main() -> String:
+    size = find_size("owl")
+    gap = find_gap("owl")
+    note = find_note("owl")
+    blank = find_blank("owl")
+    seen = match note:
+        Some(text) -> text_form(text)
+        None -> "0"
+    unseen = match blank:
+        Some(text) -> text_form(text)
+        None -> "0"
+    counts = find_counts("birds")
+    key = find_key("birds")
+    hit = counts["owl"]
+    miss = counts["emu"]
+    by_key = counts[key]
+    return "[" + size.to_json() + "," + gap.to_json() + "," + note.to_json() + "," + blank.to_json() + "," + seen + "," + unseen + "," + hit.to_json() + "," + miss.to_json() + "," + by_key.to_json() + "]"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a prompt that answers a grounded `Option` runs natively");
+
+    let adapter = MockAdapter::new("mock-1")
+        .reply("find_size", serde_json::json!(4))
+        .reply("find_gap", serde_json::Value::Null)
+        .reply("find_note", serde_json::json!("hoots"))
+        .reply("find_blank", serde_json::Value::Null)
+        .reply("find_counts", serde_json::json!({ "owl": 4, "tit": 9 }))
+        .reply("find_key", serde_json::json!("tit"));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"find_size": 4, "find_gap": null, "find_note": "hoots", "find_blank": null, "find_counts": {"owl": 4, "tit": 9}, "find_key": "tit"}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let form = |text: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        without_times(&mut value);
+        value
+    };
+    let native = form(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, form(interpreted.as_ref()), "both tiers write the same form");
+    let from = |name: &str| serde_json::json!([{ "kind": "retrieval", "name": name }]);
+    assert_eq!(native[0], serde_json::json!({ "value": 4, "sources": from("find_size") }));
+    assert_eq!(native[1], serde_json::json!({ "value": null, "sources": from("find_gap") }), "an answer of nothing keeps the prompt as its source");
+    assert_eq!(native[2], serde_json::json!({ "value": "hoots", "sources": from("find_note") }));
+    assert_eq!(native[3], serde_json::json!({ "value": null, "sources": from("find_blank") }));
+    assert_eq!(native[4], serde_json::json!({ "value": "hoots", "sources": from("find_note") }), "the text `Some` binds keeps the prompt as its source");
+    assert_eq!(native[5], serde_json::json!(0));
+    // A read out of a grounded map (GO-3): found or not, it carries the
+    // map's sources, and a grounded key adds its own after them.
+    let both = serde_json::json!([{ "kind": "retrieval", "name": "find_counts" }, { "kind": "retrieval", "name": "find_key" }]);
+    assert_eq!(native[6], serde_json::json!({ "value": 4, "sources": from("find_counts") }), "a key that is there");
+    assert_eq!(native[7], serde_json::json!({ "value": null, "sources": from("find_counts") }), "a missing key keeps the map's sources");
+    assert_eq!(native[8], serde_json::json!({ "value": 9, "sources": both }), "the map's sources, then the key's");
+}

@@ -353,6 +353,21 @@ impl ArmGroup {
     }
 }
 
+/// Why a `parallel for` whose `at most` limit is out of range does not
+/// start, in the words both tiers stop with.
+pub fn fan_out_limit_message(limit: i64) -> String {
+    format!("the `at most` limit of a `parallel for` is {limit}, outside 1 to {}", corvid_types::FAN_OUT_MAX_LIMIT)
+}
+
+/// Why a `parallel for` whose worst case does not fit the budget left
+/// does not start, in the words both tiers stop with.
+pub fn fan_out_over_budget_message(items: usize, per_item: f64, remaining: f64) -> String {
+    format!(
+        "this `parallel for` was not started: {items} item(s) at up to ${per_item:.4} each could cost ${:.4}, and ${remaining:.4} of the budget is left",
+        items as f64 * per_item
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

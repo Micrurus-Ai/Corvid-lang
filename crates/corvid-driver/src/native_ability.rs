@@ -34,6 +34,12 @@ pub enum NotNativeReason {
     GroundedNumber {
         found: String,
     },
+    /// A grounded `Option` used somewhere native code does not compile
+    /// yet (native grounded option GO-1): the code generator's own list
+    /// (`corvid_codegen_cl::unsupported_grounded_option_use`) names it.
+    GroundedOption {
+        found: String,
+    },
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
     /// A struct built with named fields (`Decision { refund: true, amount }`);
@@ -189,11 +195,15 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::FanOut => write!(
                 f,
-                "program uses `parallel for` - a fan-out runs on the interpreter until native fan-out lands (B46 FO-4)"
+                "program uses `parallel for` inside a lambda or a `parallel:` arm - a fan-out there runs on the interpreter (native parallel arms NP-4, widening on the roadmap)"
             ),
             Self::GroundedNumber { found } => write!(
                 f,
                 "program uses {found} - native code does not carry a grounded number's sources there yet, so it runs on the interpreter (grounded methods GM-4)"
+            ),
+            Self::GroundedOption { found } => write!(
+                f,
+                "program uses {found} - native code does not carry a grounded `Option`'s sources there yet, so it runs on the interpreter (native grounded option GO-1)"
             ),
             Self::Destructure => write!(
                 f,
@@ -212,7 +222,7 @@ impl std::fmt::Display for NotNativeReason {
                 "program uses an `atomic:` block - atomic table writes run on the interpreter until native tables land (B09 P6)"
             ),
             Self::StreamLoweringNotImplemented => {
-                write!(f, "program uses `Stream<T>` - Stream lowering is not yet implemented")
+                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over the answer of a `Stream<String>` prompt; a stream an agent returns or yields, a stream of typed items and the stream operators run on the interpreter for now (native streamed prompts NS-4, NS-6)")
             }
             Self::TestFixtureNotNative { name } => write!(
                 f,
@@ -357,6 +367,9 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
     // is asked, so the scan and the lowering cannot disagree.
     if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
         return Err(NotNativeReason::GroundedNumber { found });
+    }
+    if let Some(found) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
+        return Err(NotNativeReason::GroundedOption { found });
     }
     for import in &ir.imports {
         match import.source {
@@ -507,7 +520,13 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
     if matches!(expr.ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(&expr.ty) {
         return Err(NotNativeReason::UnsupportedMap);
     }
-    if matches!(expr.ty, Type::Stream(_)) {
+    // Native code runs a stream of text or typed items that a prompt call opens and a
+    // `for` loop reads, directly or through a local (native streamed
+    // prompts NS-2). Every other way of making a stream stays here.
+    if matches!(expr.ty, Type::Stream(_))
+        && !(corvid_codegen_cl::native_stream_type(&expr.ty)
+            && matches!(&expr.kind, IrExprKind::Local { .. } | IrExprKind::Call { kind: IrCallKind::Prompt { .. }, .. }))
+    {
         return Err(NotNativeReason::StreamLoweringNotImplemented);
     }
     match &expr.kind {
@@ -538,7 +557,17 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::Lambda { body, .. } if corvid_codegen_cl::native_callback_type(&expr.ty)
             && corvid_codegen_cl::native_lambda_locals(body).is_some() => Ok(()),
         IrExprKind::Lambda { .. } => Err(NotNativeReason::CallbackNotNative),
-        IrExprKind::ParallelFor { .. } => Err(NotNativeReason::FanOut),
+        // Native code runs a fan-out whose body lifting reached (native
+        // parallel arms NP-4); the code generator's own test is asked, so
+        // the scan and the lowering cannot disagree.
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            if corvid_codegen_cl::outage_lift::lifted_call(body).is_none() {
+                return Err(NotNativeReason::FanOut);
+            }
+            scan_expr(iterable, current_return_ty, context)?;
+            scan_expr(limit, current_return_ty, context)?;
+            scan_expr(body, current_return_ty, context)
+        }
         // Named struct literals are interpreter-only in 45n.
         IrExprKind::StructLiteral { .. } => Err(NotNativeReason::NamedStructLiteral),
         // `Page<Item>` responses are interpreter-only in 52c-2.
@@ -708,7 +737,8 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                         Type::Grounded(inner) => (**inner).clone(),
                         other => other.clone(),
                     };
-                    let reply = shown(&expr.ty);
+                    // A stream of text is read piece by piece, as text.
+                    let reply = corvid_codegen_cl::native_stream_item(&expr.ty).cloned().unwrap_or_else(|| shown(&expr.ty));
                     let refused = (!corvid_codegen_cl::native_public_json_type(&reply, context.types)).then_some(reply).or_else(|| {
                         args.iter().map(|arg| shown(&arg.ty)).find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
                     });
@@ -738,9 +768,12 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::FieldAccess { target, .. } => scan_expr(target, current_return_ty, context),
         IrExprKind::UnwrapGrounded { value } => scan_expr(value, current_return_ty, context),
         IrExprKind::Index { target, index } => {
-            // Native code does not give a map's sources to what an index
-            // reads out of it yet.
-            if matches!(&target.ty, Type::Grounded(inner) if matches!(inner.as_ref(), Type::Map(_, _))) {
+            // A read out of a grounded map answers a grounded `Option`
+            // with the map's sources (native grounded option GO-3); the
+            // code generator says which such reads it runs.
+            if matches!(&target.ty, Type::Grounded(inner) if matches!(inner.as_ref(), Type::Map(_, _)))
+                && corvid_codegen_cl::grounded_map_read(expr).is_none()
+            {
                 return Err(NotNativeReason::UnsupportedMap);
             }
             scan_expr(target, current_return_ty, context)?;
@@ -913,8 +946,7 @@ agent main() -> Int:
         assert!(ability("    with temperature 0.2\n    with max_tokens 50\n").is_ok(), "sampling runs natively");
         assert!(ability("    with provider_cache\n").is_ok(), "a provider cache runs natively");
         assert!(ability("    calibrated\n").is_ok(), "a calibrated prompt runs natively");
-        // Role messages run natively; a conversation with a history
-        // parameter is still refused, by name.
+        // Role messages and a history parameter run natively.
         let roles = format!(
             "{models}prompt answer(question: String) -> String:\n    system: \"Be brief.\"\n    user: \"Answer {{question}}\"\n\nagent main() -> String:\n    return answer(\"why\")\n"
         );
@@ -922,10 +954,63 @@ agent main() -> Int:
         let conversation = format!(
             "{models}type AiMessage:\n    role: String\n    content: String\n\nprompt answer(history: List<AiMessage>, question: String) -> String:\n    system: \"Be brief.\"\n    user: \"Answer {{question}}\"\n\nagent main() -> String:\n    past: List<AiMessage> = []\n    return answer(past, \"why\")\n"
         );
-        match native_ability(&crate::compile_to_ir(&conversation).unwrap_or_else(|e| panic!("{e:#?}"))) {
-            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("history"), "{clause}"),
-            other => panic!("expected a refusal naming the history parameter, got {other:?}"),
+        assert!(native_ability(&crate::compile_to_ir(&conversation).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "a history parameter runs natively");
+        // An ensemble that votes on a record runs natively.
+        let voted = format!(
+            "{models}type Verdict:\n    ok: Bool\n\nprompt answer(question: String) -> Verdict:\n    ensemble [fast, careful] vote majority\n    \"Answer {{question}}\"\n\nagent main() -> Bool:\n    return answer(\"why\").ok\n"
+        );
+        assert!(native_ability(&crate::compile_to_ir(&voted).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "an ensemble on a record runs natively");
+        // `progressive` stages with a grounded argument are still refused,
+        // by name.
+        let staged = format!(
+            "{models}effect retrieval:\n    data: grounded\n\nprompt find(question: String) -> Grounded<String> uses retrieval:\n    \"Find {{question}}\"\n\nprompt answer(found: Grounded<String>) -> String:\n    progressive:\n        fast below 0.9\n        careful\n    \"Answer {{found}}\"\n\nagent main() -> String:\n    return answer(find(\"why\"))\n"
+        );
+        match native_ability(&crate::compile_to_ir(&staged).unwrap_or_else(|e| panic!("{e:#?}"))) {
+            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("progressive"), "{clause}"),
+            other => panic!("expected a refusal naming the progressive stages, got {other:?}"),
         }
+    }
+
+    /// A loop over a `Stream<String>` prompt runs natively; a streamed
+    /// prompt with a clause that needs its whole answer is refused naming
+    /// the clause, and a stream that leaves its agent is refused as a
+    /// stream (native streamed prompts NS-2).
+    #[test]
+    fn a_streamed_prompt_runs_natively_only_as_far_as_native_code_honours_it() {
+        let ability = |prompt_body: &str| {
+            let src = format!("model fast:\n    temperature: 0.2\n\nprompt explain(topic: String) -> Stream<String>:\n{prompt_body}    \"Explain {{topic}}\"\n\nagent main() -> String:\n    answer = \"\"\n    for piece in explain(\"tides\"):\n        answer = answer + piece\n    return answer\n");
+            native_ability(&crate::compile_to_ir(&src).unwrap_or_else(|e| panic!("{e:#?}")))
+        };
+        assert!(ability("").is_ok(), "a loop over a streamed prompt runs natively");
+        assert!(ability("    with max_tokens 50\n").is_ok(), "a token limit on a streamed prompt runs natively");
+        assert!(ability("    with min_confidence 0.6\n").is_ok(), "a confidence floor on a streamed prompt runs natively");
+        assert!(ability("    route:\n        _ -> fast\n").is_ok(), "a streamed prompt with a route is answered whole natively");
+        assert!(ability("    cacheable: true\n").is_ok(), "a cacheable streamed prompt is answered whole natively");
+        for (body, named) in [
+            (
+                "    cacheable: true\n    with min_confidence 0.6\n    with escalate_to fast\n",
+                "`escalate_to` with role messages, a history, `cacheable`, a `judged` guard, `calibrated` or `with batch`",
+            ),
+        ] {
+            match ability(body) {
+                Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert_eq!(clause, named),
+                other => panic!("expected a refusal naming {named}, got {other:?}"),
+            }
+        }
+        // A stream of typed items runs natively, unless an item needs the
+        // whole answer.
+        let typed = |prompt_body: &str| {
+            let src = format!("type Review:\n    stars: Int\n\nprompt reviews(topic: String) -> Stream<Review>:\n{prompt_body}    \"Review {{topic}}\"\n\nagent main() -> Int:\n    total = 0\n    for review in reviews(\"films\"):\n        total = total + review.stars\n    return total\n");
+            native_ability(&crate::compile_to_ir(&src).unwrap_or_else(|e| panic!("{e:#?}")))
+        };
+        assert!(typed("").is_ok(), "a stream of typed items runs natively");
+        assert!(typed("    with repair 2\n").is_ok(), "a typed stream with a repair is answered whole natively");
+        let returned = "prompt explain(topic: String) -> Stream<String>:\n    \"Explain {topic}\"\n\nagent main() -> Stream<String>:\n    return explain(\"tides\")\n";
+        assert_eq!(
+            native_ability(&crate::compile_to_ir(returned).unwrap_or_else(|e| panic!("{e:#?}"))),
+            Err(NotNativeReason::StreamLoweringNotImplemented),
+            "a stream that leaves its agent stays on the interpreter"
+        );
     }
 
     /// Each form native code does not run yet is named for what it is. These

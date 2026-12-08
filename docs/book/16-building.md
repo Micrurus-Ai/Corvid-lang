@@ -4,8 +4,8 @@
 
 `corvid run src/main.cor` selects an execution tier. It uses native compilation
 when the entry point and its calls fit the native CLI boundary. It can select the
-interpreter for programs that use executing standard-library tools, a fan-out
-(`parallel for`) or other interpreter features. A `parallel:` block compiles
+interpreter for programs that use executing standard-library tools or other
+interpreter features. A `parallel:` block and a fan-out (`parallel for`) compile
 natively. Force a tier when checking portability.
 
 ```sh
@@ -36,7 +36,7 @@ program. `corvid build` prints the paths it writes.
 | Shared library | `corvid build src/api.cor --target cdylib --header` | Platform shared library and C header under `target/release/` |
 | Static library | `corvid build src/api.cor --target staticlib --header` | Platform static library and C header under `target/release/` |
 
-Native executables, servers and libraries link with a C compiler: `cc` on macOS and Linux (`xcode-select --install`, or `build-essential` on Debian and Ubuntu), and Visual Studio Build Tools with the C++ workload on Windows. `corvid doctor` says whether one is installed. Rust is not needed.
+Native executables, servers and libraries link with a C compiler: `cc` on macOS and Linux (`xcode-select --install`, or `build-essential` on Debian and Ubuntu), and Visual Studio Build Tools with the C++ workload on Windows. `corvid doctor` says whether one is installed. Rust is not needed. Without a C compiler `corvid run` still runs your program, on the interpreter, and says so; only `corvid build` and `corvid run --target native` need one.
 
 **Not yet on Windows on Arm.** There, a native build is refused by name: the code generator cannot yet write Arm code into a Windows object file. `corvid run` runs the same program with the interpreter, and the WebAssembly and web targets work. Native builds on Windows on Arm are on the roadmap.
 

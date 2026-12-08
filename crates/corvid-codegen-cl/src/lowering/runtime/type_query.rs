@@ -207,6 +207,12 @@ pub fn collect_list_element_types(ir: &IrFile) -> Vec<Type> {
             visit(&param.ty, &mut seen, &mut order);
         }
         visit(&prompt.return_ty, &mut seen, &mut order);
+        // A typed stream answered whole is decoded as the list of its
+        // items (native streamed prompts NS-5c), a list type the program
+        // never writes.
+        if let Some(item) = corvid_prompt_format::streamed_item(&prompt.return_ty) {
+            visit(&Type::List(Box::new(item.clone())), &mut seen, &mut order);
+        }
     }
 
     order
@@ -291,11 +297,21 @@ pub fn collect_option_types(ir: &IrFile) -> Vec<Type> {
                 visit(ok, seen, order);
                 visit(err, seen, order);
             }
+            // A grounded `Option` is held in the wrapper a `Some` of an
+            // `Option` of it has (GO-1), so that wrapper is emitted too.
+            Type::Grounded(inner) => {
+                visit(inner, seen, order);
+                if crate::grounded_option(ty) {
+                    let holder = crate::grounded_option::grounded_option_holder(inner);
+                    if seen.insert(holder.clone()) {
+                        order.push(holder);
+                    }
+                }
+            }
             Type::List(inner)
             | Type::Partial(inner)
             | Type::ResumeToken(inner)
             | Type::Weak(inner, _)
-            | Type::Grounded(inner)
             | Type::Tainted(inner) => visit(inner, seen, order),
             Type::Function { params, ret, .. } => {
                 for param in params {
@@ -608,6 +624,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         | Type::Partial(_)
         | Type::ResumeToken(_) => true,
         Type::Map(_, _) => crate::native_string_map(ty),
+        // Native streamed prompts NS-2 — the runtime's reference-counted
+        // stream of a prompt's answer.
+        Type::Stream(_) => crate::native_stream_type(ty),
         Type::Option(inner) => is_native_wide_option_type(ty) || is_refcounted_type_for(inner, question),
         // A grounded number is a heap value (grounded methods GM-4a).
         Type::Grounded(inner) => crate::grounded_scalar(ty) || is_refcounted_type_for(inner, question),

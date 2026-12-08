@@ -13,7 +13,6 @@ use crate::value_to_json;
 use async_recursion::async_recursion;
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
-use corvid_runtime::{trace_text, TraceEvent};
 use corvid_types::Type;
 pub(crate) use model_json::{from_model_json, to_model_json, to_model_text};
 
@@ -245,10 +244,10 @@ impl<'ir> Interpreter<'ir> {
 
         let rendered = self.render_prompt_text(prompt, arg_values, span)?;
         let partial = self.model_json(&result.value, &prompt.return_ty, span)?;
-        let continuation_rendered = format!(
-            "{rendered}\n\nContinue from partial output:\n{}",
-            trace_text(&partial)
-        );
+        // The continuation text and the upgrade's record are the
+        // runtime's, which native code escalates through too (native
+        // streamed prompts NS-5b).
+        let continuation_rendered = corvid_runtime::Runtime::stream_continuation(&rendered, &partial);
         let prompt_tokens = super::effect_compose::estimate_tokens(&continuation_rendered);
         let completion_tokens = prompt
             .max_tokens
@@ -263,15 +262,7 @@ impl<'ir> Interpreter<'ir> {
             None,
             span,
         )?;
-        self.runtime.tracer().emit(TraceEvent::StreamUpgrade {
-            ts_ms: corvid_runtime::now_ms(),
-            run_id: self.runtime.tracer().run_id().to_string(),
-            prompt: callee_name.to_string(),
-            to_model: selected_model.clone(),
-            confidence_observed: result.confidence,
-            threshold,
-            partial: partial.clone(),
-        });
+        self.runtime.escalate_stream_recorded(callee_name, &selected_model, &rendered, result.confidence, threshold, &partial);
         let mut upgraded = self
             .execute_prompt_call(
                 prompt,
@@ -466,38 +457,9 @@ fn render_prompt(prompt: &IrPrompt, args: &[Value], types: &TypesById) -> Result
     render_template(&prompt.template, prompt, args, types)
 }
 
-/// The three segments of a prompt request (slice 46c): declaration
-/// system blocks, spliced history, and the current turn. Kept
-/// separate so context-window truncation can drop history
-/// oldest-first without ever touching the other two.
-pub(crate) struct MessageSegments {
-    pub system: Vec<corvid_runtime::llm::LlmMessage>,
-    pub history: Vec<corvid_runtime::llm::LlmMessage>,
-    pub turn: Vec<corvid_runtime::llm::LlmMessage>,
-}
-
-impl MessageSegments {
-    pub fn is_empty(&self) -> bool {
-        self.system.is_empty() && self.history.is_empty() && self.turn.is_empty()
-    }
-
-    pub fn flatten(&self) -> Vec<corvid_runtime::llm::LlmMessage> {
-        let mut out =
-            Vec::with_capacity(self.system.len() + self.history.len() + self.turn.len());
-        out.extend(self.system.iter().cloned());
-        out.extend(self.history.iter().cloned());
-        out.extend(self.turn.iter().cloned());
-        out
-    }
-
-    pub fn concat(&self) -> String {
-        self.flatten()
-            .iter()
-            .map(|m| format!("[{}] {}", m.role, m.content))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-}
+/// The three segments of a prompt request and the rule that fits them to
+/// a model's context window: the runtime's, which native code uses too.
+pub(crate) use corvid_runtime::conversation::MessageSegments;
 
 /// Build the segmented message form. Errors with the offending
 /// index when a history entry carries a role outside
@@ -698,21 +660,6 @@ pub(super) fn answer_type(return_ty: &Type) -> Type {
     }
 }
 
-/// The answer's JSON as [`answer_type`] reads it: a typed stream is
-/// answered `{"items": [...]}`, as `corvid_prompt_format::prompt_reply_schema`
-/// asks, and read as its list. An answer of another shape is refused by
-/// name, never read as one item.
-pub(super) fn answer_json(return_ty: &Type, json: serde_json::Value) -> Result<serde_json::Value, String> {
-    match corvid_prompt_format::streamed_item(return_ty) {
-        Some(_) => match json {
-            serde_json::Value::Object(mut map) if map.get(corvid_prompt_format::STREAM_ITEMS_KEY).is_some_and(serde_json::Value::is_array) => {
-                Ok(map.remove(corvid_prompt_format::STREAM_ITEMS_KEY).unwrap_or_default())
-            }
-            other => Err(format!(
-                "a stream of items is answered as {{\"{}\": [...]}}, and the answer was {other}",
-                corvid_prompt_format::STREAM_ITEMS_KEY
-            )),
-        },
-        None => Ok(json),
-    }
-}
+/// The answer's JSON as [`answer_type`] reads it: the one rule every
+/// tier reads (`corvid_prompt_format::whole_answer_json`).
+pub(super) use corvid_prompt_format::whole_answer_json as answer_json;
