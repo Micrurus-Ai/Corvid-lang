@@ -11,6 +11,8 @@ mod approval_reachability;
 pub mod builtin_methods;
 pub mod checker;
 pub mod config;
+mod model_backend;
+pub use model_backend::open_model_on_chosen_backend;
 pub mod determinism;
 pub mod duration_literal;
 pub mod effects;

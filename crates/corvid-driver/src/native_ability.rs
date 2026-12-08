@@ -1265,9 +1265,9 @@ agent main() -> Int:
 }
 
 /// Why native code cannot call the model `import` yet, or `None` when it
-/// can (native local models NL-2b, NL-2c, NL-6): a model run on the
-/// built-in engine, imported by the program's own file or by a module
-/// under the program's directory, where a build can place it.
+/// can (native local models NL-2b, NL-2c, NL-6, NL-7): a model imported by
+/// the program's own file or by a module under the program's directory,
+/// where a build can place it, on whichever backend `corvid.toml` chooses.
 fn model_import_not_native(import: &corvid_ir::IrImport, root_dir: Option<&std::path::Path>) -> Option<String> {
     if corvid_ir::native_model_place(root_dir, import).is_none() {
         return Some(
@@ -1276,19 +1276,16 @@ fn model_import_not_native(import: &corvid_ir::IrImport, root_dir: Option<&std::
         );
     }
     match &import.model {
-        Some(corvid_models::LoadedModel::Tensors(file)) => {
-            if file.backend_label().is_some() {
-                Some("runs on the backend `corvid.toml` chooses for it; native code runs the built-in engine only for now (native local models, planned)".into())
-            } else {
-                None
-            }
-        }
-        Some(corvid_models::LoadedModel::Tokenizer(_) | corvid_models::LoadedModel::Embedder(_)) => None,
-        // NL-4: a GGUF model prompts route to, on its default engine.
-        Some(corvid_models::LoadedModel::Language(file)) if file.backend_label().is_some() => {
-            Some("runs on the engine `corvid.toml` chooses for it; native code runs GGUF models on candle only for now (native local models, planned)".into())
-        }
-        Some(corvid_models::LoadedModel::Language(_)) => None,
+        // A tensor model (NL-2), a tokenizer (NL-3a), a local embedding model
+        // (NL-3b) or a GGUF model prompts route to (NL-4), on the backend the
+        // `corvid.toml` beside the binary chooses, as the checker chose it
+        // (NL-7).
+        Some(
+            corvid_models::LoadedModel::Tensors(_)
+            | corvid_models::LoadedModel::Tokenizer(_)
+            | corvid_models::LoadedModel::Embedder(_)
+            | corvid_models::LoadedModel::Language(_),
+        ) => None,
         Some(_) => Some("is a speech or reranking model; native calls of those are planned (`transcribe` waits on native streams; `rerank` on native search results, NL-3d)".into()),
         None => Some("was not opened when the program was checked".into()),
     }

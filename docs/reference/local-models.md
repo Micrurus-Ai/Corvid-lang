@@ -51,7 +51,7 @@ A tensor is built by a constructor that names its element, so narrowing a `Float
 - `tensor.shape()` gives the sizes as `List<Int>`.
 - `tensor.to_list()` gives the elements in order, as `Float`, `Int` or `Bool`.
 
-**Native builds** hold tensors too. The constructors, `shape()`, `to_list()`, `==`, a record or list holding a tensor, its JSON form and a printed tensor result are the interpreter's code, run by the native runtime, so both tiers give the same answers and stop with the same messages. A tensor cannot be an entry agent's command-line argument on either tier; build it inside the program. Native builds do not call models yet (see below).
+**Native builds** hold tensors too. The constructors, `shape()`, `to_list()`, `==`, a record or list holding a tensor, its JSON form and a printed tensor result are the interpreter's code, run by the native runtime, so both tiers give the same answers and stop with the same messages. A tensor cannot be an entry agent's command-line argument on either tier; build it inside the program. Native builds call models too ([below](#calling-a-model-natively)).
 
 In JSON, in traces and in the application contract, a tensor is `{"element", "shape", "data"}`. `Int64` elements are decimal strings, because a JavaScript reader's `JSON.parse` rounds an integer beyond 2^53. The contract describes a tensor's type as its element and ordered dimensions, a named dimension kept by name, so a form or a camera can check a tensor it prepared before sending it.
 
@@ -100,6 +100,7 @@ A native build (`corvid build`, or `corvid run` choosing the native tier) calls 
 - **Tokenizers too.** `tok.encode(text)`, `tok.decode(ids)` and `tok.count(text)` run natively, placed beside the binary and checked at startup as a model is.
 - **Several outputs are its `Outputs` record.** `detector.Outputs` is a native record with a field per output, so fields, function arguments, `==` and `to_json()` behave as on the interpreter.
 - **It refuses to start with the wrong file.** At startup the binary opens each model and checks its SHA-256 against the file it was compiled against. A missing file, or any other file, stops it before it runs, naming the model and the path.
+- **On the backend `corvid.toml` chooses.** `corvid build` copies the project's `corvid.toml` beside the binary, and at startup the binary opens each model on the backend it chooses (`[models.backends]`, [below](#choosing-a-faster-backend)), through the opener the checker uses, with `library` relative to that `corvid.toml`. An operator can point a deployed binary at the machine's own ONNX Runtime library by editing it. A choice the binary cannot honor (a backend it was not built with, a library that is not there) stops it before it runs, with the checker's message, never a silent fall-back to another engine, since a model on another backend can round differently.
 
 ## Using a tokenizer
 

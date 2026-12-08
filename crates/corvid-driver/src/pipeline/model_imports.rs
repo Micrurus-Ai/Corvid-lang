@@ -8,10 +8,9 @@
 
 use crate::diagnostic::Diagnostic;
 use corvid_ast::{Decl, File, ImportSource};
-use corvid_models::{ExecutionProvider, GgufFile, ModelBackend, ModelError, ModelFile, ModelFormat};
-use corvid_types::{CorvidConfig, LoadedModel, ModelTable};
+use corvid_models::ModelError;
+use corvid_types::{CorvidConfig, ModelTable};
 use std::path::Path;
-use std::sync::Arc;
 
 pub(crate) fn has_model_imports(file: &File) -> bool {
     file.decls.iter().any(|decl| matches!(decl, Decl::Import(import) if import.source == ImportSource::Model))
@@ -40,25 +39,9 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path, config: Option
             message: error.to_string(),
             code: "E0339",
         };
-        // The format's default engine through the one opener a native
-        // program uses too (`LoadedModel::open`); a backend `corvid.toml`
-        // chooses is applied here, on top of it.
-        let chosen = backends.and_then(|backends| backends.get(&alias.name));
-        let opened = match (ModelFormat::of(&path), chosen.map(String::as_str)) {
-            (Some(ModelFormat::Gguf), Some(chosen)) if chosen != "candle" => GgufFile::open(&path, &import.module).and_then(|model| match chosen {
-                "llama-cpp" => model.on_llama_cpp().map(|model| LoadedModel::Language(Arc::new(model))),
-                other => Err(ModelError::WrongKind {
-                    path: import.module.clone(),
-                    reason: format!(
-                        "`[models.backends] {} = \"{other}\"` names no backend for a GGUF model; it runs on `candle` (the default) or `llama-cpp`",
-                        alias.name
-                    ),
-                }),
-            }),
-            (None | Some(ModelFormat::Onnx), Some(chosen)) => ModelFile::open(&path, &import.module)
-                .and_then(|model| on_backend(model, &alias.name, chosen, config).map(|model| LoadedModel::Tensors(Arc::new(model)))),
-            _ => LoadedModel::open(&path, &import.module),
-        };
+        // The one opener a native program's startup uses too, with the
+        // backend `corvid.toml` chooses (native local models NL-7).
+        let opened = corvid_types::open_model_on_chosen_backend(&path, &import.module, &alias.name, config);
         let loaded = match opened {
             Ok(loaded) => loaded,
             Err(error) => {
@@ -79,18 +62,6 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path, config: Option
                     hint: Some("if the new file is the one you mean, update the import's `hash:sha256:` pin".to_string()),
                     code: "E0340",
                 });
-                continue;
-            }
-        }
-        if !matches!(loaded, LoadedModel::Tensors(_) | LoadedModel::Language(_)) {
-            if let Some(chosen) = backends.and_then(|backends| backends.get(&alias.name)) {
-                diagnostics.push(refuse(ModelError::WrongKind {
-                    path: import.module.clone(),
-                    reason: format!(
-                        "`[models.backends] {} = \"{chosen}\"` chooses an engine for an ONNX or GGUF model; this model runs on its own backend",
-                        alias.name
-                    ),
-                }));
                 continue;
             }
         }
@@ -121,49 +92,4 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path, config: Option
         }
     }
     (table, diagnostics)
-}
-
-/// The model on the backend `corvid.toml` names for it: a name Corvid knows,
-/// and for ONNX Runtime a library that exists, absolute or relative to the
-/// directory of `corvid.toml`, as its other paths are.
-fn on_backend(model: ModelFile, name: &str, chosen: &str, config: Option<&CorvidConfig>) -> Result<ModelFile, ModelError> {
-    let models = config.map(|config| &config.models);
-    let wrong = |reason: String| ModelError::WrongKind { path: model.identity().path.clone(), reason };
-    match ModelBackend::named(chosen) {
-        Some(ModelBackend::Builtin) => Ok(model),
-        Some(ModelBackend::OnnxRuntime) => {
-            let Some(library) = models.and_then(|models| models.onnxruntime.library.as_ref()) else {
-                return Err(wrong(format!(
-                    "`[models.backends] {name} = \"onnxruntime\"` needs the library to load: set `[models.onnxruntime] library` to `libonnxruntime.dylib`, `.so` or `onnxruntime.dll`"
-                )));
-            };
-            let library = match config.and_then(|config| config.source.as_deref()).and_then(Path::parent) {
-                Some(dir) => dir.join(library),
-                None => library.clone(),
-            };
-            if !library.is_file() {
-                return Err(wrong(format!("the ONNX Runtime library `{}` that `corvid.toml` names does not exist", library.display())));
-            }
-            let mut providers = Vec::new();
-            for named in models.and_then(|models| models.onnxruntime.providers.as_ref()).into_iter().flatten() {
-                let provider = ExecutionProvider::named(named).ok_or_else(|| {
-                    wrong(format!(
-                        "`[models.onnxruntime] providers` names `{named}`, which is not an execution provider Corvid runs; it runs {}",
-                        ExecutionProvider::ALL.iter().map(|p| format!("`{}`", p.name())).collect::<Vec<_>>().join(", ")
-                    ))
-                })?;
-                if providers.contains(&provider) {
-                    return Err(wrong(format!("`[models.onnxruntime] providers` names `{named}` twice")));
-                }
-                providers.push(provider);
-            }
-            if models.and_then(|models| models.onnxruntime.providers.as_ref()).is_some_and(Vec::is_empty) {
-                return Err(wrong("`[models.onnxruntime] providers` is empty; name at least `cpu`".to_string()));
-            }
-            model.on_onnx_runtime(&library, &providers)
-        }
-        None => Err(wrong(format!(
-            "`[models.backends] {name} = \"{chosen}\"` names no backend for an ONNX model; it runs on `tract` (the default) or `onnxruntime`"
-        ))),
-    }
 }
