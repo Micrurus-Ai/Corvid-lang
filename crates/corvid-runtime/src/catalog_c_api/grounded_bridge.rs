@@ -67,6 +67,18 @@ pub unsafe extern "C" fn corvid_grounded_sources(
     sources.len() as i32
 }
 
+/// The confidence a native grounded value carries, read from its
+/// attestation, which is keyed by the value itself (a grounded number's or
+/// record's pointer, a string's descriptor); 1.0 for a value with none, as
+/// the interpreter counts a plain value. A progressive prompt's stages
+/// compare their answer's confidence capped by its grounded arguments' own,
+/// as the interpreter's `composed_confidence` caps it (native prompt
+/// clauses NC-7).
+#[no_mangle]
+pub extern "C" fn corvid_grounded_value_confidence(value: i64) -> f64 {
+    grounded_handles::attestation_for_pointer(value as usize).map_or(1.0, |attestation| attestation.confidence)
+}
+
 #[no_mangle]
 pub extern "C" fn corvid_grounded_confidence(handle: u64) -> f64 {
     grounded_handles::confidence_for_handle(handle).unwrap_or(f64::NAN)

@@ -91,8 +91,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
         "`min_confidence`"
     } else if prompt.escalate_to.is_some() && !streamed {
         "`escalate_to`"
-    } else if !prompt.progressive.is_empty() && prompt.params.iter().any(|param| holds_grounded(&param.ty)) {
-        "`progressive` stages with a grounded argument"
     } else {
         return None;
     };

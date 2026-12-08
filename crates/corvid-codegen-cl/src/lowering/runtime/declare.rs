@@ -370,6 +370,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function(PARSE_I64_SYMBOL, Linkage::Import, &parse_i64_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare parse_i64: {e}"), Span::new(0, 0)))?;
 
+    let mut grounded_value_confidence_sig = module.make_signature();
+    grounded_value_confidence_sig.params.push(AbiParam::new(I64));
+    grounded_value_confidence_sig.returns.push(AbiParam::new(F64));
+    let grounded_value_confidence = module
+        .declare_function("corvid_grounded_value_confidence", Linkage::Import, &grounded_value_confidence_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare grounded_value_confidence: {e}"), Span::new(0, 0)))?;
+
     let mut parse_f64_sig = module.make_signature();
     parse_f64_sig.params.push(AbiParam::new(I64));
     parse_f64_sig.params.push(AbiParam::new(I64));
@@ -1073,6 +1080,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         grounded_sources_add,
         grounded_sources_derive,
         grounded_sources_attach,
+        grounded_value_confidence,
         string_eq: eq_id,
         string_cmp: cmp_id,
         string_to_upper,

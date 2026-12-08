@@ -196,7 +196,7 @@ fn emit_grounded_prompt_attestation(
     value: ClValue,
     grounded_ty: &Type,
     prompt_name: &str,
-    confidence: f64,
+    confidence_val: ClValue,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
     // A grounded `Option` is a heap value holding the option (native
@@ -209,7 +209,6 @@ fn emit_grounded_prompt_attestation(
         _ => value,
     };
     let source_name = emit_string_const(builder, module, runtime, prompt_name, span)?;
-    let confidence_val = builder.ins().f64const(confidence);
     let attest_id = match grounded_ty {
         Type::Grounded(inner) => match inner.as_ref() {
             Type::Int => runtime.grounded_attest_int,
@@ -314,6 +313,10 @@ pub(super) fn lower_prompt_call(
 
     let pinned_locals = runtime.prompt_pins.get(&span);
     let mut arg_vals: Vec<ClValue> = Vec::with_capacity(args.len());
+    // Each grounded argument as passed, before a grounded number is read
+    // as its number: its attestation, keyed by this value, holds its
+    // confidence (NC-7).
+    let mut grounded_args: Vec<ClValue> = Vec::new();
     let outer_temporaries = runtime.return_temporaries.borrow().len();
     for (a, param) in args.iter().zip(&prompt.params) {
         let (v, borrowed) = lower_container_maybe_borrowed(
@@ -330,6 +333,9 @@ pub(super) fn lower_prompt_call(
         // from the heap value, which is kept and released like any other
         // argument (grounded methods GM-4a).
         let held = v;
+        if matches!(a.ty, Type::Grounded(_)) {
+            grounded_args.push(held);
+        }
         let v = if crate::grounded_scalar(&a.ty) {
             super::expr::read_grounded_number(builder, held, super::expr::ungrounded(&a.ty))
         } else {
@@ -678,7 +684,17 @@ pub(super) fn lower_prompt_call(
         serde_json::Value::Array(stages).to_string()
     };
     let progressive = emit_string_const(builder, module, runtime, &stages_text, span)?;
-    let effect_confidence = builder.ins().f64const(prompt.effect_confidence);
+    // An answer's confidence is capped by what the prompt declares and, as
+    // on the interpreter (`composed_confidence`), by its grounded arguments'
+    // own: a progressive prompt's stages compare it (NC-7), and a grounded
+    // answer carries it.
+    let mut effect_confidence = builder.ins().f64const(prompt.effect_confidence);
+    for value in &grounded_args {
+        let read = module.declare_func_in_func(runtime.grounded_value_confidence, builder.func);
+        let call = builder.ins().call(read, &[*value]);
+        let confidence = builder.inst_results(call)[0];
+        effect_confidence = builder.ins().fmin(effect_confidence, confidence);
+    }
     let adversarial_of = emit_string_const(builder, module, runtime, adversarial_of.unwrap_or(""), span)?;
     // An `ensemble`: its members and the model a disagreement goes to,
     // each with its own sampling, for the runtime to ask and vote on.
@@ -729,7 +745,18 @@ pub(super) fn lower_prompt_call(
     // which also reports the answer's confidence and tokens here.
     let whole_stream = streams && crate::prompt_support::streamed_whole(&prompt);
     let facts_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 16, 3));
-    let answer_facts = if whole_stream { builder.ins().stack_addr(I64, facts_slot, 0) } else { builder.ins().iconst(I64, 0) };
+    // A grounded answer is attested with the confidence the call reports,
+    // as the interpreter grounds it; the slot starts at the cap, which a
+    // path that reports nothing leaves in place.
+    let grounded_answer = matches!(return_ty, Type::Grounded(_));
+    let answer_facts = if whole_stream || grounded_answer {
+        let zero = builder.ins().f64const(0.0);
+        builder.ins().stack_store(effect_confidence, facts_slot, 0);
+        builder.ins().stack_store(zero, facts_slot, 8);
+        builder.ins().stack_addr(I64, facts_slot, 0)
+    } else {
+        builder.ins().iconst(I64, 0)
+    };
     // `escalate_to`: the stronger model an answer below the floor is
     // handed to, with its own sampling.
     let escalate_text = match prompt.escalate_to.as_deref().filter(|_| whole_stream) {
@@ -923,6 +950,7 @@ pub(super) fn lower_prompt_call(
     }
 
     if matches!(return_ty, Type::Grounded(_)) {
+        let answer_confidence = builder.ins().stack_load(F64, facts_slot, 0);
         if !checked {
             return emit_grounded_prompt_attestation(
                 builder,
@@ -931,7 +959,7 @@ pub(super) fn lower_prompt_call(
                 result_vals[0],
                 return_ty,
                 &prompt.name,
-                prompt.effect_confidence,
+                answer_confidence,
                 span,
             );
         }
@@ -951,7 +979,7 @@ pub(super) fn lower_prompt_call(
             result_vals[0],
             return_ty,
             &prompt.name,
-            prompt.effect_confidence,
+            answer_confidence,
             span,
         )?;
         builder.ins().jump(done, &[attested.into()]);
