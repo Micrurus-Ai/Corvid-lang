@@ -2418,3 +2418,78 @@ agent applied(a: Int, b: Int) -> Int:
         std::mem::forget(lib);
     }
 }
+
+/// A prompt route guard that fails inside a library returns a runtime error
+/// to the host before the model is asked, and the host keeps running
+/// (native prompt routes GR-2, library failures LF-4): the guard is lifted
+/// into an agent the expansion calls and tests before the prompt.
+#[test]
+fn a_failing_route_guard_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+model careful:
+    temperature: 0.1
+
+model quick:
+    temperature: 0.7
+
+prompt answer(question: String, per: Int) -> String:
+    route:
+        100 / per > 10 -> careful
+        _ -> quick
+    """Answer {question}"""
+
+pub extern "c"
+agent ask(question: String, per: Int) -> String:
+    return answer(question, per)
+"#,
+    );
+    unsafe {
+        std::env::set_var("CORVID_MODEL", "mock-1");
+        std::env::set_var("CORVID_TEST_MOCK_LLM", "1");
+        std::env::set_var("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": "ok"}"#);
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |args: &str| {
+            let agent = CString::new("ask").unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call(r#"["why", 0]"#);
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("division by zero"), "{text:?}");
+        assert_eq!(call(r#"["why", 5]"#), (CorvidCallStatus::Ok, Some("\"ok\"".to_string())), "the host is still running");
+        std::env::remove_var("CORVID_TEST_MOCK_LLM");
+        std::env::remove_var("CORVID_TEST_MOCK_LLM_REPLIES");
+        std::env::remove_var("CORVID_MODEL");
+        std::mem::forget(lib);
+    }
+}
