@@ -39,11 +39,6 @@ const SETTINGS: &[Setting] = &[
         label: "backend graceful drain request limit",
         valid: |v| v.parse::<u64>().is_ok_and(|n| n > 0),
     },
-    Setting {
-        name: "CORVID_TOKEN_KEY",
-        label: "connector token encryption key, 64 hex characters",
-        valid: |v| v.len() == 64 && v.chars().all(|ch| ch.is_ascii_hexdigit()),
-    },
 ];
 
 pub(crate) fn cmd_doctor() -> Result<u8> {
@@ -91,7 +86,10 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
         Err(missing) => println!("  .. Python tools unavailable, needed only for `tools.py`: {missing}"),
     }
 
-    println!("\nSettings");
+    // These configure a server built with `corvid build --target=server`;
+    // `corvid serve` takes `--port` instead (first-hour audit, macOS
+    // stumble 34).
+    println!("\nSettings for a server built with `corvid build --target=server`");
     let mut unset = Vec::new();
     for setting in SETTINGS {
         match std::env::var(setting.name) {

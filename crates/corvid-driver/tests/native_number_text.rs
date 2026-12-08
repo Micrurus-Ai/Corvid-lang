@@ -49,13 +49,7 @@ async fn a_float_in_a_prompt_reads_the_same_on_both_tiers() {
     let interpreted = rendered_prompt(runtime.tracer().path());
     assert_eq!(interpreted, "Price 0.1, ratio 2.0");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, PROGRAM, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -94,13 +88,7 @@ async fn a_text_argument_reads_as_its_json_form_on_both_tiers() {
     assert_eq!(interpreted.len(), 2);
     assert!(interpreted[1].contains("Greet \"plain\" (3)"), "{interpreted:?}");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)

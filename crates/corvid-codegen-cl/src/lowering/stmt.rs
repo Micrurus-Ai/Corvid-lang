@@ -100,6 +100,12 @@ fn lower_stmt(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<BlockOutcome, CodegenError> {
+    // In a library the expansion tests the slot after an assignment that
+    // can fail, so its failures are held rather than stopping (LF-3c).
+    let tested = runtime.outage_plan.assignment_can_fail(stmt);
+    // Whether the next arithmetic or list-index check holds; cleared after
+    // each, so a check that consumed nothing never leaks into later code.
+    let hold_next = |held: bool| runtime.arith_held.set(tested && held);
     if let Some((id, keys, value, element)) = crate::native_indexed_assignment(stmt) {
         let IrStmt::Assign { root_ty, op, span, .. } = stmt else { unreachable!() };
         let (var, _) = env.get(&id).copied().ok_or_else(|| CodegenError::cranelift("unbound indexed assignment target", *span))?;
@@ -111,16 +117,30 @@ fn lower_stmt(
         let mut item = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
         let mut container = builder.use_var(var);
         for outer_index in indices {
+            hold_next(true);
             let slot = super::expr::checked_list_slot(builder, module, runtime, container, outer_index);
+            hold_next(false);
             container = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
         }
         if matches!(root_ty, Type::List(_)) {
+            // A held index out of bounds writes a stand-in slot; a heap
+            // item stored there is released, since no list owns it.
+            let in_bounds = if tested && is_refcounted_type(element) {
+                let length = builder.ins().load(I64, MemFlags::trusted(), container, 0);
+                Some(builder.ins().icmp(IntCC::UnsignedLessThan, index, length))
+            } else {
+                None
+            };
             // Either operand can grow the list. Resolve the buffer only after both calls.
+            hold_next(true);
             let slot = super::expr::checked_list_slot(builder, module, runtime, container, index);
+            hold_next(false);
             if let Some(op) = op {
                 let layout = cl_type_for(element, *span)?;
                 let old = builder.ins().load(layout, MemFlags::trusted(), slot, 0);
+                hold_next(true);
                 item = lower_binop_strict(builder, *op, old, item, *span, module, runtime)?;
+                hold_next(false);
             } else if *element == Type::Float && value.ty == Type::Int {
                 item = builder.ins().fcvt_from_sint(F64, item);
             }
@@ -128,18 +148,61 @@ fn lower_stmt(
                 let previous = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
                 builder.ins().store(MemFlags::trusted(), item, slot, 0);
                 emit_release(builder, module, runtime, previous);
+                if let Some(in_bounds) = in_bounds {
+                    let orphan = builder.create_block();
+                    let after = builder.create_block();
+                    builder.ins().brif(in_bounds, after, &[], orphan, &[]);
+                    builder.switch_to_block(orphan);
+                    builder.seal_block(orphan);
+                    emit_release(builder, module, runtime, item);
+                    builder.ins().jump(after, &[]);
+                    builder.switch_to_block(after);
+                    builder.seal_block(after);
+                }
             } else {
                 builder.ins().store(MemFlags::trusted(), item, slot, 0);
             }
         } else {
             if let Some(op) = op {
                 let require = module.declare_func_in_func(runtime.map_require_int, builder.func);
+                // A missing key is held, and the value read is 0 (LF-3c).
+                if tested {
+                    super::expr::set_runtime_may_hold(builder, module, runtime, true);
+                }
                 let call = builder.ins().call(require, &[container, index]);
+                if tested {
+                    super::expr::set_runtime_may_hold(builder, module, runtime, false);
+                }
                 let old = builder.inst_results(call)[0];
+                hold_next(true);
                 item = lower_binop_strict(builder, *op, old, item, *span, module, runtime)?;
+                hold_next(false);
             }
             let set = module.declare_func_in_func(runtime.map_set, builder.func);
-            builder.ins().call(set, &[container, index, item]);
+            if tested && op.is_some() {
+                // A held failure leaves the map as it was, since its
+                // aliases see each update; the key it would have taken is
+                // released instead (LF-3c).
+                let flag = module.declare_data_in_func(runtime.outage_flag, builder.func);
+                let address = builder.ins().symbol_value(I64, flag);
+                let held = builder.ins().load(clir::types::I8, MemFlags::trusted(), address, 0);
+                let store = builder.create_block();
+                let skip = builder.create_block();
+                let after = builder.create_block();
+                builder.ins().brif(held, skip, &[], store, &[]);
+                builder.switch_to_block(skip);
+                builder.seal_block(skip);
+                emit_release(builder, module, runtime, index);
+                builder.ins().jump(after, &[]);
+                builder.switch_to_block(store);
+                builder.seal_block(store);
+                builder.ins().call(set, &[container, index, item]);
+                builder.ins().jump(after, &[]);
+                builder.switch_to_block(after);
+                builder.seal_block(after);
+            } else {
+                builder.ins().call(set, &[container, index, item]);
+            }
         }
         return Ok(BlockOutcome::Normal);
     }
@@ -153,8 +216,10 @@ fn lower_stmt(
                 let rhs = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
                 let (var, _) = env.get(local_id).ok_or_else(|| CodegenError::cranelift("unbound local assignment target", *span))?;
                 let old = builder.use_var(*var);
-                let result = lower_binop_strict(builder, *op, old, rhs, *span, module, runtime)?;
-                builder.def_var(*var, result);
+                hold_next(true);
+                let result = lower_binop_strict(builder, *op, old, rhs, *span, module, runtime);
+                hold_next(false);
+                builder.def_var(*var, result?);
                 Ok(BlockOutcome::Normal)
             }
         IrStmt::Assign { local_id, root_ty, path, op, value, span, .. }
@@ -175,14 +240,16 @@ fn lower_stmt(
                     let layout = cl_type_for(&field.ty, *span)?;
                     if let Some(op) = op {
                         let old = builder.ins().load(layout, MemFlags::trusted(), record, offset);
+                        hold_next(true);
                         rhs = lower_binop_strict(builder, *op, old, rhs, *span, module, runtime)?;
+                        hold_next(false);
                     } else if field.ty == Type::Float && value.ty == Type::Int {
                         rhs = builder.ins().fcvt_from_sint(F64, rhs);
                     }
                     // The assigned value holds the field's refinement (B09).
                     if let Type::Struct(id) = ty {
                         let owner = runtime.ir_types.get(id).map(|t| t.name.as_str()).unwrap_or_default();
-                        super::expr::hold_refinement(builder, module, runtime, owner, field, rhs, *span)?;
+                        super::expr::hold_refinement(builder, module, runtime, owner, field, rhs, tested, *span)?;
                     }
                     if is_refcounted_type(&field.ty) {
                         let old = builder.ins().load(I64, MemFlags::trusted(), record, offset);

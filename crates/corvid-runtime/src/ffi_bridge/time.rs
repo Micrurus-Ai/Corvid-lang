@@ -20,13 +20,31 @@
 //! `zone_rules_use` does, so a native replay warns when the trace was
 //! recorded with another tz database.
 
-use super::native_scalar::{canonical, runtime_trap, slot_string, write_parse_result};
+use super::native_scalar::{canonical, slot_string, write_parse_result};
 use super::strings::{borrow_corvid_string, string_from_rust};
 use crate::abi::CorvidString;
 use corvid_time::{Duration, Instant, TimeError, TimeUnit, TimeZone, ZonedField, ZonedTime};
 
-fn checked<T>(result: Result<T, TimeError>) -> T {
-    result.unwrap_or_else(|error| runtime_trap(&error))
+fn checked<T: super::outage::Placeholder>(result: Result<T, TimeError>) -> T {
+    result.unwrap_or_else(|error| super::outage::held_or_trap(&error))
+}
+
+impl super::outage::Placeholder for Duration {
+    fn placeholder() -> Self {
+        Duration::ZERO
+    }
+}
+
+impl super::outage::Placeholder for Instant {
+    fn placeholder() -> Self {
+        Instant::UNIX_EPOCH
+    }
+}
+
+impl super::outage::Placeholder for ZonedTime {
+    fn placeholder() -> Self {
+        ZonedTime::new(Instant::UNIX_EPOCH, TimeZone::UTC)
+    }
 }
 
 unsafe fn duration_of(value: &CorvidString) -> Duration {

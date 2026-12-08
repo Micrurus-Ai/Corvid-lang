@@ -50,6 +50,10 @@ pub struct OutagePlan {
     /// Each `adversarial:` prompt, with the three prompts a call to it
     /// becomes (native prompt clauses NC-8).
     pub adversarial: HashMap<DefId, AdversarialStages>,
+    /// Each record or sum type with a refined field, whose construction
+    /// can fail (library failures LF-3c). A refinement on a type it does
+    /// not constrain is counted too, which costs only a test.
+    refined_constructors: HashSet<DefId>,
 }
 
 /// The pipeline an `adversarial:` prompt names: the prompt that proposes
@@ -114,13 +118,24 @@ impl OutagePlan {
             library,
             routes: route_arms(ir),
             adversarial: adversarial_stages(ir),
+            refined_constructors: ir
+                .types
+                .iter()
+                .filter(|ty| {
+                    ty.fields.iter().chain(ty.variants.iter().flat_map(|variant| &variant.fields))
+                        .any(|field| field.refinement.is_some())
+                })
+                .map(|ty| ty.id)
+                .collect(),
             ..OutagePlan::default()
         };
         // Both sets only grow, so this reaches a fixed point.
         loop {
             let mut changed = false;
             for agent in &ir.agents {
-                if !plan.fallible.contains(&agent.id) && plan.block_can_fail(&agent.body) {
+                if !plan.fallible.contains(&agent.id)
+                    && (plan.checks_parameters_on_entry(agent) || plan.block_can_fail(&agent.body))
+                {
                     plan.fallible.insert(agent.id);
                     changed = true;
                 }
@@ -151,7 +166,7 @@ impl OutagePlan {
         }
     }
 
-    /// Whether `expr` is an integer operation or list read that can fail, counted as a
+    /// Whether `expr` is an operation other than a call to Corvid code that can fail, counted as a
     /// call that can fail in a library build (library failures LF-3): its
     /// failure is held and unwinds to the host instead of trapping. A
     /// binary keeps trapping, and so does an operation the expansion cannot
@@ -167,6 +182,23 @@ impl OutagePlan {
             // A list read out of bounds (LF-3b); a map's lookup is an
             // `Option` and never fails.
             IrExprKind::Index { target, .. } => matches!(target.ty, corvid_types::Type::List(_)),
+            // Decimal and time arithmetic and methods, which the runtime
+            // computes and which fail on bad input (LF-3c).
+            IrExprKind::BinOp { left, .. } if runtime_valued(&left.ty) || runtime_valued(&expr.ty) => true,
+            IrExprKind::UnOp { operand, .. } if runtime_valued(&operand.ty) => true,
+            IrExprKind::BuiltinMethod { receiver, .. } if runtime_valued(&receiver.ty) => true,
+            // A record or variant built with a value outside its field's
+            // `where` refinement (LF-3c).
+            IrExprKind::Call {
+                kind: IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. },
+                ..
+            } => self.refined_constructors.contains(def_id),
+            // Text cut by an empty separator or into chunks smaller than
+            // one character (LF-3c).
+            IrExprKind::BuiltinMethod {
+                kind: corvid_types::BuiltinMethodKind::StringSplit | corvid_types::BuiltinMethodKind::StringChunks,
+                ..
+            } => true,
             // A Float that is NaN, infinite or outside Int range (LF-3c).
             IrExprKind::BuiltinMethod { kind, .. } => {
                 expr.ty == corvid_types::Type::Int
@@ -180,6 +212,50 @@ impl OutagePlan {
             }
             _ => false,
         }
+    }
+
+    /// Whether `agent`'s refined parameters are checked with the failure
+    /// held, in a library build (library failures LF-3c): the expansion
+    /// tests the slot as the body's first statement, so a parameter outside
+    /// its refinement unwinds by an ordinary return that releases the
+    /// parameters, and lowering holds the check's failure.
+    pub fn checks_parameters_on_entry(&self, agent: &corvid_ir::IrAgent) -> bool {
+        self.library && agent.params.iter().any(|param| param.refinement.is_some())
+    }
+
+    /// Whether the assignment `stmt` can fail in a library build (library
+    /// failures LF-3c): integer arithmetic in a compound assignment, a list
+    /// index out of bounds, a map key a compound assignment needs but the
+    /// map lacks, or a value outside a record field's `where` refinement.
+    /// The expansion tests the slot after each such assignment, and
+    /// lowering holds its failures, both from this one answer.
+    pub fn assignment_can_fail(&self, stmt: &IrStmt) -> bool {
+        use corvid_ast::BinaryOp;
+        use corvid_types::Type;
+        let IrStmt::Assign { root_ty, path, op, value, .. } = stmt else { return false };
+        if !self.library {
+            return false;
+        }
+        let integer_arithmetic = value.ty == Type::Int
+            && matches!(op, Some(BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod));
+        if crate::native_local_compound(stmt) {
+            return integer_arithmetic;
+        }
+        if crate::native_record_assignment(stmt) {
+            // A nested path can end at any record's field, so any refined
+            // type in the program counts; a test costs one load.
+            let refined = match root_ty {
+                Type::Struct(id) if path.len() == 1 => self.refined_constructors.contains(id),
+                _ => !self.refined_constructors.is_empty(),
+            };
+            return integer_arithmetic || refined;
+        }
+        if crate::native_indexed_assignment(stmt).is_some() {
+            // A list index can be out of bounds; a map's compound
+            // assignment needs the key to be there.
+            return matches!(root_ty, Type::List(_)) || op.is_some();
+        }
+        false
     }
 
     /// Whether evaluating `expr` can raise an outage anywhere inside it.
@@ -213,7 +289,11 @@ impl OutagePlan {
 
 
     fn block_can_fail(&self, block: &IrBlock) -> bool {
-        if self.library && block_approves(block) {
+        // In a library a refused approval and a failing assignment are
+        // held and unwind to the host (LF-1, LF-3c).
+        if self.library
+            && any_stmt(block, &|stmt| matches!(stmt, IrStmt::Approve { .. }) || self.assignment_can_fail(stmt))
+        {
             return true;
         }
         block.stmts.iter().any(|stmt| {
@@ -391,15 +471,17 @@ pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
     })
 }
 
-/// Whether `block` holds an `approve` statement, at any depth.
-fn block_approves(block: &IrBlock) -> bool {
-    block.stmts.iter().any(|stmt| match stmt {
-        IrStmt::Approve { .. } => true,
-        IrStmt::If { then_block, else_block, .. } => {
-            block_approves(then_block) || else_block.as_ref().is_some_and(block_approves)
-        }
-        IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => block_approves(body),
-        _ => false,
+/// Whether `block` holds a statement `matches` accepts, at any depth.
+fn any_stmt(block: &IrBlock, matches: &dyn Fn(&IrStmt) -> bool) -> bool {
+    block.stmts.iter().any(|stmt| {
+        matches(stmt)
+            || match stmt {
+                IrStmt::If { then_block, else_block, .. } => {
+                    any_stmt(then_block, matches) || else_block.as_ref().is_some_and(|block| any_stmt(block, matches))
+                }
+                IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => any_stmt(body, matches),
+                _ => false,
+            }
     })
 }
 
@@ -427,4 +509,11 @@ fn route_arms(ir: &IrFile) -> HashMap<DefId, Vec<Option<(DefId, String)>>> {
             Some((prompt.id, arms))
         })
         .collect()
+}
+
+/// Whether values of `ty` are computed by the runtime, whose operations on
+/// them fail on bad input: Decimal and the time types (LF-3c).
+fn runtime_valued(ty: &corvid_types::Type) -> bool {
+    use corvid_types::Type;
+    matches!(ty, Type::Decimal | Type::Duration | Type::Instant | Type::ZonedTime)
 }

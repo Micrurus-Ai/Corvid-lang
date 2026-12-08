@@ -54,6 +54,9 @@ struct StoredLocal {
 }
 
 pub struct Repl {
+    /// Set by `:quit`, `:q` or `:exit` outside a replay: the REPL ends
+    /// after this turn (first-hour audit, macOS stumble 36).
+    leave_requested: bool,
     /// The session's declarations as source, compiled as one file each turn.
     session: session_source::SessionSource,
     /// The declarations as last compiled, for the commands that read them.
@@ -111,6 +114,7 @@ impl Repl {
             runtime: Runtime::builder().build(),
             tokio,
             replay: None,
+            leave_requested: false,
             step_mode: StepMode::Run,
             last_trace: None,
             last_ir: None,
@@ -175,6 +179,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     fn run_loop<R: BufRead, W: Write>(&mut self, mut input: R, output: &mut W) -> io::Result<()> {
         while let Some(source) = self.read_turn(&mut input, output)? {
             self.process_source(&source, output, false)?;
+            if self.leave_requested {
+                break;
+            }
         }
         Ok(())
     }
@@ -219,7 +226,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             ideas.push(format!("`:cost {agent}` for an agent's worst-case cost"));
         }
         ideas.push("or type an expression to run it".to_string());
-        format!("\nTry {}. `:help` lists every command; Ctrl-D leaves.\n", ideas.join(", "))
+        format!("\nTry {}. `:help` lists every command; `:quit` or Ctrl-D leaves.\n", ideas.join(", "))
     }
 
     fn run_interactive(&mut self) -> io::Result<()> {
@@ -237,6 +244,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
                     let entry = source.trim_end();
                     if !entry.trim().is_empty() {
                         let _ = editor.add_history_entry(entry);
+                    }
+                    if self.leave_requested {
+                        break;
                     }
                 }
                 ReadTurn::Cancelled => {
@@ -404,8 +414,14 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
                 self.where_replay(output)?;
                 Ok(true)
             }
-            ":quit" | ":q" => {
+            // Inside a replay these leave the replay; anywhere else they
+            // leave the REPL, as a person typing them expects.
+            ":quit" | ":q" if self.replay.is_some() => {
                 self.quit_replay(output)?;
+                Ok(true)
+            }
+            ":quit" | ":q" | ":exit" => {
+                self.leave_requested = true;
                 Ok(true)
             }
             ":stepon" => {
@@ -1002,7 +1018,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         writeln!(output, "  :run             run remaining replay steps")?;
         writeln!(output, "  :show            re-display current replay step")?;
         writeln!(output, "  :where           show replay position")?;
-        writeln!(output, "  :quit            exit replay mode")?;
+        writeln!(output, "  :quit            leave replay mode, or the REPL outside one (also :q, :exit)")?;
         writeln!(output)?;
 
         // Session state summary
@@ -2172,6 +2188,22 @@ p.x\n",
         Repl::run(input, &mut output).expect("repl run succeeds");
         let text = String::from_utf8(output).expect("valid utf8");
         assert!(text.contains("2"), "missing expression result in: {text}");
+    }
+
+    /// `:quit`, `:q` and `:exit` leave the REPL outside a replay; they once
+    /// said "replay mode is not active" and kept reading (first-hour
+    /// audit, macOS stumble 36). Nothing after them is run.
+    #[test]
+    fn quit_outside_a_replay_leaves_the_repl() {
+        for quit in [":quit", ":q", ":exit"] {
+            let input = Cursor::new(format!("1 + 1\n{quit}\n40 + 2\n"));
+            let mut output = Vec::new();
+            Repl::run(input, &mut output).expect("repl run succeeds");
+            let text = String::from_utf8(output).expect("valid utf8");
+            assert!(text.contains('2'), "{quit}: the turn before it runs: {text}");
+            assert!(!text.contains("42"), "{quit}: nothing after it runs: {text}");
+            assert!(!text.contains("replay mode is not active"), "{quit}: {text}");
+        }
     }
 
     #[test]

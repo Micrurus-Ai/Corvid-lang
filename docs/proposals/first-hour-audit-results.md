@@ -182,3 +182,31 @@ What worked:
 | 32 | 1 | **`scoop install corvid` installs 0.1.0.** The release updates Homebrew but not the Scoop bucket; the workflow's comment said Scoop's bot would, which is true only of Scoop's own buckets. | The bucket's manifest is changed by hand for this release, on the owner's go-ahead (it is another repository). Filed: a job that does it at every release (backend roadmap, launch section). The workflow's comment now says what is true. |
 
 Still not covered: the editor step, and macOS beyond the release build's own install-and-run check on both macOS targets.
+
+## Run 9: the stable release `v0.2.0`, macOS, 2026-12-08
+
+Run by the Mac session on an Apple Silicon Mac (macOS 26.5.2) with Xcode installed and its Command Line Tools at 16.3, against `v0.2.0` as published. A new account was simulated as in run 3: `env -i`, an empty `HOME`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin` and `SHELL=/bin/zsh`, with no keys and no Rust, Node or Corvid on the path. Each step ran in a new login shell of that account. The install command was the README's, exactly as written, with no `CORVID_VERSION`.
+
+| Step | Time | Result |
+| --- | --- | --- |
+| 1. Install | 38 s | Downloads the 209 MB archive, adds `~/.corvid/bin` to a new `~/.zshrc`, installs the editor extension, and `corvid doctor` ends "Nothing to fix." A new shell reports `corvid 0.2.0 (dbed2d1, 2026-12-07)`. |
+| 2. First project | 1 s | `corvid new notes && cd notes && corvid run` prints the greeting and the AI step's summary with no account or key. The run is native: the binary is built and cached. Building it takes about a second, under the 1.5 s threshold, so the "building this program's native binary" line correctly does not show. |
+| `corvid build` | under 1 s | Links `target/bin/main` against Security, CoreFoundation and Metal (#320 confirmed on a real Mac); the binary runs. Run on its own, it stops at the AI step (stumble 33). |
+| 3. Change it | | An edited question is refused with `corvid run --live --record` and the answers file. `--live` with no model named says what to set. The live half was not run: it needs a provider key and is billed. |
+| 4. Editor | | Checked through the extension's own parts rather than by watching the window: the extension (installed into the account's `~/.vscode`) claims `.cor` and ships the TextMate grammar, and `corvid-lsp` from `~/.corvid/bin`, driven over the language server protocol as the editor drives it, reports a type error on the right line (18) with its hint and answers go to definition on the declaration (line 12). The extension reported version 0.0.1 (stumble 38). |
+| 5. A served app | | `corvid new site --web && corvid serve` serves "Hello, Corvid!" on port 8080, and the banner says to restart for edits. `CORVID_PORT` is not read by `corvid serve` (stumble 34). |
+| 6. The tour | | `--list` shows the topics; `approve-gates`, `cost-budgets` and `model-routing` each load and end with a "Try this" line. `:quit` did not leave (stumble 36). |
+| 7. Wrong on purpose | | A type error (E0207), a served program with no `traces:` (E0723) and a `@budget` exceeded (E0250, with the cost, the budget and the path) each name the problem and the fix. |
+| 8. Ship | | `corvid ship --plan` for the web starter: "Ready: nothing would stop this deploy." For the notes starter it says recorded answers are refused for a deploy. |
+| Homebrew | 24 s | The tap's formula reads 0.2.0 and its macOS checksums match the release's `SHA256SUMS.txt`, but `brew install micrurus-ai/corvid/corvid` stopped before installing (stumble 37). The tap was removed afterwards. |
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 33 | build | **The starter's built binary stops at once:** "no model is named, so there is none to ask". `corvid run` answers its AI step from `answers/`, but a binary run on its own asks a live model, and `corvid build` said nothing about the difference. | Fixed: `corvid build` notes, when the project answers from recordings and the program calls a model, that the binary asks a live model, and how to run it either way (`CORVID_RECORDED_ANSWERS_DIR=<answers>`, or `CORVID_MODEL` and a key). `building_a_project_with_recorded_answers_says_how_to_run_the_binary` builds the starter, reads the note and runs the binary from the recordings. |
+| 34 | 5 | `corvid doctor` lists `CORVID_PORT` under "Settings", but `corvid serve` does not read it; only a server built with `corvid build --target=server` does (`corvid serve` takes `--port`). | Fixed: the heading reads "Settings for a server built with `corvid build --target=server`", and the debugging guide says `corvid serve` takes `--port`. |
+| 35 | 1 | `corvid doctor` checked the shape of `CORVID_TOKEN_KEY`, which nothing reads. It was added for an encrypted token store planned in Phase 37; the store that shipped (C3) seals tokens under the key the identity block declares. Someone who set it could believe their connector tokens were encrypted by it. | Fixed: doctor no longer checks it; the guide no longer names it. `doctor_does_not_check_a_token_key_nothing_reads`. |
+| 36 | 6 | **`:quit` does not leave the tour.** It printed "replay mode is not active", since `:quit` meant leaving a replay; only Ctrl-D left. | Fixed: `:quit`, `:q` and `:exit` leave the REPL outside a replay (inside one, `:quit` still leaves the replay), and the tour's last line says "`:quit` or Ctrl-D leaves". `quit_outside_a_replay_leaves_the_repl`. |
+| 37 | Homebrew | **`brew install` refuses on a Mac whose Command Line Tools are not current**, with "Your Command Line Tools are too outdated", though the README installer and `corvid build` work on the same Mac. The formula installs the release archive by `url`, which Homebrew treats as a source build. | Filed (launch section): publish bottles or a cask so `brew install` needs no toolchain, and test the tap on a runner with older tools. |
+| 38 | 4 | The installed editor extension reports version 0.0.1 in a 0.2.0 release; its `package.json` was never bumped. | Fixed: the extension is 0.2.0, and `install/package_release.sh` stops when the extension's version differs from the workspace's, so the two cannot drift again. |
+
+Still not covered on any OS: the editor step watched in the VS Code window (highlighting as drawn, the error shown on save), and the live half of step 3.

@@ -143,3 +143,30 @@ fn corvid_test_in_a_new_project_tests_its_entry_file() {
     assert!(!outside.status.success());
     assert!(text(&outside).contains("in a Corvid project to test its `src/main.cor`"), "{}", text(&outside));
 }
+
+/// First-hour audit, macOS stumble 33: `corvid build` of the starter makes
+/// a binary that asks a live model, though `corvid run` answered from the
+/// recordings, so the binary stopped at once with no model named. The build
+/// now says so and how to run the binary from the recordings, and that way
+/// works.
+#[test]
+fn building_a_project_with_recorded_answers_says_how_to_run_the_binary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = new_project(tmp.path());
+    let build = corvid(&project, &["build"], &[]);
+    let out = text(&build);
+    assert!(build.status.success(), "{out}");
+    assert!(out.contains("the built binary asks a live model") && out.contains("CORVID_RECORDED_ANSWERS_DIR="), "{out}");
+
+    let binary = project.join("target/bin/main");
+    let answers = project.join("answers");
+    let mut cmd = Command::new(&binary);
+    cmd.current_dir(&project).env("CORVID_RECORDED_ANSWERS_DIR", &answers);
+    for key in PROVIDER_KEYS.iter().chain(["CORVID_MODEL", "CORVID_TEST_MOCK_LLM"].iter()) {
+        cmd.env_remove(key);
+    }
+    let run = cmd.output().unwrap();
+    let out = text(&run);
+    assert!(run.status.success(), "{out}");
+    assert!(out.contains("Summary: The report is due Friday"), "the binary answers from the recordings: {out}");
+}

@@ -324,6 +324,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let outage_flag = module
         .declare_data("corvid_outage_flag", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare outage flag: {e}"), Span::new(0, 0)))?;
+    let runtime_may_hold = module
+        .declare_data("corvid_runtime_may_hold", Linkage::Import, true, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare may-hold flag: {e}"), Span::new(0, 0)))?;
     // Native local models NL-1 — the runtime's `Tensor` object.
     let tensor_typeinfo = module
         .declare_data("corvid_typeinfo_Tensor", Linkage::Import, false, false)
@@ -1102,6 +1105,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         secret_typeinfo,
         grounded_number_typeinfo,
         outage_flag,
+        runtime_may_hold,
         tensor_typeinfo,
         stream_typeinfo,
         prompt_stream_open: prompt_stream_open_id,

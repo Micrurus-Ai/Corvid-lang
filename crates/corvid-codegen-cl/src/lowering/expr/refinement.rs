@@ -5,7 +5,8 @@
 //! interpreter's message, `` `Search.limit` must be between(1, 50), but
 //! this value is 500 ``: the compiler embeds the text before and after
 //! the value, and a runtime handler writes the three and exits. A refined
-//! parameter is checked the same way when a call starts.
+//! parameter is checked the same way when a call starts. In a library a
+//! record's check may hold its failure for the host instead (LF-3c).
 
 use super::*;
 
@@ -13,10 +14,17 @@ use super::*;
 const INT_HANDLER: &str = "corvid_refinement_violated_int";
 /// The runtime handler for a `String` outside its `len_between` bounds.
 const TEXT_HANDLER: &str = "corvid_refinement_violated_text";
+/// In a library build, the handlers that hold the failure when the code
+/// tests the slot after the construction, and otherwise stop as above
+/// (library failures LF-3c).
+const INT_HOLD_HANDLER: &str = "corvid_refinement_hold_int";
+const TEXT_HOLD_HANDLER: &str = "corvid_refinement_hold_text";
 
 /// Check `value`, about to become `owner.field`, against the field's
 /// refinement. A field without one, or of a type the refinement does not
-/// constrain, is not checked, as on the interpreter.
+/// constrain, is not checked, as on the interpreter. `holds` when the
+/// construction is hoisted in a library and the slot test follows it, so
+/// its failure may be held and unwound past (LF-3c).
 pub(in crate::lowering) fn hold_refinement(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -24,17 +32,19 @@ pub(in crate::lowering) fn hold_refinement(
     owner: &str,
     field: &corvid_ir::IrField,
     value: ClValue,
+    holds: bool,
     span: Span,
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &field.refinement else { return Ok(()) };
     let prefix = format!("`{owner}.{}` must be {}, but this value is ", field.name, refinement.describe());
-    emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, "", span)
+    emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, "", holds, span)
 }
 
 /// Check `value`, the argument for parameter `param` of `callable`,
 /// against the parameter's refinement when the call starts (parameter
 /// refinements PR-2), with the interpreter's message:
 /// `` `limit` is 500, outside `between(1, 50)`, in this call to `page` ``.
+/// `holds` when the agent's body tests the slot first, in a library.
 pub(in crate::lowering) fn hold_parameter_refinement(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -42,17 +52,19 @@ pub(in crate::lowering) fn hold_parameter_refinement(
     callable: &str,
     param: &corvid_ir::IrParam,
     value: ClValue,
+    holds: bool,
     span: Span,
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &param.refinement else { return Ok(()) };
     let prefix = format!("`{}` is ", param.name);
     let suffix = format!(", outside `{}`, in this call to `{callable}`", refinement.describe());
-    emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, span)
+    emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, holds, span)
 }
 
 /// Stop with `prefix`, the value and `suffix` when `value`, of type `ty`,
 /// breaks `refinement`; a type the refinement does not constrain is not
-/// checked, as on the interpreter.
+/// checked, as on the interpreter. When `holds`, the handler may hold the
+/// failure and return, and the code goes on to the slot test after it.
 #[allow(clippy::too_many_arguments)]
 fn emit_refinement_check(
     builder: &mut FunctionBuilder,
@@ -63,18 +75,19 @@ fn emit_refinement_check(
     value: ClValue,
     prefix: &str,
     suffix: &str,
+    holds: bool,
     span: Span,
 ) -> Result<(), CodegenError> {
     use corvid_ast::Refinement;
     let mut prefix = prefix.to_string();
     let mut suffix = suffix.to_string();
     let (measured, shown, min, max, handler) = match (refinement, untainted(ty)) {
-        (Refinement::Between { min, max }, Type::Int) => (value, value, *min, *max, INT_HANDLER),
+        (Refinement::Between { min, max }, Type::Int) => (value, value, *min, *max, if holds { INT_HOLD_HANDLER } else { INT_HANDLER }),
         (Refinement::LenBetween { min, max }, Type::String) => {
             let count = module.declare_func_in_func(runtime.string_char_len, builder.func);
             let call = builder.ins().call(count, &[value]);
             let length = builder.inst_results(call)[0];
-            (length, value, *min as i64, *max as i64, TEXT_HANDLER)
+            (length, value, *min as i64, *max as i64, if holds { TEXT_HOLD_HANDLER } else { TEXT_HANDLER })
         }
         // A list's length is the first word of its header, as `.len()`
         // reads it; it is shown as its count, as the interpreter shows it.
@@ -82,7 +95,7 @@ fn emit_refinement_check(
             let length = builder.ins().load(I64, MemFlags::trusted(), value, 0);
             prefix.push_str("a list of ");
             suffix.insert_str(0, " items");
-            (length, length, *min as i64, *max as i64, INT_HANDLER)
+            (length, length, *min as i64, *max as i64, if holds { INT_HOLD_HANDLER } else { INT_HANDLER })
         }
         _ => return Ok(()),
     };
@@ -104,8 +117,17 @@ fn emit_refinement_check(
         .declare_function(handler, Linkage::Import, &signature)
         .map_err(|e| CodegenError::cranelift(format!("declare {handler}: {e}"), span))?;
     let handler = module.declare_func_in_func(handler, builder.func);
-    builder.ins().call(handler, &[prefix, shown, suffix]);
-    builder.ins().trap(clir::TrapCode::unwrap_user(3));
+    if holds {
+        // The runtime may hold only during this call: the arguments were
+        // lowered before, with nothing testing the slot after them.
+        super::set_runtime_may_hold(builder, module, runtime, true);
+        builder.ins().call(handler, &[prefix, shown, suffix]);
+        super::set_runtime_may_hold(builder, module, runtime, false);
+        builder.ins().jump(held, &[]);
+    } else {
+        builder.ins().call(handler, &[prefix, shown, suffix]);
+        builder.ins().trap(clir::TrapCode::unwrap_user(3));
+    }
 
     builder.switch_to_block(held);
     builder.seal_block(held);

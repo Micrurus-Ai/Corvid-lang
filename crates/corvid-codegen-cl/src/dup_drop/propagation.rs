@@ -94,12 +94,20 @@ pub(super) fn expand_block(block: &mut IrBlock, cx: &Cx, next: &mut u32) {
                 }
             }
             IrStmt::Destructure { value, .. } => expand_expr(value, cx, next, &mut output),
-            IrStmt::Assign { value, path, .. } => {
+            IrStmt::Assign { value, path, span, .. } => {
+                let span = *span;
                 let indices = path.iter_mut().filter_map(|part| match part {
                     corvid_ir::IrPathSeg::Index(index) => Some(index),
                     _ => None,
                 });
-                expand_operands(indices.chain(std::iter::once(value)), cx, next, &mut output)
+                expand_operands(indices.chain(std::iter::once(value)), cx, next, &mut output);
+                // In a library an assignment's failure is held and unwinds
+                // to the host (library failures LF-3c).
+                if cx.outages.assignment_can_fail(&stmt) {
+                    output.push(stmt);
+                    output.push(super::outage::test_after(cx, span));
+                    continue;
+                }
             }
             // A `parallel:` block's failure is the first failed arm's, which
             // the runtime raises in this agent's own slot at the join (native
@@ -148,6 +156,9 @@ fn bind_grounded_operands<'a>(operands: impl Iterator<Item = &'a mut IrExpr>, ne
 pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
     use IrExprKind::*;
     let grounded_number = crate::grounded_operator(expr);
+    // A record built with a refined field can fail in a library build
+    // (library failures LF-3c), and is hoisted like a failing call.
+    let constructs_refined = matches!(expr.kind, Call { .. }) && cx.outages.traps(expr);
     match &mut expr.kind {
         TryPropagate { inner } => {
             expand_expr(inner, cx, next, output);
@@ -261,7 +272,7 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             }
         }
         Call { kind, args, .. } => {
-            let can_fail = cx.outages.call_can_fail(kind);
+            let can_fail = cx.outages.call_can_fail(kind) || constructs_refined;
             expand_operands(args.iter_mut(), cx, next, output);
             super::outage::expand_adversarial(expr, cx, next, output);
             super::outage::choose_route_arm(expr, cx, next, output);

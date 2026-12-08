@@ -1,6 +1,6 @@
 # Render a typed stream in a Corvid view
 
-Status: frontend binding implemented for fixed GET routes and local string, record and choice item shapes. Edge lifecycle verification is pending.
+Status: built for fixed GET routes and local string, record and choice item shapes, and checked in hosted Edge on 2026-12-08 ([run 47971043469](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/47971043469), `main` at `33ea268c`): the first row is used while the producer is still running, a choice is rendered with its text escaped, an empty stream completes, a failed stream keeps its rows and focus, and cancelling or removing the view closes the connection with no second request. Routes with inputs and imported renderers are the widening filed on the frontend roadmap.
 
 A code-review page should show the first finding while the review is still running. A developer writes an ordinary function for one finding. The same function can render saved findings after a reload.
 

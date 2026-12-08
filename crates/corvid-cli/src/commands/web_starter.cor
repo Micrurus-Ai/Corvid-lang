@@ -1,13 +1,23 @@
 import "std:ui" as ui
 
-fn welcome_page() -> String:
-    return ui.page("Welcome", [ui.text("Hello, Corvid!")])
+type Summary:
+    text: String
+    urgent: Bool
+
+prompt summarize(notes: String) -> Summary:
+    """
+    Summarize these notes in one sentence and say whether anything is urgent: {notes}
+    """
+
+fn welcome_page(summary: String) -> String:
+    return ui.page("Welcome", [ui.text("Hello, Corvid!"), ui.text("Summary: " + summary)])
 
 traces: none
 
 server site:
     route GET "/" -> html:
-        return welcome_page()
+        summary = summarize("Report due Friday. Call the bank. Buy milk.")
+        return welcome_page(summary.text)
 
 test welcome_message:
-    assert welcome_page().contains("Hello, Corvid!")
+    assert welcome_page("x").contains("Hello, Corvid!")

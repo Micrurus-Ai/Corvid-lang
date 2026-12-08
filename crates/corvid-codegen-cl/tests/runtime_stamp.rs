@@ -41,14 +41,7 @@ fn a_runtime_archive_from_other_sources_is_refused_and_the_current_one_links() {
     assert!(message.contains("libstale_runtime.a"), "{message}");
 
     // The test tools library bundles the runtime this compiler was built with.
-    let status = Command::new("cargo")
-        .args(["build", "-q", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .expect("build corvid-test-tools");
-    assert!(status.success());
-    let current = corvid_test_paths::test_tools_staticlib();
-    unsafe { std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", &current) };
+    corvid_test_paths::linked_test_tools_staticlib();
     let bin = build_native_to_disk(&ir, "stamp_current", &dir.path().join("current_bin"), &[])
         .expect("the current runtime archive links");
     let output = Command::new(bin).output().expect("run");
