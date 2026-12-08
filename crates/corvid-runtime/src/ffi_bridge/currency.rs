@@ -6,11 +6,12 @@
 //! tag, the texts their JSON forms carry. Every method is one call
 //! here into `corvid_currency`, the code and CLDR data the interpreter
 //! uses. Formatting never rounds: an amount with more digits than the
-//! currency shows stops the program with the interpreter's message.
+//! currency shows stops the program with the interpreter's message,
+//! or inside a library call returns it to the host (LF-3c).
 //!
 //! Operands are borrowed; a returned String is a fresh +1 the caller owns.
 
-use super::native_scalar::{canonical, runtime_trap, slot_string, write_parse_result};
+use super::native_scalar::{canonical, slot_string, write_parse_result};
 use super::strings::{borrow_corvid_string, string_from_rust};
 use crate::abi::CorvidString;
 use corvid_currency::{Currency, Locale};
@@ -37,7 +38,7 @@ pub unsafe extern "C" fn corvid_decimal_format_currency(
         unsafe { (super::decimal::decimal_of(&amount), currency_of(&currency), locale_of(&locale)) };
     match corvid_currency::format(&amount, currency, &locale) {
         Ok(text) => string_from_rust(text),
-        Err(error) => runtime_trap(&error),
+        Err(error) => super::outage::held_or_trap(&error),
     }
 }
 

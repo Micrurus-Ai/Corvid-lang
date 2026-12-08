@@ -191,6 +191,11 @@ pub unsafe extern "C" fn corvid_string_split(value: CorvidString, separator: Cor
     }
     let separator = unsafe { separator.as_str() };
     if separator.is_empty() {
+        // Inside a library the failure returns to the host, and the empty
+        // list is released when the code after the call unwinds (LF-3c).
+        if super::outage::hold_runtime_error(&"split requires a non-empty separator") {
+            return list;
+        }
         eprintln!("corvid: split requires a non-empty separator");
         unsafe { corvid_release(list.cast()) };
         return std::ptr::null_mut();

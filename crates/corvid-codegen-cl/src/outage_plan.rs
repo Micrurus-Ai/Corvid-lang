@@ -172,6 +172,12 @@ impl OutagePlan {
             IrExprKind::BinOp { left, .. } if runtime_valued(&left.ty) || runtime_valued(&expr.ty) => true,
             IrExprKind::UnOp { operand, .. } if runtime_valued(&operand.ty) => true,
             IrExprKind::BuiltinMethod { receiver, .. } if runtime_valued(&receiver.ty) => true,
+            // Text cut by an empty separator or into chunks smaller than
+            // one character (LF-3c).
+            IrExprKind::BuiltinMethod {
+                kind: corvid_types::BuiltinMethodKind::StringSplit | corvid_types::BuiltinMethodKind::StringChunks,
+                ..
+            } => true,
             // A Float that is NaN, infinite or outside Int range (LF-3c).
             IrExprKind::BuiltinMethod { kind, .. } => {
                 expr.ty == corvid_types::Type::Int
