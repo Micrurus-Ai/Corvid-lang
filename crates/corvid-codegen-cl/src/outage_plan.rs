@@ -196,6 +196,17 @@ impl OutagePlan {
                 kind: IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. },
                 ..
             } => self.refined_constructors.contains(def_id),
+            // A model, tokenizer, `embed`, `speak` or `draw` call, whose
+            // runtime error is held in a library (native local models NL-5).
+            IrExprKind::Call {
+                kind:
+                    IrCallKind::Model { .. }
+                    | IrCallKind::Tokenizer { .. }
+                    | IrCallKind::Embed { .. }
+                    | IrCallKind::Speak { .. }
+                    | IrCallKind::Draw { .. },
+                ..
+            } => true,
             // A list transform runs a callback, whose failure is held in a
             // library (LF-4b).
             IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_integer_list_transform(*kind, &receiver.ty, args) => true,

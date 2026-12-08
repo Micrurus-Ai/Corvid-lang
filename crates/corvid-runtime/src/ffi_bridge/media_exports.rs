@@ -18,7 +18,9 @@ where
     let answered = super::outage::within_deadline(&state.tokio_handle(), call(state.corvid_runtime()));
     match answered {
         Ok(bytes) => super::bytes::text_of(&corvid_crypto::Bytes::new(&bytes)),
-        Err(error) => super::native_scalar::runtime_trap(&error),
+        // Inside a library a hoisted call's failure returns to the host
+        // (NL-5), with empty bytes nobody reads.
+        Err(error) => super::outage::held_or_trap(&error),
     }
 }
 

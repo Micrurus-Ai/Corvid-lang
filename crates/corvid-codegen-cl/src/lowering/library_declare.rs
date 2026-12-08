@@ -1,8 +1,8 @@
 //! A library's declarations, installed before its runtime starts.
 //!
 //! A compiled library's runtime starts at its first call, and is built
-//! from the declarations the program embeds: its models' prices and its
-//! `traces:` block. Each exported agent's wrapper used to install them just
+//! from the declarations the program embeds: its models' prices, its
+//! `traces:` block and the model files it imports. Each exported agent's wrapper used to install them just
 //! before starting the runtime itself, but a call through
 //! `corvid_call_agent` starts the runtime before the wrapper runs, so the
 //! runtime was built without them: the library ignored its declared prices
@@ -24,8 +24,8 @@ pub(super) fn declare_library_declarations(module: &mut ObjectModule) -> Result<
         .map_err(|e| CodegenError::cranelift(format!("declare {LIBRARY_DECLARE_SYMBOL}: {e}"), Span::new(0, 0)))
 }
 
-/// Define it: install the model declarations and the `traces:`
-/// declaration the program embeds. The first installation counts.
+/// Define it: install the model declarations, the `traces:` declaration
+/// and the model imports the program embeds. The first installation counts.
 pub(super) fn define_library_declarations(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -51,6 +51,13 @@ pub(super) fn define_library_declarations(
         if let Some(declaration) = &runtime.traces_declaration {
             let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, span)?;
             let register = module.declare_func_in_func(runtime.register_traces, builder.func);
+            builder.ins().call(register, &[text]);
+        }
+        // The model files the library imports, opened beside it when it
+        // starts (native local models NL-5).
+        if let Some(imports) = &runtime.local_models_declaration {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, imports, span)?;
+            let register = module.declare_func_in_func(runtime.register_local_models, builder.func);
             builder.ins().call(register, &[text]);
         }
         builder.ins().return_(&[]);

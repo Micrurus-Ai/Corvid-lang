@@ -1159,10 +1159,11 @@ pub(super) fn lower_expr(
             // `Outputs` record, built by the runtime from the record's
             // decode plan.
             IrCallKind::Model { name, declared_in: None }
-                if (matches!(expr.ty, Type::Tensor { .. })
-                    || matches!(expr.ty, Type::Struct(id) if crate::model_outputs_record::is_model_outputs_record(id)))
-                    && !runtime.tools_via_registry =>
+                if matches!(expr.ty, Type::Tensor { .. })
+                    || matches!(expr.ty, Type::Struct(id) if crate::model_outputs_record::is_model_outputs_record(id)) =>
             {
+                // In a library a hoisted call's failure is held (NL-5).
+                let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
                 let outer_temporaries = runtime.return_temporaries.borrow().len();
                 let mut inputs = Vec::with_capacity(args.len());
                 for arg in args {
@@ -1186,6 +1187,9 @@ pub(super) fn lower_expr(
                 let count = builder.ins().iconst(I64, inputs.len() as i64);
                 let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
                 let declared_in = super::prompt::emit_string_const(builder, module, runtime, "", expr.span)?;
+                if holds {
+                    set_runtime_may_hold(builder, module, runtime, true);
+                }
                 let output = if matches!(expr.ty, Type::Tensor { .. }) {
                     let call_ref = module.declare_func_in_func(runtime.model_call, builder.func);
                     let call = builder.ins().call(call_ref, &[alias, declared_in, inputs_ptr, count]);
@@ -1201,6 +1205,9 @@ pub(super) fn lower_expr(
                     let call = builder.ins().call(call_ref, &[alias, declared_in, inputs_ptr, count, plan, plan_len, table]);
                     builder.inst_results(call)[0]
                 };
+                if holds {
+                    set_runtime_may_hold(builder, module, runtime, false);
+                }
                 for value in runtime.return_temporaries.borrow_mut().drain(outer_temporaries..).rev() {
                     emit_release(builder, module, runtime, value);
                 }
@@ -1209,7 +1216,8 @@ pub(super) fn lower_expr(
             // NL-3a: `tok.encode(text)`, `tok.decode(ids)` and
             // `tok.count(text)` on a tokenizer the program's own file
             // imports, through the runtime's tokenizer path.
-            IrCallKind::Tokenizer { name, operation, declared_in: None } if !runtime.tools_via_registry => {
+            IrCallKind::Tokenizer { name, operation, declared_in: None } => {
+                let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
                 let (input, borrowed) = lower_container_maybe_borrowed(
                     builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
                 )?;
@@ -1221,7 +1229,13 @@ pub(super) fn lower_expr(
                     corvid_models::TokenizerOperation::Count => 2,
                 };
                 let call_ref = module.declare_func_in_func(runtime.tokenizer_calls[index], builder.func);
+                if holds {
+                    set_runtime_may_hold(builder, module, runtime, true);
+                }
                 let call = builder.ins().call(call_ref, &[alias, declared_in, input]);
+                if holds {
+                    set_runtime_may_hold(builder, module, runtime, false);
+                }
                 let output = builder.inst_results(call)[0];
                 if !borrowed {
                     emit_release(builder, module, runtime, input);
@@ -1233,7 +1247,8 @@ pub(super) fn lower_expr(
             // runtime's embedding path.
             // NL-3c: hosted `speak` and `draw` take the same shape, a model
             // name and one text, and answer `Bytes`.
-            IrCallKind::Embed { model } | IrCallKind::Speak { model } | IrCallKind::Draw { model } if !runtime.tools_via_registry => {
+            IrCallKind::Embed { model } | IrCallKind::Speak { model } | IrCallKind::Draw { model } => {
+                let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
                 let (text, borrowed) = lower_container_maybe_borrowed(
                     builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
                 )?;
@@ -1244,14 +1259,20 @@ pub(super) fn lower_expr(
                     _ => runtime.embed,
                 };
                 let call_ref = module.declare_func_in_func(callee, builder.func);
+                if holds {
+                    set_runtime_may_hold(builder, module, runtime, true);
+                }
                 let call = builder.ins().call(call_ref, &[name, text]);
+                if holds {
+                    set_runtime_may_hold(builder, module, runtime, false);
+                }
                 let vector = builder.inst_results(call)[0];
                 if !borrowed {
                     emit_release(builder, module, runtime, text);
                 }
                 Ok(vector)
             }
-            IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. } | IrCallKind::Speak { .. } | IrCallKind::Draw { .. } => {
+            IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::TranscribeHosted { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
             IrCallKind::ClosureLocal { local_id, signature } if crate::native_callback_type(signature) => {

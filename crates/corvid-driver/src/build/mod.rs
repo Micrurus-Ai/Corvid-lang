@@ -271,6 +271,11 @@ pub fn build_target_to_disk(
                 }
             }
             .map_err(|e| anyhow::anyhow!("native codegen failed: {e}"))?;
+            // The models it imports travel beside it: a library opens them
+            // beside its own file when it starts (NL-2b, NL-5).
+            for placed in place_models_beside(source_path, &frontend.ir, &produced)? {
+                eprintln!("placed model `{}` beside `{}`", placed.display(), produced.display());
+            }
 
             let header_path = if emit_header {
                 let header = corvid_c_header::emit_header(
