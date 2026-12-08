@@ -120,6 +120,7 @@ pub fn link_binary(
             .arg("-lpthread")
             .arg("-ldl")
             .arg("-lm")
+            .args(crate::host_compiler::cxx_runtime_libs())
             .arg("-o")
             .arg(output_path);
 

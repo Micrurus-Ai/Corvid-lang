@@ -143,3 +143,23 @@ mod tests {
         assert!(!error.contains("is not installed"), "{error}");
     }
 }
+
+/// The C++ standard library a native link needs when the runtime archive
+/// holds C++ code: llama.cpp, compiled into it with the `llama-cpp`
+/// engine, throws and allocates through the C++ runtime, and the C compiler
+/// that links a Corvid binary or library does not add it. `libstdc++` on
+/// Linux, `libc++` on macOS; MSVC links its own. Empty otherwise, so a
+/// build without llama.cpp links exactly as before.
+pub(crate) fn cxx_runtime_libs() -> &'static [&'static str] {
+    if !cfg!(feature = "llama-cpp") {
+        return &[];
+    }
+    if cfg!(target_os = "macos") {
+        &["-lc++"]
+    } else if cfg!(target_os = "linux") {
+        &["-lstdc++"]
+    } else {
+        &[]
+    }
+}
+
