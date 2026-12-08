@@ -114,6 +114,18 @@ pub unsafe extern "C" fn corvid_tensor_new(element: i64, items: u64, shape: u64)
     let sizes: Vec<i64> = unsafe { slots(shape) }.into_iter().map(|bits| bits as i64).collect();
     match TensorValue::build(element, items, &sizes) {
         Ok(tensor) => new_tensor_object(Arc::new(tensor)),
+        // Inside a library a hoisted constructor's failure returns to the
+        // host (LF-3c), with an empty tensor nobody reads in its place.
+        Err(reason) if super::outage::hold_runtime_error(&reason) => {
+            let empty = match element {
+                ElementType::Float32 | ElementType::Float64 => TensorItems::Floats(Vec::new()),
+                ElementType::Int64 | ElementType::Int32 => TensorItems::Ints(Vec::new()),
+                ElementType::Bool => TensorItems::Bools(Vec::new()),
+            };
+            let empty = TensorValue::build(element, empty, &[0])
+                .unwrap_or_else(|reason| panic!("internal error: an empty tensor is not valid: {reason}"));
+            new_tensor_object(Arc::new(empty))
+        }
         Err(reason) => super::native_scalar::runtime_trap(&reason),
     }
 }
