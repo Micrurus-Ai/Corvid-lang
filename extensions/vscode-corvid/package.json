@@ -2,7 +2,7 @@
   "name": "corvid",
   "displayName": "Corvid",
   "description": "Reference VS Code client for the Corvid AI-native general programming language.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "corvid-lang",
   "license": "MIT",
   "repository": {
