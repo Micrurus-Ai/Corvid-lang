@@ -389,9 +389,14 @@ impl OutagePlan {
                 .or_else(|| else_block.as_ref().and_then(|b| self.block_reason(b))),
             IrStmt::For { iter, body, .. } => self.expr_reason(iter, true).or_else(|| self.block_reason(body)),
             IrStmt::While { cond, body, .. } => self.expr_reason(cond, true).or_else(|| self.block_reason(body)),
+            // Each arm of a `parallel:` block is one call of the agent it was
+            // lifted into (native parallel arms NP-3c), and the first failed
+            // arm's outage is raised in this agent's slot at the join, which
+            // the expansion tests: an arm unwinds exactly unless its agent
+            // cannot (recoverable failures TE-3g).
+            IrStmt::Parallel { arms, .. } => arms.iter().find_map(|arm| self.expr_reason(&arm.call, true)),
             other => {
-                // `parallel`, `atomic` and `yield`: nothing in them is
-                // hoisted from.
+                // `atomic` and `yield`: nothing in them is hoisted from.
                 let mut reason = None;
                 corvid_ir::for_each_stmt_expr(other, &mut |e| {
                     if reason.is_none() {
@@ -444,7 +449,7 @@ impl OutagePlan {
                 Some(format!("it calls agent `{name}`, and {}", self.blocked[def_id]))
             }
             _ if !hoisted && self.call_can_fail(kind) => Some(format!(
-                "it calls `{callee_name}` inside a lambda or a `parallel` statement, where native code cannot yet unwind an outage"
+                "it calls `{callee_name}` where native code cannot yet unwind an outage (an `atomic` block, or a lambda in a program with no `try`)"
             )),
             _ => None,
         }

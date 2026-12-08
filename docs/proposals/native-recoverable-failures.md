@@ -1,6 +1,6 @@
 # `try ... else` in native code (recoverable failures TE-3)
 
-**Status:** TE-3a to TE-3d built 2026-11-27, TE-3e (`timeout`) on 2026-11-28. `match` arms widened the same day and guards on 2026-11-28 (`outage_lift.rs`). Lambdas widened on 2026-12-08 (TE-3f). What remains is the widening on the roadmap (`parallel` and `approve`). No grammar change: `try ... else` is already parsed, checked and run by the interpreter (TE-1, TE-2). This slice makes compiled code mean the same thing.
+**Status:** TE-3a to TE-3d built 2026-11-27, TE-3e (`timeout`) on 2026-11-28. `match` arms widened the same day and guards on 2026-11-28 (`outage_lift.rs`). Lambdas (TE-3f) and `parallel:` arms (TE-3g) widened on 2026-12-08. No grammar change: `try ... else` is already parsed, checked and run by the interpreter (TE-1, TE-2). This slice makes compiled code mean the same thing.
 **Owner:** backend (Claude Code, Mac session).
 **Roadmap:** `try ... else` TE-3 in [backend-ai-roadmap](../backend-ai-roadmap.md); parent proposal [recoverable failures](recoverable-failures.md).
 
@@ -86,6 +86,8 @@ The interpreter records a caught failure like the failure it replaces, so a repl
   - **Alternatives considered.** Teaching the C list helpers to stop on a held failure: a second copy of "stop on failure" in each helper, and closures called directly would still need the test. Refusing as today: a `try` around `items.map(fn (x) -> lookup(x))` is the ordinary way to write a fallback, so the refusal pushes common programs to the interpreter.
   - **Across the tiers.** Backend: the same `try` catches on both tiers. Frontend and AI: unchanged.
   - As built: the lifter lifts a lambda that can raise an outage in any program with a `try` (asked before lifting, since a `try` that reaches an unlifted lambda does not yet catch natively); the plan's `closures_can_fail` holds in a library or a program with a lifted lambda, and `runs_failing_callback` marks the list methods the expansion tests after; the plan reads a lifted lambda's checked call as hoisted, so a `try` around it catches natively; and a lifted lambda's function returns zero at once while a failure is held. Tests in `parity/outages.rs`: a `try` around `map` and around an agent calling a closure, both under the leak detector, and `no_later_item_runs_after_a_lambda_failed`, whose trace holds one call of the failing tool (three without the check, which was confirmed by removing it).
+
+- [x] TE-3g (built 2026-12-08). A `try` that can reach a failing call in an arm of a `parallel:` block. Each arm is one call of the agent it was lifted into (native parallel arms NP-3c), and the runtime raises the first failed arm's outage in the running agent's slot at the join, which the expansion already tested; only the plan still read an arm's call as unhoisted and refused the `try`. It now reads each arm as a hoisted call, blocked only if its agent is. Test: `an_outage_in_a_parallel_arm_is_caught_by_the_try_around_its_agent`, refused natively before the change (confirmed by reverting it). With TE-3f, every `try` the interpreter catches is caught natively, apart from a call in an `atomic` block.
 
 ## `try ... timeout` (TE-3e, 2026-11-28)
 
