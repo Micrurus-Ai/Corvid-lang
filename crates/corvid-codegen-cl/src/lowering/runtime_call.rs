@@ -61,7 +61,7 @@ pub(super) fn lower_runtime_call(
         } else {
             value
         };
-        super::expr::hold_parameter_refinement(builder, module, runtime, &tool.name, param, checked, arg.span)?;
+        super::expr::hold_parameter_refinement(builder, module, runtime, &tool.name, param, checked, false, arg.span)?;
         if takes_secret {
             encoded.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, false, arg.span)?);
             revealed.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, true, arg.span)?);

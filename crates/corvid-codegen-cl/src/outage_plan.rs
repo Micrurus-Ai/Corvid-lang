@@ -133,7 +133,9 @@ impl OutagePlan {
         loop {
             let mut changed = false;
             for agent in &ir.agents {
-                if !plan.fallible.contains(&agent.id) && plan.block_can_fail(&agent.body) {
+                if !plan.fallible.contains(&agent.id)
+                    && (plan.checks_parameters_on_entry(agent) || plan.block_can_fail(&agent.body))
+                {
                     plan.fallible.insert(agent.id);
                     changed = true;
                 }
@@ -210,6 +212,15 @@ impl OutagePlan {
             }
             _ => false,
         }
+    }
+
+    /// Whether `agent`'s refined parameters are checked with the failure
+    /// held, in a library build (library failures LF-3c): the expansion
+    /// tests the slot as the body's first statement, so a parameter outside
+    /// its refinement unwinds by an ordinary return that releases the
+    /// parameters, and lowering holds the check's failure.
+    pub fn checks_parameters_on_entry(&self, agent: &corvid_ir::IrAgent) -> bool {
+        self.library && agent.params.iter().any(|param| param.refinement.is_some())
     }
 
     /// Whether the assignment `stmt` can fail in a library build (library
