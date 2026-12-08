@@ -1,6 +1,6 @@
 # Confidence on values
 
-**Status:** proposed 2026-12-06. The direction was decided by the owner the same day: confidence keeps riding on values, built so that it does not limit the language. This proposal is how. Two parts are grammar shared with the frontend (the type's name and the JSON form) and wait for the frontend session's review before they are built; CV-1 does not.
+**Status:** proposed 2026-12-06. The direction was decided by the owner the same day: confidence keeps riding on values, built so that it does not limit the language. This proposal is how. Two parts are grammar shared with the frontend (the type's name and the JSON form). They were posted for review on 2026-12-06 in the [frontend review file](frontend-review-2026-12-06.md), item 1, with building to start on 2026-12-08 unless frontend development objected. No answer had been written by then, so building starts with CV-2; the frontend session can still object, and the surface is then revised on both sides. CV-1 was built on 2026-12-06 (#291).
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** "A prompt declared with a plain answer hands back a grounded value" in [backend-ai-roadmap](../backend-ai-roadmap.md).
 
@@ -81,7 +81,7 @@ agent triage(ticket: String) -> String:
 
 ## Slices
 
-- [ ] **CV-1. Stop the breakage, interpreter only, no syntax.** A grounded wrapper with no sources is a confidence and nothing else: the strict JSON writer, equality and map keys, a table column and a built-in method the checker typed plain read the value inside it. Tests: the program above; equality and a map lookup across a split vote; a served response. This changes no semantics the design keeps, and it is removed by CV-3, when such a wrapper stops existing under a plain type.
+- [x] **CV-1. Stop the breakage, interpreter only, no syntax.** Built 2026-12-06 (#291). A grounded wrapper with no sources is a confidence and nothing else: the strict JSON writer, equality and map keys, a table column and a built-in method the checker typed plain read the value inside it. Tests: the program above; equality and a map lookup across a split vote; a served response. This changes no semantics the design keeps, and it is removed by CV-3, when such a wrapper stops existing under a plain type.
 - [ ] **CV-2. `Uncertain<T>` in the checker.** The type, the call-site promotion for prompts, assignability to `T` with recorded conversion sites, lifting through operators, methods, fields, indexes, loops and patterns, `and`/`or`/`if`. Programs that compile today still compile; a test walks the book's examples and the corpus.
 - [ ] **CV-3. The interpreter wraps where the type says.** The run-time carrier becomes its own thing, not a grounded value; the recorded conversion sites unwrap. `value.confidence()`.
 - [ ] **CV-4. Native.** The grounded layout for `Uncertain<T>`, the model's reported confidence attached on both tiers, and the confidence gate read natively. A both-tier test of the triage program.
