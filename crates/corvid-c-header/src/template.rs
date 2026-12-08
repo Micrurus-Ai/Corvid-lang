@@ -155,6 +155,10 @@ pub fn render_header(opts: &HeaderOptions, agents: &[HeaderAgent]) -> String {
     out.push_str("    uint64_t* out_observation_handle,\n");
     out.push_str("    CorvidApprovalRequired* out_approval);\n");
     out.push_str("void corvid_free_result(char* result);\n");
+    out.push_str("// After calling an exported agent's symbol directly: 1 when that call\n");
+    out.push_str("// failed, with its status and message (release it with corvid_free_result),\n");
+    out.push_str("// or 0. A failed call returns zero bits. Reading the failure clears it.\n");
+    out.push_str("int corvid_last_failure(CorvidCallStatus* status, char** message);\n");
     out.push_str("void corvid_register_approver(CorvidApproverFn fn, void* user_data);\n");
     out.push_str("CorvidApproverLoadStatus corvid_register_approver_from_source(\n");
     out.push_str("    const char* source_path,\n");

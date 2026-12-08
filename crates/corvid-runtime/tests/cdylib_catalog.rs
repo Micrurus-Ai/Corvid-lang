@@ -2123,3 +2123,79 @@ agent one() -> Int:
         std::mem::forget(lib);
     }
 }
+
+static SHOUTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe extern "C" fn counting_shout(args_json: *const c_char, args_len: usize, user_data: *mut std::ffi::c_void) -> *mut c_char {
+    SHOUTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    host_echo_string_arg(args_json, args_len, user_data)
+}
+
+/// A host that calls an exported agent's symbol directly gets zero bits
+/// from a call that failed, and reads why with `corvid_last_failure`, as C
+/// reads `errno`; the host keeps running (LF-2c). A refused approval stops
+/// the agent before its tool runs: before, a direct call printed the
+/// refusal and the agent went on past the `approve`.
+#[test]
+fn a_direct_call_that_fails_returns_zero_and_the_host_reads_why() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+tool echo_string(value: String) -> String dangerous
+
+pub extern "c"
+agent divide(a: Int, b: Int) -> Int:
+    return a / b
+
+pub extern "c"
+agent shout(value: String) -> String:
+    approve EchoString(value)
+    return echo_string(value)
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let divide: libloading::Symbol<unsafe extern "C" fn(i64, i64, *mut u64) -> i64> = lib.get(b"divide").expect("resolve divide");
+        let shout: libloading::Symbol<unsafe extern "C" fn(*const c_char, *mut u64) -> *const c_char> =
+            lib.get(b"shout").expect("resolve shout");
+        let last_failure: libloading::Symbol<unsafe extern "C" fn(*mut CorvidCallStatus, *mut *mut c_char) -> i32> =
+            lib.get(b"corvid_last_failure").expect("resolve corvid_last_failure");
+        let free_result: libloading::Symbol<unsafe extern "C" fn(*mut c_char)> = lib.get(b"corvid_free_result").expect("resolve corvid_free_result");
+        let read_failure = || {
+            let mut status = CorvidCallStatus::Ok;
+            let mut message = std::ptr::null_mut();
+            let failed = last_failure(&mut status, &mut message);
+            let text = (!message.is_null()).then(|| load_string(message));
+            free_result(message);
+            (failed, status, text)
+        };
+        let mut observation = 0u64;
+
+        assert_eq!(divide(7, 0, &mut observation), 0, "a failed call returns zero bits");
+        let (failed, status, text) = read_failure();
+        assert_eq!((failed, status), (1, CorvidCallStatus::RuntimeError), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("division by zero"), "{text:?}");
+        assert_eq!(read_failure().0, 0, "reading the failure clears it");
+
+        assert_eq!(divide(7, 2, &mut observation), 3, "the host is still running");
+        assert_eq!(read_failure().0, 0, "a call that succeeded leaves no failure");
+        assert_eq!(divide(7, 0, &mut observation), 0);
+        assert_eq!(divide(8, 2, &mut observation), 4);
+        assert_eq!(read_failure().0, 0, "each call starts with no failure recorded");
+
+        let register_tool: libloading::Symbol<unsafe extern "C" fn(*const c_char, Option<CorvidToolFn>, *mut std::ffi::c_void)> =
+            lib.get(b"corvid_register_tool").expect("resolve corvid_register_tool");
+        let tool_name = CString::new("echo_string").unwrap();
+        register_tool(tool_name.as_ptr(), Some(counting_shout), std::ptr::null_mut());
+        let register_approver: libloading::Symbol<
+            unsafe extern "C" fn(Option<unsafe extern "C" fn(*const CorvidApprovalRequired, *mut std::ffi::c_void) -> i32>, *mut std::ffi::c_void),
+        > = lib.get(b"corvid_register_approver").expect("resolve corvid_register_approver");
+        register_approver(Some(reject_approver), std::ptr::null_mut());
+        let value = CString::new("hi").unwrap();
+        assert!(shout(value.as_ptr(), &mut observation).is_null(), "a refused call returns no String");
+        let (failed, status, text) = read_failure();
+        assert_eq!((failed, status), (1, CorvidCallStatus::ApprovalRequired), "{text:?}");
+        assert_eq!(SHOUTED.load(std::sync::atomic::Ordering::SeqCst), 0, "the tool behind the refused approval never ran");
+        std::mem::forget(lib);
+    }
+}

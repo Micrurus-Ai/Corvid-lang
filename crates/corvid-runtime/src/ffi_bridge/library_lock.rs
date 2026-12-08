@@ -58,12 +58,29 @@ thread_local! {
     /// How many catalog calls this thread is inside. A failure inside one
     /// is held and returned to the host as the call's status (LF-1).
     static CATALOG_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many exported agents' wrappers this thread is inside, whether a
+    /// catalog call or the host called them. A failure inside a direct call
+    /// is held too, and the host reads it with `corvid_last_failure` (LF-2c).
+    static WRAPPER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether this thread is inside a call a library's host made, through the
+/// catalog's C API or an exported symbol, which returns a failure to the
+/// host instead of stopping.
+pub(crate) fn in_catalog_call() -> bool {
+    CATALOG_CALLS.with(|calls| calls.get() > 0) || WRAPPER_CALLS.with(|calls| calls.get() > 0)
 }
 
 /// Whether this thread is inside a call made through the catalog's C API,
-/// which returns a failure to the host as a status instead of stopping.
-pub(crate) fn in_catalog_call() -> bool {
+/// whose invoker takes a held failure as the call's status.
+pub(crate) fn in_catalog_api_call() -> bool {
     CATALOG_CALLS.with(|calls| calls.get() > 0)
+}
+
+/// Whether the wrapper running now is the outermost one a host called
+/// directly, which hands a held failure to `corvid_last_failure`.
+pub(crate) fn in_outermost_direct_call() -> bool {
+    !in_catalog_api_call() && WRAPPER_CALLS.with(|calls| calls.get() == 1)
 }
 
 /// Holds the library for a call made through the catalog's C API.
@@ -84,15 +101,24 @@ impl Drop for LibraryCall {
     }
 }
 
-/// Called first by each exported agent's wrapper.
+/// Called first by each exported agent's wrapper. An outermost call the
+/// host made directly starts with no failure recorded (LF-2c).
 #[no_mangle]
 pub extern "C" fn corvid_library_enter() {
     enter();
+    let depth = WRAPPER_CALLS.with(|calls| {
+        calls.set(calls.get() + 1);
+        calls.get()
+    });
+    if depth == 1 && !in_catalog_api_call() {
+        super::last_failure::clear();
+    }
 }
 
 /// Called by each exported agent's wrapper just before it returns.
 #[no_mangle]
 pub extern "C" fn corvid_library_leave() {
+    WRAPPER_CALLS.with(|calls| calls.set(calls.get().saturating_sub(1)));
     leave();
 }
 
