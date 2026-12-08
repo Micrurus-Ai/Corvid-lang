@@ -138,3 +138,42 @@ fn schedule_run_refuses_source_without_schedules() {
         "diagnostic must state the reason; got: {stderr}"
     );
 }
+
+/// A scheduled job runs on the worker `corvid jobs run` uses, so it has
+/// the project's model wiring: the starter's agent asks a prompt, and the
+/// project answers it from its recorded answers with no key. The schedule
+/// command once built its own bare runtime, with no model at all, no
+/// `[io]` or `[http]` policy and no durable journal, so this fire failed.
+#[test]
+fn a_scheduled_job_has_the_projects_model_wiring() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let created = run_corvid(&["new", "notes"], dir.path());
+    assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+    let project = dir.path().join("notes");
+    let main = project.join("src/main.cor");
+    let mut source = std::fs::read_to_string(&main).expect("starter source");
+    assert!(source.contains("agent main("), "the starter's entry agent: {source}");
+    source.push_str("\nschedule \"* * * * * *\" zone \"UTC\" -> main():\n    missed: run once\n    retries: 3\n");
+    std::fs::write(&main, source).expect("write source");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .args(["schedule", "run", "--source", "src/main.cor", "--state", "jobs.sqlite", "--max-runtime-ms", "3500", "--poll-ms", "250"])
+        .current_dir(&project)
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("GEMINI_API_KEY")
+        .env_remove("CORVID_MODEL")
+        .output()
+        .expect("run corvid");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stdout={stdout} stderr={stderr}");
+    let succeeded: u64 = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("result: succeeded="))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("missing result line in: {stdout}"));
+    assert!(succeeded >= 1, "the scheduled prompt call must be answered: stdout={stdout} stderr={stderr}");
+    assert!(stdout.contains("failed=0"), "no fire may fail: stdout={stdout} stderr={stderr}");
+}

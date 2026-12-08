@@ -26,8 +26,6 @@ pub(crate) fn cmd_schedule_run(
 ) -> Result<u8> {
     use corvid_driver::compile_to_ir_with_config_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
-    use corvid_runtime::Runtime;
-    use corvid_vm::{into_pool_executor, DefaultJobRuntimeExecutor, JobRuntimeExecutor};
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
 
@@ -108,10 +106,9 @@ pub(crate) fn cmd_schedule_run(
         );
     }
 
-    let runtime_handle = Arc::new(Runtime::builder().build());
-    let executor: Arc<dyn JobRuntimeExecutor> =
-        Arc::new(DefaultJobRuntimeExecutor::new(Arc::new(ir)));
-    let job_executor = into_pool_executor(executor, runtime_handle);
+    // The one worker `corvid jobs run` uses: durable, with the project's
+    // policies and model wiring, and the action path.
+    let job_executor = super::jobs::job_worker(ir, source, queue.clone())?;
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
