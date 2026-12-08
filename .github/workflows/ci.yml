@@ -564,6 +564,14 @@ jobs:
       - name: Check the learner function reference
         run: python3 scripts/update_function_reference.py --check
 
+      # What an assistant may read and call on the review desk, over HTTP
+      # with no browser: only the declared fields, only the offered
+      # action, nothing once the person's role or the grant is gone.
+      - name: An assistant's access to the review desk
+        run: |
+          cargo build -q -p corvid-cli --bin corvid
+          python3 scripts/verify_declared_screen_state.py --cli target/debug/corvid --http-only
+
       - name: Core semantics registry + doc drift gate
         run: |
           cargo test -p corvid-guarantees
