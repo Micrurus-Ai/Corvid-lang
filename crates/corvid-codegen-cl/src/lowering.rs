@@ -48,6 +48,7 @@ mod agent;
 use agent::*;
 mod entry;
 use entry::*;
+mod library_declare;
 pub(crate) use entry::check_entry_boundary;
 mod public_json;
 mod runtime_call;
@@ -325,6 +326,14 @@ pub fn lower_file(
         }
     }
 
+    // A library installs its declarations through one exported function,
+    // which its runtime calls before it starts and each wrapper calls too
+    // (library failures LF-2b).
+    if tools_via_registry && entry_agent_name.is_none() {
+        let declare = library_declare::declare_library_declarations(module)?;
+        library_declare::define_library_declarations(module, &runtime, declare)?;
+        runtime.library_declare = Some(declare);
+    }
     for agent in &ir.agents {
         if matches!(agent.extern_abi, Some(IrExternAbi::C)) {
             let &func_id = func_ids_by_def.get(&agent.id).expect("declared in pass 1");

@@ -285,7 +285,9 @@ pub(super) fn owned_preflight_to_c(value: &OwnedPreFlight) -> CorvidPreFlight {
 }
 
 fn record_host_event(name: &str, payload: serde_json::Value) -> CorvidHostEventStatus {
-    let _ = crate::ffi_bridge::corvid_runtime_embed_init_default();
+    if crate::ffi_bridge::embedded_start().is_err() {
+        return CorvidHostEventStatus::RuntimeError;
+    }
     let runtime = bridge().corvid_runtime();
     let tracer = runtime.tracer();
     if !tracer.is_enabled() {
@@ -309,7 +311,9 @@ pub unsafe extern "C" fn corvid_record_host_event(
     let Ok(name) = super::grounded_bridge::read_c_string(name) else {
         return CorvidHostEventStatus::RuntimeError;
     };
-    let _ = crate::ffi_bridge::corvid_runtime_embed_init_default();
+    if crate::ffi_bridge::embedded_start().is_err() {
+        return CorvidHostEventStatus::RuntimeError;
+    }
     let runtime = bridge().corvid_runtime();
     if !runtime.tracer().is_enabled() {
         return CorvidHostEventStatus::TraceDisabled;

@@ -285,6 +285,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Set while lowering the call inside an `IrOutage::Checked`, whose
     /// caller tests the slot itself.
     pub outage_checked: std::cell::Cell<bool>,
+    /// A library's `corvid_library_declare`, which installs its model and
+    /// `traces:` declarations before its runtime starts (LF-2b); `None` in
+    /// an executable.
+    pub library_declare: Option<FuncId>,
     /// Set while lowering an integer operation the expansion hoisted in a
     /// library build: its failure is held and unwinds instead of trapping
     /// (library failures LF-3). An operation not hoisted still traps.

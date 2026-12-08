@@ -2048,3 +2048,78 @@ agent squared_echo(x: Float) -> Float:
         std::mem::forget(lib);
     }
 }
+
+/// A library's `traces:` declaration decides where its calls are recorded,
+/// and a configuration it refuses (an `export:` whose collector is not set)
+/// is returned by each call as a runtime error, naming it, instead of
+/// ending the host; once the host sets it, the next call runs (LF-2b).
+#[test]
+fn a_library_records_where_its_traces_say_and_returns_a_refused_configuration() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+traces:
+    location: env("CORVID_TEST_LIBRARY_TRACE_DIR")
+    keep: 720 hours
+    export: otlp(env("CORVID_TEST_LIBRARY_COLLECTOR"))
+
+pub extern "c"
+agent one() -> Int:
+    return 1
+"#,
+    );
+    let traces = tempfile::tempdir().expect("trace dir");
+    unsafe {
+        std::env::remove_var("CORVID_TRACE_PATH");
+        std::env::remove_var("CORVID_TRACE_DISABLE");
+        std::env::set_var("CORVID_TEST_LIBRARY_TRACE_DIR", traces.path());
+        std::env::remove_var("CORVID_TEST_LIBRARY_COLLECTOR");
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = || {
+            let agent = CString::new("one").unwrap();
+            let args = CString::new("[]").unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call();
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("CORVID_TEST_LIBRARY_COLLECTOR"), "names what to set: {text:?}");
+        let (status, _) = call();
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "each call returns the refusal");
+
+        std::env::set_var("CORVID_TEST_LIBRARY_COLLECTOR", "http://127.0.0.1:9/v1/traces");
+        assert_eq!(call(), (CorvidCallStatus::Ok, Some("1".to_string())), "the host fixed it and the call runs");
+        let recorded = std::fs::read_dir(traces.path()).expect("trace dir").count();
+        assert!(recorded > 0, "the call was recorded where `traces:` says");
+        std::env::remove_var("CORVID_TEST_LIBRARY_TRACE_DIR");
+        std::env::remove_var("CORVID_TEST_LIBRARY_COLLECTOR");
+        std::mem::forget(lib);
+    }
+}

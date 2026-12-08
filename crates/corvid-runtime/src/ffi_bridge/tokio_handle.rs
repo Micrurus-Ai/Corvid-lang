@@ -43,12 +43,14 @@ pub(super) fn build_tokio_runtime() -> tokio::runtime::Runtime {
         .expect("construct multi-thread tokio runtime")
 }
 
-pub(super) fn build_corvid_runtime() -> Runtime {
+/// The runtime a native executable runs on, or the configuration it
+/// refuses, as the line the binary prints before it stops.
+pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     // The models the program imports, opened beside the binary before it
     // runs (a library calls no model yet); a missing or changed file stops it here (NL-2b).
     super::model_exports::open_registered_models();
     let mut b: RuntimeBuilder = Runtime::builder()
-        .tracer(build_tracer_from_env_or_default())
+        .tracer(build_tracer_from_env_or_default()?)
         .trace_schema_writer(WRITER_NATIVE);
     // A native executable's configuration is the `corvid.toml` beside it
     // (or the file `CORVID_CONFIG` names), never one near the directory it
@@ -138,11 +140,21 @@ pub(super) fn build_corvid_runtime() -> Runtime {
         }
     }
 
-    b = install_connectors(b);
-    let runtime = with_model_declarations(b.build());
+    b = install_connectors(b)?;
+    let runtime = with_model_declarations(refuse_unread_catalog(b.build())?);
     // The local embedding models the program imports (NL-3b).
     super::model_exports::register_opened_embedders(&runtime);
-    runtime
+    Ok(runtime)
+}
+
+/// A model catalog that could not be read is refused, naming it, instead
+/// of pricing calls as if it were absent (config location CL-1). A binary
+/// refuses to start; a library refuses each call (LF-2b).
+fn refuse_unread_catalog(runtime: Runtime) -> Result<Runtime, String> {
+    match runtime.model_catalog_error() {
+        Some(error) => Err(format!("error: {error}")),
+        None => Ok(runtime),
+    }
 }
 
 /// The connector specs the compiled program embeds, installed by its
@@ -200,44 +212,46 @@ fn with_model_declarations(runtime: Runtime) -> Runtime {
 /// the environment names. A program with connectors refuses to start
 /// without a mode, and in `real` mode without an `[http] allow` list,
 /// as the interpreter does: neither is ever picked for the program.
-fn install_connectors(mut b: crate::runtime::RuntimeBuilder) -> crate::runtime::RuntimeBuilder {
-    let Some(text) = REGISTERED_CONNECTORS.get() else { return b };
+fn install_connectors(mut b: crate::runtime::RuntimeBuilder) -> Result<crate::runtime::RuntimeBuilder, String> {
+    let Some(text) = REGISTERED_CONNECTORS.get() else { return Ok(b) };
     let specs = crate::connectors::connector_calls_from_json(text).unwrap_or_else(|reason| {
         panic!("internal compiler error: {reason}")
     });
-    let refuse = |message: String| -> ! {
-        eprintln!("{message}");
-        std::process::exit(1);
-    };
     let mode = match std::env::var("CORVID_CONNECTOR_MODE") {
-        Ok(name) => corvid_ast::ConnectorMode::from_name(name.trim()).unwrap_or_else(|| {
-            refuse(format!("corvid: CORVID_CONNECTOR_MODE is `{name}`; it is one of `mock`, `replay` or `real`"))
-        }),
-        Err(_) => refuse(
-            "corvid: this program calls connectors, so it needs a mode: set CORVID_CONNECTOR_MODE to `real` or `replay` (there is no default)"
-                .to_string(),
-        ),
+        Ok(name) => corvid_ast::ConnectorMode::from_name(name.trim()).ok_or_else(|| {
+            format!("corvid: CORVID_CONNECTOR_MODE is `{name}`; it is one of `mock`, `replay` or `real`")
+        })?,
+        Err(_) => {
+            return Err(
+                "corvid: this program calls connectors, so it needs a mode: set CORVID_CONNECTOR_MODE to `real` or `replay` (there is no default)"
+                    .to_string(),
+            )
+        }
     };
     if mode == corvid_ast::ConnectorMode::Mock {
-        refuse("corvid: mock mode evaluates Corvid mock payloads; run this program with `corvid run --mode mock` on the interpreter".to_string());
+        return Err("corvid: mock mode evaluates Corvid mock payloads; run this program with `corvid run --mode mock` on the interpreter".to_string());
     }
     let policy = std::env::var("CORVID_HTTP_ALLOW")
         .ok()
         .and_then(|text| crate::http::HttpEgressPolicy::from_allow_list(&text));
     match policy {
         Some(policy) => b = b.http_policy(policy),
-        None if mode == corvid_ast::ConnectorMode::Real => refuse(
-            "corvid: this program calls connectors in `real` mode, so it needs the hosts it may reach: set CORVID_HTTP_ALLOW to a comma-separated host list"
-                .to_string(),
-        ),
+        None if mode == corvid_ast::ConnectorMode::Real => {
+            return Err(
+                "corvid: this program calls connectors in `real` mode, so it needs the hosts it may reach: set CORVID_HTTP_ALLOW to a comma-separated host list"
+                    .to_string(),
+            )
+        }
         None => {}
     }
-    b.connector_mode(Some(mode)).connector_calls(specs)
+    Ok(b.connector_mode(Some(mode)).connector_calls(specs))
 }
 
-pub(super) fn build_embedded_corvid_runtime() -> Runtime {
+/// The runtime a library's calls run on, or the configuration it refuses,
+/// which each call then returns to the host (LF-2b).
+pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
     let mut b = Runtime::builder()
-        .tracer(build_tracer_from_env_or_default())
+        .tracer(build_tracer_from_env_or_default()?)
         .trace_schema_writer(WRITER_NATIVE)
         .approver(Arc::new(ProgrammaticApprover::new(|req| {
             crate::catalog_c_api::decide_registered_approval(req)
@@ -299,8 +313,8 @@ pub(super) fn build_embedded_corvid_runtime() -> Runtime {
         }
     }
 
-    b = install_connectors(b);
-    with_model_declarations(b.build())
+    b = install_connectors(b)?;
+    Ok(with_model_declarations(refuse_unread_catalog(b.build())?))
 }
 
 /// Where a compiled run is recorded (lineage L5). An operator's override
@@ -309,14 +323,14 @@ pub(super) fn build_embedded_corvid_runtime() -> Runtime {
 /// differential tools set it. Otherwise the run follows the program's
 /// `traces:` declaration, as `corvid serve` does: `traces: none` or no
 /// declaration records nothing, and a block records under its location.
-/// A location that cannot be opened stops the program by name, as it
-/// stops the server.
-pub(super) fn build_tracer_from_env_or_default() -> Tracer {
+/// A location that cannot be opened is refused by name, as the server
+/// refuses it: a binary stops, and a library refuses each call (LF-2b).
+pub(super) fn build_tracer_from_env_or_default() -> Result<Tracer, String> {
     if std::env::var("CORVID_TRACE_DISABLE").ok().as_deref() == Some("1") {
-        return Tracer::null();
+        return Ok(Tracer::null());
     }
     if let Some(trace_path) = trace_path_from_env() {
-        return Tracer::open_path(trace_path, fresh_run_id()).with_redaction(RedactionSet::from_env());
+        return Ok(Tracer::open_path(trace_path, fresh_run_id()).with_redaction(RedactionSet::from_env()));
     }
     let declared = REGISTERED_TRACES.get().map(|text| {
         serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)
@@ -329,19 +343,12 @@ pub(super) fn build_tracer_from_env_or_default() -> Tracer {
             Ok(exporter) => {
                 let _ = RUN_EXPORTER.set(exporter);
             }
-            Err(reason) => {
-                eprintln!("corvid: {reason}");
-                std::process::exit(1);
-            }
+            Err(reason) => return Err(format!("corvid: {reason}")),
         }
     }
-    match crate::trace_directory::declared_tracer(declared.as_ref()) {
-        Ok(tracer) => tracer.with_redaction(RedactionSet::from_env()),
-        Err(reason) => {
-            eprintln!("corvid: {reason}");
-            std::process::exit(1);
-        }
-    }
+    crate::trace_directory::declared_tracer(declared.as_ref())
+        .map(|tracer| tracer.with_redaction(RedactionSet::from_env()))
+        .map_err(|reason| format!("corvid: {reason}"))
 }
 
 /// The collector a compiled run is sent to when it ends, when its program's
