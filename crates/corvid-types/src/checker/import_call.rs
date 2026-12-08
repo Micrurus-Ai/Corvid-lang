@@ -574,7 +574,8 @@ impl<'a> Checker<'a> {
                 };
                 self.check_args_against_imported_params(name, &prompt.params, args, module);
                 self.bump_effect(WeakEffect::Llm);
-                self.imported_type_ref_to_type(&prompt.return_ty, module)
+                // A model's answer is uncertain, as a local prompt's is.
+                self.imported_type_ref_to_type(&prompt.return_ty, module).uncertain()
             }
             DeclKind::Fn => {
                 let Some(Decl::Fn(function)) = imported_decl(module, def_id) else {

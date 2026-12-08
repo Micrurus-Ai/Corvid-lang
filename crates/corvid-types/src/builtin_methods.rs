@@ -1223,6 +1223,11 @@ pub fn builtin_method_on(receiver: &Type, name: &str) -> Option<(BuiltinMethodSi
         let (sig, lifted) = builtin_method_on(inner, name)?;
         return tainted_receiver_may_call(&sig).then_some((sig, lifted));
     }
+    // Confidence on values CV-2: a builtin method on an `Uncertain<T>` is
+    // the method on `T`, and the caller marks its result uncertain.
+    if let Type::Uncertain(inner) = receiver {
+        return builtin_method_on(inner, name);
+    }
     let Type::Grounded(inner) = receiver else { return None };
     let sig = builtin_method(inner, name)?;
     grounded_result_can_carry_sources(&sig.ret).then_some((sig, true))
@@ -1267,6 +1272,8 @@ pub fn grounded_method_result(result: Type) -> Type {
     match result {
         grounded @ Type::Grounded(_) => grounded,
         Type::Unknown => Type::Unknown,
+        // A grounded value's confidence is in its grounding.
+        Type::Uncertain(inner) => grounded_method_result(*inner),
         other if grounded_result_can_carry_sources(&other) => Type::Grounded(Box::new(other)),
         other => other,
     }

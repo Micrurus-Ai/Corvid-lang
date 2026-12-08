@@ -556,7 +556,7 @@ impl<'a> CostAnalyzer<'a> {
     /// the checker gave `target`. A negative maximum bounds the rows at
     /// zero, since `take` of a negative count stops the run.
     fn refined_bounds(&self, target: &corvid_ast::Expr, field: &str) -> Option<(i64, i64)> {
-        let crate::types::Type::Struct(id) = self.expr_types?.get(&target.span())?.ungrounded() else {
+        let crate::types::Type::Struct(id) = self.expr_types?.get(&target.span())?.bare() else {
             return None;
         };
         let span = self.resolved.symbols.get(*id).span;

@@ -398,6 +398,10 @@ impl<'a> Checker<'a> {
         self.bump_effect(WeakEffect::Llm);
         let ret = self.type_ref_to_type(&prompt.return_ty);
         let ret = self.ground_if_effect_grounded(&prompt.effect_row, ret);
+        // Confidence on values CV-2: a model's answer is uncertain. A
+        // grounded answer carries its confidence in its grounding, and a
+        // stream's items are held to `min_confidence` as they arrive.
+        let ret = ret.uncertain();
         let ret = self.taint_if_effect_untrusted(&prompt.effect_row, ret);
         // Slice 50i — PROMPT CONTAGION, the rule that models the
         // actual attack: an LLM that read attacker-controlled text
@@ -844,7 +848,7 @@ impl<'a> Checker<'a> {
         }
 
         let prompt_ty = self.check_expr(&args[0]);
-        if !matches!(prompt_ty, Type::String | Type::Unknown) {
+        if !matches!(prompt_ty.certain(), Type::String | Type::Unknown) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
                     expected: "String".into(),
@@ -1115,6 +1119,20 @@ impl<'a> Checker<'a> {
             Type::Grounded(inner) if through_grounded => *inner,
             other => other,
         };
+        // Confidence on values CV-2: a method on an `Uncertain<T>` is the
+        // method on `T`. A builtin's result is as uncertain as its
+        // receiver; a declared method takes the plain value, which is
+        // recorded as the conversion it is.
+        let through_uncertain = matches!(recv_ty, Type::Uncertain(_));
+        let recv_ty = match recv_ty {
+            Type::Uncertain(inner) => {
+                if lookup.is_none() {
+                    self.confidence_conversion_sites.insert(target.span());
+                }
+                *inner
+            }
+            other => other,
+        };
         // A `Secret` has no method that returns its text; the table's
         // methods on it return another secret or a `Bool`.
         if let Some(ty) = self.refuse_secret_method(&recv_ty, method_name, args) {
@@ -1128,8 +1146,10 @@ impl<'a> Checker<'a> {
             // operand does, and a tainted argument taints it.
             let mut grounded_call = through_grounded;
             let mut tainted_call = through_tainted;
+            let uncertain_call = std::cell::Cell::new(through_uncertain);
             let wrapped = |ret: Type, grounded: bool, tainted: bool| {
                 let ret = if grounded { crate::builtin_methods::grounded_method_result(ret) } else { ret };
+                let ret = if uncertain_call.get() { ret.uncertain() } else { ret };
                 if tainted { crate::builtin_methods::tainted_method_result(ret) } else { ret }
             };
             if args.len() != sig.params.len() {
@@ -1177,6 +1197,15 @@ impl<'a> Checker<'a> {
                 if matches!(got, Type::Grounded(_)) && !matches!(param_ty, Type::Grounded(_)) {
                     grounded_call = true;
                 }
+                // An uncertain argument where the plain type is taken is
+                // read as that type, and the result is as uncertain.
+                let got = match got {
+                    Type::Uncertain(inner) if !matches!(param_ty, Type::Uncertain(_)) => {
+                        uncertain_call.set(true);
+                        *inner
+                    }
+                    other => other,
+                };
                 if i == 0 {
                     first_arg_ty = got.clone();
                 }

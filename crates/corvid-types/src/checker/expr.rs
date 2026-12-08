@@ -116,14 +116,16 @@ impl<'a> Checker<'a> {
                 // an operator's result.
                 let mut untrusted = matches!(wrapped_ty, Type::Tainted(_));
                 let mut grounded = matches!(wrapped_ty.untainted(), Type::Grounded(_));
-                let target_ty = wrapped_ty.untainted().ungrounded().clone();
+                let mut uncertain = wrapped_ty.is_uncertain();
+                let target_ty = wrapped_ty.bare().clone();
                 // Map read (45g): m[k] types the key against K and
                 // returns Option<V> — absence is a value, not a trap.
                 let read_ty = if let Type::Map(key_ty, val_ty) = &target_ty {
                     let kt = self.check_expr_as(index, Some(key_ty));
                     untrusted |= matches!(kt, Type::Tainted(_));
                     grounded |= matches!(kt.untainted(), Type::Grounded(_));
-                    let kt = kt.untainted().ungrounded().clone();
+                    uncertain |= kt.is_uncertain();
+                    let kt = kt.bare().clone();
                     if !kt.is_assignable_to(key_ty) {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
@@ -139,7 +141,8 @@ impl<'a> Checker<'a> {
                     let index_ty = self.check_expr(index);
                     untrusted |= matches!(index_ty, Type::Tainted(_));
                     grounded |= matches!(index_ty.untainted(), Type::Grounded(_));
-                    let index_ty = index_ty.untainted().ungrounded().clone();
+                    uncertain |= index_ty.is_uncertain();
+                    let index_ty = index_ty.bare().clone();
                     // Index must be Int.
                     if !matches!(index_ty, Type::Int | Type::Unknown) {
                         self.errors.push(TypeError::new(
@@ -170,7 +173,8 @@ impl<'a> Checker<'a> {
                 match read_ty {
                     Type::Unknown => Type::Unknown,
                     read => {
-                        let read = if grounded && !matches!(read, Type::Grounded(_)) { Type::Grounded(Box::new(read)) } else { read };
+                        let read = if grounded { crate::builtin_methods::grounded_method_result(read) } else { read };
+                        let read = if uncertain { read.uncertain() } else { read };
                         if untrusted && !matches!(read, Type::Tainted(_)) { Type::Tainted(Box::new(read)) } else { read }
                     }
                 }
@@ -574,8 +578,13 @@ impl<'a> Checker<'a> {
             Type::Grounded(inner) => match self.field_type(inner, target, field, span) {
                 Type::Unknown => Type::Unknown,
                 grounded @ Type::Grounded(_) => grounded,
+                // A grounded value's confidence is in its grounding.
+                Type::Uncertain(field_ty) => Type::Grounded(field_ty),
                 field_ty => Type::Grounded(Box::new(field_ty)),
             },
+            // Confidence on values CV-2: a field of an uncertain record
+            // is as uncertain as the record.
+            Type::Uncertain(inner) => self.field_type(inner, target, field, span).uncertain(),
             // A field of an untrusted record is untrusted: the taint flows
             // into the parts of a value as it flows through an operator, a
             // method or a loop, and reading a field never drops it.
