@@ -77,7 +77,11 @@ pub fn is_missing_compiler(error: &str) -> bool {
 /// local model engines that use the GPU. One list for a binary and a
 /// library, so they cannot name different ones.
 pub fn macos_frameworks() -> &'static [&'static str] {
-    if cfg!(feature = "metal") {
+    if cfg!(feature = "llama-cpp") {
+        // llama.cpp's ggml runs on Metal through Foundation and computes
+        // with Accelerate's vDSP on macOS.
+        &["Security", "CoreFoundation", "SystemConfiguration", "Metal", "Foundation", "Accelerate"]
+    } else if cfg!(feature = "metal") {
         &["Security", "CoreFoundation", "SystemConfiguration", "Metal"]
     } else {
         &["Security", "CoreFoundation", "SystemConfiguration"]
