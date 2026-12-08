@@ -114,16 +114,31 @@ pub fn open_models(imports: &[NativeModelImport], beside: &Path) -> Result<HashM
 /// Open the registered models when the runtime is built, stopping the
 /// program, naming the model and the file, when one cannot be.
 pub(super) fn open_registered_models() {
-    let Some(imports) = REGISTERED.get() else { return };
-    match open_models(imports, &binary_directory()) {
-        Ok(opened) => {
-            let _ = OPENED.set(opened);
-        }
-        Err(reason) => {
-            eprintln!("corvid: {reason}");
-            std::process::exit(1);
-        }
+    if let Err(reason) = open_registered_models_beside(&binary_directory()) {
+        eprintln!("corvid: {reason}");
+        std::process::exit(1);
     }
+}
+
+/// Open the registered models a library imports, beside the library file,
+/// when its runtime starts (native local models NL-5): a model that cannot
+/// be opened, or is not the file the library was built against, is a
+/// configuration the library refuses, returned by each call (LF-2b).
+pub(super) fn open_library_models() -> Result<(), String> {
+    if REGISTERED.get().is_none() || OPENED.get().is_some() {
+        return Ok(());
+    }
+    let library = crate::catalog_c_api::current_library_path()
+        .map_err(|error| format!("corvid: the library's models cannot be found: {error}"))?;
+    let beside = library.parent().map(Path::to_path_buf).unwrap_or_default();
+    open_registered_models_beside(&beside).map_err(|reason| format!("corvid: {reason}"))
+}
+
+fn open_registered_models_beside(beside: &Path) -> Result<(), String> {
+    let Some(imports) = REGISTERED.get() else { return Ok(()) };
+    let opened = open_models(imports, beside)?;
+    let _ = OPENED.set(opened);
+    Ok(())
 }
 
 /// Make each local embedding model the program imports one its `embed`
@@ -158,7 +173,9 @@ pub unsafe extern "C" fn corvid_embed(model: crate::abi::CorvidString, text: cra
     let embedded = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.embed(&model, &text).await });
     match embedded {
         Ok(vector) => super::tensor_object::new_tensor_object(Arc::new(vector)),
-        Err(error) => super::native_scalar::runtime_trap(&error),
+        // Inside a library a hoisted call's failure returns to the host
+        // (NL-5); the null tensor is never read.
+        Err(error) => super::outage::held_or_trap(&error),
     }
 }
 
@@ -186,7 +203,7 @@ unsafe fn run_tokenizer(
     declared_in: crate::abi::CorvidString,
     operation: corvid_models::TokenizerOperation,
     input: crate::TokenizerInput,
-) -> crate::TokenizerOutput {
+) -> Option<crate::TokenizerOutput> {
     let (model, name) = unsafe { opened(alias, declared_in) };
     let LoadedModel::Tokenizer(file) = model else {
         eprintln!("corvid: internal compiler error: `{name}` was used as a tokenizer but is not one");
@@ -195,7 +212,13 @@ unsafe fn run_tokenizer(
     let state = super::state::bridge();
     let runtime = state.corvid_runtime();
     let called = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_tokenizer(&name, file, operation, input).await });
-    called.unwrap_or_else(|error| super::native_scalar::runtime_trap(&error))
+    // Inside a library a hoisted call's failure is held, and the caller
+    // returns zero bits nobody reads (NL-5).
+    match called {
+        Ok(output) => Some(output),
+        Err(error) if super::outage::hold_runtime_error(&error) => None,
+        Err(error) => super::native_scalar::runtime_trap(&error),
+    }
 }
 
 /// `tok.encode(text)`: the ids, a new native `Int64` tensor.
@@ -211,10 +234,12 @@ pub unsafe extern "C" fn corvid_tokenizer_encode(
     use crate::{TokenizerInput, TokenizerOutput};
     let input = TokenizerInput::Text(unsafe { text.as_str() }.to_string());
     match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Encode, input) } {
-        TokenizerOutput::Ids(ids) => super::tensor_object::new_tensor_object(Arc::new(ids)),
-        other => super::native_scalar::runtime_trap(&format!("internal compiler error: `encode` answered {other:?}")),
+        None => std::ptr::null_mut(),
+        Some(TokenizerOutput::Ids(ids)) => super::tensor_object::new_tensor_object(Arc::new(ids)),
+        Some(other) => super::native_scalar::runtime_trap(&format!("internal compiler error: `encode` answered {other:?}")),
     }
 }
+
 
 /// `tok.decode(ids)`: the text, a new Corvid string.
 ///
@@ -230,8 +255,9 @@ pub unsafe extern "C" fn corvid_tokenizer_decode(
     use crate::{TokenizerInput, TokenizerOutput};
     let input = TokenizerInput::Ids(unsafe { super::tensor_object::tensor_of(ids) }.as_ref().clone());
     match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Decode, input) } {
-        TokenizerOutput::Text(text) => super::strings::string_from_rust(text),
-        other => super::native_scalar::runtime_trap(&format!("internal compiler error: `decode` answered {other:?}")),
+        None => super::strings::string_from_rust(String::new()),
+        Some(TokenizerOutput::Text(text)) => super::strings::string_from_rust(text),
+        Some(other) => super::native_scalar::runtime_trap(&format!("internal compiler error: `decode` answered {other:?}")),
     }
 }
 
@@ -248,8 +274,9 @@ pub unsafe extern "C" fn corvid_tokenizer_count(
     use crate::{TokenizerInput, TokenizerOutput};
     let input = TokenizerInput::Text(unsafe { text.as_str() }.to_string());
     match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Count, input) } {
-        TokenizerOutput::Count(count) => count,
-        other => super::native_scalar::runtime_trap(&format!("internal compiler error: `count` answered {other:?}")),
+        None => 0,
+        Some(TokenizerOutput::Count(count)) => count,
+        Some(other) => super::native_scalar::runtime_trap(&format!("internal compiler error: `count` answered {other:?}")),
     }
 }
 
@@ -262,7 +289,7 @@ unsafe fn run_model(
     declared_in: crate::abi::CorvidString,
     inputs: *const *const c_void,
     count: i64,
-) -> Vec<(String, TensorValue)> {
+) -> Option<Vec<(String, TensorValue)>> {
     let (model, name) = unsafe { opened(alias, declared_in) };
     let LoadedModel::Tensors(file) = model else {
         eprintln!("corvid: internal compiler error: `{name}` was called as a model but is not one");
@@ -278,12 +305,15 @@ unsafe fn run_model(
     let model = name.clone();
     let called = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_model(&model, file, inputs).await });
     match called {
-        Ok(outputs) if outputs.len() == names.len() => names.into_iter().zip(outputs).collect(),
+        Ok(outputs) if outputs.len() == names.len() => Some(names.into_iter().zip(outputs).collect()),
         Ok(outputs) => super::native_scalar::runtime_trap(&format!(
             "internal compiler error: the model `{name}` gave {} outputs where its file declares {}",
             outputs.len(),
             names.len()
         )),
+        // Inside a library a hoisted call's failure is held, and the caller
+        // returns zero bits nobody reads (NL-5).
+        Err(error) if super::outage::hold_runtime_error(&error) => None,
         Err(error) => super::native_scalar::runtime_trap(&error),
     }
 }
@@ -308,7 +338,7 @@ pub unsafe extern "C" fn corvid_model_call_record(
     typeinfos: *const *const c_void,
 ) -> i64 {
     let model = unsafe { alias.as_str() }.to_string();
-    let outputs = unsafe { run_model(alias, declared_in, inputs, count) };
+    let Some(outputs) = (unsafe { run_model(alias, declared_in, inputs, count) }) else { return 0 };
     // The record's fields name the outputs in the file's order, as the
     // import's `output` lines name them (model output names OM-1); the
     // trace kept the file's names.
@@ -339,7 +369,7 @@ pub unsafe extern "C" fn corvid_model_call(
     inputs: *const *const c_void,
     count: i64,
 ) -> *mut c_void {
-    let mut outputs = unsafe { run_model(alias, declared_in, inputs, count) };
+    let Some(mut outputs) = (unsafe { run_model(alias, declared_in, inputs, count) }) else { return std::ptr::null_mut() };
     if outputs.len() != 1 {
         super::native_scalar::runtime_trap(&format!("internal compiler error: a call compiled for one output got {}", outputs.len()));
     }

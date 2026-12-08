@@ -69,7 +69,7 @@ pub(crate) fn load_embedded_descriptor_from_current_library(
 }
 
 #[cfg(unix)]
-fn current_library_path() -> Result<PathBuf, RuntimeError> {
+pub(crate) fn current_library_path() -> Result<PathBuf, RuntimeError> {
     use std::ffi::CStr;
 
     #[repr(C)]
@@ -118,7 +118,7 @@ fn current_library_path() -> Result<PathBuf, RuntimeError> {
 }
 
 #[cfg(windows)]
-fn current_library_path() -> Result<PathBuf, RuntimeError> {
+pub(crate) fn current_library_path() -> Result<PathBuf, RuntimeError> {
     use windows_sys::Win32::Foundation::HMODULE;
     use windows_sys::Win32::System::LibraryLoader::{
         GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,

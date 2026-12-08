@@ -250,6 +250,8 @@ fn install_connectors(mut b: crate::runtime::RuntimeBuilder) -> Result<crate::ru
 /// The runtime a library's calls run on, or the configuration it refuses,
 /// which each call then returns to the host (LF-2b).
 pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
+    // The model files the library imports, opened beside it (NL-5).
+    super::model_exports::open_library_models()?;
     let mut b = Runtime::builder()
         .tracer(build_tracer_from_env_or_default()?)
         .trace_schema_writer(WRITER_NATIVE)
@@ -314,7 +316,10 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
     }
 
     b = install_connectors(b)?;
-    Ok(with_model_declarations(refuse_unread_catalog(b.build())?))
+    let runtime = with_model_declarations(refuse_unread_catalog(b.build())?);
+    // The local embedding models the library imports (NL-3b, NL-5).
+    super::model_exports::register_opened_embedders(&runtime);
+    Ok(runtime)
 }
 
 /// Where a compiled run is recorded (lineage L5). An operator's override

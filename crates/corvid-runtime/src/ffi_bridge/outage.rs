@@ -119,6 +119,13 @@ impl Placeholder for i64 {
     }
 }
 
+/// A null object pointer (a tensor), which release ignores.
+impl Placeholder for *mut std::ffi::c_void {
+    fn placeholder() -> Self {
+        std::ptr::null_mut()
+    }
+}
+
 /// A fresh empty String, which the caller owns and releases.
 impl Placeholder for crate::abi::CorvidString {
     fn placeholder() -> Self {

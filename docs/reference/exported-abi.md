@@ -51,12 +51,13 @@ The failures returned this way:
   - a currency amount that would need rounding;
   - a tensor whose values do not fit its shape;
   - a value with no JSON form (a NaN or infinite `Float`) written with `to_json` or passed to a tool or prompt;
-  - a compound assignment to a missing map key.
+  - a compound assignment to a missing map key;
+  - a model, tokenizer, `embed`, `speak` or `draw` call that fails, such as an input of the wrong shape.
 - **Refinements:** a record built or a field set outside its `where` refinement, and a call to an agent, tool or prompt with an argument outside its parameter's refinement. The tool is then never called, and the model never asked.
 - **Anywhere in the agent:** these are returned wherever they happen, including a `match` arm, a guard, a `parallel:` arm, a `parallel for` body and a lambda.
-- **Startup:** the library's runtime starts on its first call. A configuration it refuses is returned by each call as `CORVID_CALL_RUNTIME_ERROR`, naming it, and once the host fixes it the next call starts the runtime. Refused configurations are a model catalog that does not read, connectors without `CORVID_CONNECTOR_MODE` or `CORVID_HTTP_ALLOW`, and a `traces:` export whose collector is not set.
+- **Startup:** the library's runtime starts on its first call. A configuration it refuses is returned by each call as `CORVID_CALL_RUNTIME_ERROR`, naming it, and once the host fixes it the next call starts the runtime. Refused configurations are a model file the library imports that is missing beside it or not the file it was built against, a model catalog that does not read, connectors without `CORVID_CONNECTOR_MODE` or `CORVID_HTTP_ALLOW`, and a `traces:` export whose collector is not set.
 
-A library exports `corvid_library_declare`, which installs its model and `traces:` declarations. The runtime calls it before it starts; a host never needs to.
+A library exports `corvid_library_declare`, which installs its model, `traces:` and model-file declarations. The runtime calls it before it starts; a host never needs to.
 
 Internal errors that only a compiler bug can cause still stop the program, since going on would be unsound. The design is in [a library never takes its host down](../proposals/library-failures-return.md).
 
