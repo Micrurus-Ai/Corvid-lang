@@ -2402,7 +2402,13 @@ impl<'ir> Interpreter<'ir> {
                         }
                     }
                 }
-                let names: Vec<String> = file.signature().outputs.iter().map(|output| output.name.clone()).collect();
+                // The record's fields, in the file's order, carry the names
+                // the import gave the outputs (model output names OM-1);
+                // the trace keeps the file's own names.
+                let names: Vec<String> = match result_ty {
+                    Type::ModelOutputs(outputs) => outputs.fields.iter().map(|(field, _)| field.clone()).collect(),
+                    _ => file.signature().outputs.iter().map(|output| output.name.clone()).collect(),
+                };
                 let outputs = self
                     .runtime
                     .call_model(name, file, inputs)

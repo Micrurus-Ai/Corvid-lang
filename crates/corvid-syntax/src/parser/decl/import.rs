@@ -6,7 +6,7 @@ use crate::errors::{ParseError, ParseErrorKind};
 use crate::parser::{describe_token, Parser};
 use crate::token::TokKind;
 use corvid_ast::{
-    EffectRef, EffectRow, Ident, ImportContentHash, ImportDecl, ImportSource, ImportUseItem, PythonFunctionSignature,
+    EffectRef, EffectRow, Ident, ImportContentHash, ImportDecl, ImportSource, ImportUseItem, ModelOutputName, PythonFunctionSignature,
 };
 
 impl<'a> Parser<'a> {
@@ -216,6 +216,7 @@ impl<'a> Parser<'a> {
 
         let mut end = self.peek_span();
         let mut python_functions = Vec::new();
+        let mut model_outputs = Vec::new();
         if matches!(source, ImportSource::Python) && matches!(self.peek(), TokKind::Colon) {
             self.bump();
             self.expect_newline()?;
@@ -249,6 +250,58 @@ impl<'a> Parser<'a> {
                 });
             }
             self.expect(TokKind::Dedent, "end of the Python import block")?;
+        } else if matches!(source, ImportSource::Model) && matches!(self.peek(), TokKind::Colon) {
+            // `output "onnx::Gemm_12" as boxes` lines name the outputs whose
+            // file names are not Corvid names (model output names OM-1).
+            self.bump();
+            self.expect_newline()?;
+            self.expect(TokKind::Indent, "an indented `output \"<name in the file>\" as <name>` line")?;
+            loop {
+                self.skip_newlines();
+                if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
+                    break;
+                }
+                let line_start = self.peek_span();
+                match self.peek().clone() {
+                    TokKind::Ident(word) if word == "output" => {
+                        self.bump();
+                    }
+                    other => {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: describe_token(&other),
+                                expected: "`output \"<name in the file>\" as <name>`, which names one of the model's outputs".into(),
+                            },
+                            span: line_start,
+                        });
+                    }
+                }
+                let file_name = match self.peek().clone() {
+                    TokKind::StringLit(text) => {
+                        self.bump();
+                        text
+                    }
+                    other => {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: describe_token(&other),
+                                expected: "the output's name in the model file, quoted, such as `\"onnx::Gemm_12\"`".into(),
+                            },
+                            span: self.peek_span(),
+                        });
+                    }
+                };
+                self.expect(TokKind::KwAs, "`as` before the name the program reads the output by")?;
+                let (name, name_span) = self.expect_ident()?;
+                end = name_span;
+                self.expect_newline()?;
+                model_outputs.push(ModelOutputName {
+                    file_name,
+                    name: Ident::new(name, name_span),
+                    span: line_start.merge(name_span),
+                });
+            }
+            self.expect(TokKind::Dedent, "end of the model import's `output` lines")?;
         } else {
             self.expect_newline()?;
         }
@@ -262,6 +315,7 @@ impl<'a> Parser<'a> {
             alias,
             use_items,
             python_functions,
+            model_outputs,
             span: start.merge(end),
         })
     }
