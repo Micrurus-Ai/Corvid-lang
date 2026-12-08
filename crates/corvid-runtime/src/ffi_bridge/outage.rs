@@ -99,6 +99,37 @@ impl Caught {
 #[no_mangle]
 pub static corvid_outage_flag: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+/// 1 while compiled code runs an operation the expansion hoisted, with the
+/// slot test right after it (library failures LF-3c). A runtime operation
+/// that fails then may hold its failure and return a placeholder, because
+/// nothing reads that placeholder before the test unwinds; anywhere else
+/// it stops, since the code after it would use the placeholder.
+#[no_mangle]
+pub static corvid_runtime_may_hold: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// A value a failed runtime operation returns while its failure is held;
+/// never read, since the slot test after the operation unwinds first.
+pub(crate) trait Placeholder {
+    fn placeholder() -> Self;
+}
+
+impl Placeholder for i64 {
+    fn placeholder() -> Self {
+        0
+    }
+}
+
+/// A runtime operation's failure: held inside a library call when the
+/// compiled code tests the slot right after the operation, else the
+/// program stops with `corvid: runtime error: <error>`, as it always has.
+pub(crate) fn held_or_trap<T: Placeholder>(error: &dyn std::fmt::Display) -> T {
+    if corvid_runtime_may_hold.load(Ordering::Acquire) == 1 && super::library_lock::in_catalog_call() {
+        fail_stop(format!("corvid: runtime error: {error}"), LibraryStop::Error);
+        return T::placeholder();
+    }
+    super::native_scalar::runtime_trap(&error)
+}
+
 /// The slot, locked; the flag follows it when the guard is released.
 struct Slot(std::sync::MutexGuard<'static, Option<Held>>);
 

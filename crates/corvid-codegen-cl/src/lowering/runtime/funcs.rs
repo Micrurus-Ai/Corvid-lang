@@ -113,6 +113,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// call or operation that can fail loads it rather than calling the
     /// runtime (library failures LF-3).
     pub outage_flag: cranelift_module::DataId,
+    /// `corvid_runtime_may_hold`: set around an operation the expansion
+    /// hoisted, so a runtime operation that fails may hold its failure
+    /// rather than stop (library failures LF-3c).
+    pub runtime_may_hold: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Tensor` (native local models NL-1).
     pub tensor_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Stream` (native streamed prompts NS-2).
