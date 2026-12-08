@@ -471,7 +471,7 @@ fn cdylib_grounded_string_return_exposes_attestation_handle() {
         // sources of its grounded receiver and arguments, as a host reads
         // them: one source through a chain and a grounded argument, and
         // two sources in operand order, receiver first.
-        let mut grounded = |agent: &[u8], input: &str| -> (String, Vec<String>) {
+        let grounded = |agent: &[u8], input: &str| -> (String, Vec<String>) {
             let call: libloading::Symbol<unsafe extern "C" fn(*const c_char, *mut u64, *mut u64) -> *const c_char> =
                 lib.get(agent).expect("resolve the agent");
             let input = CString::new(input).unwrap();
@@ -541,7 +541,7 @@ fn cdylib_grounded_number_return_carries_its_own_sources() {
         }
         let seen_name = CString::new("seen").unwrap();
         register_tool(seen_name.as_ptr(), Some(seen), std::ptr::null_mut());
-        let mut counted = |agent: &[u8]| -> (i64, Vec<String>) {
+        let counted = |agent: &[u8]| -> (i64, Vec<String>) {
             let call: libloading::Symbol<unsafe extern "C" fn(i64, i64, *mut u64, *mut u64) -> i64> =
                 lib.get(agent).expect("resolve the agent");
             let (mut handle, mut observation) = (0u64, 0u64);

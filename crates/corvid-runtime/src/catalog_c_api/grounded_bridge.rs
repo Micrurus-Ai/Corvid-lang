@@ -186,7 +186,7 @@ extern "C" {
     fn corvid_track_grounded_value(value: *mut std::ffi::c_void);
     fn corvid_alloc_typed(payload_bytes: i64, typeinfo: *const std::ffi::c_void) -> *mut u8;
     #[cfg(test)]
-    fn corvid_release(payload: *mut std::ffi::c_void);
+    fn corvid_release(payload: *const u8);
     static corvid_typeinfo_GroundedNumber: u8;
 }
 
@@ -428,7 +428,7 @@ mod tests {
         unsafe {
             assert_eq!((outer as *const i64).read(), 5);
             for number in [inner, outer, field] {
-                corvid_release(number as *mut std::ffi::c_void);
+                corvid_release(number as *const u8);
                 assert!(attestation_for_pointer(number).is_none(), "a freed value's sources are forgotten");
             }
         }
@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(attested.source_names(), vec!["catalog", "inventory"]);
         assert!((attested.confidence - 0.6).abs() < 1e-9);
         // SAFETY: a live grounded number.
-        unsafe { corvid_release(sum as *mut std::ffi::c_void) };
+        unsafe { corvid_release(sum as *const u8) };
     }
 
     #[test]
