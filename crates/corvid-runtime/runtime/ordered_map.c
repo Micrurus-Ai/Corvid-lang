@@ -128,9 +128,14 @@ void* corvid_ordered_map_find(ordered_map* map, void* key) {
     return NULL;
 }
 
+/* Inside a library call whose code tests the slot next, the runtime holds
+ * a missing key for the host and this returns 0 (library failures LF-3c). */
+extern unsigned char corvid_library_hold_missing_key(void* key);
+
 int64_t corvid_ordered_map_require_int(ordered_map* map, void* key) {
     void** slot = corvid_ordered_map_find(map, key);
     if (slot) return (intptr_t)*slot;
+    if (corvid_library_hold_missing_key(key)) return 0;
     const intptr_t* text = key;
     fputs("corvid: compound assignment requires an existing map key: missing key `", stderr);
     if (text[1] > 0) fwrite((const void*)text[0], 1, (size_t)text[1], stderr);

@@ -1642,3 +1642,105 @@ agent search(query: String, limit: Int) -> String:
         std::mem::forget(lib);
     }
 }
+
+/// An assignment that fails (integer overflow in a compound assignment, a
+/// list index out of bounds, a missing map key, a value outside a field's
+/// refinement) returns a runtime error to the host, which keeps running
+/// (LF-3c).
+#[test]
+fn an_assignment_that_fails_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+type Page:
+    limit: Int where between(1, 50)
+
+pub extern "c"
+agent bump(n: Int) -> Int:
+    total = 9223372036854775800
+    total += n
+    return total
+
+pub extern "c"
+agent fill(i: Int) -> Int:
+    xs = [1, 2, 3]
+    xs[i] = 10
+    xs[0] += 1
+    return xs[0] + xs[1] + xs[2]
+
+pub extern "c"
+agent rename(i: Int) -> String:
+    names = ["ada", "grace"]
+    names[i] = "linus"
+    return names[0] + names[1]
+
+pub extern "c"
+agent tally(key: String) -> Int:
+    counts = {"a": 1, "b": 2}
+    counts[key] += 1
+    return counts.length()
+
+pub extern "c"
+agent resize(n: Int) -> Int:
+    page = Page(5)
+    page.limit = n
+    return page.limit
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let failed = |name: &str, args: &str, says: &str| {
+            let (status, text) = call(name, args);
+            assert_eq!(status, CorvidCallStatus::RuntimeError, "{name}{args}: {text:?}");
+            assert!(text.as_deref().unwrap_or("").contains(says), "{name}{args}: {text:?}");
+        };
+        let ok = |name: &str, args: &str, answer: &str| {
+            assert_eq!(call(name, args), (CorvidCallStatus::Ok, Some(answer.to_string())), "{name}{args}: the host is still running");
+        };
+        failed("bump", "[8]", "integer overflow");
+        ok("bump", "[7]", "9223372036854775807");
+        failed("fill", "[7]", "out of bounds");
+        failed("fill", "[-1]", "out of bounds");
+        ok("fill", "[2]", "14");
+        failed("rename", "[2]", "out of bounds");
+        ok("rename", "[1]", "\"adalinus\"");
+        failed("tally", r#"["c"]"#, "missing key `c`");
+        ok("tally", r#"["b"]"#, "2");
+        failed("resize", "[500]", "`Page.limit` must be between(1, 50), but this value is 500");
+        ok("resize", "[50]", "50");
+        std::mem::forget(lib);
+    }
+}

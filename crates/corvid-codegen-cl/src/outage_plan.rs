@@ -212,6 +212,41 @@ impl OutagePlan {
         }
     }
 
+    /// Whether the assignment `stmt` can fail in a library build (library
+    /// failures LF-3c): integer arithmetic in a compound assignment, a list
+    /// index out of bounds, a map key a compound assignment needs but the
+    /// map lacks, or a value outside a record field's `where` refinement.
+    /// The expansion tests the slot after each such assignment, and
+    /// lowering holds its failures, both from this one answer.
+    pub fn assignment_can_fail(&self, stmt: &IrStmt) -> bool {
+        use corvid_ast::BinaryOp;
+        use corvid_types::Type;
+        let IrStmt::Assign { root_ty, path, op, value, .. } = stmt else { return false };
+        if !self.library {
+            return false;
+        }
+        let integer_arithmetic = value.ty == Type::Int
+            && matches!(op, Some(BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod));
+        if crate::native_local_compound(stmt) {
+            return integer_arithmetic;
+        }
+        if crate::native_record_assignment(stmt) {
+            // A nested path can end at any record's field, so any refined
+            // type in the program counts; a test costs one load.
+            let refined = match root_ty {
+                Type::Struct(id) if path.len() == 1 => self.refined_constructors.contains(id),
+                _ => !self.refined_constructors.is_empty(),
+            };
+            return integer_arithmetic || refined;
+        }
+        if crate::native_indexed_assignment(stmt).is_some() {
+            // A list index can be out of bounds; a map's compound
+            // assignment needs the key to be there.
+            return matches!(root_ty, Type::List(_)) || op.is_some();
+        }
+        false
+    }
+
     /// Whether evaluating `expr` can raise an outage anywhere inside it.
     pub fn can_fail(&self, expr: &IrExpr) -> bool {
         let mut found = false;
@@ -243,7 +278,11 @@ impl OutagePlan {
 
 
     fn block_can_fail(&self, block: &IrBlock) -> bool {
-        if self.library && block_approves(block) {
+        // In a library a refused approval and a failing assignment are
+        // held and unwind to the host (LF-1, LF-3c).
+        if self.library
+            && any_stmt(block, &|stmt| matches!(stmt, IrStmt::Approve { .. }) || self.assignment_can_fail(stmt))
+        {
             return true;
         }
         block.stmts.iter().any(|stmt| {
@@ -421,15 +460,17 @@ pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
     })
 }
 
-/// Whether `block` holds an `approve` statement, at any depth.
-fn block_approves(block: &IrBlock) -> bool {
-    block.stmts.iter().any(|stmt| match stmt {
-        IrStmt::Approve { .. } => true,
-        IrStmt::If { then_block, else_block, .. } => {
-            block_approves(then_block) || else_block.as_ref().is_some_and(block_approves)
-        }
-        IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => block_approves(body),
-        _ => false,
+/// Whether `block` holds a statement `matches` accepts, at any depth.
+fn any_stmt(block: &IrBlock, matches: &dyn Fn(&IrStmt) -> bool) -> bool {
+    block.stmts.iter().any(|stmt| {
+        matches(stmt)
+            || match stmt {
+                IrStmt::If { then_block, else_block, .. } => {
+                    any_stmt(then_block, matches) || else_block.as_ref().is_some_and(|block| any_stmt(block, matches))
+                }
+                IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => any_stmt(body, matches),
+                _ => false,
+            }
     })
 }
 
