@@ -122,6 +122,10 @@ jobs:
     if: needs.prepare.outputs.fresh == 'true'
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    # A build takes 35 to 75 minutes. Without a limit a hung step holds
+    # its runner for six hours, as the macOS installer check did on
+    # 2026-12-08, and every later release run queues behind it.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
