@@ -1579,3 +1579,66 @@ agent price(count: Int, digits: Int) -> String:
         std::mem::forget(lib);
     }
 }
+
+/// A record built with a value outside its field's `where` refinement
+/// returns a runtime error to the host, which keeps running (LF-3c).
+#[test]
+fn a_record_outside_its_refinement_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+type Search:
+    query: String where len_between(1, 20)
+    limit: Int where between(1, 50)
+
+pub extern "c"
+agent search(query: String, limit: Int) -> String:
+    found = Search(query, limit)
+    return found.query + ":" + found.limit.to_string()
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call("search", r#"["books", 500]"#);
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("`Search.limit` must be between(1, 50), but this value is 500"), "{text:?}");
+        let (status, text) = call("search", r#"["", 5]"#);
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("`Search.query` must be"), "{text:?}");
+        assert_eq!(call("search", r#"["books", 5]"#), (CorvidCallStatus::Ok, Some("\"books:5\"".to_string())), "the host is still running");
+        std::mem::forget(lib);
+    }
+}
