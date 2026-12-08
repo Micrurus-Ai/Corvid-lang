@@ -29,9 +29,36 @@ library.
 
 A host may call a library from any number of threads. The library serves one call at a time: each exported agent and `corvid_call_agent` waits until no other thread is inside, then runs. The native heap is single-threaded, so calls never overlap inside it. A tool or callback the library calls may call back into the library on the same thread; that call goes straight in. Calls from other threads are not parallel today; they queue.
 
-A failure inside a call made through `corvid_call_agent` comes back as the call's status, and the host keeps running: an `approve` the approver or host refuses inside the agent returns `CORVID_CALL_APPROVAL_REQUIRED` with the approval's label and the arguments it was asked with, a spent `@budget` returns `CORVID_CALL_BUDGET_EXCEEDED`, and a tool, prompt or other runtime failure returns `CORVID_CALL_RUNTIME_ERROR` with `{"error": "<message>"}`.
+## When a call fails
 
-Integer overflow, division by zero, a list read out of bounds, a Float outside Int range converted to an Int, a Decimal or time operation that fails (a division by zero, a value past its range), a text `split` by an empty separator, `chunks` smaller than one character, a currency amount that would need rounding, a record built with a value outside its field's `where` refinement, and an assignment that fails (overflow in a compound assignment, a list index out of bounds, a missing map key, a field value outside its refinement), and a call to an agent, tool or prompt with an argument outside its parameter's refinement (the tool is then never called, and the model never asked), a tensor whose values do not fit its shape, and a value with no JSON form (a NaN or infinite `Float`) written with `to_json` or passed to a tool or prompt inside such a call return `CORVID_CALL_RUNTIME_ERROR` too, naming the failure. A configuration the library's runtime refuses when it starts on the first call (a model catalog that does not read, connectors without `CORVID_CONNECTOR_MODE` or `CORVID_HTTP_ALLOW`, a `traces:` export whose collector is not set) is returned by each call as `CORVID_CALL_RUNTIME_ERROR`, naming it; once the host fixes it, the next call starts the runtime. A library exports `corvid_library_declare`, which installs its model and `traces:` declarations; the runtime calls it before it starts, and a host never needs to. A host that calls an exported agent's symbol directly, rather than through `corvid_call_agent`, gets zero bits from a call that failed (a null pointer for a `String`) and reads why with `int corvid_last_failure(CorvidCallStatus* status, char** message)`: 1 with the status `corvid_call_agent` would have returned and the message (release it with `corvid_free_result`), or 0. Reading it clears it, and each direct call starts with none recorded, so it always describes the latest call on that thread. A failure in a `match` arm, a guard, a `parallel:` arm or a `parallel for` body returns the same way. Not yet: a failure inside a lambda still ends the host process. These are planned in [a library never takes its host down](../proposals/library-failures-return.md).
+A failure inside a library call never ends the host program. It comes back to the host, which keeps running, and the next call works.
+
+Through `corvid_call_agent`, the failure is the call's status:
+
+- an `approve` the approver or host refuses returns `CORVID_CALL_APPROVAL_REQUIRED`, with the approval's label and the arguments it was asked with;
+- a spent `@budget` returns `CORVID_CALL_BUDGET_EXCEEDED`;
+- any other failure returns `CORVID_CALL_RUNTIME_ERROR` with `{"error": "<message>"}`, the message a compiled binary would print.
+
+Called directly through an exported agent's symbol, a call that failed returns zero bits (a null pointer for a `String`). The host reads why with `int corvid_last_failure(CorvidCallStatus* status, char** message)`. It returns 1 with the status `corvid_call_agent` would have returned and the message (release it with `corvid_free_result`), or 0 when the call did not fail. Reading the failure clears it, and each direct call starts with none recorded, so it always describes the latest call on that thread, as `errno` does.
+
+The failures returned this way:
+
+- **Runtime errors:**
+  - integer overflow, division by zero, and a list read or write out of bounds;
+  - a Float outside Int range converted to an Int;
+  - a Decimal or time operation that fails;
+  - a text `split` by an empty separator, or `chunks` smaller than one character;
+  - a currency amount that would need rounding;
+  - a tensor whose values do not fit its shape;
+  - a value with no JSON form (a NaN or infinite `Float`) written with `to_json` or passed to a tool or prompt;
+  - a compound assignment to a missing map key.
+- **Refinements:** a record built or a field set outside its `where` refinement, and a call to an agent, tool or prompt with an argument outside its parameter's refinement. The tool is then never called, and the model never asked.
+- **Anywhere in the agent:** these are returned wherever they happen, including a `match` arm, a guard, a `parallel:` arm, a `parallel for` body and a lambda.
+- **Startup:** the library's runtime starts on its first call. A configuration it refuses is returned by each call as `CORVID_CALL_RUNTIME_ERROR`, naming it, and once the host fixes it the next call starts the runtime. Refused configurations are a model catalog that does not read, connectors without `CORVID_CONNECTOR_MODE` or `CORVID_HTTP_ALLOW`, and a `traces:` export whose collector is not set.
+
+A library exports `corvid_library_declare`, which installs its model and `traces:` declarations. The runtime calls it before it starts; a host never needs to.
+
+Internal errors that only a compiler bug can cause still stop the program, since going on would be unsound. The design is in [a library never takes its host down](../proposals/library-failures-return.md).
 
 ## Accepted boundary types (v1.0)
 

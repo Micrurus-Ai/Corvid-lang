@@ -263,6 +263,21 @@ impl Lifter<'_> {
                     self.expr(fallback, owner);
                 }
             }
+            // In a library, a lambda's body that can fail becomes a checked
+            // call of an agent taking the lambda's parameters and the
+            // locals it captures, whose operations unwind; the closure's
+            // caller tests the slot after it (library failures LF-4b).
+            Lambda { body, .. }
+                if self.plan.library
+                    && !matches!(body.kind, Outage(corvid_ir::IrOutage::Checked(_)))
+                    && self.plan.can_fail_or_trap(body) =>
+            {
+                self.lift(body, owner);
+                let span = body.span;
+                let ty = body.ty.clone();
+                let call = std::mem::replace(body.as_mut(), IrExpr { kind: Literal(corvid_ir::IrLiteral::Nothing), ty: ty.clone(), span });
+                **body = IrExpr { kind: Outage(corvid_ir::IrOutage::Checked(Box::new(call))), ty, span };
+            }
             // A fan-out's body becomes one call of an agent taking the
             // item and the locals the body reads, which the runtime runs
             // for each item (native parallel arms NP-4).

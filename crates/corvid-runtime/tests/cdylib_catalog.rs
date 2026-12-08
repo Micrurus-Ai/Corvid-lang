@@ -2336,3 +2336,85 @@ agent each(a: Int, b: Int) -> Int:
         std::mem::forget(lib);
     }
 }
+
+/// A failure inside a lambda that `map`, `filter` or `fold` runs, or that
+/// an agent calls by name, inside a library, returns a runtime error to the host, which keeps running
+/// (LF-4b): the lambda's body is lifted into an agent whose operations
+/// unwind, and the slot is tested after the list method.
+#[test]
+fn a_failure_inside_a_lambda_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+agent halve(n: Int) -> Int:
+    return 100 / n
+
+pub extern "c"
+agent mapped(a: Int, b: Int) -> Int:
+    out = [a, b].map(fn (n) -> 100 / n)
+    return out[0] + out[1]
+
+pub extern "c"
+agent kept(a: Int, b: Int) -> Int:
+    out = [a, b].filter(fn (n) -> 100 / n > 5)
+    return out.length()
+
+pub extern "c"
+agent summed(a: Int, b: Int) -> Int:
+    return [a, b].fold(0, fn (total, n) -> total + halve(n))
+
+agent apply(f: (Int) -> Int, x: Int) -> Int:
+    return f(x) + 1
+
+pub extern "c"
+agent applied(a: Int, b: Int) -> Int:
+    return apply(fn (n) -> 100 / n, b) + a
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let failed = |name: &str, args: &str| {
+            let (status, text) = call(name, args);
+            assert_eq!(status, CorvidCallStatus::RuntimeError, "{name}{args}: {text:?}");
+            assert!(text.as_deref().unwrap_or("").contains("runtime error"), "{name}{args}: {text:?}");
+        };
+        for (agent, answer) in [("mapped", "30"), ("kept", "2"), ("summed", "30"), ("applied", "16")] {
+            failed(agent, "[5, 0]");
+            assert_eq!(call(agent, "[5, 10]"), (CorvidCallStatus::Ok, Some(answer.to_string())), "{agent}: the host is still running");
+        }
+        std::mem::forget(lib);
+    }
+}

@@ -162,6 +162,9 @@ impl OutagePlan {
         match kind {
             IrCallKind::Tool { .. } | IrCallKind::Prompt { .. } => true,
             IrCallKind::Agent { def_id } => self.fallible.contains(def_id),
+            // Which closure runs is not known where it is called, and a
+            // lambda's failure is held in a library (LF-4b).
+            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => self.library,
             _ => false,
         }
     }
@@ -193,6 +196,9 @@ impl OutagePlan {
                 kind: IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. },
                 ..
             } => self.refined_constructors.contains(def_id),
+            // A list transform runs a callback, whose failure is held in a
+            // library (LF-4b).
+            IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_integer_list_transform(*kind, &receiver.ty, args) => true,
             // Text cut by an empty separator or into chunks smaller than
             // one character (LF-3c), and a value with no JSON form, such
             // as a NaN Float, written as JSON (LF-2).
