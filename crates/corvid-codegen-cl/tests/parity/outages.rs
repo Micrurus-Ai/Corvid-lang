@@ -600,3 +600,31 @@ fn no_later_item_runs_after_a_lambda_failed() {
     assert_eq!(calls, 1, "the first item's failure stops the rest");
 }
 
+/// An outage raised in an arm of a `parallel:` block is caught by a `try`
+/// around the agent that runs it, on both tiers (recoverable failures
+/// TE-3g): the runtime raises the first failed arm's outage at the join,
+/// the slot is tested there, and the agent unwinds. Native code refused
+/// this `try` by name before.
+#[test]
+fn an_outage_in_a_parallel_arm_is_caught_by_the_try_around_its_agent() {
+    let out = assert_parity(
+        r#"
+agent failing() -> Int:
+    return echo_string("item")
+
+agent steady() -> Int:
+    return 2
+
+agent both() -> Int:
+    parallel:
+        a = failing()
+        b = steady()
+    return a + b
+
+agent main() -> Int:
+    return try both() else 5
+"#,
+    );
+    assert_eq!(out, "5");
+}
+
