@@ -208,3 +208,65 @@ agent main(ticket: String) -> Float:
         checked.errors
     );
 }
+
+/// `Uncertain<T>` is written in a `fn`'s or an `agent`'s signature and on
+/// a local, to keep a confidence across a call and read it there. A plain
+/// value fits such a parameter (CV-3b).
+#[test]
+fn uncertain_is_written_in_a_signature_and_on_a_local() {
+    let ty = local_types(
+        "\
+fn how_sure(label: Uncertain<String>) -> Float:
+    return label.confidence()
+
+agent pick(ticket: String) -> Uncertain<String>:
+    return classify(ticket)
+
+agent main(ticket: String) -> Float:
+    kept: Uncertain<String> = pick(ticket)
+    fixed = how_sure(\"certain\")
+    return how_sure(kept)
+",
+    );
+    assert_eq!(ty("kept"), "Uncertain<String>");
+    assert_eq!(ty("fixed"), "Float");
+}
+
+fn refusals(body: &str) -> Vec<String> {
+    let src = format!("{DECLS}{body}");
+    let (_, _, checked) = checked_with_file(&src);
+    checked
+        .errors
+        .iter()
+        .filter(|e| matches!(e.kind, crate::errors::TypeErrorKind::UncertainNotWritableHere { .. }))
+        .map(|e| e.kind.message())
+        .collect()
+}
+
+/// Where a value crosses JSON, `Uncertain<T>` waits for the form that
+/// carries the confidence, and is refused by name until then.
+#[test]
+fn uncertain_is_refused_by_name_where_it_has_no_form_yet() {
+    let field = refusals("type Scored:\n    label: Uncertain<String>\n");
+    assert_eq!(field, ["`Uncertain<T>` cannot be written in a record or variant field yet"]);
+    let tool = refusals("tool page(priority: Uncertain<String>) -> String\n");
+    assert_eq!(tool, ["`Uncertain<T>` cannot be written in a tool's signature yet"]);
+    let prompt = refusals("prompt rate(text: String) -> Uncertain<Int>:\n    \"\"\"Rate {text}\"\"\"\n");
+    assert_eq!(prompt.len(), 1, "{prompt:?}");
+    assert!(prompt[0].contains("its answer is already uncertain"), "{prompt:?}");
+    let nested = refusals("fn f(x: List<Uncertain<String>>) -> Int:\n    return 1\n");
+    assert!(nested.is_empty(), "inside a list in a fn signature is allowed: {nested:?}");
+}
+
+/// A value has one confidence, and a grounded value carries its own.
+#[test]
+fn uncertain_is_not_nested_with_the_other_wrappers() {
+    for (written, says) in [
+        ("Uncertain<Grounded<String>>", "around `Grounded<T>`"),
+        ("Grounded<Uncertain<String>>", "inside `Grounded<...>`"),
+        ("Uncertain<Uncertain<String>>", "around `Uncertain<T>`"),
+    ] {
+        let found = refusals(&format!("fn f(x: {written}) -> Int:\n    return 1\n"));
+        assert!(found.iter().any(|m| m.contains(says)), "{written}: {found:?}");
+    }
+}

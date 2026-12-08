@@ -153,6 +153,10 @@ pub enum BuiltIn {
     /// its item and score. Nameable so a signature can return the
     /// results; only a search or a reranker constructs one.
     Ranked,
+    /// `Uncertain<T>` (confidence on values): a value that carries how
+    /// sure a model was of it. Nameable so a `fn` or an `agent` can keep
+    /// a confidence across a call; only a prompt's answer makes one.
+    Uncertain,
     /// Call: `Changed(current: Row) -> Conflict<Row>`.
     Changed,
     /// The unit case `Deleted` of `Conflict<Row>`.
@@ -312,6 +316,7 @@ impl SymbolTable {
         self.builtins.insert("Conflict".into(), BuiltIn::Conflict);
         self.builtins.insert("Embedding".into(), BuiltIn::Embedding);
         self.builtins.insert("Ranked".into(), BuiltIn::Ranked);
+        self.builtins.insert("Uncertain".into(), BuiltIn::Uncertain);
         self.builtins.insert("Changed".into(), BuiltIn::Changed);
         self.builtins.insert("Deleted".into(), BuiltIn::Deleted);
         self.builtins.insert("Taken".into(), BuiltIn::Taken);

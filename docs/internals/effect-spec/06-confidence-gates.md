@@ -149,7 +149,7 @@ agent triage(ticket: String) -> String:
 
 The gate on `page_on_call` reads the confidence of `priority.to_upper()`, which is the answer's. Until 2026-12-08 a built-in method's result dropped it on the interpreter, so that call passed the gate where `page_on_call(priority)` did not.
 
-Limits today, each to be widened ([confidence on values](../../proposals/confidence-on-values.md)): a program that calls `confidence()` runs on the interpreter, and `corvid build` refuses it by name (CV-4); `Uncertain<T>` cannot be written in a signature yet; a compiled binary's gate reads the prompt's declared confidence, not the model's own.
+Limits today, each to be widened ([confidence on values](../../proposals/confidence-on-values.md)): a program that calls `confidence()` runs on the interpreter, and `corvid build` refuses it by name (CV-4); `Uncertain<T>` is written in a `fn`'s or an `agent`'s signature and on a local, and refused by name (`E0263`) in a record field, a tool, a prompt, a route and a table until it has a JSON form; a compiled binary's gate reads the prompt's declared confidence, not the model's own.
 
 ## 8. Implementation references
 

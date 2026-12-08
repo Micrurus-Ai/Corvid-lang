@@ -399,6 +399,8 @@ impl<'a> Checker<'a> {
                 | BuiltIn::Embedding
                 // A `Ranked` comes only from a search or a reranker.
                 | BuiltIn::Ranked
+                // An `Uncertain` comes only from a prompt's answer.
+                | BuiltIn::Uncertain
                 // B03 — a `RegexMatch` comes only from the regex methods.
                 | BuiltIn::RegexMatch
                 // A `Segment` comes only from a speech model's `transcribe`.

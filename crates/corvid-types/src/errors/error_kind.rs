@@ -595,6 +595,14 @@ pub enum TypeErrorKind {
     /// `through` names the agent called there, when the call is reached
     /// through one.
     UntrustedBranchDangerousCall { callee: String, through: Option<String> },
+    /// `Uncertain<T>` written where it has no defined form (confidence
+    /// on values CV-3b). It may be written in the parameters and the
+    /// return type of a `fn` or an `agent`, and on a local. A record
+    /// field, a tool, a prompt, a route, a table and the other places a
+    /// value crosses JSON wait for the form that carries the confidence;
+    /// and it is never written around `Grounded`, `Tainted` or itself.
+    /// `place` completes "cannot be written ...".
+    UncertainNotWritableHere { place: String },
     /// A parameter refinement whose form does not fit the parameter's
     /// type, or whose bounds are inverted.
     ParamRefinementInvalid { callable: String, param: String, message: String },
@@ -953,6 +961,7 @@ impl TypeErrorKind {
             Self::InvalidCustomDimension { .. } => "E0232",
             Self::TaintedDangerousArgument { .. } => "E0115",
             Self::UntrustedBranchDangerousCall { .. } => "E0119",
+            Self::UncertainNotWritableHere { .. } => "E0263",
             Self::RefinementInvalid { .. } => "E0404",
             Self::ParamRefinementInvalid { .. } => "E0403",
             Self::ArgumentOutOfRange { .. } => "E0406",
@@ -1457,6 +1466,7 @@ impl TypeErrorKind {
                     "agent `{agent}` is marked `@grounded_pure` but {phrase}"
                 )
             }
+            Self::UncertainNotWritableHere { place } => format!("`Uncertain<T>` cannot be written {place}"),
             Self::UntrustedBranchDangerousCall { callee, through: None } => {
                 format!("untrusted content decides whether `{callee}` runs: this call is inside a branch an untrusted value chose")
             }
@@ -2030,6 +2040,10 @@ impl TypeErrorKind {
                 ),
                 _ => format!("see docs/meta/grounded-propagation-design.md §D6 for the moat contract"),
             }),
+            Self::UncertainNotWritableHere { .. } => Some(
+                "write the plain type here. A prompt's answer is already `Uncertain<T>` where it is called, and it goes wherever its plain value is wanted. `Uncertain<T>` may be written in the parameters and return type of a `fn` or an `agent`, and on a local, to keep the confidence across a call and read it with `.confidence()`"
+                    .into(),
+            ),
             Self::UntrustedBranchDangerousCall { .. } => Some(
                 "the condition derives from untrusted content (a `data: untrusted` source, or a prompt that read one), so an attacker who writes that content chooses whether this approval-requiring call happens, without touching its arguments. A branch that returns, breaks or continues early chooses what runs after it in the same way. Vouch for the decision explicitly with `trusted(...)` around the condition (greppable, reviewable), or move the call out of what the untrusted value decides"
                     .into(),
