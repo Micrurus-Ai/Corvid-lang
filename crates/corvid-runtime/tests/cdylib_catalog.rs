@@ -1969,3 +1969,82 @@ agent rows(n: Int) -> Int:
         std::mem::forget(lib);
     }
 }
+
+static NUMBERS_ECHOED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe extern "C" fn counting_number_echo(args_json: *const c_char, args_len: usize, user_data: *mut std::ffi::c_void) -> *mut c_char {
+    NUMBERS_ECHOED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    host_echo_string_arg(args_json, args_len, user_data)
+}
+
+/// A value with no JSON form (an infinite Float) written with `to_json` or
+/// passed to a tool, inside a library, returns a runtime error to the host,
+/// and the tool is never called (LF-2).
+#[test]
+fn a_value_with_no_json_form_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+tool echo_number(value: Float) -> Float
+
+pub extern "c"
+agent squared_json(x: Float) -> String:
+    return (x * x).to_json()
+
+pub extern "c"
+agent squared_echo(x: Float) -> Float:
+    return echo_number(x * x)
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let register_tool: libloading::Symbol<unsafe extern "C" fn(*const c_char, Option<CorvidToolFn>, *mut std::ffi::c_void)> =
+            lib.get(b"corvid_register_tool").expect("resolve corvid_register_tool");
+        let tool_name = CString::new("echo_number").unwrap();
+        register_tool(tool_name.as_ptr(), Some(counting_number_echo), std::ptr::null_mut());
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call("squared_json", "[1e200]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("has no JSON form"), "{text:?}");
+        assert_eq!(call("squared_json", "[3.0]"), (CorvidCallStatus::Ok, Some("\"9.0\"".to_string())), "the host is still running");
+        let (status, text) = call("squared_echo", "[1e200]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("the Float inf has no JSON form"), "{text:?}");
+        assert_eq!(NUMBERS_ECHOED.load(std::sync::atomic::Ordering::SeqCst), 0, "the tool never ran");
+        assert_eq!(call("squared_echo", "[3.0]"), (CorvidCallStatus::Ok, Some("9.0".to_string())));
+        assert_eq!(NUMBERS_ECHOED.load(std::sync::atomic::Ordering::SeqCst), 1);
+        std::mem::forget(lib);
+    }
+}

@@ -380,7 +380,16 @@ pub(super) fn lower_prompt_call(
                 arg.span,
             ));
         }
+        // A value with no JSON form (a NaN Float) may be held only while
+        // encoding, in a hoisted call in a library (LF-2).
+        let holds = runtime.outage_plan.library && checked;
+        if holds {
+            super::expr::set_runtime_may_hold(builder, module, runtime, true);
+        }
         arg_json.push(super::public_json::lower_json_encode(builder, module, runtime, shown, *value, arg.span)?);
+        if holds {
+            super::expr::set_runtime_may_hold(builder, module, runtime, false);
+        }
     }
 
     // A template's text with each placeholder filled by its argument's

@@ -65,11 +65,19 @@ pub(super) fn lower_runtime_call(
             value
         };
         super::expr::hold_parameter_refinement(builder, module, runtime, &tool.name, param, checked, holds, arg.span)?;
+        // A value with no JSON form (a NaN Float) may be held only while
+        // encoding, after the argument is lowered (LF-2).
+        if holds {
+            super::expr::set_runtime_may_hold(builder, module, runtime, true);
+        }
         if takes_secret {
             encoded.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, false, arg.span)?);
             revealed.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, true, arg.span)?);
         } else {
             encoded.push(lower_json_encode(builder, module, runtime, &param.ty, value, arg.span)?);
+        }
+        if holds {
+            super::expr::set_runtime_may_hold(builder, module, runtime, false);
         }
     }
     let store_texts = |builder: &mut FunctionBuilder, texts: &[ClValue]| {
