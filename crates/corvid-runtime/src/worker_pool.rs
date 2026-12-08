@@ -49,7 +49,13 @@ pub const GUARANTEE_ID_LEASE_EXCLUSIVITY: &str = "jobs.lease_exclusivity";
 /// without persisting (Skip — used when the executor decides the
 /// job is not its responsibility, e.g. wrong task name in a
 /// per-task pool).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its JSON form, tagged by `"outcome"` (`success`, `failure`, `wait`,
+/// `skip`), is the record a compiled program run as a durable job writes
+/// for its worker (native durable jobs ND-1), so the worker reads back the
+/// very outcome the interpreter's executor would have returned.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum JobOutcome {
     Success {
         output_kind: Option<String>,
@@ -575,5 +581,23 @@ mod tests {
         let observed: Vec<String> = observed.lock().unwrap().clone();
         assert_eq!(observed.len(), 1, "exactly one execution: {observed:?}");
         assert_eq!(counters.succeeded(), 1);
+    }
+
+    /// The record a compiled job run leaves for its worker is the outcome's
+    /// JSON form, tagged by `"outcome"`; each kind reads back as itself.
+    #[test]
+    fn a_job_outcome_has_one_json_form_that_reads_back() {
+        let wait = JobOutcome::Wait { until_ms: 60_000, reason: "the batch is running".into() };
+        assert_eq!(serde_json::to_value(&wait).unwrap(), json!({"outcome": "wait", "until_ms": 60_000, "reason": "the batch is running"}));
+        assert_eq!(serde_json::to_value(JobOutcome::Skip).unwrap(), json!({"outcome": "skip"}));
+        for outcome in [
+            wait,
+            JobOutcome::Skip,
+            JobOutcome::Success { output_kind: Some("string".into()), output_fingerprint: Some("sha256:00".into()) },
+            JobOutcome::Failure { failure_kind: "PayloadArity".into(), failure_fingerprint: "agent `a` expects 1 arguments; payload supplied 0".into(), base_delay_ms: 1_000 },
+        ] {
+            let text = serde_json::to_string(&outcome).unwrap();
+            assert_eq!(serde_json::from_str::<JobOutcome>(&text).unwrap(), outcome, "{text}");
+        }
     }
 }

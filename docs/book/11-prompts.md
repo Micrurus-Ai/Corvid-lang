@@ -331,6 +331,17 @@ agent overnight(ticket: String) -> String:
 - Called outside a durable job, a batch prompt is refused by name, because
   only a job can wait hours for it. A provider with no batch API is refused
   too. Neither is ever sent as an ordinary call at the ordinary price.
+- A compiled binary runs inside a durable job when `CORVID_JOB_QUEUE` names
+  the queue's database and `CORVID_JOB_ID` the job. It journals its calls in
+  the same rows the interpreter's worker uses, so either one is served what
+  the other already paid for. A run that waits for a batch prints no result.
+  It writes `{"outcome": "wait", "until_ms", "reason"}` to the file named by
+  `CORVID_JOB_OUTCOME`, or to standard error when that is unset, and
+  exits with status 75. Naming only one of the two variables, or a queue
+  that cannot be opened, stops the binary before it starts. The worker does
+  not launch compiled binaries yet: `corvid jobs` still runs each job on the
+  interpreter. The compiled job runner and the worker's native executor are
+  [planned](../proposals/native-durable-jobs.md).
 - A prompt that calls functions sends each model turn as its own batch: the job
   waits for the turn's answer, runs the functions it asks for, journals their
   results, then sends the next turn. Each turn has its own custom id, so none is
