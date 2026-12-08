@@ -930,6 +930,25 @@ agent main() -> Int:
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
     }
 
+    /// `value.confidence()` reads what rides on a value, which native code
+    /// does not lay out yet (confidence on values CV-4), so a program that
+    /// asks for it runs on the interpreter, refused natively by name.
+    #[test]
+    fn reading_a_confidence_is_refused_natively_by_name() {
+        let ir = crate::compile_to_ir(
+            "prompt classify(ticket: String) -> String:
+    \"Classify {ticket}\"
+
+agent main() -> Float:
+    return classify(\"x\").confidence()
+",
+        )
+        .expect("a program reading a confidence");
+        let reason = native_ability(&ir).expect_err("not native yet");
+        assert!(matches!(reason, NotNativeReason::BuiltinMethodNotNative { .. }), "{reason}");
+        assert!(reason.to_string().contains("confidence"), "{reason}");
+    }
+
     /// A prompt clause native code does not honour sends the program to the
     /// interpreter, naming the clause, instead of being dropped from the
     /// native call; an unconditional `route: _ -> model` is honoured.

@@ -196,6 +196,8 @@ Confidence is a first-class dimension with weakest-link composition. Agents can 
 
 Low-confidence paths can route into approval instead of silently pretending every model answer is equally reliable.
 
+The compiler knows which values came from a model: a prompt's answer is `Uncertain<T>`, what is computed from it stays uncertain, and a program reads the number with `value.confidence()`. On the interpreter today; native code is [planned](../proposals/confidence-on-values.md).
+
 ```corvid
 effect llm_decision:
     confidence: 0.95
