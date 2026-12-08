@@ -50,7 +50,9 @@ function git { throw 'Candidate archive installation attempted a source fallback
         curl = commands / "curl"
         curl.write_text('''#!/bin/sh
 set -eu
-while [ "$1" != -o ]; do shift; done
+# A request with no `-o` asks a download's size; answer nothing.
+while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done
+[ "$#" -ge 3 ] || exit 0
 [ "${3##*/}" = "${CORVID_TEST_ARCHIVE##*/}" ]
 cp "$CORVID_TEST_ARCHIVE" "$2"
 ''', encoding="utf-8")

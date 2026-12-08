@@ -95,7 +95,9 @@ case "$*" in
         ;;
 esac
 [ "$RESOLVE_THROUGH" = api ] || exit 22
-while [ "$1" != "-o" ]; do shift; done
+# A request with no `-o` asks a download's size; answer nothing.
+while [ "$#" -gt 0 ] && [ "$1" != "-o" ]; do shift; done
+[ "$#" -ge 3 ] || exit 0
 case "$3" in */releases/latest) cp "$RELEASE_FIXTURE" "$2";; *) exit 1;; esac
 """)
         curl.chmod(0o755)
