@@ -216,8 +216,10 @@ fn typecheck_with_everything(
         .filter_map(|d| if let Decl::Effect(e) = d { Some(e) } else { None })
         .collect();
 
+    let root_imports = modules.map(|modules| crate::effects::CostImports::for_root(modules, config));
     let mut c = Checker::new(file, resolved, modules, &registry);
     c.module_registries = Some(&module_registries);
+    c.root_imports = root_imports.as_ref();
     c.models = models;
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
@@ -470,6 +472,9 @@ fn typecheck_with_everything(
 
 struct Checker<'a> {
     file: &'a File,
+    /// The resolver's whole output for this file, for the analyses that
+    /// read a call's target from it.
+    resolved: &'a Resolved,
     symbols: &'a SymbolTable,
     bindings: &'a HashMap<Span, Binding>,
     types: HashMap<Span, Type>,
@@ -557,6 +562,9 @@ struct Checker<'a> {
     /// is `Grounded<T>`, for the pass that proves a source on every return
     /// path (`check_grounded_returns`), which cannot read a module itself.
     grounded_imported_calls: HashSet<Span>,
+    /// This file's imports, for following a call into a module: what a
+    /// branch chosen by untrusted data reaches through one.
+    root_imports: Option<&'a crate::effects::CostImports<'a>>,
 
     /// The model files the program imports, opened (B51).
     models: Option<&'a crate::model_table::ModelTable>,
@@ -944,6 +952,7 @@ impl<'a> Checker<'a> {
         }
 
         Self {
+            resolved,
             symbols: &resolved.symbols,
             bindings: &resolved.bindings,
             types: HashMap::new(),
@@ -983,6 +992,7 @@ impl<'a> Checker<'a> {
             pattern_untrusted: false,
             module_registries: None,
             grounded_imported_calls: HashSet::new(),
+            root_imports: None,
             pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,

@@ -548,6 +548,20 @@ impl<'a> Checker<'a> {
                     return Type::Unknown;
                 };
                 self.check_args_against_imported_params(name, &agent.params, args, module);
+                // Tainted methods TM-1: a branch an untrusted value chose
+                // may not reach an approval-requiring call through an
+                // agent it calls, in this file or another.
+                if self.untrusted_branch.is_some()
+                    && self.root_imports.is_some_and(|imports| {
+                        crate::effects::module_callee_needs_approval(module, &agent.name.name, DeclKind::Agent, imports)
+                    })
+                {
+                    self.errors.push(TypeError::with_guarantee(
+                        TypeErrorKind::UntrustedBranchDangerousCall { callee: name.to_string(), through: None },
+                        span,
+                        "taint.untrusted_cannot_reach_dangerous",
+                    ));
+                }
                 self.bump_effect(WeakEffect::ToolCall);
                 self.bump_effect(WeakEffect::Llm);
                 self.bump_effect(WeakEffect::Approve);

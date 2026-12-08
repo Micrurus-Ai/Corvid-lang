@@ -483,6 +483,10 @@ impl<'a> Checker<'a> {
         }
         let agent = *self.agents_by_id.get(&def_id)?;
         let mut callees = Vec::new();
+        // A call into another module is followed there: an imported
+        // dangerous tool, or an imported agent that reaches one. It was
+        // once skipped, so an agent hid such a call from this rule.
+        let mut into_module = None;
         corvid_ast::visit::walk_block(&agent.body, &mut |_| {}, &mut |expr| {
             if let Expr::Call { callee, .. } = expr {
                 if let Expr::Ident { span, .. } = &**callee {
@@ -490,8 +494,16 @@ impl<'a> Checker<'a> {
                         callees.push(*callee);
                     }
                 }
+                if into_module.is_none() {
+                    into_module = self.root_imports.and_then(|imports| {
+                        crate::effects::imported_call_needing_approval(callee, self.file, self.resolved, imports)
+                    });
+                }
             }
         });
+        if into_module.is_some() {
+            return into_module;
+        }
         for callee in callees {
             let external = self
                 .tools_by_id

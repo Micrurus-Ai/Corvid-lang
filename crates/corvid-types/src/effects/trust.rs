@@ -27,6 +27,16 @@ const APPROVAL_DERIVING_TIERS: &[&str] = &["supervisor_required", "human_require
 /// tier, return the `(effect_name, tier)` pair that drives it — the
 /// diagnostic must name both so the author can see exactly which
 /// declaration created the obligation.
+/// Whether the effect named `effect` has a trust tier that requires an
+/// approval, in `registry`. The by-name form of
+/// [`effect_row_trust_requires_approval`], for a caller that holds an
+/// effect's name and the registry of the module declaring it.
+pub fn effect_requires_approval(effect: &str, registry: &EffectRegistry) -> bool {
+    registry.get(effect).is_some_and(|profile| {
+        matches!(profile.dimensions.get("trust"), Some(DimensionValue::Name(tier)) if APPROVAL_DERIVING_TIERS.contains(&tier.as_str()))
+    })
+}
+
 pub fn effect_row_trust_requires_approval(
     effect_row: &corvid_ast::EffectRow,
     registry: &EffectRegistry,

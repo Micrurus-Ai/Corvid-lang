@@ -185,6 +185,18 @@ fn imported_effects(
         }),
     };
     let Some((module, name, kind)) = target else { return Vec::new() };
+    module_callee_effects(module, name, kind, imports, visited)
+}
+
+/// [`imported_effects`] for a callee already resolved to the `module` that
+/// declares it.
+fn module_callee_effects(
+    module: &corvid_resolve::ResolvedModule,
+    name: String,
+    kind: corvid_resolve::DeclKind,
+    imports: &super::cost::CostImports<'_>,
+    visited: &mut HashSet<(std::path::PathBuf, String)>,
+) -> Vec<(EffectRegistry, Vec<String>)> {
     if !visited.insert((module.path.clone(), name.clone())) {
         return Vec::new();
     }
@@ -233,6 +245,44 @@ fn imported_effects(
         }
     }
     found
+}
+
+/// Whether any of `effects` needs an approval where it is declared: a
+/// dangerous tool, or an effect whose trust tier requires a person.
+fn needs_approval(effects: &[(EffectRegistry, Vec<String>)]) -> bool {
+    effects.iter().any(|(registry, names)| {
+        names.iter().any(|name| name == "dangerous" || super::effect_requires_approval(name, registry))
+    })
+}
+
+/// Whether the declaration `name` of `module` reaches a call that needs an
+/// approval: itself, for a tool, or anywhere in its body and the agents it
+/// calls, across the modules they call into, for an agent. What a branch
+/// chosen by untrusted data must not reach through a call into a module
+/// (tainted methods TM-1).
+pub fn module_callee_needs_approval(
+    module: &corvid_resolve::ResolvedModule,
+    name: &str,
+    kind: corvid_resolve::DeclKind,
+    imports: &super::cost::CostImports<'_>,
+) -> bool {
+    needs_approval(&module_callee_effects(module, name.to_string(), kind, imports, &mut HashSet::new()))
+}
+
+/// The name of the call into another module that `callee` makes, when
+/// that call reaches one that needs an approval
+/// ([`module_callee_needs_approval`]).
+pub fn imported_call_needing_approval(
+    callee: &corvid_ast::Expr,
+    file: &corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+    imports: &super::cost::CostImports<'_>,
+) -> Option<String> {
+    let call = imported_call(callee, file, resolved)?;
+    needs_approval(&imported_effects(&call, imports, &mut HashSet::new())).then(|| match call {
+        ImportedCall::Use(name) => name,
+        ImportedCall::Alias { alias, name } => format!("{alias}.{name}"),
+    })
 }
 
 /// The call `callee` makes into another `.cor` module, if it is one.
