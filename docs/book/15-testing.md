@@ -39,6 +39,8 @@ corvid test
 corvid test --filter refund        # only tests whose name matches
 ```
 
+A failed comparison prints both sides under the assertion (`left:` and `right:`), for `==`, `!=` and the orderings. Write one `assert` per comparison: a combined `assert a == b and c` reports only that it was false.
+
 ## Fixtures
 
 Fixtures are typed: a parameter list and a return type, called like
