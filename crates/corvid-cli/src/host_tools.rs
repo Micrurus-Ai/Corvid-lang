@@ -76,7 +76,7 @@ fn register_cdylib_tool_handlers(ir: &IrFile, cdylib_path: &Path, command: &str)
     let mut missing_tools: Vec<String> = Vec::new();
 
     for tool in &ir.tools {
-        let symbol_name = format!("__corvid_tool_{}", tool.name);
+        let symbol_name = corvid_runtime::catalog_c_api::tool_entry_symbol(&tool.name);
         // SAFETY: dlsym for a symbol name string. The signature
         // `CorvidToolFn` is the ABI the `#[tool]` proc-macro emits — see
         // `crates/corvid-runtime/src/catalog_c_api/tool_bridge.rs::CorvidToolFn`.

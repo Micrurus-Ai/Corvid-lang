@@ -17,6 +17,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod host_tools;
 pub mod bytes_methods;
 pub mod tensor_methods;
 pub mod prompt_support;

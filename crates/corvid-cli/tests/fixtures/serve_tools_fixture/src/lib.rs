@@ -60,3 +60,33 @@ pub unsafe extern "C" fn __corvid_tool_echo_string(
         Err(_) => ptr::null_mut(),
     }
 }
+
+/// `fixture_upper(value: String) -> String`: the text in capitals. A tool
+/// only this library implements, so a test that sees its answer knows the
+/// call reached the library, not a tool a runtime archive links in (worker
+/// tools WT-2).
+///
+/// # Safety
+///
+/// As for [`__corvid_tool_echo_string`].
+#[no_mangle]
+pub unsafe extern "C" fn __corvid_tool_fixture_upper(
+    args_json: *const c_char,
+    args_len: usize,
+    _user_data: *mut c_void,
+) -> *mut c_char {
+    if args_json.is_null() {
+        return ptr::null_mut();
+    }
+    let bytes = slice::from_raw_parts(args_json as *const u8, args_len);
+    let Ok(parsed) = serde_json::from_slice::<Vec<serde_json::Value>>(bytes) else {
+        return ptr::null_mut();
+    };
+    let Some(text) = parsed.first().and_then(|value| value.as_str()) else {
+        return ptr::null_mut();
+    };
+    match CString::new(serde_json::json!(text.to_uppercase()).to_string()) {
+        Ok(c) => c.into_raw(),
+        Err(_) => ptr::null_mut(),
+    }
+}

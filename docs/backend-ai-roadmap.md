@@ -291,7 +291,7 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
       - [x] BR-2. A waiting job (`provider_wait`) releases its worker, uses no attempt, and runs again at its time with its journal. Done 2026-12-01.
       - [ ] **A worker's tools, on both tiers** ([proposal](proposals/worker-tools.md)). ND-3 runs native jobs only for programs without their own tools, and no worker loaded host tools on either tier.
         - [x] WT-1, done 2026-12-09: `corvid jobs run` and `corvid schedule run` load `tools.py` and `--with-tools-cdylib` as `corvid serve` does, through one `host_tools`. A declared tool nothing implements fails its job naming the tool and the flag.
-        - [ ] WT-2: the native runner calls tools through the registry and opens the same library, so a tool-using program can choose `[jobs] run = "native"`.
+        - [x] WT-2, done 2026-12-09: the native runner reaches the program's tools at run time from the same library (`CORVID_TOOLS_CDYLIB`, passed by the worker), so a tool-using program can choose `[jobs] run = "native"`; without the library such a worker refuses to start.
         - [ ] WT-3: the runner leaves out the bodies of actions taking a `Caller`, so such a program can build one.
 
         `corvid serve`'s durable runs are action runs, so running them natively follows native action support, the proposal's non-scope. Filed 2026-12-09 by ND-3.

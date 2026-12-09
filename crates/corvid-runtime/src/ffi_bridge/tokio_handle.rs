@@ -144,6 +144,11 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     let runtime = with_model_declarations(refuse_unread_catalog(b.build())?);
     // The local embedding models the program imports (NL-3b).
     super::model_exports::register_opened_embedders(&runtime);
+    // The program's own tools, from the library a worker names (worker
+    // tools WT-2): a job runner reaches them by name at run time.
+    if let Some(path) = std::env::var_os("CORVID_TOOLS_CDYLIB").filter(|path| !path.is_empty()) {
+        crate::catalog_c_api::open_tools_library(std::path::Path::new(&path)).map_err(|error| format!("corvid: {error}"))?;
+    }
     super::durable_job::bound_to_durable_job(runtime)
 }
 

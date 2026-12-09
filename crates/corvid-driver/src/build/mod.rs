@@ -46,7 +46,9 @@ pub fn build_native_to_disk(
 
 /// Build `source_path` into a job runner (native durable jobs ND-2): one
 /// binary that runs whichever agent its durable job names, bound to the job
-/// by `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`. It is written beside the
+/// by `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`. The program's own tools are
+/// reached at run time, from the library `CORVID_TOOLS_CDYLIB` names, so
+/// `extra_tool_libs` must be empty (worker tools WT-2). It is written beside the
 /// program's native binary as `<stem>-jobs`, with the same `corvid.toml`
 /// and models.
 pub fn build_job_runner_to_disk(
@@ -98,7 +100,16 @@ fn build_native_entry(
             // What `corvid run --target native` refuses, a native build
             // refuses too, by name and before compiling, never as a link
             // error after it.
-            if let Err(reason) = crate::native_ability::native_ability_with_tools(&ir, !extra_tool_libs.is_empty()) {
+            // A job runner reaches the program's own tools at run time,
+            // from the library its worker names (worker tools WT-2), so it
+            // links none and needs none to build.
+            if product == NativeProduct::JobRunner && !extra_tool_libs.is_empty() {
+                anyhow::bail!(
+                    "a job runner loads the program's tools when it runs, from the library its worker is started with (`corvid jobs run --with-tools-cdylib <library>`); build it without `--with-tools-lib`"
+                );
+            }
+            let tools_supplied = !extra_tool_libs.is_empty() || product == NativeProduct::JobRunner;
+            if let Err(reason) = crate::native_ability::native_ability_with_tools(&ir, tools_supplied) {
                 return Ok(NativeBuildOutput {
                     source,
                     output_path: None,

@@ -339,6 +339,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// tools differently (load-time host registration vs link-time
     /// staticlib), so each uses the dispatch that fits.
     pub tools_via_registry: bool,
+    /// The program's own tools are reached by name at run time, with no
+    /// link-time reference to their `#[tool]` entry points: a library
+    /// target's, and a job runner's (worker tools WT-2).
+    pub tools_at_run_time: bool,
     /// Per-struct-type destructors generated in `lower_file` for
     /// structs with at least one refcounted field. Missing entries
     /// mean the struct has no refcounted fields (typeinfo.destroy_fn

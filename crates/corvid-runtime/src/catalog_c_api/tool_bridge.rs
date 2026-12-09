@@ -144,11 +144,12 @@ pub unsafe extern "C" fn corvid_invoke_tool(
     // lock before invoking so a tool that itself calls back into the
     // registry (e.g. registers another tool) can't deadlock.
     let registration = {
-        let registry = registry().lock().unwrap();
-        match registry.get(&name) {
-            Some(entry) => (entry.callback, entry.user_data),
-            None => return ptr::null_mut(),
+        let mut registry = registry().lock().unwrap();
+        if !registry.contains_key(&name) && !resolve_from_tools_library(&mut registry, &name) {
+            return ptr::null_mut();
         }
+        let entry = &registry[&name];
+        (entry.callback, entry.user_data)
     };
     let (callback, user_data) = registration;
     callback(args_json, args_len, user_data as *mut c_void)
@@ -157,7 +158,47 @@ pub unsafe extern "C" fn corvid_invoke_tool(
 /// Whether a tool is registered under `name`: a linked `#[tool]` or one
 /// an embedding host registered.
 pub fn host_tool_registered(name: &str) -> bool {
-    registry().lock().unwrap().contains_key(name)
+    let mut registry = registry().lock().unwrap();
+    registry.contains_key(name) || resolve_from_tools_library(&mut registry, name)
+}
+
+/// The entry point a Rust `#[tool]` exports for the tool `name`, which a
+/// tools library is searched for: `__corvid_tool_<name>`.
+pub fn tool_entry_symbol(name: &str) -> String {
+    format!("__corvid_tool_{name}")
+}
+
+/// The tools library a compiled job runner was started with (worker tools
+/// WT-2), kept open for the life of the process: its entry points are
+/// called until exit.
+static TOOLS_LIBRARY: OnceLock<libloading::Library> = OnceLock::new();
+
+/// Open the tools library at `path` for this process. A tool with no
+/// registered implementation is then looked up there by its entry point,
+/// on its first call: the library a worker loads for the interpreter is
+/// the one its compiled jobs use, so one artifact serves both tiers.
+pub(crate) fn open_tools_library(path: &std::path::Path) -> Result<(), String> {
+    // SAFETY: loading a shared library runs its initializers in this
+    // process. The operator named it (`--with-tools-cdylib`), which is the
+    // trust boundary, as for `corvid serve`.
+    let library = unsafe { libloading::Library::new(path) }.map_err(|error| format!("the tools library `{}` cannot be opened: {error}", path.display()))?;
+    TOOLS_LIBRARY.set(library).map_err(|_| "a tools library is already open in this process".to_string())
+}
+
+/// Register `name` from the open tools library, when it exports the
+/// tool's entry point.
+fn resolve_from_tools_library(registry: &mut HashMap<String, ToolRegistration>, name: &str) -> bool {
+    let Some(library) = TOOLS_LIBRARY.get() else { return false };
+    // SAFETY: the symbol is the entry point the `#[tool]` macro emits, with
+    // the `CorvidToolFn` signature; the library stays open until exit.
+    let entry = unsafe { library.get::<CorvidToolFn>(tool_entry_symbol(name).as_bytes()) };
+    match entry {
+        Ok(entry) => {
+            registry.insert(name.to_string(), ToolRegistration { callback: *entry, user_data: 0 });
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 thread_local! {

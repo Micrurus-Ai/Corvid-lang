@@ -59,9 +59,16 @@ The same command runs `triage` on either tier, as `[jobs] run` says.
   - a job calling a Rust tool from the cdylib succeeds on the interpreter;
   - a missing tool is named when the worker starts;
   - `corvid serve`'s behavior is unchanged.
-- [ ] WT-2. The native runner calls tools through the registry and opens `CORVID_TOOLS_CDYLIB` at start. `[jobs] run = "native"` accepts a tool-using program when the library is given, and refuses it, naming the flag, when it is not. Tests:
+- [x] WT-2. The native runner calls tools through the registry and opens `CORVID_TOOLS_CDYLIB` at start. `[jobs] run = "native"` accepts a tool-using program when the library is given, and refuses it, naming the flag, when it is not. Done 2026-12-09:
+  - The runner never links the program's tools (`tools_at_run_time`). Its runtime opens the library and looks up a tool's `__corvid_tool_<name>` there on its first call. `corvid build --target=jobs --with-tools-lib` is refused.
+  - Which tools a host implements is one rule, `corvid_codegen_cl::host_tools::is_host_tool`. Native lowering and the worker's refusal both use it.
+
+  Tests:
   - the same tool-using job gives the same outcome on both tiers;
-  - a failing tool is the job's failure on both tiers.
+  - native jobs of a tool-using program need the library;
+  - a tool the library lacks fails its native job by name.
+
+  A tool's reported failure is not tested here: the fixture library cannot report one, since its `corvid_tool_failed` is its own copy of the runtime. Both tiers read it through one `call_registered_host_tool`, whose own tests cover it.
 - [ ] WT-3. The job runner leaves out the bodies of actions that take a `Caller`. An agent calling one is `NativeUnsupported`. Tests:
   - the B10-4b program, with its `claim(card, by: Caller)` action, builds a runner;
   - its plain agents run natively;

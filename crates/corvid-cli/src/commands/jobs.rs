@@ -174,7 +174,7 @@ pub(crate) fn job_worker(
     let tier = native_jobs_tier(source_path)?;
     let mut executor = crate::jobs_actions::ActionJobExecutor::new(
         ir.clone(),
-        DefaultJobRuntimeExecutor::new(ir).with_durable_queue(queue.clone()),
+        DefaultJobRuntimeExecutor::new(ir.clone()).with_durable_queue(queue.clone()),
     )?;
     match tier {
         corvid_types::JobTier::Interpreter => println!("jobs run: interpreter"),
@@ -182,9 +182,19 @@ pub(crate) fn job_worker(
             let Some(database) = queue.database_path() else {
                 anyhow::bail!("`[jobs] run = \"native\"` runs each job in its own process, which opens the queue's database; this queue is in memory");
             };
+            // A job runner reaches the program's own tools at run time, from
+            // the library this worker loads too (worker tools WT-2).
+            let needs_tools = corvid_driver::host_tool_names(&ir);
+            if !needs_tools.is_empty() && tools_cdylib.is_none() {
+                anyhow::bail!(
+                    "`[jobs] run = \"native\"`, and `{}` calls tools of its own ({}): start `{command}` with `--with-tools-cdylib <library>` that implements them",
+                    source_path.display(),
+                    needs_tools.join(", ")
+                );
+            }
             let runner = build_job_runner(source_path)?;
             println!("jobs run: native ({})", runner.display());
-            executor = executor.with_plain_jobs(Arc::new(crate::native_jobs::NativeJobExecutor::new(runner, &database)?));
+            executor = executor.with_plain_jobs(Arc::new(crate::native_jobs::NativeJobExecutor::new(runner, &database, tools_cdylib)?));
         }
     }
     let executor: Arc<dyn JobRuntimeExecutor> = Arc::new(executor);
