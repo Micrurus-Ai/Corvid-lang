@@ -170,23 +170,25 @@ pub fn run_with_target(
         }
     };
 
-    let mut scan = crate::native_ability::native_ability_with_tools(&ir, tools_lib.is_some());
+    // The reason in words, with the agent and line it was found at.
+    let mut scan: Result<(), String> =
+        crate::native_ability::native_refusal(&ir, tools_lib.is_some()).map_err(|refusal| refusal.describe(&ir, &source));
     // The command-line boundary's own rule: an entry agent that takes or
     // returns what native code cannot carry runs on the interpreter.
     if scan.is_ok() {
         if let Some(reason) = corvid_codegen_cl::native_entry_refusal(&ir) {
-            scan = Err(crate::native_ability::NotNativeReason::EntryBoundary { reason });
+            scan = Err(crate::native_ability::NotNativeReason::EntryBoundary { reason }.to_string());
         }
     }
     // A machine the code generator cannot build for runs the interpreter.
     if scan.is_ok() {
         if let Some(reason) = corvid_codegen_cl::module::host_native_refusal() {
-            scan = Err(crate::native_ability::NotNativeReason::HostNotSupported { reason });
+            scan = Err(crate::native_ability::NotNativeReason::HostNotSupported { reason }.to_string());
         }
     }
     // A connector's mock is a Corvid expression the interpreter evaluates.
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
-        scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode);
+        scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode.to_string());
     }
 
     match target {

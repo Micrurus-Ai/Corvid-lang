@@ -112,7 +112,8 @@ fn build_native_entry(
             // A job runner compiles the program without the agents that take
             // a `Caller` and those reaching one (WT-3); the rest is judged.
             let runner_program = (product == NativeProduct::JobRunner).then(|| corvid_codegen_cl::job_runner_program::job_runner_program(&ir));
-            if let Err(reason) = crate::native_ability::native_ability_with_tools(runner_program.as_ref().unwrap_or(&ir), tools_supplied) {
+            let judged = runner_program.as_ref().unwrap_or(&ir);
+            if let Err(reason) = crate::native_ability::native_refusal(judged, tools_supplied).map_err(|refusal| refusal.describe(judged, &source)) {
                 return Ok(NativeBuildOutput {
                     source,
                     output_path: None,
