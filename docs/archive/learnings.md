@@ -391,7 +391,7 @@ The storefront uses stable product keys for cart rows and native field names for
 
 The [reading-list component exercise](../book/19-browser-views.md#compare-a-local-action-with-the-save-form) builds a local page counter beside a server-owned save. A changed callback type points to the binding line in both candidate grammars. In the measured Edge trial, Enter advanced the local count and reloading reset it to zero in both grammars on both targets. The package verifier restarts each server after a malformed save and checks that the last valid title and the other two shelves survive.
 
-This is the "how to actually use Corvid" document. For the pitch, see [README.md](../../README.md). For the full feature roadmap, [FEATURES.md](../../FEATURES.md). For architecture, [ARCHITECTURE.md](../../ARCHITECTURE.md). For the build journal, [dev-log.md](dev-log.md).
+This is the "how to actually use Corvid" document. For the pitch, see [README.md](../../README.md). For what is planned, [ROADMAP.md](../../ROADMAP.md). For architecture, [ARCHITECTURE.md](../../ARCHITECTURE.md). For the build journal, [dev-log.md](dev-log.md).
 
 ---
 

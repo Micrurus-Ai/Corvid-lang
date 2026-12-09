@@ -394,7 +394,6 @@ Build on A01–A06 to support developers starting at the scale their application
 - [x] Fixed the native tool fixture path in the server integration suite. With Cargo outputs redirected to a separate directory, the original Linux run failed two tests before starting the server. All 26 server tests passed after the fixture build used its own target directory.
 
 > Phase-by-phase plan from v0.1 (complete) to v1.0 (public launch).
-> For feature definitions see [`FEATURES.md`](./FEATURES.md).
 > For architecture see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 
 **Positioning.** Corvid is a **general-purpose AI-native language**, not an agent-only DSL and not a RAG framework. Ambition: be the default choice for building AI applications end to end: agents, copilots, workflow automation, model-routed services, human-in-the-loop systems, eval pipelines, memory-backed applications, RAG, and ordinary software around them. "Best at everything" is a trap that has killed every language that tried it (PL/I, Ada, early Scala); the honest version is **narrow excellence on the moat, broad competence on table stakes, disqualified on nothing.**
