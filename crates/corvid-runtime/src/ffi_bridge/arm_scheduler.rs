@@ -56,9 +56,9 @@ pub const ARM_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The answer to the wait an arm suspended on, type-erased for the trip
 /// through the scheduler. The first resume of an arm carries `()`.
-type Answer = Box<dyn Any>;
+pub(crate) type Answer = Box<dyn Any>;
 /// What an arm waits on.
-type Waiting = Pin<Box<dyn Future<Output = Answer>>>;
+pub(crate) type Waiting = Pin<Box<dyn Future<Output = Answer>>>;
 type ArmYielder = Yielder<Answer, Waiting>;
 
 thread_local! {
@@ -117,6 +117,24 @@ pub fn wait<'a, T: 'static>(handle: &tokio::runtime::Handle, future: impl Future
     *answer
         .downcast::<T>()
         .unwrap_or_else(|_| unreachable!("an arm is resumed with the answer to the future it suspended on"))
+}
+
+/// Suspends the coroutine running now with a future that never finishes,
+/// and returns what it is resumed with: how a generator stream's body hands
+/// out an item (`generator_stream`). Its resumer never waits on the
+/// future; it reads the item and resumes the body with `()`, or with a
+/// cancellation when the stream is let go. `None` when the code running is
+/// not on a coroutine.
+pub(crate) fn suspend_for_item() -> Option<Answer> {
+    let current = CURRENT.with(Cell::get);
+    if current.is_null() {
+        return None;
+    }
+    // SAFETY: as in `wait`: the yielder belongs to the coroutine running
+    // now, on whose stack this code runs.
+    let yielder = unsafe { &*current };
+    let never: Waiting = Box::pin(std::future::pending::<Answer>());
+    Some(yielder.suspend(never))
 }
 
 /// One arm to run: what it does, and what it runs with.
@@ -211,7 +229,7 @@ fn with_observations<T>(observations: &SharedObservations, f: impl FnOnce() -> T
 
 /// An arm's pending call, polled with the arm's observation stacks in
 /// place, so the usage it records is the arm's.
-struct PolledAsArm {
+pub(crate) struct PolledAsArm {
     observations: SharedObservations,
     call: Waiting,
 }
@@ -225,7 +243,7 @@ impl Future for PolledAsArm {
     }
 }
 
-struct Arm<R> {
+pub(crate) struct Arm<R> {
     coroutine: Coroutine<Answer, Waiting, R, DefaultStack>,
     /// The arm's yielder, written by the arm when it first runs.
     yielder: Rc<Cell<*const ArmYielder>>,
@@ -237,7 +255,7 @@ struct Arm<R> {
 }
 
 impl<R: 'static> Arm<R> {
-    fn new(body: ArmBody<R>) -> Self {
+    pub(crate) fn new(body: ArmBody<R>) -> Self {
         let ArmBody { run, runtime, gate } = body;
         let stack = DefaultStack::new(ARM_STACK_BYTES)
             .unwrap_or_else(|e| panic!("corvid: could not reserve a {ARM_STACK_BYTES}-byte stack for a parallel arm: {e}"));
@@ -257,7 +275,7 @@ impl<R: 'static> Arm<R> {
 
     /// Runs the arm until it waits or ends, with its own yielder and context
     /// in place, and puts the caller's back after.
-    fn resume(&mut self, input: Answer) -> CoroutineResult<Waiting, R> {
+    pub(crate) fn resume(&mut self, input: Answer) -> CoroutineResult<Waiting, R> {
         let outer_yielder = CURRENT.with(|current| current.replace(self.yielder.get()));
         let outer = self.context.take().expect("a waiting arm holds its context").swap_in();
         let observations = self.observations.clone();
@@ -265,6 +283,22 @@ impl<R: 'static> Arm<R> {
         self.context = Some(outer.swap_in());
         CURRENT.with(|current| current.set(outer_yielder));
         step
+    }
+}
+
+impl<R> Arm<R> {
+    /// `call`, a future this arm suspended on, polled with the arm's
+    /// observation stacks in place, so the usage it records is the arm's.
+    pub(crate) fn polled_as_arm(&self, call: Waiting) -> PolledAsArm {
+        PolledAsArm { observations: self.observations.clone(), call }
+    }
+
+    /// After the arm returned: the outage it returned unwinding, if any, and
+    /// what it spent.
+    pub(crate) fn ended(&mut self) -> (Option<HeldOutage>, Spend) {
+        let context = self.context.as_mut().expect("an ended arm holds its context");
+        let failure = context.slots.take_outage();
+        (failure, self.observations.borrow().observations.spend())
     }
 }
 
