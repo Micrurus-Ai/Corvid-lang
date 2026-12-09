@@ -575,6 +575,14 @@ test smoke:
     x = 1
     assert x == 1
 
+test approved:
+    approvals: approve all
+    assert 1 == 1
+
+test denied:
+    approvals: deny all
+    assert 1 == 1
+
 test replayed from_trace "traces/golden.trace":
     assert 1 == 1
 
@@ -908,6 +916,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("fixture_decl", "test_surface"),
     ("mock_decl", "test_surface"),
     ("eval_body", "test_surface"),
+    ("check_approvals", "test_surface"),
     ("assertion", "test_surface"),
     ("http_method", "server_and_schedule"),
     ("stmt", "statements"),

@@ -38,7 +38,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
   Expected `other,other`; actual `red,red`. An imported type's variants must resolve in patterns, and a capitalized name that matches no variant must never bind silently: it is an error. Also check an unimported or misspelled variant name within one module.
 - [ ] **2. Imported variants carrying data cannot be built or matched.** `use` form done 2026-12-09: a sum type imported with `use` brings its variants, built and matched on both tiers, with exhaustiveness across files ([proposal](../proposals/imported-sum-type-variants.md)). Open, and this item is done when both are: the module form (`lib.Shade(3)`); and the language server, the browser's multi-file compile and the REPL's file import, which still resolve a file without its imported variants. With `import "./lib" use Color`, `Color.Shade(3)` fails ("<unknown> has no method Shade") and the pattern `Shade(n) -> n` fails ("undefined name Shade"). Programs of several modules cannot share sum types without a constructor helper per variant.
 - [x] **3. `Color.Blue` passes the checker and neither tier runs it.** Fixed 2026-12-09: `Color.Blue` and `Color.Shade(3)` are `E0265`, saying to write `Blue` or `Shade(...)`; the one way to name a variant is on its own, wherever its type is in scope ([proposal](../proposals/imported-sum-type-variants.md)). Interpreter: "does not yet support: bare top-level declaration reference". Native: "cranelift error: field access requires a record". The checker must never accept what no backend runs. Decide and document one way to name an imported variant, working on every tier.
-- [ ] **4. `corvid test` hangs forever on `approve`.** A test that reaches an `approve` waits on stdin for y/N; with no terminal it shows nothing and never ends, so CI hangs. A test declares its decision (for example `approvals: approve all` / `deny all`, or a mock approver), and a non-interactive run fails fast with a clear message.
+- [x] **4. `corvid test` hangs forever on `approve`.** Fixed 2026-12-09 (#395): a test or an eval starts with `approvals: approve all` or `approvals: deny all`, and one that reaches an `approve` with neither fails at once ([proposal](../proposals/test-approval-decisions.md)). A test that reaches an `approve` waits on stdin for y/N; with no terminal it shows nothing and never ends, so CI hangs. A test declares its decision (for example `approvals: approve all` / `deny all`, or a mock approver), and a non-interactive run fails fast with a clear message.
 
 ### Broken features and promises
 
@@ -79,7 +79,9 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 ### Install and release
 
-- [ ] **25. Native builds need a system C compiler** (Visual Studio Build Tools on Windows, Xcode command line tools on macOS), and the README's install section does not say so. Short term: document it. Long term: bundle a linker (zig cc, or LLD with MinGW/musl import libraries) so installing Corvid is the only step.
+- [ ] **25. Native builds need a system C compiler** (Visual Studio Build Tools on Windows, Xcode command line tools on macOS), and the README's install section does not say so.
+  - [x] Short term: document it. Done 2026-12-09: the README's install section says what runs with nothing else installed and what a native build needs on each system.
+  - [ ] Long term: bundle a linker so installing Corvid is the only step. **Decided by the owner 2026-12-09: do it.** Corvid already generates the machine code; only the final link uses the system compiler (`link.rs` and the two library link steps in `cdylib.rs`), and nothing is compiled from C at build time. What has to ship with the linker is each platform's startup and system-library files, and the runtime archive must be built to match them. A proposal first, with sizes and licences, then one platform at a time starting with Linux; the system compiler stays as the fallback when one is installed.
 - [ ] **26. Publish prebuilt binaries** for Windows x64 and Arm, macOS Arm and Intel, Linux x64 and Arm, so the installer never falls back to building from source.
 - [ ] **27. Ship a prebuilt WebAssembly runtime** so `--target=wasm` does not need rustup.
 - [ ] **28. `rust-version = "1.98"` is stricter than needed**: the workspace builds and passes tests on 1.97. Set the real minimum.
@@ -93,7 +95,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **33. Suppressed warnings**: 76 `allow(dead_code)`, 43 `allow(unused_imports)`, 38 `allow(clippy::too_many_arguments)`. Remove dead code and unused imports; replace long parameter lists with structs.
 - [ ] **34. About 250 `unwrap()` calls in runtime production code**, mostly `lock().unwrap()`. A poisoned lock crashes the user's program. Return errors or recover.
 - [ ] **35. Dozens of `#[path = "..."]` module attributes.** Use Rust's standard module layout.
-- [ ] **36. Repository root clutter**: `ROADMAP.md` (826 KB), `dev-log.md` (1.5 MB), `learnings.md` (521 KB). Move history into folders and keep short indexes in the root. `FEATURES.md` is stale: it says v0.2 is "in progress" and shows v0.1 test counts.
+- [ ] **36. Repository root clutter**: `ROADMAP.md` (826 KB), `dev-log.md` (1.5 MB), `learnings.md` (521 KB). Move history into folders and keep short indexes in the root. `FEATURES.md` is stale: it says v0.2 is "in progress" and shows v0.1 test counts. Also stale, found 2026-12-09: the README's package-manager section says no manifest exists yet, while Homebrew and Scoop manifests have been published since v0.2.0; rewrite it from what each manager installs today.
 
 ## Part B: market-readiness checks
 

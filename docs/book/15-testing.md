@@ -123,6 +123,33 @@ test output_stable:
 
 The snapshot file is committed; subsequent runs diff against it.
 
+## Approvals
+
+A test never asks a person. When its body reaches an `approve`, the test
+says what is decided, as its first line:
+
+```corvid
+tool issue_refund(id: String) -> String dangerous
+
+mock issue_refund(id: String) -> String:
+    return "refunded " + id
+
+agent refund(id: String) -> String:
+    approve IssueRefund(id)
+    return issue_refund(id)
+
+agent main() -> String:
+    return refund("o1")
+
+test refund_is_paid:
+    approvals: approve all
+    assert refund("o1") == "refunded o1"
+```
+
+`approvals: deny all` answers no to every approval instead. A test that
+reaches an `approve` with neither line fails straight away and names the
+approval and the line to add. An `eval` takes the same line.
+
 ## Mocks
 
 Use a mock to give a prompt a predictable result in an ordinary application
