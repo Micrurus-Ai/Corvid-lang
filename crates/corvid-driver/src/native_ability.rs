@@ -222,7 +222,7 @@ impl std::fmt::Display for NotNativeReason {
                 "program uses an `atomic:` block - atomic table writes run on the interpreter until native tables land (B09 P6)"
             ),
             Self::StreamLoweringNotImplemented => {
-                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over the answer of a `Stream<String>` prompt; a stream an agent returns or yields, a stream of typed items and the stream operators run on the interpreter for now (native streamed prompts NS-4, NS-6)")
+                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a prompt's stream of text or typed items, held in a local or handed back by an agent; a stream an agent yields, one a route serves, a stream in a list or a record, and the stream operators run on the interpreter for now (native streamed prompts NS-6)")
             }
             Self::TestFixtureNotNative { name } => write!(
                 f,
@@ -409,7 +409,10 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
             .any(|ty| matches!(ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(ty)) {
             return Err(NotNativeReason::UnsupportedMap);
         }
-        if matches!(agent.return_ty, Type::Stream(_)) {
+        // An agent may hand a prompt's stream to its caller (native streamed
+        // prompts NS-6a); one that yields, or a stream of another kind, is
+        // still refused.
+        if matches!(agent.return_ty, Type::Stream(_)) && !corvid_codegen_cl::native_stream_type(&agent.return_ty) {
             return Err(NotNativeReason::StreamLoweringNotImplemented);
         }
         scan_block(&agent.body, &agent.return_ty, context)?;
@@ -526,7 +529,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
     // prompts NS-2). Every other way of making a stream stays here.
     if matches!(expr.ty, Type::Stream(_))
         && !(corvid_codegen_cl::native_stream_type(&expr.ty)
-            && matches!(&expr.kind, IrExprKind::Local { .. } | IrExprKind::Call { kind: IrCallKind::Prompt { .. }, .. }))
+            && matches!(&expr.kind, IrExprKind::Local { .. } | IrExprKind::Call { kind: IrCallKind::Prompt { .. } | IrCallKind::Agent { .. }, .. }))
     {
         return Err(NotNativeReason::StreamLoweringNotImplemented);
     }
@@ -1022,11 +1025,13 @@ agent main() -> Float:
         assert!(typed("").is_ok(), "a stream of typed items runs natively");
         assert!(typed("    with repair 2\n").is_ok(), "a typed stream with a repair is answered whole natively");
         let returned = "prompt explain(topic: String) -> Stream<String>:\n    \"Explain {topic}\"\n\nagent main() -> Stream<String>:\n    return explain(\"tides\")\n";
-        assert_eq!(
-            native_ability(&crate::compile_to_ir(returned).unwrap_or_else(|e| panic!("{e:#?}"))),
-            Err(NotNativeReason::StreamLoweringNotImplemented),
-            "a stream that leaves its agent stays on the interpreter"
-        );
+        // An agent may hand a prompt's stream to its caller (NS-6a), but
+        // the entry agent has no caller in native code: the command line
+        // refuses to print a stream, by name.
+        let returned = crate::compile_to_ir(returned).unwrap_or_else(|e| panic!("{e:#?}"));
+        assert_eq!(native_ability(&returned), Ok(()), "a stream an agent returns runs natively");
+        let refusal = corvid_codegen_cl::native_entry_refusal(&returned).expect("the entry agent cannot print a stream");
+        assert!(refusal.contains("Stream"), "{refusal}");
     }
 
     /// Each form native code does not run yet is named for what it is. These
@@ -1212,8 +1217,10 @@ agent main() -> Int:
         );
     }
 
+    /// An agent returning a stream native code does not hold (here, a
+    /// stream of streams) stays on the interpreter.
     #[test]
-    fn stream_return_type_is_not_native() {
+    fn a_returned_stream_of_streams_is_not_native() {
         let span = Span::new(0, 0);
         let ir = IrFile {
             root_dir: None,
@@ -1228,7 +1235,7 @@ agent main() -> Int:
                 name: "streamer".into(),
                 extern_abi: None,
                 params: vec![],
-                return_ty: Type::Stream(Box::new(Type::String)),
+                return_ty: Type::Stream(Box::new(Type::Stream(Box::new(Type::String)))),
                 cost_budget: None,
                 wrapping_arithmetic: false,
                 is_replayable: false,

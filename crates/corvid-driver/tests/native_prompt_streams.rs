@@ -1009,3 +1009,98 @@ async fn a_stream_left_early_is_recorded_at_a_bound_on_both_tiers() {
     assert_eq!(native.1, "Moon", "native code read one piece before the loop left");
     assert_eq!(check("native", native), interpreted_prompt, "both tiers bound the same prompt");
 }
+
+/// Native streamed prompts NS-6a: an agent hands a prompt's stream to its
+/// caller, through another agent too, and the caller reads it, to its end
+/// or leaving early; a stream handed back and never read is let go. Both
+/// tiers read the same pieces and record the same calls, and the recorded
+/// run replays in the binary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_returns_a_stream_its_caller_reads_on_both_tiers() {
+    let program = "prompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nagent opened(topic: String) -> Stream<String>:\n    return explain(topic)\n\nagent passed_on(topic: String) -> Stream<String>:\n    return opened(topic)\n\nagent unread(topic: String) -> Int:\n    kept = opened(topic)\n    return 1\n\nagent main() -> String:\n    whole = \"\"\n    for piece in passed_on(\"tides\"):\n        whole = whole + piece\n    early = \"\"\n    for piece in opened(\"moons\"):\n        early = early + piece\n        break\n    return whole + \"|\" + early + \"|\" + unread(\"rain\").to_string()\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a stream an agent returns runs natively");
+
+    let traces = dir.path().join("traces");
+    let adapter = Pieces::new(&[("explain", &["Tides rise and fall.", "Moons orbit far away.", "Rain falls."])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(&traces).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "Tides rise and fall.|Moon|1");
+
+    let binary = built(&source, program, &ir);
+    let native_trace = dir.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["Tides rise and fall.", "Moons orbit far away.", "Rain falls."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the same pieces");
+    let native_calls = recorded(&native_trace);
+    // Each stream is recorded with what its reader took: the whole answer,
+    // the piece read before leaving, and nothing for the stream let go.
+    let results: Vec<&String> = native_calls["explain"].iter().filter(|entry| entry.starts_with("result")).collect();
+    assert_eq!(
+        results,
+        vec!["result \"Tides rise and fall.\" at Some([4, 8, 12, 16, 20])", "result \"Moon\" at Some([4])", "result \"\" at Some([])"],
+        "{native_calls:#?}"
+    );
+
+    let replayed = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_REPLAY_TRACE_PATH", &native_trace)
+        .env_remove("CORVID_TEST_MOCK_LLM")
+        .env_remove("CORVID_TEST_MOCK_LLM_REPLIES")
+        .output()
+        .unwrap();
+    assert!(replayed.status.success(), "{}", String::from_utf8_lossy(&replayed.stderr));
+    assert_eq!(String::from_utf8_lossy(&replayed.stdout).trim_end(), interpreted.as_ref(), "the recorded run replays");
+}
+
+/// NS-6a for a stream of typed items: an agent returns `Stream<Review>`,
+/// and its caller reads the items, on both tiers alike.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_returns_a_stream_of_typed_items_on_both_tiers() {
+    let program = "type Review:\n    title: String\n    stars: Int\n\nprompt reviews(topic: String) -> Stream<Review>:\n    \"\"\"Review {topic}\"\"\"\n\nagent opened(topic: String) -> Stream<Review>:\n    return reviews(topic)\n\nagent main() -> String:\n    out = \"\"\n    for review in opened(\"films\"):\n        out = out + review.title + \";\"\n    return out\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a returned stream of typed items runs natively");
+
+    let films = r#"{"items":[{"title":"Up","stars":5},{"title":"Cars","stars":3}]}"#;
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = Pieces::new(&[("reviews", &[films])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "Up;Cars;");
+    let interpreted_record = recorded(runtime.tracer().path());
+
+    let binary = built(&source, program, &ir);
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "reviews": [films] }).to_string())
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the same items");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers record the same calls and answers");
+}
