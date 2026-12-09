@@ -1112,11 +1112,23 @@ impl<'ir> Interpreter<'ir> {
                 read_field(t, field, expr.span).map(ExprFlow::Value)
             },
 
-            IrExprKind::UnwrapGrounded { value } => {
-                let value = match self.eval_expr(value).await?.into_value() {
+            IrExprKind::UnwrapGrounded { value: inner } => {
+                // Confidence on values CV-3c: around a value whose type is
+                // plain this is where an `Uncertain<T>` is read as its
+                // `T`, and the confidence ends. A value carrying a source
+                // is not one of those, and is unwrapped as before.
+                let ends_confidence = !matches!(inner.ty.untainted(), Type::Grounded(_));
+                let value = match self.eval_expr(inner).await?.into_value() {
                     Ok(v) => v,
                     Err(v) => return Ok(ExprFlow::Propagate(v)),
                 };
+                if ends_confidence {
+                    if let Value::Grounded(carried) = &value {
+                        if !carried.provenance.has_retrieval() {
+                            return Ok(ExprFlow::Value(carried.inner.get()));
+                        }
+                    }
+                }
                 match value {
                     Value::Grounded(grounded) => {
                         // Slice 7b semantics: discard the

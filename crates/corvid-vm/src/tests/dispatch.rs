@@ -471,7 +471,7 @@ prompt classify(input: String) -> String uses confident_model:
     calibrated
     "Classify {input}."
 
-agent run(input: String) -> String:
+agent run(input: String) -> Uncertain<String>:
     return classify(input)
 "#;
     let ir = ir_of(src);
@@ -1525,7 +1525,7 @@ prompt answer(q: String) -> String:
     ensemble [a, b, c] vote majority
     "Answer {q}."
 
-agent run(q: String) -> String:
+agent run(q: String) -> Uncertain<String>:
     return answer(q)
 "#;
     let ir = ir_of(src);
@@ -1596,7 +1596,7 @@ prompt answer(q: String) -> String:
     ensemble [a, b] vote majority
     "Answer {q}."
 
-agent run(q: String) -> String:
+agent run(q: String) -> Uncertain<String>:
     return answer(q)
 "#;
     let ir = ir_of(src);

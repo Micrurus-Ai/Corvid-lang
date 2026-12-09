@@ -61,7 +61,7 @@ impl<'a> Checker<'a> {
                     }
                     other => other,
                 };
-                self.record_if_grounded_coercion(&g_ty, &Type::Bool, guard.span());
+                self.record_condition(&g_ty, guard.span());
                 let g_ty = g_ty.certain().clone();
                 if !matches!(g_ty, Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(

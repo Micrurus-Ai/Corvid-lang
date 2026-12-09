@@ -212,6 +212,7 @@ impl<'a> Checker<'a> {
     ) -> Type {
         let registry = self.registry_of(declared_in);
         let arg_types = self.check_args_collecting_types(tool_name, params, args, false, declared_in);
+        self.callee_reads_confidence(args);
 
         // Effect check: a `dangerous` tool must have a prior matching
         // approve — and so must a tool whose composed effect row
@@ -413,6 +414,7 @@ impl<'a> Checker<'a> {
             .get(&def_id)
             .expect("prompt DefId not indexed");
         let arg_types = self.check_args_collecting_types(name, &prompt.params, args, true, None);
+        self.callee_reads_confidence(args);
         self.bump_effect(WeakEffect::Llm);
         let ret = self.type_ref_to_type(&prompt.return_ty);
         self.prompt_answer_type(&prompt.effect_row, ret, &arg_types, self.registry)
@@ -1171,6 +1173,8 @@ impl<'a> Checker<'a> {
             Type::Uncertain(inner) => {
                 if lookup.is_none() {
                     self.confidence_conversion_sites.insert(target.span());
+                    self.confidence_dropped_sites.insert(target.span());
+                    self.confidence_lost_sites.insert(target.span());
                 }
                 *inner
             }
@@ -1190,7 +1194,14 @@ impl<'a> Checker<'a> {
             let mut grounded_call = through_grounded;
             let mut tainted_call = through_tainted;
             // The confidence read out of a value is a plain number.
-            let uncertain_call = std::cell::Cell::new(through_uncertain && sig.kind != crate::builtin_methods::BuiltinMethodKind::Confidence);
+            let uncertain_call = std::cell::Cell::new(
+                through_uncertain
+                    && !matches!(
+                        sig.kind,
+                        crate::builtin_methods::BuiltinMethodKind::Confidence
+                            | crate::builtin_methods::BuiltinMethodKind::IgnoreConfidence
+                    ),
+            );
             let wrapped = |ret: Type, grounded: bool, tainted: bool| {
                 let ret = if grounded { crate::builtin_methods::grounded_method_result(ret) } else { ret };
                 let ret = if uncertain_call.get() { ret.uncertain() } else { ret };

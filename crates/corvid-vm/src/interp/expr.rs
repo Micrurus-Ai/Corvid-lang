@@ -848,6 +848,10 @@ pub(super) fn eval_builtin_method(
             span,
         )),
         // Read from the wrapped receiver, before it is read as its type.
+        IgnoreConfidence => Err(InterpError::new(
+            InterpErrorKind::Other("`ignoring_confidence()` is lowered to a conversion, never called".into()),
+            span,
+        )),
         Confidence => Err(InterpError::new(
             InterpErrorKind::Other("`confidence()` was evaluated on a value already read as its type".into()),
             span,

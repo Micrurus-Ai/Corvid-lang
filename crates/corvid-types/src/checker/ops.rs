@@ -36,8 +36,8 @@ impl<'a> Checker<'a> {
             // An `Uncertain<Bool>` decides as its `Bool` (confidence on
             // values CV-2); the confidence ends at the operator, which is
             // recorded as the conversion it is.
-            self.record_if_grounded_coercion(&lt, &Type::Bool, l.span());
-            self.record_if_grounded_coercion(&rt, &Type::Bool, r.span());
+            self.record_condition(&lt, l.span());
+            self.record_condition(&rt, r.span());
             let (lt, rt) = (lt.certain().clone(), rt.certain().clone());
             if !matches!(lt, Type::Bool | Type::Unknown) {
                 self.errors.push(TypeError::new(

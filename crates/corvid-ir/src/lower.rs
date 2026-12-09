@@ -168,6 +168,12 @@ struct Lowerer<'a> {
     /// resolve a builtin method, since `value.confidence()` exists on the
     /// wrapper and not on the value inside it.
     checked_types: &'a HashMap<Span, Type>,
+    /// Where an `Uncertain<T>` is read as its plain `T`
+    /// (`Checked.confidence_dropped_sites`): the confidence ends there.
+    /// Each is wrapped in `UnwrapGrounded` around a value whose IR type is
+    /// plain, which the interpreter runs by dropping a confidence that has
+    /// no source and native code runs as the value it already is.
+    confidence_dropped_sites: &'a std::collections::HashSet<Span>,
     /// Per-receiver-type method side-table from the
     /// resolver. `lower_file` walks `Decl::Extend` blocks and looks
     /// up each method's allocated DefId here so the IR emits methods
@@ -253,6 +259,7 @@ impl<'a> Lowerer<'a> {
             bindings: &resolved.bindings,
             types: types_without_uncertain(&checked.types),
             checked_types: &checked.types,
+            confidence_dropped_sites: &checked.confidence_dropped_sites,
             methods: &resolved.methods,
             variant_owners: &resolved.variant_owners,
             confidence_gates: HashMap::new(),
@@ -1913,6 +1920,13 @@ impl<'a> Lowerer<'a> {
         // `Grounded<T>` IR type; the wrapper's outer type is the
         // stripped inner. `@grounded_pure` (slice 9) walks for
         // `UnwrapGrounded` to fail the moat.
+        if self.confidence_dropped_sites.contains(&e.span()) && !self.grounded_coercion_sites.contains(&e.span()) {
+            return IrExpr {
+                kind: IrExprKind::UnwrapGrounded { value: Box::new(lowered) },
+                ty,
+                span: e.span(),
+            };
+        }
         if self.grounded_coercion_sites.contains(&e.span()) {
             let unwrapped_ty = match &ty {
                 Type::Grounded(inner) => inner.as_ref().clone(),
@@ -2722,6 +2736,11 @@ impl<'a> Lowerer<'a> {
                     .chain(args.iter().map(|a| self.lower_expr(a)))
                     .collect(),
             });
+        }
+        // `value.ignoring_confidence()` is the written form of the
+        // conversion lowering marks at a dropped site: one run-time form.
+        if sig.kind == corvid_types::BuiltinMethodKind::IgnoreConfidence {
+            return Some(IrExprKind::UnwrapGrounded { value: Box::new(self.lower_expr(target)) });
         }
         Some(IrExprKind::BuiltinMethod {
             kind: corvid_types::refine_builtin_method_kind(sig.kind, args),

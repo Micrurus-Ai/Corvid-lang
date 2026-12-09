@@ -58,6 +58,11 @@ pub struct Checked {
     /// or wrapped once confidence has a form of its own (CV-3), and where
     /// the gate rule looks for a confidence lost (CV-5).
     pub confidence_conversion_sites: HashSet<Span>,
+    /// The conversion sites where an `Uncertain<T>` is read as a plain
+    /// value: the confidence ends there, and lowering marks each so the
+    /// run-time value is the plain one. An argument to a tool or a prompt
+    /// is not one: the callee's gate or effect reads its confidence.
+    pub confidence_dropped_sites: HashSet<Span>,
     /// The type each type reference in this file resolved to, keyed by
     /// the reference's span. Aliases are expanded, including aliases
     /// declared in other modules. IR lowering reads its signature and
@@ -429,6 +434,23 @@ fn typecheck_with_everything(
         }
     }
 
+    // Confidence on values CV-5: in a file where an agent reaches a call
+    // gated on confidence, a model's answer read as a plain value is
+    // refused. The value would go on as a sure one, and the gate, on this
+    // tier and in a compiled binary alike, would not ask a person.
+    if !c.confidence_lost_sites.is_empty() {
+        let gate = crate::effects::analyze_effects_with_imports(file, resolved, &registry, root_imports.as_ref())
+            .into_iter()
+            .find_map(|summary| summary.confidence_gate);
+        if let Some(effect) = gate {
+            let mut sites: Vec<Span> = c.confidence_lost_sites.iter().copied().collect();
+            sites.sort_by_key(|span| (span.start, span.end));
+            for span in sites {
+                c.errors.push(TypeError::new(TypeErrorKind::ConfidenceLostBeforeGate { effect: effect.clone() }, span));
+            }
+        }
+    }
+
     // Provenance verification: check that agents returning Grounded<T>
     // actually have a provenance path from a data: grounded source.
     {
@@ -464,6 +486,7 @@ fn typecheck_with_everything(
         imported_calls: c.imported_calls,
         grounded_coercion_sites: c.grounded_coercion_sites,
         confidence_conversion_sites: c.confidence_conversion_sites,
+        confidence_dropped_sites: c.confidence_dropped_sites,
         type_refs: c.type_refs,
         secret_type_refs: c.secret_type_refs,
         local_prompts: c.local_prompts,
@@ -495,6 +518,11 @@ struct Checker<'a> {
     /// at each recorded span.
     grounded_coercion_sites: HashSet<Span>,
     confidence_conversion_sites: HashSet<Span>,
+    confidence_dropped_sites: HashSet<Span>,
+    /// The dropped sites whose value goes on as a plain one (not a
+    /// condition, which consumes it): what CV-5 refuses in a file that
+    /// gates a call on confidence.
+    confidence_lost_sites: HashSet<Span>,
     /// B06 — the span of the `Decimal` `/` being checked as the
     /// receiver of a `round_<mode>` call, the one place such a division
     /// is accepted. See `checker/decimal.rs`.
@@ -963,6 +991,8 @@ impl<'a> Checker<'a> {
             imported_calls: HashMap::new(),
             grounded_coercion_sites: HashSet::new(),
             confidence_conversion_sites: HashSet::new(),
+            confidence_dropped_sites: HashSet::new(),
+            confidence_lost_sites: HashSet::new(),
             rounded_division: None,
             type_refs: HashMap::new(),
             secret_type_refs: HashSet::new(),
@@ -1303,6 +1333,29 @@ impl<'a> Checker<'a> {
         let uncertain = |ty: &Type| ty.mentions(&|part| matches!(part, Type::Uncertain(_)));
         if (uncertain(from) || uncertain(to)) && from != to && !matches!(from, Type::Unknown) && !matches!(to, Type::Unknown) {
             self.confidence_conversion_sites.insert(span);
+        }
+        if from.is_uncertain() && !to.is_uncertain() && !matches!(to, Type::Unknown) {
+            self.confidence_dropped_sites.insert(span);
+            self.confidence_lost_sites.insert(span);
+        }
+    }
+
+    /// A condition consumes its `Bool`: an `if`, a `while`, `and`/`or` and
+    /// a `match` guard. A confidence ends there, and nothing goes on from
+    /// it as a plain value, so it is not a confidence lost before a gate.
+    pub(super) fn record_condition(&mut self, from: &Type, span: Span) {
+        self.record_if_grounded_coercion(from, &Type::Bool, span);
+        self.confidence_lost_sites.remove(&span);
+    }
+
+    /// The arguments of a tool or a prompt call are read with their
+    /// confidence: a tool's gate, and a prompt's own answer, take it from
+    /// them. The callee's parameter is plain, and the value is not
+    /// converted first.
+    pub(super) fn callee_reads_confidence(&mut self, args: &[corvid_ast::Expr]) {
+        for arg in args {
+            self.confidence_dropped_sites.remove(&arg.span());
+            self.confidence_lost_sites.remove(&arg.span());
         }
     }
 
