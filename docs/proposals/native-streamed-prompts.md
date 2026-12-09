@@ -146,7 +146,7 @@ agent main() -> String:
 - *Run the whole body first and stream its items from a list.* This breaks the point of streaming: the reader would wait for every item, a body that streams forever would never answer, and a reader that leaves early would pay for all of it.
 
 **Slices.**
-- [ ] **NS-6b-1. Generator streams in the runtime.** A coroutine-backed stream with the item, wait and end steps, the context swap, and cancellation on drop, driven from Rust closures. Tests:
+- [x] **NS-6b-1. Generator streams in the runtime.** Done 2026-12-09: `ffi_bridge/generator_stream.rs` builds each generator on an arm (`arm_scheduler::Arm`), its items passing through a slot `corvid_stream_yield` fills before it suspends (`suspend_for_item`), its waits resumed through `wait`, and a stream let go resuming it with a cancellation. A native stream reads it as `Reading::Generator`, and `corvid_stream_generate(entry, args, argc, counted)` is the entry codegen calls in NS-6b-2. What the body spends is charged where it is read when the body returns; spend as it happens is NS-6b-3. A coroutine-backed stream with the item, wait and end steps, the context swap, and cancellation on drop, driven from Rust closures. Tests:
   - items read in order;
   - waits overlapping with arms;
   - a failure raised at the reader's `next`;

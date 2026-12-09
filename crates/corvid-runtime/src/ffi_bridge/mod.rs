@@ -49,6 +49,7 @@ mod number_text;
 pub(crate) mod outage;
 mod durable_job;
 mod job_runner_exports;
+mod generator_stream;
 pub(crate) mod last_failure;
 pub(crate) mod library_lock;
 mod agent_frame_exports;

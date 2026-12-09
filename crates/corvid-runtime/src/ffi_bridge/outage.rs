@@ -402,6 +402,14 @@ pub(crate) fn hold_cancellation(message: String) {
     }
 }
 
+/// Whether the code running now is unwinding a cancellation: a parallel
+/// arm its group stopped, or a streaming agent's body whose stream was let
+/// go. Compiled code reads the outage flag instead; tests ask this.
+#[cfg(test)]
+pub(crate) fn cancellation_held() -> bool {
+    pending().as_ref().is_some_and(Held::cancelled)
+}
+
 /// Puts `slots` in place of the running code's own, and returns those.
 pub(crate) fn swap_arm_slots(slots: ArmSlots) -> ArmSlots {
     let deadlines = DEADLINES.with(|stack| std::mem::replace(&mut *stack.borrow_mut(), slots.deadlines));
