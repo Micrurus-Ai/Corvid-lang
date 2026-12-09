@@ -66,7 +66,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 ### Developer experience
 
-- [ ] **14. Failed asserts never show values.** `assert a == b` prints only "assertion evaluated to false". Show both sides.
+- [ ] **14. Failed asserts never show values.** Half done 2026-12-09: a failed comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) prints both sides. Open: the report labels every value assertion `assert <expr>`; print the assertion's source text, so a test with several says which one failed. `assert a == b` prints only "assertion evaluated to false". Show both sides.
 - [ ] **15. No blank forms.** `form_for` needs an initial record and a refined field cannot take an empty value, so forms open prefilled ("Your name"). Add an empty form or placeholders.
 - [ ] **16. The recorded-answer format is undocumented.** A sum type is written `{"tag":"variant","type":"Priority","variant":"Urgent","fields":[]}`, discoverable only from compiler tests. Document it, and have the "no recorded answer" error print the exact question and a template line to paste.
 - [ ] **17. Recorded answers load only at startup.** `corvid serve` needs a restart after adding answers. Reload on change in dev mode.
