@@ -394,6 +394,16 @@ impl ArmSlots {
     }
 }
 
+/// The line a held failure stops the program with, when one is held: a
+/// route runner that reads a stream itself, as a compiled loop does,
+/// answers the failure before it stops (native route handlers NR-4).
+pub(crate) fn held_message() -> Option<String> {
+    if corvid_outage_flag.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    pending().as_ref().map(|held| held.message.clone())
+}
+
 /// An outage taken whole out of the arm it unwound, with the deadline it
 /// belongs to, so a timeout is caught by exactly the `try` that would
 /// catch it had the call been made outside the arm.

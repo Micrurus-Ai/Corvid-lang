@@ -18,10 +18,11 @@
 //! - the record is decoded through the compiled plan.
 //!
 //! When the program records its runs (`traces:`), the run's first event names
-//! the route, as `corvid serve` records a request (`ROUTE_REQUEST_EVENT`),
-//! and the runner writes a line on standard error, [`RUN_LINE`] and the
-//! run's id, which the server returns in the `Corvid-Run` header (native
-//! route handlers NR-3).
+//! the route, as `corvid serve` records a request (`ROUTE_REQUEST_EVENT`).
+//! Once the route is selected, the runner writes a line on standard error,
+//! [`RUN_LINE`] and the run's id, empty when the run records nothing; the
+//! server returns the id in the `Corvid-Run` header (native route handlers
+//! NR-3).
 //!
 //! A value that is not of its type is answered as serve answers it, a 400
 //! with `{"error", "detail"}` and the same words: the runner prints that body
@@ -136,17 +137,18 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
 }
 
 /// Root the run at the route it serves, as `corvid serve` does, and tell the
-/// server the run's id. A program that records nothing announces nothing.
+/// server the run's id. A run that records nothing announces an empty id,
+/// so the server, which may wait for the announcement before it answers a
+/// stream, always hears one before the handler starts.
 fn announce_run(label: &str) {
-    let Some(bridge) = super::state::bridge_if_initialized() else { return };
-    let runtime = bridge.corvid_runtime();
-    let tracer = runtime.tracer();
-    if !tracer.is_enabled() {
+    let recording = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()).filter(|runtime| runtime.tracer().is_enabled());
+    let Some(runtime) = recording else {
+        eprintln!("{RUN_LINE}");
         return;
-    }
+    };
     let (method, route) = label.split_once(' ').unwrap_or(("", label));
     runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
-    eprintln!("{RUN_LINE}{}", tracer.run_id());
+    eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
 }
 
 /// Every value under each name of form-encoded `text` (a query or a form
@@ -328,4 +330,59 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
     use std::io::Write;
     let _ = std::io::stdout().flush();
     0
+}
+
+extern "C" {
+    fn corvid_release(payload: *const u8);
+}
+
+/// Answer the handler's stream as Server-Sent Events, as `corvid serve`
+/// answers a route that returns `Stream<T>` (native route handlers NR-4):
+/// each item is read as a compiled `for` reads it (`corvid_stream_next`),
+/// encoded through the item type's plan, and written as a `chunk` event the
+/// moment it arrives; the end is `completed`. A stream that fails writes
+/// `failed` with the public answer `corvid serve` gives a failure its
+/// mapping has no code for, and stops the run with the failure's message.
+/// The stream is not consumed: the caller releases it. Returns 0.
+///
+/// # Safety
+/// `stream` must be a live native stream object or null; `plan`,
+/// `plan_len` and `typeinfos` describe the item type; `counted` is 1 when
+/// an item is a counted heap value, which is released once written.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, counted: i64) -> i64 {
+    use crate::route_stream_events::{frame, CHUNK, COMPLETED, FAILED};
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let mut send = |event: &str, data: &str| {
+        let _ = out.write_all(frame(event, data).as_bytes());
+        let _ = out.flush();
+    };
+    loop {
+        let mut item = 0i64;
+        let more = unsafe { super::prompt_stream_object::corvid_stream_next(stream as *mut c_void, &mut item) };
+        if let Some(message) = super::outage::held_message() {
+            let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
+            send(FAILED, &json!({ "error": error, "detail": detail }).to_string());
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        if more == 0 {
+            send(COMPLETED, "null");
+            return 0;
+        }
+        let encoded = unsafe { super::typed_json::native_value_to_json(item, plan, plan_len, typeinfos) };
+        if counted != 0 && item != 0 {
+            unsafe { corvid_release(item as *const u8) };
+        }
+        match encoded {
+            Ok(json) => send(CHUNK, &json.to_string()),
+            Err(reason) => {
+                let (error, detail) = crate::public_failure_text::UNENCODABLE_ITEM;
+                send(FAILED, &json!({ "error": error, "detail": detail }).to_string());
+                eprintln!("corvid: a stream item did not match the route's declared item type: {reason}");
+                std::process::exit(1);
+            }
+        }
+    }
 }

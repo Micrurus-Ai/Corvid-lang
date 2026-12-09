@@ -128,6 +128,19 @@ fn emit_route_run(
     }
     let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, &refcounted, true)?
         .ok_or_else(|| CodegenError::cranelift(format!("route handler `{}` answers nothing", agent.name), agent.span))?;
+    // A stream is answered item by item as Server-Sent Events (NR-4), and
+    // released once read; the run records it as `Nothing`, as nothing of
+    // it is held whole.
+    if let Type::Stream(item) = &agent.return_ty {
+        let [plan, plan_len, table] = plan_words(builder, module, runtime, item, agent.span)?;
+        let counted = builder.ins().iconst(I64, i64::from(is_refcounted_type(item)));
+        let streamed = module.declare_func_in_func(runtime.route_streamed, builder.func);
+        builder.ins().call(streamed, &[result, plan, plan_len, table, counted]);
+        emit_release(builder, module, runtime, result);
+        let nothing = builder.ins().iconst(I64, 0);
+        super::entry::emit_trace_run_completed(builder, module, runtime, &Type::Nothing, nothing, agent.span)?;
+        return Ok(());
+    }
     let word = match builder.func.dfg.value_type(result) {
         I8 => builder.ins().uextend(I64, result),
         F64 => builder.ins().bitcast(I64, MemFlags::new(), result),
