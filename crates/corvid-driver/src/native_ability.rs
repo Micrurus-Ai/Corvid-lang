@@ -132,8 +132,8 @@ pub enum NotNativeReason {
     /// with its receiver type.
     BuiltinMethodNotNative { method: String },
     /// `Uncertain<T>` declared where it is written as JSON: a record
-    /// field, a route's response or an action's result (confidence on
-    /// values CV-6). A
+    /// field, a route's body or response, or an action's input or result
+    /// (confidence on values CV-6). A
     /// compiled value has no confidence to write until CV-4, and writing
     /// 1.0 would be a wrong answer. `place` names the declaration.
     UncertainInJson { place: String },
@@ -389,12 +389,12 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
         })
         .map(|decl| format!("the type `{}`", decl.name))
         .or_else(|| {
-            ir.servers.iter().flat_map(|server| server.routes.iter()).find(|route| uncertain(&route.response_ty)).map(|route| format!("the route `{}`", route.path))
+            ir.servers.iter().flat_map(|server| server.routes.iter()).find(|route| uncertain(&route.response_ty) || route.body_ty.as_ref().is_some_and(&uncertain)).map(|route| format!("the route `{}`", route.path))
         })
         .or_else(|| {
             ir.actions
                 .iter()
-                .find(|action| ir.agents.iter().any(|agent| agent.id == action.agent && uncertain(&agent.return_ty)))
+                .find(|action| ir.agents.iter().any(|agent| agent.id == action.agent && (uncertain(&agent.return_ty) || agent.params.iter().any(|param| uncertain(&param.ty)))))
                 .map(|action| format!("the action `{}`", action.name))
         });
     if let Some(place) = declared {
@@ -1014,6 +1014,11 @@ agent main() -> Int:
         let agent = crate::compile_to_ir(&format!("agent guess{body}:\n    return ticket\n\nagent main() -> Int:\n    return 1\n"))
             .expect("an agent returning an uncertain value");
         assert!(!matches!(native_ability(&agent), Err(NotNativeReason::UncertainInJson { .. })));
+
+        let input = crate::compile_to_ir("action take(guess: Uncertain<String>) -> String requires anyone:\n    return guess.ignoring_confidence()\n\nagent main() -> Int:\n    return 1\n")
+            .expect("an action taking an uncertain value");
+        let reason = native_ability(&input).expect_err("not native yet");
+        assert!(reason.to_string().contains("the action `take`"), "{reason}");
     }
 
     /// `value.confidence()` reads what rides on a value, which native code

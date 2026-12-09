@@ -12,9 +12,9 @@
 use super::Checker;
 use corvid_ast::{Decl, ExtendMethodKind, File, Param, TypeRef};
 
-/// A route's parameters and body are read from a request, which cannot
-/// carry a confidence yet (CV-6b). Its response can.
-const ROUTE: &str = "in a route's parameters or body yet";
+/// A route's path and query are text in a URL, which has no place for a
+/// confidence. Its body and its response are JSON and carry one (CV-6).
+const ROUTE: &str = "in a route's path or query: a URL carries no confidence; take it in the body";
 
 impl<'a> Checker<'a> {
     pub(super) fn record_signature_types(&mut self, file: &File) {
@@ -52,7 +52,8 @@ impl<'a> Checker<'a> {
                             self.record(query, Some(ROUTE), &mut refused);
                         }
                         if let Some(body) = &route.body_ty {
-                            self.record(body, Some(ROUTE), &mut refused);
+                            // Read from `{"value", "confidence"}` (CV-6b).
+                            self.record(body, None, &mut refused);
                         }
                         // A response writes `{"value", "confidence"}` (CV-6a).
                         self.record(&route.response.ty, None, &mut refused);

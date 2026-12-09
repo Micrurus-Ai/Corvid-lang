@@ -560,3 +560,34 @@ action fixed(ticket: String) -> Uncertain<String> requires anyone:
     let (status, reply) = post_json(&app, "/actions/fixed", &json!({ "ticket": "x" }), &[]);
     assert_eq!((status, &reply), (200, &json!({ "value": "low", "confidence": 1.0 })));
 }
+
+/// CV-6b: an action's input and a route's body declared `Uncertain<T>`
+/// are sent as the value with its confidence, and the program reads the
+/// confidence that was sent. A bare value is a 400 naming the shape.
+#[test]
+fn an_action_and_a_route_body_read_an_uncertain_value_with_its_confidence() {
+    let source = r#"action how_sure(guess: Uncertain<String>) -> Float requires anyone:
+    return guess.confidence()
+
+traces: none
+
+server desk:
+    route POST "/how-sure" body Uncertain<String> -> json Float:
+        return body.confidence()
+"#;
+    let app = serve(source, |_| {});
+    let pair = json!({ "value": "urgent", "confidence": 0.4 });
+
+    let (status, reply) = post_json(&app, "/actions/how_sure", &json!({ "guess": pair }), &[]);
+    assert_eq!((status, &reply), (200, &json!(0.4)));
+
+    let (status, reply) = post_json(&app, "/actions/how_sure", &json!({ "guess": "urgent" }), &[]);
+    assert_eq!(status, 400, "{reply}");
+    assert!(reply.to_string().contains("`value` and `confidence`"), "{reply}");
+
+    let (status, reply) = post_json(&app, "/how-sure", &pair, &[]);
+    assert_eq!((status, &reply), (200, &json!(0.4)));
+
+    let (status, reply) = post_json(&app, "/how-sure", &json!("urgent"), &[]);
+    assert_eq!(status, 400, "{reply}");
+}

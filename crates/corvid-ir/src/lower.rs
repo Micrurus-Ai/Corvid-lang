@@ -812,7 +812,7 @@ impl<'a> Lowerer<'a> {
                 })
                 .collect(),
             query_ty: r.query_ty.as_ref().map(|t| self.type_ref_to_type(t)),
-            body_ty: r.body_ty.as_ref().map(|t| self.type_ref_to_type(t)),
+            body_ty: r.body_ty.as_ref().map(|t| self.type_ref_keeping_confidence(t)),
             form_encoded: r.form_encoded,
             response_kind: r.response.kind,
             response_ty: self.type_ref_keeping_confidence(&r.response.ty),
@@ -1375,11 +1375,18 @@ impl<'a> Lowerer<'a> {
             extern_abi: a.extern_abi.map(|abi| match abi {
                 ExternAbi::C => IrExternAbi::C,
             }),
-            params: self.lower_params(&a.params),
-            // An action's result leaves the program as JSON, so its
-            // declared `Uncertain<T>` is kept and written with its
-            // confidence, as a route's response is (CV-6b). Any other
-            // agent's result is read as its `T`.
+            // An action's inputs arrive, and its result leaves, as JSON,
+            // so a declared `Uncertain<T>` is kept on them and crosses
+            // with its confidence, as a route's body and response do
+            // (CV-6b). Any other agent's are read as their `T`.
+            params: if a.action.is_some() {
+                self.keep_uncertain.set(true);
+                let params = self.lower_params(&a.params);
+                self.keep_uncertain.set(false);
+                params
+            } else {
+                self.lower_params(&a.params)
+            },
             return_ty: if a.action.is_some() {
                 self.type_ref_keeping_confidence(&a.return_ty)
             } else {
