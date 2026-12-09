@@ -30,5 +30,5 @@ Before this, `main.cor` could not write `Shade(3)` or match `Shade(n)`: the type
 
 Limits today:
 
-- Through a module name (`import "./colors" as colors`), `colors.Red` does not work yet.
+- Through a module name (`import "./colors" as colors`), write `colors.Red` and `colors.Shade(3)`: see [a module's variants are written through its name](2026-12-09-variants-through-a-module.md).
 - The editor's live checking and the REPL's file import do not see imported variants yet; `corvid check`, `run`, `build` and `serve` do.

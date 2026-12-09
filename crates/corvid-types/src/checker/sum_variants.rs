@@ -8,10 +8,11 @@
 //! module that owns it. Construction, patterns and exhaustiveness all
 //! ask here, so the two cases cannot drift apart.
 
-use super::Checker;
+use super::{Checker, ImportedCallKind, ImportedCallTarget};
+use crate::errors::{TypeError, TypeErrorKind};
 use crate::types::Type;
-use corvid_ast::{Decl, SumVariant, TypeDecl, TypeRef};
-use corvid_resolve::{DefId, ResolvedModule};
+use corvid_ast::{Decl, Expr, Ident, Span, SumVariant, TypeDecl, TypeRef};
+use corvid_resolve::{Binding, DeclKind, DefId, ResolvedModule};
 
 /// A variant, the sum type it belongs to, and the module that declares
 /// it (`None` for this file).
@@ -54,6 +55,94 @@ impl<'a> Checker<'a> {
         let owner = self.imported_named_type(module, target.export.def_id, &target.export.name);
         let (decl, _) = self.type_decl_of(&owner)?;
         Some(VariantOf { owner, variant: decl.variants.get(imported.index as usize)?, module: Some(module) })
+    }
+
+    /// `Color.Blue` or `Color.Shade(3)`: a variant written through its
+    /// type's name. That is not a form: a variant is written on its own
+    /// wherever its type is in scope. Left unrefused, an imported type's
+    /// name typed as unknown, a field of unknown was unknown, and the
+    /// program passed the checker and failed on both tiers. Reports the
+    /// error and answers the type, so nothing else is reported for it;
+    /// `None` when `target.name` is anything else.
+    pub(super) fn refuse_variant_through_its_type(&mut self, target: &Expr, name: &Ident, span: Span) -> Option<Type> {
+        let Expr::Ident { name: type_name, .. } = target else { return None };
+        let Some(Binding::Decl(id)) = self.bindings.get(&type_name.span).cloned() else { return None };
+        let ty = match self.symbols.get(id).kind {
+            DeclKind::Type => Type::Struct(id),
+            DeclKind::ImportedUse => {
+                let modules = self.module_resolution?;
+                let target = modules.lookup_imported_use(&type_name.name)?;
+                if !matches!(target.export.kind, DeclKind::Type) {
+                    return None;
+                }
+                let module = modules.lookup_by_path(&target.module_path)?;
+                self.imported_named_type(module, target.export.def_id, &target.export.name)
+            }
+            _ => return None,
+        };
+        let (decl, _) = self.type_decl_of(&ty)?;
+        let variant = decl.variants.iter().find(|variant| variant.name.name == name.name)?;
+        let write = if variant.fields.is_empty() { name.name.clone() } else { format!("{}(...)", name.name) };
+        self.errors.push(TypeError::new(
+            TypeErrorKind::VariantThroughItsType { type_name: type_name.name.clone(), variant: name.name.clone(), write },
+            span,
+        ));
+        Some(ty)
+    }
+
+    /// The sum type in the module imported as `alias` that declares a
+    /// variant called `name`, public or not, and the variant's index.
+    pub(super) fn type_declaring_variant(&self, alias: &str, name: &str) -> Option<(&'a ResolvedModule, &'a TypeDecl, usize)> {
+        let module = self.module_resolution?.modules.get(alias)?;
+        module.file.decls.iter().find_map(|decl| match decl {
+            Decl::Type(ty) => ty.variants.iter().position(|variant| variant.name.name == name).map(|index| (module, ty, index)),
+            _ => None,
+        })
+    }
+
+    /// `lib.Red`: the variant `name` of a public sum type the module
+    /// imported as `alias` declares, and what lowering needs to build
+    /// or match it. A module imported whole brings its types' variants
+    /// under its alias, as `use` brings them bare.
+    pub(super) fn variant_in_module(&mut self, alias: &str, name: &str) -> Option<(VariantOf<'a>, ImportedCallTarget)> {
+        let (module, decl, index) = self.type_declaring_variant(alias, name)?;
+        let export = module.exports.get(&decl.name.name).filter(|export| export.kind == DeclKind::Type)?;
+        let owner = self.imported_named_type(module, export.def_id, &export.name);
+        let target = ImportedCallTarget {
+            module_path: module.path.to_string_lossy().into_owned(),
+            def_id: export.def_id,
+            name: name.to_string(),
+            kind: ImportedCallKind::Variant { index: index as u32 },
+        };
+        Some((VariantOf { owner, variant: &decl.variants[index], module: Some(module) }, target))
+    }
+
+    /// The name to report as private for `alias.name`: a variant is
+    /// never public or private itself, its type is.
+    pub(super) fn private_member_name(&self, alias: &str, name: &str) -> String {
+        self.type_declaring_variant(alias, name).map_or_else(|| name.to_string(), |(_, decl, _)| decl.name.name.clone())
+    }
+
+    /// The variant a module-qualified pattern names (`lib.Red`,
+    /// `lib.Shade(n)`), recorded for lowering under the variant name's
+    /// span. Reports why when there is none.
+    pub(super) fn module_variant_pattern(&mut self, alias: &Ident, name: &Ident) -> Option<VariantOf<'a>> {
+        let kind = match self.module_resolution {
+            None => TypeErrorKind::CorvidImportNotYetResolved { alias: alias.name.clone(), name: name.name.clone() },
+            Some(modules) if !modules.modules.contains_key(&alias.name) => TypeErrorKind::UnknownImportAlias { alias: alias.name.clone() },
+            Some(_) => match self.variant_in_module(&alias.name, &name.name) {
+                Some((found, target)) => {
+                    self.imported_calls.insert(name.span, target);
+                    return Some(found);
+                }
+                None => match self.type_declaring_variant(&alias.name, &name.name) {
+                    Some((_, decl, _)) => TypeErrorKind::ImportedDeclIsPrivate { alias: alias.name.clone(), name: decl.name.name.clone() },
+                    None => TypeErrorKind::ModuleHasNoVariant { alias: alias.name.clone(), name: name.name.clone() },
+                },
+            },
+        };
+        self.errors.push(TypeError::new(kind, alias.span.merge(name.span)));
+        None
     }
 
     /// Whether `variant_id` is a variant at all, local or imported.

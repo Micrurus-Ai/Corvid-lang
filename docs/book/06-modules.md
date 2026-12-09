@@ -124,6 +124,22 @@ added in `colors.cor` makes `describe` incomplete at compile time.
 two imported types bring a variant of the same name, or one clashes with
 a name the file declares, the import is refused (`E0329`).
 
+A module imported whole gives the same variants through its name, to
+build them and to match them:
+
+```corvid-fragment
+import "./colors" as colors
+
+fn describe(c: colors.Color) -> String:
+    return match c:
+        colors.Red -> "red"
+        colors.Blue -> "blue"
+        colors.Shade(n) -> "shade " + n.to_string()
+
+agent main() -> String:
+    return describe(colors.Shade(3))
+```
+
 ## Importing from packages
 
 Package imports use `corvid://` URIs resolved through the package

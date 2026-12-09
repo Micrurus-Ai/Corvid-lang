@@ -180,6 +180,24 @@ impl<'a> Parser<'a> {
                 if name == "_" {
                     return Ok(Pattern::Wildcard { span: name_span });
                 }
+                // `lib.Red`, `lib.Shade(n)`: a variant of a sum type the
+                // module imported as `lib` declares.
+                let (module, name, name_span) = if matches!(self.peek(), TokKind::Dot) && matches!(self.peek_ahead(1), TokKind::Ident(_)) {
+                    self.bump(); // .
+                    let (variant, variant_span) = self.expect_ident()?;
+                    (Some(Ident::new(name, name_span)), variant, variant_span)
+                } else {
+                    (None, name, name_span)
+                };
+                if module.is_some() && matches!(self.peek(), TokKind::At | TokKind::LBrace) {
+                    return Err(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: describe_token(self.peek()),
+                            expected: "a variant of the module: `lib.Red` or `lib.Shade(n)`".into(),
+                        },
+                        span: self.peek_span(),
+                    });
+                }
                 match self.peek() {
                     // `x @ pattern` — bind the whole value, then narrow.
                     TokKind::At => {
@@ -207,9 +225,10 @@ impl<'a> Parser<'a> {
                             }
                         }
                         self.expect(TokKind::RParen, "`)` after variant pattern fields")?;
-                        let span = name_span.merge(self.prev_span());
+                        let span = start.merge(self.prev_span());
                         Ok(Pattern::Variant {
                             name: Ident::new(name, name_span),
+                            module,
                             args,
                             span,
                         })
@@ -268,7 +287,8 @@ impl<'a> Parser<'a> {
                     // binds).
                     _ => Ok(Pattern::Name {
                         name: Ident::new(name, name_span),
-                        span: name_span,
+                        module,
+                        span: start.merge(name_span),
                     }),
                 }
             }

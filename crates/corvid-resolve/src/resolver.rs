@@ -1088,6 +1088,15 @@ impl Resolver {
         use corvid_ast::Pattern;
         match pattern {
             Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
+            // `lib.Red`, `lib.Shade(n)`: a variant of a sum type another
+            // module declares. The checker finds it through the module;
+            // nothing here is a name of this file, and nothing binds.
+            Pattern::Name { module: Some(_), .. } => {}
+            Pattern::Variant { module: Some(_), args, .. } => {
+                for arg in args {
+                    self.resolve_pattern(arg);
+                }
+            }
             Pattern::Name { name, .. } => {
                 if let Some(def_id) = self.symbols.lookup_def(&name.name) {
                     if self.symbols.get(def_id).kind == DeclKind::Variant {

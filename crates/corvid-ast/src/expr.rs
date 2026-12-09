@@ -289,7 +289,16 @@ pub enum Pattern {
     /// A bare name. The RESOLVER disambiguates: if it resolves to a
     /// sum-type unit variant (or builtin `None`), it is a variant
     /// pattern; otherwise it BINDS the scrutinee.
-    Name { name: Ident, span: Span },
+    ///
+    /// `module` is the import alias of `lib.Red`: the variant `Red` of a
+    /// sum type the module `lib` declares. Such a name is always a
+    /// variant, which the checker finds through the module.
+    Name {
+        name: Ident,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        module: Option<Ident>,
+        span: Span,
+    },
     /// `x @ pattern` — bind the whole value, then narrow.
     At {
         name: Ident,
@@ -298,8 +307,11 @@ pub enum Pattern {
     },
     /// `Approved(p1, ...)` — sum variant with payload subpatterns;
     /// also `Some(p)`, `Ok(p)`, `Err(p)`.
+    /// `module` is the import alias of `lib.Shade(n)`.
     Variant {
         name: Ident,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        module: Option<Ident>,
         args: Vec<Pattern>,
         span: Span,
     },

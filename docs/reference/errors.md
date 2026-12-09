@@ -116,6 +116,8 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0262` | `TypeErrorKind::PromptPlaceholderTypo` | A brace in a prompt's template that is a near miss of one of its parameters, such as `{nmae}` beside `name` (prompt placeholder typos PT-1). Every other brace is text, so the model would be sent the typo. |
 | `E0263` | `TypeErrorKind::UncertainNotWritableHere` | `Uncertain<T>` written where it has no defined form (confidence on values CV-3b, CV-6a). It may be written in the parameters and the return type of a `fn` or an `agent`, on a local, in a record or variant field and as a route's response. A tool, a prompt, a route's parameters and body, and a table wait for their form; and it is never written around `Grounded` or itself. `place` completes "cannot be written ...". |
 | `E0264` | `TypeErrorKind::ConfidenceLostBeforeGate` | An `Uncertain<T>` read as its plain `T` in a file where a call is gated on confidence (confidence on values CV-5). The value would go on as a sure one, and a gate it reaches later would not ask a person. `effect` is the gating effect. A condition, and an argument to a tool or a prompt, are not such a place. |
+| `E0265` | `TypeErrorKind::VariantThroughItsType` | `Color.Blue` or `Color.Shade(3)`: a variant written through its type's name. A variant is written on its own; `write` is the form. |
+| `E0266` | `TypeErrorKind::ModuleHasNoVariant` | `lib.Blue` in a pattern, where no sum type of the module imported as `lib` has a variant `Blue`. |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one (schedule policy SP-1). `missing` names each line. |
 
 ## E03xx: Names and imports

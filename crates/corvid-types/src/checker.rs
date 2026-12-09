@@ -105,6 +105,9 @@ pub struct ImportedCallTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportedCallKind {
     Type,
+    /// A variant of the sum type `def_id` names, written `lib.Red` or
+    /// `lib.Shade(3)`, in an expression or a pattern.
+    Variant { index: u32 },
     Tool,
     Prompt,
     Agent,

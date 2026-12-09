@@ -73,7 +73,7 @@ The resolver handles one file at a time and learns only that `Color` is "somethi
 ## Slices
 
 - **IV-1.** `use` brings the variants: steps 1 to 4 for the bare form, construction and patterns, exhaustiveness, both tiers. The name-clash error. Rewrites the test from item 1 that expects `E0328` for an imported `Red`.
-- **IV-2.** The module form: `lib.Red`, `lib.Shade(4)` in expressions and patterns, and the "is private" message gone (item 19).
+- **IV-2 (built 2026-12-09).** The module form: `lib.Red`, `lib.Shade(4)` in expressions and patterns, and the "is private" message gone (item 19).
 - **IV-3.** `Color.Blue` refused by the checker with the right form (item 3), for an imported type and for a local one alike.
 
 ## Found while mapping, to fix in these slices
