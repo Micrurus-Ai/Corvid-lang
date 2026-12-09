@@ -87,6 +87,7 @@ mod act_cmd;
 mod act_remote;
 mod act_run;
 mod action_calls;
+mod host_tools;
 mod jobs_actions;
 mod native_jobs;
 mod request_text;
