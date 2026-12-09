@@ -67,7 +67,16 @@ pub(super) fn define_streaming_entries(
                 });
             }
             let body = module.declare_func_in_func(body_id, builder.func);
+            // The agent's own `@budget` holds the body as it spends, on the
+            // coroutine's observation stack (NS-6b-3b), as a caller's budget
+            // scope holds an ordinary agent's call.
+            if let Some(bound) = agent.cost_budget {
+                emit_budget_scope_begin(&mut builder, module, runtime, bound, agent.span)?;
+            }
             let call = builder.ins().call(body, &args);
+            if agent.cost_budget.is_some() {
+                emit_budget_scope_end(&mut builder, module, runtime);
+            }
             // The body returns a null stream when it ends; anything else is
             // a stream it made and handed back, which nothing reads.
             if let Some(&returned) = builder.inst_results(call).first() {

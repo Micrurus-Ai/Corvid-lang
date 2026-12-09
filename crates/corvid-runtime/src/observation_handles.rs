@@ -231,6 +231,20 @@ pub struct Spend {
     pub tokens_out: u64,
 }
 
+impl Spend {
+    /// What was spent after `earlier`, a spend this one grew from.
+    pub(crate) fn since(&self, earlier: &Spend) -> Spend {
+        Spend {
+            cost: match (self.cost, earlier.cost) {
+                (Some(now), Some(then)) => now.checked_sub(&then).ok(),
+                _ => None,
+            },
+            tokens_in: self.tokens_in.saturating_sub(earlier.tokens_in),
+            tokens_out: self.tokens_out.saturating_sub(earlier.tokens_out),
+        }
+    }
+}
+
 impl Default for Spend {
     fn default() -> Self {
         Self { cost: Some(Decimal::ZERO), tokens_in: 0, tokens_out: 0 }

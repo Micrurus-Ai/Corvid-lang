@@ -39,6 +39,8 @@ corvid test
 corvid test --filter refund        # only tests whose name matches
 ```
 
+A failed comparison prints both sides under the assertion (`left:` and `right:`), for `==`, `!=` and the orderings. Write one `assert` per comparison: a combined `assert a == b and c` reports only that it was false.
+
 ## Fixtures
 
 Fixtures are typed: a parameter list and a return type, called like
@@ -206,6 +208,8 @@ test recorded_ticket from_trace "recording.jsonl":
 Run `corvid test main.cor` in a fresh process
 without the recording environment. A missing fixture or changed model
 input fails the test.
+
+A mock can replace a tool or prompt the test file imported with `use`. It must match the imported declaration's signature, and it answers every call to it, including calls made inside the module that declares it. A mock applies to the tests of the file it is written in.
 
 ## CI integration
 

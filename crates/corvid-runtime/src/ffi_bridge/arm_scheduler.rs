@@ -293,6 +293,11 @@ impl<R> Arm<R> {
         PolledAsArm { observations: self.observations.clone(), call }
     }
 
+    /// What the arm has spent so far.
+    pub(crate) fn spend_so_far(&self) -> Spend {
+        self.observations.borrow().observations.spend()
+    }
+
     /// After the arm returned: the outage it returned unwinding, if any, and
     /// what it spent.
     pub(crate) fn ended(&mut self) -> (Option<HeldOutage>, Spend) {
