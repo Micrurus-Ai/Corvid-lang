@@ -3040,8 +3040,12 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_mock(&self, m: &MockDecl) -> IrMock {
-        let target_id = match self.bindings.get(&m.target.span) {
-            Some(Binding::Decl(def_id)) => self.remap_def_id(*def_id),
+        // A mock of a tool or prompt imported with `use` stands in for
+        // the declaration in its own module, by the id the merged program
+        // gave it, so every call to it meets the mock.
+        let target_id = match (self.imported_calls.get(&m.target.span), self.bindings.get(&m.target.span)) {
+            (Some(imported), _) => self.remap_imported_target(imported),
+            (None, Some(Binding::Decl(def_id))) => self.remap_def_id(*def_id),
             _ => corvid_types::UNRESOLVED_DEF_ID,
         };
         IrMock {
