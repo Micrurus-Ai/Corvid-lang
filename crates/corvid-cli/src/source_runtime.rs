@@ -15,10 +15,15 @@ use std::sync::Arc;
 
 /// The runtime for checks of `path`, answering prompts from `answers`
 /// when given, before any provider.
-pub(crate) fn source_runtime(path: &Path, answers: Option<Arc<RecordedAnswers>>) -> Runtime {
+///
+/// It reaches what `corvid run` reaches: the project's file root, HTTP
+/// allowlist, embedder and MCP servers are installed by the one function
+/// `corvid run` uses.
+pub(crate) fn source_runtime(path: &Path, answers: Option<Arc<RecordedAnswers>>) -> anyhow::Result<Runtime> {
     let trace_dir = path.parent().unwrap_or_else(|| Path::new(".")).join("target").join("trace");
     let builder = Runtime::builder()
         .approver(Arc::new(UndeclaredCheckApprover))
         .tracer(Tracer::open(&trace_dir, corvid_driver::fresh_run_id()));
-    apply_model_wiring(builder, answers).build()
+    let builder = corvid_driver::apply_project_policies(builder, path)?;
+    Ok(apply_model_wiring(builder, answers).build())
 }

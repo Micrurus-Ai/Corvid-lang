@@ -85,7 +85,7 @@ pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool, upd
     let answers = (!live).then(|| {
         std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::new(corvid_driver::answers_dir_for(path)))
     });
-    let runtime = crate::source_runtime::source_runtime(path, answers);
+    let runtime = crate::source_runtime::source_runtime(path, answers)?;
     let source = std::fs::read_to_string(path).ok();
     let tokio = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -170,7 +170,7 @@ fn run_source_evals(
         let dotenv_start = input.parent().unwrap_or_else(|| Path::new("."));
         load_dotenv_walking(dotenv_start);
         let answers = corvid_driver::load_recorded_answers(input).map_err(anyhow::Error::msg)?;
-        let runtime = crate::source_runtime::source_runtime(input, answers);
+        let runtime = crate::source_runtime::source_runtime(input, answers)?;
         let source = std::fs::read_to_string(input).ok();
         let tokio = tokio::runtime::Builder::new_current_thread()
             .enable_all()

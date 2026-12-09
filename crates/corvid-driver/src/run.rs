@@ -398,32 +398,18 @@ fn run_via_interpreter_tier(
     run_entry_with_runtime(path, ir, args, rt)
 }
 
-/// The runtime a program runs on in the interpreter tier from the
-/// command line: the stdin approver, the trace, the project's io, http,
-/// rag and MCP policy, the connector mode and env-driven models. `None`
-/// when the connector startup check refused, with the refusals printed.
-/// `corvid run` and `corvid act` both build it here.
-pub fn interpreter_runtime(
-    path: &Path,
-    ir: &IrFile,
-    connector_mode: Option<corvid_ast::ConnectorMode>,
-) -> Result<Option<Runtime>, anyhow::Error> {
-    let trace_dir = trace_dir_for(path);
-    let tracer = Tracer::open(&trace_dir, corvid_runtime::fresh_run_id())
-        .with_redaction(RedactionSet::from_env());
-
-    let mut builder = Runtime::builder()
-        .approver(std::sync::Arc::new(StdinApprover::new()))
-        .tracer(tracer);
+/// What a project's `corvid.toml` and environment say a program at
+/// `path` may reach, installed on a runtime: the model catalog, the file
+/// root, browser tools, the HTTP allowlist, the embedder and the MCP
+/// servers. Every command that runs a program's code installs them here,
+/// so `corvid test` and `corvid eval` reach what `corvid run` reaches.
+/// They once built a runtime without them, and every file read or write
+/// in a test was refused as if no file root were configured.
+pub fn apply_project_policies(mut builder: corvid_runtime::RuntimeBuilder, path: &Path) -> Result<corvid_runtime::RuntimeBuilder, anyhow::Error> {
     // The model catalog (`[llm.models.*]`, which overrides declared prices)
-    // is the program's project's, wherever `corvid run` is started from.
+    // is the program's project's, wherever the command is started from.
     if let Some(dir) = std::fs::canonicalize(path).ok().and_then(|source| source.parent().map(Path::to_path_buf)) {
         builder = builder.model_catalog_root(dir);
-    }
-    #[cfg(feature = "python")]
-    if !ir.tools.is_empty() {
-        let tools = corvid_runtime::python_tools::install_python_tools(path)?;
-        builder = builder.tool_registry(tools);
     }
 
     // Slice 33S1b: install the [io] root policy parsed from
@@ -451,11 +437,37 @@ pub fn interpreter_runtime(
     }
 
     // Slice 46f: configured MCP servers (untrusted by default —
-    // approval-gated through the StdinApprover installed above).
+    // approval-gated through the runtime's approver).
     let mcp_servers = load_mcp_servers(path);
     if !mcp_servers.is_empty() {
         builder = builder.mcp_servers(mcp_servers);
     }
+    Ok(builder)
+}
+
+/// The runtime a program runs on in the interpreter tier from the
+/// command line: the stdin approver, the trace, the project's io, http,
+/// rag and MCP policy, the connector mode and env-driven models. `None`
+/// when the connector startup check refused, with the refusals printed.
+/// `corvid run` and `corvid act` both build it here.
+pub fn interpreter_runtime(
+    path: &Path,
+    ir: &IrFile,
+    connector_mode: Option<corvid_ast::ConnectorMode>,
+) -> Result<Option<Runtime>, anyhow::Error> {
+    let trace_dir = trace_dir_for(path);
+    let tracer = Tracer::open(&trace_dir, corvid_runtime::fresh_run_id())
+        .with_redaction(RedactionSet::from_env());
+
+    let mut builder = Runtime::builder()
+        .approver(std::sync::Arc::new(StdinApprover::new()))
+        .tracer(tracer);
+    #[cfg(feature = "python")]
+    if !ir.tools.is_empty() {
+        let tools = corvid_runtime::python_tools::install_python_tools(path)?;
+        builder = builder.tool_registry(tools);
+    }
+    builder = apply_project_policies(builder, path)?;
 
     // Slice 52g-3c: select the connector execution mode (immutable for
     // the process). A program that declares connectors then refuses to
