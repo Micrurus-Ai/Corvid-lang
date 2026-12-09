@@ -929,6 +929,13 @@ pub(crate) fn cmd_serve(
     // banner below can still see the IR for the 33Q9 approval-label
     // check.
     let state_for_banner = state.clone();
+    // A path no route declares, or a method its route does not declare,
+    // answers with the public failure envelope, in the words the built
+    // server's wrapper uses (`build/server_render.rs`); the native route
+    // parity test (`tests/native_routes.rs`) holds the two together.
+    app = app
+        .fallback(|| async { no_route(StatusCode::NOT_FOUND, "not_found", "no route answers this path") })
+        .method_not_allowed_fallback(|| async { no_route(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "method not allowed") });
     if access_log {
         app = app.layer(axum::middleware::from_fn(log_request));
     }
@@ -1048,6 +1055,11 @@ pub(crate) fn cmd_serve(
         }
     })?;
     Ok(0)
+}
+
+/// The answer to a request no route takes: `{"error", "detail"}`.
+fn no_route(status: StatusCode, error: &str, detail: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response()
 }
 
 async fn log_request(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
