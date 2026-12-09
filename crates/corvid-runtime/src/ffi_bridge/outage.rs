@@ -229,21 +229,47 @@ pub(crate) fn fail_stop(message: String, stop: LibraryStop) {
 }
 
 /// Integer arithmetic failed inside a library call (library failures LF-3):
-/// `kind` 1 is an overflow, 2 a division by zero or the one overflowing
-/// division, 3 a remainder by zero. Inside a call a host made through the
+/// `kind` 1 is an overflow (the smallest Int divided by -1 included), 2 a
+/// division by zero, 3 a modulo by zero, 4 a Float that cannot become an
+/// Int. The words are the interpreter's. Inside a call a host made through the
 /// catalog the failure is held, and the test the expansion placed after
 /// the operation unwinds before its result is used; anywhere else the
 /// program stops, as `corvid_runtime_overflow` stops it.
 #[no_mangle]
 pub extern "C" fn corvid_library_arithmetic_failed(kind: i64) {
-    let what = match kind {
+    fail_stop(format!("corvid: runtime error: {}", arithmetic_failure(kind)), LibraryStop::Error);
+}
+
+/// What an arithmetic failure of `kind` is, in words. The one table for
+/// a program and a library, numbered as the code generator numbers them.
+fn arithmetic_failure(kind: i64) -> &'static str {
+    match kind {
         1 => "integer overflow",
-        2 => "division by zero or integer overflow in a division",
-        3 => "remainder by zero",
+        2 => "division by zero",
+        3 => "modulo by zero",
         4 => "expected a finite Float within Int range",
         _ => "integer arithmetic failed",
-    };
-    fail_stop(format!("corvid: runtime error: {what}"), LibraryStop::Error);
+    }
+}
+
+/// A compiled program's arithmetic failed: say what failed and on which
+/// line of the source, and stop. `line` is 0 when the compiler could not
+/// give one (the operation is in an imported module, or the program was
+/// not compiled from source text). The program printed one sentence for
+/// every cause, with no line.
+#[no_mangle]
+pub extern "C" fn corvid_runtime_fail(kind: i64, line: i64) {
+    eprintln!("{}", arithmetic_failure_message(kind, line));
+    std::process::exit(1);
+}
+
+fn arithmetic_failure_message(kind: i64, line: i64) -> String {
+    let what = arithmetic_failure(kind);
+    if line > 0 {
+        format!("corvid: runtime error: {what}, at line {line}")
+    } else {
+        format!("corvid: runtime error: {what}")
+    }
 }
 
 /// A list index out of bounds inside a library call (LF-3b), held as

@@ -151,7 +151,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
         corvid_types::EffectRegistry::from_decls_with_config(&effect_decls, config);
     // The reply schemas are measured from the program lowered as a build
     // lowers it, with its modules, before the contract adds imported types.
-    let ir = super::lower_driver_file(&file, &resolved, &outcome.result, Some(std::path::Path::new(source_path_for_contract)))?;
+    let ir = super::lower_driver_file(&file, &resolved, &outcome.result, Some(std::path::Path::new(source_path_for_contract)), source)?;
     let mut file = file;
     super::contract_types::include_exchange_types(
         &mut file,

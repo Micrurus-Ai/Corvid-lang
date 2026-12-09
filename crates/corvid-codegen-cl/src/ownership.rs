@@ -113,7 +113,10 @@ pub fn analyze(ir: IrFile) -> (IrFile, HashMap<DefId, AgentSummary>) {
 
     let out = IrFile {
         root_dir: ir.root_dir,
-        agent_sources: Default::default(),
+        // Carried through, so lowering can say where a run-time error
+        // is: this pass once dropped the agents' files.
+        agent_sources: ir.agent_sources,
+        line_starts: ir.line_starts,
         import_fingerprint: ir.import_fingerprint,
         imports: ir.imports,
         types: ir.types,
