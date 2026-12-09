@@ -1,6 +1,6 @@
 # Market readiness
 
-Set by the owner 2026-12-09, from a full review and test of Corvid at commit `ec3c232`. This page is the list. Work goes in the order of the parts. Each P0 and P1 item is its own pull request with a regression test that fails before the fix and passes after. Each new feature has its own proposal in `docs/proposals/`, a dev-log entry, a roadmap line and a pull request. Where an item changes documented behaviour, the docs change in the same pull request.
+Set by the owner 2026-12-09, from a full review and test of Corvid at commit `ec3c232`. This page is the list. Work goes in the order of the parts. Each item under "Wrong results" and "Broken features and promises" is its own pull request with a regression test that fails before the fix and passes after. Each new feature has its own proposal in `docs/proposals/`, a dev-log entry, a roadmap line and a pull request. Where an item changes documented behaviour, the docs change in the same pull request.
 
 The rename of `fn` to `calc`, the new lambdas and the calc features are a separate project: [pure functions as a headline feature](../proposals/pure-functions-as-a-headline.md). Nothing here repeats it; a task that depends on it says so in its proposal.
 
@@ -8,7 +8,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 ## Part A: bugs and issues
 
-### P0: wrong results (before anything else)
+### Wrong results (before anything else)
 
 - [ ] **1. An imported unit-variant pattern silently matches everything.** In a module that imports a sum type, `Red ->` binds a catch-all name instead of testing the variant: no error, no warning, a wrong answer on both tiers.
 
@@ -40,7 +40,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **3. `Color.Blue` passes the checker and neither tier runs it.** Interpreter: "does not yet support: bare top-level declaration reference". Native: "cranelift error: field access requires a record". The checker must never accept what no backend runs. Decide and document one way to name an imported variant, working on every tier.
 - [ ] **4. `corvid test` hangs forever on `approve`.** A test that reaches an `approve` waits on stdin for y/N; with no terminal it shows nothing and never ends, so CI hangs. A test declares its decision (for example `approvals: approve all` / `deny all`, or a mock approver), and a non-interactive run fails fast with a clear message.
 
-### P1: broken features and promises
+### Broken features and promises
 
 - [ ] **5. The flagship demos need real Google credentials.** `corvid serve` refuses a program with an `identity` block until `CORVID_OAUTH_GOOGLE_CLIENT_ID` is set, which blocks the README's main example (`examples/project_board`), every approval route and every assistant (MCP) feature in local development. Add a built-in local development sign-in (pick a user and role on a local page), available only in dev mode and refused in production builds.
 - [ ] **6. `corvid verify --corpus` fails on any project of several modules.** It checks each file without resolving imports. It also reported an agent's `@budget` as unbounded where `corvid check` accepted it, and prints raw Rust debug structs. Resolve imports as `corvid check` does, and print readable errors.
@@ -63,7 +63,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **12. Native builds refuse real apps without saying why.** The server app was refused with "program calls a builtin method on Int, which native code does not run yet", naming neither the method nor the line. Name both. Track native parity for common builtins and the `Caller` parameter.
 - [ ] **13. Native runtime errors give no cause or location.** Overflow in a native binary prints "integer overflow, division by zero, or index out of bounds" with no line; the interpreter points at the line. Report the actual cause and the source location.
 
-### P2: developer experience
+### Developer experience
 
 - [ ] **14. Failed asserts never show values.** `assert a == b` prints only "assertion evaluated to false". Show both sides.
 - [ ] **15. No blank forms.** `form_for` needs an initial record and a refined field cannot take an empty value, so forms open prefilled ("Your name"). Add an empty form or placeholders.
@@ -77,14 +77,14 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Pick one.
 - [ ] **24. Constant overflow (`9223372036854775807 + 1`) is caught only when run.** Covered by Phase 3 of the calc project; ticked there.
 
-### P3: install and release
+### Install and release
 
 - [ ] **25. Native builds need a system C compiler** (Visual Studio Build Tools on Windows, Xcode command line tools on macOS), and the README's install section does not say so. Short term: document it. Long term: bundle a linker (zig cc, or LLD with MinGW/musl import libraries) so installing Corvid is the only step.
 - [ ] **26. Publish prebuilt binaries** for Windows x64 and Arm, macOS Arm and Intel, Linux x64 and Arm, so the installer never falls back to building from source.
 - [ ] **27. Ship a prebuilt WebAssembly runtime** so `--target=wasm` does not need rustup.
 - [ ] **28. `rust-version = "1.98"` is stricter than needed**: the workspace builds and passes tests on 1.97. Set the real minimum.
 
-### P4: code health
+### Code health
 
 - [ ] **29. CI installs rustfmt and clippy and never runs them.** 367 files are not rustfmt-formatted (11,684 diffs) and clippy warns even in the small front-end crates. One cleanup, then `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` in CI.
 - [ ] **30. `corvid-runtime` has 466 `unsafe` blocks, 52 `// SAFETY:` comments and 220 exported C functions.** Add `#![deny(clippy::undocumented_unsafe_blocks)]` and document each block.
@@ -104,11 +104,11 @@ Built as repeatable checks, run again before every release, each result recorded
 - [ ] **39. Performance benchmarks.** Requests per second and latency for `corvid serve`, cold start, compile time for a generated project of 1,000 files, native against interpreter speed, memory use; compared with an equivalent FastAPI and Node.js service. Done when they run in CI, results are tracked over time, and a claim such as "roughly Rust speed" links to a benchmark that proves it or is removed.
 - [ ] **40. External security review.** A review scope covering sign-in and sessions, CSRF, approvals, delegation grants, the MCP endpoint, secrets handling and the 220 exported C functions. Done when the scope is ready for an outside reviewer and threat-model notes exist for each area.
 - [ ] **41. Stability promise.** `docs/stability.md`: what may change between 0.x releases, how long deprecated syntax keeps working, how breaking changes are announced, how `corvid fmt` migrates code. Done when it is published and the `fn` to `calc` migration follows it.
-- [ ] **42. Launch gates.** A `corvid launch-check` script or CI job that fails unless every P0 item is fixed, every README and book example runs with one command and no credentials, the tour demos pass, and the browser playground (item 48) loads the curated examples. Done when the gate runs in CI on every release branch.
+- [ ] **42. Launch gates.** A `corvid launch-check` script or CI job that fails unless every item under "Wrong results" is fixed, every README and book example runs with one command and no credentials, the tour demos pass, and the browser playground (item 48) loads the curated examples. Done when the gate runs in CI on every release branch.
 
 ## Part C: language gaps that block real apps
 
-- [ ] **43. Modules.** Beyond the P0 fixes: a suite of programs of several modules sharing records, sum types (with and without data), aliases, effects, tools and mocks across files, run on every tier; and the planned `public import ... use ...` re-export. Done when a 10-module example app passes on the interpreter and natively.
+- [ ] **43. Modules.** Beyond the fixes under "Wrong results": a suite of programs of several modules sharing records, sum types (with and without data), aliases, effects, tools and mocks across files, run on every tier; and the planned `public import ... use ...` re-export. Done when a 10-module example app passes on the interpreter and natively.
 - [ ] **44. User-defined generics.** Planned for after v1.0 today. Write the proposal now (type variables in the checker, monomorphization in every backend, interaction with effects, `Grounded<T>` and refinements), and decide whether a minimal version (generic calcs and records) ships before v1.0. Done when the proposal is decided and recorded.
 - [ ] **45. Native code for real apps.** Programs that use tables run only on the interpreter, and servers often cannot build natively. Bring tables, the `Caller` parameter and the common builtins to native. Done when `examples/project_board` and the help desk app build and serve natively with results identical to the interpreter's.
 - [ ] **46. Frontend components.** UI is built by concatenating HTML strings today. Design a typed component model: typed props and local state, reactive updates, events bound to declared actions, escaping by default. Done when the project board is rewritten with components and no HTML strings, and the proposal states how components compose with actions, permissions and streaming.
