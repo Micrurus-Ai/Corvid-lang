@@ -14,4 +14,4 @@ E0328: `Redd` is not a variant in scope; did you mean `Red`?
 
 In a pattern, a name that starts with a capital letter tests for a variant. A name that starts with a lowercase letter binds the value, and `_` matches anything.
 
-If the variant belongs to a type you imported from another file, you get the same error for now: imported variants cannot be named in a pattern yet. Until they can, match in the file that declares the type.
+A variant of a type you imported with `use` is in scope with the type: see [a sum type you import brings its variants](2026-12-09-imported-variants.md).

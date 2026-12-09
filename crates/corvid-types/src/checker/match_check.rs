@@ -274,28 +274,13 @@ impl<'a> Checker<'a> {
                         self.check_variant_pattern_owner(def_id, scrut_ty, name.span);
                         // Subpatterns against the variant's declared
                         // field types.
-                        let field_refs: Vec<corvid_ast::TypeRef> = self
-                            .variant_owners
-                            .get(&def_id)
-                            .copied()
-                            .and_then(|(owner, idx)| {
-                                self.types_by_id.get(&owner).map(|td| {
-                                    td.variants
-                                        .get(idx as usize)
-                                        .map(|v| {
-                                            v.fields
-                                                .iter()
-                                                .map(|f| f.ty.clone())
-                                                .collect::<Vec<_>>()
-                                        })
-                                        .unwrap_or_default()
-                                })
-                            })
-                            .unwrap_or_default();
-                        let field_tys: Vec<Type> = field_refs
-                            .iter()
-                            .map(|t| self.type_ref_to_type(t))
-                            .collect();
+                        // Read in the module that declares the variant.
+                        let field_tys: Vec<Type> = match self.variant_of(def_id) {
+                            Some(found) => {
+                                found.variant.fields.iter().map(|field| self.field_type_in(&field.ty, found.module)).collect()
+                            }
+                            None => Vec::new(),
+                        };
                         if args.len() != field_tys.len() {
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::ArityMismatch {
@@ -465,11 +450,11 @@ impl<'a> Checker<'a> {
     }
 
     fn check_variant_pattern_owner(&mut self, variant_id: corvid_resolve::DefId, scrut_ty: &Type, span: Span) {
-        let Some((owner, _)) = self.variant_owners.get(&variant_id).copied() else {
+        let Some(owner) = self.variant_of(variant_id).map(|found| found.owner) else {
             return;
         };
         match scrut_ty {
-            Type::Struct(id) if *id == owner => {}
+            scrutinee if *scrutinee == owner => {}
             Type::Unknown => {}
             other => {
                 self.errors.push(TypeError::new(
@@ -508,8 +493,8 @@ impl<'a> Checker<'a> {
             return;
         }
         let missing: Option<String> = match scrut_ty {
-            Type::Struct(owner) => {
-                let Some(ty_decl) = self.types_by_id.get(owner).copied() else {
+            Type::Struct(_) | Type::ImportedStruct(_) => {
+                let Some((ty_decl, _)) = self.type_decl_of(scrut_ty) else {
                     return;
                 };
                 if ty_decl.variants.is_empty() {
@@ -633,7 +618,7 @@ impl<'a> Checker<'a> {
         match pattern {
             Pattern::Name { name, .. } => {
                 if let Some(Binding::Decl(id)) = self.bindings.get(&name.span) {
-                    if self.variant_owners.contains_key(id) {
+                    if self.is_variant(*id) {
                         return Some(name.name.clone());
                     }
                 }

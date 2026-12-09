@@ -559,6 +559,8 @@ struct Checker<'a> {
     methods: &'a HashMap<DefId, HashMap<String, MethodEntry>>,
     /// Sum-type side-table (45h): variant DefId -> (owner, index).
     variant_owners: &'a HashMap<DefId, (DefId, u32)>,
+    /// The variants this file has through sum types it imports with `use`.
+    imported_variants: &'a HashMap<DefId, corvid_resolve::ImportedVariantOwner>,
 
     /// Replay-pattern side-table from the resolver. Gives the
     /// `DefId` (for prompt/tool resolutions) or the `Approve`
@@ -1008,6 +1010,7 @@ impl<'a> Checker<'a> {
             models_by_id: models,
             methods: &resolved.methods,
             variant_owners: &resolved.variant_owners,
+            imported_variants: &resolved.imported_variants,
             replay_pattern_bindings: &resolved.replay_pattern_bindings,
             module_resolution,
             registry,
@@ -1414,6 +1417,7 @@ mod fn_check;
 mod struct_literal_check;
 mod match_check;
 mod match_coverage;
+mod sum_variants;
 mod expr;
 mod fan_out;
 pub use fan_out::FAN_OUT_MAX_LIMIT;

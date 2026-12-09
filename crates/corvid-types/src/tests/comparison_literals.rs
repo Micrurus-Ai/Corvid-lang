@@ -100,3 +100,16 @@ fn a_float_literal_with_an_exponent_is_a_float() {
     // It is not an Int.
     assert!(!errors("agent f() -> Int:\n    return 1e3\n").is_empty());
 }
+
+/// Exhaustiveness ends for a type that contains itself: a column every
+/// arm takes whole is not taken apart, layer inside layer, for ever.
+#[test]
+fn a_match_over_a_type_that_contains_itself_is_checked() {
+    let node = "type Node:\n    value: Int\n    next: Option<Node>\n\n";
+    let whole = format!("{node}agent f(found: Result<Node, String>) -> Int:\n    return match found:\n        Ok(node) -> node.value\n        Err(reason) -> 0\n");
+    assert_eq!(errors(&whole), Vec::<String>::new());
+    let inside = format!("{node}agent f(found: Option<Node>) -> Int:\n    return match found:\n        Some(node) -> node.value\n        None -> 0\n");
+    assert_eq!(errors(&inside), Vec::<String>::new());
+    let missing = format!("{node}agent f(found: Option<Node>) -> Int:\n    return match found:\n        Some(node) -> node.value\n");
+    assert!(!errors(&missing).is_empty(), "`None` is not covered");
+}

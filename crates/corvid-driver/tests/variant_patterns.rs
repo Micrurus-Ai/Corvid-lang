@@ -1,8 +1,9 @@
 //! A capitalized name standing alone in a `match` pattern tests for a
 //! variant. One that is not a variant in scope is a compile error and
 //! never binds the value: bound, it matched every value, so a misspelled
-//! variant, or one from an imported type, gave a wrong answer with no
-//! error on either tier (market readiness, item 1).
+//! variant, or one from an imported type before those came into scope,
+//! gave a wrong answer with no error on either tier (market readiness,
+//! item 1).
 
 use corvid_driver::compile_to_ir_with_config_at_path;
 use std::path::Path;
@@ -27,18 +28,28 @@ fn a_misspelled_variant_is_an_error_that_names_the_near_one() {
     assert!(found[0].starts_with("[E0328]") && found[0].contains("`Redd` is not a variant") && found[0].contains("did you mean `Red`?"), "{found:#?}");
 }
 
-/// The program of the report: before, it compiled and answered `red,red`.
+/// A variant of an imported type is in scope with its type (see
+/// `imported_sum_types.rs`), so a misspelling of one is this error too,
+/// with the imported variant as the suggestion.
 #[test]
-fn a_variant_of_an_imported_type_is_never_a_catch_all() {
+fn a_misspelled_variant_of_an_imported_type_names_the_near_one() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("lib.cor"),
-        "public type Color:\n    | Red\n    | Blue\n    | Shade(n: Int)\n\npublic fn blue() -> Color:\n    return Blue\n\npublic fn shade(n: Int) -> Color:\n    return Shade(n)\n",
-    )
-    .unwrap();
-    let main = "import \"./lib\" use Color, shade, blue\n\nfn name(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        _ -> \"other\"\n\nagent main() -> String:\n    return name(blue()) + \",\" + name(shade(4))\n";
+    std::fs::write(dir.path().join("lib.cor"), "public type Color:
+    | Red
+    | Blue
+").unwrap();
+    let main = "import \"./lib\" use Color
+
+fn name(c: Color) -> String:
+    return match c:
+        Bleu -> \"blue\"
+        _ -> \"other\"
+
+agent main() -> String:
+    return name(Red)
+";
     let found = errors(dir.path(), main);
-    assert!(found.iter().any(|e| e.starts_with("[E0328]") && e.contains("`Red` is not a variant")), "{found:#?}");
+    assert!(found.iter().any(|e| e.starts_with("[E0328]") && e.contains("did you mean `Blue`?")), "{found:#?}");
 }
 
 /// What still binds, and what still tests: a lowercase name binds the

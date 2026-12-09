@@ -1412,21 +1412,13 @@ impl<'a> Checker<'a> {
         name: &str,
         args: &[Expr],
     ) -> Type {
-        let Some((owner_id, idx)) = self.variant_owners.get(&variant_id).copied() else {
+        let Some(found) = self.variant_of(variant_id) else {
             for a in args {
                 let _ = self.check_expr(a);
             }
             return Type::Unknown;
         };
-        let Some(ty_decl) = self.types_by_id.get(&owner_id).copied() else {
-            for a in args {
-                let _ = self.check_expr(a);
-            }
-            return Type::Struct(owner_id);
-        };
-        let Some(variant) = ty_decl.variants.get(idx as usize) else {
-            return Type::Struct(owner_id);
-        };
+        let (variant, declared_in, owner) = (found.variant, found.module, found.owner);
         if args.len() != variant.fields.len() {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ArityMismatch {
@@ -1440,7 +1432,7 @@ impl<'a> Checker<'a> {
         for (i, arg) in args.iter().enumerate() {
             if let Some(field) = variant.fields.get(i) {
                 self.check_constant_refinement(name, field, arg);
-                let field_ty = self.type_ref_to_type(&field.ty);
+                let field_ty = self.field_type_in(&field.ty, declared_in);
                 let arg_ty = self.check_expr_as(arg, Some(&field_ty));
                 if !arg_ty.is_assignable_to(&field_ty) {
                     self.errors.push(TypeError::new(
@@ -1456,7 +1448,7 @@ impl<'a> Checker<'a> {
                 let _ = self.check_expr(arg);
             }
         }
-        Type::Struct(owner_id)
+        owner
     }
 
     pub(super) fn check_struct_constructor(

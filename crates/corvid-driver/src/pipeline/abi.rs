@@ -124,7 +124,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
     };
     let (file, parse_errs) = parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
-    let resolved = resolve(&file);
+    let resolved = crate::modules::resolve_at_path(&file, std::path::Path::new(source_path_for_contract), open_source);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let outcome = super::typecheck_with_sources(
         &file,
