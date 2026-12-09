@@ -43,7 +43,7 @@ impl<'a> Checker<'a> {
             // above); a `Float` slot takes it when a `Float` holds it
             // exactly; anywhere else it is refused, never rounded.
             Expr::Literal { value: Literal::Float { value, text }, span }
-                if !text.contains('.') && !matches!(expected, Some(Type::Decimal)) =>
+                if text.bytes().all(|digit| digit.is_ascii_digit()) && !matches!(expected, Some(Type::Decimal)) =>
             {
                 if matches!(expected, Some(Type::Float)) && format!("{value:.0}") == *text {
                     Type::Float

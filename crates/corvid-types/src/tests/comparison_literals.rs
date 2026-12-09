@@ -68,3 +68,18 @@ fn an_empty_list_beside_a_list_takes_its_type() {
     let found = errors("agent f(items: List<Int>) -> List<String>:\n    return [] + items\n");
     assert!(!found.is_empty(), "{found:?}");
 }
+
+/// A literal with an exponent is a `Float` wherever a `Float` is, and is
+/// not taken for a whole number too large for `Int`.
+#[test]
+fn a_float_literal_with_an_exponent_is_a_float() {
+    for src in [
+        "agent f() -> Float:\n    return 1e9\n",
+        "agent f() -> Float:\n    x: Float = 2.5e-3\n    return x * 1E3\n",
+        "agent f(x: Float) -> Bool:\n    return x < 1e-9\n",
+    ] {
+        assert_eq!(errors(src), Vec::<String>::new(), "{src}");
+    }
+    // It is not an Int.
+    assert!(!errors("agent f() -> Int:\n    return 1e3\n").is_empty());
+}

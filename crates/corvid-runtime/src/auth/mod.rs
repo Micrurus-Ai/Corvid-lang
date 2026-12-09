@@ -45,6 +45,15 @@ pub struct SessionAuthRuntime {
 }
 
 impl SessionAuthRuntime {
+    /// Whether the sign-in store answers, for a server's readiness check.
+    pub fn check_readiness(&self) -> Result<(), RuntimeError> {
+        self.conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .query_row("select exists(select 1 from auth_sessions limit 1)", [], |_| Ok(()))
+            .map_err(|err| RuntimeError::Other(format!("sign-in store unavailable: {err}")))
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, RuntimeError> {
         let conn = Connection::open(path.as_ref())
             .map_err(|err| RuntimeError::Other(format!("failed to open auth db: {err}")))?;

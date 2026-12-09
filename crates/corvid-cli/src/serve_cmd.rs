@@ -67,6 +67,7 @@ use crate::request_text::{coerce_str_to_value, urlencoded_record};
 mod answered_calls;
 mod action_runs;
 mod durable_runs;
+mod decision_claims;
 pub(crate) mod held_requests;
 mod activity_log;
 mod actions;
@@ -136,6 +137,9 @@ struct ServeState {
     /// handlers on the queued path; drained on either `/approve`
     /// (re-executed) or `/deny` (discarded).
     held_requests: Arc<held_requests::HeldRequests>,
+    /// The approvals a reviewer's decision is being made on right now, so
+    /// a held request runs for one decision only.
+    decision_claims: Arc<decision_claims::DecisionClaims>,
     /// Action runs a caller follows with `Prefer: respond-async` (live
     /// fan-out progress FP-2), by run ID.
     action_runs: action_runs::Runs,
@@ -672,6 +676,7 @@ pub(crate) fn cmd_serve(
         runtime,
         approval_queue,
         held_requests,
+        decision_claims: Arc::default(),
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
@@ -685,7 +690,23 @@ pub(crate) fn cmd_serve(
 
     let mut app: Router<Arc<ServeState>> = Router::new()
         .route("/healthz", on(MethodFilter::GET, || async { StatusCode::OK }))
-        .route("/readyz", on(MethodFilter::GET, || async { StatusCode::OK }))
+        // Ready means the stores a request needs answer: the approval
+        // queue, and the sign-in store when the program has one. `/healthz`
+        // says only that the process is up.
+        .route(
+            "/readyz",
+            on(MethodFilter::GET, |State(state): State<Arc<ServeState>>| async move {
+                let queue = state.approval_queue.check_readiness();
+                let sign_in = state.auth_context.as_ref().map_or(Ok(()), |ctx| ctx.auth.check_readiness());
+                match queue.and(sign_in) {
+                    Ok(()) => StatusCode::OK.into_response(),
+                    Err(error) => {
+                        eprintln!("corvid serve: not ready: {error}");
+                        (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": "not_ready" }))).into_response()
+                    }
+                }
+            }),
+        )
         // Admin endpoints (`E0-serve-5`). Read-only at the slice MVP
         // boundary; the transition surface (POST .../approve|deny) is
         // a follow-up. Hidden under `/__approvals` so they cannot
@@ -2358,6 +2379,12 @@ async fn approve_approval(
             Err(resp) => return resp,
         };
 
+    // One decision at a time: the held request must run for one approval
+    // only, and a denial must not land while an approval is running it.
+    let Some(_claim) = state.decision_claims.claim(&id) else {
+        return decision_in_progress(&id);
+    };
+
     // The queue's own authorization runs BEFORE the held request does: the
     // request's side effect cannot be undone, so an approval past its
     // expiry, or one delegated to someone else, must never run it. The
@@ -2553,6 +2580,20 @@ async fn approve_approval(
 /// approval denied; the server transitions the queue record and
 /// drops the pending invocation. No re-execution happens. 404 if
 /// the approval doesn't exist, 409 if already decided.
+/// 409 for a decision that arrives while another is being made on the
+/// same approval. The caller reads the approval again to see how it ended.
+fn decision_in_progress(id: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(serde_json::json!({
+            "error": "decision_in_progress",
+            "id": id,
+            "detail": "another decision on this approval is being made now; read the approval again to see how it ended",
+        })),
+    )
+        .into_response()
+}
+
 async fn deny_approval(
     State(state): State<Arc<ServeState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
@@ -2564,6 +2605,12 @@ async fn deny_approval(
             Ok(pair) => pair,
             Err(resp) => return resp,
         };
+
+    // One decision at a time: the held request must run for one approval
+    // only, and a denial must not land while an approval is running it.
+    let Some(_claim) = state.decision_claims.claim(&id) else {
+        return decision_in_progress(&id);
+    };
 
     let actor = reviewer_context(&reviewer, &record);
     if let Err(e) = state.approval_queue.deny(

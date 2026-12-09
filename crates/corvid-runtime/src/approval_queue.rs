@@ -339,13 +339,20 @@ impl ApprovalQueueRuntime {
         authorize_approval_transition(&existing, actor, transition, at_ms)?;
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(sqlite_error)?;
-        tx.execute(
-            "update approval_queue
+        let changed = tx
+            .execute(
+                "update approval_queue
              set status = ?4, approver_actor_id = ?3, updated_ms = ?5
              where id = ?1 and tenant_id = ?2 and status = 'pending'",
-            params![id, tenant_id, actor.actor_id, status_after, at_ms as i64],
-        )
-        .map_err(sqlite_error)?;
+                params![id, tenant_id, actor.actor_id, status_after, at_ms as i64],
+            )
+            .map_err(sqlite_error)?;
+        // Another decision was recorded between the check above and this
+        // write. Without this the second one changed nothing, audited a
+        // transition that did not happen, and reported success.
+        if changed != 1 {
+            return Err(RuntimeError::Other(format!("approval `{id}` is no longer pending")));
+        }
         insert_audit_tx(
             &tx,
             id,
@@ -417,6 +424,15 @@ impl ApprovalQueueRuntime {
             return Err(RuntimeError::Other("approval tenant mismatch".to_string()));
         }
         Ok(approval)
+    }
+
+    /// Whether the queue's store answers, for a server's readiness check.
+    pub fn check_readiness(&self) -> Result<(), RuntimeError> {
+        self.conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .query_row("select exists(select 1 from approval_queue limit 1)", [], |_| Ok(()))
+            .map_err(|err| RuntimeError::Other(format!("approval queue unavailable: {err}")))
     }
 
     fn require_pending(
