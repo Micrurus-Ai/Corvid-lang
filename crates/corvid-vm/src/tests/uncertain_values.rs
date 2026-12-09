@@ -295,3 +295,27 @@ agent plain(input: String) -> Uncertain<String>:
     let value = run_agent(&ir, "plain", vec![Value::String(Arc::from("ticket"))], &rt).await.expect("run");
     assert_eq!(written("plain", value), json!("refund"));
 }
+
+/// An action's input declared `Uncertain<T>` keeps the wrapper on its
+/// parameter type, so a caller sends the value with its confidence and
+/// the body reads it (CV-6b). A bare value is refused with the shape.
+#[tokio::test]
+async fn an_actions_input_is_read_with_its_confidence() {
+    let source = format!("{DECLS}
+action run(guess: Uncertain<String>) -> Float requires anyone:
+    return guess.confidence()
+");
+    let ir = ir_of(&source);
+    let rt = runtime(Arc::new(AtomicUsize::new(0)));
+    let types: std::collections::HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let agent = ir.agents.iter().find(|agent| agent.name == "run").expect("declared");
+    let ty = &agent.params[0].ty;
+
+    let sent = json!({"value": "refund", "confidence": 0.4});
+    let guess = crate::public_json::decode_public_json(&sent, ty, &types, crate::public_json::UnknownFields::Reject).expect("the pair is its form");
+    let value = run_agent(&ir, "run", vec![guess], &rt).await.expect("run");
+    assert_confidence(value, 0.4);
+
+    let bare = crate::public_json::decode_public_json(&json!("refund"), ty, &types, crate::public_json::UnknownFields::Reject);
+    assert!(bare.is_err(), "a bare value is not an uncertain value's form");
+}

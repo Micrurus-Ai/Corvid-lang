@@ -70,10 +70,10 @@ fn every_client_sees_the_value_and_its_confidence() {
     }
 }
 
-/// A route's response may say it; a request cannot carry one yet, and a
-/// tool's signature still waits (CV-6b).
+/// A route's response and body may say it (CV-6b); its path and query
+/// are text in a URL and cannot, and a tool's signature still waits.
 #[test]
-fn a_response_may_say_uncertain_and_a_request_may_not_yet() {
+fn a_response_and_a_body_may_say_uncertain_and_a_url_may_not() {
     let response = "\
 prompt classify(ticket: String) -> String:
     \"\"\"Classify {ticket}\"\"\"
@@ -96,8 +96,24 @@ server desk:
     route POST \"/guess\" body Uncertain<String> -> json Guess:
         return Guess(\"x\")
 ";
-    let found = errors(body);
-    assert!(found.iter().any(|e| e.starts_with("[E0263]")), "{found:#?}");
+    assert_eq!(errors(body), Vec::<String>::new());
+
+    let query = "\
+type Search:
+    text: Uncertain<String>
+
+type Guess:
+    text: String
+
+traces: none
+
+server desk:
+    route GET \"/guess\" query Search -> json Guess:
+        return Guess(\"x\")
+";
+    let found = errors(query);
+    // The query-string rule refuses it first, by the field's name.
+    assert!(found.iter().any(|e| e.starts_with("[E0725]") && e.contains("a query string cannot carry")), "{found:#?}");
 }
 
 /// An action's result says it too (CV-6b): the contract names the type

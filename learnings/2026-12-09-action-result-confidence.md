@@ -18,4 +18,4 @@ Before this, the server sent the bare `"urgent"` while the generated client expe
 Limits today:
 
 - A program with such an action runs on the interpreter; `corvid build` refuses it by name.
-- An action's input declared `Uncertain<T>` is read as a plain `T`. A route's body cannot declare it (`E0263`).
+- An action's input and a route's body read the same pair: see [handing a program a value and how sure you are](2026-12-09-request-inputs-confidence.md).
