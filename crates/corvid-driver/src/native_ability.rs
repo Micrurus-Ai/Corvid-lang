@@ -105,10 +105,6 @@ pub enum NotNativeReason {
     /// it refuses rather than let a handler run unchecked.
     VerifiedRouteNotNative { path: String },
     StreamLoweringNotImplemented,
-    /// A streaming agent with a `@budget`: its body runs as its stream is
-    /// read, after the call that opened it, so the call's budget scope does
-    /// not hold it yet (native streamed prompts NS-6b-3).
-    StreamingAgentBudget { agent: String },
     TestFixtureNotNative {
         name: String,
     },
@@ -234,10 +230,7 @@ impl std::fmt::Display for NotNativeReason {
             Self::StreamLoweringNotImplemented => {
                 write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and the stream operators run on the interpreter for now (native streamed prompts NS-6)")
             }
-            Self::StreamingAgentBudget { agent } => write!(
-                f,
-                "streaming agent `{agent}` has a `@budget`; native code does not hold a streaming agent's body to its budget yet, so it runs on the interpreter for now (native streamed prompts NS-6b-3)"
-            ),
+
             Self::TestFixtureNotNative { name } => write!(
                 f,
                 "program calls test fixture `{name}` - fixtures are interpreter-only test declarations and are not part of the native production tier"
@@ -452,11 +445,6 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
         // still refused.
         if matches!(agent.return_ty, Type::Stream(_)) && !corvid_codegen_cl::native_stream_type(&agent.return_ty) {
             return Err(NotNativeReason::StreamLoweringNotImplemented);
-        }
-        // A streaming agent (NS-6b) runs natively, but not yet under a
-        // budget of its own.
-        if agent.cost_budget.is_some() && corvid_codegen_cl::streaming_agent::agent_yields(agent) {
-            return Err(NotNativeReason::StreamingAgentBudget { agent: agent.name.clone() });
         }
         scan_block(&agent.body, &agent.return_ty, context)?;
     }
@@ -1305,17 +1293,17 @@ agent main() -> Int:
         );
     }
 
-    /// A streaming agent runs natively (NS-6b-2), but one with a `@budget`
-    /// of its own is refused by name until NS-6b-3 holds its body to it.
+    /// A streaming agent runs natively, with a `@budget` of its own too
+    /// (NS-6b-3b), its body held to it as it spends.
     #[test]
-    fn a_streaming_agent_runs_natively_unless_it_has_a_budget() {
+    fn a_streaming_agent_runs_natively_with_or_without_a_budget() {
         let program = |annotation: &str| {
             format!("{annotation}agent counting(limit: Int) -> Stream<Int>:\n    n = 1\n    while n <= limit:\n        yield n\n        n = n + 1\n\nagent main() -> Int:\n    total = 0\n    for n in counting(3):\n        total = total + n\n    return total\n")
         };
-        let plain = crate::compile_to_ir(&program("")).unwrap_or_else(|e| panic!("{e:#?}"));
-        assert_eq!(native_ability(&plain), Ok(()));
-        let budgeted = crate::compile_to_ir(&program("@budget($1)\n")).unwrap_or_else(|e| panic!("{e:#?}"));
-        assert_eq!(native_ability(&budgeted), Err(NotNativeReason::StreamingAgentBudget { agent: "counting".into() }));
+        for annotation in ["", "@budget($1)\n"] {
+            let ir = crate::compile_to_ir(&program(annotation)).unwrap_or_else(|e| panic!("{e:#?}"));
+            assert_eq!(native_ability(&ir), Ok(()), "{annotation}");
+        }
     }
 
     /// An agent returning a stream native code does not hold (here, a
