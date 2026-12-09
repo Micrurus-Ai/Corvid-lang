@@ -2241,6 +2241,10 @@ pub struct FnDecl {
     pub body: Block,
     #[serde(default)]
     pub visibility: Visibility,
+    /// Where the declaration says `fn`, the spelling before `calc`:
+    /// accepted for one release with a warning. `None` for `calc`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecated_fn: Option<Span>,
     pub span: Span,
 }
 

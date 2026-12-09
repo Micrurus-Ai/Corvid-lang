@@ -49,6 +49,9 @@ pub enum TypeWarningKind {
     /// RD-1). It still works; the warning names the reason, so the program
     /// learns where to change and to what.
     RetiredCall { name: String, reason: String },
+    /// A function declared with `fn`, the spelling before `calc` (pure
+    /// functions as a headline, Phase 1). It compiles for one release.
+    FnKeywordDeprecated { name: String },
 }
 
 impl TypeWarningKind {
@@ -66,6 +69,7 @@ impl TypeWarningKind {
             Self::IdentityInsecureSession { .. } => "W0701",
             Self::BuiltinTypeHidden { .. } => "W0301",
             Self::RetiredCall { .. } => "W0210",
+            Self::FnKeywordDeprecated { .. } => "W0211",
         }
     }
 }
@@ -116,6 +120,7 @@ impl TypeWarningKind {
                 format!("`{name}` in this file is the type the program declares, which hides the built-in `{name}`")
             }
             Self::RetiredCall { name, reason } => format!("`{name}` is retired: {reason}"),
+            Self::FnKeywordDeprecated { name } => format!("`fn` is now `calc`: write `calc {name}`"),
         }
     }
 
@@ -148,6 +153,9 @@ impl TypeWarningKind {
             Self::RetiredCall { name, .. } => Some(format!(
                 "`{name}` still works; change the call as the reason says before it is removed"
             )),
+            Self::FnKeywordDeprecated { .. } => Some(
+                "`fn` still compiles in this release and stops compiling in the next; a calc is a function that only computes".into(),
+            ),
         }
     }
 }

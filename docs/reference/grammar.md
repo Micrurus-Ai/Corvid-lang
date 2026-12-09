@@ -60,7 +60,8 @@ decl              ::= visibility? (
                       | agent_decl
                       | action_decl
                       | component_decl
-                      | fn_decl
+                      | calc_decl
+                      | deprecated_fn_decl
                       | effect_decl
                       | model_decl
                       | server_decl
@@ -369,13 +370,18 @@ assistants_line   ::= 'assistants' ':' ('confirm' | 'allow') STRING_LITERAL NEWL
 # run as a durable job. `runs`, `at` and `once` stay ordinary names elsewhere.
 action_header_line ::= assistants_line | runs_at_once
 
-# Pure function (slice 45r) — the fourth callable kind. The body is
-# statically EFFECT-FREE: it may call other fns and pure builtins,
-# but no tools/prompts/agents/fixtures, no `approve`, no
-# `ask`/`choose`, no `replay`, no `yield`. Always callable from
-# `@deterministic` bodies. No effect row, annotations, or extern
-# ABI — none of those apply to a pure function.
-fn_decl           ::= 'fn' IDENT params '->' type_ref ':' INDENT block DEDENT
+# A calc: a function that only computes. The body is statically
+# EFFECT-FREE: it may call other calcs and pure builtins, but no
+# tools/prompts/agents/fixtures, no `approve`, no `ask`/`choose`, no
+# `replay`, no `yield`. Always callable from `@deterministic` bodies.
+# No effect row, annotations, or extern ABI — none of those apply to a
+# pure function. `calc` is a keyword only here: a line that starts
+# `calc IDENT (` after any visibility; elsewhere it is an ordinary name.
+calc_decl         ::= 'calc' IDENT params '->' type_ref ':' INDENT block DEDENT
+
+# Deprecated spellings, accepted with a warning until the next release.
+# `fn` is the spelling before `calc` (W0211); `corvid fmt` rewrites it.
+deprecated_fn_decl ::= 'fn' IDENT params '->' type_ref ':' INDENT block DEDENT
 
 # Annotation arguments are dimensional constraint values, not general
 # expressions: `@budget($0.50)`, `@trust(autonomous)`, `@max_steps(10)`.

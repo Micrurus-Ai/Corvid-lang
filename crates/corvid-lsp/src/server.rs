@@ -429,7 +429,7 @@ mod tests {
         let main = Url::from_file_path(root.join("main.cor")).unwrap();
         let helper = Url::from_file_path(root.join("helper.cor")).unwrap();
         let mut server = LanguageServerState::new();
-        let function = "public fn measure(x: Int) -> Int:\n    return 1\n";
+        let function = "public calc measure(x: Int) -> Int:\n    return 1\n";
         server.handle(did_open(helper.as_str(), function));
         let caller = "import \"./helper\" use measure\nagent main() -> Int:\n    return measure(4)\n";
         let reports = server.handle(did_open(main.as_str(), caller));

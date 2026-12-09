@@ -197,6 +197,15 @@ fn typecheck_with_everything(
                 sched.span,
             ));
         }
+        // `fn` is the spelling before `calc`: still accepted, and said.
+        if let Decl::Fn(function) = decl {
+            if let Some(keyword) = function.deprecated_fn {
+                early_warnings.push(crate::errors::TypeWarning::new(
+                    crate::errors::TypeWarningKind::FnKeywordDeprecated { name: function.name.name.clone() },
+                    keyword,
+                ));
+            }
+        }
     }
 
     // Build the effect registry up front. Slice 2b of Provenance

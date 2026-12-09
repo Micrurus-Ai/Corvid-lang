@@ -1294,7 +1294,7 @@ impl TypeErrorKind {
                 format!("invalid field `{field}` on model `{model}`: {message}")
             }
             Self::FnBodyNotPure { name, what } => {
-                format!("`fn {name}` must be effect-free, but its body contains {what}")
+                format!("`calc {name}` must be effect-free, but its body contains {what}")
             }
             Self::AnnotationInvalid { annotation, message } => {
                 format!("invalid `@{annotation}(...)`: {message}")
@@ -2075,7 +2075,7 @@ impl TypeErrorKind {
                     .into(),
             ),
             Self::UncertainNotWritableHere { .. } => Some(
-                "write the plain type here. A prompt's answer is already `Uncertain<T>` where it is called, and it goes wherever its plain value is wanted. `Uncertain<T>` may be written in the parameters and return type of a `fn` or an `agent` and on a local, to keep the confidence across a call, and in a record field or a route's response, where it is sent as its value and confidence"
+                "write the plain type here. A prompt's answer is already `Uncertain<T>` where it is called, and it goes wherever its plain value is wanted. `Uncertain<T>` may be written in the parameters and return type of a `calc` or an `agent` and on a local, to keep the confidence across a call, and in a record field or a route's response, where it is sent as its value and confidence"
                     .into(),
             ),
             Self::UntrustedBranchDangerousCall { .. } => Some(

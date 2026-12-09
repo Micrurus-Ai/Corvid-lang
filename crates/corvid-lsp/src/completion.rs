@@ -214,8 +214,8 @@ fn add_declarations(items: &mut CompletionSet, file: &File) {
             Decl::Fn(f) => items.add(symbol_item(
                 &f.name.name,
                 CompletionItemKind::FUNCTION,
-                "fn",
-                format!("fn {}(...) -> {}", f.name.name, type_name(&f.return_ty)),
+                "calc",
+                format!("calc {}(...) -> {}", f.name.name, type_name(&f.return_ty)),
             )),
             Decl::Tool(tool) => items.add(symbol_item(
                 &tool.name.name,
