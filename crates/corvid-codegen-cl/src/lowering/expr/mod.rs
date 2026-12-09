@@ -1386,6 +1386,15 @@ pub(super) fn lower_expr(
                     arg_vals.push(v);
                     needs_post_release.push(is_ref);
                 }
+                // A streaming agent's call opens its stream, and its body runs
+                // as the stream is read (NS-6b). Its parameters are all owned,
+                // so each argument is an owned value the stream keeps.
+                if let Some(&entry) = runtime.streaming_entries.get(def_id) {
+                    let Type::Stream(item_ty) = &expr.ty else {
+                        return Err(CodegenError::cranelift(format!("streaming agent `{callee_name}` is not typed a stream"), expr.span));
+                    };
+                    return Ok(super::streaming::lower_streaming_call(builder, module, runtime, entry, &arg_vals, item_ty));
+                }
                 let budget = runtime.agent_budgets.get(def_id).copied();
                 if let Some(bound) = budget {
                     emit_budget_scope_begin(builder, module, runtime, bound, expr.span)?;

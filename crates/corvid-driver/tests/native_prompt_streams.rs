@@ -1104,3 +1104,89 @@ async fn an_agent_returns_a_stream_of_typed_items_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the same items");
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers record the same calls and answers");
 }
+
+/// Runs `program` on both tiers, with `replies` as each prompt's answers
+/// and `fails_after` cutting one prompt's stream: the same output, every
+/// native allocation released, and the native run's trace replayed in the
+/// binary to the same output. Returns the output.
+async fn alike_on_both_tiers(program: &str, replies: &[(&str, &[&str])], fails_after: Option<(&str, usize)>) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "runs natively");
+
+    let mut adapter = Pieces::new(replies);
+    if let Some((prompt, after)) = fails_after {
+        adapter.fails_after.insert(prompt.to_string(), after);
+    }
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let binary = built(&source, program, &ir);
+    let native_trace = dir.path().join("native.jsonl");
+    let replies_json: serde_json::Map<String, serde_json::Value> =
+        replies.iter().map(|(prompt, answers)| (prompt.to_string(), serde_json::json!(answers))).collect();
+    let mut command = Command::new(&binary);
+    command
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::Value::Object(replies_json).to_string())
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1");
+    if let Some((prompt, after)) = fails_after {
+        command.env("CORVID_TEST_MOCK_LLM_STREAM_FAILS_AFTER", serde_json::json!({ prompt: after }).to_string());
+    }
+    let output = command.output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers give the same answer");
+
+    if fails_after.is_none() && !replies.is_empty() {
+        let replayed = Command::new(&binary)
+            .env("CORVID_MODEL", "mock-1")
+            .env("CORVID_REPLAY_TRACE_PATH", &native_trace)
+            .env_remove("CORVID_TEST_MOCK_LLM")
+            .env_remove("CORVID_TEST_MOCK_LLM_REPLIES")
+            .output()
+            .unwrap();
+        assert!(replayed.status.success(), "{}", String::from_utf8_lossy(&replayed.stderr));
+        assert_eq!(String::from_utf8_lossy(&replayed.stdout).trim_end(), interpreted.as_ref(), "the recorded run replays");
+    }
+    interpreted.to_string()
+}
+
+/// NS-6b-2: a streaming agent's `yield` runs natively. Its body runs as
+/// its reader asks for items, read whole or left early.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streaming_agent_is_read_whole_and_left_early_on_both_tiers() {
+    let program = "agent counting(limit: Int, label: String) -> Stream<String>:\n    n = 1\n    while n <= limit:\n        yield label + n.to_string()\n        n = n + 1\n\nagent main() -> String:\n    out = \"\"\n    for piece in counting(3, \"item\"):\n        out = out + piece + \";\"\n    early = \"\"\n    for piece in counting(10, \"x\"):\n        early = early + piece\n        break\n    return out + early\n";
+    assert_eq!(alike_on_both_tiers(program, &[], None).await, "item1;item2;item3;x1");
+}
+
+/// A streaming agent that asks a model for each item, and one that passes
+/// on another stream's pieces.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streaming_agent_calls_models_and_relays_streams_on_both_tiers() {
+    let per_item = "prompt title(topic: String) -> String:\n    \"\"\"Title {topic}\"\"\"\n\nagent headlines(topics: List<String>) -> Stream<String>:\n    for topic in topics:\n        yield title(topic)\n\nagent main() -> String:\n    out = \"\"\n    for t in headlines([\"tides\", \"moons\"]):\n        out = out + t + \";\"\n    return out\n";
+    assert_eq!(alike_on_both_tiers(per_item, &[("title", &["Tides", "Moons"])], None).await, "Tides;Moons;");
+
+    let relayed = "prompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nagent marked(topic: String) -> Stream<String>:\n    for piece in explain(topic):\n        yield \"[\" + piece + \"]\"\n\nagent main() -> String:\n    out = \"\"\n    for piece in marked(\"tides\"):\n        out = out + piece\n    return out\n";
+    assert_eq!(alike_on_both_tiers(relayed, &[("explain", &["Tides rise."])], None).await, "[Tide][s ri][se.]");
+}
+
+/// A stream cut inside a streaming agent's body fails its reader, where a
+/// `try` catches it; and readers on `parallel:` arms each read a streaming
+/// agent at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streaming_agent_fails_into_its_reader_and_runs_on_arms_on_both_tiers() {
+    let relay = "prompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nagent relay(topic: String) -> Stream<String>:\n    for piece in explain(topic):\n        yield piece\n\nagent read(topic: String) -> String:\n    answer = \"\"\n    for piece in relay(topic):\n        answer = answer + piece\n    return answer\n\n";
+    let caught = format!("{relay}agent main() -> String:\n    return try read(\"tides\") else \"the stream was cut\"\n");
+    assert_eq!(alike_on_both_tiers(&caught, &[("explain", &["Tides rise."])], Some(("explain", 2))).await, "the stream was cut");
+
+    let on_arms = format!("{relay}agent main() -> String:\n    parallel:\n        tides = read(\"tides\")\n        moons = read(\"moons\")\n    return tides + \"|\" + moons\n");
+    assert_eq!(alike_on_both_tiers(&on_arms, &[("explain", &["Tides rise.", "Moons orbit."])], None).await, "Tides rise.|Moons orbit.");
+}

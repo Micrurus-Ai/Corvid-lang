@@ -173,11 +173,15 @@ fn infer_borrow_sigs(ir: &IrFile) -> HashMap<DefId, Vec<ParamBorrow>> {
         .agents
         .iter()
         .map(|a| {
+            // A streaming agent's body runs after its call has returned, as
+            // its reader asks for items (NS-6b), so it owns every argument:
+            // its stream keeps them until the body ends.
+            let streams = crate::streaming_agent::agent_yields(a);
             let v: Vec<ParamBorrow> = a
                 .params
                 .iter()
                 .map(|p| {
-                    if is_refcounted(&p.ty) {
+                    if is_refcounted(&p.ty) && !streams {
                         ParamBorrow::Borrowed
                     } else {
                         ParamBorrow::Owned
