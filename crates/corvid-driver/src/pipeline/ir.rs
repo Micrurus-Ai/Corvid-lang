@@ -64,7 +64,7 @@ pub fn compile_program_at_path(
     };
     let (file, parse_errs) = parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
-    let resolved = resolve(&file);
+    let resolved = crate::modules::resolve_at_path(&file, source_path, &|_| None);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let typechecked = typecheck_driver_file(&file, &resolved, source_path, config);
     diagnostics.extend(typechecked.diagnostics);

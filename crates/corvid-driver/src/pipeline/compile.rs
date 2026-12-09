@@ -145,7 +145,7 @@ fn compile_front_at_path(
     };
     let (file, parse_errs) = parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
-    let resolved = resolve(&file);
+    let resolved = crate::modules::resolve_at_path(&file, source_path, open_source);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
 
     let typechecked = typecheck_with_sources(&file, &resolved, source_path, config, open_source);

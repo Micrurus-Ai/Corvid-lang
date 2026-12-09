@@ -91,6 +91,39 @@ Only the named items are bound; the rest of the module is not in
 scope. `use` lifts tools, prompts, agents, and types — not effects
 (see Visibility above).
 
+### A sum type brings its variants
+
+Importing a sum type with `use` brings its variants with it, written as
+they are in the file that declares them:
+
+```corvid-fragment
+# colors.cor
+public type Color:
+    | Red
+    | Blue
+    | Shade(n: Int)
+```
+
+```corvid-fragment
+# main.cor
+import "./colors" use Color
+
+fn describe(c: Color) -> String:
+    return match c:
+        Red -> "red"
+        Blue -> "blue"
+        Shade(n) -> "shade " + n.to_string()
+
+agent main() -> String:
+    return describe(Shade(3))
+```
+
+The `match` is checked against the type's declaration, so a variant
+added in `colors.cor` makes `describe` incomplete at compile time.
+`use Color as Hue` renames the type; its variants keep their names. If
+two imported types bring a variant of the same name, or one clashes with
+a name the file declares, the import is refused (`E0329`).
+
 ## Importing from packages
 
 Package imports use `corvid://` URIs resolved through the package

@@ -40,6 +40,12 @@ pub struct Resolved {
     /// collection; the checker and lowerer use it to type/construct
     /// variant calls.
     pub variant_owners: HashMap<DefId, (DefId, u32)>,
+    /// The variants this file has through a sum type it imports with
+    /// `use`: variant `DefId` -> the type's name in this file and the
+    /// variant's index. Such a variant is a `DeclKind::Variant` symbol
+    /// with no entry in `variant_owners`, whose owner must be a
+    /// declaration of this file.
+    pub imported_variants: HashMap<DefId, ImportedVariantOwner>,
     /// Route-local side-table (slice 52a): the `LocalId`s the resolver
     /// binds for a server route's `path` / `query` / `body` / `actor`
     /// locals, keyed by the route's span. IR lowering reads this to
@@ -47,6 +53,33 @@ pub struct Resolved {
     /// these ids, so `corvid serve` can execute ANY route body (path /
     /// query / typed body) through the ordinary agent machinery.
     pub route_locals: HashMap<Span, RouteLocals>,
+}
+
+/// A variant of a sum type a file imports with `use`, which the file's
+/// own source does not declare. Whoever loads the modules reads these
+/// from the declaring file and hands them to
+/// [`resolve_with_imported_variants`]: importing a sum type brings its
+/// variants with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedVariant {
+    /// The type's name in the importing file (`use Color as Hue` is `Hue`).
+    pub type_name: String,
+    /// The variant's name, as its type declares it.
+    pub variant: String,
+    /// Its position among the type's variants.
+    pub index: u32,
+    /// The module the type comes from, as the `import` wrote it.
+    pub module: String,
+    /// The `use` item that brings the type in.
+    pub span: Span,
+}
+
+/// Where an imported variant belongs: its type's name in this file, and
+/// its position among the type's variants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedVariantOwner {
+    pub type_name: String,
+    pub index: u32,
 }
 
 /// The `LocalId`s a route body binds for its request locals (slice
@@ -100,8 +133,15 @@ pub enum MethodKind {
 }
 
 pub fn resolve(file: &File) -> Resolved {
+    resolve_with_imported_variants(file, &[])
+}
+
+/// [`resolve`], with the variants of the sum types `file` imports with
+/// `use` in scope as they are in the file that declares them.
+pub fn resolve_with_imported_variants(file: &File, imported: &[ImportedVariant]) -> Resolved {
     let mut r = Resolver::new();
     r.collect_decls(file);
+    r.declare_imported_variants(imported);
     r.collect_methods(file);
     r.collect_approval_labels(file);
     r.resolve_file(file);
@@ -112,6 +152,7 @@ pub fn resolve(file: &File) -> Resolved {
         methods: r.methods,
         replay_pattern_bindings: r.replay_pattern_bindings,
         variant_owners: r.variant_owners,
+        imported_variants: r.imported_variants,
         route_locals: r.route_locals,
     }
 }
@@ -139,6 +180,7 @@ struct Resolver {
     /// presence-checked without walking the file a second time.
     known_approval_labels: HashSet<String>,
     variant_owners: HashMap<DefId, (DefId, u32)>,
+    imported_variants: HashMap<DefId, ImportedVariantOwner>,
     /// Route-local side-table (slice 52a). Populated in
     /// `resolve_http_route_decl`.
     route_locals: HashMap<Span, RouteLocals>,
@@ -156,7 +198,40 @@ impl Resolver {
             replay_pattern_bindings: HashMap::new(),
             known_approval_labels: HashSet::new(),
             variant_owners: HashMap::new(),
+            imported_variants: HashMap::new(),
             route_locals: HashMap::new(),
+        }
+    }
+
+    /// Declares each variant an imported sum type brings. A name this
+    /// file already has, by its own declaration or through another
+    /// imported type, is an error at the `use` that names both sides:
+    /// which `Red` a bare `Red` meant would otherwise depend on order.
+    fn declare_imported_variants(&mut self, imported: &[ImportedVariant]) {
+        for variant in imported {
+            match self.symbols.declare(&variant.variant, DeclKind::Variant, variant.span) {
+                Ok(id) => {
+                    self.imported_variants
+                        .insert(id, ImportedVariantOwner { type_name: variant.type_name.clone(), index: variant.index });
+                }
+                Err(_) => {
+                    let other = self
+                        .symbols
+                        .lookup_def(&variant.variant)
+                        .and_then(|id| self.imported_variants.get(&id))
+                        .map(|owner| format!("a variant of the imported type `{}`", owner.type_name))
+                        .unwrap_or_else(|| "declared in this file".to_string());
+                    self.errors.push(ResolveError {
+                        kind: ResolveErrorKind::ImportedVariantClash {
+                            variant: variant.variant.clone(),
+                            type_name: variant.type_name.clone(),
+                            module: variant.module.clone(),
+                            other,
+                        },
+                        span: variant.span,
+                    });
+                }
+            }
         }
     }
 

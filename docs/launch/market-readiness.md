@@ -10,7 +10,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 ### Wrong results (before anything else)
 
-- [ ] **1. An imported unit-variant pattern silently matches everything.** In a module that imports a sum type, `Red ->` binds a catch-all name instead of testing the variant: no error, no warning, a wrong answer on both tiers.
+- [x] **1. An imported unit-variant pattern silently matches everything.** Fixed 2026-12-09 (#392): a capitalized name in a pattern is a variant or `E0328`, never a binding. It also happened inside one file, with a misspelled variant. In a module that imports a sum type, `Red ->` binds a catch-all name instead of testing the variant: no error, no warning, a wrong answer on both tiers.
 
   ```corvid
   # lib.cor
@@ -36,7 +36,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
   ```
 
   Expected `other,other`; actual `red,red`. An imported type's variants must resolve in patterns, and a capitalized name that matches no variant must never bind silently: it is an error. Also check an unimported or misspelled variant name within one module.
-- [ ] **2. Imported variants carrying data cannot be built or matched.** With `import "./lib" use Color`, `Color.Shade(3)` fails ("<unknown> has no method Shade") and the pattern `Shade(n) -> n` fails ("undefined name Shade"). Programs of several modules cannot share sum types without a constructor helper per variant.
+- [ ] **2. Imported variants carrying data cannot be built or matched.** `use` form done 2026-12-09: a sum type imported with `use` brings its variants, built and matched on both tiers, with exhaustiveness across files ([proposal](../proposals/imported-sum-type-variants.md)). Open, and this item is done when both are: the module form (`lib.Shade(3)`); and the language server, the browser's multi-file compile and the REPL's file import, which still resolve a file without its imported variants. With `import "./lib" use Color`, `Color.Shade(3)` fails ("<unknown> has no method Shade") and the pattern `Shade(n) -> n` fails ("undefined name Shade"). Programs of several modules cannot share sum types without a constructor helper per variant.
 - [ ] **3. `Color.Blue` passes the checker and neither tier runs it.** Interpreter: "does not yet support: bare top-level declaration reference". Native: "cranelift error: field access requires a record". The checker must never accept what no backend runs. Decide and document one way to name an imported variant, working on every tier.
 - [ ] **4. `corvid test` hangs forever on `approve`.** A test that reaches an `approve` waits on stdin for y/N; with no terminal it shows nothing and never ends, so CI hangs. A test declares its decision (for example `approvals: approve all` / `deny all`, or a mock approver), and a non-interactive run fails fast with a clear message.
 

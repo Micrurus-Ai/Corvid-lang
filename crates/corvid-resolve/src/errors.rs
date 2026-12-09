@@ -21,6 +21,10 @@ pub enum ResolveErrorKind {
     /// `nearest` is a variant in scope with a similar name.
     NotAVariant { name: String, nearest: Option<String> },
 
+    /// A sum type imported with `use` brings a variant whose name this
+    /// file already has. `other` says what else has the name.
+    ImportedVariantClash { variant: String, type_name: String, module: String, other: String },
+
     /// Two top-level declarations share the same name.
     /// `first_span` points to the first declaration; `span` (on the
     /// outer `ResolveError`) points to the duplicate.
@@ -97,6 +101,7 @@ impl ResolveErrorKind {
             Self::UndefinedName { .. } => "E0301",
             Self::DuplicateDecl { .. } => "E0302",
             Self::NotAVariant { .. } => "E0328",
+            Self::ImportedVariantClash { .. } => "E0329",
             Self::ExtendTargetNotAType { .. } => "E0320",
             Self::DuplicateMethod { .. } => "E0321",
             Self::MethodFieldCollision { .. } => "E0322",
@@ -113,6 +118,10 @@ impl fmt::Display for ResolveErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UndefinedName(name) => write!(f, "undefined name `{name}`"),
+            Self::ImportedVariantClash { variant, type_name, module, other } => write!(
+                f,
+                "importing `{type_name}` from `{module}` brings its variant `{variant}`, and `{variant}` is also {other}. A file has one meaning for a variant's name: import only one of the two with `use`, or rename one where it is declared"
+            ),
             Self::NotAVariant { name, nearest } => {
                 write!(f, "`{name}` is not a variant in scope")?;
                 if let Some(nearest) = nearest {
