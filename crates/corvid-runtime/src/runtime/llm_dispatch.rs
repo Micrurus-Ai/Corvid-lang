@@ -1094,24 +1094,6 @@ impl Runtime {
         crate::json::object_finish(builder)
     }
 
-    /// Record one model call's usage everywhere it is read: the usage
-    /// ledger, the trace's `llm.usage` event (which derived lineage and
-    /// `corvid observe` read), and the active cost observations, for a call
-    /// sent ordinarily or, with `batch`, through the provider's batch API,
-    /// priced at its batch prices. Every live whole call records through
-    /// here once, just before its result is traced; a streamed call through
-    /// [`Self::record_stream_usage`]. Returns the call's cost.
-    pub(crate) fn record_model_usage_for(
-        &self,
-        prompt: &str,
-        actual_model: &str,
-        adapter: Option<String>,
-        usage: crate::llm::TokenUsage,
-        batch: bool,
-    ) -> corvid_decimal::Decimal {
-        self.record_usage(prompt, actual_model, adapter, usage, batch, false, false)
-    }
-
     /// Record a streamed call when its stream is recorded, however it ended
     /// (stream budgets SB-1): tokens the provider did not report are bounded
     /// by the prompt's and the received text's bytes ([`bounded_usage`]),
@@ -1147,6 +1129,13 @@ impl Runtime {
         self.record_usage(prompt, actual_model, adapter, usage, batch, true, false)
     }
 
+    /// Record one model call's usage everywhere it is read: the usage
+    /// ledger, the trace's `llm.usage` event (which derived lineage and
+    /// `corvid observe` read), and the active cost observations, for a call
+    /// sent ordinarily or, with `batch`, through the provider's batch API,
+    /// priced at its batch prices. `bounded` says the tokens were bounded by
+    /// bytes because the provider reported none (`bounded_usage`). Every
+    /// live call records through here once. Returns the call's cost.
     fn record_usage(
         &self,
         prompt: &str,
@@ -1784,7 +1773,11 @@ impl Runtime {
         if matches!(journaled, super::job_journal::Journaled::Served(_)) {
             self.record_journaled_usage(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
         } else {
-            self.record_model_usage_for(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
+            // Tokens the provider did not report are bounded by bytes, as a
+            // stream's are (`bounded_usage`), so the ledger and a native
+            // budget are charged the bound, never $0.
+            let (usage, bounded) = bounded_usage(resp.usage, req.rendered.len() as u64, reply_text_bytes(&resp.value));
+            self.record_usage(req.prompt, &actual_model, actual_adapter.clone(), usage, batch, false, bounded);
         }
         if self.tracer.is_enabled() {
             self.tracer.emit(TraceEvent::LlmResult {
@@ -2019,6 +2012,15 @@ pub fn bounded_usage(usage: crate::llm::TokenUsage, prompt_bytes: u64, reply_byt
         cache_write_tokens: usage.cache_write_tokens,
     };
     (usage, bounded)
+}
+
+/// The bytes of a model's reply, which bound its tokens when the provider
+/// reports none: the text, or a structured reply's JSON.
+pub fn reply_text_bytes(reply: &serde_json::Value) -> u64 {
+    match reply {
+        serde_json::Value::String(text) => text.len() as u64,
+        other => other.to_string().len() as u64,
+    }
 }
 
 /// A rough count of the tokens in `text`, a quarter of its characters

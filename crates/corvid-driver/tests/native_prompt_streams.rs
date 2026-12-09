@@ -1291,9 +1291,9 @@ async fn a_streaming_agents_model_calls_are_held_to_its_budget() {
     let calls = runtime.llm_usage_records().into_iter().filter(|record| record.prompt == "title").count();
     assert_eq!(calls, 2, "the body stopped at the call that passed its budget: {failure}");
 
-    // NS-6b-3b: the binary stops at the same call. Each answer reports 10
-    // and 10 tokens, $20 a call, so the second passes $30 as it does on the
-    // interpreter.
+    // NS-6b-3b: the binary stops at the same call. Its answers report no
+    // tokens either, so both tiers bound them by the same bytes, and the
+    // second call passes $30 on each.
     let dir = tempfile::tempdir().unwrap();
     let source = written(&dir, program);
     let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
@@ -1305,7 +1305,6 @@ async fn a_streaming_agents_model_calls_are_held_to_its_budget() {
         .env("CORVID_TRACE_PATH", &native_trace)
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"title": ["Tides", "Moons", "Rain"]}"#)
-        .env("CORVID_TEST_MOCK_LLM_TOKENS", "10,10")
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);

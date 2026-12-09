@@ -658,9 +658,7 @@ mod tests {
 
 /// The bytes of a model's reply as it sent it: its text, or the JSON text
 /// of a structured reply. A bound on its tokens when none are reported.
+/// The bytes of a model's reply, by the runtime's one rule.
 pub(super) fn reply_text_bytes(reply: &serde_json::Value) -> u64 {
-    match reply {
-        serde_json::Value::String(text) => text.len() as u64,
-        other => other.to_string().len() as u64,
-    }
+    corvid_runtime::runtime::reply_text_bytes(reply)
 }
