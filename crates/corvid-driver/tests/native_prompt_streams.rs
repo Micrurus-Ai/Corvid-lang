@@ -938,3 +938,74 @@ async fn a_typed_stream_is_repaired_whole_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the repaired items");
     assert_eq!(calls(&native_trace), 2, "the binary makes one call and one repair");
 }
+
+/// Stream budgets SB-1: a stream left early is recorded at an upper bound
+/// of its cost on both tiers: its tokens bounded by the prompt's and the
+/// received text's bytes, never $0. Each
+/// tier bounds what it received: native code reads a piece when the loop
+/// asks for it, and the interpreter reads up to its stream's backpressure
+/// ahead, which it pays for too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_left_early_is_recorded_at_a_bound_on_both_tiers() {
+    let program = "model pricey:\n    provider: anthropic\n    name: \"claude-haiku-4-5\"\n    input_cost_per_million: $1000000\n    output_cost_per_million: $1000000\n\nprompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nagent main() -> String:\n    early = \"\"\n    for piece in explain(\"moons\"):\n        early = early + piece\n        break\n    return early\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+
+    // The one `llm.usage` event of a run, and the text its call received.
+    let recorded = |trace: &std::path::Path| -> (serde_json::Value, String) {
+        let events = corvid_trace_schema::read_events_from_path(trace).unwrap();
+        let usage: Vec<serde_json::Value> = events
+            .iter()
+            .filter_map(|event| match event {
+                corvid_trace_schema::TraceEvent::HostEvent { name, payload, .. } if name == "llm.usage" => Some(payload.clone()),
+                _ => None,
+            })
+            .collect();
+        let received: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                corvid_trace_schema::TraceEvent::LlmResult { result, .. } => result.as_str().map(str::to_string),
+                _ => None,
+            })
+            .collect();
+        assert_eq!((usage.len(), received.len()), (1, 1), "one call");
+        (usage[0].clone(), received[0].clone())
+    };
+    // Bounded by bytes, at $1 a token: the cost is the bytes' count.
+    let check = |tier: &str, (usage, received): (serde_json::Value, String)| {
+        // The test's model stand-ins bill nothing, so the figure counts as
+        // known here; a billed provider's is marked `cost_bounded`, which the
+        // runtime's own test holds.
+        assert_eq!(usage["completion_tokens"], serde_json::json!(received.len()), "{tier}: the received text's bytes: {usage:#}");
+        let prompt_tokens = usage["prompt_tokens"].as_u64().unwrap();
+        assert!(prompt_tokens >= "Explain moons".len() as u64, "{tier}: {usage:#}");
+        let cost = corvid_runtime::lineage::spend_from_json(&usage["cost_usd"]).expect("a cost");
+        assert_eq!(cost.to_string(), (prompt_tokens + received.len() as u64).to_string(), "{tier}: never $0: {usage:#}");
+        prompt_tokens
+    };
+
+    let traces = dir.path().join("traces");
+    let adapter = Pieces::new(&[("explain", &["Moons orbit far away."])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("pricey").trace_to(&traces).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    assert_eq!(interpreted, corvid_driver::Value::String("Moon".into()));
+    let interpreted_trace = std::fs::read_dir(&traces).unwrap().next().unwrap().unwrap().path();
+    let interpreted_prompt = check("interpreter", recorded(&interpreted_trace));
+
+    let binary = built(&source, program, &ir);
+    let native_trace = dir.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "pricey")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["Moons orbit far away."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), "Moon");
+    let native = recorded(&native_trace);
+    assert_eq!(native.1, "Moon", "native code read one piece before the loop left");
+    assert_eq!(check("native", native), interpreted_prompt, "both tiers bound the same prompt");
+}

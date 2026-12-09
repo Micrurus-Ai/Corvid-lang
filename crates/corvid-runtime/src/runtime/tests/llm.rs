@@ -318,6 +318,10 @@ impl crate::llm::LlmAdapter for TwoChunkStream {
     fn name(&self) -> &str {
         "two-chunk"
     }
+    /// Serves as OpenAI's adapter would, so its calls are billed.
+    fn serving_adapter_name(&self) -> &str {
+        "openai"
+    }
     fn handles(&self, model: &str) -> bool {
         model == "gpt"
     }
@@ -466,5 +470,34 @@ async fn a_stream_left_before_its_end_is_recorded_when_dropped() {
     assert_eq!(results, vec![(json!("Dear "), Some(vec![5]))], "what was received is the call's result");
     let records = runtime.llm_usage_records();
     assert_eq!(records.len(), 1, "the call is in the ledger");
-    assert_eq!((records[0].prompt.as_str(), records[0].completion_tokens), ("draft", 0), "its tokens were never reported");
+    // Its tokens were never reported, so they are bounded by bytes: the
+    // prompt's 12 and the 5 received (stream budgets SB-1). The cost is an
+    // upper bound, recorded and marked as one, never $0.
+    let record = &records[0];
+    assert_eq!((record.prompt.as_str(), record.prompt_tokens, record.completion_tokens), ("draft", 12, 5));
+    assert!(record.cost_bounded && !record.cost_known, "{record:?}");
+    assert_eq!(record.cost_usd, corvid_decimal::Decimal::parse("0.22").unwrap(), "12 x $0.01 + 5 x $0.02");
+    let usage_events: Vec<serde_json::Value> = corvid_trace_schema::read_events_from_path(&traced)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match event {
+            TraceEvent::HostEvent { name, payload, .. } if name == "llm.usage" => Some(payload),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usage_events.len(), 1);
+    assert_eq!((usage_events[0]["cost_bounded"].clone(), usage_events[0]["cost_known"].clone()), (json!(true), json!(false)));
+}
+
+/// A stream whose provider reports its tokens is recorded as reported, and
+/// never marked bounded.
+#[test]
+fn bounded_usage_keeps_reported_tokens_and_bounds_the_rest() {
+    let reported = crate::llm::TokenUsage { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, ..Default::default() };
+    let (usage, bounded) = crate::runtime::bounded_usage(reported, 100, 100);
+    assert_eq!((usage.prompt_tokens, usage.completion_tokens, bounded), (3, 4, false));
+    let (usage, bounded) = crate::runtime::bounded_usage(crate::llm::TokenUsage::default(), 12, 5);
+    assert_eq!((usage.prompt_tokens, usage.completion_tokens, bounded), (12, 5, true));
+    let (_, bounded) = crate::runtime::bounded_usage(crate::llm::TokenUsage::default(), 0, 0);
+    assert!(!bounded, "nothing sent and nothing received bounds nothing");
 }

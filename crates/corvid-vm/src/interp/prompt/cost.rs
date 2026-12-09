@@ -109,34 +109,10 @@ impl<'ir> Interpreter<'ir> {
         span: Span,
     ) -> Result<super::super::Decimal, InterpError> {
         // Tokens a provider did not report are bounded by bytes, as the
-        // contract's cost bound counts them: every supported tokenizer makes
-        // at most one token per byte, so a budget is never charged less than
-        // the call cost. A characters-over-four estimate could be four times
-        // too low, and an unreported reply used to be charged nothing.
-        let prompt_tokens = if usage.prompt_tokens > 0 {
-            usage.prompt_tokens as u64
-        } else {
-            rendered.len() as u64
-        };
-        let completion_tokens = if usage.completion_tokens > 0 {
-            usage.completion_tokens as u64
-        } else if usage.total_tokens > usage.prompt_tokens {
-            (usage.total_tokens - usage.prompt_tokens) as u64
-        } else if usage.total_tokens > 0 {
-            usage.total_tokens as u64
-        } else {
-            reply_bytes
-        };
-        // The runtime's one exact formula, with the cache's tokens, so a
-        // budget is charged what the usage ledger records for the same call
-        // (exact money EM-1).
-        let priced = TokenUsage {
-            prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
-            completion_tokens: u32::try_from(completion_tokens).unwrap_or(u32::MAX),
-            total_tokens: 0,
-            cache_read_tokens: usage.cache_read_tokens,
-            cache_write_tokens: usage.cache_write_tokens,
-        };
+        // contract's cost bound counts them, by the runtime's one rule
+        // (`bounded_usage`), which a stream's record uses too: a budget is
+        // never charged less than the call cost.
+        let (priced, _) = corvid_runtime::runtime::bounded_usage(usage, rendered.len() as u64, reply_bytes);
         let cost = self
             .runtime
             .model_call_cost_for(model_name, priced, prompt.batch)
