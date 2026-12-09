@@ -14,6 +14,10 @@ allocator (no leaky bump allocator).
 - Struct returns from prompts (per-struct codegen-emitted decoders).
 - Grounded values (provenance metadata serialized through the bridge).
 - Effect rows and approve tokens (compile-time, no runtime cost).
+- Checked integer arithmetic: `+`, `-`, `*` and unary `-` trap on
+  overflow as they stop the interpreter and a native binary; `@wrapping`
+  wraps. `and` and `or` skip their right side when the left decides, and
+  `==` on two strings compares their text.
 
 ## What doesn't work in WASM
 
