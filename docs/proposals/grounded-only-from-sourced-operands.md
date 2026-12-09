@@ -50,6 +50,8 @@ Where the result stops being grounded, the grounded operand's sources are droppe
 
 An `Uncertain<T>` operand with a grounded one now gives an `Uncertain<T>`: it was absorbed into the grounded result before, and its confidence with it.
 
+**Decided by the owner, 2026-12-09: a literal counts.** The alternative, where only grounded operands keep the result grounded, was put to the owner with its cost (`"Found: " + doc`, `count + 1` and `score > 0.5` would stop being grounded) and declined. The claim Corvid makes is therefore: *the compiler refuses to present model output or user input with no source as grounded.* It does not claim that a grounded value holds nothing the developer wrote.
+
 ## To keep a result grounded
 
 Give the other operand a source (return it from a tool or prompt that uses a `data: grounded` effect), or keep the grounded value whole and add the surrounding words where it is shown. Nothing new is added to the language for this.

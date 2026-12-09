@@ -10,6 +10,8 @@
 - A mixed operator is not an error in itself. `price * quantity` returned as an `Int` is ordinary code. The error is raised where a grounded value is claimed.
 - String interpolation already gave a plain `String`; the two ways to build text now agree.
 
+**Owner's decision, 2026-12-09.** Asked whether a literal should keep the result grounded, with both options and their costs laid out, the owner chose that it does. The public claim is worded to match: the compiler refuses to present model output or user input with no source as grounded. The README makes no grounding claim since its rewrite of 2026-12-09; the sentence was in `docs/langchain-parity.md`, now reworded.
+
 **How.** `check_binop` (`crates/corvid-types/src/checker/ops.rs`) asks `stays_grounded_beside` when exactly one operand is grounded. If the other is not a literal, the grounded operand's span goes into `grounded_coercion_sites`, the same record every other `Grounded<T> -> T` step uses. Lowering therefore unwraps that operand, both tiers compute a plain value, and `@grounded_pure` refuses the site, all with no new mechanism and no change to the interpreter or native code. Returning the operator from a `-> Grounded<T>` agent is the new `E0267`, placed on the operand with no source.
 
 **Three tiers.** A grounded value an action returns is sourced in every operand; a screen that shows "from these sources" is not showing model text under that label; an assistant gets `Grounded<T>` only for values whose inputs all had sources.
