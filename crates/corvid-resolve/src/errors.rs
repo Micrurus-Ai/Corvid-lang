@@ -14,6 +14,13 @@ pub enum ResolveErrorKind {
     /// An identifier was used but never declared in any enclosing scope.
     UndefinedName(String),
 
+    /// A capitalized name stands alone in a `match` pattern and is not a
+    /// variant in scope. Such a name tests for a variant; it never binds
+    /// the value, because a misspelled or unimported variant that bound
+    /// it would match everything and give a wrong answer in silence.
+    /// `nearest` is a variant in scope with a similar name.
+    NotAVariant { name: String, nearest: Option<String> },
+
     /// Two top-level declarations share the same name.
     /// `first_span` points to the first declaration; `span` (on the
     /// outer `ResolveError`) points to the duplicate.
@@ -89,6 +96,7 @@ impl ResolveErrorKind {
         match self {
             Self::UndefinedName { .. } => "E0301",
             Self::DuplicateDecl { .. } => "E0302",
+            Self::NotAVariant { .. } => "E0328",
             Self::ExtendTargetNotAType { .. } => "E0320",
             Self::DuplicateMethod { .. } => "E0321",
             Self::MethodFieldCollision { .. } => "E0322",
@@ -105,6 +113,16 @@ impl fmt::Display for ResolveErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UndefinedName(name) => write!(f, "undefined name `{name}`"),
+            Self::NotAVariant { name, nearest } => {
+                write!(f, "`{name}` is not a variant in scope")?;
+                if let Some(nearest) = nearest {
+                    write!(f, "; did you mean `{nearest}`?")?;
+                }
+                write!(
+                    f,
+                    " A capitalized name in a pattern tests for a variant and never binds the value; a name that binds it starts with a lowercase letter, and `_` matches anything"
+                )
+            }
             Self::DuplicateDecl { name, first_span } => write!(
                 f,
                 "duplicate declaration `{name}` (first declared at [{}..{}])",
