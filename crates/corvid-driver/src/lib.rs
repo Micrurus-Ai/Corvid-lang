@@ -79,7 +79,7 @@ pub use contract_closure::{
     GUARANTEE_ID_CONTRACT_RUNTIME_CLOSURE,
 };
 pub use modules::{
-    build_module_resolution, inspect_import_semantics, render_import_semantic_summaries,
+    build_module_resolution, inspect_import_semantics, render_import_semantic_summaries, resolve_at_path,
     summarize_module_file, ModuleLoadError, NamedModuleSemanticSummary,
 };
 pub use effect_diff::{

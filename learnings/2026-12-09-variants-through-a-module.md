@@ -33,4 +33,4 @@ Before this, `colors.Red` said "`Red` is private; mark it `public`", which nothi
 
 The two ways to import give the two ways to write a variant: `import "./colors" use Color` and then `Red`, or `import "./colors" as colors` and then `colors.Red`. See [a sum type you import brings its variants](2026-12-09-imported-variants.md).
 
-Limit today: the editor's live checking and the REPL's file import do not see variants imported with `use` yet.
+Limit today: in the editor, hover and go-to-definition on an imported variant do not work yet.

@@ -110,6 +110,23 @@ mod tests {
         assert_eq!(warning.code, Some(NumberOrString::String("W0280".into())));
     }
 
+    /// The editor checks a file as `corvid check` does: a sum type
+    /// imported with `use` brings its variants, so building and matching
+    /// them shows no error (market readiness, item 2).
+    #[test]
+    fn variants_of_an_imported_sum_type_show_no_error_in_the_editor() {
+        let dir = std::env::temp_dir().join(format!("corvid-lsp-imported-variants-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("colors.cor"), "public type Color:\n    | Red\n    | Shade(n: Int)\n").unwrap();
+        let main = dir.join("main.cor");
+        let text = "import \"./colors\" use Color\n\nagent main(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        Shade(n) -> \"shade \" + n.to_string()\n";
+        std::fs::write(&main, text).unwrap();
+        let result = analyze_document(&DocumentSnapshot { uri: Url::from_file_path(&main).unwrap(), text: text.to_string() });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        assert!(result.imported.is_empty(), "{:?}", result.imported);
+    }
+
     #[test]
     fn unknown_name_surfaces_live_lsp_diagnostic() {
         let result = analyze_document(&snapshot(
