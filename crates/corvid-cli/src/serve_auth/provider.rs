@@ -143,6 +143,11 @@ pub fn resolve_provider(
     }
 }
 
+/// Whether both of a declared provider's credentials are set.
+pub fn has_credentials(provider: &IdentityProvider, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    read_credentials(&preset_for(&provider.kind).provider_name, env).is_ok()
+}
+
 fn read_credentials(
     provider_name: &str,
     env: &dyn Fn(&str) -> Option<String>,
