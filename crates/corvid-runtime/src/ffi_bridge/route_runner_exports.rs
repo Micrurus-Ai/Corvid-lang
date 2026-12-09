@@ -7,7 +7,9 @@
 //!
 //! - `CORVID_ROUTE`: the route's position in the runner's table;
 //! - `CORVID_ROUTE_PATH`: a JSON object of the path's raw segments by name;
-//! - `CORVID_ROUTE_QUERY`: the raw query string.
+//! - `CORVID_ROUTE_QUERY`: the raw query string;
+//! - standard input: the request's body, for a route that declares one
+//!   (native route handlers NR-2).
 //!
 //! The runtime reads each parameter record as `corvid serve` reads it:
 //! - every field's text becomes public JSON by its text shape
@@ -24,7 +26,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use corvid_public_json::request_text::{field_text_refused, field_texts, request_text_json, FieldTexts};
+use corvid_public_json::request_text::{decoded_text_refused, field_text_refused, field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -47,6 +49,8 @@ struct RouteEntry {
     route: String,
     path: Vec<TextField>,
     query: Option<Vec<QueryField>>,
+    /// A form body's fields; a route whose body is not a form reads JSON.
+    form: Option<Vec<QueryField>>,
 }
 
 #[derive(Deserialize)]
@@ -79,7 +83,12 @@ fn stop(message: String) -> ! {
 /// Answer the request as `corvid serve` answers a refused one, and end the
 /// run.
 fn bad_request(kind: &str, detail: &str) -> ! {
-    println!("{}", json!({ "error": kind, "detail": detail }));
+    answer_refused(&json!({ "error": kind, "detail": detail }))
+}
+
+/// Print a refused request's 400 body and end the run.
+fn answer_refused(body: &Value) -> ! {
+    println!("{body}");
     use std::io::Write;
     let _ = std::io::stdout().flush();
     std::process::exit(BAD_REQUEST_EXIT)
@@ -107,16 +116,24 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         Some(text) => serde_json::from_str(&text).unwrap_or_else(|error| stop(format!("CORVID_ROUTE_PATH is not an object of path segments: {error}"))),
         None => HashMap::new(),
     };
-    let mut query: HashMap<String, Vec<String>> = HashMap::new();
-    for pair in var("CORVID_ROUTE_QUERY").unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let decode = |text: &str| corvid_text::decode_form_component(text).unwrap_or_else(|problem| bad_request("invalid_query", &problem));
-        query.entry(decode(key)).or_default().push(decode(value));
-    }
+    let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
     if REQUEST.set(Request { route, path, query, table }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
     route as i64
+}
+
+/// Every value under each name of form-encoded `text` (a query or a form
+/// body), in order, as `corvid serve` collects them; a bad escape is a 400
+/// of `kind`.
+fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>> {
+    let mut given: HashMap<String, Vec<String>> = HashMap::new();
+    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let decode = |text: &str| corvid_text::decode_form_component(text).unwrap_or_else(|problem| bad_request(kind, &problem));
+        given.entry(decode(key)).or_default().push(decode(value));
+    }
+    given
 }
 
 /// The raw text the decoder refused at `place` (`id`, `tags[1]`), for the
@@ -138,6 +155,7 @@ fn raw_at<'a>(texts: &'a HashMap<String, Vec<String>>, place: &str) -> Option<&'
 unsafe fn decode_record(
     record: Value,
     texts: &HashMap<String, Vec<String>>,
+    repeated: &dyn Fn(&str) -> bool,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -147,10 +165,11 @@ unsafe fn decode_record(
         Err(error) => {
             let place = error.path.trim_start_matches('.').to_string();
             let field = place.split('[').next().unwrap_or("").to_string();
-            let problem = match raw_at(texts, &place) {
-                Some(raw) => format!("`{raw}` is not {}", error.expected),
-                None => error.message(),
-            };
+            // A repeated field refused as a whole (its length refinement)
+            // is named by what was measured, not by its first text.
+            let whole_list = repeated(&field) && !place.contains('[');
+            let raw = if whole_list { None } else { raw_at(texts, &place) };
+            let problem = if raw.is_some() || whole_list { decoded_text_refused(raw, &error) } else { error.message() };
             Err((field, problem))
         }
     }
@@ -175,8 +194,45 @@ pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typei
         record.insert(field.name.clone(), value);
         texts.insert(field.name.clone(), vec![raw.clone()]);
     }
-    unsafe { decode_record(Value::Object(record), &texts, plan, plan_len, typeinfos) }
+    unsafe { decode_record(Value::Object(record), &texts, &|_| false, plan, plan_len, typeinfos) }
         .unwrap_or_else(|(field, problem)| bad_request("invalid_path_param", &format!("{field}: {problem}")))
+}
+
+/// The record whose `fields` are read from form-encoded `given` texts, by
+/// the request-text rule `corvid serve` reads a query or a form by
+/// (`field_texts`), decoded through its plan. A field not of its type is a
+/// 400 of `kind`, naming the field as from `source`.
+///
+/// # Safety
+/// As for `corvid_json_decode_typed`.
+unsafe fn text_record(
+    fields: &[QueryField],
+    given: &HashMap<String, Vec<String>>,
+    source: &str,
+    kind: &str,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> i64 {
+    let mut record = serde_json::Map::new();
+    let refused = |name: &str, problem: &str| bad_request(kind, &field_text_refused(source, name, problem));
+    for field in fields {
+        let texts = given.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
+        let text = |shape: QueryFieldShape| match shape {
+            QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
+        };
+        let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
+        let value = match field_texts(texts, field.shape, source, &field.name) {
+            Ok(FieldTexts::One(raw)) => one(raw),
+            Ok(FieldTexts::Absent) => Value::Null,
+            Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
+            Err(problem) => bad_request(kind, &problem),
+        };
+        record.insert(field.name.clone(), value);
+    }
+    let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));
+    unsafe { decode_record(Value::Object(record), given, &repeated, plan, plan_len, typeinfos) }
+        .unwrap_or_else(|(field, problem)| bad_request(kind, &field_text_refused(source, &field, &problem)))
 }
 
 /// The request's `query` record, decoded through its plan.
@@ -190,23 +246,39 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
     let Some(fields) = &entry.query else {
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
-    let mut record = serde_json::Map::new();
-    let refused = |name: &str, problem: &str| bad_request("invalid_query", &field_text_refused("query", name, problem));
-    for field in fields {
-        let given = request.query.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
-        let text = |shape: QueryFieldShape| match shape {
-            QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
-        };
-        let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
-        let value = match field_texts(given, field.shape, "query", &field.name) {
-            Ok(FieldTexts::One(raw)) => one(raw),
-            Ok(FieldTexts::Absent) => Value::Null,
-            Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
-            Err(problem) => bad_request("invalid_query", &problem),
-        };
-        record.insert(field.name.clone(), value);
+    unsafe { text_record(fields, &request.query, "query", "invalid_query", plan, plan_len, typeinfos) }
+}
+
+/// The request's `body`, read from standard input and decoded through its
+/// plan, as `corvid serve` reads it: a form's fields by the request-text
+/// rule, any other body as public JSON, whose undeclared fields are refused.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the route's `body` type.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let request = request();
+    let entry = &request.table.routes[request.route];
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    std::io::stdin().read_to_end(&mut bytes).unwrap_or_else(|error| stop(format!("the request's body could not be read: {error}")));
+    if let Some(fields) = &entry.form {
+        let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
+        let given = form_pairs(text, "invalid_form");
+        return unsafe { text_record(fields, &given, "form", "invalid_form", plan, plan_len, typeinfos) };
     }
-    unsafe { decode_record(Value::Object(record), &request.query, plan, plan_len, typeinfos) }.unwrap_or_else(|(field, problem)| bad_request("invalid_query", &field_text_refused("query", &field, &problem)))
+    let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
+    match unsafe { super::typed_json::native_value_from_json_located(&json, plan, plan_len, typeinfos) } {
+        Ok(bits) => bits,
+        Err(error) => {
+            // `corvid serve`'s answer to a body not of its type: the
+            // decoder's located error, with `error` and `detail`.
+            let mut body = error.to_json();
+            body["error"] = json!("invalid_body");
+            body["detail"] = json!(error.message());
+            answer_refused(&body)
+        }
+    }
 }
 
 /// The handler's answer, printed for the server: its public JSON, encoded

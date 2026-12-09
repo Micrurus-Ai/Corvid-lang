@@ -28,6 +28,28 @@ pub struct RunnerRoute {
     pub path_fields: Vec<(String, TextShape)>,
     /// The query's fields, when the route declares a query.
     pub query_fields: Option<Vec<(String, QueryFieldShape)>>,
+    /// How the request's body is read, when the route declares one.
+    pub body: Option<RunnerBody>,
+}
+
+/// How a route's body is read (native route handlers NR-2).
+#[derive(Debug, Clone)]
+pub enum RunnerBody {
+    /// Public JSON, decoded by the body type's plan.
+    Json,
+    /// `application/x-www-form-urlencoded`, its fields read as a query's
+    /// are.
+    Form(Vec<(String, QueryFieldShape)>),
+}
+
+impl RunnerBody {
+    /// The wrapper's word for it: `json` or `form`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            RunnerBody::Json => "json",
+            RunnerBody::Form(_) => "form",
+        }
+    }
 }
 
 impl RunnerRoute {
@@ -66,11 +88,8 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         RouteResponseKind::Live => return Err("a `live` route runs under `corvid serve` only for now".into()),
         _ => return Err("a media answer runs under `corvid serve` only for now".into()),
     };
-    if route.method != HttpMethod::Get {
-        return Err("only `GET` routes run in a built server yet; a request body is next (native route handlers NR-2)".into());
-    }
-    if route.body_ty.is_some() {
-        return Err("a request body runs under `corvid serve` only for now (native route handlers NR-2)".into());
+    if !matches!(route.method, HttpMethod::Get | HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch | HttpMethod::Delete) {
+        return Err("a route's method must be `GET`, `POST`, `PUT`, `PATCH` or `DELETE`".into());
     }
     if route.policy.is_some() {
         return Err("a route that `requires` a signed-in caller runs under `corvid serve` only for now: native code has no sessions yet".into());
@@ -109,25 +128,38 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         .collect::<Result<Vec<_>, _>>()?;
     let query_fields = match &route.query_ty {
         None => None,
-        Some(query_ty) => Some(query_fields(ir, query_ty, plain)?),
+        Some(query_ty) => Some(record_fields(ir, query_ty, plain, "query", "a query string")?),
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, path_fields, query_fields })
+    let body = match &route.body_ty {
+        None => None,
+        Some(Type::Bytes) => return Err("a `Bytes` body runs under `corvid serve` only for now".into()),
+        Some(body_ty) if route.form_encoded => Some(RunnerBody::Form(record_fields(ir, body_ty, plain, "form", "a form")?)),
+        Some(body_ty) => {
+            if !crate::native_json_encodable_type(body_ty, &ir.types) {
+                return Err(format!("its body, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, body_ty)));
+            }
+            Some(RunnerBody::Json)
+        }
+    };
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, path_fields, query_fields, body })
 }
 
-fn query_fields(ir: &IrFile, query_ty: &Type, plain: &dyn Fn(&Type) -> bool) -> Result<Vec<(String, QueryFieldShape)>, String> {
-    let id = match query_ty {
+/// The fields of a record read from form-encoded text, a query or a form
+/// body, with how each is written.
+fn record_fields(ir: &IrFile, ty: &Type, plain: &dyn Fn(&Type) -> bool, source: &str, written_as: &str) -> Result<Vec<(String, QueryFieldShape)>, String> {
+    let id = match ty {
         Type::Struct(id) => *id,
         Type::ImportedStruct(imported) => imported.def_id,
-        _ => return Err("its query is not a record".into()),
+        _ => return Err(format!("its {source} is not a record")),
     };
-    let record = ir.types.iter().find(|ty| ty.id == id).ok_or_else(|| "its query type is missing".to_string())?;
+    let record = ir.types.iter().find(|ty| ty.id == id).ok_or_else(|| format!("its {source} type is missing"))?;
     record
         .fields
         .iter()
         .map(|field| {
             query_field_shape(&field.ty, plain)
                 .map(|shape| (field.name.clone(), shape))
-                .ok_or_else(|| format!("its query field `{}` cannot be read from a query string", field.name))
+                .ok_or_else(|| format!("its {source} field `{}` cannot be read from {written_as}", field.name))
         })
         .collect()
 }
@@ -152,6 +184,10 @@ pub fn runner_table_json(routes: &[RunnerRoute]) -> String {
                 "route": route.label(),
                 "path": route.path_fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>(),
                 "query": route.query_fields.as_ref().map(|fields| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
+                "form": match &route.body {
+                    Some(RunnerBody::Form(fields)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
+                    _ => None,
+                },
             })
         })
         .collect();

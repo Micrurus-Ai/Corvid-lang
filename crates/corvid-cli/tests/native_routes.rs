@@ -1,10 +1,11 @@
 //! A built server runs the program's routes as `corvid serve` does (native
-//! route handlers NR-1, `docs/proposals/native-route-handlers.md`).
+//! route handlers NR-1 and NR-2, `docs/proposals/native-route-handlers.md`).
 //!
 //! One program is served by `corvid serve` on the interpreter and by the
 //! server `corvid build --target=server` produces, and every request gets
 //! the same status and the same body from both: typed path and query
-//! parameters, JSON and HTML answers, a bad parameter's 400, 404 and 405.
+//! parameters, JSON and form bodies, JSON and HTML answers, a bad
+//! parameter's or body's 400, 404, 405 and 415.
 //! A route native code cannot run yet is refused at build, by name.
 
 mod serve_support;
@@ -23,7 +24,21 @@ type OrderView:
 
 type OrderQuery:
     status: Option<String>
-    tag: List<String>
+    tag: List<String> where len_between(0, 2)
+
+type NewOrder:
+    item: String
+    quantity: Int where between(1, 10)
+    tags: List<String>
+
+type OrderForm:
+    item: String
+    quantity: Int where between(1, 10)
+
+type Created:
+    item: String
+    quantity: Int
+    tags: List<String>
 
 traces: none
 
@@ -36,6 +51,18 @@ server shop:
 
     route GET "/" -> html:
         return "<h1>Shop</h1>"
+
+    route GET "/orders" -> json String:
+        return "every order"
+
+    route POST "/orders" body NewOrder -> json Created:
+        return Created(body.item, body.quantity, body.tags)
+
+    route PUT "/orders/{id: Int}/form" form OrderForm -> json Created:
+        return Created(body.item + " #" + path.id.to_string(), body.quantity, ["form"])
+
+    route DELETE "/orders/{id: Int}" -> json Int:
+        return path.id
 "#;
 
 fn corvid_bin() -> PathBuf {
@@ -60,11 +87,32 @@ struct Answer {
 }
 
 fn request(addr: &str, method: &str, path: &str) -> Answer {
+    send(addr, method, path, None, "")
+}
+
+/// A request with `body`, sent as `content_type` when one is given.
+fn send(addr: &str, method: &str, path: &str, content_type: Option<&str>, body: &str) -> Answer {
     let mut stream = TcpStream::connect(addr).expect("connect");
     stream.set_read_timeout(Some(Duration::from_secs(20))).expect("read timeout");
-    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").expect("write request");
+    let content_type = content_type.map(|ty| format!("Content-Type: {ty}\r\n")).unwrap_or_default();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\n{content_type}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()).expect("write request");
+    // A server may answer before reading a body it refuses.
+    let _ = stream.write_all(body.as_bytes());
+    // A server that refuses a body before reading it may close the
+    // connection while the body is still arriving; its answer came first.
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).expect("read answer");
+    let mut chunk = [0u8; 8192];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(error) if !raw.is_empty() => {
+                eprintln!("connection closed after the answer: {error}");
+                break;
+            }
+            Err(error) => panic!("read answer: {error}"),
+        }
+    }
     let raw = String::from_utf8_lossy(&raw).into_owned();
     let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
     let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
@@ -143,6 +191,7 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         ("GET", "/orders/7?tag=caf%C3%A9+au+lait", 200),
         ("GET", "/orders/seven", 400),
         ("GET", "/orders/7?status=late&status=early", 400),
+        ("GET", "/orders/7?tag=a&tag=b&tag=c", 400),
         ("GET", "/", 200),
         ("GET", "/missing", 404),
         ("POST", "/orders/7", 405),
@@ -161,6 +210,40 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         );
     }
 
+    const JSON: Option<&str> = Some("application/json");
+    const FORM: Option<&str> = Some("application/x-www-form-urlencoded");
+    let bodies: [(&str, &str, Option<&str>, &str, u16); 12] = [
+        ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":["green"]}"#, 200),
+        ("POST", "/orders", None, r#"{"item":"tea","quantity":2,"tags":[]}"#, 200),
+        ("POST", "/orders", JSON, r#"{"item":"tea","quantity":"two","tags":[]}"#, 400),
+        ("POST", "/orders", JSON, r#"{"item":"tea","quantity":11,"tags":[]}"#, 400),
+        ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":[],"price":3}"#, 400),
+        ("POST", "/orders", JSON, r#"{"item":"tea""#, 400),
+        ("PUT", "/orders/7/form", FORM, "item=caf%C3%A9+au+lait&quantity=3", 200),
+        ("PUT", "/orders/7/form", FORM, "item=tea&quantity=two", 400),
+        ("PUT", "/orders/7/form", FORM, "item=tea&quantity=12", 400),
+        ("PUT", "/orders/7/form", FORM, "item=tea&item=coffee&quantity=1", 400),
+        ("PUT", "/orders/7/form", JSON, r#"{"item":"tea","quantity":1}"#, 415),
+        ("DELETE", "/orders/7", None, "", 200),
+    ];
+    for (method, path, content_type, body, status) in bodies {
+        let served = send(&served_addr, method, path, content_type, body);
+        let built = send(&built_addr, method, path, content_type, body);
+        assert_eq!(served.status, status, "`corvid serve` on {method} {path} {body}: {served:?}");
+        assert_eq!(built.status, served.status, "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+    // A path with routes for some methods: one it declares runs, another is 405.
+    assert_eq!(request(&built_addr, "GET", "/orders").body, r#""every order""#);
+    for addr in [&served_addr, &built_addr] {
+        assert_eq!(request(addr, "PATCH", "/orders").status, 405, "{addr}");
+    }
+    // A body over the limit both servers read is refused by both.
+    let oversized = format!(r#"{{"item":"{}","quantity":1,"tags":[]}}"#, "x".repeat(corvid_driver::request_limits::REQUEST_BODY_LIMIT_BYTES));
+    for addr in [&served_addr, &built_addr] {
+        assert_eq!(send(addr, "POST", "/orders", JSON, &oversized).status, 413, "{addr}");
+    }
+
     let order = request(&built_addr, "GET", "/orders/7?status=late&tag=a&tag=b");
     assert_eq!(serde_json::from_str::<serde_json::Value>(&order.body).unwrap(), serde_json::json!({ "id": 7, "status": "late", "tags": ["a", "b"] }));
     let page = request(&built_addr, "GET", "/");
@@ -174,26 +257,24 @@ fn a_route_native_code_cannot_run_yet_is_refused_at_build_by_name() {
     let source = write_program(
         dir.path(),
         r#"
-type Note:
-    text: String
-
 traces: none
 
-server notes:
-    route GET "/notes" -> json String:
+server hooks:
+    route GET "/hooks" -> json String:
         return "ok"
 
-    route POST "/notes" body Note -> json String:
-        return body.text
+    route POST "/hooks" body Bytes -> json Int:
+        return 1
 "#,
     );
     let out = build_server(dir.path(), &source);
-    assert!(!out.status.success(), "the build should refuse a POST route");
+    assert!(!out.status.success(), "the build should refuse a `Bytes` body");
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let said = format!("{stdout}{stderr}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
-    assert!(said.contains("route `POST /notes`"), "{said}");
+    assert!(said.contains("route `POST /hooks`"), "{said}");
+    assert!(said.contains("`Bytes` body"), "{said}");
     assert!(said.contains("corvid serve"), "{said}");
-    assert!(!said.contains("route `GET /notes`"), "only the refused route is named: {said}");
+    assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }

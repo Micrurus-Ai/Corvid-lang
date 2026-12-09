@@ -60,7 +60,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     // program's entry, run for every GET, as before routes ran natively.
     let routes = routes
         .iter()
-        .map(|route| format!("({:?}, {:?}, {})", route.method, route.path, route.page))
+        .map(|route| format!("({:?}, {:?}, {}, {:?})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind())))
         .collect::<Vec<_>>()
         .join(", ");
     // The public failure answers come from the mapping `corvid serve`
@@ -69,6 +69,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let handler_failed_detail = format!("{:?}", handler_failed().detail);
     let handler_not_started_detail = format!("{:?}", handler_not_started().detail);
     let (timeout_before, timeout_after) = (format!("{:?}", TIMEOUT_DETAIL[0]), format!("{:?}", TIMEOUT_DETAIL[1]));
+    let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
     format!(
         r#"use axum::extract::State;
 use axum::http::{{HeaderValue, Method, Request, StatusCode}};
@@ -98,8 +99,9 @@ type HmacSha256 = Hmac<Sha256>;
 
 const HANDLER: &str = "{handler}";
 // The program's routes, in the order its route runner numbers them: method,
-// path pattern, and whether the answer is a page.
-const ROUTES: &[(&str, &str, bool)] = &[{routes}];
+// path pattern, whether the answer is a page, and how its body is read
+// (`json`, `form`, or empty for none).
+const ROUTES: &[(&str, &str, bool, &str)] = &[{routes}];
 // The exit status of a request the route runner refused before its handler
 // ran; it printed the 400 body `corvid serve` answers with.
 const BAD_REQUEST_EXIT: i32 = 3;
@@ -109,7 +111,9 @@ const BAD_REQUEST_EXIT: i32 = 3;
 const HANDLER_FAILED_DETAIL: &str = {handler_failed_detail};
 const HANDLER_NOT_STARTED_DETAIL: &str = {handler_not_started_detail};
 const HANDLER_TIMEOUT_DETAIL: [&str; 2] = [{timeout_before}, {timeout_after}];
-const MAX_REQUEST_BYTES: usize = 4096;
+// The largest body either Corvid server reads
+// (`corvid_driver::request_limits`).
+const MAX_REQUEST_BYTES: usize = {body_limit};
 // Mirrors `corvid-runtime::auth::csrf` (the canonical
 // implementation + adversarial tests live there). Inlined here
 // so the rendered server stays standalone; the `build_server`
@@ -504,32 +508,64 @@ async fn handle_app(
     }}
     // A program with routes is served by them: the request is matched to
     // one, and its route runner gets the route, the path's segments and the
-    // query (native route handlers NR-1). As under `corvid serve`, a path
-    // no route declares is a 404 whatever its method, and only then is a
-    // method the path does not declare a 405.
+    // query in its environment and the body on its standard input (native
+    // route handlers NR-1, NR-2). As under `corvid serve`, a path no route
+    // declares is a 404 whatever its method, and only then is a method the
+    // path does not declare a 405.
     let query = request.uri().query().unwrap_or("").to_string();
     let matched = if ROUTES.is_empty() {{
+        if method != Method::GET {{
+            return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+        }}
         None
     }} else {{
-        match match_route(&path) {{
+        let candidates = match_route(&path);
+        if candidates.is_empty() {{
+            return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started);
+        }}
+        match candidates.into_iter().find(|(index, _)| ROUTES[*index].0 == method.as_str()) {{
             Some(matched) => Some(matched),
-            None => return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started),
+            None => return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started),
         }}
     }};
-    if method != Method::GET {{
-        return error_response(
-            state,
-            405,
-            &method_text,
-            &path,
-            "method_not_allowed",
-            "method not allowed",
-            request_id,
-            started,
-        );
-    }}
     let page = matched.as_ref().is_some_and(|(index, _)| ROUTES[*index].2);
-    let output = run_handler(handler_timeout(), matched.as_ref().map(|(index, segments)| (*index, segments.as_str(), query.as_str())));
+    let body_kind = matched.as_ref().map_or("", |(index, _)| ROUTES[*index].3);
+    if body_kind == "form" {{
+        let media_type = request
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .unwrap_or("")
+            .trim();
+        if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {{
+            return error_response(
+                state,
+                415,
+                &method_text,
+                &path,
+                "unsupported_media_type",
+                "expected application/x-www-form-urlencoded",
+                request_id,
+                started,
+            );
+        }}
+    }}
+    let body = if body_kind.is_empty() {{
+        None
+    }} else {{
+        match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+            Ok(bytes) => Some(bytes.to_vec()),
+            Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+        }}
+    }};
+    // The handler runs as its own process; waiting for it holds a thread
+    // set aside for blocking work, never one of the server's own.
+    let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body));
+    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), route)).await {{
+        Ok(output) => output,
+        Err(err) => Err(HandlerError::Spawn(err.to_string())),
+    }};
     match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
@@ -668,11 +704,12 @@ struct HandlerOutput {{
     stderr: String,
 }}
 
-/// The route `path` matches, by position, with its segments by name as a
-/// JSON object, or `None` when no route answers it.
-fn match_route(path: &str) -> Option<(usize, String)> {{
+/// Every route whose pattern `path` matches, by position, with the path's
+/// segments by name as a JSON object; empty when no route answers it.
+fn match_route(path: &str) -> Vec<(usize, String)> {{
     let given: Vec<&str> = path.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-    for (index, (_, pattern, _)) in ROUTES.iter().enumerate() {{
+    let mut found = Vec::new();
+    for (index, (_, pattern, _, _)) in ROUTES.iter().enumerate() {{
         let parts: Vec<&str> = pattern.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
         if parts.len() != given.len() {{
             continue;
@@ -698,10 +735,10 @@ fn match_route(path: &str) -> Option<(usize, String)> {{
             }}
         }}
         if matches {{
-            return Some((index, serde_json::Value::Object(segments).to_string()));
+            found.push((index, serde_json::Value::Object(segments).to_string()));
         }}
     }}
-    None
+    found
 }}
 
 /// A path segment with its `%XX` escapes decoded, or `None` when it is not
@@ -728,16 +765,36 @@ enum HandlerError {{
     TimedOut,
 }}
 
-fn run_handler(timeout: Duration, route: Option<(usize, &str, &str)>) -> Result<HandlerOutput, HandlerError> {{
+/// The route a request runs: its position, its path segments as a JSON
+/// object, its raw query, and its body when the route declares one.
+type MatchedRequest = (usize, String, String, Option<Vec<u8>>);
+
+fn run_handler(timeout: Duration, route: Option<MatchedRequest>) -> Result<HandlerOutput, HandlerError> {{
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut);
     }}
     let mut command = Command::new(HANDLER);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    if let Some((index, segments, query)) = route {{
-        command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query);
+    let mut body = None;
+    match route {{
+        Some((index, segments, query, given)) => {{
+            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query);
+            command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
+            body = given;
+        }}
+        None => {{
+            command.stdin(Stdio::null());
+        }}
     }}
     let mut child = command.spawn().map_err(|err| HandlerError::Spawn(err.to_string()))?;
+    // The body is written as the handler reads it, on a thread of its own,
+    // so a body larger than a pipe holds never stops the server.
+    if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {{
+        std::thread::spawn(move || {{
+            use std::io::Write;
+            let _ = stdin.write_all(&body);
+        }});
+    }}
     // Both pipes are read as the handler writes them, so an answer larger
     // than a pipe holds never stops the handler before it can finish.
     let read = |pipe: Option<Box<dyn Read + Send>>| {{
