@@ -86,6 +86,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub job_argument: FuncId,
     /// `corvid_job_succeeded`: records the job's result and its fingerprint.
     pub job_succeeded: FuncId,
+    /// `corvid_job_argument_without_form`: refuses the selected agent's
+    /// argument whose type has no JSON form, as the interpreter does.
+    pub job_argument_without_form: FuncId,
     /// `corvid_json_encode_typed`: `value.to_json()` through the same plan.
     pub json_encode_typed: FuncId,
     /// `corvid_json_encode_tool_argument`: one argument of a runtime call

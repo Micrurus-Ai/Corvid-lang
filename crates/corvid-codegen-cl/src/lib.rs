@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod host_tools;
+pub mod job_runner_program;
 pub mod bytes_methods;
 pub mod tensor_methods;
 pub mod prompt_support;
@@ -125,6 +126,13 @@ fn compile_object(
     embedded_attestation: Option<&[u8]>,
     tools_via_registry: bool,
 ) -> Result<(), CodegenError> {
+    // A job runner runs the agents the program declares, as the
+    // interpreter's executor sees them: its table is read from the program
+    // as checked, and the agents it leaves out (WT-3) are then removed.
+    let job_runner_table = matches!(entry, ObjectEntry::JobRunner)
+        .then(|| lowering::job_runner::runner_table(ir, &job_runner_program::job_runner_exclusions(ir)));
+    let runner_program = job_runner_table.as_ref().map(|_| job_runner_program::job_runner_program(ir));
+    let ir = runner_program.as_ref().unwrap_or(ir);
     if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some()) {
         return Err(CodegenError::not_supported("typed Python imports (use the interpreter)", tool.span));
     }
@@ -189,7 +197,7 @@ fn compile_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref())?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref())?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }

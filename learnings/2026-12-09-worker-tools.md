@@ -16,3 +16,5 @@ no handler registered for tool `lookup_order`: start `corvid jobs run` with `--w
 ```
 
 The same flag works with `[jobs] run = "native"`. Each compiled job loads the library and finds its tools there, so one cdylib serves both tiers. A native worker for a program that calls its own tools refuses to start without the flag, naming the tools.
+
+A program whose actions take a `Caller` can now choose `[jobs] run = "native"` too. Its other agents run as compiled code, and its actions keep running through the action path, which checks `requires`.

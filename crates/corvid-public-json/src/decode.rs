@@ -206,11 +206,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 "a grounded value produced by a retrieval",
                 "JSON text, which cannot carry verified provenance",
             )),
-            other => Err(JsonDecodeError::new(
-                path,
-                format!("a type with a JSON form (`{}` has none)", self.type_name(other)),
-                json_kind(json),
-            )),
+            other => Err(no_json_form(path, &self.type_name(other), json)),
         }
     }
 
@@ -514,6 +510,13 @@ fn push_key(path: &mut String, key: &str) {
     } else {
         path.push_str(&format!("[{}]", J::String(key.to_string())));
     }
+}
+
+/// The failure of decoding `json` into a value of the type named
+/// `type_name`, which has no JSON form: every decoder words it this way,
+/// including a compiled job runner refusing such an argument.
+pub fn no_json_form(path: &str, type_name: &str, json: &J) -> JsonDecodeError {
+    JsonDecodeError::new(path, format!("a type with a JSON form (`{type_name}` has none)"), json_kind(json))
 }
 
 pub(crate) fn json_kind(json: &J) -> &'static str {

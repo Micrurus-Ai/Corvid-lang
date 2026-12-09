@@ -153,3 +153,45 @@ fn scheduled_jobs_follow_the_setting_too() {
     assert!(text.contains("jobs run: native"), "{text}");
     assert!(!text.contains("succeeded=0") && text.contains("failed=0"), "a scheduled fire ran natively: {text}");
 }
+
+/// Worker tools WT-3: a program with an action taking a `Caller` runs its
+/// plain jobs natively, and its action jobs still go through the action
+/// path on the interpreter.
+#[test]
+fn a_program_with_a_caller_action_runs_natively_and_keeps_its_action_path() {
+    let project = project("run = \"native\"");
+    std::fs::write(
+        project.dir.path().join("app.cor"),
+        "identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed(\"public\")
+    roles:
+        member: \"cards.edit\"
+
+type Label:
+    card: Int
+    label: String
+
+agent count(n: Int) -> Int:
+    return n + 1
+
+action add_label(input: Label) -> String requires anyone:
+    return input.label + \" on \" + input.card.to_string()
+
+action claim(card: Int, by: Caller) -> Int requires permission(\"cards.edit\"):
+    return card
+",
+    )
+    .unwrap();
+    let plain = queue(&project).enqueue("count", json!([41]), 0, 0.0, None, None).unwrap();
+    let action = queue(&project).enqueue("add_label", json!({"card": 7, "label": "urgent"}), 0, 0.0, None, None).unwrap();
+    let run = work(&project);
+    assert!(run.status.success(), "{}", said(&run));
+    assert!(said(&run).contains("jobs run: native"), "{}", said(&run));
+    for id in [&plain.id, &action.id] {
+        let done = queue(&project).get(id).unwrap().unwrap();
+        assert_eq!(done.status, QueueJobStatus::Succeeded, "{done:?}\n{}", said(&run));
+    }
+}

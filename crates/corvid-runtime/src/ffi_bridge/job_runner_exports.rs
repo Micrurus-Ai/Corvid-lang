@@ -165,3 +165,21 @@ pub unsafe extern "C" fn corvid_job_succeeded(value: i64, plan: *const u8, plan_
     super::durable_job::record(&job_arguments::succeeded_with(&output));
     0
 }
+
+/// Refuse the selected agent's argument at `index`, whose type, named
+/// `type_name`, has no JSON form (a `Caller`): no job can supply one. The
+/// failure is the interpreter executor's, in the public JSON decoder's
+/// words (worker tools WT-3). Never returns.
+///
+/// # Safety
+/// `type_name` must be a live Corvid string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_job_argument_without_form(index: i64, type_name: CorvidString) -> i64 {
+    let selected = selected();
+    let index = index as usize;
+    let (Some(argument), Some(param)) = (selected.arguments.get(index), selected.params.get(index)) else {
+        stop(format!("internal compiler error: the job runner refused argument {index} of `{}`", selected.agent))
+    };
+    let problem = corvid_public_json::no_json_form("", unsafe { type_name.as_str() }, argument).message();
+    finish(job_arguments::argument_refused(&selected.agent, param, &problem))
+}

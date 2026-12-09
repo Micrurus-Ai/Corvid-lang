@@ -51,3 +51,21 @@
 - `a_tool_the_library_lacks_fails_its_native_job_by_name`.
 
 The fixture gained `fixture_upper` because the test runtime archive links its own `echo_string`, which would have answered without the library.
+
+### A program with a `Caller` action gets a job runner (worker tools WT-3)
+
+**What changed.**
+
+- **What the runner leaves out.** `corvid_codegen_cl::job_runner_program` leaves out every agent that takes a `Caller`, and, to a fixed point, every agent that reaches one by a call or a function reference. Native code cannot check an action's `requires`, but the runner never runs an action's body. Before, such a program could not build a runner at all.
+  - The driver runs the native ability scan on the runner's program.
+  - Codegen builds the runner's table from the whole program first, then lowers what is left.
+- **Identical refusals.**
+  - A job naming an action's body is refused as `ActionNotRunAsAgent`, as before.
+  - A job naming a plain agent that takes a `Caller` gets the interpreter's exact outcome. Its arguments before the `Caller` decode in order. Then `corvid_job_argument_without_form` refuses the `Caller` argument with `corvid_public_json::no_json_form`, the decoder's own wording, now shared.
+  - An agent left out only because it reaches one is `NativeUnsupported`.
+
+**Found while building it.** A forged `Caller` in a job's payload for a plain agent was the risk to rule out: a payload must never supply the caller an action checks. The interpreter already refuses it, because a `Caller` has no JSON form. The runner now refuses it in the same words, and the test pins both.
+
+**Proof.**
+- `a_program_with_a_caller_action_builds_a_runner_for_its_other_agents`: a plain agent, an action's body with a forged caller, and a `Caller` agent with an object and with a string all give identical outcomes on both tiers.
+- `a_program_with_a_caller_action_runs_natively_and_keeps_its_action_path`: through `corvid jobs run`, the plain job runs natively and the action job runs through the action path.

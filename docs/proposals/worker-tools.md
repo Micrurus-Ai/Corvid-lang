@@ -69,10 +69,15 @@ The same command runs `triage` on either tier, as `[jobs] run` says.
   - a tool the library lacks fails its native job by name.
 
   A tool's reported failure is not tested here: the fixture library cannot report one, since its `corvid_tool_failed` is its own copy of the runtime. Both tiers read it through one `call_registered_host_tool`, whose own tests cover it.
-- [ ] WT-3. The job runner leaves out the bodies of actions that take a `Caller`. An agent calling one is `NativeUnsupported`. Tests:
-  - the B10-4b program, with its `claim(card, by: Caller)` action, builds a runner;
-  - its plain agents run natively;
-  - its action jobs still go through the action path.
+- [x] WT-3. The job runner leaves out the bodies of actions that take a `Caller`. An agent calling one is `NativeUnsupported`. Done 2026-12-09:
+  - `job_runner_program` leaves out every agent that takes a `Caller`, and every agent that reaches one by a call or a reference. The driver's native ability scan and codegen both use it.
+  - A job naming an action's body is refused as on the interpreter (`ActionNotRunAsAgent`).
+  - A job naming a plain agent that takes a `Caller` is refused as the interpreter refuses it. The arguments before the `Caller` decode in order, then the `Caller` argument is refused with the public decoder's own words (`no_json_form`), so the outcome is identical. No job can supply a `Caller` on either tier.
+  - An agent left out only because it reaches one is `NativeUnsupported`.
+
+  Tests:
+  - `a_program_with_a_caller_action_builds_a_runner_for_its_other_agents`: four payloads give identical outcomes on both tiers;
+  - `a_program_with_a_caller_action_runs_natively_and_keeps_its_action_path`: through `corvid jobs run`.
 
 ## Not in scope
 
