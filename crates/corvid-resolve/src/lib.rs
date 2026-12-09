@@ -22,6 +22,7 @@ pub use modules::{
 };
 pub use repl::{decl_kind_name, RedefinitionResult, ReplResolveSession, ResolvedTurn};
 pub use resolver::{
+    imported_variants,
     resolve, resolve_with_imported_variants, ImportedVariant, ImportedVariantOwner, ReplayPatternBinding, Resolved,
     RouteLocals,
 };

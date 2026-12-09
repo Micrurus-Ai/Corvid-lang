@@ -46,8 +46,8 @@ use corvid_ast::{
     ImportSource, TypeRef,
 };
 use corvid_resolve::{
-    collect_public_exports, remote_import_path, resolve, resolve_import_path, resolve_with_imported_variants,
-    AgentSemanticSummary, ExportSemanticSummary, ImportedUseTarget, ImportedVariant, ModuleImports, ModuleResolution,
+    collect_public_exports, imported_variants, remote_import_path, resolve, resolve_import_path, resolve_with_imported_variants,
+    AgentSemanticSummary, ExportSemanticSummary, ImportedUseTarget, ModuleImports, ModuleResolution,
     ModuleSemanticSummary, Resolved, ResolvedModule,
 };
 use corvid_syntax::{lex, parse_file, LexError, ParseError};
@@ -313,33 +313,6 @@ fn root_target(path: &Path) -> ImportTarget {
         .iter()
         .find(|(name, _)| path == Path::new("<corvid:std>").join(name))
         .map_or_else(|| ImportTarget::local(canonicalize_or_input(path)), |(name, _)| ImportTarget::Standard(name))
-}
-
-/// The variants `file` has through the public sum types it imports with
-/// `use`. `module_file` gives the parsed file an import names. Importing
-/// a sum type brings its variants, since the type cannot be built or
-/// matched without them; `use Color as Hue` renames the type only.
-fn imported_variants(file: &File, module_file: &dyn Fn(&corvid_ast::ImportDecl) -> Option<File>) -> Vec<ImportedVariant> {
-    let mut variants = Vec::new();
-    for import in corvid_imports(file).filter(|import| !import.use_items.is_empty()) {
-        let Some(module) = module_file(import) else { continue };
-        for item in &import.use_items {
-            let declared = module.decls.iter().find_map(|decl| match decl {
-                Decl::Type(ty) if ty.name.name == item.name.name && ty.visibility.is_callable_from_outside_file() => Some(ty),
-                _ => None,
-            });
-            let Some(ty) = declared else { continue };
-            let type_name = item.alias.as_ref().unwrap_or(&item.name).name.clone();
-            variants.extend(ty.variants.iter().enumerate().map(|(index, variant)| ImportedVariant {
-                type_name: type_name.clone(),
-                variant: variant.name.name.clone(),
-                index: index as u32,
-                module: import.module.clone(),
-                span: item.span,
-            }));
-        }
-    }
-    variants
 }
 
 struct LoadedModule {
