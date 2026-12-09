@@ -143,31 +143,3 @@ action priority(ticket: String) -> Uncertain<String> requires anyone:
         .collect();
     assert!(client.contains("{ value: string; confidence: number }"), "{client}");
 }
-
-/// An action's result says it too (CV-6b): the contract names the type
-/// the server answers with, so the TypeScript caller is typed to the pair
-/// the server sends.
-#[test]
-fn an_actions_result_is_described_as_the_pair_it_answers() {
-    let source = "\
-prompt classify(ticket: String) -> String:
-    \"\"\"Classify {ticket}\"\"\"
-
-action priority(ticket: String) -> Uncertain<String> requires anyone:
-    return classify(ticket)
-";
-    assert_eq!(errors(source), Vec::<String>::new());
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("main.cor");
-    std::fs::write(&file, source).unwrap();
-    let contract = corvid_driver::compile_to_application_contract_with_config(source, file.to_str().unwrap(), "test", None)
-        .unwrap_or_else(|d| panic!("{d:#?}"));
-    let openapi = corvid_abi::openapi::emit_openapi(&contract).to_string();
-    assert!(openapi.contains(r#""required":["value","confidence"]"#), "{openapi}");
-    let client: String = corvid_abi::ts_client::emit_ts_client(&contract)
-        .expect("the TypeScript client writes it")
-        .into_iter()
-        .map(|file| file.contents)
-        .collect();
-    assert!(client.contains("{ value: string; confidence: number }"), "{client}");
-}
