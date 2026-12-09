@@ -71,7 +71,8 @@ A chat application streams. A program built with `corvid build` refuses any `Str
   - [ ] **NS-5c.** The rest answered whole. Done 2026-12-06: a stream of typed items with a clause that needs its whole answer (`Stream<Review>` with a `route`). The call decodes `{"items": [...]}` as the list of its items, unwrapped by the rule the interpreter reads (`corvid_prompt_format::whole_answer_json`), and `corvid_stream_of_items` hands them over one at a time after holding the answer to its limits. A typed stream `with repair` is answered whole too, by the shared rule (`IrPrompt::stream_needs_whole_answer`), and runs natively. Still refused by name: an `ensemble` or `adversarial` streamed prompt, `escalate_to` on a stream of typed items, and a grounded argument.
 - [ ] **NS-6. Streams that leave the agent:** an agent that returns a stream, `yield`, a served route. Split 2026-12-09:
   - [x] **NS-6a. An agent hands a prompt's stream to its caller.** Done 2026-12-09. A native stream is a refcounted value its reader pulls, so returning it needs no producer task: the caller's `for` asks for each item, through any number of agents that pass it on. A stream handed back and never read is dropped and recorded with what it received, nothing. The entry agent cannot print a stream on the command line and is refused there by name, as before. Tests (`native_prompt_streams.rs`, both tiers, leak-checked and replayed): `an_agent_returns_a_stream_its_caller_reads_on_both_tiers` (through two agents, read whole, left early, and dropped unread) and `an_agent_returns_a_stream_of_typed_items_on_both_tiers`.
-  - [ ] **NS-6b. `yield`, and NS-6c, a served route.** These do need the producer-task question above answered: a streaming agent's body runs between items its reader asks for, and a route's reader is an HTTP client.
+  - [ ] **NS-6b. `yield`.** Designed 2026-12-09 in "`yield` in native code (NS-6b)" below: a streaming agent is a coroutine its reader resumes, the mechanism `parallel:` arms use, with no producer task. Slices NS-6b-1 to NS-6b-3 there.
+  - [ ] **NS-6c. A served route.** Follows NS-6b.
 
 ## A streamed prompt answered whole (NS-5)
 
@@ -102,6 +103,63 @@ prompt explain(topic: String) -> Stream<String>:
 
 **Not in this slice.** A typed stream `with repair` or a grounded argument (it needs grounded values in a native stream), and streams that leave their agent (NS-6).
 
+
+## `yield` in native code (NS-6b)
+
+Designed 2026-12-09. A streaming agent makes its stream by running: its body computes, calls models and tools, and `yield`s items between them. Its reader asks for items when it wants them. On the interpreter the body runs in a producer task feeding a channel. Native code has no second task to run a compiled body, and the heap is single-threaded, so the body must run on the native thread, between the reader's requests.
+
+```corvid
+agent headlines(topics: List<String>) -> Stream<String>:
+    for topic in topics:
+        summary = summarize(topic)
+        yield summary.title
+
+agent main() -> String:
+    out = ""
+    for title in headlines(["tides", "moons"]):
+        out = out + title + ";"
+        if out.length() > 40:
+            break
+    return out
+```
+
+**The design: a streaming agent is a coroutine its reader resumes.** This is the mechanism `parallel:` arms already use (`ffi_bridge/arm_scheduler.rs`, NP-2): compiled code on a stack of its own, on the one native thread, swapped in and out with its own context.
+
+- **Calling a streaming agent opens a generator stream.** The call does not run the body. It makes a native stream value, the same 8-byte heap value a prompt's stream is, holding a coroutine that will run the agent's compiled body with the call's arguments. Each streaming agent gets an entry function that takes its arguments from a buffer, so the stream can start it later.
+- **`next` resumes it.** The reader's `corvid_stream_next` resumes the coroutine until one of three things:
+  - it yields an item, which `next` answers with;
+  - its body returns, and `next` answers that the stream has ended;
+  - it returns unwinding a held outage, and `next` raises the outage where the reader asks, as a cut prompt stream does (NS-2).
+- **`yield` suspends.** `yield value` lowers to `corvid_stream_yield(value)`, which hands the item out and suspends. The item's ownership passes to the reader, as `next`'s answer is owned by the loop variable today.
+- **Waits inside the body nest.** A model or tool call in the body waits through `wait`, like every native wait. On a generator, `wait` suspends the generator with the future, and `next` waits for it through `wait` itself, so the generator's wait becomes its reader's wait:
+  - a reader outside any arm blocks;
+  - a reader on an arm suspends that arm and lets the others run.
+
+  The coroutine's step is therefore one of: an item, a future to wait on, or the end.
+- **Its own context.** While the body runs, its `try ... timeout` deadlines, held outage, observation stacks and agent frames are swapped in, and its reader's are swapped back out: the arm scheduler's `ArmContext`, reused. A budget scope the body opens is its own, and what the body spends is charged to the budgets open where the stream was opened, as a group's arms are charged at the join.
+- **Leaving early unwinds the body, never abandons it.** A suspended coroutine's compiled frames hold live values and have no unwind tables, so it is never dropped mid-body. When the stream is dropped before its end (the reader breaks, returns, or never reads), it resumes the coroutine once more with a cancellation held in its slots. `corvid_stream_yield` returns, the body's outage test after it unwinds by ordinary returns, and the ownership pass releases what is live. This is how a cancelled arm stops before a tool call.
+- **Pulled, as a prompt's stream is.** No item is computed before the reader asks for it, so `backpressure` has nothing to bound natively, exactly as for prompt streams.
+
+**Alternatives considered.**
+- *A producer thread running the body.* The native heap's reference counts are not atomic, and the collector is not thread-aware. Yielded values would cross threads, and the body's live values would be touched while the reader runs.
+- *Compiling the body into a state machine* (each `yield` a resumable state, locals lifted into a frame object). This is the classic generator transform, with no second stack. But it must lift every local across every `yield` (loops, `try`, `parallel:` inside the body), rewrite the ownership pass's scopes around them, and repeat for each new statement form. The coroutine reuses a stack switch already tested under arms, the collector and outages, and leaves the body's code unchanged.
+- *Run the whole body first and stream its items from a list.* This breaks the point of streaming: the reader would wait for every item, a body that streams forever would never answer, and a reader that leaves early would pay for all of it.
+
+**Slices.**
+- [ ] **NS-6b-1. Generator streams in the runtime.** A coroutine-backed stream with the item, wait and end steps, the context swap, and cancellation on drop, driven from Rust closures. Tests:
+  - items read in order;
+  - waits overlapping with arms;
+  - a failure raised at the reader's `next`;
+  - a stream dropped mid-body unwinding its body.
+- [ ] **NS-6b-2. Codegen.** A streaming agent's entry function, the call that opens its generator stream, and `yield` lowered to `corvid_stream_yield`. Tests on both tiers, leak-checked and replayed:
+  - a streaming agent read whole and left early;
+  - one calling a model per item;
+  - a failure inside it caught by the reader's `try`;
+  - a reader on a `parallel:` arm;
+  - a generator that yields another stream's pieces.
+- [ ] **NS-6b-3. Spend.** A streaming agent's `@budget` and the budgets around its reader see its spend, on both tiers alike. The interpreter's `stream_cost_budget` and native budget scopes give the same stop at the same item.
+
+**NS-6c, a route that serves a stream,** follows. A built server's wrapper runs the native entry per request (`server_render.rs`). Serving a stream means streaming that process's items as they are yielded, which needs NS-6b first.
 
 ## Risks, and how each slice meets them
 
