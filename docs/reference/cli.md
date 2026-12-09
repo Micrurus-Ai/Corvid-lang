@@ -107,7 +107,7 @@ The worker then builds the runner when it starts and runs every job that names n
 
 `corvid schedule run` builds its worker the same way, so scheduled jobs follow the setting too.
 
-Not yet: `corvid serve`'s durable runs, which are action runs, still run on the interpreter. A program that calls its own Rust tools cannot choose `native` yet: its jobs run on the interpreter with `--with-tools-cdylib` (below), and the runner learns to load the same library next ([worker tools](../proposals/worker-tools.md) WT-2). See [native durable jobs](../proposals/native-durable-jobs.md).
+Not yet: `corvid serve`'s durable runs, which are action runs, still run on the interpreter. A program that calls its own Rust tools chooses `native` with the same `--with-tools-cdylib` its interpreted jobs take (below). Each job's process loads that library and finds a tool's `__corvid_tool_<name>` there when it is first called. Without the flag, a native worker for such a program refuses to start, naming the tools. A job runner never links tools, so `corvid build --target=jobs --with-tools-lib` is refused ([worker tools](../proposals/worker-tools.md)). See [native durable jobs](../proposals/native-durable-jobs.md).
 
 ### Web packages
 

@@ -1470,7 +1470,7 @@ pub(super) fn lower_expr(
                 // whose startup registration the runtime dispatches to, and
                 // a tool nobody implemented is still a link error. Library
                 // targets get their tools from the host at run time.
-                if !runtime.runtime_call_ops.contains(def_id) && !runtime.tools_via_registry {
+                if !runtime.runtime_call_ops.contains(def_id) && !runtime.tools_at_run_time {
                     anchor_tool_entry(module, runtime, *def_id, &tool.name, expr.span)?;
                 }
                 let grounded = matches!(tool.return_ty, Type::Grounded(_));

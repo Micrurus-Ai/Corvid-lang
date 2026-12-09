@@ -1236,6 +1236,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).
         tools_via_registry: false,
+        tools_at_run_time: false,
         struct_destructors: HashMap::new(),
         struct_traces: HashMap::new(),
         callback_typeinfo: emit_callback_typeinfo(module)?,

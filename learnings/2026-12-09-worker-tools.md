@@ -15,4 +15,4 @@ The worker names at start any declared tool the library does not export. A job t
 no handler registered for tool `lookup_order`: start `corvid jobs run` with `--with-tools-cdylib <library>` whose `__corvid_tool_lookup_order` implements it, or implement it in `tools.py` beside the program
 ```
 
-Not yet: with `[jobs] run = "native"`, a program that calls its own tools is still refused; the compiled runner learns to load the library next.
+The same flag works with `[jobs] run = "native"`. Each compiled job loads the library and finds its tools there, so one cdylib serves both tiers. A native worker for a program that calls its own tools refuses to start without the flag, naming the tools.

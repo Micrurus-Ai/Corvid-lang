@@ -25,3 +25,29 @@
 - a tool the library lacks is named at start.
 
 `serve_smoke` passes unchanged (34 tests).
+
+### The compiled job runner loads the same library (worker tools WT-2)
+
+**What changed.**
+
+- **Codegen.**
+  - Every native tool call already goes through the runtime's registry (`corvid_runtime_call`). A binary only adds a link-time reference to each `#[tool]` entry point, so the linker pulls in the staticlib.
+  - The job runner leaves those references out (`tools_at_run_time`), as a library target does.
+  - Which tools a host implements is now one function, `corvid_codegen_cl::host_tools::is_host_tool`: not a runtime tool, not a connector operation. Native lowering's `runtime_call_ops` and the worker's refusal both use it.
+- **Runtime.**
+  - With `CORVID_TOOLS_CDYLIB` set, `build_corvid_runtime` opens the library and keeps it open.
+  - A tool with no registered implementation is looked up there by `tool_entry_symbol(name)` (`__corvid_tool_<name>`) on its first call, in `host_tool_registered` and `corvid_invoke_tool`.
+  - The CLI loader names the symbol through the same function.
+- **Driver.** A job runner is checked as if its tools are supplied, and refuses `--with-tools-lib`.
+- **Worker.**
+  - `NativeJobExecutor` hands each job's process the canonical library path and clears any inherited one.
+  - `job_worker` refuses `[jobs] run = "native"` for a program with host tools and no `--with-tools-cdylib`, naming the tools and the flag.
+
+**Design.** One artifact for both tiers: the cdylib a worker loads for the interpreter is the one its compiled jobs open. A staticlib per tier would make switching `[jobs] run` change which flag is needed. Lookup happens on first call, so the runner needs no list of names, and the worker already names at start any declared tool the library lacks.
+
+**Proof.** In `worker_tools.rs`:
+- `a_tool_using_job_has_the_same_outcome_on_both_tiers`: the fixture's `fixture_upper`, which only the library implements, answers on each tier, and the result fingerprints are equal. With the hand-off of `CORVID_TOOLS_CDYLIB` removed, the native half fails.
+- `native_jobs_of_a_tool_using_program_need_the_library`.
+- `a_tool_the_library_lacks_fails_its_native_job_by_name`.
+
+The fixture gained `fixture_upper` because the test runtime archive links its own `echo_string`, which would have answered without the library.
