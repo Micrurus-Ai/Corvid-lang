@@ -152,6 +152,15 @@ This is the soundness fix the recon surfaced as mandatory — without
 it the contagion law has nothing to operate on and `@grounded_pure`
 (D6) is uncheckable.
 
+> **Revised 2026-12-09.** Part B below made a result grounded when *at
+> least one* operand was. That let a value with no source (a model's
+> text, a parameter) leave an operator as grounded. The rule is now: a
+> result is grounded when **every** operand is grounded or is a literal
+> written in the program; otherwise the grounded operand's sources end
+> there as a recorded drop. Still one rule for all operators. See
+> [the proposal](../proposals/grounded-only-from-sourced-operands.md).
+> The text below is kept as the record of the original decision.
+
 **Decision, part B — the contagion law (uniform, all operators).**
 Any operator application with at least one `Grounded` operand
 produces a `Grounded` result. No exceptions:

@@ -118,6 +118,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0264` | `TypeErrorKind::ConfidenceLostBeforeGate` | An `Uncertain<T>` read as its plain `T` in a file where a call is gated on confidence (confidence on values CV-5). The value would go on as a sure one, and a gate it reaches later would not ask a person. `effect` is the gating effect. A condition, and an argument to a tool or a prompt, are not such a place. |
 | `E0265` | `TypeErrorKind::VariantThroughItsType` | `Color.Blue` or `Color.Shade(3)`: a variant written through its type's name. A variant is written on its own; `write` is the form. |
 | `E0266` | `TypeErrorKind::ModuleHasNoVariant` | `lib.Blue` in a pattern, where no sum type of the module imported as `lib` has a variant `Blue`. |
+| `E0267` | `TypeErrorKind::OperandWithoutSource` | `return doc + note` where `Grounded<T>` is declared: one operand of the operator has no source, so the result is not grounded. |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one (schedule policy SP-1). `missing` names each line. |
 
 ## E03xx: Names and imports

@@ -272,7 +272,29 @@ agent main() -> Grounded<String>:
     │ Help: change the value to produce a `Grounded<String>`, or update the signature
 ```
 
-Use `+` to join grounded text in the interpreter or a native build. For example, `"Found: " + result` and `result + "!"` both produce a `Grounded<String>` when `result` is grounded. You can also join two grounded strings. The result records the left and right operand chains in that order and uses the lower of their confidence scores. Plain text contributes an empty chain and a confidence of 1, including text obtained by explicitly discarding its sources.
+### An operator's result is grounded only when its operands are sourced
+
+An operator (`+`, `-`, `*`, `/`, `%` and the comparisons) gives a grounded result when every operand is grounded or is a literal written in the program:
+
+```corvid-fragment
+"Found: " + result          # grounded: the literal is the program's own text
+result + other_result       # grounded, when both are
+count + 1                   # grounded
+result + note               # String: `note` has no source
+price * quantity            # Int, unless `quantity` is grounded too
+```
+
+A value from outside the program's text (a model's answer with no source, a parameter, a file) cannot enter a grounded value through an operator. Where one meets a grounded operand, the result is plain, and returning it as `Grounded<T>` is an error that points at the operand with no source:
+
+```text
+[E0267] error: this operand has no source, so the result is not the `Grounded<String>` this returns
+```
+
+In an `@grounded_pure` agent the operator itself is refused, because the grounded operand's sources would end there. To keep the result grounded, give the other operand a source, or return the grounded value on its own and add the words where it is shown. Text built with `"{result} and {note}"` is a plain `String` in the same way.
+
+Built-in methods do not follow this rule yet: a method's result is grounded when its receiver or any argument is.
+
+When both operands are grounded, the result records the left and right operand chains in that order and uses the lower of their confidence scores. A literal contributes an empty chain and a confidence of 1.
 
 When a host calls `corvid_grounded_sources` on a handle with derived provenance, it receives retrieval names from the operands in left-to-right order. For example, if the left operand came from `catalog` and the right came from both `catalog` and `inventory`, the result lists `catalog` and `inventory` once each.
 
