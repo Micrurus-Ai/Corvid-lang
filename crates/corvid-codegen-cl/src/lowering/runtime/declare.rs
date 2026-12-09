@@ -208,11 +208,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // corvid_route_select(table) -> route; corvid_route_path(plan, len,
     // typeinfos) -> value; corvid_route_query(...) -> value;
     // corvid_route_body(...) -> value (NR-2);
+    // corvid_route_streamed(stream, plan, len, typeinfos, counted) -> 0 (NR-4);
     // corvid_route_answered(value, plan, len, typeinfos, page) -> 0.
     let route_select = declare_word_import("corvid_route_select", 1)?;
     let route_path = declare_word_import("corvid_route_path", 3)?;
     let route_query = declare_word_import("corvid_route_query", 3)?;
     let route_body = declare_word_import("corvid_route_body", 3)?;
+    let route_streamed = declare_word_import("corvid_route_streamed", 5)?;
     let route_answered = declare_word_import("corvid_route_answered", 5)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
@@ -1133,6 +1135,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         route_path,
         route_query,
         route_body,
+        route_streamed,
         route_answered,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,

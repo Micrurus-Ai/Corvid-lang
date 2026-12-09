@@ -82,10 +82,11 @@ corvid bench <file>                     # run a benchmark
 - a `json` route answers its result's public JSON with `200`, and an `html` route its text as `text/html`;
 - a parameter or body that is not of its type, or breaks its `where` refinement, is `400` with `{"error", "detail"}` naming it, in `corvid serve`'s words;
 - a path no route declares is `404 not_found`, and a method its routes do not declare is `405 method_not_allowed`, on both servers;
-- a body over 2 MiB is `413`, the limit `corvid serve` reads too.
+- a body over 2 MiB is `413`, the limit `corvid serve` reads too;
+- a route whose handler returns `Stream<T>` answers `text/event-stream` with a `chunk` event per item as it comes, `completed` at the end, and `failed` with `{"error", "detail"}` if it stops, as under `corvid serve`; a client that leaves stops the work, and the handler timeout bounds only the wait for the first event;
 - when the program records its runs (`traces:`), each request is a run of its own under the traces location, rooted at its route, and the answer names it in the `Corvid-Run` header, as under `corvid serve`.
 
-The build refuses a program with any route it cannot run yet, naming each route and why: `requires`, `@approval`, an upload, a `Bytes` body, `live`, a media answer, a `verified` webhook, a route that serves a stream, a handler that reads its caller, or a body or answer with no native JSON form. `corvid serve` runs all of them. Streams (NR-4) are next; see [native route handlers](../proposals/native-route-handlers.md). A program with no `server` block runs its entry agent once per `GET` and answers `{"result": ...}`, as before.
+The build refuses a program with any route it cannot run yet, naming each route and why: `requires`, `@approval`, an upload, a `Bytes` body, `live`, a media answer, a `verified` webhook, a stream route whose handler can reach an `@budget`, a prompt's token limit or confidence floor, or a `try ... timeout` (until native route handlers NR-4b answers those stops with serve's codes), a handler that reads its caller, or a body or answer with no native JSON form. `corvid serve` runs all of them. Typed stream stops (NR-4b) are next; see [native route handlers](../proposals/native-route-handlers.md). A program with no `server` block runs its entry agent once per `GET` and answers `{"result": ...}`, as before.
 
 ### Job runners
 

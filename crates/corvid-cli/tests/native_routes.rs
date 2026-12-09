@@ -265,6 +265,10 @@ fn a_route_native_code_cannot_run_yet_is_refused_at_build_by_name() {
     let source = write_program(
         dir.path(),
         r#"
+@budget($0.10)
+agent counted() -> Stream<Int>:
+    yield 1
+
 traces: none
 
 server hooks:
@@ -273,6 +277,9 @@ server hooks:
 
     route POST "/hooks" body Bytes -> json Int:
         return 1
+
+    route GET "/costly" -> json Stream<Int>:
+        return counted()
 "#,
     );
     let out = build_server(dir.path(), &source);
@@ -283,6 +290,7 @@ server hooks:
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("route `POST /hooks`"), "{said}");
     assert!(said.contains("`Bytes` body"), "{said}");
+    assert!(said.contains("route `GET /costly`") && said.contains("`counted` declares an `@budget`") && said.contains("NR-4b"), "{said}");
     assert!(said.contains("corvid serve"), "{said}");
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }
@@ -329,4 +337,116 @@ server board:
     let lineage = Command::new(corvid_bin()).args(["trace", "lineage", trace_path.to_str().unwrap()]).output().unwrap();
     let tree = String::from_utf8_lossy(&lineage.stdout);
     assert!(tree.contains("POST /cards"), "the lineage is rooted at the route, as under corvid serve:\n{tree}");
+}
+
+const TICKS: &str = r#"
+type Tick:
+    n: Int
+    label: String
+
+agent ticker() -> Stream<Tick>:
+    yield Tick(1, "first")
+    yield Tick(2, "second")
+    yield Tick(3, "third")
+
+agent no_ticks() -> Stream<Tick>:
+    for n in [1, 2]:
+        if n > 5:
+            yield Tick(n, "never")
+
+agent breaks(at: Int) -> Stream<Tick>:
+    yield Tick(1, "first")
+    xs = [1]
+    yield Tick(xs[at], "unreachable")
+
+agent forever() -> Stream<Tick>:
+    n = 0
+    while true:
+        n = n + 1
+        yield Tick(n, "again")
+
+traces: none
+
+server shop:
+    route GET "/ticks" -> json Stream<Tick>:
+        return ticker()
+
+    route GET "/empty" -> json Stream<Tick>:
+        return no_ticks()
+
+    route GET "/breaks" -> json Stream<Tick>:
+        return breaks(5)
+
+    route GET "/forever" -> json Stream<Tick>:
+        return forever()
+"#;
+
+/// The `(event, data)` pairs of a Server-Sent Events body, each `data`
+/// parsed as JSON, skipping the lines of HTTP's chunked framing.
+fn sse_events(body: &str) -> Vec<(String, serde_json::Value)> {
+    let mut events = Vec::new();
+    let mut name = String::from("message");
+    for line in body.lines().map(|line| line.trim_end_matches('\r')) {
+        if let Some(event) = line.strip_prefix("event: ") {
+            name = event.to_string();
+        } else if let Some(data) = line.strip_prefix("data: ") {
+            let value = serde_json::from_str(data).unwrap_or_else(|e| panic!("data `{data}` is not JSON: {e}"));
+            events.push((std::mem::replace(&mut name, String::from("message")), value));
+        }
+    }
+    events
+}
+
+#[test]
+fn a_built_server_streams_a_routes_items_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), TICKS);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_built_server, built_addr) = start_built(dir.path());
+    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
+    let _served = ChildGuard(served);
+    let served_addr = format!("127.0.0.1:{port}");
+
+    for path in ["/ticks", "/empty", "/breaks"] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!((served.status, built.status), (200, 200), "{path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(built.content_type.starts_with("text/event-stream"), "{path}: {built:?}");
+        assert_eq!(sse_events(&built.body), sse_events(&served.body), "{path}: corvid serve gave\n{}\nthe built server\n{}", served.body, built.body);
+    }
+    let ticks = sse_events(&request(&built_addr, "GET", "/ticks").body);
+    let names: Vec<&str> = ticks.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["chunk", "chunk", "chunk", "completed"]);
+    assert_eq!(ticks[0].1, serde_json::json!({"n": 1, "label": "first"}));
+    let breaks = sse_events(&request(&built_addr, "GET", "/breaks").body);
+    assert_eq!(breaks.last().map(|(name, data)| (name.as_str(), data["error"].as_str())), Some(("failed", Some("handler_failed"))), "{breaks:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_client_that_leaves_a_built_servers_stream_stops_its_runner() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), TICKS);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_server, addr) = start_built(dir.path());
+    let runner = dir.path().join("target").join("bin").join("shop");
+    let running = || {
+        Command::new("pgrep").arg("-f").arg(runner.to_str().unwrap()).output().map(|out| !out.stdout.is_empty()).unwrap_or(false)
+    };
+    {
+        let mut stream = TcpStream::connect(&addr).expect("connect");
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(stream, "GET /forever HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        let mut first = [0u8; 512];
+        let read = stream.read(&mut first).expect("the stream opens");
+        assert!(String::from_utf8_lossy(&first[..read]).contains("200"), "{}", String::from_utf8_lossy(&first[..read]));
+        assert!(running(), "the runner streams while the client reads");
+    }
+    let start = Instant::now();
+    while running() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!running(), "the runner was stopped when its client left");
 }
