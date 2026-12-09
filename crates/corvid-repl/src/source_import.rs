@@ -3,7 +3,7 @@
 //! resolution.
 
 use corvid_ast::{Decl, File};
-use corvid_resolve::{build_dep_graph, decl_name, resolve, DepGraph, Resolved};
+use corvid_resolve::{build_dep_graph, decl_name, DepGraph, Resolved};
 use corvid_syntax::{lex, parse_file};
 use std::collections::HashSet;
 use std::path::Path;
@@ -56,7 +56,9 @@ pub fn parse_text(source: String, path: &Path) -> Result<ParsedSource, String> {
         ));
     }
 
-    let resolved = resolve(&file);
+    // As a compile of the file resolves it: with the variants of the sum
+    // types it imports with `use` in scope.
+    let resolved = corvid_driver::resolve_at_path(&file, path, &|_| None);
     let errors: Vec<String> = resolved.errors.iter().map(|e| e.to_string()).collect();
     let dep_graph = build_dep_graph(&file, &resolved);
 

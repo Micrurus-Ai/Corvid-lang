@@ -31,4 +31,4 @@ Before this, `main.cor` could not write `Shade(3)` or match `Shade(n)`: the type
 Limits today:
 
 - Through a module name (`import "./colors" as colors`), write `colors.Red` and `colors.Shade(3)`: see [a module's variants are written through its name](2026-12-09-variants-through-a-module.md).
-- The editor's live checking and the REPL's file import do not see imported variants yet; `corvid check`, `run`, `build` and `serve` do.
+- Every way of compiling a file sees imported variants: `corvid check`, `run`, `build`, `serve`, `graph`, the editor's live checking, the REPL's file import and the browser playground. In the editor, hover and go-to-definition on an imported variant do not work yet.

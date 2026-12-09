@@ -255,3 +255,49 @@ agent main() -> String:
     assert!(diag.get("path").is_some(), "expected `path` field on multi-file diagnostic");
     assert_eq!(diag["path"], "src/main.cor");
 }
+
+/// A sum type imported with `use` brings its variants to the playground
+/// too (market readiness, item 2): the entry builds them and matches on
+/// them. Each file was resolved alone, so `Shade(n)` here was "not a
+/// variant in scope" while `corvid check` accepted the same project.
+#[test]
+fn a_sum_type_imported_with_use_brings_its_variants() {
+    let files = project(&[
+        (
+            "src/main.cor",
+            r#"
+import "./colors" use Color
+
+fn describe(c: Color) -> String:
+    return match c:
+        Red -> "red"
+        Blue -> "blue"
+        Shade(n) -> "shade " + n.to_string()
+
+agent main() -> String:
+    return describe(Shade(3)) + describe(Red)
+"#,
+        ),
+        (
+            "src/colors.cor",
+            r#"
+public type Color:
+    | Red
+    | Blue
+    | Shade(n: Int)
+"#,
+        ),
+    ]);
+    let result = check_project(&files, "src/main.cor");
+    assert!(result.ok, "expected ok=true, got diagnostics: {:#?}", result.diagnostics);
+
+    // A variant left out is still an error, found across the two tabs.
+    let mut incomplete = files.clone();
+    incomplete.insert(
+        "src/main.cor".to_string(),
+        "\nimport \"./colors\" use Color\n\nagent main(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        Shade(n) -> \"shade\"\n".to_string(),
+    );
+    let result = check_project(&incomplete, "src/main.cor");
+    assert!(!result.ok);
+    assert!(result.diagnostics.iter().any(|d| d.message.contains("Blue")), "{:#?}", result.diagnostics);
+}
