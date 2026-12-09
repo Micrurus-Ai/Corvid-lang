@@ -33,7 +33,8 @@ fn operand_supported(expr: &IrExpr) -> bool {
             [left, right].into_iter().all(|operand| matches!(operand.kind, IrExprKind::Local { .. } | IrExprKind::Literal(_)))
         }
         IrExprKind::BinOp { op, left, right } | IrExprKind::WrappingBinOp { op, left, right }
-            if (left.ty == Type::Int && right.ty == Type::Int) || (left.ty == Type::String && right.ty == Type::String)
+            if (matches!(left.ty, Type::Int | Type::Float) && matches!(right.ty, Type::Int | Type::Float))
+                || (left.ty == Type::String && right.ty == Type::String)
                 || crate::decimal_methods::is_decimal_binary(*op, &left.ty, &right.ty)
                 || crate::time_methods::time_binary(*op, &left.ty, &right.ty).is_some()
                 || crate::currency_methods::currency_binary(*op, &left.ty, &right.ty).is_some()
