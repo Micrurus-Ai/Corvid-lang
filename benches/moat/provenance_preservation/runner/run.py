@@ -14,7 +14,12 @@ positives would give Corvid an unfair advantage):
     `lost`, with its first error as the note. Then the final agent's
     return type must contain `Grounded<`. The `Grounded<T>` shape
     carries provenance by construction, and the checker refuses a
-    grounded return that no source proves.
+    grounded return that no source proves. Last, the chain is run: the
+    test `provenance_benchmark` in `corvid-driver` runs each chain on
+    the interpreter with fixed tool and model answers, and the value
+    it returns must carry every retrieval the chain declares. A chain
+    that compiles and declares the type but returns a value without
+    its retrieval is `lost`.
 
   Python (.py):
     The final function's return type annotation is parsed. It is
@@ -30,9 +35,10 @@ positives would give Corvid an unfair advantage):
     `provenance:` at the type level. `string`, `string[]`, untyped
     objects, or types lacking those fields are `lost`.
 
-The runner is intentionally static — no LLM calls run. The point is
-the TYPE-LEVEL guarantee, not whether a particular runtime exhibits
-provenance after instrumentation.
+No model is called. The Python and TypeScript columns are read from
+declared return types, which is the most a convention-only stack can
+promise. The Corvid column is the type and a run with fixed answers.
+The two measurements differ in scope, and the results say so.
 
 Usage:
     python3 benches/moat/provenance_preservation/runner/run.py \\
@@ -44,6 +50,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -79,7 +86,28 @@ def discover_chains(chains_dir: Path) -> list[Path]:
     return sorted(p for p in chains_dir.iterdir() if p.is_dir())
 
 
-def classify_corvid(corvid_src: Path, corvid_bin: Path) -> tuple[str, str]:
+def run_corvid_chains() -> dict[str, tuple[str, str]]:
+    """Runs every chain on the interpreter with fixed answers, through the
+    `provenance_benchmark` test, and returns each chain's (verdict, note)."""
+    ran = subprocess.run(
+        ["cargo", "test", "--locked", "-p", "corvid-driver", "--test", "provenance_benchmark", "--", "--nocapture"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    verdicts = {}
+    for line in ran.stdout.splitlines():
+        if line.startswith("PROVENANCE "):
+            row = json.loads(line[len("PROVENANCE "):])
+            verdicts[row["chain"]] = (row["verdict"], row["note"])
+    if not verdicts:
+        tail = (ran.stderr.strip().splitlines() or ["no output"])[-1]
+        raise SystemExit(f"the chains did not run: {tail}")
+    return verdicts
+
+
+def classify_corvid(corvid_src: Path, corvid_bin: Path, ran: dict[str, tuple[str, str]]) -> tuple[str, str]:
     """Returns (verdict, note)."""
     if not corvid_src.exists():
         return "error", "missing corvid.cor"
@@ -102,9 +130,13 @@ def classify_corvid(corvid_src: Path, corvid_bin: Path) -> tuple[str, str]:
     if not agent_match:
         return "lost", "no agent signature found"
     final_return = agent_match[-1].strip()
-    if "Grounded<" in final_return or "List<Grounded<" in final_return:
+    if not ("Grounded<" in final_return or "List<Grounded<" in final_return):
+        return "lost", f"final agent return is `{final_return}` — no `Grounded<...>`"
+    # The type says it; the run has to show it.
+    verdict, note = ran.get(corvid_src.parent.name, ("error", "the chain was not run"))
+    if verdict == "preserved":
         return "preserved", ""
-    return "lost", f"final agent return is `{final_return}` — no `Grounded<...>`"
+    return "lost", f"run: {verdict}: {note}"
 
 
 def classify_python(py_src: Path) -> tuple[str, str]:
@@ -221,7 +253,7 @@ def classify_typescript(ts_src: Path) -> tuple[str, str]:
     return "lost", f"return type `{ret_ann}` lacks typed provenance field"
 
 
-def run_chain(chain_dir: Path, corvid_bin: Path) -> ChainResult:
+def run_chain(chain_dir: Path, corvid_bin: Path, ran: dict[str, tuple[str, str]]) -> ChainResult:
     chain_toml = chain_dir / "chain.toml"
     if not chain_toml.exists():
         raise SystemExit(f"missing chain.toml in {chain_dir}")
@@ -238,7 +270,7 @@ def run_chain(chain_dir: Path, corvid_bin: Path) -> ChainResult:
         },
     )
 
-    cor_v, cor_n = classify_corvid(chain_dir / "corvid.cor", corvid_bin)
+    cor_v, cor_n = classify_corvid(chain_dir / "corvid.cor", corvid_bin, ran)
     result.observed["corvid"] = cor_v
     if cor_n:
         result.notes.append(f"corvid: {cor_n}")
@@ -311,10 +343,12 @@ def render_results_md(results: list[ChainResult]) -> str:
     out.append(
         "See `benches/moat/provenance_preservation/README.md` for the "
         "chain format, what counts as preserved, and the honesty rules. "
-        "The runner is static — it parses the final return type of "
-        "each stack's outer function and asks whether it exposes a "
-        "typed sources / source_documents / provenance field at the "
-        "language-type level."
+        "Python and TypeScript verdicts read the final return type of "
+        "each stack's outer function for a typed sources / "
+        "source_documents / provenance field. A Corvid verdict needs "
+        "that type, a program that compiles, and a run with fixed tool "
+        "and model answers whose returned value carries every retrieval "
+        "the chain declares. The two measurements differ in scope."
     )
 
     return "\n".join(out) + "\n"
@@ -332,7 +366,8 @@ def main() -> int:
         print(f"no chains under {args.chains_dir}", file=sys.stderr)
         return 1
 
-    results = [run_chain(c, args.corvid) for c in chains]
+    ran = run_corvid_chains()
+    results = [run_chain(c, args.corvid, ran) for c in chains]
     args.out.write_text(render_results_md(results), encoding="utf-8")
 
     mismatches = [r for r in results if not r.matches_expected()]

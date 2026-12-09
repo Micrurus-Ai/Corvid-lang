@@ -805,6 +805,8 @@ pub enum IrExternAbi {
 pub struct IrEval {
     pub id: DefId,
     pub name: String,
+    /// What the eval answers at an `approve`, when its source says.
+    pub approvals: Option<corvid_ast::CheckApprovals>,
     pub body: IrBlock,
     pub assertions: Vec<IrEvalAssert>,
     pub span: Span,
@@ -817,6 +819,8 @@ pub struct IrTest {
     pub id: DefId,
     pub name: String,
     pub trace_fixture: Option<String>,
+    /// What the test answers at an `approve`, when its source says.
+    pub approvals: Option<corvid_ast::CheckApprovals>,
     pub body: IrBlock,
     pub assertions: Vec<IrEvalAssert>,
     pub span: Span,

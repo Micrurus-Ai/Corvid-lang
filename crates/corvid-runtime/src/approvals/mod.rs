@@ -16,7 +16,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod approver_impls;
-pub use approver_impls::{ProgrammaticApprover, StdinApprover};
+pub use approver_impls::{ProgrammaticApprover, StdinApprover, UndeclaredCheckApprover};
 // Approval data types and the `Approver` trait moved to
 // `corvid-runtime-core` across slices 33J7b-3b (token), 33J7b-3c
 // (card + request + decision), and 33J7b-3e (trait). Re-exported

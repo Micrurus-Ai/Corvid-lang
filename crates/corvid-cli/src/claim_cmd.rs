@@ -239,7 +239,13 @@ fn audit_claim_inventory(
         let claim = cells[0].to_string();
         let evidence = cells[1];
         let blocked = evidence.contains("blocked") || evidence.contains("non-scope");
-        let runnable = evidence.contains('`') || evidence.contains('[');
+        // Evidence has to lead somewhere: every file a row links to is
+        // there, and at least one cell names something that can be run or
+        // opened. A cell that merely contained a backtick or a bracket
+        // used to count.
+        let links: Vec<bool> = cells[1..].iter().flat_map(|cell| linked_files(path, cell)).collect();
+        let runnable = links.iter().all(|found| *found)
+            && (links.iter().any(|found| *found) || cells[1..].iter().any(|cell| names_something_runnable(path, cell)));
         let line_no = index + 1;
         if !blocked && !runnable {
             findings.push(make_finding(
@@ -258,12 +264,68 @@ fn audit_claim_inventory(
             ));
         }
     }
+    // An inventory with no claim rows audits nothing, which is not a pass.
+    if claim_count == 0 {
+        findings.push(make_finding(1, "the inventory has no claim rows".into(), ClaimFindingKind::MissingEvidence, explain_failures));
+    }
     ClaimAuditReport {
         inventory: path.display().to_string(),
         claim_count,
         finding_count: findings.len(),
         findings,
     }
+}
+
+/// For each file `cell` links to, whether it exists beside the inventory.
+/// A web address is not a file and is not counted either way.
+fn linked_files(inventory: &Path, cell: &str) -> Vec<bool> {
+    let directory = inventory.parent().unwrap_or(Path::new("."));
+    cell.split("](")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(')').map(|(target, _)| target))
+        .filter(|target| !target.starts_with("http://") && !target.starts_with("https://"))
+        .map(|target| {
+            let file = target.split('#').next().unwrap_or("");
+            // A link to a heading of the inventory itself.
+            file.is_empty() || directory.join(file).exists()
+        })
+        .collect()
+}
+
+/// The names of `corvid`'s commands, read once from the command line's
+/// own definition. Building that definition needs more stack than a
+/// default thread has, so it is built on one that has it.
+fn corvid_command_names() -> &'static [String] {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                use clap::CommandFactory;
+                crate::cli::root::Cli::command().get_subcommands().map(|command| command.get_name().to_string()).collect()
+            })
+            .expect("a thread to read the command names on")
+            .join()
+            .expect("the command names")
+    })
+}
+
+/// Whether a code span in `cell` names something that can be run or
+/// opened: a `cargo` command, a `corvid` command that exists, a file, or
+/// a guarantee by its id.
+fn names_something_runnable(inventory: &Path, cell: &str) -> bool {
+    let directory = inventory.parent().unwrap_or(Path::new("."));
+    cell.split('`').skip(1).step_by(2).any(|code| {
+        let mut words = code.split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("cargo"), Some("test" | "run" | "build" | "check" | "bench")) => true,
+            (Some("corvid"), Some(command)) => corvid_command_names().iter().any(|name| name == command),
+            (Some(name), None) => {
+                Path::new(name).exists() || directory.join(name).exists() || GUARANTEE_REGISTRY.iter().any(|row| row.id == name)
+            }
+            _ => false,
+        }
+    })
 }
 
 fn make_finding(
@@ -482,6 +544,42 @@ mod tests {
         file
     }
 
+    /// Evidence has to lead somewhere. An inventory with no claims, a
+    /// link to a file that is not there, and a code span that names
+    /// nothing runnable are each a finding; a link to a real file, a
+    /// command and a guarantee id each pass.
+    #[test]
+    fn evidence_that_leads_nowhere_is_a_finding() {
+        for rows in [
+            vec![],
+            vec!["| Linked | [evidence](no-such-file.rs) |"],
+            vec!["| Linked beside a command | `cargo test` + [evidence](no-such-file.rs) |"],
+            vec!["| A commit id is not evidence | landed in `0d2647c` |"],
+            vec!["| A command that does not exist | `corvid no-such-command` |"],
+        ] {
+            let inventory = write_inventory(&rows);
+            let text = std::fs::read_to_string(inventory.path()).unwrap();
+            assert_eq!(audit_claim_inventory(inventory.path(), &text, false).finding_count, 1, "{rows:?}");
+        }
+
+        let beside = tempfile::tempdir().unwrap();
+        std::fs::write(beside.path().join("proof.rs"), "").unwrap();
+        let inventory = beside.path().join("claims.md");
+        let guarantee = GUARANTEE_REGISTRY[0].id;
+        let text = format!(
+            "| Claim | Evidence |
+|---|---|
+| A file | [proof](proof.rs#L3) |
+| A command | `corvid check` |
+| A guarantee | `{guarantee}` |
+| Elsewhere | [the site](https://example.com) and `cargo test` |
+"
+        );
+        std::fs::write(&inventory, &text).unwrap();
+        let report = audit_claim_inventory(&inventory, &text, false);
+        assert_eq!((report.claim_count, report.finding_count), (4, 0), "{:?}", report.findings);
+    }
+
     /// 43V: positive — `corvid claim audit` produces an empty
     /// findings list when every claim has a runnable command, a
     /// linked artifact, or an explicit blocked / non-scope
@@ -491,7 +589,7 @@ mod tests {
     fn audit_passes_when_every_claim_resolves() {
         let inventory = write_inventory(&[
             "| Compile-time approval gate | `cargo test -p corvid-types --lib approval` |",
-            "| Replay determinism | [Phase 21 corpus](../21-replay.md) |",
+            "| Replay determinism | `cargo test -p corvid-vm replay` |",
             "| WASM target shipped | blocked on browser e2e CI gap, see Phase 23 reopen |",
         ]);
         let text = std::fs::read_to_string(inventory.path()).unwrap();

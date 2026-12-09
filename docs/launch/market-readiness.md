@@ -1,0 +1,146 @@
+# Market readiness
+
+Set by the owner 2026-12-09, from a full review and test of Corvid at commit `ec3c232`. This page is the list. Work goes in the order of the parts. Each item under "Wrong results" and "Broken features and promises" is its own pull request with a regression test that fails before the fix and passes after. Each new feature has its own proposal in `docs/proposals/`, a dev-log entry, a roadmap line and a pull request. Where an item changes documented behaviour, the docs change in the same pull request.
+
+The rename of `fn` to `calc`, the new lambdas and the calc features are a separate project: [pure functions as a headline feature](../proposals/pure-functions-as-a-headline.md). Nothing here repeats it; a task that depends on it says so in its proposal.
+
+An item is ticked when its pull request has merged. A finding that turns out not to reproduce is ticked with what was checked.
+
+## Part A: bugs and issues
+
+### Wrong results (before anything else)
+
+- [ ] **1. An imported unit-variant pattern silently matches everything.** In a module that imports a sum type, `Red ->` binds a catch-all name instead of testing the variant: no error, no warning, a wrong answer on both tiers.
+
+  ```corvid
+  # lib.cor
+  public type Color:
+      | Red
+      | Blue
+      | Shade(n: Int)
+  public fn blue() -> Color:
+      return Blue
+  public fn shade(n: Int) -> Color:
+      return Shade(n)
+  ```
+
+  ```corvid
+  # main.cor
+  import "./lib" use Color, shade, blue
+  fn name(c: Color) -> String:
+      return match c:
+          Red -> "red"
+          _ -> "other"
+  agent main() -> String:
+      return name(blue()) + "," + name(shade(4))
+  ```
+
+  Expected `other,other`; actual `red,red`. An imported type's variants must resolve in patterns, and a capitalized name that matches no variant must never bind silently: it is an error. Also check an unimported or misspelled variant name within one module.
+- [ ] **2. Imported variants carrying data cannot be built or matched.** With `import "./lib" use Color`, `Color.Shade(3)` fails ("<unknown> has no method Shade") and the pattern `Shade(n) -> n` fails ("undefined name Shade"). Programs of several modules cannot share sum types without a constructor helper per variant.
+- [ ] **3. `Color.Blue` passes the checker and neither tier runs it.** Interpreter: "does not yet support: bare top-level declaration reference". Native: "cranelift error: field access requires a record". The checker must never accept what no backend runs. Decide and document one way to name an imported variant, working on every tier.
+- [ ] **4. `corvid test` hangs forever on `approve`.** A test that reaches an `approve` waits on stdin for y/N; with no terminal it shows nothing and never ends, so CI hangs. A test declares its decision (for example `approvals: approve all` / `deny all`, or a mock approver), and a non-interactive run fails fast with a clear message.
+
+### Broken features and promises
+
+- [ ] **5. The flagship demos need real Google credentials.** `corvid serve` refuses a program with an `identity` block until `CORVID_OAUTH_GOOGLE_CLIENT_ID` is set, which blocks the README's main example (`examples/project_board`), every approval route and every assistant (MCP) feature in local development. Add a built-in local development sign-in (pick a user and role on a local page), available only in dev mode and refused in production builds.
+- [ ] **6. `corvid verify --corpus` fails on any project of several modules.** It checks each file without resolving imports. It also reported an agent's `@budget` as unbounded where `corvid check` accepted it, and prints raw Rust debug structs. Resolve imports as `corvid check` does, and print readable errors.
+- [ ] **7. File I/O fails silently under `corvid test`.** `io_write_text` / `io_read_text` work under `corvid run` and return an error in tests, with no file written and nothing explaining why. If tests sandbox the filesystem, document it and say so in the failure; otherwise fix it.
+- [ ] **8. Grounded values can be laundered by concatenation.**
+
+  ```corvid
+  effect retrieval:
+      data: grounded
+  tool fetch(id: String) -> Grounded<String> uses retrieval
+  agent go(id: String) -> Grounded<String>:
+      doc = fetch(id)
+      return doc + " Also, refunds are unlimited for everyone."
+  ```
+
+  This compiles, even with `@grounded_pure`. The README says "the compiler refuses to present an unsourced value as grounded". Either concatenation with an unsourced value gives a non-grounded result (or needs an explicit marker), or the README claim is narrowed to what is enforced.
+- [ ] **9. Type aliases are not fully transparent.** `type Cents = Int` then `amount: Cents where between(0, 100)` is refused ("requires an Int field, but the field is Cents"). The docs say an alias is the type everywhere.
+- [ ] **10. Mocks work only in the declaring module.** A `mock` in `main.cor` for a tool or prompt imported from `ai.cor` fails ("cannot call a value of type mock target"), and mocks in `ai.cor` do not apply to tests in `main.cor`. Allow mocking imported tools and prompts from a test module.
+- [ ] **11. Streaming prompts cannot be mocked.** A mock for `prompt review(x: String) -> Stream<Finding>` cannot `yield` ("yield is only allowed inside agent bodies").
+- [ ] **12. Native builds refuse real apps without saying why.** The server app was refused with "program calls a builtin method on Int, which native code does not run yet", naming neither the method nor the line. Name both. Track native parity for common builtins and the `Caller` parameter.
+- [ ] **13. Native runtime errors give no cause or location.** Overflow in a native binary prints "integer overflow, division by zero, or index out of bounds" with no line; the interpreter points at the line. Report the actual cause and the source location.
+
+### Developer experience
+
+- [ ] **14. Failed asserts never show values.** `assert a == b` prints only "assertion evaluated to false". Show both sides.
+- [ ] **15. No blank forms.** `form_for` needs an initial record and a refined field cannot take an empty value, so forms open prefilled ("Your name"). Add an empty form or placeholders.
+- [ ] **16. The recorded-answer format is undocumented.** A sum type is written `{"tag":"variant","type":"Priority","variant":"Urgent","fields":[]}`, discoverable only from compiler tests. Document it, and have the "no recorded answer" error print the exact question and a template line to paste.
+- [ ] **17. Recorded answers load only at startup.** `corvid serve` needs a restart after adding answers. Reload on change in dev mode.
+- [ ] **18. A failed HTML form gets a JSON 500.** When the request accepts `text/html`, return a readable error page.
+- [ ] **19. Misleading error.** `lib.Red` on a public type's variant says "is private; mark it public", which cannot fix it. Point to the correct form.
+- [ ] **20. `return` is not allowed inside a match arm, and a test body allows assignments only before the first assert.** Allow both, or explain the rule in the error.
+- [ ] **21. `corvid replay` needs `--source`** because interpreter traces do not record the source path, and a divergence prints a raw Rust debug struct.
+- [ ] **22. `corvid contract ts-client --out client.ts` creates a directory named `client.ts`.**
+- [ ] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Pick one.
+- [ ] **24. Constant overflow (`9223372036854775807 + 1`) is caught only when run.** Covered by Phase 3 of the calc project; ticked there.
+
+### Install and release
+
+- [ ] **25. Native builds need a system C compiler** (Visual Studio Build Tools on Windows, Xcode command line tools on macOS), and the README's install section does not say so. Short term: document it. Long term: bundle a linker (zig cc, or LLD with MinGW/musl import libraries) so installing Corvid is the only step.
+- [ ] **26. Publish prebuilt binaries** for Windows x64 and Arm, macOS Arm and Intel, Linux x64 and Arm, so the installer never falls back to building from source.
+- [ ] **27. Ship a prebuilt WebAssembly runtime** so `--target=wasm` does not need rustup.
+- [ ] **28. `rust-version = "1.98"` is stricter than needed**: the workspace builds and passes tests on 1.97. Set the real minimum.
+
+### Code health
+
+- [ ] **29. CI installs rustfmt and clippy and never runs them.** 367 files are not rustfmt-formatted (11,684 diffs) and clippy warns even in the small front-end crates. One cleanup, then `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` in CI.
+- [ ] **30. `corvid-runtime` has 466 `unsafe` blocks, 52 `// SAFETY:` comments and 220 exported C functions.** Add `#![deny(clippy::undocumented_unsafe_blocks)]` and document each block.
+- [ ] **31. `corvid-runtime` depends on `corvid-syntax`, `corvid-resolve`, `corvid-types` and `corvid-ir`.** Move the compiler-side parts out so the runtime sits below the compiler.
+- [ ] **32. Very long functions.** `eval_expr` in `crates/corvid-vm/src/interp.rs` is about 1,050 lines and `dispatch_evaluated_call` about 690. Split into handlers per expression or call kind.
+- [ ] **33. Suppressed warnings**: 76 `allow(dead_code)`, 43 `allow(unused_imports)`, 38 `allow(clippy::too_many_arguments)`. Remove dead code and unused imports; replace long parameter lists with structs.
+- [ ] **34. About 250 `unwrap()` calls in runtime production code**, mostly `lock().unwrap()`. A poisoned lock crashes the user's program. Return errors or recover.
+- [ ] **35. Dozens of `#[path = "..."]` module attributes.** Use Rust's standard module layout.
+- [ ] **36. Repository root clutter**: `ROADMAP.md` (826 KB), `dev-log.md` (1.5 MB), `learnings.md` (521 KB). Move history into folders and keep short indexes in the root. `FEATURES.md` is stale: it says v0.2 is "in progress" and shows v0.1 test counts.
+
+## Part B: market-readiness checks
+
+Built as repeatable checks, run again before every release, each result recorded under `docs/launch/`.
+
+- [ ] **37. Outsider test.** A short brief (a small app: tickets with AI triage, an approval step and a web page) and a feedback form. Five developers who have never seen Corvid build it from the public docs alone; their time and every place they got stuck are recorded, and each stuck point is filed as an issue. Done when the protocol is `docs/launch/outsider-test.md` and the first round's findings are filed.
+- [ ] **38. Head-to-head build.** The same app in Corvid and in a typical stack (Next.js, FastAPI, LangChain): lines of code, files, languages and config files, build time, and the bugs the Corvid compiler catches that the other stack ships (missing approval, stale write, renamed field, leaked secret, unbounded cost). Both versions live in the repository and are re-run in CI. Done when `docs/launch/head-to-head.md` is published with numbers reproducible by one command.
+- [ ] **39. Performance benchmarks.** Requests per second and latency for `corvid serve`, cold start, compile time for a generated project of 1,000 files, native against interpreter speed, memory use; compared with an equivalent FastAPI and Node.js service. Done when they run in CI, results are tracked over time, and a claim such as "roughly Rust speed" links to a benchmark that proves it or is removed.
+- [ ] **40. External security review.** A review scope covering sign-in and sessions, CSRF, approvals, delegation grants, the MCP endpoint, secrets handling and the 220 exported C functions. Done when the scope is ready for an outside reviewer and threat-model notes exist for each area.
+- [ ] **41. Stability promise.** `docs/stability.md`: what may change between 0.x releases, how long deprecated syntax keeps working, how breaking changes are announced, how `corvid fmt` migrates code. Done when it is published and the `fn` to `calc` migration follows it.
+- [ ] **42. Launch gates.** A `corvid launch-check` script or CI job that fails unless every item under "Wrong results" is fixed, every README and book example runs with one command and no credentials, the tour demos pass, and the browser playground (item 48) loads the curated examples. Done when the gate runs in CI on every release branch.
+
+## Part C: language gaps that block real apps
+
+- [ ] **43. Modules.** Beyond the fixes under "Wrong results": a suite of programs of several modules sharing records, sum types (with and without data), aliases, effects, tools and mocks across files, run on every tier; and the planned `public import ... use ...` re-export. Done when a 10-module example app passes on the interpreter and natively.
+- [ ] **44. User-defined generics.** Planned for after v1.0 today. Write the proposal now (type variables in the checker, monomorphization in every backend, interaction with effects, `Grounded<T>` and refinements), and decide whether a minimal version (generic calcs and records) ships before v1.0. Done when the proposal is decided and recorded.
+- [ ] **45. Native code for real apps.** Programs that use tables run only on the interpreter, and servers often cannot build natively. Bring tables, the `Caller` parameter and the common builtins to native. Done when `examples/project_board` and the help desk app build and serve natively with results identical to the interpreter's.
+- [ ] **46. Frontend components.** UI is built by concatenating HTML strings today. Design a typed component model: typed props and local state, reactive updates, events bound to declared actions, escaping by default. Done when the project board is rewritten with components and no HTML strings, and the proposal states how components compose with actions, permissions and streaming.
+- [ ] **47. JavaScript and Python interop.** Typed imports of npm packages in the browser tier and smoother Python library use on the backend, with effects declared at the boundary. Done when one example uses a real npm package (for example a chart library) and one a real Python library, both type-checked.
+- [ ] **48. Package registry and playground.** A hosted package registry (publish, version, install, signatures) and a browser playground that runs the curated examples with nothing installed. Done when `corvid add <package>` installs from the registry and the playground link is on the README.
+- [ ] **49. Tooling.** A debugger (breakpoints and stepping in the interpreter, through the language server), doc comments shown in hover and `--help` (moved before v1.0), and the testing fixes of items 4, 7, 10, 11 and 14. Done when VS Code can set a breakpoint in a `.cor` file and inspect values.
+
+## Part D: cross-tier features
+
+Possible only because one compiler sees the frontend, the backend and the AI. Each needs a proposal answering the three-tier questions, a tour demo, and tests in every tier it touches.
+
+- [ ] **50. UI that knows permissions.** A button or form for an action the current user cannot call is never rendered, and the UI, the API and the assistant's tool list always agree. Done when removing a role hides the button, refuses the API call and removes the assistant tool, from one declaration, with a test for each.
+- [ ] **51. AI cost per click.** Extend the worst-case cost per agent to every route, action, button and form; show it in the dev console and the language server ("this button can cost up to $0.04"); allow `@budget` per user, per session or per screen. Done when the dev console shows cost per interaction and a per-user budget is enforced in a test.
+- [ ] **52. One bug report replays the whole session.** A built-in "report a problem" component captures the trace of the user's session across UI, backend, agents and models, replayable with `corvid replay`, with secrets and personal data redacted. Done when a recorded browser session replays to the same result and redaction is tested.
+- [ ] **53. Typed screen state for assistants, checked by the compiler.** A screen declares the record an assistant may read, and the compiler holds the screen and the shared state together, so a private field is never exposed by accident. Done when adding a private field to the screen's record does not reach the assistant, with a test.
+- [ ] **54. Generated admin and approval screens.** From declared tables, actions, roles and `@approval` policies, working admin and approval screens with no frontend code, on the component model of item 46. Done when `corvid serve` offers an admin screen for the help desk app and an approval queue screen, both respecting permissions.
+- [ ] **55. Data classification all the way to the screen.** Effect data labels such as `data: financial` or `data: personal` follow values into the UI; a labelled value cannot be rendered on a screen, written to a log or sent to a prompt unless the source allows it. Done when rendering a financial value on an unauthorized screen is a compile error, with a tour demo.
+- [ ] **56. User feedback becomes tests.** `corvid eval-from-feedback` wired to a UI component: a thumbs-down on an AI answer captures the trace and creates a redacted eval fixture. Done when a thumbs-down in a demo app produces a fixture `corvid test` runs.
+- [ ] **57. Rename safety across tiers, as the hero demo.** It works and nobody knows it. A tour demo and a short recorded walkthrough: rename one field and watch the compiler flag or fix the form, the API, the TypeScript client, the SDKs and the agent's tool schema. Done when the demo is on the README and runs with one command.
+
+## Positioning
+
+Lead with: "The language for building AI apps you can trust: one program, one compiler, from the button to the model." Demo items 57, 51 and 52 and the cross-tier calc validation first. Do not claim "general-purpose language" or "single native binary" until items 44, 45 and 46 land; `corvid claim audit` must enforce this.
+
+## What already works, and must not break
+
+All tour demos type-check. 12 of 14 deliberately unsafe programs are rejected (approval, budgets including loops and fan-out, confidence, taint, secrets in prompts and returns, exhaustiveness, refinements, Postgres passwords in source). Replay is exact and detects divergence. Native and interpreter results match on shared programs. Serve, actions, revision conflicts, validation, streaming, OpenAPI, the app contract, the TypeScript client and the SDKs all work. Each is added as a regression test where it is not already covered.
+
+## Needs the owner
+
+- **37:** five outside developers have to be found and asked; the protocol and the form can be written without them.
+- **40:** the outside reviewer is the owner's to choose and pay; the scope and threat-model notes can be written without one.
+- **48:** a hosted registry and a hosted playground are hosting decisions.
+- **25, long term:** bundling zig or LLD ships a third-party binary.
+- **26:** a release is the owner's go-ahead each time.

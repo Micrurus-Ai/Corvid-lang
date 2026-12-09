@@ -1,0 +1,76 @@
+//! A test says what is decided when its body reaches an `approve`, with
+//! `approvals: approve all` or `approvals: deny all` as its first line.
+//! A test that reaches one with no line fails and says what to write; it
+//! never asks a person (market readiness, item 4: `corvid test` waited
+//! on the keyboard for ever, so a run with no terminal never ended).
+
+use corvid_driver::{run_tests_at_path, Runtime};
+use corvid_runtime::approvals::UndeclaredCheckApprover;
+use std::sync::Arc;
+
+const REFUNDS: &str = "tool issue_refund(id: String) -> String dangerous
+
+agent refund(id: String) -> String:
+    approve IssueRefund(id)
+    return issue_refund(id)
+
+mock issue_refund(id: String) -> String:
+    return \"refunded \" + id
+";
+
+/// The runtime `corvid test` builds: nobody to ask.
+fn runtime() -> Runtime {
+    Runtime::builder().approver(Arc::new(UndeclaredCheckApprover)).build()
+}
+
+async fn run(tests: &str) -> corvid_driver::CorvidTestReport {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("refunds.cor");
+    std::fs::write(&path, format!("{REFUNDS}\n{tests}")).expect("write");
+    run_tests_at_path(&path, &runtime()).await.expect("the file runs")
+}
+
+#[tokio::test]
+async fn a_test_that_approves_all_runs_past_the_approve() {
+    let report = run("test refund_is_paid:\n    approvals: approve all\n    result = refund(\"o1\")\n    assert result == \"refunded o1\"\n").await;
+    assert!(report.compile_diagnostics.is_empty(), "{:?}", report.compile_diagnostics);
+    assert!(report.tests[0].passed(), "{report:?}");
+}
+
+#[tokio::test]
+async fn a_test_that_denies_all_is_stopped_at_the_approve() {
+    let report = run("test refund_is_refused:\n    approvals: deny all\n    result = refund(\"o1\")\n    assert result == \"refunded o1\"\n").await;
+    assert!(report.compile_diagnostics.is_empty(), "{:?}", report.compile_diagnostics);
+    assert!(!report.tests[0].passed(), "a denied approval does not run the tool: {report:?}");
+    let reason = report.tests[0].setup_error.clone().unwrap_or_default();
+    assert!(reason.to_lowercase().contains("denied"), "{reason}");
+}
+
+/// With no line the test fails at once, naming the approval and both
+/// lines it can write. It does not wait for input.
+#[tokio::test]
+async fn a_test_that_says_nothing_fails_with_what_to_write() {
+    let started = std::time::Instant::now();
+    let report = run("test refund_is_paid:\n    result = refund(\"o1\")\n    assert result == \"refunded o1\"\n").await;
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "it did not wait for anyone");
+    assert!(!report.tests[0].passed(), "{report:?}");
+    let reason = report.tests[0].setup_error.clone().unwrap_or_default();
+    assert!(reason.contains("approve IssueRefund"), "{reason}");
+    assert!(reason.contains("approvals: approve all") && reason.contains("approvals: deny all"), "{reason}");
+}
+
+/// `approvals` is an ordinary name anywhere else, and a test that reaches
+/// no `approve` needs no line.
+#[tokio::test]
+async fn the_word_approvals_is_still_a_name() {
+    let report = run("test counts:\n    approvals = 2\n    assert approvals + 1 == 3\n").await;
+    assert!(report.compile_diagnostics.is_empty(), "{:?}", report.compile_diagnostics);
+    assert!(report.tests[0].passed(), "{report:?}");
+}
+
+#[tokio::test]
+async fn the_line_must_say_all() {
+    let report = run("test refund_is_paid:\n    approvals: approve\n    assert true\n").await;
+    let found: Vec<String> = report.compile_diagnostics.iter().map(|d| d.message.clone()).collect();
+    assert!(found.iter().any(|m| m.contains("approvals: approve all")), "{found:#?}");
+}

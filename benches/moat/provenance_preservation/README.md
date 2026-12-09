@@ -79,8 +79,13 @@ The runner's classification per chain:
   type. If it has a `sources: string[]` field at the TS-type level,
   preserved. Otherwise lost.
 
-The runner is static-only — no LLM calls run. The point is the
-TYPE-LEVEL guarantee, not whether a particular runtime passes.
+No model is called. For Python and TypeScript the runner reads the
+declared return type. For Corvid it also runs each chain on the
+interpreter with fixed tool and model answers (the `provenance_benchmark`
+test in `corvid-driver`) and requires the returned value to carry every
+retrieval the chain declares. The two measurements differ in scope: a
+type that promises sources on one side, and a type plus a run on the
+other.
 
 ## How to add a chain
 

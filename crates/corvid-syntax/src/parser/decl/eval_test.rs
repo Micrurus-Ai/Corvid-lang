@@ -7,7 +7,7 @@ use crate::errors::{ParseError, ParseErrorKind};
 use crate::parser::{describe_token, Parser};
 use crate::token::TokKind;
 use corvid_ast::{
-    BinaryOp, Block, EvalAssert, EvalDecl, FixtureDecl, Ident, MockDecl, Span, TestDecl,
+    BinaryOp, Block, CheckApprovals, EvalAssert, EvalDecl, FixtureDecl, Ident, MockDecl, Span, TestDecl,
 };
 
 impl<'a> Parser<'a> {
@@ -16,10 +16,11 @@ impl<'a> Parser<'a> {
         self.bump(); // eval
 
         let (name, name_span) = self.expect_ident()?;
-        let (body, assertions, end) = self.parse_assertion_block("eval")?;
+        let (approvals, body, assertions, end) = self.parse_assertion_block("eval")?;
 
         Ok(EvalDecl {
             name: Ident::new(name, name_span),
+            approvals,
             body,
             assertions,
             span: start.merge(end),
@@ -51,11 +52,12 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let (body, assertions, end) = self.parse_assertion_block("test")?;
+        let (approvals, body, assertions, end) = self.parse_assertion_block("test")?;
 
         Ok(TestDecl {
             name: Ident::new(name, name_span),
             trace_fixture,
+            approvals,
             body,
             assertions,
             span: start.merge(end),
@@ -111,7 +113,7 @@ impl<'a> Parser<'a> {
     fn parse_assertion_block(
         &mut self,
         decl_kind: &'static str,
-    ) -> Result<(Block, Vec<EvalAssert>, Span), ParseError> {
+    ) -> Result<(Option<CheckApprovals>, Block, Vec<EvalAssert>, Span), ParseError> {
         let start = self.peek_span();
         self.expect(TokKind::Colon, &format!("`:` after {decl_kind} name"))?;
         self.expect_newline()?;
@@ -123,6 +125,9 @@ impl<'a> Parser<'a> {
             });
         }
         self.bump(); // Indent
+
+        self.skip_newlines();
+        let approvals = self.parse_check_approvals()?;
 
         let mut stmts = Vec::new();
         let mut assertions = Vec::new();
@@ -158,6 +163,7 @@ impl<'a> Parser<'a> {
         }
 
         Ok((
+            approvals,
             Block {
                 stmts,
                 span: start.merge(end),
@@ -165,6 +171,35 @@ impl<'a> Parser<'a> {
             assertions,
             end,
         ))
+    }
+
+    /// `approvals: approve all` or `approvals: deny all`, when it is the
+    /// body's first line. `approvals` is an ordinary name elsewhere, so
+    /// the line is read only when `approve` or `deny` follows the colon.
+    fn parse_check_approvals(&mut self) -> Result<Option<CheckApprovals>, ParseError> {
+        let decides = match self.peek_ahead(2) {
+            TokKind::KwApprove => Some(CheckApprovals::ApproveAll),
+            TokKind::Ident(word) if word == "deny" => Some(CheckApprovals::DenyAll),
+            _ => None,
+        };
+        let (true, TokKind::Colon, Some(decision)) = (self.peek_ident_is("approvals"), self.peek_ahead(1).clone(), decides) else {
+            return Ok(None);
+        };
+        self.bump(); // approvals
+        self.bump(); // :
+        self.bump(); // approve | deny
+        if !self.peek_ident_is("all") {
+            return Err(ParseError {
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: describe_token(self.peek()),
+                    expected: "`all`: write `approvals: approve all` or `approvals: deny all`".into(),
+                },
+                span: self.peek_span(),
+            });
+        }
+        self.bump(); // all
+        self.expect_newline()?;
+        Ok(Some(decision))
     }
 
     fn parse_eval_assertion_line(&mut self) -> Result<EvalAssert, ParseError> {

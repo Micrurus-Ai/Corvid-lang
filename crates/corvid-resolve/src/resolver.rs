@@ -1029,6 +1029,17 @@ impl Resolver {
                     self.bindings.insert(name.span, Binding::BuiltIn(unit));
                     return;
                 }
+                // A capitalized name is a variant to test for. One that
+                // is not a variant in scope is an error and never a
+                // binding: bound, a misspelled or unimported variant
+                // would match every value.
+                if name.name.chars().next().is_some_and(char::is_uppercase) {
+                    self.errors.push(ResolveError {
+                        kind: ResolveErrorKind::NotAVariant { name: name.name.clone(), nearest: self.nearest_variant(&name.name) },
+                        span: name.span,
+                    });
+                    return;
+                }
                 self.bind_pattern_local(name);
             }
             Pattern::At { name, inner, .. } => {
@@ -1071,6 +1082,19 @@ impl Resolver {
                 }
             }
         }
+    }
+
+    /// The variant in scope whose name is closest to `name`, when one is
+    /// within two edits of it.
+    fn nearest_variant(&self, name: &str) -> Option<String> {
+        self.symbols
+            .entries()
+            .iter()
+            .filter(|entry| entry.kind == DeclKind::Variant)
+            .map(|entry| (edit_distance(name, &entry.name), entry.name.clone()))
+            .filter(|(distance, _)| *distance <= 2)
+            .min()
+            .map(|(_, variant)| variant)
     }
 
     fn bind_pattern_local(&mut self, name: &Ident) {
@@ -1484,4 +1508,21 @@ fn collect_approval_labels_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
         }
         _ => {}
     }
+}
+
+/// How many single-character insertions, deletions and substitutions turn
+/// `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, from) in a.chars().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, to) in b.iter().enumerate() {
+            let substituted = previous + usize::from(from != *to);
+            previous = row[j + 1];
+            row[j + 1] = substituted.min(row[j] + 1).min(previous + 1);
+        }
+    }
+    row[b.len()]
 }

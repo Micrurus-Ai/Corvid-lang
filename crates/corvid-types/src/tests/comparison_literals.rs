@@ -69,6 +69,23 @@ fn an_empty_list_beside_a_list_takes_its_type() {
     assert!(!found.is_empty(), "{found:?}");
 }
 
+/// A `Result` written inline as an argument takes both its types from the
+/// parameter, through nested constructors: `Ok(Err("missing"))` against a
+/// `Result<Result<Int, String>, Bool>`. A payload of the wrong type is
+/// still an error.
+#[test]
+fn an_inline_result_takes_its_types_from_the_parameter_through_nesting() {
+    let source = "agent consume(value: Result<Result<Int, String>, Bool>) -> Int:\n    return 1\n\nagent caller() -> Result<Int, Float>:\n    return Ok(consume(Ok(Err(\"missing\"))))\n";
+    let checked = check(source);
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+    for (literal, expected) in [("Err(\"missing\")", "Result<Int, String>"), ("Ok(Err(\"missing\"))", "Result<Result<Int, String>, Bool>")] {
+        let start = source.find(literal).unwrap();
+        let span = corvid_ast::Span::new(start, start + literal.len());
+        assert_eq!(checked.types[&span].display_name(), expected, "{literal}");
+    }
+    assert!(!errors(&source.replace("Err(\"missing\")", "Err(true)")).is_empty());
+}
+
 /// A literal with an exponent is a `Float` wherever a `Float` is, and is
 /// not taken for a whole number too large for `Int`.
 #[test]
