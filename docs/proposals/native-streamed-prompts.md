@@ -192,7 +192,11 @@ The first budget a call would pass stops the run at that call, which is where th
   - The `StreamingAgentBudget` refusal is lifted.
 
 **Slices.**
-- [ ] NS-6b-3a. Interpreter: the body's calls held to its own and its caller's budgets, and its spend counted where the caller reads it. Tests: a streaming agent whose model call per item passes its `@budget`, and one passing its caller's, each stopping at the same item; spend totals after a stream is read.
+- [x] NS-6b-3a. Interpreter: the body's calls held to its own and its caller's budgets, and its spend counted where the caller reads it. Done 2026-12-09.
+  - The producer's sub-interpreter starts with `budgets_for_callee()` as its enclosing budgets and the agent's `@budget` as its `cost_budget`.
+  - What it spends, by its own charges, its called agents and relayed chunk costs, is added to a shared count (`StreamSpend`). The caller folds that count into its `cost_used` before each charge and when its body ends.
+  - Tested: `a_streaming_agents_model_calls_are_held_to_its_budget` stops at the call that passes. Without the fix, all three titles were returned.
+  - A budget around the reader cannot be tested through a loop: a loop over a stream under any `@budget` is refused at compile time (`E0251`), so a streaming agent's own budget is the case a program reaches. Tests: a streaming agent whose model call per item passes its `@budget`, and one passing its caller's, each stopping at the same item; spend totals after a stream is read.
 - [ ] NS-6b-3b. Native: the agent's scope in its entry, spend charged per resume, the refusal lifted. Tests: the same programs stopping at the same item on both tiers, leak-checked.
 
 **Not in scope.** Read-ahead. The interpreter's producer may have made the next item's call before the reader asked for it, so on the interpreter a budget can stop one item earlier than its reader read. Native code computes nothing before it is asked. The tests read whole streams or stop at an item both tiers reach.

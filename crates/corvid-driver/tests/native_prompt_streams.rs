@@ -1274,3 +1274,20 @@ agent read_{name}() -> String:
     let replies: &[(&str, &[&str])] = &[("explain_tides", &["Tides rise."]), ("explain_moons", &["Moons orbit."])];
     assert_eq!(alike_on_both_tiers(&each_its_own, replies, None).await, "Tides rise.|Moons orbit.");
 }
+
+/// NS-6b-3a: a streaming agent's body is held to its own `@budget` as it
+/// spends. Each `title` call costs about $18 here (its tokens bounded by
+/// bytes, at $1 a token), so a $30 budget stops the body at the second
+/// item's call. Before, the body's model calls reached no budget on the
+/// interpreter: only the chunks it yielded were counted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streaming_agents_model_calls_are_held_to_its_budget() {
+    let program = "model pricey:\n    provider: anthropic\n    name: \"claude-haiku-4-5\"\n    input_cost_per_million: $1000000\n    output_cost_per_million: $1000000\n\nprompt title(topic: String) -> String:\n    \"\"\"Title {topic}\"\"\"\n\n@budget($30)\nagent headlines() -> Stream<String>:\n    for topic in [\"tides\", \"moons\", \"rain\"]:\n        yield title(topic)\n\nagent main() -> String:\n    out = \"\"\n    for t in headlines():\n        out = out + t + \";\"\n    return out\n";
+    let ir = corvid_driver::compile_to_ir(program).unwrap_or_else(|d| panic!("{d:#?}"));
+    let adapter = Pieces::new(&[("title", &["Tides", "Moons", "Rain"])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("pricey").build();
+    let failure = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the body passes its budget").to_string();
+    assert!(failure.contains("budget"), "{failure}");
+    let calls = runtime.llm_usage_records().into_iter().filter(|record| record.prompt == "title").count();
+    assert_eq!(calls, 2, "the body stopped at the call that passed its budget: {failure}");
+}
