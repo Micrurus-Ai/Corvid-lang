@@ -53,8 +53,16 @@ serde_json = "1"
     )
 }
 
-pub(super) fn render_axum_server_source(handler_path: &Path) -> String {
+pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute]) -> String {
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
+    // The routes the handler, a route runner, serves, by the position it
+    // reads (native route handlers NR-1). None: the handler is the
+    // program's entry, run for every GET, as before routes ran natively.
+    let routes = routes
+        .iter()
+        .map(|route| format!("({:?}, {:?}, {})", route.method, route.path, route.page))
+        .collect::<Vec<_>>()
+        .join(", ");
     // The public failure answers come from the mapping `corvid serve`
     // uses, embedded as string literals so the server stays standalone.
     use crate::public_failure::{handler_failed, handler_not_started, TIMEOUT_DETAIL};
@@ -89,6 +97,12 @@ use tower_http::trace::TraceLayer;
 type HmacSha256 = Hmac<Sha256>;
 
 const HANDLER: &str = "{handler}";
+// The program's routes, in the order its route runner numbers them: method,
+// path pattern, and whether the answer is a page.
+const ROUTES: &[(&str, &str, bool)] = &[{routes}];
+// The exit status of a request the route runner refused before its handler
+// ran; it printed the 400 body `corvid serve` answers with.
+const BAD_REQUEST_EXIT: i32 = 3;
 // A failure's public answer is a fixed sentence (the mapping in
 // `corvid_driver::public_failure`, shared with `corvid serve`); the
 // handler's own error text goes to this server's log, never a body.
@@ -488,6 +502,20 @@ async fn handle_app(
             started,
         );
     }}
+    // A program with routes is served by them: the request is matched to
+    // one, and its route runner gets the route, the path's segments and the
+    // query (native route handlers NR-1). As under `corvid serve`, a path
+    // no route declares is a 404 whatever its method, and only then is a
+    // method the path does not declare a 405.
+    let query = request.uri().query().unwrap_or("").to_string();
+    let matched = if ROUTES.is_empty() {{
+        None
+    }} else {{
+        match match_route(&path) {{
+            Some(matched) => Some(matched),
+            None => return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started),
+        }}
+    }};
     if method != Method::GET {{
         return error_response(
             state,
@@ -500,12 +528,22 @@ async fn handle_app(
             started,
         );
     }}
-    let output = run_handler(handler_timeout());
+    let page = matched.as_ref().is_some_and(|(index, _)| ROUTES[*index].2);
+    let output = run_handler(handler_timeout(), matched.as_ref().map(|(index, segments)| (*index, segments.as_str(), query.as_str())));
     match output {{
+        Ok(out) if out.status_success && matched.is_some() => {{
+            let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
+            complete(state, &method_text, &path, 200, content_type, out.stdout, request_id, started)
+        }}
         Ok(out) if out.status_success => {{
             let body = out.stdout.trim().to_string();
             let json = format!("{{{{\"result\":{{:?}}}}}}", body);
             complete(state, &method_text, &path, 200, "application/json", json, request_id, started)
+        }}
+        // Only a route runner answers a refused request with exit 3; the
+        // entry agent's exit codes are its own, and a failure.
+        Ok(out) if matched.is_some() && out.code == Some(BAD_REQUEST_EXIT) => {{
+            complete(state, &method_text, &path, 400, "application/json", out.stdout.trim().to_string(), request_id, started)
         }}
         Ok(out) => {{
             log_failure(&request_id, &method_text, &path, "handler_failed", out.stderr.trim());
@@ -625,8 +663,64 @@ fn trace_response(request_id: &str, method: &str, route: &str, status: u16, star
 
 struct HandlerOutput {{
     status_success: bool,
+    code: Option<i32>,
     stdout: String,
     stderr: String,
+}}
+
+/// The route `path` matches, by position, with its segments by name as a
+/// JSON object, or `None` when no route answers it.
+fn match_route(path: &str) -> Option<(usize, String)> {{
+    let given: Vec<&str> = path.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
+    for (index, (_, pattern, _)) in ROUTES.iter().enumerate() {{
+        let parts: Vec<&str> = pattern.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
+        if parts.len() != given.len() {{
+            continue;
+        }}
+        let mut segments = serde_json::Map::new();
+        let mut matches = true;
+        for (part, text) in parts.iter().zip(&given) {{
+            match part.strip_prefix('{{').and_then(|rest| rest.strip_suffix('}}')) {{
+                Some(name) => match percent_decode(text) {{
+                    Some(decoded) => {{
+                        segments.insert(name.to_string(), serde_json::Value::String(decoded));
+                    }}
+                    None => {{
+                        matches = false;
+                        break;
+                    }}
+                }},
+                None if part == text => {{}}
+                None => {{
+                    matches = false;
+                    break;
+                }}
+            }}
+        }}
+        if matches {{
+            return Some((index, serde_json::Value::Object(segments).to_string()));
+        }}
+    }}
+    None
+}}
+
+/// A path segment with its `%XX` escapes decoded, or `None` when it is not
+/// UTF-8.
+fn percent_decode(text: &str) -> Option<String> {{
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {{
+        if bytes[index] == b'%' && index + 2 < bytes.len() {{
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        }} else {{
+            out.push(bytes[index]);
+            index += 1;
+        }}
+    }}
+    String::from_utf8(out).ok()
 }}
 
 enum HandlerError {{
@@ -634,29 +728,38 @@ enum HandlerError {{
     TimedOut,
 }}
 
-fn run_handler(timeout: Duration) -> Result<HandlerOutput, HandlerError> {{
+fn run_handler(timeout: Duration, route: Option<(usize, &str, &str)>) -> Result<HandlerOutput, HandlerError> {{
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut);
     }}
-    let mut child = Command::new(HANDLER)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| HandlerError::Spawn(err.to_string()))?;
+    let mut command = Command::new(HANDLER);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some((index, segments, query)) = route {{
+        command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query);
+    }}
+    let mut child = command.spawn().map_err(|err| HandlerError::Spawn(err.to_string()))?;
+    // Both pipes are read as the handler writes them, so an answer larger
+    // than a pipe holds never stops the handler before it can finish.
+    let read = |pipe: Option<Box<dyn Read + Send>>| {{
+        std::thread::spawn(move || {{
+            let mut text = String::new();
+            if let Some(mut pipe) = pipe {{
+                let _ = pipe.read_to_string(&mut text);
+            }}
+            text
+        }})
+    }};
+    let stdout_reader = read(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let stderr_reader = read(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
     let started = Instant::now();
     loop {{
         match child.try_wait() {{
             Ok(Some(status)) => {{
-                let mut stdout = String::new();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stdout.take() {{
-                    let _ = pipe.read_to_string(&mut stdout);
-                }}
-                if let Some(mut pipe) = child.stderr.take() {{
-                    let _ = pipe.read_to_string(&mut stderr);
-                }}
+                let stdout = stdout_reader.join().unwrap_or_default();
+                let stderr = stderr_reader.join().unwrap_or_default();
                 return Ok(HandlerOutput {{
                     status_success: status.success(),
+                    code: status.code(),
                     stdout,
                     stderr,
                 }});
