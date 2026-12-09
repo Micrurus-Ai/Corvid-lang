@@ -209,4 +209,6 @@ Run by the Mac session on an Apple Silicon Mac (macOS 26.5.2) with Xcode install
 | 37 | Homebrew | **`brew install` refuses on a Mac whose Command Line Tools are not current**, with "Your Command Line Tools are too outdated", though the README installer and `corvid build` work on the same Mac. The formula installs the release archive by `url`, which Homebrew treats as a source build. | Filed (launch section): publish bottles or a cask so `brew install` needs no toolchain, and test the tap on a runner with older tools. |
 | 38 | 4 | The installed editor extension reports version 0.0.1 in a 0.2.0 release; its `package.json` was never bumped. | Fixed: the extension is 0.2.0, and `install/package_release.sh` stops when the extension's version differs from the workspace's, so the two cannot drift again. |
 
+**Run 10, 2026-12-08: the published v0.2.1.** The README's default install on Windows (25 s) and in a clean `ubuntu:24.04` container (19 s) gives `corvid 0.2.1 (3d91aff)`. Steps 1 to 3 pass on both; on Linux, with a compiler added, `corvid run` builds natively and `corvid build` produces the binary. No new stumble. macOS was not run on the published release.
+
 Still not covered on any OS: the editor step watched in the VS Code window (highlighting as drawn, the error shown on save), and the live half of step 3.
