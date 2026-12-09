@@ -51,6 +51,15 @@ impl<'a> Checker<'a> {
             // Nothing left to match: covered if any row reached here.
             return !rows.is_empty();
         };
+        // A column every row takes whole needs no taking apart: whatever
+        // its value, each row goes on to the next column. Taking it apart
+        // anyway never ends for a type that contains itself (a customer
+        // whose referrer is a customer), since each layer has the next
+        // inside it.
+        if rows.iter().all(|row| self.takes_anything(row[0])) {
+            let remaining: Vec<Vec<Cell<'_>>> = rows.into_iter().map(|row| row[1..].to_vec()).collect();
+            return self.matrix_covers(remaining, rest);
+        }
         match self.constructors(first) {
             // Unboundedly many values: only rows that take anything here
             // can cover, and they must cover the remaining columns.
@@ -110,17 +119,19 @@ impl<'a> Checker<'a> {
                 Constructor { kind: ConstructorKind::Bool(true), fields: Vec::new() },
                 Constructor { kind: ConstructorKind::Bool(false), fields: Vec::new() },
             ],
-            Type::Struct(owner) => {
-                let decl = self.types_by_id.get(owner).copied()?;
+            // A type of this file or an imported one: its fields are read
+            // in the module that declares it.
+            Type::Struct(_) | Type::ImportedStruct(_) => {
+                let (decl, module) = self.type_decl_of(ty)?;
                 if decl.variants.is_empty() {
                     vec![Constructor {
                         kind: ConstructorKind::Record(decl.fields.iter().map(|f| f.name.name.clone()).collect()),
-                        fields: decl.fields.iter().map(|f| self.type_ref_to_type(&f.ty)).collect(),
+                        fields: decl.fields.iter().map(|f| self.field_type_in(&f.ty, module)).collect(),
                     }]
                 } else {
                     decl.variants
                         .iter()
-                        .map(|v| named(&v.name.name, v.fields.iter().map(|f| self.type_ref_to_type(&f.ty)).collect()))
+                        .map(|v| named(&v.name.name, v.fields.iter().map(|f| self.field_type_in(&f.ty, module)).collect()))
                         .collect()
                 }
             }

@@ -21,7 +21,10 @@ pub use modules::{
     ModuleSemanticSummary, ResolvedModule,
 };
 pub use repl::{decl_kind_name, RedefinitionResult, ReplResolveSession, ResolvedTurn};
-pub use resolver::{resolve, ReplayPatternBinding, Resolved, RouteLocals};
+pub use resolver::{
+    resolve, resolve_with_imported_variants, ImportedVariant, ImportedVariantOwner, ReplayPatternBinding, Resolved,
+    RouteLocals,
+};
 pub use scope::{Binding, BuiltIn, DeclEntry, DeclKind, DefId, LocalId, LocalScope, SymbolTable};
 
 /// Methods the type checker's built-in table offers on every type, so
