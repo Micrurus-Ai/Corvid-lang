@@ -1,6 +1,6 @@
 # Native route handlers
 
-**Status:** proposed 2026-12-09 by the Mac session. No grammar change. Takes up the roadmap item "No route handler runs natively", filed while scoping NS-6c (a route that serves a stream natively), which waits on it.
+**Status:** proposed 2026-12-09 by the Mac session; NR-1 shipped 2026-12-09. No grammar change. Takes up the roadmap item "No route handler runs natively", filed while scoping NS-6c (a route that serves a stream natively), which waits on it.
 
 ## The problem
 
@@ -74,7 +74,7 @@ curl 127.0.0.1:8080/orders/7?status=late     # the same JSON corvid serve answer
 
 ## Slices
 
-- [ ] NR-1. GET routes with typed path and query parameters, answered as JSON or HTML:
+- [x] NR-1. GET routes with typed path and query parameters, answered as JSON or HTML:
   - the route runner and its table (codegen and runtime);
   - the shared query reader, with `corvid serve` moved onto it;
   - the build keeping handlers and refusing the rest by name;

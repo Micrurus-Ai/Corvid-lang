@@ -1,0 +1,159 @@
+//! What a built server's route runner runs (native route handlers NR-1,
+//! `docs/proposals/native-route-handlers.md`): each route of the program,
+//! by its position, with how its path and query fields are read from
+//! request text. Codegen compiles the runner's table from it, and the driver
+//! writes the server's route list and its refusals from the same list, so
+//! the wrapper and the runner agree on every position.
+
+use std::collections::HashMap;
+
+use corvid_ast::{HttpMethod, RouteResponseKind};
+use corvid_ir::{IrFile, IrRoute, IrType};
+use corvid_resolve::DefId;
+use corvid_types::text_parameters::{query_field_shape, text_shape, QueryFieldShape, TextShape};
+use corvid_types::Type;
+
+/// One route the runner serves.
+#[derive(Debug, Clone)]
+pub struct RunnerRoute {
+    /// `GET`.
+    pub method: String,
+    /// `/orders/{id}`, as the route declares it.
+    pub path: String,
+    /// The route's handler agent.
+    pub handler: String,
+    /// Whether its answer is a page (`html`), sent as its text.
+    pub page: bool,
+    /// The path's fields, by name, with how each is written.
+    pub path_fields: Vec<(String, TextShape)>,
+    /// The query's fields, when the route declares a query.
+    pub query_fields: Option<Vec<(String, QueryFieldShape)>>,
+}
+
+impl RunnerRoute {
+    /// `GET /orders/{id}`.
+    pub fn label(&self) -> String {
+        format!("{} {}", self.method, self.path)
+    }
+}
+
+/// The program's routes, in declaration order, or why each one native code
+/// cannot serve yet cannot, by its route: what `corvid build --target=server`
+/// refuses by name rather than serve differently from `corvid serve`.
+pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
+    let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
+    let mut routes = Vec::new();
+    let mut refused = Vec::new();
+    for route in ir.servers.iter().flat_map(|server| &server.routes) {
+        let label = format!("{} {}", method_name(route.method), route.path);
+        match runner_route(ir, route, &plain) {
+            Ok(runner) => routes.push(runner),
+            Err(reason) => refused.push(format!("route `{label}`: {reason}")),
+        }
+    }
+    if refused.is_empty() {
+        Ok(routes)
+    } else {
+        Err(refused)
+    }
+}
+
+fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
+    let page = match route.response_kind {
+        RouteResponseKind::Json => false,
+        RouteResponseKind::Html => true,
+        RouteResponseKind::Live => return Err("a `live` route runs under `corvid serve` only for now".into()),
+        _ => return Err("a media answer runs under `corvid serve` only for now".into()),
+    };
+    if route.method != HttpMethod::Get {
+        return Err("only `GET` routes run in a built server yet; a request body is next (native route handlers NR-2)".into());
+    }
+    if route.body_ty.is_some() {
+        return Err("a request body runs under `corvid serve` only for now (native route handlers NR-2)".into());
+    }
+    if route.policy.is_some() {
+        return Err("a route that `requires` a signed-in caller runs under `corvid serve` only for now: native code has no sessions yet".into());
+    }
+    if route.approval_policy.is_some() {
+        return Err("a route behind `@approval` runs under `corvid serve` only for now".into());
+    }
+    if route.upload_format.is_some() || route.upload_policy.is_some() {
+        return Err("an upload runs under `corvid serve` only for now".into());
+    }
+    if route.verified.is_some() {
+        return Err("a `verified` webhook runs under `corvid serve` only for now".into());
+    }
+    if matches!(route.response_ty, Type::Stream(_)) {
+        return Err("a route that serves a stream runs under `corvid serve` only for now (native streamed prompts NS-6c)".into());
+    }
+    let handler = ir
+        .agents
+        .iter()
+        .find(|agent| agent.name == route.handler_agent)
+        .ok_or_else(|| format!("internal compiler error: the handler `{}` is missing", route.handler_agent))?;
+    if handler.params.iter().any(|param| param.name == "actor") {
+        return Err("a route that reads its caller runs under `corvid serve` only for now".into());
+    }
+    if !page && !crate::native_json_encodable_type(&route.response_ty, &ir.types) {
+        return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &route.response_ty)));
+    }
+    let path_fields = route
+        .path_params
+        .iter()
+        .map(|param| {
+            text_shape(&param.ty, plain)
+                .map(|shape| (param.name.clone(), shape))
+                .ok_or_else(|| format!("its path field `{}` cannot be read from request text", param.name))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let query_fields = match &route.query_ty {
+        None => None,
+        Some(query_ty) => Some(query_fields(ir, query_ty, plain)?),
+    };
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, path_fields, query_fields })
+}
+
+fn query_fields(ir: &IrFile, query_ty: &Type, plain: &dyn Fn(&Type) -> bool) -> Result<Vec<(String, QueryFieldShape)>, String> {
+    let id = match query_ty {
+        Type::Struct(id) => *id,
+        Type::ImportedStruct(imported) => imported.def_id,
+        _ => return Err("its query is not a record".into()),
+    };
+    let record = ir.types.iter().find(|ty| ty.id == id).ok_or_else(|| "its query type is missing".to_string())?;
+    record
+        .fields
+        .iter()
+        .map(|field| {
+            query_field_shape(&field.ty, plain)
+                .map(|shape| (field.name.clone(), shape))
+                .ok_or_else(|| format!("its query field `{}` cannot be read from a query string", field.name))
+        })
+        .collect()
+}
+
+fn method_name(method: HttpMethod) -> &'static str {
+    match method {
+        HttpMethod::Get => "GET",
+        HttpMethod::Post => "POST",
+        HttpMethod::Put => "PUT",
+        HttpMethod::Patch => "PATCH",
+        HttpMethod::Delete => "DELETE",
+        _ => "HEAD",
+    }
+}
+
+/// The table the runner's runtime reads (`corvid_route_select`).
+pub fn runner_table_json(routes: &[RunnerRoute]) -> String {
+    let routes: Vec<serde_json::Value> = routes
+        .iter()
+        .map(|route| {
+            serde_json::json!({
+                "route": route.label(),
+                "path": route.path_fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>(),
+                "query": route.query_fields.as_ref().map(|fields| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
+            })
+        })
+        .collect();
+    serde_json::json!({ "routes": routes }).to_string()
+}

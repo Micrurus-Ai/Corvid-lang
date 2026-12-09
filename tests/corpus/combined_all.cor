@@ -2,6 +2,7 @@ effect search_effect:
     cost: $0.01
     latency: fast
     confidence: 0.94
+    data: grounded
 
 effect audit_effect:
     trust: supervisor_required
@@ -15,10 +16,11 @@ prompt audit() -> String uses audit_effect:
     "Audit"
 
 # Provenance Propagation D7: idiomatic shape. The agent returns
-# Grounded<String> so audit()'s grounding flows through the
-# contagion-lifted first + second all the way to the return slot
-# with no silent strip. All four tiers agree because the value is
-# grounded end-to-end. The legacy-coercion shape (agent returns
+# Grounded<String>: both prompts are grounded, so first + second is,
+# all the way to the return slot with no silent strip. (An operator's
+# result is grounded only when every operand is; search() had no
+# source until 2026-12-09, and the sum was grounded all the same.)
+# All four tiers agree because the value is grounded end-to-end. The legacy-coercion shape (agent returns
 # plain String and the slice-7 discard node fires) lives in the
 # companion fixture legacy_grounded_coercion.cor.
 agent main() -> Grounded<String>:

@@ -412,7 +412,7 @@ agent main(amount: Int) -> Grounded<Int>:
                 if g.reason == " verified ":
                     if not (total == 0):
                         if label(total) == "fine":
-                            return doubled(total) + amount
+                            return doubled(total) + 100
     return first
 "#;
     let ir = ir_of(source);
@@ -439,7 +439,8 @@ agent main(amount: Int) -> Grounded<Int>:
         assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     };
-    // 7 + 30 * 2 - 42 = 25, which is over 10: doubled, plus the amount.
+    // 7 + 30 * 2 - 42 = 25, which is over 10: doubled, plus a hundred
+    // written in the program (a parameter there would have no source).
     assert_eq!(run(["7", "30"]), "150");
     // 7 + 20 * 2 - 42 = 5: the first count is returned as it is.
     assert_eq!(run(["7", "20"]), "7");

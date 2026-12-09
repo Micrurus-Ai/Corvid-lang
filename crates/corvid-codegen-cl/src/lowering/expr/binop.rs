@@ -31,17 +31,17 @@ pub fn lower_binop_strict(
     match (op, dom) {
         // ---- Int arithmetic, overflow-trapping ------------------------
         (BinaryOp::Add, ArithDomain::Int) => {
-            with_overflow_trap(builder, l, r, module, runtime, |b| {
+            with_overflow_trap(builder, l, r, module, runtime, span, |b| {
                 b.ins().sadd_overflow(l, r)
             })
         }
         (BinaryOp::Sub, ArithDomain::Int) => {
-            with_overflow_trap(builder, l, r, module, runtime, |b| {
+            with_overflow_trap(builder, l, r, module, runtime, span, |b| {
                 b.ins().ssub_overflow(l, r)
             })
         }
         (BinaryOp::Mul, ArithDomain::Int) => {
-            with_overflow_trap(builder, l, r, module, runtime, |b| {
+            with_overflow_trap(builder, l, r, module, runtime, span, |b| {
                 b.ins().smul_overflow(l, r)
             })
         }
@@ -53,7 +53,12 @@ pub fn lower_binop_strict(
             let invalid = builder.ins().bor(zero, overflow);
             // A held failure goes on to the unwind, so divide by 1 rather
             // than let the hardware fault on the invalid divisor.
-            let r = if trap_if(builder, invalid, 2, module, runtime) {
+            // Kind 2 is a zero divisor; kind 1 is the overflow of the
+            // smallest Int divided by -1.
+            let by_zero = builder.ins().iconst(I64, 2);
+            let overflowed = builder.ins().iconst(I64, 1);
+            let kind = builder.ins().select(zero, by_zero, overflowed);
+            let r = if trap_if_kind(builder, invalid, kind, module, runtime, span) {
                 let one = builder.ins().iconst(I64, 1);
                 builder.ins().select(invalid, one, r)
             } else {
@@ -63,7 +68,7 @@ pub fn lower_binop_strict(
         }
         (BinaryOp::Mod, ArithDomain::Int) => {
             let zero = builder.ins().icmp_imm(IntCC::Equal, r, 0);
-            let r = if trap_if(builder, zero, 3, module, runtime) {
+            let r = if trap_if(builder, zero, 3, module, runtime, span) {
                 let one = builder.ins().iconst(I64, 1);
                 builder.ins().select(zero, one, r)
             } else {
@@ -223,7 +228,7 @@ pub fn lower_unop(
         UnaryOp::Neg if vt == I64 => {
             // Int `-x` ≡ `0 - x`, trap on overflow (only at i64::MIN).
             let zero = builder.ins().iconst(I64, 0);
-            with_overflow_trap(builder, zero, v, module, runtime, |b| {
+            with_overflow_trap(builder, zero, v, module, runtime, span, |b| {
                 b.ins().ssub_overflow(zero, v)
             })
         }

@@ -198,7 +198,7 @@ Non-scope: Citation checks textual evidence, not the truth of the cited document
 
 #### Provenance Propagation + `@grounded_pure`
 
-Grounded values stay grounded as they flow through ordinary code. Add a `Grounded<String>` to a plain `String`, pass it as a call argument, return it through a branch — the wrapper carries through and the runtime delivers what the type promises.
+Grounded values stay grounded as they flow through ordinary code. Join a `Grounded<String>` with another grounded value or with text written in the program, pass it as a call argument, return it through a branch — the wrapper carries through and the runtime delivers what the type promises.
 
 Mark an agent `@grounded_pure` and the compiler refuses to launder. Every silent `Grounded<T> -> T` coercion, every `.unwrap_discarding_sources()`, every call into an agent that isn't itself `@grounded_pure` — all rejected at compile time. The moat composes through the call graph the same way `@deterministic` does.
 
@@ -209,13 +209,12 @@ effect retrieval:
 prompt audit() -> String uses retrieval:
     "Audit"
 
-# `+` lifts `String + Grounded<String>` to `Grounded<String>`
-# via the contagion law; the wrapper rides through to return.
+# A literal is the program's own text, so `"Summary: " + tail` is a
+# `Grounded<String>`. A value with no source in its place would not be.
 @grounded_pure
 agent run() -> Grounded<String>:
-    head = "Summary: "
     tail = audit()
-    return head + tail
+    return "Summary: " + tail
 ```
 
 Spec: [grounded propagation design](../../docs/meta/grounded-propagation-design.md)

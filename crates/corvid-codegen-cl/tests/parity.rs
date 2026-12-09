@@ -412,9 +412,11 @@ fn assert_parity_overflow(src: &str) {
         String::from_utf8_lossy(&output.stdout),
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
+    // The compiled program names the cause the interpreter names.
+    let cause = msg.rsplit(": ").next().unwrap_or(&msg);
     assert!(
-        stderr.contains("integer overflow") || stderr.contains("division"),
-        "stderr didn't mention overflow: {stderr}; src=\n{src}"
+        stderr.contains(&format!("corvid: runtime error: {cause}")),
+        "native stderr `{stderr}` does not carry the interpreter's cause `{cause}`; src=\n{src}"
     );
 }
 
