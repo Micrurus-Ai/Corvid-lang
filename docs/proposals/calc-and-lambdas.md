@@ -44,14 +44,15 @@ t -> t.priority >= 8              # one parameter
 
 A lambda is still a single expression, still pure, still captures by value. Only its spelling changes.
 
-**Where a lambda is read.** A lambda starts an expression: an identifier followed by `->`, or a parenthesised list of names (each optionally `: Type`) followed by `->`. Two places already put `->` after an expression, and there the existing meaning wins:
+**Where a lambda is read.** A lambda starts an expression: an identifier followed by `->`, or a parenthesised list of names (each optionally `: Type`) followed by `->`. Three places already put `->` after an expression, and there the existing meaning wins:
 
 | Place | Example | Reading |
 |---|---|---|
 | A `match` arm's guard | `Low if ready -> 1` | guard `ready`, arm body `1` |
+| A prompt route's guard | `urgent -> fast_model` | guard `urgent`, model `fast_model` |
 | A `try ... else` binding | `try f() else failure -> g(failure)` | binds `failure`, as today |
 
-In both, a lambda must be parenthesised: `Low if (x -> x > 0)(n) -> 1`. A lambda as an arm's body or an `else` value also needs parentheses (`Low -> (x -> x + 1)`), and writing it without them is an error that says so, because `Low -> x -> x + 1` reads two ways. Return types, routes, schedules and state machines write `->` after a type, a string or a name in a declaration, never in an expression, so they are untouched. Parser tests hold each of these.
+In all three, a lambda must be parenthesised: `Low if (x -> x > 0)(n) -> 1`. (The first version of this page listed two places and missed the route guard, which the grammar reference writes without the word `expr`; an existing checker test caught it when the lambdas were built.) A lambda as an arm's body or an `else` value also needs parentheses (`Low -> (x -> x + 1)`), and writing it without them is an error that says so, because `Low -> x -> x + 1` reads two ways. Return types, routes, schedules and state machines write `->` after a type, a string or a name in a declaration, never in an expression, so they are untouched. Parser tests hold each of these.
 
 **`fn (x) -> ...` stays for one release** with `W0212`: "a lambda is written `x -> ...` now; run `corvid fmt` to update".
 
@@ -91,7 +92,7 @@ A lambda's parentheses are dropped only for exactly one unannotated parameter (`
 Each is its own pull request.
 
 1. **`calc` declarations.** The contextual keyword, `W0211`, messages, the keywordless Python signature and its warning, grammar reference and drift evidence, language server and VS Code grammar. Tests: both spellings declare the same function; the warning's text; `calc` as a variable name still compiles; visibility forms; both tiers run a `calc`.
-2. **Lambdas.** The four forms, the two places where the existing meaning wins, the parenthesis errors, `W0212`. Tests: every form; every existing use of `->` parses as before; a lambda in a guard, an arm body and an `else` value with and without parentheses; both tiers.
+2. **Lambdas.** The four forms, the three places where the existing meaning wins, the parenthesis errors, `W0212`. Tests: every form; every existing use of `->` parses as before; a lambda in a guard, an arm body and an `else` value with and without parentheses; both tiers.
 3. **`corvid fmt` rewrites.** With the token-sequence allowance. Tests: each rewrite; idempotence; a file that mixes old and new; the refusal when anything else would change.
 4. **Migration.** Every `.cor` file, documentation code block, standard library module, tour demo, corpus fixture and `corvid new` scaffold, converted by running slice 3's `corvid fmt`. Counted on 2026-12-09: 219 declarations and 16 lambdas in `.cor` files, about 49 declarations and 100 lambdas in documentation.
 
