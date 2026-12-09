@@ -131,6 +131,11 @@ pub enum NotNativeReason {
     /// A builtin method native code does not run yet; `method` names it
     /// with its receiver type.
     BuiltinMethodNotNative { method: String },
+    /// `Uncertain<T>` declared where it is written as JSON: a record
+    /// field or a route's response (confidence on values CV-6a). A
+    /// compiled value has no confidence to write until CV-4, and writing
+    /// 1.0 would be a wrong answer. `place` names the declaration.
+    UncertainInJson { place: String },
     /// A tool of the program's own whose argument or answer type has no
     /// native JSON form.
     ToolTypeNotNative {
@@ -242,6 +247,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::HumanBoundaryNotNative => {
                 write!(f, "program uses `ask` or `choose` - human input boundaries are interpreter-only in this slice")
             }
+            Self::UncertainInJson { place } => write!(
+                f,
+                "{place} declares `Uncertain<T>`, whose JSON form carries a confidence that native code does not keep yet"
+            ),
             Self::BuiltinMethodNotNative { method } => {
                 write!(f, "program calls {method}, which native code does not run yet")
             }
@@ -369,6 +378,20 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
     let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts };
     if let Some((module, _)) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: module.clone() });
+    }
+    let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
+    let declared = ir
+        .types
+        .iter()
+        .find(|decl| {
+            decl.fields.iter().chain(decl.variants.iter().flat_map(|variant| variant.fields.iter())).any(|field| uncertain(&field.ty))
+        })
+        .map(|decl| format!("the type `{}`", decl.name))
+        .or_else(|| {
+            ir.servers.iter().flat_map(|server| server.routes.iter()).find(|route| uncertain(&route.response_ty)).map(|route| format!("the route `{}`", route.path))
+        });
+    if let Some(place) = declared {
+        return Err(NotNativeReason::UncertainInJson { place });
     }
     // A grounded number is a heap value natively, and the code generator
     // lists the uses of one it compiles (grounded methods GM-4a). Its list
@@ -947,6 +970,26 @@ agent main() -> Int:
 "#).expect("valid program using a tool and list sorting");
         assert!(matches!(native_ability(&ir), Err(NotNativeReason::ToolCall { .. })));
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
+    }
+
+    /// A record field declared `Uncertain<T>` is written as JSON with its
+    /// confidence, which a compiled value does not keep yet (CV-6a): the
+    /// program runs on the interpreter, refused natively by name.
+    #[test]
+    fn an_uncertain_field_is_refused_natively_by_name() {
+        let ir = crate::compile_to_ir(
+            "type Triage:
+    ticket: String
+    priority: Uncertain<String>
+
+agent main() -> Int:
+    return 1
+",
+        )
+        .expect("a program declaring an uncertain field");
+        let reason = native_ability(&ir).expect_err("not native yet");
+        assert!(matches!(reason, NotNativeReason::UncertainInJson { .. }), "{reason}");
+        assert!(reason.to_string().contains("the type `Triage`"), "{reason}");
     }
 
     /// `value.confidence()` reads what rides on a value, which native code

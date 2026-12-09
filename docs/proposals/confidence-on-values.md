@@ -99,7 +99,23 @@ agent triage(ticket: String) -> String:
   - **What breaks, on purpose.** A program that passes a model's answer through a plain parameter and then to a gated tool stops compiling, with the fix in the message: declare the parameter `Uncertain<T>`, or write `ignoring_confidence()`. The release notes say so.
   - Alternatives considered: *keep the dynamic carrier and teach native code the same* (impossible for plain numbers and booleans, which is why the design put confidence in types); *strip at conversion sites without the compile error* (the silent bypass above); *two lowerings, one per tier* (every consumer of the one IR would have to choose, and the tiers would differ by construction).
 - [ ] **CV-4. Native.** The lowering step that reads `Uncertain<T>` as `T` is removed (the 11 parity failures of 2026-12-08 are the list of what native code must learn first). The grounded layout for `Uncertain<T>`, the model's reported confidence attached on both tiers, and the confidence gate read natively. A both-tier test of the triage program.
-- [ ] **CV-6. The JSON form,** after the frontend's review: `{"value", "confidence"}` in the public JSON mapping, the contract, the generated client and OpenAPI.
+- [ ] **CV-6. The JSON form.** CV-6a built 2026-12-09 as scoped below; CV-6b is open. Settled while building: the encoder asks a value for its confidence through one hook with a default of 1.0, and the decoder hands the confidence to one hook whose default keeps the value, so only the interpreter's reader and builder changed; and `Uncertain<T>` stays refused in a route's parameters and body. Scoped 2026-12-09. The form was decided on 2026-12-08 (frontend review item 1): `{"value": T, "confidence": 0.62}`, the shape a grounded value has with `sources` in place of `confidence`.
+  - **In a realistic program.**
+    ```corvid
+    type Triage:
+        ticket: String
+        priority: Uncertain<String>
+
+    server desk:
+        route GET "/triage/{id}" -> json Triage:
+            return Triage(ticket_text(id), classify(ticket_text(id)))
+    ```
+    The page gets `{"ticket": "...", "priority": {"value": "urgent", "confidence": 0.62}}` and can show "62% sure" with no second call.
+  - **CV-6a, the first slice: a record field and a route's response.** `Uncertain<T>` is written in a record or variant field and as a route's response type; `E0263` stays everywhere else. Lowering keeps the wrapper on those declared types (it still reads an expression's `Uncertain<T>` as `T`), so the one encoder both tiers share sees it and writes the form, asking the value for its confidence through one new hook beside the one that asks a grounded value for its sources. `to_json()` on such a record writes the same form. Reading: `{"value", "confidence"}` decodes to the value at that confidence; a bare `T` is refused with the expected shape, as a plain value is where `Grounded` is expected.
+  - **Native code refuses by name.** A program that declares `Uncertain<T>` in a record field or a route cannot build natively until CV-4: a compiled value has no confidence to write, and writing `1.0` would be a wrong answer, not a narrowing. `corvid run` and `corvid serve` use the interpreter for it.
+  - **Every tier from the one declaration.** The application contract, OpenAPI and the TypeScript client describe the field as the object with a `value` of the field's type and a `confidence` number. The Python, Kotlin and Swift SDKs read the object and keep the value, as they do for a grounded field, until each has a typed pair (filed with the slice).
+  - **CV-6b, after it:** a request body or query that carries one, an action's and an agent's served result, a table column, a tool's and a prompt's signature.
+  - Alternatives: *a sibling field* (`priority_confidence`): two fields that can disagree, and every reader must know the naming rule. *Always the object, even where plain is declared*: breaks every existing client. *A header or a side map of confidences*: the value and its confidence travel apart, which is the bug this proposal started from.
 - [ ] **CV-7. `@min_confidence` over values at compile time,** the deferred second half of the confidence design: a declared floor the checker proves from the effects a value passed through.
 
 ## Not in scope

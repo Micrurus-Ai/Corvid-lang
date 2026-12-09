@@ -33,6 +33,12 @@ pub trait ValueReader {
     fn variant(&mut self, sum: &IrType, value: &Self::Value) -> Result<(usize, Vec<Self::Value>), String>;
     /// The inner value and the provenance entries of a `Grounded` value.
     fn grounded(&mut self, grounded: &Type, value: &Self::Value) -> Result<(Self::Value, Vec<J>), String>;
+    /// How sure a model was of this value, from 0 to 1 (confidence on
+    /// values CV-6): what an `Uncertain<T>` writes beside its value. A
+    /// value that carries none is a sure one.
+    fn confidence(&mut self, _value: &Self::Value) -> f64 {
+        1.0
+    }
     fn json(&mut self, value: &Self::Value) -> Result<J, String>;
     /// B06 — a `Decimal`, time or currency value of type `ty`.
     fn text_scalar(&mut self, ty: &Type, value: &Self::Value) -> Result<crate::text_scalar::TextScalar, String>;
@@ -94,7 +100,13 @@ impl<R: ValueReader> Encoder<'_, R> {
             Type::String => J::String(self.reader.string(value)?),
             Type::Bool => J::Bool(self.reader.bool(value)?),
             Type::Nothing => J::Null,
-            Type::Tainted(inner) | Type::Uncertain(inner) => self.encode(value, inner)?,
+            Type::Tainted(inner) => self.encode(value, inner)?,
+            // `{"value": T, "confidence": 0.62}`: the shape a grounded
+            // value has, with the confidence in place of the sources.
+            Type::Uncertain(inner) => {
+                let confidence = self.reader.confidence(value);
+                json!({ "value": self.encode(value, inner)?, "confidence": confidence })
+            }
             Type::Option(inner) => match self.reader.option(ty, value)? {
                 Some(payload) => self.encode(&payload, inner)?,
                 None => J::Null,

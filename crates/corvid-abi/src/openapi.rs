@@ -452,6 +452,16 @@ fn schema_for_type_expression(name: &TypeName) -> Value {
                 },
                 "required": ["value"]
             }),
+            // Uncertain<T> is delivered as { value: T, confidence: 0..1 }
+            // (confidence on values CV-6): both are always present.
+            "Uncertain" => json!({
+                "type": "object",
+                "properties": {
+                    "value": schema_for_type_expression(inner),
+                    "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+                },
+                "required": ["value", "confidence"]
+            }),
             // Stream<T> is an SSE stream of T; the JSON body schema is
             // the element type (the streaming nature is documented in
             // corvid-ai.json).

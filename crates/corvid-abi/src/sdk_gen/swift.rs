@@ -255,7 +255,10 @@ fn swift_type(ty: &TypeName) -> String {
         ("List", 1) => format!("[{}]", swift_type(ty.arg(0))),
         ("Option", 1) => format!("{}?", swift_type(ty.arg(0))),
         ("Stream" | "Tainted", 1) => swift_type(ty.arg(0)),
-        ("Grounded", 1) => format!("CorvidGrounded<{}>", swift_type(ty.arg(0))),
+        // An `Uncertain` value arrives as `{"value", "confidence"}`: the
+        // same `value` key, so the same wrapper keeps the value. The
+        // confidence is not surfaced by this SDK yet.
+        ("Grounded" | "Uncertain", 1) => format!("CorvidGrounded<{}>", swift_type(ty.arg(0))),
         ("Page", 1) => format!("CorvidPage<{}>", swift_type(ty.arg(0))),
         ("Ranked", 1) => format!("CorvidRanked<{}>", swift_type(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflict<{}>", swift_type(ty.arg(0))),

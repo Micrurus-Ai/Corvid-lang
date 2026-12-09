@@ -247,8 +247,11 @@ fn refusals(body: &str) -> Vec<String> {
 /// carries the confidence, and is refused by name until then.
 #[test]
 fn uncertain_is_refused_by_name_where_it_has_no_form_yet() {
-    let field = refusals("type Scored:\n    label: Uncertain<String>\n");
-    assert_eq!(field, ["`Uncertain<T>` cannot be written in a record or variant field yet"]);
+    // A record field and a route's response have their JSON form (CV-6a).
+    let field = refusals("type Scored:
+    label: Uncertain<String>
+");
+    assert!(field.is_empty(), "{field:?}");
     let tool = refusals("tool page(priority: Uncertain<String>) -> String\n");
     assert_eq!(tool, ["`Uncertain<T>` cannot be written in a tool's signature yet"]);
     let prompt = refusals("prompt rate(text: String) -> Uncertain<Int>:\n    \"\"\"Rate {text}\"\"\"\n");

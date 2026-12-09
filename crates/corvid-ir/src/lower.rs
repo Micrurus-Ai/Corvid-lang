@@ -174,6 +174,9 @@ struct Lowerer<'a> {
     /// plain, which the interpreter runs by dropping a confidence that has
     /// no source and native code runs as the value it already is.
     confidence_dropped_sites: &'a std::collections::HashSet<Span>,
+    /// Set while resolving a declared type whose JSON form carries a
+    /// confidence: a record or variant field, a route's response.
+    keep_uncertain: std::cell::Cell<bool>,
     /// Per-receiver-type method side-table from the
     /// resolver. `lower_file` walks `Decl::Extend` blocks and looks
     /// up each method's allocated DefId here so the IR emits methods
@@ -260,6 +263,7 @@ impl<'a> Lowerer<'a> {
             types: types_without_uncertain(&checked.types),
             checked_types: &checked.types,
             confidence_dropped_sites: &checked.confidence_dropped_sites,
+            keep_uncertain: std::cell::Cell::new(false),
             methods: &resolved.methods,
             variant_owners: &resolved.variant_owners,
             confidence_gates: HashMap::new(),
@@ -347,6 +351,10 @@ impl<'a> Lowerer<'a> {
             Type::List(inner) => Type::List(deep(inner)),
             Type::Stream(inner) => Type::Stream(deep(inner)),
             Type::Tainted(inner) => Type::Tainted(deep(inner)),
+            // A record field and a route's response keep the wrapper,
+            // so the JSON encoder writes its form (CV-6a); every other
+            // declared type runs as its value until CV-4.
+            Type::Uncertain(inner) if self.keep_uncertain.get() => Type::Uncertain(deep(inner)),
             Type::Uncertain(inner) => self.remap_struct_type_deep(*inner),
             Type::Grounded(inner) => Type::Grounded(deep(inner)),
             Type::Partial(inner) => Type::Partial(deep(inner)),
@@ -807,7 +815,7 @@ impl<'a> Lowerer<'a> {
             body_ty: r.body_ty.as_ref().map(|t| self.type_ref_to_type(t)),
             form_encoded: r.form_encoded,
             response_kind: r.response.kind,
-            response_ty: self.type_ref_to_type(&r.response.ty),
+            response_ty: self.type_ref_keeping_confidence(&r.response.ty),
             effect_names: r
                 .effect_row
                 .effects
@@ -1052,7 +1060,7 @@ impl<'a> Lowerer<'a> {
                 let key = corvid_ast::json_key(&f.name.name, f.json_key.as_deref(), t.json_case);
                 IrField {
                     name: f.name.name.clone(),
-                    ty: self.type_ref_to_type(&f.ty),
+                    ty: self.type_ref_keeping_confidence(&f.ty),
                     refinement: f.refinement,
                     json_key: (key != f.name.name).then_some(key),
                     span: f.span,
@@ -1069,7 +1077,7 @@ impl<'a> Lowerer<'a> {
                     .iter()
                     .map(|f| IrField {
                         name: f.name.name.clone(),
-                        ty: self.type_ref_to_type(&f.ty),
+                        ty: self.type_ref_keeping_confidence(&f.ty),
                         refinement: f.refinement,
                         json_key: None,
                         span: f.span,
@@ -3088,6 +3096,15 @@ impl<'a> Lowerer<'a> {
             );
         };
         self.remap_struct_type_deep(ty.clone())
+    }
+
+    /// [`Self::type_ref_to_type`] for a declared type whose JSON form
+    /// carries a confidence: `Uncertain<T>` stays `Uncertain<T>`.
+    fn type_ref_keeping_confidence(&self, tr: &TypeRef) -> Type {
+        self.keep_uncertain.set(true);
+        let ty = self.type_ref_to_type(tr);
+        self.keep_uncertain.set(false);
+        ty
     }
 }
 /// Extract the `Upload<Format>` format tag (`Csv`, `Pdf`, …) from a

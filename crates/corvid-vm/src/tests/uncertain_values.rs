@@ -202,3 +202,69 @@ agent run(input: String) -> String:
     assert_eq!(value, Value::String(Arc::from("acted:refund")));
     assert_eq!(approvals, 0, "dropped on purpose, the value is a sure one");
 }
+
+const TRIAGE: &str = "
+type Triage:
+    ticket: String
+    priority: Uncertain<String>
+";
+
+/// A record field declared `Uncertain<T>` is written as
+/// `{\"value\", \"confidence\"}` (CV-6a): the answer and how sure the model
+/// was, in one value. A field declared plain is written as before.
+#[tokio::test]
+async fn an_uncertain_field_is_written_with_its_confidence() {
+    let (value, _) = run(&format!("{TRIAGE}
+agent run(input: String) -> String:
+    return Triage(input, classify(input)).to_json()
+"))
+    .await;
+    let text = match value.ungrounded().into_owned() {
+        Value::String(text) => text.to_string(),
+        other => panic!("expected text, got {other:?}"),
+    };
+    let json: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(json, json!({"ticket": "ticket", "priority": {"value": "refund", "confidence": 0.7}}));
+
+    // A sure value in the same field says so.
+    let (value, _) = run(&format!("{TRIAGE}
+agent run(input: String) -> String:
+    return Triage(input, \"fixed\").to_json()
+"))
+    .await;
+    let text = match value.ungrounded().into_owned() {
+        Value::String(text) => text.to_string(),
+        other => panic!("expected text, got {other:?}"),
+    };
+    let json: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(json["priority"], json!({"value": "fixed", "confidence": 1.0}));
+}
+
+/// The form is read back to the value at that confidence, and a bare
+/// value where the form is expected is refused with the shape it needs.
+#[tokio::test]
+async fn an_uncertain_field_is_read_from_its_form() {
+    let (value, _) = run(&format!("{TRIAGE}
+agent run(input: String) -> Float:
+    parsed = Triage.from_json(\"{{\\\"ticket\\\":\\\"t\\\",\\\"priority\\\":{{\\\"value\\\":\\\"refund\\\",\\\"confidence\\\":0.4}}}}\")
+    return match parsed:
+        Ok(triage) -> triage.priority.confidence()
+        Err(problem) -> 2.0
+"))
+    .await;
+    assert_confidence(value, 0.4);
+
+    let (value, _) = run(&format!("{TRIAGE}
+agent run(input: String) -> String:
+    parsed = Triage.from_json(\"{{\\\"ticket\\\":\\\"t\\\",\\\"priority\\\":\\\"refund\\\"}}\")
+    return match parsed:
+        Ok(triage) -> \"read\"
+        Err(problem) -> problem.message
+"))
+    .await;
+    let message = match value {
+        Value::String(text) => text.to_string(),
+        other => panic!("expected the decode failure's message, got {other:?}"),
+    };
+    assert!(message.contains("priority") && message.contains("`value` and `confidence`"), "{message}");
+}

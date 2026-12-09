@@ -19,6 +19,7 @@
 //! | `Result<T, E>`         | `{"tag": "ok", "ok": T}` or `{"tag": "err", "err": E}`; `tag` is optional on input |
 //! | sum type               | `{"tag": "variant", "type": …, "variant": …, "fields": [...]}` |
 //! | `Grounded<T>`          | `{"value": T, "sources": [...]}` (encode only)    |
+//! | `Uncertain<T>`         | `{"value": T, "confidence": 0.62}`               |
 //! | `JsonValue`            | the JSON itself                                   |
 //! | `Decimal`, `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale` | a string in the type's exact canonical text; see [`text_scalar`] |
 //!
