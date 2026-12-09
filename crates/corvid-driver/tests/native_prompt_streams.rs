@@ -1234,5 +1234,43 @@ async fn a_streaming_agent_fails_into_its_reader_and_runs_on_arms_on_both_tiers(
     assert_eq!(alike_on_both_tiers(&caught, &[("explain", &["Tides rise."])], Some(("explain", 2))).await, "the stream was cut");
 
     let on_arms = format!("{relay}agent main() -> String:\n    parallel:\n        tides = read(\"tides\")\n        moons = read(\"moons\")\n    return tides + \"|\" + moons\n");
-    assert_eq!(alike_on_both_tiers(&on_arms, &[("explain", &["Tides rise.", "Moons orbit."])], None).await, "Tides rise.|Moons orbit.");
+    // Both arms ask the one prompt, and the stand-in model hands out its
+    // answers in the order the calls arrive, which two arms running at
+    // once do not fix. The answers are therefore the same text: this
+    // shows one streaming agent read by two arms at once, and says nothing
+    // about which arm asked first.
+    assert_eq!(alike_on_both_tiers(&on_arms, &[("explain", &["Tides rise.", "Tides rise."])], None).await, "Tides rise.|Tides rise.");
+
+    // Each arm reading its own streaming agent, over its own prompt, gets
+    // its own stream whichever arm runs first.
+    let one = |name: &str| {
+        format!(
+            "prompt explain_{name}() -> Stream<String>:
+    \"\"\"Explain {name}\"\"\"
+
+agent relay_{name}() -> Stream<String>:
+    for piece in explain_{name}():
+        yield piece
+
+agent read_{name}() -> String:
+    answer = \"\"
+    for piece in relay_{name}():
+        answer = answer + piece
+    return answer
+
+"
+        )
+    };
+    let each_its_own = format!(
+        "{}{}agent main() -> String:
+    parallel:
+        tides = read_tides()
+        moons = read_moons()
+    return tides + \"|\" + moons
+",
+        one("tides"),
+        one("moons")
+    );
+    let replies: &[(&str, &[&str])] = &[("explain_tides", &["Tides rise."]), ("explain_moons", &["Moons orbit."])];
+    assert_eq!(alike_on_both_tiers(&each_its_own, replies, None).await, "Tides rise.|Moons orbit.");
 }
