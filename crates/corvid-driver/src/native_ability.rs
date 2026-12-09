@@ -1021,6 +1021,26 @@ agent main() -> Int:
         assert!(reason.to_string().contains("the action `take`"), "{reason}");
     }
 
+    /// A record field declared `Uncertain<T>` is written as JSON with its
+    /// confidence, which a compiled value does not keep yet (CV-6a): the
+    /// program runs on the interpreter, refused natively by name.
+    #[test]
+    fn an_uncertain_field_is_refused_natively_by_name() {
+        let ir = crate::compile_to_ir(
+            "type Triage:
+    ticket: String
+    priority: Uncertain<String>
+
+agent main() -> Int:
+    return 1
+",
+        )
+        .expect("a program declaring an uncertain field");
+        let reason = native_ability(&ir).expect_err("not native yet");
+        assert!(matches!(reason, NotNativeReason::UncertainInJson { .. }), "{reason}");
+        assert!(reason.to_string().contains("the type `Triage`"), "{reason}");
+    }
+
     /// `value.confidence()` reads what rides on a value, which native code
     /// does not lay out yet (confidence on values CV-4), so a program that
     /// asks for it runs on the interpreter, refused natively by name.

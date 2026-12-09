@@ -148,6 +148,17 @@ pub fn check_contract_closure(ir: &IrFile, caps: RuntimeCapabilities) -> Vec<Clo
             }
             let element = format!("route {} {}", route.method.as_str(), route.path);
 
+            // A tier that runs no route bodies cannot serve any route. The
+            // capability was declared and never read, so such a tier
+            // would have passed this check with every route unserved.
+            if !caps.route_execution {
+                gaps.push(ClosureGap {
+                    element: element.clone(),
+                    missing_capability: "HTTP route execution".to_string(),
+                    provided_by: "52a",
+                });
+            }
+
             // Response boundary types.
             if !caps.streaming && type_mentions_stream(&route.response_ty) {
                 gaps.push(ClosureGap {
@@ -337,6 +348,17 @@ mod tests {
         let ir = ir_with(r, vec![handler_agent("h", false)]);
         let gaps = check_contract_closure(&ir, RuntimeCapabilities::interpreter_tier());
         assert!(gaps.is_empty(), "plain route should have no gaps: {gaps:?}");
+    }
+
+    /// A plain route on a tier that runs no route bodies is a gap.
+    #[test]
+    fn a_plain_route_is_a_gap_when_route_bodies_do_not_run() {
+        let ir = ir_with(route(Type::String, None, "h"), vec![handler_agent("h", false)]);
+        let caps = RuntimeCapabilities { route_execution: false, ..RuntimeCapabilities::interpreter_tier() };
+        let gaps = check_contract_closure(&ir, caps);
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert!(gaps[0].missing_capability.contains("route execution"));
+        assert!(gaps[0].message().contains("E5204"));
     }
 
     /// The streaming detection path: with the `streaming` capability
