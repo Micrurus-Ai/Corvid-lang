@@ -17,7 +17,9 @@ fn stmt_uses_runtime(stmt: &IrStmt) -> bool {
                 corvid_ir::IrPathSeg::Field(_) => false,
             }) || expr_uses_runtime(value)
         }
-        IrStmt::Yield { value, .. } => expr_uses_runtime(value),
+        // A streaming agent's body runs on the runtime's coroutine, which
+        // waits on its handle (native streamed prompts NS-6b).
+        IrStmt::Yield { .. } => true,
         IrStmt::Return { value: Some(e), .. } => expr_uses_runtime(e),
         IrStmt::Return { value: None, .. } => false,
         IrStmt::If {

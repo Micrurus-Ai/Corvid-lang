@@ -207,10 +207,13 @@ fn lower_stmt(
         return Ok(BlockOutcome::Normal);
     }
     match stmt {
-        IrStmt::Yield { span, .. } => Err(CodegenError::not_supported(
-            "Stream lowering not yet implemented",
-            *span,
-        )),
+        // A streaming agent hands its item to the reader (NS-6b); the
+        // outage expansion tests after it.
+        IrStmt::Yield { value, .. } => {
+            let item = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            super::streaming::lower_yield(builder, module, runtime, item);
+            Ok(BlockOutcome::Normal)
+        }
         IrStmt::Assign { local_id, op: Some(op), value, span, .. }
             if crate::native_local_compound(stmt) => {
                 let rhs = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;

@@ -200,6 +200,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let job_succeeded = declare_word_import("corvid_job_succeeded", 4)?;
     // corvid_job_argument_without_form(index, type name) -> never returns.
     let job_argument_without_form = declare_word_import("corvid_job_argument_without_form", 2)?;
+    // A streaming agent's stream (NS-6b): corvid_stream_generate(entry,
+    // args, argc, counted) -> stream; corvid_stream_yield(item) -> 0.
+    let stream_generate = declare_word_import("corvid_stream_generate", 4)?;
+    let stream_yield = declare_word_import("corvid_stream_yield", 1)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
     for _ in 0..6 {
@@ -1113,6 +1117,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         job_argument,
         job_succeeded,
         job_argument_without_form,
+        stream_generate,
+        stream_yield,
+        streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
         json_encode_typed: json_encode_typed_id,
         json_encode_tool_argument,

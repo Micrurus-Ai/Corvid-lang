@@ -54,6 +54,7 @@ mod public_json;
 mod runtime_call;
 mod parallel;
 pub(crate) mod job_runner;
+mod streaming;
 pub use public_json::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
 
@@ -320,6 +321,10 @@ pub(crate) fn lower_file(
     // Each `parallel:` block's arms, worst cases and reversibility.
     runtime.parallel_plans = parallel::group_plans(ir);
 
+    // A call to a streaming agent opens its stream through the agent's
+    // entry (NS-6b), so each entry is declared before any body is lowered.
+    streaming::declare_streaming_entries(module, ir, &mut runtime)?;
+
     // Pass 2: define each agent's body.
     for agent in &ir.agents {
         let &func_id = func_ids_by_def
@@ -339,6 +344,8 @@ pub(crate) fn lower_file(
             define_agent(module, &expanded, func_id, &func_ids_by_def, &runtime)?;
         }
     }
+
+    streaming::define_streaming_entries(module, ir, &func_ids_by_def, &runtime)?;
 
     // A library installs its declarations through one exported function,
     // which its runtime calls before it starts and each wrapper calls too

@@ -151,7 +151,15 @@ agent main() -> String:
   - waits overlapping with arms;
   - a failure raised at the reader's `next`;
   - a stream dropped mid-body unwinding its body.
-- [ ] **NS-6b-2. Codegen.** A streaming agent's entry function, the call that opens its generator stream, and `yield` lowered to `corvid_stream_yield`. Tests on both tiers, leak-checked and replayed:
+- [x] **NS-6b-2. Codegen.** Done 2026-12-09.
+  - `streaming_agent::agent_yields` is the one rule for what a streaming agent is. The ownership pass makes such an agent's parameters `Owned`, so its stream keeps every argument until the body runs.
+  - `lowering/streaming.rs` compiles each streaming agent's entry, the call that opens its stream through `corvid_stream_generate`, and `yield` through `corvid_stream_yield`. The yield hands over the reference the ownership pass already reads as consumed, as a `return`'s is.
+  - The outage expansion tests after each `yield`, which unwinds a body its reader let go.
+  - A body that runs off its end returns a null stream.
+  - A program that yields starts the runtime.
+  - Refused by name until NS-6b-3: a streaming agent with a `@budget` of its own.
+
+  Found while building it: retaining a yielded local a second time leaked one reference per item when the local was a stream loop's item. The both-tier leak check caught it. A streaming agent's entry function, the call that opens its generator stream, and `yield` lowered to `corvid_stream_yield`. Tests on both tiers, leak-checked and replayed:
   - a streaming agent read whole and left early;
   - one calling a model per item;
   - a failure inside it caught by the reader's `try`;
