@@ -209,6 +209,8 @@ Run `corvid test main.cor` in a fresh process
 without the recording environment. A missing fixture or changed model
 input fails the test.
 
+A mock can replace a tool or prompt the test file imported with `use`. It must match the imported declaration's signature, and it answers every call to it, including calls made inside the module that declares it. A mock applies to the tests of the file it is written in.
+
 ## CI integration
 
 ```yaml

@@ -40,46 +40,30 @@ impl<'a> Checker<'a> {
         // A mock replaces a TOOL or a PROMPT (slice 45q — prompt
         // targets used to be rejected with E0203, making prompt
         // mocks unusable).
-        let target = match self.bindings.get(&m.target.span) {
-            Some(Binding::Decl(def_id))
-                if matches!(
-                    self.symbols.get(*def_id).kind,
-                    DeclKind::Tool | DeclKind::Prompt
-                ) =>
-            {
-                Some((*def_id, self.symbols.get(*def_id).kind))
-            }
-            _ => {
-                self.errors.push(TypeError::new(
-                    TypeErrorKind::NotCallable {
-                        got: format!("mock target `{}`", m.target.name),
-                    },
-                    m.target.span,
-                ));
-                None
-            }
-        };
-        if let Some((def_id, kind)) = target {
-            let (target_params, target_return) = match kind {
+        // The target's signature, and the module that declares it when it
+        // was imported with `use`: its types are read there.
+        let target = match self.bindings.get(&m.target.span).cloned() {
+            Some(Binding::Decl(def_id)) => match self.symbols.get(def_id).kind {
                 DeclKind::Tool => {
-                    let tool = *self
-                        .tools_by_id
-                        .get(&def_id)
-                        .expect("tool DefId not indexed");
-                    (tool.params.clone(), tool.return_ty.clone())
+                    let tool = *self.tools_by_id.get(&def_id).expect("tool DefId not indexed");
+                    Some((MockTargetSig { params: tool.params.clone(), return_ty: tool.return_ty.clone() }, None))
                 }
-                _ => {
-                    let prompt = *self
-                        .prompts_by_id
-                        .get(&def_id)
-                        .expect("prompt DefId not indexed");
-                    (prompt.params.clone(), prompt.return_ty.clone())
+                DeclKind::Prompt => {
+                    let prompt = *self.prompts_by_id.get(&def_id).expect("prompt DefId not indexed");
+                    Some((MockTargetSig { params: prompt.params.clone(), return_ty: prompt.return_ty.clone() }, None))
                 }
-            };
-            let tool = MockTargetSig {
-                params: target_params,
-                return_ty: target_return,
-            };
+                DeclKind::ImportedUse => self.imported_mock_target(m),
+                _ => None,
+            },
+            _ => None,
+        };
+        if target.is_none() {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::NotCallable { got: format!("mock target `{}`", m.target.name) },
+                m.target.span,
+            ));
+        }
+        if let Some((tool, declared_in)) = target {
             if tool.params.len() != m.params.len() {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::ArityMismatch {
@@ -91,7 +75,7 @@ impl<'a> Checker<'a> {
                 ));
             }
             for (tool_param, mock_param) in tool.params.iter().zip(&m.params) {
-                let expected = self.type_ref_to_type(&tool_param.ty);
+                let expected = self.field_type_in(&tool_param.ty, declared_in);
                 let got = self.type_ref_to_type(&mock_param.ty);
                 if expected != got {
                     self.errors.push(TypeError::new(
@@ -107,7 +91,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
-            let expected = self.type_ref_to_type(&tool.return_ty);
+            let expected = self.field_type_in(&tool.return_ty, declared_in);
             let got = self.type_ref_to_type(&m.return_ty);
             if expected != got {
                 self.errors.push(TypeError::new(
@@ -133,6 +117,36 @@ impl<'a> Checker<'a> {
         self.in_agent_body = prev_in_agent;
         self.in_test_body = prev_in_test;
         self.saw_stream_output = prev_saw_stream_output;
+    }
+
+    /// A mock whose target is a tool or prompt imported with `use`: its
+    /// signature, the module that declares it, and a record for lowering
+    /// of which declaration the mock stands in for. A mock could once
+    /// name only a declaration of its own file, so a test could not
+    /// replace anything it imported.
+    fn imported_mock_target(&mut self, m: &MockDecl) -> Option<(MockTargetSig, Option<&'a corvid_resolve::ResolvedModule>)> {
+        let modules = self.module_resolution?;
+        let used = modules.lookup_imported_use(&m.target.name)?;
+        let module = modules.lookup_by_path(&used.module_path)?;
+        let (sig, kind) = module.file.decls.iter().find_map(|decl| match decl {
+            corvid_ast::Decl::Tool(tool) if tool.name.name == used.export.name => {
+                Some((MockTargetSig { params: tool.params.clone(), return_ty: tool.return_ty.clone() }, super::ImportedCallKind::Tool))
+            }
+            corvid_ast::Decl::Prompt(prompt) if prompt.name.name == used.export.name => {
+                Some((MockTargetSig { params: prompt.params.clone(), return_ty: prompt.return_ty.clone() }, super::ImportedCallKind::Prompt))
+            }
+            _ => None,
+        })?;
+        self.imported_calls.insert(
+            m.target.span,
+            super::ImportedCallTarget {
+                module_path: module.path.to_string_lossy().into_owned(),
+                def_id: used.export.def_id,
+                name: used.export.name.clone(),
+                kind,
+            },
+        );
+        Some((sig, Some(module)))
     }
 
     fn resolve_effect_row_in_mock(&mut self, row: &corvid_ast::EffectRow) {
