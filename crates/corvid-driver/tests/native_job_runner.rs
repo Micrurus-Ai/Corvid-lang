@@ -156,3 +156,64 @@ fn a_runner_outside_a_job_refuses_to_start() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("a job runner runs one durable job"), "{stderr}");
 }
+
+/// Worker tools WT-3: a program with an action taking a `Caller` still gets
+/// a runner. The agents that take a `Caller` are left out of it; a job
+/// naming an action's body is refused as on the interpreter, and one naming
+/// another left-out agent is refused by name.
+const WITH_CALLER: &str = r#"
+identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        member: "cards.edit"
+
+agent count(n: Int) -> Int:
+    return n + 1
+
+agent who(by: Caller) -> String:
+    return by.id
+
+action claim(card: Int, by: Caller) -> Int requires permission("cards.edit"):
+    return card
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_with_a_caller_action_builds_a_runner_for_its_other_agents() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = dir.path().join("cards.cor");
+    std::fs::write(&source, WITH_CALLER).unwrap();
+    let ir = Arc::new(corvid_driver::compile_to_ir_with_config_at_path(WITH_CALLER, &source, None).unwrap_or_else(|d| panic!("{d:#?}")));
+    corvid_test_paths::linked_test_tools_staticlib();
+    let built = corvid_driver::build_job_runner_to_disk(&source, &[]).expect("job runner builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let built = Built { runner: built.output_path.expect("a runner"), ir: ir.clone(), dir };
+
+    let queue_path = built.dir.path().join("queue.db");
+    let queue = DurableQueueRuntime::open(&queue_path).expect("queue");
+    let claim = {
+        let id = ir.actions[0].agent;
+        ir.agents.iter().find(|agent| agent.id == id).unwrap().name.clone()
+    };
+    let forged = json!({"id": "anyone", "tenant": "public", "display_name": "x", "roles": ["member"], "permissions": ["cards.edit"]});
+    let cases = [
+        ("count", json!([41]), "success"),
+        (claim.as_str(), json!([1, forged.clone()]), "ActionNotRunAsAgent"),
+        ("who", json!([forged.clone()]), "PayloadType"),
+        ("who", json!(["anyone"]), "PayloadType"),
+    ];
+    for (task, payload, kind) in cases {
+        let job = queue.enqueue(task, payload, 0, 0.0, None, None).expect("enqueue");
+        let interpreted = run_interpreted(&ir, &job).await;
+        let (native, _, _) = run_natively(&built, &queue_path, &job);
+        assert_eq!(native, interpreted, "{task}: the runner's outcome is the interpreter's");
+        let found = match &native {
+            JobOutcome::Success { .. } => "success",
+            JobOutcome::Failure { failure_kind, .. } => failure_kind.as_str(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(found, kind, "{task}: {native:?}");
+    }
+}

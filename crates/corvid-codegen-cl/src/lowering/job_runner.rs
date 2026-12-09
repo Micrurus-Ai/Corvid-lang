@@ -16,17 +16,27 @@ use corvid_ir::IrFile;
 /// The program's agents as a job runner sees them, taken from the program
 /// as checked, before codegen lifts match arms, routes and lambdas into
 /// agents of their own: what the interpreter's executor sees.
-pub(super) struct RunnerTable {
+pub(crate) struct RunnerTable {
     /// The table `corvid_job_select` reads.
     pub json: String,
-    /// The agents a job may run, in the table's order.
-    pub runnable: Vec<DefId>,
+    /// The agents a job may name, in the table's order.
+    pub runnable: Vec<RunnerEntry>,
+}
+
+/// What the runner does for a job naming one of the table's agents.
+pub(crate) enum RunnerEntry {
+    /// Decode its arguments and run it.
+    Run(DefId),
+    /// Decode the arguments before `index`, as the interpreter's executor
+    /// does, then refuse the one at `index`, whose type has no JSON form,
+    /// as it refuses it: no job can supply a `Caller` (worker tools WT-3).
+    RefuseArgument { before: Vec<(Type, Span)>, index: usize, type_name: String },
 }
 
 /// The runner's table for `ir`: the agents a job may run; the actions'
 /// bodies, which a job never runs; and the agents native code cannot run as
-/// a job, with why.
-pub(super) fn runner_table(ir: &IrFile) -> RunnerTable {
+/// a job, with why, `excluded` among them (worker tools WT-3).
+pub(crate) fn runner_table(ir: &IrFile, excluded: &std::collections::BTreeMap<DefId, String>) -> RunnerTable {
     let mut agents = Vec::new();
     let mut runnable = Vec::new();
     let mut actions = Vec::new();
@@ -36,12 +46,29 @@ pub(super) fn runner_table(ir: &IrFile) -> RunnerTable {
             actions.push(serde_json::json!(agent.name));
             continue;
         }
-        match job_boundary_refusal(agent, &ir.types) {
+        // A `Caller` has no JSON form, so the interpreter's executor refuses
+        // the argument by type once the ones before it have decoded; the
+        // runner refuses it there too, with the same words.
+        if let Some(index) = agent.params.iter().position(|param| corvid_types::action_input::is_caller(&param.ty)) {
+            let before = &agent.params[..index];
+            if before.iter().all(|param| native_public_json_type(&param.ty, &ir.types)) {
+                let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
+                agents.push(serde_json::json!({ "name": agent.name, "params": params }));
+                runnable.push(RunnerEntry::RefuseArgument {
+                    before: before.iter().map(|param| (param.ty.clone(), param.span)).collect(),
+                    index,
+                    type_name: corvid_ir::type_name_among(&ir.types, &agent.params[index].ty),
+                });
+                continue;
+            }
+        }
+        let refusal = excluded.get(&agent.id).cloned().or_else(|| job_boundary_refusal(agent, &ir.types));
+        match refusal {
             Some(reason) => unsupported.push(serde_json::json!({ "name": agent.name, "reason": reason })),
             None => {
                 let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
                 agents.push(serde_json::json!({ "name": agent.name, "params": params }));
-                runnable.push(agent.id);
+                runnable.push(RunnerEntry::Run(agent.id));
             }
         }
     }
@@ -126,20 +153,64 @@ pub(super) fn emit_job_runner_main(
         builder.seal_block(unreachable_b);
         builder.ins().trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
 
-        for (block, agent_id) in agent_blocks.into_iter().zip(&table.runnable) {
+        for (block, entry) in agent_blocks.into_iter().zip(&table.runnable) {
             builder.switch_to_block(block);
             builder.seal_block(block);
-            let agent = ir.agents.iter().find(|agent| agent.id == *agent_id).ok_or_else(|| {
-                CodegenError::cranelift("a job runner's agent is missing from the lowered program".to_string(), span)
-            })?;
-            let func_id = *func_ids_by_def.get(agent_id).expect("every agent is declared before the job runner's main");
-            emit_job_run(&mut builder, module, runtime, agent, func_id)?;
-            let zero = builder.ins().iconst(I32, 0);
-            builder.ins().return_(&[zero]);
+            match entry {
+                RunnerEntry::Run(agent_id) => {
+                    let agent = ir.agents.iter().find(|agent| agent.id == *agent_id).ok_or_else(|| {
+                        CodegenError::cranelift("a job runner's agent is missing from the lowered program".to_string(), span)
+                    })?;
+                    let func_id = *func_ids_by_def.get(agent_id).expect("every agent is declared before the job runner's main");
+                    emit_job_run(&mut builder, module, runtime, agent, func_id)?;
+                    let zero = builder.ins().iconst(I32, 0);
+                    builder.ins().return_(&[zero]);
+                }
+                RunnerEntry::RefuseArgument { before, index, type_name } => {
+                    for (position, (ty, param_span)) in before.iter().enumerate() {
+                        let decoded = emit_job_argument(&mut builder, module, runtime, position, ty, *param_span)?;
+                        if is_refcounted_type(ty) {
+                            emit_release(&mut builder, module, runtime, decoded);
+                        }
+                    }
+                    let name = super::prompt::emit_string_const(&mut builder, module, runtime, type_name, span)?;
+                    let index = builder.ins().iconst(I64, *index as i64);
+                    let refuse = module.declare_func_in_func(runtime.job_argument_without_form, builder.func);
+                    builder.ins().call(refuse, &[index, name]);
+                    // The refusal ends the run.
+                    builder.ins().trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+                }
+            }
         }
         builder.finalize();
     }
     define_function_with_stack_maps(module, main_id, &mut ctx, runtime, span, "main")
+}
+
+/// The selected agent's argument at `index`, decoded by the plan of `ty`.
+fn emit_job_argument(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    index: usize,
+    ty: &Type,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, ty, span)?;
+    let plan = module.declare_data_in_func(plan, builder.func);
+    let plan = builder.ins().symbol_value(I64, plan);
+    let plan_len = builder.ins().iconst(I64, plan_len);
+    let table = module.declare_data_in_func(table, builder.func);
+    let table = builder.ins().symbol_value(I64, table);
+    let index = builder.ins().iconst(I64, index as i64);
+    let argument = module.declare_func_in_func(runtime.job_argument, builder.func);
+    let call = builder.ins().call(argument, &[index, plan, plan_len, table]);
+    let bits = builder.inst_results(call)[0];
+    Ok(match cl_type_for(ty, span)? {
+        I8 => builder.ins().ireduce(I8, bits),
+        F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
+        _ => bits,
+    })
 }
 
 /// Decode `agent`'s arguments, call it as a run, and record its result.
@@ -153,21 +224,7 @@ fn emit_job_run(
     let mut args = Vec::with_capacity(agent.params.len());
     let mut refcounted = Vec::with_capacity(agent.params.len());
     for (index, param) in agent.params.iter().enumerate() {
-        let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &param.ty, param.span)?;
-        let plan = module.declare_data_in_func(plan, builder.func);
-        let plan = builder.ins().symbol_value(I64, plan);
-        let plan_len = builder.ins().iconst(I64, plan_len);
-        let table = module.declare_data_in_func(table, builder.func);
-        let table = builder.ins().symbol_value(I64, table);
-        let index = builder.ins().iconst(I64, index as i64);
-        let argument = module.declare_func_in_func(runtime.job_argument, builder.func);
-        let call = builder.ins().call(argument, &[index, plan, plan_len, table]);
-        let bits = builder.inst_results(call)[0];
-        args.push(match cl_type_for(&param.ty, param.span)? {
-            I8 => builder.ins().ireduce(I8, bits),
-            F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
-            _ => bits,
-        });
+        args.push(emit_job_argument(builder, module, runtime, index, &param.ty, param.span)?);
         refcounted.push(is_refcounted_type(&param.ty));
     }
 

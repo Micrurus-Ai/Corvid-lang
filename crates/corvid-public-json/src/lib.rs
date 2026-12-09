@@ -38,7 +38,7 @@ pub mod request_text;
 pub mod schema;
 pub mod text_scalar;
 
-pub use decode::{decode, decode_text, ValueBuilder};
+pub use decode::{decode, decode_text, no_json_form, ValueBuilder};
 pub use encode::{encode, encode_text, variant_json, ValueReader};
 pub use error::{conflict_decl, failure_decl, failure_kind_decl, json_error_decl, model_outputs_decl, parse_json_text, ranked_decl, declared_name, response_mismatch, segment_decl, text_chunk_decl, unusable_answer, JsonDecodeError, UnknownFields};
 pub use plan::{builder_shapes, reachable_types, DecodePlan, Shape};
