@@ -520,6 +520,10 @@ pub enum TypeErrorKind {
     /// return value.
     UngroundedReturn { agent: String, message: String },
 
+    /// `return doc + note` where `Grounded<T>` is declared: one operand
+    /// of the operator has no source, so the result is not grounded.
+    OperandWithoutSource { expected: String },
+
     /// A prompt-level `cites <param> strictly` clause names a parameter
     /// that does not exist on the prompt.
     PromptCitationUnknownParam { prompt: String, param: String },
@@ -967,6 +971,7 @@ impl TypeErrorKind {
             Self::EvalUnknownApproval { .. } => "E0111",
             Self::InvalidConfidence { .. } => "E0231",
             Self::UngroundedReturn { .. } => "E0209",
+            Self::OperandWithoutSource { .. } => "E0267",
             Self::PromptCitationUnknownParam { .. } => "E0907",
             Self::PromptCitationRequiresGrounded { .. } => "E0911",
             Self::NonReplayableCall { .. } => "E0112",
@@ -1437,6 +1442,9 @@ impl TypeErrorKind {
             }
             Self::UngroundedReturn { agent, message } => {
                 format!("ungrounded return in agent `{agent}`: {message}")
+            }
+            Self::OperandWithoutSource { expected } => {
+                format!("this operand has no source, so the result is not the `{expected}` this returns")
             }
             Self::PromptCitationUnknownParam { prompt, param } => {
                 format!(
@@ -2031,6 +2039,10 @@ impl TypeErrorKind {
             ),
             Self::InvalidConfidence { .. } => Some(
                 "use `with confidence P over N runs` with 0.0 <= P <= 1.0 and N > 0".into(),
+            ),
+            Self::OperandWithoutSource { .. } => Some(
+                "an operator's result is grounded when every operand is grounded or a literal: give this operand a source (a tool or prompt with a `data: grounded` effect), or return the grounded value on its own"
+                    .into(),
             ),
             Self::UngroundedReturn { .. } => Some(
                 "derive each return value from a grounded parameter or a tool or prompt with a grounded effect such as `uses retrieval`"

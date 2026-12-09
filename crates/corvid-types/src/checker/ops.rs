@@ -16,6 +16,22 @@ use corvid_ast::{BinaryOp, Expr, Span, UnaryOp};
 use corvid_resolve::Binding;
 
 impl<'a> Checker<'a> {
+    /// Whether an operator with the grounded operand `grounded` and the
+    /// operand `other`, which is not grounded, still gives a grounded
+    /// result: only when `other` is the program's own text. Otherwise
+    /// the sources end at `grounded`, recorded as the visible drop every
+    /// other `Grounded<T> -> T` step is, so lowering unwraps it for both
+    /// tiers and `@grounded_pure` refuses it.
+    fn stays_grounded_beside(&mut self, grounded: &Expr, other: &Expr, other_ty: &Type, operator: Span) -> bool {
+        // An operand that failed to check is reported for itself.
+        if written_in_the_program(other) || matches!(other_ty.bare(), Type::Unknown) {
+            return true;
+        }
+        self.grounded_coercion_sites.insert(grounded.span());
+        self.unsourced_operands.insert(operator, other.span());
+        false
+    }
+
     pub(super) fn check_binop(
         &mut self,
         op: BinaryOp,
@@ -74,7 +90,17 @@ impl<'a> Checker<'a> {
         // before this slice — so for the current corpus this is purely
         // additive: it never changes an existing acceptance, only adds
         // new ones.
-        let contagious = matches!(lt.untainted(), Type::Grounded(_)) || matches!(rt.untainted(), Type::Grounded(_));
+        // The result is grounded only when every operand is grounded or
+        // written in the program (proposal "An operator's result is
+        // grounded only when its operands are sourced"). One grounded
+        // operand used to be enough, so model text with no source joined
+        // to a retrieved document left as `Grounded<String>`.
+        let contagious = match (matches!(lt.untainted(), Type::Grounded(_)), matches!(rt.untainted(), Type::Grounded(_))) {
+            (true, true) => true,
+            (true, false) => self.stays_grounded_beside(l, r, &rt, span),
+            (false, true) => self.stays_grounded_beside(r, l, &lt, span),
+            (false, false) => false,
+        };
         // Confidence on values CV-2: an uncertain operand gives an
         // uncertain result, at the least confidence of what went in.
         let uncertain = lt.is_uncertain() || rt.is_uncertain();
@@ -445,5 +471,17 @@ impl<'a> Checker<'a> {
             Expr::List { items, .. } => !items.is_empty() && items.iter().all(|item| self.is_literal_expr(item)),
             _ => false,
         }
+    }
+}
+
+/// Whether `expr` is text of the program itself: a literal, a negated
+/// literal, or a list of them. It has no source and needs none; a value
+/// from outside the program's text (a model, a request, a file) does.
+fn written_in_the_program(expr: &Expr) -> bool {
+    match expr {
+        Expr::Literal { .. } => true,
+        Expr::UnOp { operand, .. } => written_in_the_program(operand),
+        Expr::List { items, .. } => items.iter().all(written_in_the_program),
+        _ => false,
     }
 }

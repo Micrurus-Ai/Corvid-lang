@@ -87,14 +87,26 @@ impl<'a> Checker<'a> {
                     None => Type::Nothing,
                 };
                 if let Some(expected) = self.current_return.clone() {
+                    // `return doc + note` from a `-> Grounded<T>` agent: say
+                    // which operand has no source.
+                    let unsourced = match value {
+                        Some(e) if matches!(expected, Type::Grounded(_)) => self.unsourced_operands.get(&e.span()).copied(),
+                        _ => None,
+                    };
                     if !got.is_assignable_to(&expected) {
-                        self.errors.push(TypeError::new(
-                            TypeErrorKind::ReturnTypeMismatch {
-                                expected: self.type_name(&expected),
-                                got: self.type_name(&got),
-                            },
-                            *span,
-                        ));
+                        self.errors.push(match unsourced {
+                            Some(operand) => TypeError::new(
+                                TypeErrorKind::OperandWithoutSource { expected: self.type_name(&expected) },
+                                operand,
+                            ),
+                            None => TypeError::new(
+                                TypeErrorKind::ReturnTypeMismatch {
+                                    expected: self.type_name(&expected),
+                                    got: self.type_name(&got),
+                                },
+                                *span,
+                            ),
+                        });
                     } else if matches!((&got, &expected), (Type::Stream(_), Type::Stream(_))) {
                         self.saw_stream_output = true;
                     }
