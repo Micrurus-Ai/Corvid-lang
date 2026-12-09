@@ -204,6 +204,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // args, argc, counted) -> stream; corvid_stream_yield(item) -> 0.
     let stream_generate = declare_word_import("corvid_stream_generate", 4)?;
     let stream_yield = declare_word_import("corvid_stream_yield", 1)?;
+    // A built server's route runner (native route handlers NR-1):
+    // corvid_route_select(table) -> route; corvid_route_path(plan, len,
+    // typeinfos) -> value; corvid_route_query(...) -> value;
+    // corvid_route_answered(value, plan, len, typeinfos, page) -> 0.
+    let route_select = declare_word_import("corvid_route_select", 1)?;
+    let route_path = declare_word_import("corvid_route_path", 3)?;
+    let route_query = declare_word_import("corvid_route_query", 3)?;
+    let route_answered = declare_word_import("corvid_route_answered", 5)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
     for _ in 0..6 {
@@ -1119,6 +1127,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         job_argument_without_form,
         stream_generate,
         stream_yield,
+        route_select,
+        route_path,
+        route_query,
+        route_answered,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
         json_encode_typed: json_encode_typed_id,

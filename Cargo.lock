@@ -1077,6 +1077,7 @@ dependencies = [
  "corvid-guarantees",
  "corvid-hex",
  "corvid-ir",
+ "corvid-public-json",
  "corvid-repl",
  "corvid-resolve",
  "corvid-runtime",

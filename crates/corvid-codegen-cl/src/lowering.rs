@@ -54,6 +54,7 @@ mod public_json;
 mod runtime_call;
 mod parallel;
 pub(crate) mod job_runner;
+mod route_main;
 mod streaming;
 pub use public_json::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
@@ -67,10 +68,13 @@ pub(crate) fn lower_file(
     // A job runner's table of the program's agents, read from the program
     // as checked, before any agent was left out or lifted.
     job_runner_table: Option<&job_runner::RunnerTable>,
+    // A built server's routes, for its route runner (native route handlers
+    // NR-1).
+    route_runner: Option<&[crate::route_runner::RunnerRoute]>,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name) => Some(name),
-        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner => None,
+        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner | crate::ObjectEntry::RouteRunner => None,
     };
 
     // A `match` arm that can raise an outage becomes a call to an agent
@@ -134,6 +138,7 @@ pub(crate) fn lower_file(
     // from the library its worker names (worker tools WT-2): nothing is
     // linked for them.
     runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner);
+    // A route runner links the program's tools as its native binary does.
 
     // Same pattern for prompt declarations. `IrCallKind::Prompt`
     // lowering reads each prompt's params + template + return type to
@@ -399,6 +404,9 @@ pub(crate) fn lower_file(
         )?;
     }
 
+    if let Some(routes) = route_runner {
+        route_main::emit_route_runner_main(module, ir, routes, &func_ids_by_def, &runtime, connector_specs)?;
+    }
     if let Some(table) = job_runner_table {
         job_runner::emit_job_runner_main(module, ir, table, &func_ids_by_def, &runtime, connector_specs)?;
     }

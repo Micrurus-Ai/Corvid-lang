@@ -60,7 +60,7 @@ corvid new <name>                       # scaffold a new project
 corvid new <name> --web                 # scaffold a page, GET / route and rendering test
 corvid build <file>                     # compile to target (default native)
 corvid build <file> --target=wasm       # WASM target
-corvid build <file> --target=server     # rendered axum binary
+corvid build <file> --target=server     # a server that runs the program's routes natively
 corvid build <file> --target=jobs       # a job runner: runs the agent its durable job names
 corvid build src/main.cor --target web  # package routes and browser assets in target/web.tar
 corvid build <file> --sign              # sign the cdylib + receipts
@@ -71,6 +71,18 @@ corvid test <file> --live               # ask a model for each prompt instead (c
 corvid test <file> --update-baseline    # record the evals' scores in .corvid-evals/ (docs/reference/evals.md)
 corvid bench <file>                     # run a benchmark
 ```
+
+### Built servers
+
+`corvid build src/shop.cor --target=server` writes `target/server/shop_server`, an HTTP server, and `target/bin/shop`, the program's compiled route runner. The server listens on `CORVID_HOST` and `CORVID_PORT` and answers `/healthz`, `/readyz` and `/metrics` itself. It runs the program's routes as `corvid serve` does:
+
+- each request is matched to the route that declares its path, and the route runner runs that route's handler as native code, one process per request;
+- path and query parameters are read from request text by the same rules as `corvid serve`: an `Option` query field may be left out and a `List` field is repeated (`?tag=a&tag=b`);
+- a `json` route answers its result's public JSON with `200`, and an `html` route its text as `text/html`;
+- a parameter that is not of its type is `400` with `{"error", "detail"}` naming it, in `corvid serve`'s words;
+- a path no route declares is `404 not_found`, and a method its route does not declare is `405 method_not_allowed`, on both servers.
+
+A built server runs `GET` routes for now (native route handlers NR-1). The build refuses a program with any route it cannot run yet, naming each route and why: a request body, `requires`, `@approval`, an upload, `live`, a media answer, a `verified` webhook, a route that serves a stream, a handler that reads its caller, or an answer with no native JSON form. `corvid serve` runs all of them. Request bodies (NR-2), per-request traces (NR-3) and streams (NR-4) are next; see [native route handlers](../proposals/native-route-handlers.md). A program with no `server` block runs its entry agent once per `GET` and answers `{"result": ...}`, as before.
 
 ### Job runners
 

@@ -93,6 +93,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub stream_generate: FuncId,
     /// `corvid_stream_yield`: hands a streaming agent's item to its reader.
     pub stream_yield: FuncId,
+    /// A built server's route runner (native route handlers NR-1): the
+    /// route the request was matched to, its `path` and `query` records,
+    /// and the answer it prints.
+    pub route_select: FuncId,
+    pub route_path: FuncId,
+    pub route_query: FuncId,
+    pub route_answered: FuncId,
     /// Each streaming agent's entry, which its stream runs: takes the call's
     /// arguments from a buffer and runs the body.
     pub streaming_entries: std::collections::HashMap<DefId, FuncId>,

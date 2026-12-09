@@ -50,6 +50,7 @@ pub(crate) mod outage;
 mod durable_job;
 mod job_runner_exports;
 mod generator_stream;
+mod route_runner_exports;
 pub(crate) mod last_failure;
 pub(crate) mod library_lock;
 mod agent_frame_exports;
