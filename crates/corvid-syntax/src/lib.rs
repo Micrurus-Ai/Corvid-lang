@@ -146,6 +146,21 @@ mod tests {
         );
     }
 
+    /// An exponent makes a `Float`, as the grammar reference says. An
+    /// `e` with no digits after it is not part of the number, and a
+    /// literal past the largest `Float` is refused.
+    #[test]
+    fn lexes_float_exponents() {
+        let float = |value: f64, text: &str| TokKind::Float { value, text: text.into() };
+        assert_eq!(
+            kinds("3e-4 1.25E+2 7e0"),
+            vec![float(0.0003, "3e-4"), float(125.0, "1.25E+2"), float(7.0, "7e0"), TokKind::Newline, TokKind::Eof]
+        );
+        assert_eq!(kinds("1e")[..2], [TokKind::Int(1), TokKind::Ident("e".into())], "as before");
+        let errors = lex("1e999").unwrap_err();
+        assert!(matches!(&errors[0].kind, LexErrorKind::InvalidNumber(text) if text == "1e999"), "{errors:?}");
+    }
+
     #[test]
     fn dot_after_integer_is_field_access() {
         // `x.y` should lex as Ident Dot Ident.

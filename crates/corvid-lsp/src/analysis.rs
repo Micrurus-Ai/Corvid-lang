@@ -34,22 +34,29 @@ pub(crate) fn analyze_buffers(snapshot: &DocumentSnapshot, open_source: &dyn Fn(
     let compiled = analyze_with_open_sources(&snapshot.text, &path, config.as_ref(), open_source);
     let mut diagnostics = Vec::new();
     let mut imported = std::collections::BTreeMap::<Url, Vec<Diagnostic>>::new();
-    for diagnostic in &compiled.diagnostics {
+    // A warning reaches the editor as one, beside the errors: the compiler
+    // reports both, and `corvid check` prints both.
+    let reported = compiled
+        .diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic, DiagnosticSeverity::ERROR))
+        .chain(compiled.warnings.iter().map(|warning| (warning, DiagnosticSeverity::WARNING)));
+    for (diagnostic, severity) in reported {
         if let Some((origin, source)) = &diagnostic.origin {
             if let Ok(uri) = Url::from_file_path(origin) {
-                imported.entry(uri).or_default().push(to_lsp_diagnostic(source, diagnostic));
+                imported.entry(uri).or_default().push(to_lsp_diagnostic(source, diagnostic, severity));
                 continue;
             }
         }
-        diagnostics.push(to_lsp_diagnostic(&snapshot.text, diagnostic));
+        diagnostics.push(to_lsp_diagnostic(&snapshot.text, diagnostic, severity));
     }
     AnalysisResult { diagnostics, imported }
 }
 
-fn to_lsp_diagnostic(source: &str, diagnostic: &corvid_driver::Diagnostic) -> Diagnostic {
+fn to_lsp_diagnostic(source: &str, diagnostic: &corvid_driver::Diagnostic, severity: DiagnosticSeverity) -> Diagnostic {
     Diagnostic {
         range: byte_span_to_lsp_range(source, diagnostic.span.start, diagnostic.span.end),
-        severity: Some(DiagnosticSeverity::ERROR),
+        severity: Some(severity),
         code: stable_code(&diagnostic.message).map(NumberOrString::String),
         code_description: None,
         source: Some("corvid".to_string()),
@@ -66,12 +73,9 @@ fn to_lsp_diagnostic(source: &str, diagnostic: &corvid_driver::Diagnostic) -> Di
 fn stable_code(message: &str) -> Option<String> {
     message
         .split_whitespace()
-        .find(|part| {
-            part.len() == 5
-                && part.starts_with('E')
-                && part[1..].chars().all(|ch| ch.is_ascii_digit())
-        })
-        .map(|part| part.trim_matches([':', ',']).to_string())
+        .map(|part| part.trim_matches([':', ',']))
+        .find(|part| part.len() == 5 && part.starts_with(['E', 'W']) && part[1..].bytes().all(|ch| ch.is_ascii_digit()))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -91,6 +95,19 @@ mod tests {
             "agent answer() -> Int:\n    return 42\n",
         ));
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    }
+
+    /// A compiler warning is shown in the editor as a warning with its
+    /// code, and does not make a correct program look broken.
+    #[test]
+    fn a_compiler_warning_reaches_the_editor_as_a_warning() {
+        let result = analyze_document(&snapshot(
+            "agent main() -> Int:\n    return 1\n\nschedule \"0 8 * * *\" zone \"UTC\" -> main():\n    missed: run once\n    retries: 0\n",
+        ));
+        assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
+        let warning = &result.diagnostics[0];
+        assert_eq!(warning.severity, Some(DiagnosticSeverity::WARNING));
+        assert_eq!(warning.code, Some(NumberOrString::String("W0280".into())));
     }
 
     #[test]

@@ -195,8 +195,29 @@ impl<'a> Lexer<'a> {
             while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
                 self.pos += 1;
             }
+        }
+        // An exponent, as the grammar reference says: `e` or `E`, an
+        // optional sign and at least one digit (`3e-4`, `1.25E+2`). An
+        // `e` not followed by that is not part of the number.
+        let digit_at = |at: usize| self.bytes.get(at).is_some_and(u8::is_ascii_digit);
+        let has_exponent = matches!(self.bytes.get(self.pos), Some(b'e' | b'E'))
+            && (digit_at(self.pos + 1)
+                || (matches!(self.bytes.get(self.pos + 1), Some(b'+' | b'-')) && digit_at(self.pos + 2)));
+        if has_exponent {
+            self.pos += 2;
+            while digit_at(self.pos) {
+                self.pos += 1;
+            }
+        }
+        if is_float || has_exponent {
             let text = &self.src[start..self.pos];
             match text.parse::<f64>() {
+                // A literal past the largest `Float` is refused, never
+                // read as infinity.
+                Ok(v) if !v.is_finite() => self.errors.push(LexError {
+                    kind: LexErrorKind::InvalidNumber(text.to_string()),
+                    span: Span::new(start, self.pos),
+                }),
                 Ok(v) => self.emit(
                     TokKind::Float { value: v, text: text.to_string() },
                     Span::new(start, self.pos),
