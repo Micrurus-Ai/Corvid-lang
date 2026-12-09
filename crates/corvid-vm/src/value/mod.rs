@@ -28,7 +28,7 @@ pub use cells::{BoxedValue, ClosureValue, EnumValue, ListValue, MapValue, Struct
 pub use display::value_confidence;
 pub(crate) use heap::Color;
 pub(crate) use object_ref::{ObjectRef, WeakObjectRef};
-pub(crate) use stream::{StreamChunk, StreamSender};
+pub(crate) use stream::{settle_abandoned_streams, StreamChunk, StreamSender};
 pub use stream::StreamValue;
 pub use weak::{ListWeakValue, StructWeakValue, WeakValue};
 

@@ -1190,3 +1190,31 @@ async fn a_streaming_agent_fails_into_its_reader_and_runs_on_arms_on_both_tiers(
     let on_arms = format!("{relay}agent main() -> String:\n    parallel:\n        tides = read(\"tides\")\n        moons = read(\"moons\")\n    return tides + \"|\" + moons\n");
     assert_eq!(alike_on_both_tiers(&on_arms, &[("explain", &["Tides rise.", "Moons orbit."])], None).await, "Tides rise.|Moons orbit.");
 }
+
+/// A stream the interpreter's loop leaves early is recorded before its run
+/// completes: the run waits for the stream's producer to finish being
+/// cancelled, so the trace it leaves holds the call's result and usage the
+/// moment the run returns. Before, the record was written whenever tokio
+/// got to the cancellation, after the run had returned, and a process that
+/// exited at once could lose it, so its run would not replay. On a
+/// single-threaded runtime the cancellation runs only when something
+/// yields, so a trace read right after the run shows the race every time
+/// unless the run itself waits for it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_stream_left_early_is_recorded_before_its_run_completes() {
+    let program = "prompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nagent main() -> String:\n    early = \"\"\n    for piece in explain(\"moons\"):\n        early = early + piece\n        break\n    return early\n";
+    let ir = corvid_driver::compile_to_ir(program).expect("program compiles");
+    for attempt in 0..3 {
+        let traces = tempfile::tempdir().unwrap();
+        // Far longer than the interpreter reads ahead (16 pieces), so its
+        // producer is still mid-answer when the loop leaves.
+        let long = "Moons orbit far away. ".repeat(40);
+        let adapter = Pieces::new(&[("explain", &[long.as_str()])]);
+        let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+        run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+        let events = read_events_from_path(runtime.tracer().path()).unwrap();
+        let results = events.iter().filter(|event| matches!(event, TraceEvent::LlmResult { .. })).count();
+        let usage = events.iter().filter(|event| matches!(event, TraceEvent::HostEvent { name, .. } if name == "llm.usage")).count();
+        assert_eq!((results, usage), (1, 1), "attempt {attempt}: the abandoned call is recorded when the run returns");
+    }
+}

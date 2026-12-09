@@ -90,6 +90,7 @@ async fn run_configured(
         Err(e) => Err(e),
     };
 
+    crate::value::settle_abandoned_streams().await;
     end_run(ir, agent, runtime, outcome)
 }
 
@@ -149,6 +150,7 @@ pub async fn run_agent_stepping(
         })
         .await;
 
+    crate::value::settle_abandoned_streams().await;
     end_run(ir, agent, runtime, outcome)
 }
 

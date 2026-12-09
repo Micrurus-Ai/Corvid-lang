@@ -27,8 +27,15 @@ pub struct StreamValue(Arc<StreamInner>);
 
 impl Drop for StreamInner {
     fn drop(&mut self) {
-        if let Some(task) = self.producer.get() {
+        // A stream let go stops its producer. The producer's own drops
+        // (a provider stream recording what it received) run when tokio
+        // cancels the task, so the run waits for that before it completes
+        // ([`settle_abandoned_streams`]): its trace and usage are whole.
+        if let Some(task) = self.producer.get_mut().ok().and_then(Option::take) {
             task.abort();
+            if !task.is_finished() {
+                ABANDONED_PRODUCERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(task);
+            }
         }
         // A stream dropped before its end still ends what waited on it.
         if let Some(end) = self.on_end.get_mut().ok().and_then(Option::take) {
@@ -37,12 +44,29 @@ impl Drop for StreamInner {
     }
 }
 
+/// Producers of streams let go before their end, aborted and not yet seen
+/// to finish.
+static ABANDONED_PRODUCERS: Mutex<Vec<tokio::task::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Waits for every producer of a stream let go before its end to finish
+/// being cancelled, so what it recorded on the way out (a provider stream's
+/// received text and usage, SB-1) is in the trace and the usage ledger
+/// before the run completes. Without this, a run could end, or its process
+/// exit, before the record was written, and the run would not replay.
+pub(crate) async fn settle_abandoned_streams() {
+    let abandoned: Vec<_> = std::mem::take(&mut *ABANDONED_PRODUCERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    for task in abandoned {
+        // A cancelled task answers with its cancellation, which is expected.
+        let _ = task.await;
+    }
+}
+
 /// What runs once when a stream ends: given the error it ended with, if
 /// any, and able to end it with one more error of its own.
 pub(crate) type StreamEnd = Box<dyn FnOnce(Option<String>) -> Result<(), InterpError> + Send>;
 
 struct StreamInner {
-    producer: std::sync::OnceLock<tokio::task::AbortHandle>,
+    producer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     receiver: AsyncMutex<StreamReceiver>,
     backpressure: BackpressurePolicy,
     provenance: Mutex<ProvenanceChain>,
@@ -125,7 +149,9 @@ impl StreamValue {
 
     pub(crate) fn spawn_producer(&self, future: impl std::future::Future<Output = ()> + Send + 'static) {
         let task = tokio::spawn(future);
-        self.0.producer.set(task.abort_handle()).expect("one producer per stream");
+        let mut producer = self.0.producer.lock().expect("stream producer poisoned");
+        assert!(producer.is_none(), "one producer per stream");
+        *producer = Some(task);
     }
 
     pub async fn next(&self) -> Option<Result<Value, InterpError>> {
