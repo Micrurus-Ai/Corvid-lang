@@ -22,6 +22,7 @@ corvid-connector-runtime = { workspace = true }
 corvid-driver = { workspace = true, features = ["python"] }
 corvid-guarantees = { workspace = true }
 corvid-ir = { workspace = true }
+corvid-public-json = { workspace = true }
 corvid-resolve = { workspace = true }
 corvid-syntax = { workspace = true }
 corvid-differential-verify = { workspace = true }
