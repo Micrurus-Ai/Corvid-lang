@@ -71,10 +71,10 @@ my_project/
 corvid/
 ├── Cargo.toml               # workspace root
 ├── ARCHITECTURE.md
-├── FEATURES.md
 ├── ROADMAP.md               # phase plan from v0.1 through v1.0
 ├── README.md
-├── dev-log.md               # weekly journal
+├── dev-log/                 # build journal, one file per entry
+├── learnings/               # what changed for users, one file per entry
 │
 ├── crates/
 │   ├── corvid-syntax/       # lexer + parser (chumsky), emits AST
@@ -399,7 +399,7 @@ Not yet:
 - `tower-lsp` — add in v0.5 for IDE support
 - `cranelift` — add in v0.3 for native codegen
 
-**Rule:** if you want to add a crate not listed here, justify in `dev-log.md` first.
+**Rule:** if you want to add a crate not listed here, justify it in a [`dev-log/`](dev-log/README.md) entry first.
 
 ---
 
@@ -424,7 +424,7 @@ Rules the language holds to, in order of importance:
 5. **Error messages are product.** Every error has a suggested fix.
 6. **Cargo mental model.** Don't invent new paradigms for tooling; copy what works.
 7. **Scope discipline.** Every feature must earn its place. "No" is the default answer.
-8. **Dev log always.** Weekly entries in `dev-log.md`. Non-negotiable.
+8. **Dev log always.** One entry per slice in [`dev-log/`](dev-log/README.md). Non-negotiable.
 
 ---
 

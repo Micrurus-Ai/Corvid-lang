@@ -22,7 +22,7 @@
 ## Commit messages
 
 Slice numbers (`20m-A`, `33J2`) appear only in commit messages,
-`ROADMAP.md`, the [`dev-log/`](../../dev-log/README.md) and [`learnings/`](../../learnings/README.md) entries (with `dev-log.md` and `learnings.md` as the archive before 2026-12-01), and phase-specific docs.
+`ROADMAP.md`, the [`dev-log/`](../../dev-log/README.md) and [`learnings/`](../../learnings/README.md) entries (with `docs/archive/dev-log.md` and `docs/archive/learnings.md` as the archive before 2026-12-01), and phase-specific docs.
 Source code, doc comments, and docstrings use behavioral names for
 features.
 

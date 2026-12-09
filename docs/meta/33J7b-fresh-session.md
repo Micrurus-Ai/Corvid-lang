@@ -59,7 +59,7 @@ In order:
    anything except corvid-runtime-core post-split.
 
 3. **The wasm-block audit precedent:**
-   [`learnings.md`](../../learnings.md) sections "Phase 33J7-prereq
+   [`learnings.md`](../archive/learnings.md) sections "Phase 33J7-prereq
    — `corvid-browser` crate (probe-first slice)" and "Phase 33J7b
    — direct-deps audit catches what transitive-deps misses".
    These document the audit shape you'll repeat.
@@ -269,7 +269,7 @@ corvid-runtime-host (D4)`.
   outcome per decision (D1-D6 verified shipped vs. needed
   revision), what changed in the proposal, what stayed.
 - Append slice closeout to
-  [`learnings.md`](../../learnings.md) with whichever cross-
+  [`learnings.md`](../archive/learnings.md) with whichever cross-
   slice patterns surfaced during the refactor.
 - Validate corpus baseline + full workspace tests.
 
@@ -353,7 +353,7 @@ Commit message: `docs(33J7b-7): close runtime-split slice; tick
 1. Read this entire brief.
 2. Read [`docs/meta/runtime-split-design.md`](runtime-split-design.md)
    — Decisions + Risk mitigations sections specifically.
-3. Read [`learnings.md`](../../learnings.md) sections on
+3. Read [`learnings.md`](../archive/learnings.md) sections on
    33J7-prereq and 33J7b.
 4. Open the Phase 21–41 feature checklist in this doc. Walk
    the rows. Fill them in. Commit when done.

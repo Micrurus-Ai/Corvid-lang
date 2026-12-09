@@ -343,8 +343,8 @@ If `cargo fmt --check` fails because `cargo-fmt` is not installed, install the R
 - [docs/internals/effect-spec/bounty.md](./docs/internals/effect-spec/bounty.md): public submission process for effect-system bypasses and false positives. Accepted reports are credited to the reporter and added to [docs/internals/effect-spec/counterexamples/](./docs/internals/effect-spec/counterexamples/) as permanent regression fixtures.
 - [docs/internals/package-manager-scope.md](./docs/internals/package-manager-scope.md): what the package manager does today vs what would require a hosted registry service.
   Corvid ships package format and local/self-hosted registry tooling; no Corvid-hosted package registry service runs yet.
-- [dev-log.md](./dev-log.md): chronological build journal.
-- [learnings.md](./learnings.md): durable engineering lessons.
+- [dev-log/](./dev-log/README.md): the build journal, one file per entry; entries before 2026-12-01 are in [the archive](./docs/archive/dev-log.md).
+- [learnings/](./learnings/README.md): what changed for users, one file per entry; entries before 2026-12-01 are in [the archive](./docs/archive/learnings.md).
 
 ## License
 
