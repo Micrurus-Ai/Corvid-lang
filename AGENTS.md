@@ -189,7 +189,7 @@ Doc-and-feature land together. No drift between shipped behavior and the learnin
 
 ## One file per log entry
 
-**Each dev-log and learnings entry is its own file**, in [`dev-log/`](dev-log/README.md) and [`learnings/`](learnings/README.md), named `YYYY-MM-DD-short-name.md`. Set by the owner 2026-12-01: every pull request used to add its entry at the top of `dev-log.md` and `learnings.md`, so each merge put every other open pull request in conflict and cost a rebase and a full CI run. Separate files never conflict. The two old files stay as the archive before 2026-12-01; do not add to them.
+**Each dev-log and learnings entry is its own file**, in [`dev-log/`](dev-log/README.md) and [`learnings/`](learnings/README.md), named `YYYY-MM-DD-short-name.md`. Set by the owner 2026-12-01: every pull request used to add its entry at the top of `dev-log.md` and `learnings.md`, so each merge put every other open pull request in conflict and cost a rebase and a full CI run. Separate files never conflict. The two old files are the archive before 2026-12-01, in [`docs/archive/`](docs/archive/); do not add to them.
 
 ## Follow ROADMAP order by default
 

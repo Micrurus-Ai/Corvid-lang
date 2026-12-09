@@ -364,12 +364,12 @@ On SQLite, `nearest` read every candidate row into the interpreter and ranked it
 
 ### Typed stream rows
 
-The proposal verifier previously generated an ordinary function call, so it could pass without a page binding. The frontend checker now looks up the declared GET route at the binding and compiles the reachable row functions, including the view builders they use. The browser reads the existing route events and appends the rendered rows. The [acceptance command](docs/proposals/typed-stream-views.md#acceptance) covers a controlled producer, an incompatible renderer, and a server-only dependency. The public CLI checks passed for the renderer arguments, result type, missing route and server-only call. With the producer held open, the compiled row program rendered escaped text for both item types. The HTTP trial also observed empty completion, failure after a row and provider disconnect. Focus, usable DOM rows and unmount still need the Edge run.
+The proposal verifier previously generated an ordinary function call, so it could pass without a page binding. The frontend checker now looks up the declared GET route at the binding and compiles the reachable row functions, including the view builders they use. The browser reads the existing route events and appends the rendered rows. The [acceptance command](../proposals/typed-stream-views.md#acceptance) covers a controlled producer, an incompatible renderer, and a server-only dependency. The public CLI checks passed for the renderer arguments, result type, missing route and server-only call. With the producer held open, the compiled row program rendered escaped text for both item types. The HTTP trial also observed empty completion, failure after a row and provider disconnect. Focus, usable DOM rows and unmount still need the Edge run.
 
 
 ### Provenance through collections, and a provenance benchmark that compiles
 
-Fixing the provenance benchmark showed that nine of its ten Corvid programs did not compile, and the commonest retrieval program could not be written: summarise each retrieved document, then answer from all the summaries. Provenance was lost at three layers. The checker's analysis did not follow lists or loops, `cites` refused a list, and the interpreter merged sources only from top-level `Grounded` arguments. The fix is one rule: **a value is grounded if it holds a `Grounded` value anywhere, its sources the union** ([proposal](docs/proposals/provenance-through-collections.md)).
+Fixing the provenance benchmark showed that nine of its ten Corvid programs did not compile, and the commonest retrieval program could not be written: summarise each retrieved document, then answer from all the summaries. Provenance was lost at three layers. The checker's analysis did not follow lists or loops, `cites` refused a list, and the interpreter merged sources only from top-level `Grounded` arguments. The fix is one rule: **a value is grounded if it holds a `Grounded` value anywhere, its sources the union** ([proposal](../proposals/provenance-through-collections.md)).
 
 - **P1, checker:**
   - A list literal holding a grounded item is grounded.
@@ -955,10 +955,10 @@ Each sent the reader looking for an assignment that was not there. Each now has 
 
 **Proof:** `each_interpreter_only_form_is_refused_by_its_own_name`.
 
-**Designed, for FO-4:** [native parallel arms](docs/proposals/native-parallel-arms.md). Native code cannot put arms on threads, because the heap is single-threaded: refcounts are not atomic, and there is one global allocation list. A fan-out needs overlapped waiting, not parallel computation. So the arms become coroutines on the native thread, each yielding at the bridge call it waits on. The collector finds its roots by trial deletion, so it needs no change. The failure, cancellation, budget and record rules move into one recorder in `corvid-runtime` that both tiers drive. The proposal lists the alternatives (a thread-safe heap, one heap per arm, async lowering, running arms in sequence) and why each loses. Slices NP-1 to NP-5 bring `parallel:` blocks to native code as well.
+**Designed, for FO-4:** [native parallel arms](../proposals/native-parallel-arms.md). Native code cannot put arms on threads, because the heap is single-threaded: refcounts are not atomic, and there is one global allocation list. A fan-out needs overlapped waiting, not parallel computation. So the arms become coroutines on the native thread, each yielding at the bridge call it waits on. The collector finds its roots by trial deletion, so it needs no change. The failure, cancellation, budget and record rules move into one recorder in `corvid-runtime` that both tiers drive. The proposal lists the alternatives (a thread-safe heap, one heap per arm, async lowering, running arms in sequence) and why each loses. Slices NP-1 to NP-5 bring `parallel:` blocks to native code as well.
 ### Typed prompt streams, TS-1: the item reader
 
-The first step of [typed prompt streams](docs/proposals/typed-prompt-streams.md), built while the design waits for frontend review (item 16) because nothing uses it yet. `llm::stream_items::StreamItemReader` is fed an answer's text in pieces of any size and returns each element of `{"items": [...]}` the moment its last character arrives: an object or list at its closing bracket, a scalar at the comma or bracket after it. Text holding brackets, commas, escaped quotes and other scripts is read correctly; an answer that ends early, is a bare list, has text after its end, or holds an item that is not JSON fails by name with the item's number. Only the `items` key's elements are items. Tests split the answer at every character boundary and one character at a time, and get the same items.
+The first step of [typed prompt streams](../proposals/typed-prompt-streams.md), built while the design waits for frontend review (item 16) because nothing uses it yet. `llm::stream_items::StreamItemReader` is fed an answer's text in pieces of any size and returns each element of `{"items": [...]}` the moment its last character arrives: an object or list at its closing bracket, a scalar at the comma or bracket after it. Text holding brackets, commas, escaped quotes and other scripts is read correctly; an answer that ends early, is a bare list, has text after its end, or holds an item that is not JSON fails by name with the item's number. Only the `items` key's elements are items. Tests split the answer at every character boundary and one character at a time, and get the same items.
 
 ### A fan-out reads as one span with a branch per item (dynamic fan-out FO-3)
 
@@ -1019,7 +1019,7 @@ The starter project's missing-answer error now reads `--> src/main.cor:17:15`.
 
 ### First-hour audit on macOS (FH-3)
 
-Run 3 of the [first-hour audit](docs/proposals/first-hour-audit-results.md#run-3-macos-simulated-clean-environment-against-nightly-2026-11-29-9d7d4ec), against `nightly-2026-11-29-9d7d4ec` in a simulated fresh account. Python on demand fixed run 2's stopper, so all eight steps ran. Eight stumbles:
+Run 3 of the [first-hour audit](../proposals/first-hour-audit-results.md#run-3-macos-simulated-clean-environment-against-nightly-2026-11-29-9d7d4ec), against `nightly-2026-11-29-9d7d4ec` in a simulated fresh account. Python on demand fixed run 2's stopper, so all eight steps ran. Eight stumbles:
 - **Fixed:** a new terminal did not find `corvid` (the installer only edits startup files that exist, and a new account has none); the editor extension was skipped on a Mac with VS Code (its `code` command is inside the app); the extension could not start the language server in an editor opened before the install; the budget error dropped its cost, its limit and its path (the renderer cut every headline at its first colon), and its hint named `@cost` for a program that wrote `@budget`.
 - **Filed:** runtime errors print byte offsets (spans need their module; five copies of the offset-to-line function become one); tour topics end with nothing to try.
 - **Passed to Desktop:** an edit does not show on `corvid serve` reload (52n), and `corvid ship --plan` refuses the web starter for recorded answers it does not use.
@@ -1073,7 +1073,7 @@ Locally, with 3.12, it never happened.
 **Also fixed:** CI's core-file upload, which failed on the `::` in a test thread's name.
 ### Models with several outputs (Native model inference N6)
 
-A filed item, done. A call of an ONNX model with several outputs returns `detector.Outputs`, a record with a field per output, named and typed as the file declares them; the model runs once. [Design](docs/proposals/native-model-inference.md#n6-in-detail-models-with-several-outputs), written before the code.
+A filed item, done. A call of an ONNX model with several outputs returns `detector.Outputs`, a record with a field per output, named and typed as the file declares them; the model runs once. [Design](../proposals/native-model-inference.md#n6-in-detail-models-with-several-outputs), written before the code.
 - **The type** is `Type::ModelOutputs` (the model's name, its file's SHA-256 and the fields), written in source with the qualified type names imported modules already use, so there is no new grammar. It belongs to its model: another model's outputs are another type. One function (`model_result_type`) types both the call and `detector.Outputs`, so the two cannot disagree.
 - **Running:** the runtime already returned and traced every output; the interpreter now keeps all of them in a record with a reserved type id. Replay and differential replay are unchanged.
 - **JSON and the contract:** an object with a field per output; the contract declares the record.
@@ -1382,7 +1382,7 @@ The invention ships with its proof: a README row, an invention catalog entry and
 
 ### One JSON key order in every build
 
-**Found while checking G3 with local models built in:** ten driver and runtime tests failed only in that build, all over JSON key order. llguidance 1.9.1, added with generation constrained to declared types, turns on serde_json's `preserve_order` in its `Cargo.toml`. Cargo unifies features across a build, so in any `corvid` built with local models, as releases are, `serde_json::Map` became insertion-ordered for every crate. JSON keys then came out in insertion order, not the sorted order Corvid documents ([printed results](docs/proposals/printed-results.md), the typed-JSON C bridge). Where a map was filled from a `HashMap`, the order was random from run to run. No release had shipped with it.
+**Found while checking G3 with local models built in:** ten driver and runtime tests failed only in that build, all over JSON key order. llguidance 1.9.1, added with generation constrained to declared types, turns on serde_json's `preserve_order` in its `Cargo.toml`. Cargo unifies features across a build, so in any `corvid` built with local models, as releases are, `serde_json::Map` became insertion-ordered for every crate. JSON keys then came out in insertion order, not the sorted order Corvid documents ([printed results](../proposals/printed-results.md), the typed-JSON C bridge). Where a map was filled from a `HashMap`, the order was random from run to run. No release had shipped with it.
 
 **The fix:** `vendor/llguidance` is llguidance 1.9.1 with that one feature request removed, patched in from the workspace `Cargo.toml` (`vendor/llguidance/CORVID.md`). llguidance keeps its own `IndexMap` for schema properties, so it builds unchanged and reads a schema's properties in sorted order, the order Corvid writes them. A model held to a record's schema now writes its keys sorted, as Corvid's own JSON is. `cargo tree --workspace --all-features` shows no `preserve_order`.
 
@@ -1612,7 +1612,7 @@ Simpler choices refused: a `tokenizer:` clause (new grammar, and a second file t
 
 ### First-hour audit, macOS run 2: install (FH-3, first part)
 
-The Mac session ran the README install against `nightly-2026-11-29-9b36df3` in a simulated clean environment (`env -i`, empty `HOME`, system `PATH`). It stopped at step 1: the macOS binary linked python.org's Python 3.15 framework, so it could not start on a Mac with only 3.12 and 3.13, and the installer ended with "staged corvid failed its version check". Recorded as stumble 6 in [the results](docs/proposals/first-hour-audit-results.md). Python on demand (`4b52b2e5`) removes the link, and the Windows session added an installer message naming the framework. Steps 2 to 8 repeat against the next nightly.
+The Mac session ran the README install against `nightly-2026-11-29-9b36df3` in a simulated clean environment (`env -i`, empty `HOME`, system `PATH`). It stopped at step 1: the macOS binary linked python.org's Python 3.15 framework, so it could not start on a Mac with only 3.12 and 3.13, and the installer ended with "staged corvid failed its version check". Recorded as stumble 6 in [the results](../proposals/first-hour-audit-results.md). Python on demand (`4b52b2e5`) removes the link, and the Windows session added an installer message naming the framework. Steps 2 to 8 repeat against the next nightly.
 
 ### Shared actions on the live connection
 
@@ -1801,7 +1801,7 @@ Generated ordinary and multipart HTTP route calls reuse the application contract
 
 ### 2026-11-28 ? Project-board actions
 
-A signed-in editor and a confirmed assistant can move the same card with the revision they observed. Viewers can read the board. The move action preserves newer edits and returns the current card on a conflict. The original shared-actions proposal lacked an observed revision in its example, so an old form could otherwise overwrite a new move. Native form navigation also used to redirect on a typed error. It now shows the public error value, escaped for HTML. Edge and the assistant endpoint ran the same trial after renaming both the action and permission. [Runnable project board](examples/project_board/README.md)
+A signed-in editor and a confirmed assistant can move the same card with the revision they observed. Viewers can read the board. The move action preserves newer edits and returns the current card on a conflict. The original shared-actions proposal lacked an observed revision in its example, so an old form could otherwise overwrite a new move. Native form navigation also used to redirect on a typed error. It now shows the public error value, escaped for HTML. Edge and the assistant endpoint ran the same trial after renaming both the action and permission. [Runnable project board](../../examples/project_board/README.md)
 
 ### Frontend application acceptance closed
 
@@ -1849,7 +1849,7 @@ providers. `corvid ship` will plan from it.
 
 The signed-in browser and scoped assistant submit one owner-checked action. The shared browser form handler delivers the typed receipt and handles CSRF, repeat submissions and permission loss. The page counter runs offline, through the CLI and as a worker task. Existing review routes retain their HTML and JSON responses.
 
-Shelves, proposals, reservations and job checkpoints use typed tables. Existing SQLite databases upgrade in place. PostgreSQL accepts one active job from six concurrent starts for a single owner. A trigger rechecks lease expiry after writer contention. The worker exercise exposed a stack overflow, so job execution and replay now use the interpreter stack size already used by HTTP requests. [Design and verification](docs/proposals/reading-list-shared-actions.md)
+Shelves, proposals, reservations and job checkpoints use typed tables. Existing SQLite databases upgrade in place. PostgreSQL accepts one active job from six concurrent starts for a single owner. A trigger rechecks lease expiry after writer contention. The worker exercise exposed a stack overflow, so job execution and replay now use the interpreter stack size already used by HTTP requests. [Design and verification](../proposals/reading-list-shared-actions.md)
 
 ### React route and action streams
 
@@ -1863,7 +1863,7 @@ The scaffold test compiles a streaming action and checks the generated form call
 The starter previously pinned TypeScript 5.6.0, a version missing from npm.
 It now pins the 5.9.3 compiler used by the SDK integration checks and documents
 how to install the two Corvid preview packages from a source checkout.
-[Design and usage](docs/proposals/stream-failures.md#reading-a-route-stream-in-react)
+[Design and usage](../proposals/stream-failures.md#reading-a-route-stream-in-react)
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
@@ -3586,14 +3586,14 @@ so.
 
 ### Npm dependency advisories
 
-The shared dependency workflow now checks every tracked npm lockfile and includes development dependencies. New lockfiles join the check automatically. Each package reports its own result, and the job fails on a high or critical finding or an audit error. All five current lockfiles reported zero advisories on 2026-11-27. The five open GitHub alerts on that date cover three Rust crates. The [backend dependency tracker](docs/backend-ai-roadmap.md) records the affected versions and upgrades.
+The shared dependency workflow now checks every tracked npm lockfile and includes development dependencies. New lockfiles join the check automatically. Each package reports its own result, and the job fails on a high or critical finding or an audit error. All five current lockfiles reported zero advisories on 2026-11-27. The five open GitHub alerts on that date cover three Rust crates. The [backend dependency tracker](../backend-ai-roadmap.md) records the affected versions and upgrades.
 
 ### F18 checkout and sketchbook boundaries
 
 The storefront now returns an empty-cart page when both quantities are zero.
 The acceptance exercises use the cart's declared quantity limits and the
 sketchbook's actual canvas dimensions. The packaged HTTP and local storage
-checks passed. [Results and open dependencies](docs/proposals/frontend-application-acceptance.md)
+checks passed. [Results and open dependencies](../proposals/frontend-application-acceptance.md)
 
 Hosted Edge passed the responsive storefront and offline sketchbook checks at
 `5299b6fd33cc4d820a21284971f6a86583038fde`, including reload and synchronization
@@ -3869,7 +3869,7 @@ that a running program feeds no part of the observability stack:
 What I did:
 - The guide now says plainly what runs today and links the plan, in its
   own commit.
-- [Lineage from real runs](docs/proposals/lineage-from-runs.md) makes the
+- [Lineage from real runs](../proposals/lineage-from-runs.md) makes the
   trace every run already writes the one record, and lineage a projection
   of it (`lineage_from_trace`). Writing a second record beside the trace
   was rejected, because two records of one run can drift.
@@ -4205,7 +4205,7 @@ to the names the match contains. The error reference is regenerated.
 
 ### Map keys are snapshots
 
-[Proposal](docs/proposals/map-key-snapshots.md). Testing why compound map
+[Proposal](../proposals/map-key-snapshots.md). Testing why compound map
 keys couldn't be hashed showed a correctness problem behind the speed one.
 Records are shared by reference, so `p = P(1)`, `m = {p: 10}`, `p.x = 2` left
 `m.get(P(1))` empty and `m.get(P(2))` at 10: the key changed inside the map.
@@ -4668,7 +4668,7 @@ are unsupported.
 
 ### Diagnostic codes DC-1: type errors declare their codes
 
-[Proposal](docs/proposals/diagnostic-codes.md). A diagnostic's code was
+[Proposal](../proposals/diagnostic-codes.md). A diagnostic's code was
 found by matching phrases in its message, so most of the 135 checker
 errors printed `E0000`, and `YieldTypeMismatch` printed `E0208` only because
 its message contains "type mismatch". `TypeErrorKind::code()` is now an
@@ -4691,7 +4691,7 @@ now print through the public JSON form by declared type, the JSON a route
 returns, with a `String` as its text and other scalars as `to_string()`. The
 interpreter uses `corvid_vm::printed_result`. Native code uses the embedded
 plan (`lower_json_encode`), and its boundary accepts any structured result
-with a native public form. The [proposal](docs/proposals/printed-results.md)
+with a native public form. The [proposal](../proposals/printed-results.md)
 records why the `Display` form, JSON for a top-level `String`, and pretty JSON
 lost.
 
@@ -4831,7 +4831,7 @@ archive is rebuilt, and any other stale archive is refused. `NATIVE_BACKEND_ID`
 is the code generator's closure stamp now. Comparing file times, hashing the
 archive's bytes, checking only the declared export list, and referencing
 the stamp from generated code were considered; the
-[proposal](docs/proposals/native-runtime-stamp.md) says why each loses.
+[proposal](../proposals/native-runtime-stamp.md) says why each loses.
 
 Proof: unit tests read indexed, unindexed and non-archive files; a native
 test refuses an archive stamped by other sources and links the current one.
@@ -4919,11 +4919,11 @@ The [hosted Edge run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/45
 
 Serve now passes the committed row revisions into the RT-2 diff. A filtered removal carries the revision that moved the row out of view. The connection registers the runtime session watcher during the same cookie validation used to capture the durable authority revision. This wakes idle sockets after local logout and keeps the cross-process check at final enqueue.
 
-The authenticated SQLite wire check passed reconnect, live edit, idle permission loss, logout and expiry. On two Postgres processes, the reader returned the offline commit in its reconnect snapshot. The writer saved the next edit, but the reader timed out waiting for its change frame. An independent libpq connection also received no notification on the disposable Windows cluster. The grouped Edge check stopped at the Playwright import with access denied. Both deployment modes still need the hosted Edge run. [Verification command](docs/reference/cli.md#live-subscriptions)
+The authenticated SQLite wire check passed reconnect, live edit, idle permission loss, logout and expiry. On two Postgres processes, the reader returned the offline commit in its reconnect snapshot. The writer saved the next edit, but the reader timed out waiting for its change frame. An independent libpq connection also received no notification on the disposable Windows cluster. The grouped Edge check stopped at the Playwright import with access denied. Both deployment modes still need the hosted Edge run. [Verification command](../reference/cli.md#live-subscriptions)
 
 ### RT-3 authenticated live connections
 
-Serve uses the durable auth store's per-actor revision to detect changes during cookie validation and to guard the final frame enqueue. A timer checks idle connections across processes. An in-memory notification alone would miss a logout made by another replica. The check exercises fresh snapshots and committed edits with one SQLite server or two Postgres servers. A failed logout write now reports service unavailable. The SQLite wire check passed. The two-process Postgres check reached the reopened snapshot but timed out on the live edit. A separate libpq listener also received no notification on the local Windows test cluster. The hosted Edge and Postgres checks remain open. [Transport checks](docs/reference/cli.md#live-subscriptions)
+Serve uses the durable auth store's per-actor revision to detect changes during cookie validation and to guard the final frame enqueue. A timer checks idle connections across processes. An in-memory notification alone would miss a logout made by another replica. The check exercises fresh snapshots and committed edits with one SQLite server or two Postgres servers. A failed logout write now reports service unavailable. The SQLite wire check passed. The two-process Postgres check reached the reopened snapshot but timed out on the live edit. A separate libpq listener also received no notification on the local Windows test cluster. The hosted Edge and Postgres checks remain open. [Transport checks](../reference/cli.md#live-subscriptions)
 
 ### RT-3 committed subscription rows
 
@@ -4935,7 +4935,7 @@ Serve now selects the compiled live query and its declared permission even when 
 
 ### RT-3 WebSocket transport
 
-The RT-3 transport now decodes page requests, forwards revisioned rows, releases unsubscribed handles and refreshes active queries on authority changes. Each open goes through serve's existing GET permission check. The upgrade refuses service until the live declaration, session notifications and committed stream are connected. The CLI smoke check exercises this boundary with the booking example. F08 reconnect acceptance remains pending. [Integration boundary](docs/proposals/real-time.md#rt-3-integration-boundary)
+The RT-3 transport now decodes page requests, forwards revisioned rows, releases unsubscribed handles and refreshes active queries on authority changes. Each open goes through serve's existing GET permission check. The upgrade refuses service until the live declaration, session notifications and committed stream are connected. The CLI smoke check exercises this boundary with the booking example. F08 reconnect acceptance remains pending. [Integration boundary](../proposals/real-time.md#rt-3-integration-boundary)
 
 ### Live subscriptions protocol agreement
 
@@ -4944,9 +4944,9 @@ forbidden frames through the public TypeScript client. The client compares
 decimal revisions as strings and reconciles each subscription independently.
 The tests use injected frames. Generated methods, the Corvid binding and
 committed-stream verification await the backend inputs recorded in the
-[client implementation boundary](docs/proposals/real-time.md#rt-4-client-implementation-boundary).
+[client implementation boundary](../proposals/real-time.md#rt-4-client-implementation-boundary).
 
-The frontend and backend now share a proposed implementation target for live declarations, ordered snapshots, committed changes and reconnect. Transport and grammar can start in parallel. [Protocol and ownership](docs/proposals/real-time.md#frontend-agreement-and-wire-protocol)
+The frontend and backend now share a proposed implementation target for live declarations, ordered snapshots, committed changes and reconnect. Transport and grammar can start in parallel. [Protocol and ownership](../proposals/real-time.md#frontend-agreement-and-wire-protocol)
 
 ### F16 web starter and installed component tooling
 
@@ -4955,13 +4955,13 @@ so the first preview and test exercise the same function. Component editor
 requests use the package lock and the verified local artifact so authors
 can follow a call into the installed version while offline. The palette
 exercise covers the consuming call site when a package upgrade changes
-the required arguments. [Design](docs/proposals/frontend-web-starter.md)
+the required arguments. [Design](../proposals/frontend-web-starter.md)
 
 ## 2026-11-25 - Windowed inventory regression coverage (F17)
 
 The second hosted run reached both Firefox views and exposed excess working-set growth in the Corvid list trial. WebKit then failed reverse Tab from Bin 1. The inventory now reuses its loaded model across detail visits, removes collection listeners when leaving the view, and gives both navigation links an explicit place in the tab order. The existing paired browser check covers these changes with the original budgets. [Hosted run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/45583694755)
 
-The inventory trial uses fixed-height rows to bound DOM work and a native link for each mounted bin. The paired build shares its browser adapter and feed so differences in load size and interaction costs include the actual Corvid loader and model. The CLI model test, Wasm build, TypeScript parity and HTTP fixture checks passed locally. The subsequent Windows run at `a36ead0f46d486847d2fbd89cfb261592f1cf072` passed all browser budgets and keyboard, history and streaming checks for both implementations in both views on Edge, Firefox and WebKit. [Hosted run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/45585464423) [Trial design](docs/proposals/frontend-windowed-collections.md)
+The inventory trial uses fixed-height rows to bound DOM work and a native link for each mounted bin. The paired build shares its browser adapter and feed so differences in load size and interaction costs include the actual Corvid loader and model. The CLI model test, Wasm build, TypeScript parity and HTTP fixture checks passed locally. The subsequent Windows run at `a36ead0f46d486847d2fbd89cfb261592f1cf072` passed all browser budgets and keyboard, history and streaming checks for both implementations in both views on Edge, Firefox and WebKit. [Hosted run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/45585464423) [Trial design](../proposals/frontend-windowed-collections.md)
 
 The first hosted run finished both Edge views and stopped in Firefox when Tab from Stock table left Bin 1 inactive. The viewport now explicitly yields the Tab stop to the active bin link. The existing forward and reverse Tab assertions cover this change in both views. [Hosted run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/45566193574)
 
@@ -5034,7 +5034,7 @@ type, though its values did. `{1.0: "one"}` where a
 `{"EUR": 1}` as `String`-keyed. Keys now get the same expected-type
 treatment as values.
 
-This completes the [native scalar boundaries](docs/proposals/native-scalar-boundaries.md)
+This completes the [native scalar boundaries](../proposals/native-scalar-boundaries.md)
 proposal: prompts, tools and maps all carry the text-held types
 natively, through the one public mapping.
 
@@ -5108,7 +5108,7 @@ internal form (`{"tag": "some", ...}` for an `Option`, no `type` on a
 variant) and read the answer the same way, while native runtime calls
 already sent the public form. Moving native user tools onto the runtime
 call alone would have made the tiers disagree, so B2 became two slices,
-recorded in the [proposal](docs/proposals/native-scalar-boundaries.md).
+recorded in the [proposal](../proposals/native-scalar-boundaries.md).
 
 B2a: `interp/tool_json.rs` encodes each argument by its parameter's
 declared type with the public mapping. A `Secret` is `<redacted>` in the
@@ -5177,7 +5177,7 @@ that is not.
 A duration could only come from subtracting instants or from parsing
 ISO text, so a timeout was `"PT30S".parse_duration()` and a match. Now it
 is `30 seconds`, decided in the
-[decimal and time proposal](docs/proposals/decimal-and-time.md) and built
+[decimal and time proposal](../proposals/decimal-and-time.md) and built
 after the proposal stood a working day without a frontend objection.
 
 The parser reads a number followed by a unit word, singular or plural,
@@ -5237,7 +5237,7 @@ A Corvid program reading a camelCase API had to name its fields
 `userId`, breaking the naming rule, or read one field at a time. Now
 `@json(key: "userId")` names a field's key, and `@json(case: camel)`
 before a type derives every key (`pascal` and `kebab` too). The
-[proposal](docs/proposals/json-field-keys.md) stood a working day
+[proposal](../proposals/json-field-keys.md) stood a working day
 without a frontend answer, so its own answers to the four questions
 stand, recorded in its "As built" section.
 
@@ -5270,7 +5270,7 @@ as `{"tag": "some", "value": …}`, and a variant lacked the `tag` and
 better than an envelope, and the form a model saw differed from the one
 a frontend, `to_json()` and OpenAPI see.
 
-Decided in the [native scalar boundaries](docs/proposals/native-scalar-boundaries.md)
+Decided in the [native scalar boundaries](../proposals/native-scalar-boundaries.md)
 proposal: a prompt uses the public form everywhere it meets a model.
 One module, `model_json.rs`, holds both directions. Every prompt path
 calls it: single shot, routed, ensemble, adversarial, resumed and
@@ -5315,7 +5315,7 @@ generated TypeScript client posted to `/agents/{name}/stream`, which
 nothing serves, and dropped all three. So a frontend using the generated
 client could not read a served stream at all, and a failure could show a
 browser a URL or a file path. Frontend development agreed to
-[part 2](docs/proposals/stream-failures.md#agreed-with-frontend-development-2026-11-26)
+[part 2](../proposals/stream-failures.md#agreed-with-frontend-development-2026-11-26)
 and its three answers, and asked the backend to build the server, the
 client and the end-to-end test in one change.
 
@@ -5378,7 +5378,7 @@ the connector and both values. `published: no` keeps the connector out of
 the contract and out of the generated TypeScript client's protocol types;
 the backend's private wire description, startup check, modes and traces
 are unchanged. Frontend development agreed to the
-[proposal](docs/proposals/connector-publication.md) on 2026-11-26.
+[proposal](../proposals/connector-publication.md) on 2026-11-26.
 
 Simpler forms considered are in the proposal: a three-value
 `publish: everything | protocol_only | nothing` (no program needs the
@@ -6433,7 +6433,7 @@ the contract; and three end-to-end programs against a mock provider
 ## 2026-11-25 - The complete HTTP client is decided (B05)
 
 B05 completes the `connector` declaration instead of adding a second
-HTTP client ([proposal](docs/proposals/http-client.md)). A connector
+HTTP client ([proposal](../proposals/http-client.md)). A connector
 already fixes its host in source, attaches credentials by secret name
 without recording them, and maps statuses to typed errors. What it
 lacked is what B05 adds: a declared `timeout:` and `redirects:` policy
@@ -7508,7 +7508,7 @@ A `save` that another row's unique value blocks returned `Err(Some(holder))`,
 the same value as a row that changed since it was read, so callers told
 them apart by comparing keys, and every application translated the
 result into its own sum type by hand (the B10 proposal's `placed`
-helper). Decided in [the proposal](docs/proposals/write-conflicts.md):
+helper). Decided in [the proposal](../proposals/write-conflicts.md):
 one built-in `Conflict<T>` with `Changed(current)`, `Deleted` and
 `Taken(holder)`, and each operation returns only the cases it can
 produce, carried in the type, so a `match` on an `insert` is complete
@@ -8845,7 +8845,7 @@ knows it. `RegexMatch` is registered; `JsonError` is left for B01.
 
 ## 2026-11-24 - B03 text and encoding: encoders, decoders and UUID parsing
 
-[The proposal](docs/proposals/text-and-encoding.md) settles the
+[The proposal](../proposals/text-and-encoding.md) settles the
 surface for all of B03, and this slice ships the first part on the
 interpreter: eight encoding methods and `parse_uuid`, all builtin
 `String` methods.
@@ -8924,7 +8924,7 @@ native target.
 
 ## 2026-11-24 - B09 typed persistence: the design
 
-[The proposal](docs/proposals/typed-persistence.md) settles the
+[The proposal](../proposals/typed-persistence.md) settles the
 shape before any code. A `table` is a record type with a declared key
 and a database-maintained `revision`; a `database` block must name its
 engine, location and tables, because where data lives is a decision the
@@ -16085,7 +16085,7 @@ code lands. The 33R kickoff already locked the hosting story
 locks the schema, the publish flow, and the signing model.
 
 Decisions captured at
-[`docs/internals/registry-design.md`](docs/internals/registry-design.md):
+[`docs/internals/registry-design.md`](../internals/registry-design.md):
 
 - **Single global `index.json`** for v1.0. At 5–10 first-party
   packages × ~5 versions, the file stays under 10 KB and resolves
@@ -20646,9 +20646,9 @@ Regions are explicit non-scope; revisit only if post-Perceus measurements show r
 
 ### 17b-0 — what landed today
 
-- **Two new C runtime counters** in [crates/corvid-runtime/runtime/alloc.c](crates/corvid-runtime/runtime/alloc.c): `corvid_retain_call_count` and `corvid_release_call_count`. Non-atomic by the same reasoning as the refcount itself (Corvid is single-threaded). Incremented on every `corvid_retain` / `corvid_release` invocation regardless of whether refcount actually changed.
-- **Exit printer extended** in [crates/corvid-runtime/runtime/entry.c](crates/corvid-runtime/runtime/entry.c): when `CORVID_DEBUG_ALLOC=1`, the shim now also prints `RETAIN_CALLS=N` and `RELEASE_CALLS=N` alongside the existing `ALLOCS=N` / `RELEASES=N`.
-- **New baseline test file** at [crates/corvid-codegen-cl/tests/baseline_rc_counts.rs](crates/corvid-codegen-cl/tests/baseline_rc_counts.rs) — five representative Corvid programs, each with its current RC op counts asserted as exact values. The test will fail when 17b-1 reduces them; the diff is the receipt of the reduction.
+- **Two new C runtime counters** in [crates/corvid-runtime/runtime/alloc.c](../../crates/corvid-runtime/runtime/alloc.c): `corvid_retain_call_count` and `corvid_release_call_count`. Non-atomic by the same reasoning as the refcount itself (Corvid is single-threaded). Incremented on every `corvid_retain` / `corvid_release` invocation regardless of whether refcount actually changed.
+- **Exit printer extended** in [crates/corvid-runtime/runtime/entry.c](../../crates/corvid-runtime/runtime/entry.c): when `CORVID_DEBUG_ALLOC=1`, the shim now also prints `RETAIN_CALLS=N` and `RELEASE_CALLS=N` alongside the existing `ALLOCS=N` / `RELEASES=N`.
+- **New baseline test file** at [crates/corvid-codegen-cl/tests/baseline_rc_counts.rs](../../crates/corvid-codegen-cl/tests/baseline_rc_counts.rs) — five representative Corvid programs, each with its current RC op counts asserted as exact values. The test will fail when 17b-1 reduces them; the diff is the receipt of the reduction.
 
 ### Recorded baselines (the numbers 17b-1/2/3 must beat)
 
@@ -21279,10 +21279,10 @@ Make replay visible at the terminal surface, not just hidden in the runtime: `:r
 
 Before coding, I checked where replayable data already existed.
 
-- Trace data already lives in [`crates/corvid-runtime/src/tracing.rs`](crates/corvid-runtime/src/tracing.rs) as JSONL `TraceEvent`s.
+- Trace data already lives in [`crates/corvid-runtime/src/tracing.rs`](../../crates/corvid-runtime/src/tracing.rs) as JSONL `TraceEvent`s.
 - The runtime and VM emit those events from:
-  - [`crates/corvid-runtime/src/runtime.rs`](crates/corvid-runtime/src/runtime.rs)
-  - [`crates/corvid-vm/src/interp.rs`](crates/corvid-vm/src/interp.rs)
+  - [`crates/corvid-runtime/src/runtime.rs`](../../crates/corvid-runtime/src/runtime.rs)
+  - [`crates/corvid-vm/src/interp.rs`](../../crates/corvid-vm/src/interp.rs)
 - The existing format was an event log, not a replay session model:
   - no explicit "turn" boundary object
   - no recorded agent args on `run_started`
@@ -21305,7 +21305,7 @@ The redaction path was updated so these new fields still respect secret redactio
 
 #### 2. Typed replay loader
 
-Added [`crates/corvid-repl/src/replay.rs`](crates/corvid-repl/src/replay.rs):
+Added [`crates/corvid-repl/src/replay.rs`](../../crates/corvid-repl/src/replay.rs):
 
 - parses JSONL trace files into a typed `ReplaySession`
 - groups paired runtime events into replay steps:
@@ -21321,7 +21321,7 @@ The REPL still does **not** invent new trace formats. It consumes the runtime's 
 
 #### 3. REPL replay commands
 
-Added command handling in [`crates/corvid-repl/src/lib.rs`](crates/corvid-repl/src/lib.rs):
+Added command handling in [`crates/corvid-repl/src/lib.rs`](../../crates/corvid-repl/src/lib.rs):
 
 - `:replay <path>`
 - `:step`
