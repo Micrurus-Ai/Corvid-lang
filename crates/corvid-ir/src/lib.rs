@@ -19,6 +19,8 @@ pub use stream_answer::streamed_item;
 mod sampling;
 pub use provider_cache::IrCachePoint;
 pub use sampling::IrSampling;
+mod plain_variants;
+pub use plain_variants::has_plain_variants;
 mod type_names;
 pub use type_names::type_name_among;
 pub mod types;
