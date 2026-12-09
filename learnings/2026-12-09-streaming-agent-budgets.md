@@ -11,4 +11,4 @@ agent headlines() -> Stream<String>:
 
 If the `title` calls would pass $0.05, the body stops at the call that would pass it, and the reader's loop fails with the budget it passed. Before, a streaming agent's `@budget` counted only what its yielded items carried, so its model calls could spend past it.
 
-On the interpreter this holds now. A compiled program still refuses a streaming agent with its own `@budget` by name; native support is next.
+This holds on the interpreter and in a compiled program alike: both stop at the same call.
