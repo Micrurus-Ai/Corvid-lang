@@ -102,6 +102,12 @@ impl<'a> Checker<'a> {
             (lt, rt)
         };
 
+        // `[] + items`: an empty list written beside a list takes that
+        // list's type, as `xs: List<Int> = []` takes its annotation's.
+        // Left untyped, the literal reached native code with no element
+        // type and the build failed.
+        let (lt, rt) = if matches!(op, Add) { self.read_empty_list_by_the_other(l, r, lt, rt) } else { (lt, rt) };
+
         // A `Secret` operand is checked first, so its message wins over
         // any other type's.
         let b06 = match self.check_secret_binop(op, l, r, &lt, &rt) {
@@ -394,6 +400,20 @@ impl<'a> Checker<'a> {
             (lt, rt)
         } else if left_literal && !right_literal && !matches!(rt, Type::Unknown) {
             let lt = self.check_expr_as(l, Some(&rt)).bare().clone();
+            (lt, rt)
+        } else {
+            (lt, rt)
+        }
+    }
+
+    /// `[]` beside a list of a known element type is read as that type.
+    fn read_empty_list_by_the_other(&mut self, l: &Expr, r: &Expr, lt: Type, rt: Type) -> (Type, Type) {
+        let empty = |e: &Expr| matches!(e, Expr::List { items, .. } if items.is_empty());
+        let typed = |ty: &Type| matches!(ty, Type::List(item) if !matches!(**item, Type::Unknown));
+        if empty(l) && !empty(r) && typed(&rt) {
+            (self.check_expr_as(l, Some(&rt)).bare().clone(), rt)
+        } else if empty(r) && !empty(l) && typed(&lt) {
+            let rt = self.check_expr_as(r, Some(&lt)).bare().clone();
             (lt, rt)
         } else {
             (lt, rt)
