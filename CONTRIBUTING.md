@@ -103,11 +103,11 @@ Work happens in numbered phases. Every phase:
 
 4. **Next phase gets its own chat.** No chaining. No "while I'm here, let me also…" Phase creep is how language projects die.
 
-See [`ROADMAP.md`](./ROADMAP.md) for the phase plan, [`dev-log/`](./dev-log/README.md) for entries since 2026-12-01 and [`dev-log.md`](./dev-log.md) for earlier ones.
+See [`ROADMAP.md`](./ROADMAP.md) for the phase plan, [`dev-log/`](./dev-log/README.md) for entries since 2026-12-01 and [`dev-log.md`](./docs/archive/dev-log.md) for earlier ones.
 
 ### The dev log
 
-One file per entry in [`dev-log/`](./dev-log/README.md), named `YYYY-MM-DD-short-name.md`, so entries from parallel work never conflict. (`dev-log.md` is the archive before 2026-12-01; do not add to it.) Every entry has:
+One file per entry in [`dev-log/`](./dev-log/README.md), named `YYYY-MM-DD-short-name.md`, so entries from parallel work never conflict. (`docs/archive/dev-log.md` is the archive before 2026-12-01; do not add to it.) Every entry has:
 
 - **What changed**: file paths and the shape of the change.
 - **Decisions made**: the fork you hit, the options, the pick, the reason.
@@ -162,9 +162,9 @@ door.
 
 Every new invention ships with:
 
-- A row in the README's invention table and an entry in
-  `docs/reference/invention-catalog.md`, or an explicit update explaining why an
-  existing entry already covers it.
+- A row in the at-a-glance table of `docs/reference/invention-catalog.md` and an
+  entry below it, or an explicit update explaining why an existing entry already
+  covers it.
 - A `corvid tour --topic <name>` demo whose source compiles through the normal
   driver pipeline.
 - A `docs/reference/inventions.md` proof-matrix row with shipped status, runnable command,
@@ -177,11 +177,11 @@ runnable command and a test path.
 
 ### Scope
 
-The feature roadmap lives in [`FEATURES.md`](./FEATURES.md). Before adding a new feature:
+What is planned, and in what order, is on the roadmaps: [`ROADMAP.md`](./ROADMAP.md) and the [backend and AI roadmap](./docs/backend-ai-roadmap.md). Before adding a new feature:
 
-1. Is it on the roadmap? If yes, is it in the current milestone?
-2. If it's not on the roadmap, open a dev-log entry titled `feature-proposal: <name>` with pain / smallest version / which milestone.
-3. Default answer is **no**. Scope discipline is the single most important factor in whether Corvid ships.
+1. Is it on a roadmap? If yes, is it next in the order?
+2. If it is not, write a proposal in [`docs/proposals/`](./docs/proposals/): the pain it removes, the design in a realistic program, the simpler alternatives considered, and what is out of scope.
+3. The default answer is **no**. Scope discipline is the single most important factor in whether Corvid ships.
 
 ### Corvid source style
 

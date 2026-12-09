@@ -5,7 +5,7 @@
 //!   * validates call arities and parameter/return compatibility
 //!   * enforces the approve-before-dangerous invariant
 //!
-//! See `ARCHITECTURE.md` §6 and `FEATURES.md` v0.1.
+//! See `ARCHITECTURE.md` §6.
 
 use crate::errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
 use crate::types::Type;

@@ -1,6 +1,65 @@
 # Invention catalog
 
-Each Corvid invention with its example, specification, tour, roadmap entry, proof and non-scope. The README keeps a short table of these entries; this page holds the full text. The [proof matrix](./inventions.md) lists the same inventions with their tests.
+Each Corvid invention with its example, specification, tour, roadmap entry, proof and non-scope. The table below lists them at a glance; the rest of the page holds the full text. The [proof matrix](./inventions.md) lists the same inventions with their tests.
+
+## At a glance
+
+| Area | Invention | Try it |
+| --- | --- | --- |
+| Safety At Compile Time | [Approve Before Dangerous](#approve-before-dangerous) | `corvid tour --topic approve-gates` |
+| Safety At Compile Time | [Dimensional Effects](#dimensional-effects) | `corvid tour --topic dimensional-effects` |
+| Safety At Compile Time | [`Grounded<T>` Provenance](#groundedt-provenance) | `corvid tour --topic grounded-values` |
+| Safety At Compile Time | [Strict Citation Contracts](#strict-citation-contracts) | `corvid tour --topic strict-citations` |
+| Safety At Compile Time | [Provenance Propagation + `@grounded_pure`](#provenance-propagation--grounded_pure) | `corvid tour --topic provenance-propagation` |
+| Safety At Compile Time | [Compile-Time Budgets](#compile-time-budgets) | `corvid tour --topic cost-budgets` |
+| Safety At Compile Time | [Confidence Gates](#confidence-gates) | `corvid tour --topic confidence-gates` |
+| Safety At Compile Time | [Secrets That Never Reach a Trace, a Prompt or a Log](#secrets-that-never-reach-a-trace-a-prompt-or-a-log) | `corvid tour --topic secrets` |
+| AI-Native Ergonomics | [AI-Native Keywords](#ai-native-keywords) | `corvid tour --topic language-keywords` |
+| AI-Native Ergonomics | [Trace-Aware Evals](#trace-aware-evals) | `corvid tour --topic eval-traces` |
+| AI-Native Ergonomics | [Local Models With Checked Tensors](#local-models-with-checked-tensors) | `corvid tour --topic local-models` |
+| AI-Native Ergonomics | [Malformed Output Cannot Happen](#malformed-output-cannot-happen) | `corvid tour --topic constrained-generation` |
+| AI-Native Ergonomics | [Embeddings That Know Their Model](#embeddings-that-know-their-model) | `corvid tour --topic embeddings` |
+| AI-Native Ergonomics | [Transcripts That Cannot Give Orders](#transcripts-that-cannot-give-orders) | `corvid tour --topic speech-to-text` |
+| AI-Native Ergonomics | [Fan Out Within a Written Limit](#fan-out-within-a-written-limit) | `corvid tour --topic dynamic-fan-out` |
+| AI-Native Ergonomics | [Overnight AI Work, Paid For Once](#overnight-ai-work-paid-for-once) | `corvid tour --topic batch-requests` |
+| AI-Native Ergonomics | [Every Kind of Model, One Declaration](#every-kind-of-model-one-declaration) | `corvid tour --topic every-kind-of-model` |
+| AI-Native Ergonomics | [Replay And Receipts](#replay-and-receipts) | `corvid tour --topic replay-receipts` |
+| AI-Native Ergonomics | [Effect-Audited Skills](#effect-audited-skills) | — |
+| AI-Native Ergonomics | [Typed MCP In One Command](#typed-mcp-in-one-command) | — |
+| AI-Native Ergonomics | [Prompt Injection Is a Compile Error](#prompt-injection-is-a-compile-error) | `corvid tour --topic injection-taint` |
+| AI-Native Ergonomics | [Replay-Safe Secret Access](#replay-safe-secret-access) | `corvid tour --topic replay-safe-secrets` |
+| AI-Native Ergonomics | [Provenance-Keyed Cache](#provenance-keyed-cache) | `corvid tour --topic provenance-cache` |
+| AI-Native Ergonomics | [Governed Cron](#governed-cron) | — |
+| AI-Native Ergonomics | [Replay Quarantine For Durable Jobs](#replay-quarantine-for-durable-jobs) | `corvid tour --topic replay-quarantine` |
+| Adaptive Routing | [Typed Model Routing](#typed-model-routing) | `corvid tour --topic model-routing` |
+| Adaptive Routing | [Progressive Refinement](#progressive-refinement) | `corvid tour --topic progressive-routing` |
+| Adaptive Routing | [Ensemble Voting](#ensemble-voting) | `corvid tour --topic ensemble-voting` |
+| Adaptive Routing | [Jurisdiction And Privacy Routing](#jurisdiction-and-privacy-routing) | `corvid tour --topic privacy-routing` |
+| Streaming | [Streaming Effects](#streaming-effects) | `corvid tour --topic streaming-effects` |
+| Streaming | [Progressive Structured Streams](#progressive-structured-streams) | `corvid tour --topic partial-streams` |
+| Streaming | [Typed Items As The Model Writes Them](#typed-items-as-the-model-writes-them) | `corvid tour --topic typed-item-streams` |
+| Streaming | [Typed Stream Resumption](#typed-stream-resumption) | `corvid tour --topic stream-resume` |
+| Streaming | [Declarative Fan-Out / Fan-In](#declarative-fan-out--fan-in) | `corvid tour --topic stream-fanout` |
+| Verification | [Proof-Carrying Dimension Registry](#proof-carrying-dimension-registry) | `corvid tour --topic effect-registry` |
+| Verification | [Adversarial Bypass Testing](#adversarial-bypass-testing) | `corvid tour --topic adversarial-tests` |
+| Verification | [Executing File-I/O Surface](#executing-file-io-surface) | `corvid tour --topic file-io` |
+| Verification | [Declared HTTP Client](#declared-http-client) | `corvid tour --topic http-client` |
+| Verification | [Executing SQLite Surface](#executing-sqlite-surface) | `corvid tour --topic sqlite` |
+| Verification | [Executing JSON Surface (Opaque + Typed)](#executing-json-surface-opaque--typed) | `corvid tour --topic json` |
+| Verification | [Governed Retrieval](#governed-retrieval) (retired: use typed tables) | `corvid tour --topic governed-retrieval` |
+| Verification | [MCP With Governance](#mcp-with-governance) | — |
+| Verification | [Governed Concurrency](#governed-concurrency) | — |
+| Verification | [Executing Time & Randomness Surface](#executing-time--randomness-surface) | `corvid tour --topic deterministic-time` |
+| Verification | [The Agent Graph, Drawn from the Code](#the-agent-graph-drawn-from-the-code) | `corvid tour --topic agent-graph` |
+| Verification | [Ask the Compiler, Not the Text](#ask-the-compiler-not-the-text) | `corvid tour --topic compiler-questions` |
+| The Application Surface | [Define Once, Get Everything](#define-once-get-everything) | `corvid tour --topic application-surface` |
+| The Complete Application Runtime | [The Backend Proves Its Own Contract, Or Refuses To Start](#the-backend-proves-its-own-contract-or-refuses-to-start) | `corvid tour --topic contract-closure` |
+| The Complete Application Runtime | [Cancel Fast, But Never Past a Point of No Return](#cancel-fast-but-never-past-a-point-of-no-return) | `corvid tour --topic parallel-cancellation` |
+| The Complete Application Runtime | [OAuth Login That's Safe By Construction](#oauth-login-thats-safe-by-construction) | `corvid tour --topic oauth-login` |
+| The Complete Application Runtime | [Protocol-Typed Connectors](#protocol-typed-connectors) | `corvid tour --topic connectors` |
+| The Complete Application Runtime | [Verified Provider Protocols](#verified-provider-protocols) | `corvid tour --topic verified-provider-protocols` |
+| The Complete Application Runtime | [Typed Tables With Revision-Checked Writes](#typed-tables-with-revision-checked-writes) | `corvid tour --topic tables` |
+| The Complete Application Runtime | [One Action for People and Assistants](#shared-actions) | `corvid tour --topic shared-actions` |
 
 ## Verifiable Launch Surface
 

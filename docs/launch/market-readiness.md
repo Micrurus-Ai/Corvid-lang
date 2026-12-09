@@ -136,6 +136,9 @@ Possible only because one compiler sees the frontend, the backend and the AI. Ea
 
 Lead with: "The language for building AI apps you can trust: one program, one compiler, from the button to the model." Demo items 57, 51 and 52 and the cross-tier calc validation first. Do not claim "general-purpose language" or "single native binary" until items 44, 45 and 46 land; `corvid claim audit` must enforce this.
 
+- [x] The README leads with building the whole application (2026-12-09, the owner's text): one program for the interface, the backend, the database and the AI, with safety as one of eight reasons and not the frame.
+- [ ] **The claim inventory does not carry the README's claims.** `corvid claim audit` reads `docs/meta/launch-claim-audit.md`, which was written for the old front page. Each sentence under "Why developers choose Corvid" and each row of the comparison table needs a row there with its evidence, and the two phrases above ("general-purpose language", "single native binary") need a check that fails if the README uses them before items 44, 45 and 46 land.
+
 ## What already works, and must not break
 
 All tour demos type-check. 12 of 14 deliberately unsafe programs are rejected (approval, budgets including loops and fan-out, confidence, taint, secrets in prompts and returns, exhaustiveness, refinements, Postgres passwords in source). Replay is exact and detects divergence. Native and interpreter results match on shared programs. Serve, actions, revision conflicts, validation, streaming, OpenAPI, the app contract, the TypeScript client and the SDKs all work. Each is added as a regression test where it is not already covered.
