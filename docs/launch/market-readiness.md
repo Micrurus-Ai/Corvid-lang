@@ -43,7 +43,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 ### Broken features and promises
 
 - [ ] **5. The flagship demos need real Google credentials.** `corvid serve` refuses a program with an `identity` block until `CORVID_OAUTH_GOOGLE_CLIENT_ID` is set, which blocks the README's main example (`examples/project_board`), every approval route and every assistant (MCP) feature in local development. Add a built-in local development sign-in (pick a user and role on a local page), available only in dev mode and refused in production builds.
-- [ ] **6. `corvid verify --corpus` fails on any project of several modules.** It checks each file without resolving imports. It also reported an agent's `@budget` as unbounded where `corvid check` accepted it, and prints raw Rust debug structs. Resolve imports as `corvid check` does, and print readable errors.
+- [x] **6. `corvid verify --corpus` fails on any project of several modules.** Fixed 2026-12-09: the verifier compiles through the pipeline `corvid check` uses (imports, `corvid.toml`, the checker's effect registry), skips files with no agent as modules, and prints compile errors in words. It checks each file without resolving imports. It also reported an agent's `@budget` as unbounded where `corvid check` accepted it, and prints raw Rust debug structs. Resolve imports as `corvid check` does, and print readable errors.
 - [ ] **7. File I/O fails silently under `corvid test`.** `io_write_text` / `io_read_text` work under `corvid run` and return an error in tests, with no file written and nothing explaining why. If tests sandbox the filesystem, document it and say so in the failure; otherwise fix it.
 - [ ] **8. Grounded values can be laundered by concatenation.**
 
