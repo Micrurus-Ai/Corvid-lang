@@ -1096,21 +1096,11 @@ impl Runtime {
 
     /// Record one model call's usage everywhere it is read: the usage
     /// ledger, the trace's `llm.usage` event (which derived lineage and
-    /// `corvid observe` read), and the active cost observations. Every
-    /// live model call, whole or streamed, records through here once,
-    /// just before its result is traced. Returns the call's cost.
-    pub(crate) fn record_model_usage(
-        &self,
-        prompt: &str,
-        actual_model: &str,
-        adapter: Option<String>,
-        usage: crate::llm::TokenUsage,
-    ) -> corvid_decimal::Decimal {
-        self.record_model_usage_for(prompt, actual_model, adapter, usage, false)
-    }
-
-    /// [`Self::record_model_usage`] for a call sent ordinarily or, with
-    /// `batch`, through the provider's batch API, priced at its batch prices.
+    /// `corvid observe` read), and the active cost observations, for a call
+    /// sent ordinarily or, with `batch`, through the provider's batch API,
+    /// priced at its batch prices. Every live whole call records through
+    /// here once, just before its result is traced; a streamed call through
+    /// [`Self::record_stream_usage`]. Returns the call's cost.
     pub(crate) fn record_model_usage_for(
         &self,
         prompt: &str,
@@ -1119,7 +1109,25 @@ impl Runtime {
         usage: crate::llm::TokenUsage,
         batch: bool,
     ) -> corvid_decimal::Decimal {
-        self.record_usage(prompt, actual_model, adapter, usage, batch, false)
+        self.record_usage(prompt, actual_model, adapter, usage, batch, false, false)
+    }
+
+    /// Record a streamed call when its stream is recorded, however it ended
+    /// (stream budgets SB-1): tokens the provider did not report are bounded
+    /// by the prompt's and the received text's bytes ([`bounded_usage`]),
+    /// so the call's cost is an upper bound, charged to the budgets open,
+    /// never $0.
+    pub(crate) fn record_stream_usage(
+        &self,
+        prompt: &str,
+        actual_model: &str,
+        usage: crate::llm::TokenUsage,
+        prompt_bytes: u64,
+        reply_bytes: u64,
+    ) -> corvid_decimal::Decimal {
+        let (usage, bounded) = bounded_usage(usage, prompt_bytes, reply_bytes);
+        let adapter = self.llms.adapter_name_for_model(actual_model);
+        self.record_usage(prompt, actual_model, adapter, usage, false, false, bounded)
     }
 
     /// Record a call a durable job's journal served (batch requests BR-1):
@@ -1136,7 +1144,7 @@ impl Runtime {
         usage: crate::llm::TokenUsage,
         batch: bool,
     ) -> corvid_decimal::Decimal {
-        self.record_usage(prompt, actual_model, adapter, usage, batch, true)
+        self.record_usage(prompt, actual_model, adapter, usage, batch, true, false)
     }
 
     fn record_usage(
@@ -1147,6 +1155,7 @@ impl Runtime {
         usage: crate::llm::TokenUsage,
         batch: bool,
         journaled: bool,
+        bounded: bool,
     ) -> corvid_decimal::Decimal {
         let cost = self.model_call_cost_for(actual_model, usage, batch);
         let cost_usd = cost.as_ref().map_or(corvid_decimal::Decimal::ZERO, |cost| *cost);
@@ -1159,7 +1168,10 @@ impl Runtime {
         // counted, so it is unknown too, never a known $0.
         let billed = self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed);
         let unreported = usage.prompt_tokens == 0 && usage.completion_tokens == 0 && usage.total_tokens == 0;
-        let cost_known = cost.is_ok() && (!billed || (prices.is_some() && !unreported));
+        // Tokens bounded by bytes give a billed call an upper bound, not a
+        // known cost; a provider that bills nothing costs a known $0 still.
+        let cost_known = cost.is_ok() && (!billed || (prices.is_some() && !unreported && !bounded));
+        let cost_bounded = bounded && billed && prices.is_some() && cost.is_ok();
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
         let privacy_tier = model_metadata.and_then(|model| model.privacy_tier.clone());
@@ -1178,6 +1190,7 @@ impl Runtime {
             cache_write_tokens: usage.cache_write_tokens as u64,
             cost_usd,
             cost_known,
+            cost_bounded,
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
         if !journaled {
@@ -1201,6 +1214,7 @@ impl Runtime {
                 "journaled": journaled,
                 "journal_cost_usd": journaled.then(|| crate::lineage::amount_json(usage_record.cost_usd)),
                 "cost_known": usage_record.cost_known,
+                "cost_bounded": usage_record.cost_bounded,
                 "prices": prices.map(|prices| prices.per_million_json()),
                 "currency": "USD",
                 "unit": "token",
@@ -1342,6 +1356,7 @@ impl Runtime {
             prompt: req.prompt.clone(),
             model: req.model.clone(),
             model_version: trace_model_version,
+            prompt_bytes: req.rendered.len() as u64,
             text: String::new(),
             bounds: Vec::new(),
             finished: false,
@@ -1367,12 +1382,7 @@ impl Runtime {
                                     return Some((Err(error), (inner, rec, journal_label)));
                                 }
                             }
-                            rec.runtime.record_model_usage(
-                                &rec.prompt,
-                                &rec.model,
-                                rec.runtime.llms.adapter_name_for_model(&rec.model),
-                                usage,
-                            );
+                            rec.runtime.record_stream_usage(&rec.prompt, &rec.model, usage, rec.prompt_bytes, rec.text.len() as u64);
                             let tracer = &rec.runtime.tracer;
                             if tracer.is_enabled() {
                                 tracer.emit(TraceEvent::LlmResult {
@@ -1409,12 +1419,7 @@ impl Runtime {
                                 return Some((Err(error), (inner, rec, journal_label)));
                             }
                         }
-                        rec.runtime.record_model_usage(
-                            &rec.prompt,
-                            &rec.model,
-                            rec.runtime.llms.adapter_name_for_model(&rec.model),
-                            crate::llm::TokenUsage::default(),
-                        );
+                        rec.runtime.record_stream_usage(&rec.prompt, &rec.model, crate::llm::TokenUsage::default(), rec.prompt_bytes, rec.text.len() as u64);
                         let tracer = &rec.runtime.tracer;
                         if tracer.is_enabled() {
                             tracer.emit(TraceEvent::LlmResult {
@@ -1980,6 +1985,42 @@ impl Runtime {
     }
 }
 
+/// `usage` with the tokens a provider did not report bounded by bytes: the
+/// prompt's `prompt_bytes` and the reply's `reply_bytes`. Every supported
+/// tokenizer makes at most one token per byte, so a budget charged from the
+/// result is never charged less than the call cost, which a
+/// characters-over-four estimate could be four times under. The `bool` says
+/// whether any count was bounded. The one rule a whole call's charge on the
+/// interpreter and a stream's record on both tiers use (stream budgets
+/// SB-1).
+pub fn bounded_usage(usage: crate::llm::TokenUsage, prompt_bytes: u64, reply_bytes: u64) -> (crate::llm::TokenUsage, bool) {
+    let mut bounded = false;
+    let prompt_tokens = if usage.prompt_tokens > 0 {
+        usage.prompt_tokens as u64
+    } else {
+        bounded = prompt_bytes > 0;
+        prompt_bytes
+    };
+    let completion_tokens = if usage.completion_tokens > 0 {
+        usage.completion_tokens as u64
+    } else if usage.total_tokens > usage.prompt_tokens {
+        (usage.total_tokens - usage.prompt_tokens) as u64
+    } else if usage.total_tokens > 0 {
+        usage.total_tokens as u64
+    } else {
+        bounded |= reply_bytes > 0;
+        reply_bytes
+    };
+    let usage = crate::llm::TokenUsage {
+        prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
+        completion_tokens: u32::try_from(completion_tokens).unwrap_or(u32::MAX),
+        total_tokens: 0,
+        cache_read_tokens: usage.cache_read_tokens,
+        cache_write_tokens: usage.cache_write_tokens,
+    };
+    (usage, bounded)
+}
+
 /// A rough count of the tokens in `text`, a quarter of its characters
 /// (at least 1 when it is not empty): what model selection, costs and
 /// fallbacks estimate with before a provider reports the real count. The
@@ -2432,7 +2473,7 @@ fn db_query_rows_to_envelope(rows: &crate::db::DbQueryRows) -> serde_json::Value
 /// that breaks or returns, a client that disconnects) is dropped
 /// unfinished: its record then writes what was received as the call's
 /// result, with the chunk boundaries so far, so the run replays, and
-/// records the call in the usage ledger. Without it the trace held a call
+/// records the call in the usage ledger at an upper bound of its cost. Without it the trace held a call
 /// with no result, replaying the run failed, and the ledger had no entry
 /// for a request the provider had answered in part.
 struct StreamRecording {
@@ -2440,6 +2481,9 @@ struct StreamRecording {
     prompt: String,
     model: String,
     model_version: Option<String>,
+    /// The rendered prompt's bytes, which bound its tokens when the
+    /// provider reports none (stream budgets SB-1).
+    prompt_bytes: u64,
     text: String,
     bounds: Vec<u64>,
     /// Set when the stream ended or failed, each of which records (or,
@@ -2453,15 +2497,11 @@ impl Drop for StreamRecording {
             return;
         }
         // The provider reports a stream's tokens on its last chunk, which
-        // never came. The call is recorded with none, as a stream that
-        // ends without a count is: for a billed provider that is a call
-        // whose cost is unknown, never a call that did not happen.
-        self.runtime.record_model_usage(
-            &self.prompt,
-            &self.model,
-            self.runtime.llms.adapter_name_for_model(&self.model),
-            crate::llm::TokenUsage::default(),
-        );
+        // never came. They are bounded by the prompt's and the received
+        // text's bytes, so the call is recorded, and charged to the budgets
+        // open, at an upper bound of its cost: never $0, never a call that
+        // did not happen (stream budgets SB-1).
+        self.runtime.record_stream_usage(&self.prompt, &self.model, crate::llm::TokenUsage::default(), self.prompt_bytes, self.text.len() as u64);
         let tracer = &self.runtime.tracer;
         if tracer.is_enabled() {
             tracer.emit(TraceEvent::LlmResult {

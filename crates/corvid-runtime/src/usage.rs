@@ -25,6 +25,11 @@ pub struct LlmUsageRecord {
     /// provider bills nothing. An unpriced call to a billed provider's model
     /// costs an unknown amount, never $0 (model prices MP-3).
     pub cost_known: bool,
+    /// The provider reported no tokens, so they were bounded by bytes (the
+    /// prompt's and the reply's): `cost_usd` is then an upper bound, which a
+    /// budget is charged, never $0 (stream budgets SB-1). `cost_known` stays
+    /// false: no provider said.
+    pub cost_bounded: bool,
     pub local: bool,
 }
 
@@ -131,6 +136,7 @@ mod tests {
             cache_write_tokens: 0,
             cost_usd: money("0.25"),
             cost_known: true,
+            cost_bounded: false,
             local: false,
         });
         ledger.record(LlmUsageRecord {
@@ -147,6 +153,7 @@ mod tests {
             cache_write_tokens: 0,
             cost_usd: Decimal::ZERO,
             cost_known: true,
+            cost_bounded: false,
             local: true,
         });
 
@@ -177,6 +184,7 @@ mod tests {
             cache_write_tokens: 0,
             cost_usd,
             cost_known,
+            cost_bounded: false,
             local: false,
         };
         ledger.record(call(money("0.25"), true));
@@ -208,6 +216,7 @@ mod tests {
                 cache_write_tokens: 0,
                 cost_usd: money("0.00045"),
                 cost_known: true,
+                cost_bounded: false,
                 local: false,
             });
         }

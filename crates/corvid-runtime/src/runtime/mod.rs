@@ -45,7 +45,7 @@ pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
 pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
-pub use llm_dispatch::{estimate_tokens, is_native_runtime_tool, is_stdlib_secret_value_tool, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
+pub use llm_dispatch::{bounded_usage, estimate_tokens, is_native_runtime_tool, is_stdlib_secret_value_tool, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
 
 mod builder;
 mod connector_dispatch;

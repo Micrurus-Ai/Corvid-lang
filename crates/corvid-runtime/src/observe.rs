@@ -174,6 +174,7 @@ mod tests {
                 cache_write_tokens: 0,
                 cost_usd: Decimal::parse("0.30").unwrap(),
                 cost_known: true,
+                cost_bounded: false,
                 local: false,
             },
             LlmUsageRecord {
@@ -190,6 +191,7 @@ mod tests {
                 cache_write_tokens: 0,
                 cost_usd: Decimal::ZERO,
                 cost_known: true,
+                cost_bounded: false,
                 local: true,
             },
         ];
