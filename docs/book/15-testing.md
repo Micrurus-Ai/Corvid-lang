@@ -58,6 +58,10 @@ test handles_sample_amount:
     assert refund_allowed(amount) == true
 ```
 
+## Files and the outside world
+
+A test runs with the project's `corvid.toml`, as `corvid run` does: the file root (`[io] root`), the HTTP allowlist, the embedder and the MCP servers are the same. Tests are not sandboxed, so a test that calls `io_write_text` writes under the project's file root. A project with no `[io] root` refuses file calls in a test as in a run, and the call answers an `Err` that names the setting.
+
 ## Trace-bound tests
 
 A test can bind a recorded trace with `from_trace` — the runner
