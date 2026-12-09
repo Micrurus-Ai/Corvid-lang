@@ -56,6 +56,9 @@ pub enum TypeErrorKind {
     /// `Color.Blue` or `Color.Shade(3)`: a variant written through its
     /// type's name. A variant is written on its own; `write` is the form.
     VariantThroughItsType { type_name: String, variant: String, write: String },
+    /// `lib.Blue` in a pattern, where no sum type of the module imported
+    /// as `lib` has a variant `Blue`.
+    ModuleHasNoVariant { alias: String, name: String },
 
     /// `T.from_json(text)` or `value.to_json()` on a type that has no
     /// public JSON form, or whose JSON form would drop a guarantee
@@ -860,6 +863,7 @@ impl TypeErrorKind {
             Self::NotAStruct { .. } => "E0204",
             Self::TypeAsValue { .. } => "E0205",
             Self::VariantThroughItsType { .. } => "E0265",
+            Self::ModuleHasNoVariant { .. } => "E0266",
             Self::NoJsonForm { .. } => "E0407",
             Self::RetiredJsonDecoderTool { .. } => "E0409",
             Self::RegexPatternNotLiteral { .. } => "E0501",
@@ -1079,6 +1083,9 @@ impl TypeErrorKind {
             }
             Self::VariantThroughItsType { type_name, variant, write } => {
                 format!("`{type_name}.{variant}` is not how a variant is written: write `{write}`")
+            }
+            Self::ModuleHasNoVariant { alias, name } => {
+                format!("no sum type in the module imported as `{alias}` has a variant named `{name}`")
             }
             Self::NoJsonForm { method, ty, reason, .. } => {
                 format!("`{method}` is not available for `{ty}`: {reason}")
@@ -1804,6 +1811,9 @@ impl TypeErrorKind {
             ),
             Self::TypeAsValue { name } => Some(format!(
                 "to create a value of type `{name}`, call a tool or prompt that returns one"
+            )),
+            Self::ModuleHasNoVariant { alias, .. } => Some(format!(
+                "a pattern written `{alias}.Name` tests for a variant of a public sum type that module declares; check the spelling against the type's declaration"
             )),
             Self::VariantThroughItsType { type_name, variant, .. } => Some(format!(
                 "a variant is written on its own, in the file that declares `{type_name}` and in a file that imports it with `use`: `{variant}` is in scope wherever `{type_name}` is"

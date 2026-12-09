@@ -901,6 +901,8 @@ pattern           ::= literal_pattern
                     | IDENT                                  # binding or unit variant
                     | IDENT '@' pattern                      # bind + narrow
                     | IDENT '(' pattern (',' pattern)* ')'   # variant / Some / Ok / Err
+                    | IDENT '.' IDENT                        # unit variant through a module: lib.Red
+                    | IDENT '.' IDENT '(' pattern (',' pattern)* ')'   # lib.Shade(n)
                     | IDENT '{' field_pattern (',' field_pattern)* (',' '..')? '}'
 
 literal_pattern   ::= literal | '-' INT | '-' FLOAT

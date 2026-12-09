@@ -217,6 +217,34 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
+            // `lib.Red`: a variant of a sum type the module declares.
+            Pattern::Name { name, module: Some(alias), .. } => {
+                if let Some(found) = self.module_variant_pattern(alias, name) {
+                    self.check_variant_owner_is(&found.owner, &name.name, scrut_ty, name.span);
+                }
+            }
+            // `lib.Shade(n)`: its fields are read in the module.
+            Pattern::Variant { name, module: Some(alias), args, span } => {
+                let field_tys: Vec<Type> = match self.module_variant_pattern(alias, name) {
+                    Some(found) => {
+                        self.check_variant_owner_is(&found.owner, &name.name, scrut_ty, name.span);
+                        let field_tys: Vec<Type> =
+                            found.variant.fields.iter().map(|field| self.field_type_in(&field.ty, found.module)).collect();
+                        if args.len() != field_tys.len() {
+                            self.errors.push(TypeError::new(
+                                TypeErrorKind::ArityMismatch { callee: name.name.clone(), expected: field_tys.len(), got: args.len() },
+                                *span,
+                            ));
+                        }
+                        field_tys
+                    }
+                    None => Vec::new(),
+                };
+                // A field with no known type still binds its names.
+                for (index, arg) in args.iter().enumerate() {
+                    self.check_pattern_in(arg, field_tys.get(index).unwrap_or(&Type::Unknown), grounded);
+                }
+            }
             Pattern::Name { name, .. } => {
                 match self.bindings.get(&name.span) {
                     // Unit-variant pattern: verify it belongs to the
@@ -268,7 +296,7 @@ impl<'a> Checker<'a> {
                 }
                 self.check_pattern_in(inner, scrut_ty, grounded);
             }
-            Pattern::Variant { name, args, span } => {
+            Pattern::Variant { name, args, span, .. } => {
                 match self.bindings.get(&name.span).cloned() {
                     Some(Binding::Decl(def_id)) => {
                         self.check_variant_pattern_owner(def_id, scrut_ty, name.span);
@@ -453,14 +481,20 @@ impl<'a> Checker<'a> {
         let Some(owner) = self.variant_of(variant_id).map(|found| found.owner) else {
             return;
         };
+        let variant = self.symbols.get(variant_id).name.clone();
+        self.check_variant_owner_is(&owner, &variant, scrut_ty, span);
+    }
+
+    /// A variant pattern must belong to the scrutinee's sum type.
+    fn check_variant_owner_is(&mut self, owner: &Type, variant: &str, scrut_ty: &Type, span: Span) {
         match scrut_ty {
-            scrutinee if *scrutinee == owner => {}
+            scrutinee if scrutinee == owner => {}
             Type::Unknown => {}
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: self.type_name(&other),
-                        got: self.symbols.get(variant_id).name.clone(),
+                        got: variant.to_string(),
                         context: "variant pattern".into(),
                     },
                     span,
@@ -616,6 +650,8 @@ impl<'a> Checker<'a> {
     /// variant, return its name.
     fn irrefutably_covered_variant(&self, pattern: &Pattern) -> Option<String> {
         match pattern {
+            // `lib.Red`, once the checker found it in the module.
+            Pattern::Name { name, module: Some(_), .. } => self.imported_calls.contains_key(&name.span).then(|| name.name.clone()),
             Pattern::Name { name, .. } => {
                 if let Some(Binding::Decl(id)) = self.bindings.get(&name.span) {
                     if self.is_variant(*id) {

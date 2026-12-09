@@ -290,6 +290,38 @@ agent main() -> Bool:
     assert_both_targets_without_leaks(&main);
 }
 
+/// `r.Found(...)` and `r.Empty` build and match the module's variants on
+/// both tiers, as the module's own code does.
+#[test]
+fn variants_written_through_a_module_run_on_both_tiers() {
+    let dir = tempdir().unwrap();
+    let main = dir.path().join("main.cor");
+    std::fs::write(dir.path().join("readings.cor"), r#"
+public type Entry:
+    value: Int
+    label: String
+
+public type Reading:
+    | Empty
+    | Found(item: Entry, weight: Int)
+"#).unwrap();
+    std::fs::write(&main, r#"
+import "./readings" as r
+
+fn weigh(reading: r.Reading) -> Int:
+    return match reading:
+        r.Found(item, weight) if weight > 1 -> item.value + weight
+        r.Found(_, _) -> 0
+        r.Empty -> -1
+
+agent main() -> Bool:
+    found = r.Found(r.Entry(7, "fo" + "und"), 8)
+    same = found == r.Found(r.Entry(7, "found"), 8) and r.Empty == r.Empty and found != r.Empty
+    return same and weigh(found) == 15 and weigh(r.Found(r.Entry(1, "one"), 1)) == 0 and weigh(r.Empty) == -1
+"#).unwrap();
+    assert_both_targets_without_leaks(&main);
+}
+
 #[test]
 fn nested_relative_imports_resolve_and_report_boundary_errors() {
     let dir = tempdir().unwrap();

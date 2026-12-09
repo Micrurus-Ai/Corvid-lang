@@ -1425,6 +1425,13 @@ impl<'a> Checker<'a> {
             }
             return Type::Unknown;
         };
+        self.check_variant_fields(found, name, args)
+    }
+
+    /// The arguments of a variant construction against the variant's
+    /// declared fields; answers the owning sum type. One check for
+    /// `Shade(3)` and for `lib.Shade(3)`.
+    pub(super) fn check_variant_fields(&mut self, found: super::sum_variants::VariantOf<'a>, name: &str, args: &[Expr]) -> Type {
         let (variant, declared_in, owner) = (found.variant, found.module, found.owner);
         if args.len() != variant.fields.len() {
             self.errors.push(TypeError::new(

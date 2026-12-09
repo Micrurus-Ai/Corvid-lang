@@ -495,6 +495,7 @@ fn struct_literal_to_pattern(expr: Expr) -> Result<corvid_ast::Pattern, ParseErr
             None => None, // shorthand binds the field name
             Some(Expr::Ident { name: bind, span }) => Some(Pattern::Name {
                 name: bind,
+                module: None,
                 span,
             }),
             Some(other) => {

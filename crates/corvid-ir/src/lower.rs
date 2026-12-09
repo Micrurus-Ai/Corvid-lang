@@ -1824,6 +1824,15 @@ impl<'a> Lowerer<'a> {
                     self.lower_call(callee, args)
                 }
             }
+            // `lib.Red`: a unit variant of a sum type the module declares.
+            Expr::FieldAccess { field, .. } if self.module_variant(&e.span()).is_some() => {
+                let (def_id, variant_index) = self.module_variant(&e.span()).expect("checked by the guard");
+                IrExprKind::Call {
+                    kind: IrCallKind::EnumConstructor { def_id, variant_index },
+                    callee_name: field.name.clone(),
+                    args: Vec::new(),
+                }
+            }
             Expr::FieldAccess { target, field, .. } => IrExprKind::FieldAccess {
                 target: Box::new(self.lower_expr(target)),
                 field: field.name.clone(),
@@ -2070,6 +2079,10 @@ impl<'a> Lowerer<'a> {
                     corvid_types::duration_literal_value(count, unit).unwrap_or(corvid_time::Duration::ZERO),
                 ),
             }),
+            Pattern::Name { name, module: Some(_), .. } => self.module_variant_pattern(name, Vec::new()),
+            Pattern::Variant { name, module: Some(_), args, .. } => {
+                self.module_variant_pattern(name, args.iter().map(|arg| self.lower_pattern(arg)).collect())
+            }
             Pattern::Name { name, .. } => match self.bindings.get(&name.span) {
                 Some(Binding::Decl(def_id)) => {
                     let (owner, idx) = self.variant_owner(def_id);
@@ -3041,11 +3054,33 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// The sum type and variant index the checker recorded at `span`
+    /// for a variant written through a module: `lib.Red`.
+    fn module_variant(&self, span: &Span) -> Option<(DefId, u32)> {
+        let target = self.imported_calls.get(span)?;
+        match target.kind {
+            ImportedCallKind::Variant { index } => Some((self.remap_imported_target(target), index)),
+            _ => None,
+        }
+    }
+
+    /// `lib.Red` or `lib.Shade(n)` as a pattern. Both tiers match it by
+    /// the declaring type's merged id and the variant's index, as they
+    /// match a variant of this file.
+    fn module_variant_pattern(&self, name: &Ident, args: Vec<IrPattern>) -> IrPattern {
+        match self.module_variant(&name.span) {
+            Some((owner, variant_index)) => IrPattern::Variant { owner, variant_index, variant_name: name.name.clone(), args },
+            // Unreachable for a program that checked.
+            None => IrPattern::Wildcard,
+        }
+    }
+
     fn try_imported_call(&self, callee: &Expr, field: &Ident, args: &[Expr]) -> Option<IrExprKind> {
         let target = self.imported_calls.get(&callee.span())?;
         let def_id = self.remap_imported_target(target);
         let kind = match target.kind {
             ImportedCallKind::Type => IrCallKind::StructConstructor { def_id },
+            ImportedCallKind::Variant { index } => IrCallKind::EnumConstructor { def_id, variant_index: index },
             ImportedCallKind::Tool => IrCallKind::Tool {
                 def_id,
                 effect: Effect::Safe,
@@ -3093,6 +3128,7 @@ impl<'a> Lowerer<'a> {
         let def_id = self.remap_imported_target(target);
         let kind = match target.kind {
             ImportedCallKind::Type => IrCallKind::StructConstructor { def_id },
+            ImportedCallKind::Variant { index } => IrCallKind::EnumConstructor { def_id, variant_index: index },
             ImportedCallKind::Tool => IrCallKind::Tool {
                 def_id,
                 effect: Effect::Safe,

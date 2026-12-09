@@ -547,6 +547,22 @@ impl<'a> Checker<'a> {
     pub(super) fn check_field(&mut self, target: &Expr, field: &Ident, span: Span) -> Type {
         if let (Expr::Ident { name, .. }, Some(modules)) = (target, self.module_resolution) {
             if matches!(self.bindings.get(&name.span), Some(Binding::Decl(id)) if self.symbols.get(*id).kind == DeclKind::Import) {
+                // `lib.Red`: a variant of a public sum type of the module.
+                if let Some((found, target)) = self.variant_in_module(&name.name, &field.name) {
+                    self.imported_calls.insert(span, target);
+                    if !found.variant.fields.is_empty() {
+                        self.errors.push(TypeError::new(
+                            TypeErrorKind::NotCallable {
+                                got: format!(
+                                    "bare reference to variant `{}.{}` — it carries {} field(s); construct it with `{}.{}(...)`",
+                                    name.name, field.name, found.variant.fields.len(), name.name, field.name,
+                                ),
+                            },
+                            span,
+                        ));
+                    }
+                    return found.owner;
+                }
                 match modules.lookup_member(&name.name, &field.name) {
                     corvid_resolve::ModuleLookup::Found { module, export } => {
                         if let Some(ty) = self.imported_fn_value(module, export.def_id, span) {
@@ -555,7 +571,7 @@ impl<'a> Checker<'a> {
                     }
                     corvid_resolve::ModuleLookup::Private => {
                         self.errors.push(TypeError::new(TypeErrorKind::ImportedDeclIsPrivate {
-                            alias: name.name.clone(), name: field.name.clone(),
+                            alias: name.name.clone(), name: self.private_member_name(&name.name, &field.name),
                         }, span));
                         return Type::Unknown;
                     }

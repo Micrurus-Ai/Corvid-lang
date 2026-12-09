@@ -417,6 +417,12 @@ impl<'a> Checker<'a> {
             return Some(Type::Unknown);
         };
 
+        // `lib.Shade(3)`: a variant of a public sum type of the module.
+        if let Some((found, target)) = self.variant_in_module(&alias.name, &field.name) {
+            self.imported_calls.insert(callee_span, target);
+            return Some(self.check_variant_fields(found, &field.name, args));
+        }
+
         match modules.lookup_member(&alias.name, &field.name) {
             ModuleLookup::Found { module, export } => {
                 let target = ImportedCallTarget {
@@ -458,7 +464,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::ImportedDeclIsPrivate {
                         alias: alias.name.clone(),
-                        name: field.name.clone(),
+                        name: self.private_member_name(&alias.name, &field.name),
                     },
                     callee_span,
                 ));
