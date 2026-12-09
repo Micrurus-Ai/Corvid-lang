@@ -422,3 +422,21 @@ fn a_step_after_non_ascii_text_on_its_line_is_located_by_characters() {
     assert_eq!((step.location.line, step.location.column), (5, column), "characters, not bytes: {:?}", step.location);
     assert_ne!(column, line.find("describe").unwrap() + 1, "the line has multi-byte characters before the step");
 }
+
+/// `corvid graph` reads a program that uses the variants of a sum type it
+/// imported with `use` (market readiness, item 2). It resolved the file
+/// alone, so such a program was refused with "not a variant in scope"
+/// though `corvid check` accepted it.
+#[test]
+fn a_program_using_imported_variants_has_a_graph() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("colors.cor"), "public type Color:\n    | Red\n    | Shade(n: Int)\n").expect("write module");
+    let source = "import \"./colors\" use Color\n\nagent main(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        Shade(n) -> \"shade \" + n.to_string()\n";
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, source).expect("write main");
+    match agent_graph(source, &path, None, None) {
+        Ok(graph) => assert!(!graph.entries.is_empty()),
+        Err(AgentGraphError::Diagnostics(found)) => panic!("{:#?}", found.iter().map(|d| &d.message).collect::<Vec<_>>()),
+        Err(_) => panic!("the graph was not built"),
+    }
+}

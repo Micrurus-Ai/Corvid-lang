@@ -599,6 +599,10 @@ pub(super) fn define_agent(
     func_ids_by_def: &HashMap<DefId, FuncId>,
     runtime: &RuntimeFuncs,
 ) -> Result<(), CodegenError> {
+    // A run-time error in this agent is given a line when its spans are
+    // offsets into the root file: not an imported module's agent, and
+    // not one the compiler lifted out of another.
+    runtime.line_known.set(!runtime.module_agents.contains(&agent.name) && !agent.name.starts_with("__corvid_"));
     let mut ctx = Context::new();
     ctx.func = Function::with_name_signature(
         UserFuncName::user(0, func_id.as_u32()),

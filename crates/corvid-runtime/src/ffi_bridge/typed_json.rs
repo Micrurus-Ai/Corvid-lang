@@ -119,6 +119,25 @@ pub(crate) unsafe fn native_value_to_json(value: i64, plan: *const u8, plan_len:
     corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
 }
 
+/// [`native_value_from_json_checked`] keeping the decoder's whole error,
+/// with the place in `json` it refused: a built server's route runner words
+/// a refused request field from it as `corvid serve` does (native route
+/// handlers NR-1).
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn native_value_from_json_located(
+    json: &J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> Result<i64, JsonDecodeError> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::decode(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+}
+
 /// A model's reply to a native prompt, read as the plan's root type with
 /// the public mapping, as the interpreter's prompt reads it
 /// (`corvid_public_json::model_reply`, then the decoder ignoring

@@ -78,7 +78,7 @@ impl<'s> UseSearch<'s> {
     pub fn new(source: &'s str, source_path: &Path) -> Result<Self, String> {
         let tokens = corvid_syntax::lex(source).map_err(|_| "the program does not lex; call `check`".to_string())?;
         let (file, _) = corvid_syntax::parse_file(&tokens);
-        let resolved = corvid_resolve::resolve(&file);
+        let resolved = crate::modules::resolve_at_path(&file, source_path, &|_| None);
         let (modules, _, _) = crate::modules::resolve_module_graph(&file, source_path, &|_| None);
         let root_path = source_path.canonicalize().unwrap_or_else(|_| source_path.to_path_buf());
         Ok(Self { source, root_path, file, resolved, modules })

@@ -77,33 +77,22 @@ pub(crate) fn urlencoded_value(
     source: &str,
 ) -> Result<Value, String> {
     use corvid_types::text_parameters::QueryFieldShape;
+    use corvid_public_json::request_text::{field_cannot_be_text, field_text_refused, field_texts, FieldTexts};
     let plain = |ty: &Type| corvid_vm::public_json::has_plain_variants(ty, types_by_id);
-    let read = |raw: &str, ty: &Type| {
-        coerce_str_to_value(raw, ty, types_by_id).map_err(|e| format!("{source} param `{name}`: {e}"))
-    };
-    let values = given.get(name).map(Vec::as_slice).unwrap_or(&[]);
-    let once = || -> Result<Option<String>, String> {
-        match values {
-            [] => Ok(None),
-            [one] => Ok(Some(one.clone())),
-            _ => Err(format!("{source} param `{name}` is given {} times, but holds one value", values.len())),
+    let read = |raw: &str, ty: &Type| coerce_str_to_value(raw, ty, types_by_id).map_err(|e| field_text_refused(source, name, &e));
+    let given = given.get(name).map(Vec::as_slice).unwrap_or(&[]);
+    let shape = corvid_types::text_parameters::query_field_shape(ty, &plain).ok_or_else(|| field_cannot_be_text(source, name))?;
+    match (field_texts(given, shape, source, name)?, ty) {
+        (FieldTexts::One(raw), Type::Option(inner)) if matches!(shape, QueryFieldShape::Optional(_)) => {
+            Ok(Value::OptionSome(corvid_vm::value::BoxedValue::new(read(raw, inner)?)))
         }
-    };
-    let cannot = || format!("{source} param `{name}` has a type a query string cannot carry");
-    match (corvid_types::text_parameters::query_field_shape(ty, &plain).ok_or_else(cannot)?, ty) {
-        (QueryFieldShape::One(_), ty) => {
-            let raw = once()?.ok_or_else(|| format!("missing {source} param `{name}`"))?;
-            read(&raw, ty)
-        }
-        (QueryFieldShape::Optional(_), Type::Option(inner)) => Ok(match once()? {
-            Some(raw) => Value::OptionSome(corvid_vm::value::BoxedValue::new(read(&raw, inner)?)),
-            None => Value::OptionNone,
-        }),
-        (QueryFieldShape::Repeated(_), Type::List(inner)) => {
+        (FieldTexts::One(raw), ty) => read(raw, ty),
+        (FieldTexts::Absent, _) => Ok(Value::OptionNone),
+        (FieldTexts::Many(values), Type::List(inner)) => {
             let items = values.iter().map(|raw| read(raw, inner)).collect::<Result<Vec<_>, _>>()?;
             Ok(Value::List(corvid_driver::ListValue::new(items)))
         }
-        _ => Err(cannot()),
+        _ => Err(field_cannot_be_text(source, name)),
     }
 }
 

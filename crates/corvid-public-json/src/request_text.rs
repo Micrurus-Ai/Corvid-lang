@@ -107,3 +107,73 @@ mod tests {
         );
     }
 }
+
+/// What a query field or form field was given, read by its shape: a text
+/// type is required once, an `Option` of one may be left out, and a `List`
+/// of one repeats the name. `corvid serve`, `corvid act` and a built
+/// server's route runner read every named field through this one rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldTexts<'a> {
+    /// The one value of a required or optional field.
+    One(&'a str),
+    /// An optional field left out.
+    Absent,
+    /// Every value of a repeated field, in order.
+    Many(&'a [String]),
+}
+
+/// The values `given` under a field of `shape`, or why they are not a
+/// value of it, worded for the field `name` of the request part `source`
+/// (`query`, `form`, ...).
+pub fn field_texts<'a>(
+    given: &'a [String],
+    shape: corvid_types::text_parameters::QueryFieldShape,
+    source: &str,
+    name: &str,
+) -> Result<FieldTexts<'a>, String> {
+    use corvid_types::text_parameters::QueryFieldShape;
+    let once = || -> Result<Option<&'a str>, String> {
+        match given {
+            [] => Ok(None),
+            [one] => Ok(Some(one.as_str())),
+            _ => Err(format!("{source} param `{name}` is given {} times, but holds one value", given.len())),
+        }
+    };
+    Ok(match shape {
+        QueryFieldShape::One(_) => FieldTexts::One(once()?.ok_or_else(|| format!("missing {source} param `{name}`"))?),
+        QueryFieldShape::Optional(_) => once()?.map_or(FieldTexts::Absent, FieldTexts::One),
+        QueryFieldShape::Repeated(_) => FieldTexts::Many(given),
+    })
+}
+
+/// The message a field value that is not of its type is refused with:
+/// "query param `status`: `late` is not an Int".
+pub fn field_text_refused(source: &str, name: &str, problem: &str) -> String {
+    format!("{source} param `{name}`: {problem}")
+}
+
+/// The message a field whose type no request text can carry is refused
+/// with; the checker refuses such a declaration, so this is a backstop.
+pub fn field_cannot_be_text(source: &str, name: &str) -> String {
+    format!("{source} param `{name}` has a type a query string cannot carry")
+}
+
+#[cfg(test)]
+mod field_texts_tests {
+    use super::*;
+    use corvid_types::text_parameters::{QueryFieldShape, TextShape};
+
+    #[test]
+    fn a_field_is_read_by_its_shape() {
+        let one = vec!["7".to_string()];
+        let two = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(field_texts(&one, QueryFieldShape::One(TextShape::Int), "query", "id"), Ok(FieldTexts::One("7")));
+        assert_eq!(field_texts(&[], QueryFieldShape::One(TextShape::Int), "query", "id"), Err("missing query param `id`".into()));
+        assert_eq!(field_texts(&[], QueryFieldShape::Optional(TextShape::Int), "query", "id"), Ok(FieldTexts::Absent));
+        assert_eq!(
+            field_texts(&two, QueryFieldShape::Optional(TextShape::String), "query", "tag"),
+            Err("query param `tag` is given 2 times, but holds one value".into())
+        );
+        assert_eq!(field_texts(&two, QueryFieldShape::Repeated(TextShape::String), "query", "tag"), Ok(FieldTexts::Many(&two)));
+    }
+}

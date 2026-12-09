@@ -529,6 +529,9 @@ struct Checker<'a> {
     /// `Checked` so IR lowering can insert a visible `UnwrapGrounded`
     /// at each recorded span.
     grounded_coercion_sites: HashSet<Span>,
+    /// An operator whose result is not grounded because one operand has
+    /// no source: the operator's span, and that operand's.
+    unsourced_operands: HashMap<Span, Span>,
     confidence_conversion_sites: HashSet<Span>,
     confidence_dropped_sites: HashSet<Span>,
     /// The dropped sites whose value goes on as a plain one (not a
@@ -1029,6 +1032,7 @@ impl<'a> Checker<'a> {
             stream_views: HashMap::new(),
             imported_calls: HashMap::new(),
             grounded_coercion_sites: HashSet::new(),
+            unsourced_operands: HashMap::new(),
             confidence_conversion_sites: HashSet::new(),
             confidence_dropped_sites: HashSet::new(),
             confidence_lost_sites: HashSet::new(),

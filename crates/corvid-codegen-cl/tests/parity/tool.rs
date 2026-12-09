@@ -143,6 +143,35 @@ agent main() -> Int:
     });
 }
 
+/// A grounded value joined with one that has no source is a plain value
+/// on both tiers: it goes where a `String` goes with nothing unwrapped
+/// by hand (market readiness, item 8).
+#[test]
+fn a_join_with_an_unsourced_operand_is_plain_on_both_tiers() {
+    let src = r#"
+effect retrieval:
+    data: grounded
+
+tool grounded_echo(s: String) -> Grounded<String> uses retrieval
+tool echo_string(s: String) -> String
+tool string_len(s: String) -> Int
+
+agent main() -> Int:
+    g = grounded_echo("hello")
+    joined = g + echo_string(" there")
+    other = echo_string("oh, ") + g
+    return string_len(joined) * 100 + string_len(other)
+"#;
+    assert_parity_prebuilt_tools(src, 1109, |builder| {
+        builder
+            .tool("grounded_echo", |args| async move { Ok(serde_json::json!(args[0].as_str().unwrap())) })
+            .tool("echo_string", |args| async move { Ok(serde_json::json!(args[0].as_str().unwrap())) })
+            .tool("string_len", |args| async move {
+                Ok(serde_json::json!(args[0].as_str().unwrap().chars().count() as i64))
+            })
+    });
+}
+
 #[test]
 fn grounded_string_concat_native_matches_interpreter() {
     let src = r#"

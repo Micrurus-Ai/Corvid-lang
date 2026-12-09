@@ -20,6 +20,7 @@
 pub mod host_tools;
 pub mod streaming_agent;
 pub mod job_runner_program;
+pub mod route_runner;
 pub mod bytes_methods;
 pub mod tensor_methods;
 pub mod prompt_support;
@@ -93,6 +94,9 @@ pub enum ObjectEntry<'a> {
     /// A `main` that runs whichever agent its durable job names, with the
     /// job's arguments (native durable jobs ND-2).
     JobRunner,
+    /// A `main` that runs the route its server matched, with the request's
+    /// path and query (native route handlers NR-1).
+    RouteRunner,
 }
 
 /// Compile `ir` to a relocatable object file at `object_path`. If
@@ -133,6 +137,12 @@ fn compile_object(
     let job_runner_table = matches!(entry, ObjectEntry::JobRunner)
         .then(|| lowering::job_runner::runner_table(ir, &job_runner_program::job_runner_exclusions(ir)));
     let runner_program = job_runner_table.as_ref().map(|_| job_runner_program::job_runner_program(ir));
+    let route_runner = match entry {
+        ObjectEntry::RouteRunner => Some(route_runner::runner_routes(ir).map_err(|refused| {
+            CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.join("; ")), span_zero())
+        })?),
+        _ => None,
+    };
     let ir = runner_program.as_ref().unwrap_or(ir);
     if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some()) {
         return Err(CodegenError::not_supported("typed Python imports (use the interpreter)", tool.span));
@@ -198,7 +208,7 @@ fn compile_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref())?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_deref())?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }
@@ -278,6 +288,30 @@ pub fn build_job_runner_to_disk(
         .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
     compile_object(ir, module_name, &object_path, ObjectEntry::JobRunner, None, None, false)?;
+    link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
+    Ok(out_bin)
+}
+
+/// Compile + link `ir` into a built server's route runner at `bin_path`
+/// (native route handlers NR-1): one binary, run once per request, that runs
+/// the route its server matched. `extra_tool_libs` as for
+/// [`build_native_to_disk`].
+pub fn build_route_runner_to_disk(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+) -> Result<PathBuf, CodegenError> {
+    let out_bin = link::binary_path_for(
+        bin_path.parent().unwrap_or(Path::new(".")),
+        bin_path.file_stem().and_then(|s| s.to_str()).unwrap_or("routes"),
+    );
+    let obj_dir = tempfile::Builder::new()
+        .prefix("corvid-obj-")
+        .tempdir()
+        .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
+    let object_path = obj_dir.path().join(format!("{module_name}.o"));
+    compile_object(ir, module_name, &object_path, ObjectEntry::RouteRunner, None, None, false)?;
     link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }

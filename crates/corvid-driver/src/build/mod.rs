@@ -82,10 +82,39 @@ fn build_native_entry(
         Err(diagnostics) => Ok(NativeBuildOutput {
             source,
             output_path: None,
+            server_routes: Vec::new(),
             diagnostics,
         }),
         Ok(mut ir) => {
-            if product == NativeProduct::ServerEntry {
+            // A server whose program declares routes is served by them: its
+            // binary is a route runner, and its handlers stay (native route
+            // handlers NR-1).
+            let serves_routes = product == NativeProduct::ServerEntry && ir.servers.iter().any(|server| !server.routes.is_empty());
+            let server_routes = if serves_routes {
+                match corvid_codegen_cl::route_runner::runner_routes(&ir) {
+                    Ok(routes) => routes,
+                    Err(refused) => {
+                        return Ok(NativeBuildOutput {
+                            source,
+                            output_path: None,
+                            server_routes: Vec::new(),
+                            diagnostics: refused
+                                .into_iter()
+                                .map(|reason| Diagnostic {
+                                    origin: None,
+                                    span: corvid_ast::Span::new(0, 0),
+                                    message: format!("`{}` cannot be built as a server yet: {reason}", source_path.display()),
+                                    hint: Some("serve it with `corvid serve`, which runs every route".into()),
+                                    code: "E1002",
+                                })
+                                .collect(),
+                        });
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            if product == NativeProduct::ServerEntry && !serves_routes {
                 // The wrapper launches the CLI entry point. Synthetic handlers
                 // take HTTP context supplied only by the source-backed router.
                 let handlers: std::collections::HashSet<_> = ir
@@ -116,6 +145,7 @@ fn build_native_entry(
                 return Ok(NativeBuildOutput {
                     source,
                     output_path: None,
+                    server_routes: Vec::new(),
                     diagnostics: vec![Diagnostic {
                         origin: None,
                         span: corvid_ast::Span::new(0, 0),
@@ -145,6 +175,9 @@ fn build_native_entry(
             // error that surfaces the missing tool by name.
             let produced = match product {
                 NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs),
+                NativeProduct::ServerEntry if serves_routes => {
+                    corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs)
+                }
                 NativeProduct::Entry | NativeProduct::ServerEntry => {
                     corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
                 }
@@ -158,6 +191,7 @@ fn build_native_entry(
             Ok(NativeBuildOutput {
                 source,
                 output_path: Some(produced),
+                server_routes,
                 diagnostics: Vec::new(),
             })
         }
@@ -167,6 +201,9 @@ fn build_native_entry(
 pub struct NativeBuildOutput {
     pub source: String,
     pub output_path: Option<PathBuf>,
+    /// The routes a server build's route runner serves, by position (native
+    /// route handlers NR-1); empty for any other build.
+    pub server_routes: Vec<corvid_codegen_cl::route_runner::RunnerRoute>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -476,7 +513,7 @@ pub fn build_server_to_disk(
     let source_rs = server_dir.join("src").join("main.rs");
     let output_path = server_binary_path_for(&server_dir, stem);
     std::fs::create_dir_all(source_rs.parent().expect("server source dir"))?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_path))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes))?;
     let package = server_package_name(stem);
     std::fs::write(
         server_dir.join("Cargo.toml"),
@@ -575,7 +612,7 @@ fn build_frontend_bundle_with_parser(
         .collect::<Vec<_>>();
     let effect_registry = EffectRegistry::from_decls_with_config(&effect_decls, config);
     let checked = typechecked.result.checked.clone();
-    let ir = lower_driver_file(&file, &resolved, &typechecked.result, Some(source_path))?;
+    let ir = lower_driver_file(&file, &resolved, &typechecked.result, Some(source_path), source)?;
     Ok(FrontendBundle {
         modules: typechecked.result.modules,
         source: source.to_string(),

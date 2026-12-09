@@ -69,7 +69,7 @@ In the tables, **Shipped** means the stronger version works today. A task ID mea
 | Feature | LangChain | Corvid's stronger version | Status |
 | --- | --- | --- | --- |
 | Embeddings | Embedding integrations | Embedders are typed values, traced and replayable. | Shipped (OpenAI, Ollama) |
-| Search with sources | Vector store retrievers | Results carry their sources as `Grounded<T>`, and the compiler refuses to present an unsourced value as grounded. | Shipped (SQLite) |
+| Search with sources | Vector store retrievers | Results carry their sources as `Grounded<T>`, and the compiler refuses to present model output or user input with no source as grounded. | Shipped (SQLite) |
 | Vector databases | Many integrations | pgvector and a hosted store behind the same typed retrieval interface, with provenance kept. | B17 |
 | Hybrid search and reranking | Ensemble retrievers, rerankers | Hybrid search and reranking as declared retrieval steps, costed and traced. | B17 |
 | Chunking | Text splitters | Structure-aware splitting for documents, with each chunk's position kept for citations. | B45 |
