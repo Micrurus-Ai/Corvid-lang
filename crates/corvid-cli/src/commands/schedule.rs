@@ -23,6 +23,7 @@ pub(crate) fn cmd_schedule_run(
     poll_ms: u64,
     max_runtime_ms: u64,
     max_missed_per_schedule: usize,
+    tools_cdylib: Option<&Path>,
 ) -> Result<u8> {
     use corvid_driver::compile_to_ir_with_config_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
@@ -108,7 +109,7 @@ pub(crate) fn cmd_schedule_run(
 
     // The one worker `corvid jobs run` uses: durable, with the project's
     // policies and model wiring, and the action path.
-    let job_executor = super::jobs::job_worker(ir, source, queue.clone())?;
+    let job_executor = super::jobs::job_worker(ir, source, queue.clone(), tools_cdylib, "corvid schedule run")?;
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)

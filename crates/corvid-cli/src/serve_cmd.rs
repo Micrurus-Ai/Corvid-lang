@@ -315,11 +315,7 @@ pub(crate) fn cmd_serve(
     // interpreter's existing `UnknownTool` error surfaces the gap
     // at call time — the same behaviour the trial documented as
     // P1.1, now an honest signal rather than a silent regression.
-    let mut host_tools = corvid_runtime::python_tools::install_python_tools(file)
-        .context("autoload tools.py")?;
-    if let Some(cdylib_path) = tools_cdylib {
-        host_tools.extend(crate::host_tools::register_cdylib_tool_handlers(&ir, cdylib_path)?);
-    }
+    let host_tools = crate::host_tools::host_tools(file, &ir, tools_cdylib, "corvid serve")?;
 
     let http_policy = corvid_driver::load_http_egress_policy(file);
     let io_policy = corvid_driver::load_io_tool_policy(file);

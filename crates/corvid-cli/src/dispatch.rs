@@ -635,6 +635,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 poll_ms,
                 max_runtime_ms,
                 max_missed_per_schedule,
+                with_tools_cdylib,
             } => crate::commands::schedule::cmd_schedule_run(
                 &source,
                 &state,
@@ -643,6 +644,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 poll_ms,
                 max_runtime_ms,
                 max_missed_per_schedule,
+                with_tools_cdylib.as_deref(),
             ),
         },
         Some(Command::Jobs { command }) => match command {
@@ -693,6 +695,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 lease_ttl_ms,
                 idle_poll_ms,
                 max_runtime_ms,
+                with_tools_cdylib,
             } => cmd_jobs_run(
                 &state,
                 source.as_deref(),
@@ -700,6 +703,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 lease_ttl_ms,
                 idle_poll_ms,
                 max_runtime_ms,
+                with_tools_cdylib.as_deref(),
             ),
             JobsCommand::Replay {
                 source,

@@ -151,10 +151,16 @@ pub(crate) fn job_worker(
     ir: corvid_ir::IrFile,
     source_path: &Path,
     queue: std::sync::Arc<DurableQueueRuntime>,
+    tools_cdylib: Option<&Path>,
+    command: &str,
 ) -> Result<corvid_runtime::worker_pool::JobExecutor> {
     use corvid_vm::{into_pool_executor, DefaultJobRuntimeExecutor, JobRuntimeExecutor};
     use std::sync::Arc;
+    // The program's host tools, as `corvid serve` loads them (worker tools
+    // WT-1); a declared tool nothing implements fails by name when called.
+    let tools = crate::host_tools::worker_tools(source_path, &ir, tools_cdylib, command)?;
     let builder = corvid_runtime::Runtime::builder()
+        .tool_registry(tools)
         .io_policy(corvid_driver::load_io_tool_policy(source_path))
         .http_policy(corvid_driver::load_http_egress_policy(source_path));
     let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
@@ -192,6 +198,7 @@ pub(crate) fn cmd_jobs_run(
     lease_ttl_ms: u64,
     idle_poll_ms: u64,
     max_runtime_ms: u64,
+    tools_cdylib: Option<&Path>,
 ) -> Result<u8> {
     use corvid_driver::compile_to_ir_with_config_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
@@ -227,7 +234,7 @@ pub(crate) fn cmd_jobs_run(
         })?;
 
     let queue = Arc::new(DurableQueueRuntime::open(state)?);
-    let job_executor = job_worker(ir, source_path, queue.clone())?;
+    let job_executor = job_worker(ir, source_path, queue.clone(), tools_cdylib, "corvid jobs run")?;
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)

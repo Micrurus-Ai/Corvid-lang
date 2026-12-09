@@ -55,7 +55,7 @@ The same command runs `triage` on either tier, as `[jobs] run` says.
 
 ## Slices
 
-- [ ] WT-1. `host_tools` shared by `corvid serve` and `job_worker`. `corvid jobs run` and `corvid schedule run` take `--with-tools-cdylib` and autoload `tools.py`. Tests:
+- [x] WT-1. Done 2026-12-09. `host_tools` shared by `corvid serve` and `job_worker`. `corvid jobs run` and `corvid schedule run` take `--with-tools-cdylib` and autoload `tools.py`. Tests:
   - a job calling a Rust tool from the cdylib succeeds on the interpreter;
   - a missing tool is named when the worker starts;
   - `corvid serve`'s behavior is unchanged.

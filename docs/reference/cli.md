@@ -107,7 +107,7 @@ The worker then builds the runner when it starts and runs every job that names n
 
 `corvid schedule run` builds its worker the same way, so scheduled jobs follow the setting too.
 
-Not yet: `corvid serve`'s durable runs still run on the interpreter. `corvid jobs run` takes no tools library, so a program that calls its own Rust tools cannot choose `native`. See [native durable jobs](../proposals/native-durable-jobs.md).
+Not yet: `corvid serve`'s durable runs, which are action runs, still run on the interpreter. A program that calls its own Rust tools cannot choose `native` yet: its jobs run on the interpreter with `--with-tools-cdylib` (below), and the runner learns to load the same library next ([worker tools](../proposals/worker-tools.md) WT-2). See [native durable jobs](../proposals/native-durable-jobs.md).
 
 ### Web packages
 
@@ -157,6 +157,7 @@ corvid bench compare python|js         # published-archive comparison
 
 ```sh
 corvid jobs run --source app.cor --workers=4    # --source is required
+corvid jobs run --source app.cor --with-tools-cdylib target/release/libtools.dylib
 corvid jobs schedule list
 corvid jobs inspect --job <id>
 corvid jobs explain --job <id>                # AI-assisted root-cause from typed trace
@@ -233,6 +234,8 @@ A Corvid caller of a changed action fails to compile at the call. For the caller
 `corvid run`'s positional arguments to the entry agent are read by the same rule, so any type a path segment or a query field takes works there too: `Decimal`, `Duration`, `Instant`, a plain choice, and the rest.
 
 ## Running an action as a background job
+
+`corvid jobs run` and `corvid schedule run` load a program's host tools as `corvid serve` does. A project's `tools.py` is loaded without a flag. A Rust `#[tool]` crate built as a cdylib is loaded with `--with-tools-cdylib <library>`: each tool the program declares is registered from its `__corvid_tool_<name>` symbol. The worker names at start any declared tool the library lacks. A job that calls a tool nothing implements fails naming the tool and the flag, never silently.
 
 `corvid jobs enqueue --task <action> --payload '<json>' --source app.cor` queues a declared action, and the workers of `corvid jobs run --source app.cor` run it. The payload is the action's input as the HTTP endpoint takes it, public JSON (`{"card": 7, "label": "urgent"}` for an action taking a `Label` record). With `--source`, it is checked against the action's input before the job is stored, and a bad one is refused with the field it got wrong. A worker checks it again before running it, so a job queued without `--source` fails with `ActionInput` instead of running on a bad input. The call is traced as `surface: "worker"`, with the job's id.
 

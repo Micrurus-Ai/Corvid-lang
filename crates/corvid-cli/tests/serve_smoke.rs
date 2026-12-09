@@ -9,6 +9,7 @@
 //! `cargo test` CI job, cross-platform.
 
 mod serve_support;
+mod tools_fixture;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -705,58 +706,6 @@ agent execute_send(req: SendReq) -> SendReceipt uses send_external:
     assert_eq!(missing_deny, 404);
 }
 
-/// Build the tiny `serve_tools_fixture` cdylib at
-/// `tests/fixtures/serve_tools_fixture/` and return the path to the
-/// resulting platform-specific shared library. The fixture exports a
-/// single `__corvid_tool_echo_string` symbol matching the
-/// `CorvidToolFn` ABI — when `corvid serve --with-tools-cdylib`
-/// dlopens it, the symbol is dlsym'd, registered via
-/// `corvid_register_tool`, and bridged into the interpreter's
-/// `ToolRegistry` so an in-app `echo_string(value)` call dispatches
-/// through to the fixture's implementation.
-fn build_serve_tools_fixture() -> PathBuf {
-    let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("serve_tools_fixture");
-    let manifest = fixture_dir.join("Cargo.toml");
-    assert!(
-        manifest.exists(),
-        "fixture manifest not found at {} — workspace layout regressed?",
-        manifest.display()
-    );
-
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "--release", "--target-dir"])
-        .arg(fixture_dir.join("target"))
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .status()
-        .expect("spawn cargo build for serve_tools_fixture");
-    assert!(
-        status.success(),
-        "cargo build of serve_tools_fixture cdylib failed (exit {:?})",
-        status.code()
-    );
-
-    let target_dir = fixture_dir.join("target").join("release");
-    let candidates: Vec<PathBuf> = if cfg!(target_os = "windows") {
-        vec![target_dir.join("serve_tools_fixture.dll")]
-    } else if cfg!(target_os = "macos") {
-        vec![target_dir.join("libserve_tools_fixture.dylib")]
-    } else {
-        vec![target_dir.join("libserve_tools_fixture.so")]
-    };
-    for path in &candidates {
-        if path.exists() {
-            return path.clone();
-        }
-    }
-    panic!(
-        "fixture cdylib not found at any expected path: {:?}",
-        candidates
-    );
-}
 
 /// 33Q1b end-to-end gate. The anonymous-2026-06-04 round-2 trial
 /// report P1.1 said "adding the tool to `tools.py` does not help —
@@ -1053,7 +1002,7 @@ async def echo_string(value: str) -> str:
 ///
 #[test]
 fn serve_with_tools_cdylib_dispatches_approval_gated_tool_through_fixture() {
-    let cdylib_path = build_serve_tools_fixture();
+    let cdylib_path = tools_fixture::build_serve_tools_fixture();
 
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("main.cor");
@@ -1214,7 +1163,7 @@ fn serve_approval_is_preserved_when_handler_errors_and_terminates_only_on_deny()
     // "declared in app but missing from cdylib" and the runtime
     // hits `UnknownTool` when the agent reaches that tool call after
     // approval, which is the controlled handler-error we need.
-    let cdylib_path = build_serve_tools_fixture();
+    let cdylib_path = tools_fixture::build_serve_tools_fixture();
 
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("main.cor");
