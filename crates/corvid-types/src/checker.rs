@@ -838,11 +838,8 @@ impl<'a> Checker<'a> {
     fn check_param_refinements(&mut self, callable: &str, params: &[corvid_ast::Param]) {
         for param in params {
             let Some(refinement) = &param.refinement else { continue };
-            let type_name = match &param.ty {
-                corvid_ast::TypeRef::Named { name, .. } | corvid_ast::TypeRef::Generic { name, .. } => name.name.as_str(),
-                _ => "",
-            };
-            if let Some(message) = refinement_problem(refinement, type_name, "parameter") {
+            let type_name = self.refined_type_name(&param.ty);
+            if let Some(message) = refinement_problem(refinement, &type_name, "parameter") {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::ParamRefinementInvalid {
                         callable: callable.to_string(),
@@ -855,17 +852,45 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The name of the type a refinement is held to: the type written,
+    /// or the one it stands for when it is an alias, however many
+    /// aliases deep and whichever file declares them. An alias is its
+    /// target everywhere, so `Cents where between(0, 100)` is a
+    /// refinement of an `Int` when `type Cents = Int`.
+    fn refined_type_name(&self, ty: &corvid_ast::TypeRef) -> String {
+        let mut ty = ty;
+        // An alias cycle is reported at its declaration.
+        for _ in 0..32 {
+            let name = match ty {
+                corvid_ast::TypeRef::Named { name, .. } | corvid_ast::TypeRef::Generic { name, .. } => &name.name,
+                _ => return String::new(),
+            };
+            let declared_here = self.symbols.lookup_def(name).and_then(|id| self.types_by_id.get(&id).copied());
+            let declared = declared_here.or_else(|| {
+                let modules = self.module_resolution?;
+                let target = modules.lookup_imported_use(name)?;
+                let module = modules.lookup_by_path(&target.module_path)?;
+                module.file.decls.iter().find_map(|decl| match decl {
+                    Decl::Type(decl) if decl.name.name == target.export.name => Some(decl),
+                    _ => None,
+                })
+            });
+            match declared.and_then(|decl| decl.alias.as_ref()) {
+                Some(target) => ty = target,
+                None => return name.clone(),
+            }
+        }
+        String::new()
+    }
+
     fn check_field_refinements(&mut self, t: &corvid_ast::TypeDecl) {
         // A variant's payload fields take refinements as record fields do.
         for field in t.fields.iter().chain(t.variants.iter().flat_map(|v| v.fields.iter())) {
             let Some(refinement) = &field.refinement else {
                 continue;
             };
-            let field_type_name = match &field.ty {
-                corvid_ast::TypeRef::Named { name, .. } | corvid_ast::TypeRef::Generic { name, .. } => name.name.as_str(),
-                _ => "",
-            };
-            let message = refinement_problem(refinement, field_type_name, "field");
+            let field_type_name = self.refined_type_name(&field.ty);
+            let message = refinement_problem(refinement, &field_type_name, "field");
             if let Some(message) = message {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::RefinementInvalid {
