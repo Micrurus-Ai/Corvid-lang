@@ -1357,7 +1357,13 @@ pub(super) fn lower_expr(
                         .unwrap_or(false);
                     let arg_is_bare_local =
                         matches!(&a.kind, IrExprKind::Local { .. });
-                    if is_ref && callee_borrowed && arg_is_bare_local {
+                    // Not inside a `match` arm: every argument hands the
+                    // callee a reference, which the ownership pass
+                    // reserves for a read outside an arm, so a callee
+                    // that returns its parameter returns that reference.
+                    // An arm's reads have no reservation and take their
+                    // own, which the ordinary path below does.
+                    if is_ref && callee_borrowed && arg_is_bare_local && !runtime.in_match_operand.get() {
                         // Borrow path: read the Variable directly, no retain.
                         if let IrExprKind::Local { local_id, name } = &a.kind {
                             let (var, _ty) = env.get(local_id).ok_or_else(|| {

@@ -709,6 +709,10 @@ pub(super) fn define_agent(
                         if crate::streaming_agent::agent_yields(agent) {
                             let none = builder.ins().iconst(I64, 0);
                             super::stmt::emit_function_return(&mut builder, none, &scope_stack, module, runtime);
+                        } else if matches!(agent.return_ty, Type::Nothing) {
+                            // A `-> Nothing` body that ends without a
+                            // `return` has returned, as on the interpreter.
+                            super::stmt::emit_function_return_void(&mut builder, &scope_stack, module, runtime);
                         } else {
                             builder
                                 .ins()

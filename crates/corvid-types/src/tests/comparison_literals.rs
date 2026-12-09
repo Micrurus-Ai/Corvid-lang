@@ -47,3 +47,24 @@ fn a_text_literal_never_compares_with_a_secret() {
     let found = errors("agent f(key: Secret) -> Bool:\n    return key == \"whsec_x\"\n");
     assert!(found.iter().any(|m| m.contains("`Secret` and `String`")), "{found:?}");
 }
+
+/// `[] + items` and `items + []`: the empty list takes the type of the
+/// list beside it, so no expression is left with an unknown element type
+/// for a backend to stop on.
+#[test]
+fn an_empty_list_beside_a_list_takes_its_type() {
+    for src in [
+        "agent f(items: List<Int>) -> List<Int>:\n    return [] + items\n",
+        "agent f(items: List<Int>) -> List<Int>:\n    return items + []\n",
+        "agent f(items: List<String>) -> List<String>:\n    return [] + items + []\n",
+    ] {
+        let checked = check(src);
+        assert!(checked.errors.is_empty(), "{src}: {:?}", checked.errors);
+        let untyped: Vec<_> =
+            checked.types.values().filter(|ty| ty.mentions(&|part| matches!(part, Type::Unknown))).collect();
+        assert!(untyped.is_empty(), "{src}: {untyped:?}");
+    }
+    // A list of another type beside it is still refused.
+    let found = errors("agent f(items: List<Int>) -> List<String>:\n    return [] + items\n");
+    assert!(!found.is_empty(), "{found:?}");
+}

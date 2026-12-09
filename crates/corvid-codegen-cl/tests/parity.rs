@@ -56,6 +56,8 @@ mod weak;
 mod typed_json;
 #[path = "parity/sumtypes.rs"]
 mod sumtypes;
+#[path = "parity/evaluation_order.rs"]
+mod evaluation_order;
 #[path = "parity/text.rs"]
 mod text;
 #[path = "parity/scalar_harness.rs"]
