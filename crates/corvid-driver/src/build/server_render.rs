@@ -70,6 +70,9 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let handler_not_started_detail = format!("{:?}", handler_not_started().detail);
     let (timeout_before, timeout_after) = (format!("{:?}", TIMEOUT_DETAIL[0]), format!("{:?}", TIMEOUT_DETAIL[1]));
     let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
+    // What the route runner tells the server, from the runtime that says it.
+    let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
+    let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
     format!(
         r#"use axum::extract::State;
 use axum::http::{{HeaderValue, Method, Request, StatusCode}};
@@ -104,7 +107,10 @@ const HANDLER: &str = "{handler}";
 const ROUTES: &[(&str, &str, bool, &str)] = &[{routes}];
 // The exit status of a request the route runner refused before its handler
 // ran; it printed the 400 body `corvid serve` answers with.
-const BAD_REQUEST_EXIT: i32 = 3;
+const BAD_REQUEST_EXIT: i32 = {bad_request_exit};
+// The start of the route runner's first line on standard error when it
+// records its run: the run's id follows, returned in `Corvid-Run`.
+const RUN_LINE: &str = {run_line};
 // A failure's public answer is a fixed sentence (the mapping in
 // `corvid_driver::public_failure`, shared with `corvid serve`); the
 // handler's own error text goes to this server's log, never a body.
@@ -566,7 +572,15 @@ async fn handle_app(
         Ok(output) => output,
         Err(err) => Err(HandlerError::Spawn(err.to_string())),
     }};
-    match output {{
+    // The run that served the request, when the program records its runs
+    // (native route handlers NR-3), named in `Corvid-Run` as `corvid serve`
+    // names it, whatever the answer.
+    let run = match &output {{
+        Ok(out) => out.run.clone(),
+        Err(HandlerError::TimedOut(run)) => run.clone(),
+        Err(HandlerError::Spawn(_)) => None,
+    }};
+    let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
             complete(state, &method_text, &path, 200, content_type, out.stdout, request_id, started)
@@ -594,7 +608,7 @@ async fn handle_app(
                 started,
             )
         }}
-        Err(HandlerError::TimedOut) => {{
+        Err(HandlerError::TimedOut(_)) => {{
             let detail = format!(
                 "{{}}{{}}{{}}",
                 HANDLER_TIMEOUT_DETAIL[0],
@@ -616,7 +630,11 @@ async fn handle_app(
                 started,
             )
         }}
+    }};
+    if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
+        response.headers_mut().insert("corvid-run", value);
     }}
+    response
 }}
 
 fn error_response(
@@ -702,6 +720,24 @@ struct HandlerOutput {{
     code: Option<i32>,
     stdout: String,
     stderr: String,
+    /// The id of the run the route runner recorded, from its first line on
+    /// standard error.
+    run: Option<String>,
+}}
+
+/// The run id a route runner announced on `stderr`, and the rest of what it
+/// wrote there. The runtime may write before it announces, so the line is
+/// looked for, not assumed first.
+fn announced_run(stderr: String) -> (Option<String>, String) {{
+    let mut run = None;
+    let mut rest = String::with_capacity(stderr.len());
+    for line in stderr.split_inclusive('\n') {{
+        match line.strip_prefix(RUN_LINE) {{
+            Some(id) if run.is_none() => run = Some(id.trim().to_string()),
+            _ => rest.push_str(line),
+        }}
+    }}
+    (run, rest)
 }}
 
 /// Every route whose pattern `path` matches, by position, with the path's
@@ -762,7 +798,8 @@ fn percent_decode(text: &str) -> Option<String> {{
 
 enum HandlerError {{
     Spawn(String),
-    TimedOut,
+    /// The handler ran past its time; the run it announced, if any.
+    TimedOut(Option<String>),
 }}
 
 /// The route a request runs: its position, its path segments as a JSON
@@ -771,7 +808,7 @@ type MatchedRequest = (usize, String, String, Option<Vec<u8>>);
 
 fn run_handler(timeout: Duration, route: Option<MatchedRequest>) -> Result<HandlerOutput, HandlerError> {{
     if timeout.is_zero() {{
-        return Err(HandlerError::TimedOut);
+        return Err(HandlerError::TimedOut(None));
     }}
     let mut command = Command::new(HANDLER);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -813,18 +850,20 @@ fn run_handler(timeout: Duration, route: Option<MatchedRequest>) -> Result<Handl
         match child.try_wait() {{
             Ok(Some(status)) => {{
                 let stdout = stdout_reader.join().unwrap_or_default();
-                let stderr = stderr_reader.join().unwrap_or_default();
+                let (run, stderr) = announced_run(stderr_reader.join().unwrap_or_default());
                 return Ok(HandlerOutput {{
                     status_success: status.success(),
                     code: status.code(),
                     stdout,
                     stderr,
+                    run,
                 }});
             }}
             Ok(None) if started.elapsed() >= timeout => {{
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(HandlerError::TimedOut);
+                let (run, _) = announced_run(stderr_reader.join().unwrap_or_default());
+                return Err(HandlerError::TimedOut(run));
             }}
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(err) => return Err(HandlerError::Spawn(err.to_string())),

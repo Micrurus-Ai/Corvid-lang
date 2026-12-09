@@ -78,11 +78,13 @@ impl Drop for ChildGuard {
     }
 }
 
-/// A request's status, content type and body.
+/// A request's status, content type, run and body.
 #[derive(Debug, PartialEq)]
 struct Answer {
     status: u16,
     content_type: String,
+    /// The `Corvid-Run` header: the run that served the request.
+    run: Option<String>,
     body: String,
 }
 
@@ -116,14 +118,14 @@ fn send(addr: &str, method: &str, path: &str, content_type: Option<&str>, body: 
     let raw = String::from_utf8_lossy(&raw).into_owned();
     let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
     let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
-    let content_type = head
-        .lines()
-        .find_map(|line| {
+    let header = |wanted: &str| {
+        head.lines().find_map(|line| {
             let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-type").then(|| value.trim().to_ascii_lowercase())
+            name.eq_ignore_ascii_case(wanted).then(|| value.trim().to_string())
         })
-        .unwrap_or_default();
-    Answer { status, content_type, body: body.to_string() }
+    };
+    let content_type = header("content-type").unwrap_or_default().to_ascii_lowercase();
+    Answer { status, content_type, run: header("corvid-run"), body: body.to_string() }
 }
 
 /// JSON bodies compare as values, so key order does not matter.
@@ -154,8 +156,14 @@ fn build_server(dir: &Path, source: &Path) -> std::process::Output {
 }
 
 fn start_built(dir: &Path) -> (ChildGuard, String) {
+    start_built_with(dir, &[])
+}
+
+/// Start the built server with `env` set, as an operator would.
+fn start_built_with(dir: &Path, env: &[(&str, &Path)]) -> (ChildGuard, String) {
     let binary = dir.join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
     let child = Command::new(&binary)
+        .envs(env.iter().copied())
         .env("CORVID_PORT", "0")
         .current_dir(dir)
         .stdout(Stdio::piped())
@@ -277,4 +285,48 @@ server hooks:
     assert!(said.contains("`Bytes` body"), "{said}");
     assert!(said.contains("corvid serve"), "{said}");
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
+}
+
+#[test]
+fn each_request_to_a_built_server_is_a_run_named_in_the_answer_and_rooted_at_its_route() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let traces = tempfile::tempdir().expect("traces");
+    let runs = traces.path().join("runs");
+    let source = write_program(
+        dir.path(),
+        r#"
+type Card:
+    title: String
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+
+server board:
+    route POST "/cards" body Card -> json String:
+        return "added " + body.title
+"#,
+    );
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_server, addr) = start_built_with(dir.path(), &[("CORVID_TEST_TRACE_DIR", &runs)]);
+    const JSON: Option<&str> = Some("application/json");
+
+    let first = send(&addr, "POST", "/cards", JSON, r#"{"title":"Ship it"}"#);
+    assert_eq!((first.status, first.body.as_str()), (200, r#""added Ship it""#), "{first:?}");
+    let run = first.run.clone().unwrap_or_else(|| panic!("no Corvid-Run header: {first:?}"));
+    let second = send(&addr, "POST", "/cards", JSON, r#"{"title":"Again"}"#);
+    assert_ne!(Some(&run), second.run.as_ref(), "each request is a run of its own");
+    // A refused request is a run too, named the same way.
+    let refused = send(&addr, "POST", "/cards", JSON, r#"{"title":3}"#);
+    assert_eq!(refused.status, 400, "{refused:?}");
+    assert!(refused.run.is_some(), "a refused request names its run: {refused:?}");
+
+    let trace_path = runs.join(format!("{run}.jsonl"));
+    let trace = std::fs::read_to_string(&trace_path).unwrap_or_else(|e| panic!("{}: {e}", trace_path.display()));
+    assert!(trace.contains("route.request") && trace.contains("/cards"), "the run names its route:\n{trace}");
+    assert!(trace.contains("Ship it") && !trace.contains("Again"), "the run holds only its own request");
+    let lineage = Command::new(corvid_bin()).args(["trace", "lineage", trace_path.to_str().unwrap()]).output().unwrap();
+    let tree = String::from_utf8_lossy(&lineage.stdout);
+    assert!(tree.contains("POST /cards"), "the lineage is rooted at the route, as under corvid serve:\n{tree}");
 }

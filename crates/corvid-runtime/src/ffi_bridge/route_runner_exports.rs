@@ -17,6 +17,12 @@
 //! - a query field's texts are read by its shape (`field_texts`);
 //! - the record is decoded through the compiled plan.
 //!
+//! When the program records its runs (`traces:`), the run's first event names
+//! the route, as `corvid serve` records a request (`ROUTE_REQUEST_EVENT`),
+//! and the runner writes a line on standard error, [`RUN_LINE`] and the
+//! run's id, which the server returns in the `Corvid-Run` header (native
+//! route handlers NR-3).
+//!
 //! A value that is not of its type is answered as serve answers it, a 400
 //! with `{"error", "detail"}` and the same words: the runner prints that body
 //! and exits with [`BAD_REQUEST_EXIT`]. A handled request prints the
@@ -36,6 +42,10 @@ use crate::abi::CorvidString;
 /// The exit status of a request the route refused before its handler ran:
 /// the wrapper answers 400 with what the runner printed.
 pub const BAD_REQUEST_EXIT: i32 = 3;
+
+/// The start of the line on standard error that tells the server the run's
+/// id. The server takes it out of what it logs.
+pub const RUN_LINE: &str = "corvid-run: ";
 
 /// What the compiler knows about the program's routes, by position.
 #[derive(Deserialize)]
@@ -117,10 +127,26 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         None => HashMap::new(),
     };
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
+    let label = table.routes[route].route.clone();
     if REQUEST.set(Request { route, path, query, table }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
+    announce_run(&label);
     route as i64
+}
+
+/// Root the run at the route it serves, as `corvid serve` does, and tell the
+/// server the run's id. A program that records nothing announces nothing.
+fn announce_run(label: &str) {
+    let Some(bridge) = super::state::bridge_if_initialized() else { return };
+    let runtime = bridge.corvid_runtime();
+    let tracer = runtime.tracer();
+    if !tracer.is_enabled() {
+        return;
+    }
+    let (method, route) = label.split_once(' ').unwrap_or(("", label));
+    runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
+    eprintln!("{RUN_LINE}{}", tracer.run_id());
 }
 
 /// Every value under each name of form-encoded `text` (a query or a form
