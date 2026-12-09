@@ -163,3 +163,84 @@ agent review_refund(amount: Int) -> Int:
     let observed = run_wasmtime_i64(&ir, "refund_gate", "review_refund", &[120]);
     assert_eq!(observed, 120);
 }
+
+/// Integer arithmetic is checked in a WebAssembly build as on the other
+/// tiers: `+`, `-`, `*` and unary `-` stop the program when the exact
+/// answer does not fit, for every pair of edge values, and give the exact
+/// answer otherwise. `and` and `or` evaluate their right side only when
+/// the left does not decide. An `Int` beside a `Float` is a `Float`.
+#[test]
+fn numeric_edges_and_short_circuit_match_corvid_semantics() {
+    let ir = ir_of(
+        "agent mixed(x: Int, y: Float) -> Float:\n    return x + y\n\n\
+         agent guarded(x: Int) -> Bool:\n    return x != 0 and 10 / x > 1\n\n\
+         agent either(x: Int) -> Bool:\n    return x == 0 or 10 / x > 1\n\n\
+         agent product(x: Int, y: Int) -> Int:\n    return x * y\n\n\
+         agent sum(x: Int, y: Int) -> Int:\n    return x + y\n\n\
+         agent difference(x: Int, y: Int) -> Int:\n    return x - y\n\n\
+         agent negated(x: Int) -> Int:\n    return -x\n\n\
+         agent nested(x: Int, y: Int) -> Int:\n    return (x + y) * (x - y) + x * y\n",
+    );
+    let bytes = emit_wasm_artifacts(&ir, "numeric").unwrap().wasm;
+    wasmparser::Validator::new().validate_all(&bytes).expect("a valid module");
+    let engine = Engine::default();
+    let module = Module::new(&engine, &bytes).unwrap();
+    let mut store = Store::new(&engine, ());
+    let instance = Linker::new(&engine).instantiate(&mut store, &module).unwrap();
+
+    let mixed = instance.get_typed_func::<(i64, f64), f64>(&mut store, "mixed").unwrap();
+    assert_eq!(mixed.call(&mut store, (2, 0.5)).unwrap(), 2.5);
+
+    let guarded = instance.get_typed_func::<i64, i32>(&mut store, "guarded").unwrap();
+    assert_eq!(guarded.call(&mut store, 0).unwrap(), 0, "`and` did not divide by zero");
+    assert_eq!(guarded.call(&mut store, 2).unwrap(), 1);
+    assert_eq!(guarded.call(&mut store, 20).unwrap(), 0);
+    let either = instance.get_typed_func::<i64, i32>(&mut store, "either").unwrap();
+    assert_eq!(either.call(&mut store, 0).unwrap(), 1, "`or` did not divide by zero");
+    assert_eq!(either.call(&mut store, 20).unwrap(), 0);
+
+    let edges = [i64::MIN, i64::MIN + 1, -2, -1, 0, 1, 2, i64::MAX - 1, i64::MAX];
+    for (name, exact) in [
+        ("product", i64::checked_mul as fn(i64, i64) -> Option<i64>),
+        ("sum", i64::checked_add),
+        ("difference", i64::checked_sub),
+    ] {
+        let f = instance.get_typed_func::<(i64, i64), i64>(&mut store, name).unwrap();
+        for x in edges {
+            for y in edges {
+                assert_eq!(f.call(&mut store, (x, y)).ok(), exact(x, y), "{name}({x}, {y})");
+            }
+        }
+    }
+    let negated = instance.get_typed_func::<i64, i64>(&mut store, "negated").unwrap();
+    for x in edges {
+        assert_eq!(negated.call(&mut store, x).ok(), x.checked_neg(), "negated({x})");
+    }
+    // Checked operations inside one another share the scratch locals.
+    let nested = instance.get_typed_func::<(i64, i64), i64>(&mut store, "nested").unwrap();
+    assert_eq!(nested.call(&mut store, (7, 3)).unwrap(), (7 + 3) * (7 - 3) + 7 * 3);
+    assert!(nested.call(&mut store, (i64::MAX, 1)).is_err());
+}
+
+/// The interpreter stops on the same overflow the WebAssembly build
+/// traps on, so the two tiers agree about where arithmetic ends.
+#[test]
+fn an_overflow_stops_the_interpreter_and_the_wasm_build_alike() {
+    let ir = ir_of("agent sum(x: Int, y: Int) -> Int:\n    return x + y\n");
+    let runtime = Runtime::builder().approver(Arc::new(ProgrammaticApprover::always_yes())).build();
+    let interpreted = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(&ir, "sum", vec![Value::Int(i64::MAX), Value::Int(1)], &runtime).await });
+    assert!(interpreted.is_err(), "the interpreter stops on overflow");
+
+    let bytes = emit_wasm_artifacts(&ir, "overflow").unwrap().wasm;
+    let engine = Engine::default();
+    let module = Module::new(&engine, &bytes).unwrap();
+    let mut store = Store::new(&engine, ());
+    let instance = Linker::new(&engine).instantiate(&mut store, &module).unwrap();
+    let sum = instance.get_typed_func::<(i64, i64), i64>(&mut store, "sum").unwrap();
+    assert!(sum.call(&mut store, (i64::MAX, 1)).is_err(), "the WebAssembly build stops too");
+    assert_eq!(sum.call(&mut store, (i64::MAX - 1, 1)).unwrap(), i64::MAX);
+}
