@@ -124,6 +124,7 @@ pub(crate) fn evals_as_tests(ir: &IrFile) -> IrFile {
             id: eval.id,
             name: eval.name.clone(),
             trace_fixture: None,
+            approvals: eval.approvals,
             body: eval.body.clone(),
             assertions: eval.assertions.clone(),
             span: eval.span,

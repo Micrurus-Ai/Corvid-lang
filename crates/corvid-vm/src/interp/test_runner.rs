@@ -70,6 +70,16 @@ async fn run_test_decl(
     let replay = fixture.filter(|_| executes_code).map(fixture_runtime).transpose()
         .map_err(|message| InterpError::new(InterpErrorKind::Other(message), test.span))?;
     let runtime = replay.as_ref().unwrap_or(runtime);
+    // `approvals: approve all | deny all` decides every `approve` the
+    // body reaches. With no line the runtime's own approver stands, which
+    // under `corvid test` refuses and says to write one.
+    let decided = test.approvals.map(|approvals| {
+        runtime.with_approver(std::sync::Arc::new(match approvals {
+            corvid_ast::CheckApprovals::ApproveAll => corvid_runtime::ProgrammaticApprover::always_yes(),
+            corvid_ast::CheckApprovals::DenyAll => corvid_runtime::ProgrammaticApprover::always_no(),
+        }))
+    });
+    let runtime = decided.as_ref().unwrap_or(runtime);
     let mut interp = Interpreter::new(ir, runtime).with_mocks();
     run_test_setup(&mut interp, test).await?;
 

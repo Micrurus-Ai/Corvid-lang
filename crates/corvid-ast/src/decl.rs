@@ -2487,9 +2487,23 @@ impl AgentAttribute {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvalDecl {
     pub name: Ident,
+    /// `approvals: approve all | deny all`, the body's first line.
+    #[serde(default)]
+    pub approvals: Option<CheckApprovals>,
     pub body: Block,
     pub assertions: Vec<EvalAssert>,
     pub span: Span,
+}
+
+/// What a `test` or an `eval` answers when its body reaches an `approve`:
+/// the `approvals:` line. A check never asks a person, so one that
+/// reaches an `approve` with no line fails and says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckApprovals {
+    /// `approvals: approve all`
+    ApproveAll,
+    /// `approvals: deny all`
+    DenyAll,
 }
 
 /// A `test` declaration. Tests are deterministic developer checks over
@@ -2500,6 +2514,9 @@ pub struct TestDecl {
     pub name: Ident,
     #[serde(default)]
     pub trace_fixture: Option<String>,
+    /// `approvals: approve all | deny all`, the body's first line.
+    #[serde(default)]
+    pub approvals: Option<CheckApprovals>,
     pub body: Block,
     pub assertions: Vec<EvalAssert>,
     pub span: Span,
