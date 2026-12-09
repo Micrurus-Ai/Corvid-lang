@@ -89,6 +89,9 @@ pub struct AuthContext {
     /// Where sign-in keeps those tokens; `corvid serve` gives the same store
     /// to its runtime, which `by.token(...)` reads.
     pub caller_tokens: corvid_runtime::caller_tokens::CallerTokens,
+    /// `corvid serve --dev-sign-in`: the local sign-in page is served, in
+    /// place of the providers it names. `None` without the flag.
+    pub dev_sign_in: Option<super::dev_sign_in::DevSignIn>,
 }
 
 const DEFAULT_SESSION_LIFETIME_SECS: u64 = 8 * 3600;
@@ -107,10 +110,16 @@ impl AuthContext {
     /// is `Some`, the session + external-identity store persists there
     /// (`auth.sqlite`) and survives a restart; otherwise it is in-memory
     /// (slice 52f).
+    ///
+    /// With `dev_sign_in` the store is in memory whatever `data_dir` is:
+    /// a user made on the development sign-in page must never be in a
+    /// store that a later run without the flag opens.
     pub fn from_identity(
         identity: &IdentityDecl,
         data_dir: Option<&std::path::Path>,
+        dev_sign_in: bool,
     ) -> Result<Self, String> {
+        let data_dir = data_dir.filter(|_| !dev_sign_in);
         let gateway: Arc<dyn ProviderGateway + Send + Sync> =
             Arc::new(HttpProviderGateway::new()?);
         let jwks_fetcher: Arc<dyn JwksFetcher> = Arc::new(ReqwestJwksFetcher::default());
@@ -122,7 +131,7 @@ impl AuthContext {
         });
         Self::build(identity, auth, gateway, jwks_fetcher, &|key| {
             std::env::var(key).ok()
-        })
+        }, dev_sign_in)
     }
 
     /// The testable core: policy translation + provider resolution with
@@ -133,6 +142,7 @@ impl AuthContext {
         gateway: Arc<dyn ProviderGateway + Send + Sync>,
         jwks_fetcher: Arc<dyn JwksFetcher>,
         env: &dyn Fn(&str) -> Option<String>,
+        dev_sign_in: bool,
     ) -> Result<Self, String> {
         let provisioning = identity.provisioning.as_ref().ok_or_else(|| {
             // The checker (E5210) guarantees this is present; a serve that
@@ -163,7 +173,16 @@ impl AuthContext {
         };
 
         let mut providers = HashMap::new();
+        let mut dev = dev_sign_in.then(super::dev_sign_in::DevSignIn::default);
         for provider in &identity.providers {
+            // With the flag, a provider with no credentials is not
+            // resolved: the development sign-in page stands in for it.
+            if let Some(dev) = dev.as_mut() {
+                if !super::provider::has_credentials(provider, env) {
+                    dev.providers.insert(provider.kind.wire_name());
+                    continue;
+                }
+            }
             match resolve_provider(provider, env)? {
                 ResolvedProvider::Ready(config) => {
                     providers.insert(config.provider_name.clone(), *config);
@@ -215,6 +234,7 @@ impl AuthContext {
                 .map(|p| p.kind.wire_name())
                 .collect(),
             caller_tokens: corvid_runtime::caller_tokens::CallerTokens::default(),
+            dev_sign_in: dev,
         })
     }
 }
@@ -382,7 +402,7 @@ mod tests {
         let reader = move |key: &str| map.get(key).cloned();
         let auth = Arc::new(SessionAuthRuntime::open_in_memory().unwrap());
         let jwks = Arc::new(corvid_runtime::jwt_verify::mock_idp::MockIdp::new("i", "a").fetcher());
-        AuthContext::build(id, auth, Arc::new(NullGateway), jwks, &reader)
+        AuthContext::build(id, auth, Arc::new(NullGateway), jwks, &reader, false)
     }
 
     #[test]

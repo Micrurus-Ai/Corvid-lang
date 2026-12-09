@@ -292,6 +292,13 @@ pub enum Command {
         /// --mode` behaves; a program with no connectors ignores it.
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
+        /// Sign in on a local page instead of at a provider that has no
+        /// credentials set, to try an app with an `identity` block on
+        /// this computer. The page signs anyone in as any role: the
+        /// server refuses to start with this flag unless it listens on
+        /// this computer only, and nothing the page creates is stored.
+        #[arg(long)]
+        dev_sign_in: bool,
     },
     /// The universal contract-driven dev console. Builds the app's
     /// Application Contract and serves a single self-contained HTML
