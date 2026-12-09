@@ -133,6 +133,40 @@ pub(crate) fn cmd_jobs_run_one(
 }
 
 
+/// The worker a pool runs each job with, for `corvid jobs run` and
+/// `corvid schedule run` alike: one function, so a scheduled job is the
+/// durable job an enqueued one is.
+///
+/// - The runtime carries the project's `[io]` and `[http]` policies and
+///   its declared choice of answers, read as `corvid run` reads them.
+/// - The executor holds the durable queue, so a job's model and tool
+///   calls are journaled (a retry replays them instead of paying again),
+///   a `with batch` prompt has a durable job to wait in, and a verified
+///   provider protocol persists its transitions as the job's checkpoints.
+/// - A job naming an action runs through the action path; every other
+///   job runs its agent.
+///
+/// `corvid schedule run` once built its own, with none of these.
+pub(crate) fn job_worker(
+    ir: corvid_ir::IrFile,
+    source_path: &Path,
+    queue: std::sync::Arc<DurableQueueRuntime>,
+) -> Result<corvid_runtime::worker_pool::JobExecutor> {
+    use corvid_vm::{into_pool_executor, DefaultJobRuntimeExecutor, JobRuntimeExecutor};
+    use std::sync::Arc;
+    let builder = corvid_runtime::Runtime::builder()
+        .io_policy(corvid_driver::load_io_tool_policy(source_path))
+        .http_policy(corvid_driver::load_http_egress_policy(source_path));
+    let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
+    let runtime_handle = Arc::new(corvid_driver::apply_model_wiring(builder, answers).build());
+    let ir = Arc::new(ir);
+    let executor: Arc<dyn JobRuntimeExecutor> = Arc::new(crate::jobs_actions::ActionJobExecutor::new(
+        ir.clone(),
+        DefaultJobRuntimeExecutor::new(ir).with_durable_queue(queue),
+    )?);
+    Ok(into_pool_executor(executor, runtime_handle))
+}
+
 pub(crate) fn cmd_jobs_run(
     state: &Path,
     source: Option<&Path>,
@@ -143,8 +177,6 @@ pub(crate) fn cmd_jobs_run(
 ) -> Result<u8> {
     use corvid_driver::compile_to_ir_with_config_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
-    use corvid_runtime::Runtime;
-    use corvid_vm::{into_pool_executor, DefaultJobRuntimeExecutor, JobRuntimeExecutor};
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
 
@@ -177,23 +209,7 @@ pub(crate) fn cmd_jobs_run(
         })?;
 
     let queue = Arc::new(DurableQueueRuntime::open(state)?);
-    let builder = Runtime::builder()
-        .io_policy(corvid_driver::load_io_tool_policy(source_path))
-        .http_policy(corvid_driver::load_http_egress_policy(source_path));
-    // The project's declared choice of answers, read as `corvid run` reads it.
-    let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
-    let runtime_handle = Arc::new(corvid_driver::apply_model_wiring(builder, answers).build());
-    // Slice 52h-2: hand the executor the durable queue so a verified
-    // provider protocol invoked inside a job persists its intent (and
-    // every transition) as that job's checkpoints.
-    // A job naming an action runs through the action path (B10-4b);
-    // every other job runs its agent as before.
-    let ir = Arc::new(ir);
-    let executor: Arc<dyn JobRuntimeExecutor> = Arc::new(crate::jobs_actions::ActionJobExecutor::new(
-        ir.clone(),
-        DefaultJobRuntimeExecutor::new(ir).with_durable_queue(queue.clone()),
-    )?);
-    let job_executor = into_pool_executor(executor, runtime_handle);
+    let job_executor = job_worker(ir, source_path, queue.clone())?;
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
