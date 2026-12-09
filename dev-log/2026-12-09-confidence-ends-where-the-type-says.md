@@ -11,7 +11,7 @@
 **Decisions.**
 
 - *One slice, not two.* The run-time rule alone would have made a gate behind a plain parameter stop asking, silently. The compile error ships with it.
-- *No native change.* `UnwrapGrounded` around a non-grounded value is already "the value itself" in native lowering and in every native analysis, so reusing it kept the code generator untouched. A new builtin kind would have needed an arm in each of them.
+- *No native change.* `UnwrapGrounded` around a non-grounded value is already "the value itself" in native lowering and in every native analysis, so reusing it kept the native code generator untouched. A new builtin kind would have needed an arm in each of them. The WebAssembly backend was the exception: it refused the node outright, so every program returning a prompt's answer stopped building for the web. CI caught it (five tests); the backend now runs the conversion as the value itself. I had run the native suite and not the WebAssembly one.
 - *File-wide, not per agent.* The design said "in an agent that can reach a gated tool". A helper that returns the answer as plain reaches no gate, and is exactly where the confidence is laundered, so the rule covers the file.
 - *Conditions are not losses.* `if label == "urgent"` consumes an `Uncertain<Bool>`. Refusing it would put `ignoring_confidence()` on nearly every branch.
 
