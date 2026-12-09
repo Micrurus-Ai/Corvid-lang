@@ -72,7 +72,7 @@ A chat application streams. A program built with `corvid build` refuses any `Str
 - [ ] **NS-6. Streams that leave the agent:** an agent that returns a stream, `yield`, a served route. Split 2026-12-09:
   - [x] **NS-6a. An agent hands a prompt's stream to its caller.** Done 2026-12-09. A native stream is a refcounted value its reader pulls, so returning it needs no producer task: the caller's `for` asks for each item, through any number of agents that pass it on. A stream handed back and never read is dropped and recorded with what it received, nothing. The entry agent cannot print a stream on the command line and is refused there by name, as before. Tests (`native_prompt_streams.rs`, both tiers, leak-checked and replayed): `an_agent_returns_a_stream_its_caller_reads_on_both_tiers` (through two agents, read whole, left early, and dropped unread) and `an_agent_returns_a_stream_of_typed_items_on_both_tiers`.
   - [x] **NS-6b. `yield`.** Done 2026-12-09 (NS-6b-1 to NS-6b-3b). Designed 2026-12-09 in "`yield` in native code (NS-6b)" below: a streaming agent is a coroutine its reader resumes, the mechanism `parallel:` arms use, with no producer task. Slices NS-6b-1 to NS-6b-3 there.
-  - [ ] **NS-6c. A served route.** Follows NS-6b.
+  - [ ] **NS-6c. A served route.** Waits on native route handlers. Found 2026-12-09: the built server (`corvid build --target=server`) strips route handlers, answers only GET, and runs the program's entry agent once per request with no arguments, so no route handler runs natively yet, streaming or not. Filed on the roadmap.
 
 ## A streamed prompt answered whole (NS-5)
 
@@ -205,7 +205,7 @@ The first budget a call would pass stops the run at that call, which is where th
 
 **Not in scope.** Read-ahead. The interpreter's producer may have made the next item's call before the reader asked for it, so on the interpreter a budget can stop one item earlier than its reader read. Native code computes nothing before it is asked. The tests read whole streams or stop at an item both tiers reach.
 
-**NS-6c, a route that serves a stream,** follows. A built server's wrapper runs the native entry per request (`server_render.rs`). Serving a stream means streaming that process's items as they are yielded, which needs NS-6b first.
+**NS-6c, a route that serves a stream,** waits on native route handlers: the built server's wrapper runs the native entry agent per request (`server_render.rs`) and no route handler, so there is no native handler whose stream it could serve yet.
 
 ## Risks, and how each slice meets them
 
