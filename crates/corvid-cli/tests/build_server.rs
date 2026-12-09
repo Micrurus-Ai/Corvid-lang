@@ -182,7 +182,7 @@ fn build_server_emits_runnable_local_http_binary() {
         addr,
         &format!(
             "POST / HTTP/1.1\r\nhost: {addr}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-            4097
+            corvid_driver::request_limits::REQUEST_BODY_LIMIT_BYTES + 1
         ),
     );
     assert!(

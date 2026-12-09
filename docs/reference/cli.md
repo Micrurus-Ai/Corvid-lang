@@ -76,13 +76,15 @@ corvid bench <file>                     # run a benchmark
 
 `corvid build src/shop.cor --target=server` writes `target/server/shop_server`, an HTTP server, and `target/bin/shop`, the program's compiled route runner. The server listens on `CORVID_HOST` and `CORVID_PORT` and answers `/healthz`, `/readyz` and `/metrics` itself. It runs the program's routes as `corvid serve` does:
 
-- each request is matched to the route that declares its path, and the route runner runs that route's handler as native code, one process per request;
+- each request is matched to the route that declares its path and method, and the route runner runs that route's handler as native code, one process per request;
 - path and query parameters are read from request text by the same rules as `corvid serve`: an `Option` query field may be left out and a `List` field is repeated (`?tag=a&tag=b`);
+- a `body` is read as public JSON and a `form` as `application/x-www-form-urlencoded`, through the body type's plan; undeclared JSON fields are refused, and a form route answers another media type with `415`;
 - a `json` route answers its result's public JSON with `200`, and an `html` route its text as `text/html`;
-- a parameter that is not of its type is `400` with `{"error", "detail"}` naming it, in `corvid serve`'s words;
-- a path no route declares is `404 not_found`, and a method its route does not declare is `405 method_not_allowed`, on both servers.
+- a parameter or body that is not of its type, or breaks its `where` refinement, is `400` with `{"error", "detail"}` naming it, in `corvid serve`'s words;
+- a path no route declares is `404 not_found`, and a method its routes do not declare is `405 method_not_allowed`, on both servers;
+- a body over 2 MiB is `413`, the limit `corvid serve` reads too.
 
-A built server runs `GET` routes for now (native route handlers NR-1). The build refuses a program with any route it cannot run yet, naming each route and why: a request body, `requires`, `@approval`, an upload, `live`, a media answer, a `verified` webhook, a route that serves a stream, a handler that reads its caller, or an answer with no native JSON form. `corvid serve` runs all of them. Request bodies (NR-2), per-request traces (NR-3) and streams (NR-4) are next; see [native route handlers](../proposals/native-route-handlers.md). A program with no `server` block runs its entry agent once per `GET` and answers `{"result": ...}`, as before.
+The build refuses a program with any route it cannot run yet, naming each route and why: `requires`, `@approval`, an upload, a `Bytes` body, `live`, a media answer, a `verified` webhook, a route that serves a stream, a handler that reads its caller, or a body or answer with no native JSON form. `corvid serve` runs all of them. Per-request traces (NR-3) and streams (NR-4) are next; see [native route handlers](../proposals/native-route-handlers.md). A program with no `server` block runs its entry agent once per `GET` and answers `{"result": ...}`, as before.
 
 ### Job runners
 

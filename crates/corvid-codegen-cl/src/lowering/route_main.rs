@@ -3,10 +3,10 @@
 //!
 //! `main` starts the runtime and hands it the route table
 //! (`corvid_route_select`), which reads the request from the environment and
-//! answers with the route's position. It then decodes the handler's `path`
-//! and `query` arguments through their types' plans (`corvid_route_path`,
-//! `corvid_route_query`), refusing a value not of its type as `corvid serve`
-//! does. It calls the handler as the entry `main` calls its agent, and prints
+//! answers with the route's position. It then decodes the handler's `path`,
+//! `query` and `body` arguments through their types' plans
+//! (`corvid_route_path`, `corvid_route_query`, `corvid_route_body`),
+//! refusing a value not of its type as `corvid serve` does. It calls the handler as the entry `main` calls its agent, and prints
 //! its answer (`corvid_route_answered`).
 
 use super::*;
@@ -107,9 +107,10 @@ fn emit_route_run(
         let read = match param.name.as_str() {
             "path" => runtime.route_path,
             "query" => runtime.route_query,
+            "body" => runtime.route_body,
             other => {
                 return Err(CodegenError::not_supported(
-                    format!("a route handler's `{other}` argument in a built server (native route handlers NR-2)"),
+                    format!("a route handler's `{other}` argument in a built server"),
                     param.span,
                 ))
             }
