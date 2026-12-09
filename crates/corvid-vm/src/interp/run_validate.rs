@@ -90,6 +90,9 @@ async fn run_configured(
         Err(e) => Err(e),
     };
 
+    // A stream the body left early is recorded when its producer stops;
+    // the run is not complete until it has.
+    crate::value::settle_abandoned_producers().await;
     end_run(ir, agent, runtime, outcome)
 }
 
@@ -149,6 +152,9 @@ pub async fn run_agent_stepping(
         })
         .await;
 
+    // A stream the body left early is recorded when its producer stops;
+    // the run is not complete until it has.
+    crate::value::settle_abandoned_producers().await;
     end_run(ir, agent, runtime, outcome)
 }
 

@@ -72,6 +72,9 @@ enum Reading {
         counted: bool,
         stop: Option<StreamStop>,
     },
+    /// A streaming agent's stream (NS-6b): its body, run as the loop asks
+    /// for items.
+    Generator(super::generator_stream::GeneratorStream),
 }
 
 impl Drop for NativeStream {
@@ -93,6 +96,14 @@ struct NativeStream {
     reading: Reading,
     /// Whether the stream has ended or failed; it then yields nothing more.
     over: bool,
+}
+
+/// Releases an item a stream handed out that no reader will take.
+///
+/// # Safety
+/// `item` must be a counted heap value the caller owns.
+pub(super) unsafe fn release_item(item: i64) {
+    unsafe { corvid_release(item as *const u8) };
 }
 
 /// A new native stream object holding `stream`, with one reference.
@@ -391,6 +402,19 @@ impl NativeStream {
             if self.over {
                 return Ok(None);
             }
+            if let Reading::Generator(generator) = &mut self.reading {
+                return match generator.next() {
+                    super::generator_stream::Step::Item(item) => Ok(Some(item)),
+                    super::generator_stream::Step::Ended => {
+                        self.over = true;
+                        Ok(None)
+                    }
+                    super::generator_stream::Step::Failed => {
+                        self.over = true;
+                        Err(Failed)
+                    }
+                };
+            }
             if let Reading::Whole { item, stop } = &mut self.reading {
                 if let Some(stop) = stop.take() {
                     return Err(self.stop(ItemStreamStop::Limit(stop)));
@@ -440,7 +464,7 @@ impl NativeStream {
             }
             let Some(chunk) = self.next_chunk(state)? else {
                 return match &self.reading {
-                    Reading::Text(_) | Reading::Whole { .. } | Reading::WholeItems { .. } => Ok(None),
+                    Reading::Text(_) | Reading::Whole { .. } | Reading::WholeItems { .. } | Reading::Generator(_) => Ok(None),
                     // A list of items that never closed.
                     Reading::Items { .. } => Err(self.stop(PromptItemMeter::ended_early())),
                 };
@@ -464,7 +488,9 @@ impl NativeStream {
                     }
                     Err(stop) => return Err(self.stop(stop)),
                 },
-                Reading::Whole { .. } | Reading::WholeItems { .. } => unreachable!("an answer held whole reads no chunks"),
+                Reading::Whole { .. } | Reading::WholeItems { .. } | Reading::Generator(_) => {
+                    unreachable!("an answer held whole, or a streaming agent's stream, reads no chunks")
+                }
             }
         }
     }
@@ -504,4 +530,25 @@ pub unsafe extern "C" fn corvid_stream_next(stream: *mut c_void, item: *mut i64)
         Ok(None) => 0,
         Err(Failed) => 1,
     }
+}
+
+/// A streaming agent's compiled entry: runs the agent's body with the
+/// arguments in `args`, which it takes ownership of.
+pub type StreamingAgentEntry = unsafe extern "C" fn(args: *const i64);
+
+/// Opens a streaming agent's stream (native streamed prompts NS-6b): a new
+/// stream object whose body, `entry` with the call's `argc` arguments, runs
+/// as its loop asks for items, yielding each through `corvid_stream_yield`.
+/// Nothing runs before the first item is asked for. `counted` says whether
+/// an item is a counted heap value.
+///
+/// # Safety
+/// `args` holds `argc` argument slots, whose owned references pass to the
+/// stream; `entry` is the agent's compiled entry.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_stream_generate(entry: StreamingAgentEntry, args: *const i64, argc: i64, counted: i64) -> *mut c_void {
+    let args: Vec<i64> = if argc > 0 { unsafe { std::slice::from_raw_parts(args, argc as usize) }.to_vec() } else { Vec::new() };
+    let body = move || unsafe { entry(args.as_ptr()) };
+    let generator = super::generator_stream::GeneratorStream::new(bridge().tokio_handle(), counted != 0, body);
+    new_stream_object(NativeStream { prompt: String::new(), chunks: None, reading: Reading::Generator(generator), over: false })
 }

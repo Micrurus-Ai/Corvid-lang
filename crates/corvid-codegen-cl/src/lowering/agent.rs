@@ -704,9 +704,16 @@ pub(super) fn define_agent(
                         .map(|i| builder.func.dfg.insts[i].opcode().is_terminator())
                         .unwrap_or(false);
                     if !terminated {
-                        builder
-                            .ins()
-                            .trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+                        // A streaming agent's body ends by running off its
+                        // end: its stream has no more items (NS-6b).
+                        if crate::streaming_agent::agent_yields(agent) {
+                            let none = builder.ins().iconst(I64, 0);
+                            super::stmt::emit_function_return(&mut builder, none, &scope_stack, module, runtime);
+                        } else {
+                            builder
+                                .ins()
+                                .trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+                        }
                     }
                 }
             }

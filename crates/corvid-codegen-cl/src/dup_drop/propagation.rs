@@ -94,6 +94,17 @@ pub(super) fn expand_block(block: &mut IrBlock, cx: &Cx, next: &mut u32) {
                 }
             }
             IrStmt::Destructure { value, .. } => expand_expr(value, cx, next, &mut output),
+            // A yielded item is handed to the reader, and the body waits
+            // until it asks for the next. A reader that lets the stream go
+            // resumes the body with a cancellation held (NS-6b), which this
+            // test unwinds by ordinary returns.
+            IrStmt::Yield { value, span } => {
+                let span = *span;
+                expand_expr(value, cx, next, &mut output);
+                output.push(stmt);
+                output.push(super::outage::test_after(cx, span));
+                continue;
+            }
             IrStmt::Assign { value, path, span, .. } => {
                 let span = *span;
                 let indices = path.iter_mut().filter_map(|part| match part {

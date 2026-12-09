@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod host_tools;
+pub mod streaming_agent;
 pub mod job_runner_program;
 pub mod bytes_methods;
 pub mod tensor_methods;

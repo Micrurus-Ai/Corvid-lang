@@ -89,6 +89,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_job_argument_without_form`: refuses the selected agent's
     /// argument whose type has no JSON form, as the interpreter does.
     pub job_argument_without_form: FuncId,
+    /// `corvid_stream_generate`: opens a streaming agent's stream (NS-6b).
+    pub stream_generate: FuncId,
+    /// `corvid_stream_yield`: hands a streaming agent's item to its reader.
+    pub stream_yield: FuncId,
+    /// Each streaming agent's entry, which its stream runs: takes the call's
+    /// arguments from a buffer and runs the body.
+    pub streaming_entries: std::collections::HashMap<DefId, FuncId>,
     /// `corvid_json_encode_typed`: `value.to_json()` through the same plan.
     pub json_encode_typed: FuncId,
     /// `corvid_json_encode_tool_argument`: one argument of a runtime call
