@@ -57,7 +57,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
   ```
 
   This compiles, even with `@grounded_pure`. The README says "the compiler refuses to present an unsourced value as grounded". Either concatenation with an unsourced value gives a non-grounded result (or needs an explicit marker), or the README claim is narrowed to what is enforced.
-- [ ] **9. Type aliases are not fully transparent.** `type Cents = Int` then `amount: Cents where between(0, 100)` is refused ("requires an Int field, but the field is Cents"). The docs say an alias is the type everywhere.
+- [x] **9. Type aliases are not fully transparent.** Fixed 2026-12-09: a refinement on a field or parameter whose type is an alias is held to the alias's target, through chains and imports. `type Cents = Int` then `amount: Cents where between(0, 100)` is refused ("requires an Int field, but the field is Cents"). The docs say an alias is the type everywhere.
 - [ ] **10. Mocks work only in the declaring module.** A `mock` in `main.cor` for a tool or prompt imported from `ai.cor` fails ("cannot call a value of type mock target"), and mocks in `ai.cor` do not apply to tests in `main.cor`. Allow mocking imported tools and prompts from a test module.
 - [ ] **11. Streaming prompts cannot be mocked.** A mock for `prompt review(x: String) -> Stream<Finding>` cannot `yield` ("yield is only allowed inside agent bodies").
 - [ ] **12. Native builds refuse real apps without saying why.** The server app was refused with "program calls a builtin method on Int, which native code does not run yet", naming neither the method nor the line. Name both. Track native parity for common builtins and the `Caller` parameter.
