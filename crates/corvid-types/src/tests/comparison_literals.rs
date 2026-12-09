@@ -84,6 +84,7 @@ fn an_inline_result_takes_its_types_from_the_parameter_through_nesting() {
         assert_eq!(checked.types[&span].display_name(), expected, "{literal}");
     }
     assert!(!errors(&source.replace("Err(\"missing\")", "Err(true)")).is_empty());
+}
 
 /// A literal with an exponent is a `Float` wherever a `Float` is, and is
 /// not taken for a whole number too large for `Int`.
