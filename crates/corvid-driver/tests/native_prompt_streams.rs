@@ -939,6 +939,52 @@ async fn a_typed_stream_is_repaired_whole_on_both_tiers() {
     assert_eq!(calls(&native_trace), 2, "the binary makes one call and one repair");
 }
 
+/// A stream left early is in the trace by the time the run returns. Its
+/// call is recorded when its producer stops, and dropping a stream only
+/// asks the producer to stop: on another thread it can stop after the run
+/// has returned. Before a run waited for it, this trace sometimes had no
+/// model call at all, and such a run could not be replayed. The scenario
+/// is run many times, since one run loses the race only now and then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_left_early_is_in_the_trace_when_the_run_returns() {
+    let program = "prompt explain(topic: String) -> Stream<String>:
+    \"\"\"Explain {topic}\"\"\"
+
+agent main() -> String:
+    early = \"\"
+    for piece in explain(\"moons\"):
+        early = early + piece
+        break
+    return early
+";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    for attempt in 0..300 {
+        let traces = dir.path().join(format!("traces-{attempt}"));
+        let adapter = Pieces::new(&[("explain", &["Moons orbit far away."])]);
+        let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock").trace_to(&traces).build();
+        let value = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+        assert_eq!(value, corvid_driver::Value::String("Moon".into()));
+
+        // Read at once, with no turn given to any other task.
+        let trace = std::fs::read_dir(&traces).unwrap().next().unwrap().unwrap().path();
+        let events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
+        let usage = events
+            .iter()
+            .filter(|event| matches!(event, corvid_trace_schema::TraceEvent::HostEvent { name, .. } if name == "llm.usage"))
+            .count();
+        let result_at = events.iter().position(|event| matches!(event, corvid_trace_schema::TraceEvent::LlmResult { .. }));
+        let completed_at = events.iter().position(|event| matches!(event, corvid_trace_schema::TraceEvent::RunCompleted { .. }));
+        assert_eq!(usage, 1, "attempt {attempt}: the abandoned call's usage is recorded before the run returns");
+        let (Some(result_at), Some(completed_at)) = (result_at, completed_at) else {
+            panic!("attempt {attempt}: the trace lacks the call's result or the run's completion: {events:#?}");
+        };
+        // Before the run is marked complete, so a replay finds it.
+        assert!(result_at < completed_at, "attempt {attempt}: the call's result comes before the run's completion");
+    }
+}
+
 /// Stream budgets SB-1: a stream left early is recorded at an upper bound
 /// of its cost on both tiers: its tokens bounded by the prompt's and the
 /// received text's bytes, never $0. Each
