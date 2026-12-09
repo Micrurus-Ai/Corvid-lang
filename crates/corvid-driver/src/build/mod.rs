@@ -11,7 +11,7 @@ use super::{
 };
 pub use corvid_codegen_cl::BuildTarget;
 use corvid_ir::IrFile;
-use corvid_resolve::{resolve, Resolved};
+use corvid_resolve::Resolved;
 use corvid_syntax::{lex, parse_file};
 use corvid_types::{Checked, CorvidConfig, EffectRegistry};
 use std::path::{Path, PathBuf};
@@ -549,7 +549,7 @@ fn build_frontend_bundle_with_parser(
     };
     let (file, parse_errs) = parser(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
-    let resolved = resolve(&file);
+    let resolved = crate::modules::resolve_at_path(&file, source_path, &|_| None);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let typechecked = typecheck_driver_file(&file, &resolved, source_path, config);
     diagnostics.extend(typechecked.diagnostics);

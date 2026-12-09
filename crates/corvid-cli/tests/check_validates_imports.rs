@@ -729,3 +729,37 @@ fn native_run_rebuilds_after_direct_and_transitive_import_edits() {
     std::fs::write(&helper, original).unwrap();
     run("13");
 }
+
+/// A sum type imported with `use` brings its variants: the importing file
+/// builds and matches them, payload included, on the interpreter and in
+/// a native binary alike, with nothing leaked.
+#[test]
+fn imported_variants_are_built_and_matched_on_both_tiers() {
+    let dir = tempdir().unwrap();
+    let main = dir.path().join("main.cor");
+    std::fs::write(dir.path().join("lib.cor"), r#"
+public type Reading:
+    | Missing
+    | Level(n: Int)
+    | Note(text: String)
+
+public fn level(n: Int) -> Reading:
+    return Level(n)
+"#).unwrap();
+    std::fs::write(&main, r#"
+import "./lib" use Reading, level
+
+fn describe(r: Reading) -> String:
+    return match r:
+        Missing -> "missing"
+        Level(n) -> "level " + n.to_string()
+        Note(text) -> "note " + text
+
+agent main() -> Bool:
+    built = describe(Level(4)) == "level 4" and describe(Note("lo" + "w")) == "note low"
+    from_there = describe(level(7)) == "level 7"
+    unit = describe(Missing) == "missing"
+    return built and from_there and unit
+"#).unwrap();
+    assert_both_targets_without_leaks(&main);
+}

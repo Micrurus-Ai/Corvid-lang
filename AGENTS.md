@@ -142,7 +142,7 @@ Every new invention ships with public proof at the same time as the code. A feat
 
 Before an invention slice is complete, it must include:
 
-- A row in the README's invention table and an entry in [`docs/reference/invention-catalog.md`](docs/reference/invention-catalog.md), or an explicit update explaining why an existing entry already covers it.
+- A row in the at-a-glance table of [`docs/reference/invention-catalog.md`](docs/reference/invention-catalog.md) and an entry below it, or an explicit update explaining why an existing entry already covers it. (The table moved from the README to the catalog on 2026-12-09, by the owner: the README leads with building a whole application.)
 - A `corvid tour --topic <name>` demo whose source compiles through the normal driver pipeline.
 - A `docs/reference/inventions.md` proof-matrix row with shipped status, runnable command, test coverage, spec link, and explicit non-scope.
 - A spec or reference-doc link that defines the behavior.

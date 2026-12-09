@@ -465,28 +465,23 @@ impl<'a> Checker<'a> {
             DeclKind::Variant => {
                 // Bare unit variant (`Pending`) is a value of the
                 // owning sum type; a payload variant must be called.
-                if let Some((owner_id, idx)) = self.variant_owners.get(&id).copied() {
-                    if let Some(ty_decl) = self.types_by_id.get(&owner_id) {
-                        if let Some(variant) = ty_decl.variants.get(idx as usize) {
-                            if variant.fields.is_empty() {
-                                return Type::Struct(owner_id);
-                            }
-                            self.errors.push(TypeError::new(
-                                TypeErrorKind::NotCallable {
-                                    got: format!(
-                                        "bare reference to variant `{}` — it carries {} field(s); construct it with `{}(...)`",
-                                        ident.name,
-                                        variant.fields.len(),
-                                        ident.name
-                                    ),
-                                },
-                                ident.span,
-                            ));
-                            return Type::Struct(owner_id);
-                        }
-                    }
+                let Some(found) = self.variant_of(id) else {
+                    return Type::Unknown;
+                };
+                if !found.variant.fields.is_empty() {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::NotCallable {
+                            got: format!(
+                                "bare reference to variant `{}` — it carries {} field(s); construct it with `{}(...)`",
+                                ident.name,
+                                found.variant.fields.len(),
+                                ident.name
+                            ),
+                        },
+                        ident.span,
+                    ));
                 }
-                Type::Unknown
+                found.owner
             }
             DeclKind::Fn => {
                 let function = self.fns_by_id[&id];

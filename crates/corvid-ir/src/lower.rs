@@ -183,6 +183,8 @@ struct Lowerer<'a> {
     /// alongside free decls in the per-kind vectors.
     methods: &'a HashMap<DefId, HashMap<String, MethodEntry>>,
     variant_owners: &'a HashMap<DefId, (DefId, u32)>,
+    /// The variants this file has through sum types it imports with `use`.
+    imported_variants: &'a HashMap<DefId, corvid_resolve::ImportedVariantOwner>,
     /// Effect name → confidence gate threshold, populated from
     /// `EffectDecl`s with `trust: autonomous_if_confident(T)` dimension.
     /// Used during tool lowering to set `IrTool.confidence_gate`.
@@ -266,6 +268,7 @@ impl<'a> Lowerer<'a> {
             keep_uncertain: std::cell::Cell::new(false),
             methods: &resolved.methods,
             variant_owners: &resolved.variant_owners,
+            imported_variants: &resolved.imported_variants,
             confidence_gates: HashMap::new(),
             effect_registry: EffectRegistry::default(),
             module_resolution,
@@ -2069,13 +2072,9 @@ impl<'a> Lowerer<'a> {
             }),
             Pattern::Name { name, .. } => match self.bindings.get(&name.span) {
                 Some(Binding::Decl(def_id)) => {
-                    let (owner, idx) = self
-                        .variant_owners
-                        .get(def_id)
-                        .copied()
-                        .unwrap_or((corvid_types::UNRESOLVED_DEF_ID, 0));
+                    let (owner, idx) = self.variant_owner(def_id);
                     IrPattern::Variant {
-                        owner: self.remap_def_id(owner),
+                        owner: owner,
                         variant_index: idx,
                         variant_name: name.name.clone(),
                         args: Vec::new(),
@@ -2113,13 +2112,9 @@ impl<'a> Lowerer<'a> {
                     args.iter().map(|a| self.lower_pattern(a)).collect();
                 match self.bindings.get(&name.span) {
                     Some(Binding::Decl(def_id)) => {
-                        let (owner, idx) = self
-                            .variant_owners
-                            .get(def_id)
-                            .copied()
-                            .unwrap_or((corvid_types::UNRESOLVED_DEF_ID, 0));
+                        let (owner, idx) = self.variant_owner(def_id);
                         IrPattern::Variant {
-                            owner: self.remap_def_id(owner),
+                            owner: owner,
                             variant_index: idx,
                             variant_name: name.name.clone(),
                             args: lowered_args,
@@ -2175,14 +2170,10 @@ impl<'a> Lowerer<'a> {
                 if self.symbols.get(*def_id).kind
                     == corvid_resolve::DeclKind::Variant =>
             {
-                let (owner, idx) = self
-                    .variant_owners
-                    .get(def_id)
-                    .copied()
-                    .unwrap_or((corvid_types::UNRESOLVED_DEF_ID, 0));
+                let (owner, idx) = self.variant_owner(def_id);
                 IrExprKind::Call {
                     kind: IrCallKind::EnumConstructor {
-                        def_id: self.remap_def_id(owner),
+                        def_id: owner,
                         variant_index: idx,
                     },
                     callee_name: id.name.clone(),
@@ -2637,13 +2628,9 @@ impl<'a> Lowerer<'a> {
                             def_id: lowered_def_id,
                         },
                         DeclKind::Variant => {
-                            let (owner, idx) = self
-                                .variant_owners
-                                .get(def_id)
-                                .copied()
-                                .unwrap_or((corvid_types::UNRESOLVED_DEF_ID, 0));
+                            let (owner, idx) = self.variant_owner(def_id);
                             IrCallKind::EnumConstructor {
-                                def_id: self.remap_def_id(owner),
+                                def_id: owner,
                                 variant_index: idx,
                             }
                         }
@@ -2905,6 +2892,26 @@ impl<'a> Lowerer<'a> {
                 F::Text { column: column.clone(), test: *test, value: Box::new(self.lower_expr(value)) }
             }
         }
+    }
+
+    /// A variant's sum type in the merged IR, and the variant's index. The
+    /// type is one of this file's, or one the file imports with `use`,
+    /// whose variants come with it: that one is found through the file's
+    /// own imports and the id the merged IR gave the declaring module's
+    /// type. Every tier builds and matches a variant by this pair.
+    fn variant_owner(&self, variant: &DefId) -> (DefId, u32) {
+        if let Some((owner, index)) = self.variant_owners.get(variant).copied() {
+            return (self.remap_def_id(owner), index);
+        }
+        let merged = self.imported_variants.get(variant).and_then(|imported| {
+            let target = match self.current_module {
+                Some(module) => module.imports.uses.get(&imported.type_name),
+                None => self.module_resolution.and_then(|modules| modules.lookup_imported_use(&imported.type_name)),
+            }?;
+            let key = ImportedDefKey { module_path: target.module_path.to_string_lossy().into_owned(), def_id: target.export.def_id };
+            Some((*self.imported_def_ids.get(&key)?, imported.index))
+        });
+        merged.unwrap_or((corvid_types::UNRESOLVED_DEF_ID, 0))
     }
 
     /// The database a table of this module lives in, following an `in`

@@ -10,7 +10,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 ### Wrong results (before anything else)
 
-- [ ] **1. An imported unit-variant pattern silently matches everything.** In a module that imports a sum type, `Red ->` binds a catch-all name instead of testing the variant: no error, no warning, a wrong answer on both tiers.
+- [x] **1. An imported unit-variant pattern silently matches everything.** Fixed 2026-12-09 (#392): a capitalized name in a pattern is a variant or `E0328`, never a binding. It also happened inside one file, with a misspelled variant. In a module that imports a sum type, `Red ->` binds a catch-all name instead of testing the variant: no error, no warning, a wrong answer on both tiers.
 
   ```corvid
   # lib.cor
@@ -36,7 +36,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
   ```
 
   Expected `other,other`; actual `red,red`. An imported type's variants must resolve in patterns, and a capitalized name that matches no variant must never bind silently: it is an error. Also check an unimported or misspelled variant name within one module.
-- [ ] **2. Imported variants carrying data cannot be built or matched.** With `import "./lib" use Color`, `Color.Shade(3)` fails ("<unknown> has no method Shade") and the pattern `Shade(n) -> n` fails ("undefined name Shade"). Programs of several modules cannot share sum types without a constructor helper per variant.
+- [ ] **2. Imported variants carrying data cannot be built or matched.** `use` form done 2026-12-09: a sum type imported with `use` brings its variants, built and matched on both tiers, with exhaustiveness across files ([proposal](../proposals/imported-sum-type-variants.md)). Open, and this item is done when both are: the module form (`lib.Shade(3)`); and the language server, the browser's multi-file compile and the REPL's file import, which still resolve a file without its imported variants. With `import "./lib" use Color`, `Color.Shade(3)` fails ("<unknown> has no method Shade") and the pattern `Shade(n) -> n` fails ("undefined name Shade"). Programs of several modules cannot share sum types without a constructor helper per variant.
 - [ ] **3. `Color.Blue` passes the checker and neither tier runs it.** Interpreter: "does not yet support: bare top-level declaration reference". Native: "cranelift error: field access requires a record". The checker must never accept what no backend runs. Decide and document one way to name an imported variant, working on every tier.
 - [ ] **4. `corvid test` hangs forever on `approve`.** A test that reaches an `approve` waits on stdin for y/N; with no terminal it shows nothing and never ends, so CI hangs. A test declares its decision (for example `approvals: approve all` / `deny all`, or a mock approver), and a non-interactive run fails fast with a clear message.
 
@@ -79,7 +79,9 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 ### Install and release
 
-- [ ] **25. Native builds need a system C compiler** (Visual Studio Build Tools on Windows, Xcode command line tools on macOS), and the README's install section does not say so. Short term: document it. Long term: bundle a linker (zig cc, or LLD with MinGW/musl import libraries) so installing Corvid is the only step.
+- [ ] **25. Native builds need a system C compiler** (Visual Studio Build Tools on Windows, Xcode command line tools on macOS), and the README's install section does not say so.
+  - [x] Short term: document it. Done 2026-12-09: the README's install section says what runs with nothing else installed and what a native build needs on each system.
+  - [ ] Long term: bundle a linker so installing Corvid is the only step. **Decided by the owner 2026-12-09: do it.** Corvid already generates the machine code; only the final link uses the system compiler (`link.rs` and the two library link steps in `cdylib.rs`), and nothing is compiled from C at build time. What has to ship with the linker is each platform's startup and system-library files, and the runtime archive must be built to match them. A proposal first, with sizes and licences, then one platform at a time starting with Linux; the system compiler stays as the fallback when one is installed.
 - [ ] **26. Publish prebuilt binaries** for Windows x64 and Arm, macOS Arm and Intel, Linux x64 and Arm, so the installer never falls back to building from source.
 - [ ] **27. Ship a prebuilt WebAssembly runtime** so `--target=wasm` does not need rustup.
 - [ ] **28. `rust-version = "1.98"` is stricter than needed**: the workspace builds and passes tests on 1.97. Set the real minimum.
@@ -93,7 +95,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **33. Suppressed warnings**: 76 `allow(dead_code)`, 43 `allow(unused_imports)`, 38 `allow(clippy::too_many_arguments)`. Remove dead code and unused imports; replace long parameter lists with structs.
 - [ ] **34. About 250 `unwrap()` calls in runtime production code**, mostly `lock().unwrap()`. A poisoned lock crashes the user's program. Return errors or recover.
 - [ ] **35. Dozens of `#[path = "..."]` module attributes.** Use Rust's standard module layout.
-- [ ] **36. Repository root clutter**: `ROADMAP.md` (826 KB), `dev-log.md` (1.5 MB), `learnings.md` (521 KB). Move history into folders and keep short indexes in the root. `FEATURES.md` is stale: it says v0.2 is "in progress" and shows v0.1 test counts.
+- [ ] **36. Repository root clutter**: `ROADMAP.md` (826 KB), `dev-log.md` (1.5 MB), `learnings.md` (521 KB). Move history into folders and keep short indexes in the root. `FEATURES.md` is stale: it says v0.2 is "in progress" and shows v0.1 test counts. Also stale, found 2026-12-09: the README's package-manager section says no manifest exists yet, while Homebrew and Scoop manifests have been published since v0.2.0; rewrite it from what each manager installs today.
 
 ## Part B: market-readiness checks
 
@@ -132,6 +134,9 @@ Possible only because one compiler sees the frontend, the backend and the AI. Ea
 ## Positioning
 
 Lead with: "The language for building AI apps you can trust: one program, one compiler, from the button to the model." Demo items 57, 51 and 52 and the cross-tier calc validation first. Do not claim "general-purpose language" or "single native binary" until items 44, 45 and 46 land; `corvid claim audit` must enforce this.
+
+- [x] The README leads with building the whole application (2026-12-09, the owner's text): one program for the interface, the backend, the database and the AI, with safety as one of eight reasons and not the frame.
+- [ ] **The claim inventory does not carry the README's claims.** `corvid claim audit` reads `docs/meta/launch-claim-audit.md`, which was written for the old front page. Each sentence under "Why developers choose Corvid" and each row of the comparison table needs a row there with its evidence, and the two phrases above ("general-purpose language", "single native binary") need a check that fails if the README uses them before items 44, 45 and 46 land.
 
 ## What already works, and must not break
 
