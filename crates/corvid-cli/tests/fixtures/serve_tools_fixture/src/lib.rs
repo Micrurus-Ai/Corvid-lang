@@ -8,7 +8,7 @@
 //! via the interpreter's approval-gated path and asserts the string
 //! round-trips through the cdylib unchanged — proving the
 //! dlopen + `corvid_register_tool` + `dispatch_host_tool` bridge in
-//! `crates/corvid-cli/src/serve_cmd.rs::register_cdylib_tool_handlers`
+//! `crates/corvid-cli/src/host_tools.rs::register_cdylib_tool_handlers`
 //! actually delivers the tool call to the host implementation.
 
 use std::ffi::{c_char, c_void, CString};

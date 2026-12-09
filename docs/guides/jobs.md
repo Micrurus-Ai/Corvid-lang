@@ -55,6 +55,14 @@ agent daily_brief(user_id: String) -> String uses email_effect, summary_effect:
     return summary
 ```
 
+The worker needs the tools' implementations. Build them as a Rust `#[tool]` crate with `crate-type = ["cdylib"]` and start the worker with `--with-tools-cdylib`, the flag `corvid serve` takes, or write them in a `tools.py` beside the program:
+
+```sh
+corvid jobs run --source app.cor --with-tools-cdylib target/release/libgmail_tools.dylib
+```
+
+A tool nothing implements fails its job by name, saying which flag supplies it.
+
 `@replayable` lets `corvid replay` reproduce the run deterministically;
 `@budget` is the compile-time cost ceiling. Both are stable AgentAttribute
 surfaces shipped since Phase 21.

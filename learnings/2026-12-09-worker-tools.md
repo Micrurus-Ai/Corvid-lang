@@ -1,0 +1,18 @@
+# 2026-12-09: background jobs can call your tools
+
+`corvid jobs run` and `corvid schedule run` load a program's own tools the way `corvid serve` does:
+
+```sh
+cargo build -p my-tools --release      # a #[tool] crate with crate-type = ["cdylib"]
+corvid jobs run --source app.cor --with-tools-cdylib target/release/libmy_tools.dylib
+```
+
+A `tools.py` beside the program is loaded without a flag. Before this, every job that called one of the program's own tools failed at the call.
+
+The worker names at start any declared tool the library does not export. A job that calls a tool nothing implements fails with a message saying what to do:
+
+```
+no handler registered for tool `lookup_order`: start `corvid jobs run` with `--with-tools-cdylib <library>` whose `__corvid_tool_lookup_order` implements it, or implement it in `tools.py` beside the program
+```
+
+Not yet: with `[jobs] run = "native"`, a program that calls its own tools is still refused; the compiled runner learns to load the library next.

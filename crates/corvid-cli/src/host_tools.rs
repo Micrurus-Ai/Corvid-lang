@@ -1,7 +1,8 @@
 //! A program's host tools, the tools the program declares and a host
 //! implements: a project's `tools.py` and a Rust tools library loaded at
-//! start. Moved from `serve_cmd.rs` so every command that runs a program's
-//! agents loads them the same way.
+//! start. `corvid serve`, `corvid jobs run` and `corvid schedule run` load
+//! them through [`host_tools`], so a tool works the same under each (worker
+//! tools WT-1).
 
 use std::ffi::CString;
 use std::path::Path;
@@ -52,7 +53,7 @@ use libloading::{Library, Symbol};
 /// honest behaviour. If the operator wants startup-fail-fast
 /// semantics, the right future surface is `--require-tools-cdylib`
 /// (filed under 33Q1's slice notes; not in this commit).
-pub(crate) fn register_cdylib_tool_handlers(ir: &IrFile, cdylib_path: &Path) -> Result<ToolRegistry> {
+fn register_cdylib_tool_handlers(ir: &IrFile, cdylib_path: &Path, command: &str) -> Result<ToolRegistry> {
     if !cdylib_path.exists() {
         anyhow::bail!(
             "--with-tools-cdylib `{}` does not exist — build your tools crate first \
@@ -137,7 +138,7 @@ pub(crate) fn register_cdylib_tool_handlers(ir: &IrFile, cdylib_path: &Path) -> 
     Box::leak(Box::new(library));
 
     eprintln!(
-        "corvid serve: linked {}/{} tool(s) from `{}`",
+        "{command}: linked {}/{} tool(s) from `{}`",
         registered_tools.len(),
         ir.tools.len(),
         cdylib_path.display()
@@ -149,10 +150,48 @@ pub(crate) fn register_cdylib_tool_handlers(ir: &IrFile, cdylib_path: &Path) -> 
     if !missing_tools.is_empty() {
         missing_tools.sort();
         eprintln!(
-            "  declared in app but missing from cdylib: {} (will return UnknownTool at call time)",
+            "  declared in app but missing from cdylib: {} (a call to one fails, naming the tool)",
             missing_tools.join(", ")
         );
     }
 
     Ok(registry)
+}
+
+/// The host tools of the program at `file`, for `command`: its `tools.py`
+/// autoloaded, then the Rust tools library `--with-tools-cdylib` names.
+/// The library's tools take precedence over same-named Python ones: the
+/// explicit flag wins over the implicit file.
+pub(crate) fn host_tools(file: &Path, ir: &IrFile, cdylib: Option<&Path>, command: &str) -> Result<ToolRegistry> {
+    let mut tools = corvid_runtime::python_tools::install_python_tools(file).context("autoload tools.py")?;
+    if let Some(cdylib) = cdylib {
+        tools.extend(register_cdylib_tool_handlers(ir, cdylib, command)?);
+    }
+    Ok(tools)
+}
+
+/// [`host_tools`] for a job worker, with every declared tool that nothing
+/// implements failing loudly when called: by name, with the flag that
+/// supplies it. A job runs unattended, so its failure must say what to do.
+/// The tools the runtime implements are dispatched before the registry is
+/// read, so a stand-in here never hides one; a connector operation is left
+/// to the runtime's own message.
+pub(crate) fn worker_tools(file: &Path, ir: &IrFile, cdylib: Option<&Path>, command: &str) -> Result<ToolRegistry> {
+    let mut tools = host_tools(file, ir, cdylib, command)?;
+    let connector_operations: std::collections::HashSet<_> =
+        ir.connectors.iter().flat_map(|connector| connector.operations.iter().map(|op| op.tool_id)).collect();
+    for tool in &ir.tools {
+        if tool.python.is_some() || connector_operations.contains(&tool.id) || tools.has(&tool.name) {
+            continue;
+        }
+        let message = format!(
+            "no handler registered for tool `{0}`: start `{command}` with `--with-tools-cdylib <library>` whose `__corvid_tool_{0}` implements it, or implement it in `tools.py` beside the program",
+            tool.name
+        );
+        tools.register(tool.name.clone(), move |_args| {
+            let message = message.clone();
+            async move { Err(corvid_runtime::RuntimeError::Other(message)) }
+        });
+    }
+    Ok(tools)
 }
