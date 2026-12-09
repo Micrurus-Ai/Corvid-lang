@@ -29,6 +29,12 @@ impl Drop for ServedApp {
 
 /// Serve `source`, after `seed` has prepared the durable state directory.
 fn serve(source: &str, seed: impl FnOnce(&Path)) -> ServedApp {
+    serve_with_model(source, &json!({}), seed)
+}
+
+/// [`serve`], with the test stand-in as the model: `replies` is each
+/// prompt's answer by name.
+fn serve_with_model(source: &str, replies: &Value, seed: impl FnOnce(&Path)) -> ServedApp {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
     let data = dir.path().join("state");
@@ -45,6 +51,9 @@ fn serve(source: &str, seed: impl FnOnce(&Path)) -> ServedApp {
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .env("CORVID_MODEL", "mock-1")
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
             .current_dir(dir.path()),
     );
     ServedApp { child, port, _dir: dir }
@@ -524,4 +533,30 @@ fn without_a_delegation_line_no_grant_can_be_made() {
 /// The reply's status and body, without its headers.
 fn request(port: u16, method: &str, path: &str, content_type: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
     serve_support::request_as(port, method, path, content_type, body, headers).map(|(status, _, body)| (status, body))
+}
+
+/// CV-6b: an action declared `-> Uncertain<T>` answers with the value and
+/// how sure the model was, the shape its contract and TypeScript caller
+/// already describe. A value the program wrote itself is a sure one.
+#[test]
+fn an_action_answers_an_uncertain_value_with_its_confidence() {
+    let source = r#"effect unsure:
+    confidence: 0.70
+
+prompt classify(ticket: String) -> String uses unsure:
+    "Classify {ticket}."
+
+action priority(ticket: String) -> Uncertain<String> requires anyone:
+    return classify(ticket)
+
+action fixed(ticket: String) -> Uncertain<String> requires anyone:
+    return "low"
+"#;
+    let app = serve_with_model(source, &json!({ "classify": "urgent" }), |_| {});
+
+    let (status, reply) = post_json(&app, "/actions/priority", &json!({ "ticket": "the site is down" }), &[]);
+    assert_eq!((status, &reply), (200, &json!({ "value": "urgent", "confidence": 0.7 })));
+
+    let (status, reply) = post_json(&app, "/actions/fixed", &json!({ "ticket": "x" }), &[]);
+    assert_eq!((status, &reply), (200, &json!({ "value": "low", "confidence": 1.0 })));
 }

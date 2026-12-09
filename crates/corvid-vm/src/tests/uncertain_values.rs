@@ -268,3 +268,30 @@ agent run(input: String) -> String:
     };
     assert!(message.contains("priority") && message.contains("`value` and `confidence`"), "{message}");
 }
+
+/// An action declared `-> Uncertain<T>` keeps the wrapper on its result
+/// type, so what it answers a caller is the value and its confidence
+/// (CV-6b). The same body under a plain `agent` is read as its `T`.
+#[tokio::test]
+async fn an_actions_result_is_written_with_its_confidence() {
+    let source = format!("{DECLS}
+action run(input: String) -> Uncertain<String> requires anyone:
+    return classify(input)
+
+agent plain(input: String) -> Uncertain<String>:
+    return classify(input)
+");
+    let ir = ir_of(&source);
+    let rt = runtime(Arc::new(AtomicUsize::new(0)));
+    let types: std::collections::HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let written = |name: &'static str, value: Value| {
+        let agent = ir.agents.iter().find(|agent| agent.name == name).expect("declared");
+        crate::public_json::encode_public_json(&value, &agent.return_ty, &types).expect("a JSON form")
+    };
+
+    let value = run_agent(&ir, "run", vec![Value::String(Arc::from("ticket"))], &rt).await.expect("run");
+    assert_eq!(written("run", value), json!({"value": "refund", "confidence": 0.7}));
+
+    let value = run_agent(&ir, "plain", vec![Value::String(Arc::from("ticket"))], &rt).await.expect("run");
+    assert_eq!(written("plain", value), json!("refund"));
+}

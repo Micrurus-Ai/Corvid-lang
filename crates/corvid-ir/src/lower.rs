@@ -1376,7 +1376,15 @@ impl<'a> Lowerer<'a> {
                 ExternAbi::C => IrExternAbi::C,
             }),
             params: self.lower_params(&a.params),
-            return_ty: self.type_ref_to_type(&a.return_ty),
+            // An action's result leaves the program as JSON, so its
+            // declared `Uncertain<T>` is kept and written with its
+            // confidence, as a route's response is (CV-6b). Any other
+            // agent's result is read as its `T`.
+            return_ty: if a.action.is_some() {
+                self.type_ref_keeping_confidence(&a.return_ty)
+            } else {
+                self.type_ref_to_type(&a.return_ty)
+            },
             cost_budget: agent_cost_budget(a),
             wrapping_arithmetic: AgentAttribute::is_wrapping(&a.attributes),
             is_replayable: AgentAttribute::is_replayable(&a.attributes),
