@@ -148,6 +148,13 @@ impl corvid_public_json::ValueBuilder for InterpreterValues {
     fn bool(&mut self, value: bool) -> Value {
         Value::Bool(value)
     }
+    fn uncertain(&mut self, value: Value, confidence: f64) -> Value {
+        if confidence < 1.0 {
+            Value::Grounded(crate::value::GroundedValue::with_confidence(value, corvid_runtime::ProvenanceChain::new(), confidence))
+        } else {
+            value
+        }
+    }
     fn nothing(&mut self) -> Value {
         Value::Nothing
     }
@@ -364,6 +371,9 @@ impl corvid_public_json::ValueReader for InterpreterValues {
             Value::Enum(variant) => Ok((variant.variant_index() as usize, variant.fields_cloned())),
             other => Err(mismatch(&sum.name, other)),
         }
+    }
+    fn confidence(&mut self, value: &Value) -> f64 {
+        crate::value::value_confidence(value)
     }
     fn grounded(&mut self, _grounded: &Type, value: &Value) -> Result<(Value, Vec<J>), String> {
         let Value::Grounded(grounded) = value else { return Ok((value.clone(), Vec::new())) };

@@ -12,8 +12,9 @@
 use super::Checker;
 use corvid_ast::{Decl, ExtendMethodKind, File, Param, TypeRef};
 
-/// A route's parameters, body and response cross JSON.
-const ROUTE: &str = "in a route yet";
+/// A route's parameters and body are read from a request, which cannot
+/// carry a confidence yet (CV-6b). Its response can.
+const ROUTE: &str = "in a route's parameters or body yet";
 
 impl<'a> Checker<'a> {
     pub(super) fn record_signature_types(&mut self, file: &File) {
@@ -27,7 +28,8 @@ impl<'a> Checker<'a> {
             match decl {
                 Decl::Type(t) => {
                     for field in t.fields.iter().chain(t.variants.iter().flat_map(|v| v.fields.iter())) {
-                        self.record(&field.ty, Some("in a record or variant field yet"), &mut refused);
+                        // Written as `{"value", "confidence"}` (CV-6a).
+                        self.record(&field.ty, None, &mut refused);
                     }
                 }
                 Decl::Tool(t) => self.record_signature(&t.params, &t.return_ty, Some("in a tool's signature yet"), &mut refused),
@@ -52,7 +54,8 @@ impl<'a> Checker<'a> {
                         if let Some(body) = &route.body_ty {
                             self.record(body, Some(ROUTE), &mut refused);
                         }
-                        self.record(&route.response.ty, Some(ROUTE), &mut refused);
+                        // A response writes `{"value", "confidence"}` (CV-6a).
+                        self.record(&route.response.ty, None, &mut refused);
                     }
                 }
                 Decl::Extend(ext) => {

@@ -22,6 +22,11 @@ pub trait ValueBuilder {
     fn float(&mut self, value: f64) -> Self::Value;
     fn string(&mut self, value: &str) -> Self::Value;
     fn bool(&mut self, value: bool) -> Self::Value;
+    /// `value` at `confidence`, read from an `Uncertain<T>`'s form
+    /// (CV-6). A builder whose values carry no confidence keeps the value.
+    fn uncertain(&mut self, value: Self::Value, _confidence: f64) -> Self::Value {
+        value
+    }
     fn nothing(&mut self) -> Self::Value;
     /// `None` of the `Option` type `option`.
     fn none(&mut self, option: &Type) -> Self::Value;
@@ -163,7 +168,29 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             Type::Result(ok, err) => self.decode_result(json, expected, ok, err, path),
             // `Tainted<T>` is a `T` to the checker; taint is tracked
             // statically, not carried in the JSON.
-            Type::Tainted(inner) | Type::Uncertain(inner) => self.decode(json, inner, path),
+            Type::Tainted(inner) => self.decode(json, inner, path),
+            // `{"value": T, "confidence": 0.62}` (CV-6), and nothing
+            // else: a bare `T` is not an uncertain value's form.
+            Type::Uncertain(inner) => {
+                let expected_form = "an object with `value` and `confidence`";
+                let J::Object(fields) = json else {
+                    return Err(JsonDecodeError::new(path, expected_form, json_kind(json)));
+                };
+                let (Some(value), Some(confidence)) = (fields.get("value"), fields.get("confidence")) else {
+                    return Err(JsonDecodeError::new(path, expected_form, "an object without both"));
+                };
+                if let Some(extra) = fields.keys().find(|key| key.as_str() != "value" && key.as_str() != "confidence") {
+                    return Err(JsonDecodeError::new(&format!("{path}.{extra}"), expected_form, "another key"));
+                }
+                let Some(confidence) = confidence.as_f64().filter(|c| (0.0..=1.0).contains(c)) else {
+                    return Err(JsonDecodeError::new(&format!("{path}.confidence"), "a number from 0 to 1", json_kind(confidence)));
+                };
+                let mark = path.len();
+                path.push_str(".value");
+                let value = self.decode(value, inner, path);
+                path.truncate(mark);
+                Ok(self.builder.uncertain(value?, confidence))
+            }
             Type::Struct(def_id) | Type::ImportedStruct(corvid_types::types::ImportedStructType { def_id, .. }) => {
                 let ir_type = self.types_by_id.get(def_id).copied().ok_or_else(|| {
                     JsonDecodeError::new(path, "a declared type", "an unknown type identifier")

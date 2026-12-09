@@ -227,7 +227,7 @@ fn kotlin_type(ty: &TypeName) -> String {
         ("JsonValue", 0) => "JsonElement".into(),
         ("List", 1) => format!("List<{}>", kotlin_type(ty.arg(0))),
         ("Option", 1) => format!("{}?", kotlin_type(ty.arg(0))),
-        ("Stream" | "Tainted" | "Grounded", 1) => kotlin_type(ty.arg(0)),
+        ("Stream" | "Tainted" | "Grounded" | "Uncertain", 1) => kotlin_type(ty.arg(0)),
         ("Page", 1) => format!("CorvidPage<{}>", kotlin_type(ty.arg(0))),
         ("Ranked", 1) => format!("CorvidRanked<{}>", kotlin_type(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflict<{}>", kotlin_type(ty.arg(0))),
@@ -252,7 +252,10 @@ fn serializer(ty: &TypeName) -> String {
         ("List", 1) => format!("ListSerializer({})", serializer(ty.arg(0))),
         ("Option", 1) => format!("{}.nullable", serializer(ty.arg(0))),
         ("Stream" | "Tainted", 1) => serializer(ty.arg(0)),
-        ("Grounded", 1) => format!("CorvidGroundedSerializer({})", serializer(ty.arg(0))),
+        // An `Uncertain` value arrives as `{"value", "confidence"}`: the
+        // same `value` key, so the same reader keeps the value. The
+        // confidence is not surfaced by this SDK yet.
+        ("Grounded" | "Uncertain", 1) => format!("CorvidGroundedSerializer({})", serializer(ty.arg(0))),
         ("Page", 1) => format!("CorvidPageSerializer({})", serializer(ty.arg(0))),
         ("Ranked", 1) => format!("CorvidRankedSerializer({})", serializer(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflictSerializer({})", serializer(ty.arg(0))),

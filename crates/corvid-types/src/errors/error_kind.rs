@@ -596,11 +596,11 @@ pub enum TypeErrorKind {
     /// through one.
     UntrustedBranchDangerousCall { callee: String, through: Option<String> },
     /// `Uncertain<T>` written where it has no defined form (confidence
-    /// on values CV-3b). It may be written in the parameters and the
-    /// return type of a `fn` or an `agent`, and on a local. A record
-    /// field, a tool, a prompt, a route, a table and the other places a
-    /// value crosses JSON wait for the form that carries the confidence;
-    /// and it is never written around `Grounded`, `Tainted` or itself.
+    /// on values CV-3b, CV-6a). It may be written in the parameters and
+    /// the return type of a `fn` or an `agent`, on a local, in a record
+    /// or variant field and as a route's response. A tool, a prompt, a
+    /// route's parameters and body, and a table wait for their form; and
+    /// it is never written around `Grounded` or itself.
     /// `place` completes "cannot be written ...".
     UncertainNotWritableHere { place: String },
     /// An `Uncertain<T>` read as its plain `T` in a file where a call is
@@ -2055,7 +2055,7 @@ impl TypeErrorKind {
                     .into(),
             ),
             Self::UncertainNotWritableHere { .. } => Some(
-                "write the plain type here. A prompt's answer is already `Uncertain<T>` where it is called, and it goes wherever its plain value is wanted. `Uncertain<T>` may be written in the parameters and return type of a `fn` or an `agent`, and on a local, to keep the confidence across a call and read it with `.confidence()`"
+                "write the plain type here. A prompt's answer is already `Uncertain<T>` where it is called, and it goes wherever its plain value is wanted. `Uncertain<T>` may be written in the parameters and return type of a `fn` or an `agent` and on a local, to keep the confidence across a call, and in a record field or a route's response, where it is sent as its value and confidence"
                     .into(),
             ),
             Self::UntrustedBranchDangerousCall { .. } => Some(

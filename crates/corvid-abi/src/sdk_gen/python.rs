@@ -323,7 +323,7 @@ fn annotation(ty: &TypeName) -> String {
         ("$item", 0) => "T".into(),
         ("List", 1) => format!("list[{}]", annotation(ty.arg(0))),
         ("Option", 1) => format!("Optional[{}]", annotation(ty.arg(0))),
-        ("Stream" | "Tainted" | "Grounded", 1) => annotation(ty.arg(0)),
+        ("Stream" | "Tainted" | "Grounded" | "Uncertain", 1) => annotation(ty.arg(0)),
         ("Page" | "Ranked", 1) => format!("{}[{}]", ty.head, annotation(ty.arg(0))),
         ("Conflict", 1) => format!("Conflict[{}]", annotation(ty.arg(0))),
         ("Upload", 1) => "bytes".into(),
@@ -396,9 +396,9 @@ def _decode(ty: Any, data: Any, path: str) -> Any:
         head, args = ty[0], ty[1:]
         if head in ("Tainted", "Stream"):
             return _decode(args[0], data, path)
-        if head == "Grounded":
+        if head in ("Grounded", "Uncertain"):
             if not isinstance(data, dict) or "value" not in data:
-                raise _fail(path, "a grounded value", data)
+                raise _fail(path, "a grounded value" if head == "Grounded" else "an uncertain value", data)
             return _decode(args[0], data["value"], _key(path, "value"))
         if head == "Option":
             return None if data is None else _decode(args[0], data, path)

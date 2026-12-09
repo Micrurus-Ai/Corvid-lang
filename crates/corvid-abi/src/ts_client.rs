@@ -591,6 +591,8 @@ fn ts_type_expression(name: &TypeName) -> String {
                 "{{ value: {}; sources: Array<{{ kind: string; name: string }}> }}",
                 ts_type_expression(inner)
             ),
+            // The value and how sure the model was of it, from 0 to 1.
+            "Uncertain" => format!("{{ value: {}; confidence: number }}", ts_type_expression(inner)),
             "Page" => format!("Page<{}>", ts_type_expression(inner)),
             "Conflict" => conflict_union(&ts_type_expression(inner)),
             "Ranked" => ranked_record(&ts_type_expression(inner)),
