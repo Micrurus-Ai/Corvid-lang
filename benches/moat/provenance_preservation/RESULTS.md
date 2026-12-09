@@ -49,4 +49,4 @@
 
 ## Methodology
 
-See `benches/moat/provenance_preservation/README.md` for the chain format, what counts as preserved, and the honesty rules. The runner is static — it parses the final return type of each stack's outer function and asks whether it exposes a typed sources / source_documents / provenance field at the language-type level.
+See `benches/moat/provenance_preservation/README.md` for the chain format, what counts as preserved, and the honesty rules. Python and TypeScript verdicts read the final return type of each stack's outer function for a typed sources / source_documents / provenance field. A Corvid verdict needs that type, a program that compiles, and a run with fixed tool and model answers whose returned value carries every retrieval the chain declares. The two measurements differ in scope.
