@@ -336,13 +336,52 @@ extern "C" {
     fn corvid_release(payload: *const u8);
 }
 
+/// Whether this run is answering a stream route, set while
+/// [`corvid_route_streamed`] reads the handler's stream.
+static STREAMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the stream's terminal event is written; the first answer wins.
+static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Answer a stream route's stop before the program ends (native route
+/// handlers NR-4b): a declared limit the program reached, `typed`, with
+/// its own code and sentence, as `corvid serve` answers it, and any other
+/// failure as `handler_failed`. A run that is not streaming a route
+/// answers nothing.
+pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) {
+    use std::sync::atomic::Ordering;
+    if !STREAMING.load(Ordering::Acquire) {
+        return;
+    }
+    let body = match typed {
+        Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
+        None => {
+            let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
+            json!({ "error": error, "detail": detail })
+        }
+    };
+    end_stream(crate::route_stream_events::FAILED, &body.to_string());
+}
+
+/// Write the stream's terminal event, once.
+fn end_stream(event: &str, data: &str) {
+    use std::io::Write;
+    if ENDED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(crate::route_stream_events::frame(event, data).as_bytes());
+    let _ = out.flush();
+}
+
 /// Answer the handler's stream as Server-Sent Events, as `corvid serve`
 /// answers a route that returns `Stream<T>` (native route handlers NR-4):
 /// each item is read as a compiled `for` reads it (`corvid_stream_next`),
 /// encoded through the item type's plan, and written as a `chunk` event the
-/// moment it arrives; the end is `completed`. A stream that fails writes
-/// `failed` with the public answer `corvid serve` gives a failure its
-/// mapping has no code for, and stops the run with the failure's message.
+/// moment it arrives; the end is `completed`. A stream that stops writes
+/// `failed` with the public answer `corvid serve` gives the stop: a
+/// declared limit's own code (NR-4b), or `handler_failed`, and the run
+/// ends with the failure's message ([`answer_stop`]).
 /// The stream is not consumed: the caller releases it. Returns 0.
 ///
 /// # Safety
@@ -351,24 +390,25 @@ extern "C" {
 /// an item is a counted heap value, which is released once written.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, counted: i64) -> i64 {
-    use crate::route_stream_events::{frame, CHUNK, COMPLETED, FAILED};
+    use crate::route_stream_events::{frame, CHUNK, COMPLETED};
     use std::io::Write;
-    let mut out = std::io::stdout().lock();
-    let mut send = |event: &str, data: &str| {
-        let _ = out.write_all(frame(event, data).as_bytes());
+    STREAMING.store(true, std::sync::atomic::Ordering::Release);
+    let send_chunk = |data: &str| {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(frame(CHUNK, data).as_bytes());
         let _ = out.flush();
     };
     loop {
         let mut item = 0i64;
         let more = unsafe { super::prompt_stream_object::corvid_stream_next(stream as *mut c_void, &mut item) };
-        if let Some(message) = super::outage::held_message() {
-            let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
-            send(FAILED, &json!({ "error": error, "detail": detail }).to_string());
+        // A failure held for a `try` that none around the stream took.
+        if let Some((message, typed)) = super::outage::held_message() {
+            answer_stop(typed);
             eprintln!("{message}");
             std::process::exit(1);
         }
         if more == 0 {
-            send(COMPLETED, "null");
+            end_stream(COMPLETED, "null");
             return 0;
         }
         let encoded = unsafe { super::typed_json::native_value_to_json(item, plan, plan_len, typeinfos) };
@@ -376,10 +416,10 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
             unsafe { corvid_release(item as *const u8) };
         }
         match encoded {
-            Ok(json) => send(CHUNK, &json.to_string()),
+            Ok(json) => send_chunk(&json.to_string()),
             Err(reason) => {
                 let (error, detail) = crate::public_failure_text::UNENCODABLE_ITEM;
-                send(FAILED, &json!({ "error": error, "detail": detail }).to_string());
+                end_stream(crate::route_stream_events::FAILED, &json!({ "error": error, "detail": detail }).to_string());
                 eprintln!("corvid: a stream item did not match the route's declared item type: {reason}");
                 std::process::exit(1);
             }
