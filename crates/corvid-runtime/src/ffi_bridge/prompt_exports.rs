@@ -151,7 +151,7 @@ fn ensemble_answer(
     // recorded; answers the decoded value and its text for the vote.
     let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String), EnsembleFailure> {
         if let Some(declared) = call.declared {
-            charge_declared_when_unpriced(state, model, response.usage, declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
+            charge_declared_when_unpriced(state, model, declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
         }
         let answer = decode(response.value).map_err(EnsembleFailure::Unusable)?;
         if let (true, Some(observed)) = (call.calibrated, response.calibration) {
@@ -607,7 +607,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // broken configuration is a deployment bug, not a
                     // provider outage, so no `try` takes it, as on the
                     // interpreter.
-                    if let Err(e) = charge_declared_when_unpriced(state, &model, response.usage, declared) {
+                    if let Err(e) = charge_declared_when_unpriced(state, &model, declared) {
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                         return fail(prompt_failure(&prompt_name, &e), None, payload);
                     }
@@ -807,12 +807,15 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
 fn charge_declared_when_unpriced(
     state: &super::state::BridgeState,
     model: &str,
-    usage: crate::llm::TokenUsage,
     declared: corvid_decimal::Decimal,
 ) -> Result<(), crate::RuntimeError> {
     let runtime = state.corvid_runtime();
     let model = if model.is_empty() { runtime.default_model().to_string() } else { model.to_string() };
-    if runtime.model_call_cost(&model, usage)?.is_zero() {
+    // The call was charged its price at its tokens, bounded by bytes when
+    // the provider reported none; a model whose price charges nothing for
+    // any token is charged its declaration instead.
+    let any_token = crate::llm::TokenUsage { prompt_tokens: 1, completion_tokens: 1, ..Default::default() };
+    if runtime.model_call_cost(&model, any_token)?.is_zero() {
         crate::observation_handles::record_llm_usage(crate::llm::TokenUsage::default(), declared);
     }
     Ok(())
