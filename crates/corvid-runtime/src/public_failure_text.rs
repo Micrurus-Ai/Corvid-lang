@@ -9,3 +9,58 @@ pub const HANDLER_FAILED: (&str, &str) = ("handler_failed", "the request handler
 
 /// A stream item that did not encode as the route's declared item type.
 pub const UNENCODABLE_ITEM: (&str, &str) = ("unencodable_item", "a stream item did not match the route's declared item type");
+
+/// The timeout sentence around its number. The server `corvid build`
+/// generates reads its timeout at run time, so it embeds the two parts and
+/// joins them as [`timeout_detail`] does.
+pub const TIMEOUT_DETAIL: [&str; 2] = ["the handler did not finish within its ", " ms timeout"];
+
+/// The detail for a handler stopped by its `milliseconds` timeout.
+pub fn timeout_detail(milliseconds: u128) -> String {
+    format!("{}{milliseconds}{}", TIMEOUT_DETAIL[0], TIMEOUT_DETAIL[1])
+}
+
+/// A stop a program declared, which both servers answer with its own code
+/// rather than [`HANDLER_FAILED`]: a limit the source states, reached.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TypedStop {
+    /// An `@budget` the spend passed.
+    Budget { budget: f64 },
+    /// A prompt's token limit, reached while it streamed.
+    TokenLimit { limit: u64 },
+    /// A prompt's confidence floor, breached while it streamed.
+    ConfidenceFloor { floor: f64 },
+    /// A `try ... timeout` whose time ran out and nothing caught.
+    Timeout { milliseconds: u64 },
+}
+
+impl TypedStop {
+    /// The HTTP status an ordinary route answers the stop with.
+    pub fn status(&self) -> u16 {
+        match self {
+            TypedStop::Timeout { .. } => 504,
+            _ => 500,
+        }
+    }
+
+    /// The stop's public code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            TypedStop::Budget { .. } => "budget_exceeded",
+            TypedStop::TokenLimit { .. } => "token_limit_exceeded",
+            TypedStop::ConfidenceFloor { .. } => "confidence_below_floor",
+            TypedStop::Timeout { .. } => "handler_timeout",
+        }
+    }
+
+    /// The stop's public sentence, holding only the number the program
+    /// declared.
+    pub fn detail(&self) -> String {
+        match self {
+            TypedStop::Budget { budget } => format!("the stream reached its declared ${budget:.4} budget"),
+            TypedStop::TokenLimit { limit } => format!("the stream reached its declared limit of {limit} tokens"),
+            TypedStop::ConfidenceFloor { floor } => format!("the stream's confidence fell below its declared floor of {floor:.3}"),
+            TypedStop::Timeout { milliseconds } => timeout_detail(u128::from(*milliseconds)),
+        }
+    }
+}
