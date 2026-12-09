@@ -608,6 +608,12 @@ public model exported_model:
 
 tool refund(amount: Float) -> Nothing uses pay_eff
 
+calc doubled(n: Int) -> Int:
+    return n * 2
+
+public calc tripled(n: Int) -> Int:
+    return n * 3
+
 type Wallet:
     balance: Float
 
@@ -953,7 +959,8 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("struct_literal", "statements"),
     ("field_init", "statements"),
     ("destructure_stmt", "statements"),
-    ("fn_decl", "statements"),
+    ("calc_decl", "statements"),
+    ("deprecated_fn_decl", "statements"),
     ("parallel_stmt", "statements"),
     ("parallel_for", "statements"),
     ("role_clause", "prompts"),

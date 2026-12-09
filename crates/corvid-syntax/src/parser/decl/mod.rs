@@ -69,7 +69,7 @@ impl<'a> Parser<'a> {
                 matches!(self.peek_ahead(1), TokKind::Ident(next) if matches!(next.as_str(), "callback" | "lifecycle"))
             }
             TokKind::Ident(word) if word == "component" || word == "local" || word == "choice" => true,
-            TokKind::Ident(word) if word == "action" => {
+            TokKind::Ident(word) if word == "action" || word == "calc" => {
                 matches!(self.peek_ahead(1), TokKind::Ident(_)) && matches!(self.peek_ahead(2), TokKind::LParen)
             }
             TokKind::Ident(_) => {
@@ -100,7 +100,7 @@ impl<'a> Parser<'a> {
                 | TokKind::KwModel
                 | TokKind::KwFn
                 | TokKind::At => {}
-                TokKind::Ident(word) if word == "choice" || word == "local" || word == "action" => {}
+                TokKind::Ident(word) if word == "choice" || word == "local" || word == "action" || word == "calc" => {}
                 TokKind::Ident(word) if word == "table" && self.at_contextual_block_decl("table") => {}
                 TokKind::Ident(word) if word == "database" && self.at_contextual_block_decl("database") => {}
                 other => {
@@ -108,7 +108,7 @@ impl<'a> Parser<'a> {
                         kind: ParseErrorKind::UnexpectedToken {
                             got: describe_token(other),
                             expected:
-                                "`type`, `session`, `memory`, `tool`, `prompt`, `agent`, or `@annotation` after `public`".into(),
+                                "`type`, `session`, `memory`, `tool`, `prompt`, `agent`, `calc`, or `@annotation` after `public`".into(),
                         },
                         span: self.peek_span(),
                     });
@@ -159,6 +159,16 @@ impl<'a> Parser<'a> {
             TokKind::KwFn => self.parse_fn_decl(visibility).map(Decl::Fn),
             TokKind::KwPub => self.parse_extern_agent_decl().map(Decl::Agent),
             TokKind::KwExtend => self.parse_extend_decl().map(Decl::Extend),
+            // `calc name(` (pure functions as a headline, Phase 1):
+            // contextual, as `action` is, so a program that uses `calc`
+            // as a name is unaffected.
+            TokKind::Ident(word)
+                if word == "calc"
+                    && matches!(self.peek_ahead(1), TokKind::Ident(_))
+                    && matches!(self.peek_ahead(2), TokKind::LParen) =>
+            {
+                self.parse_fn_decl(visibility).map(Decl::Fn)
+            }
             TokKind::KwEffect => self.parse_effect_decl(visibility).map(Decl::Effect),
             TokKind::KwModel => self.parse_model_decl(visibility).map(Decl::Model),
             TokKind::At if matches!(self.peek_ahead(1), TokKind::Ident(w) if w == "json") => {
@@ -690,12 +700,15 @@ impl<'a> Parser<'a> {
         visibility: corvid_ast::Visibility,
     ) -> Result<corvid_ast::FnDecl, ParseError> {
         let start = self.peek_span();
-        self.bump(); // fn
+        // `fn` is the spelling before `calc`, accepted for one release
+        // with a warning that points here.
+        let deprecated_fn = matches!(self.peek(), TokKind::KwFn).then_some(start);
+        self.bump(); // calc, or fn
         let (name, name_span) = self.expect_ident()?;
         let params = self.parse_params()?;
-        self.expect(TokKind::Arrow, "`->` before the fn return type")?;
+        self.expect(TokKind::Arrow, "`->` before the calc's return type")?;
         let return_ty = self.parse_type_ref()?;
-        self.expect(TokKind::Colon, "`:` after the fn signature")?;
+        self.expect(TokKind::Colon, "`:` after the calc's signature")?;
         self.expect_newline()?;
         let body = self.parse_indented_block()?;
         let span = start.merge(body.span);
@@ -705,6 +718,7 @@ impl<'a> Parser<'a> {
             return_ty,
             body,
             visibility,
+            deprecated_fn,
             span,
         })
     }

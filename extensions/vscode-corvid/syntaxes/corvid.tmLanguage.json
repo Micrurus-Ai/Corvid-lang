@@ -74,7 +74,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(agent|tool|prompt|operation|fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(agent|tool|prompt|operation|calc|fn)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
           "captures": {
             "1": {
               "name": "keyword.declaration.corvid"
