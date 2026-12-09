@@ -177,3 +177,27 @@ fn failures_inside_results_pairs_and_variants_release_too() {
         assert!(builder.live.is_empty(), "{json} leaked {:?}", builder.live);
     }
 }
+
+#[test]
+fn a_list_fields_length_refinement_is_checked() {
+    let mut picks = field("picks", Type::List(Box::new(Type::String)));
+    picks.refinement = Some(Refinement::LenBetween { min: 1, max: 2 });
+    let span = Span::new(0, 0);
+    let types = vec![IrType { id: DefId(9), name: "Pick".into(), fields: vec![picks], variants: vec![], span }];
+    let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
+    let decode_picks = |json: J| {
+        let mut builder = Counting::default();
+        let result = decode(&json, &Type::Struct(DefId(9)), &by_id, UnknownFields::Reject, &mut builder);
+        (result, builder)
+    };
+    for (json, length) in [(json!({"picks": []}), 0), (json!({"picks": ["a", "b", "c"]}), 3)] {
+        let (result, builder) = decode_picks(json.clone());
+        let error = result.expect_err("a list outside its length refinement is refused");
+        assert_eq!(error.path, "picks");
+        assert_eq!(error.expected, "a value len_between(1, 2)");
+        assert_eq!(error.found, format!("a list of {length} items"));
+        assert!(builder.live.is_empty(), "{json} leaked {:?}", builder.live);
+    }
+    let (result, _) = decode_picks(json!({"picks": ["a"]}));
+    assert!(result.is_ok(), "a list within its refinement decodes");
+}
