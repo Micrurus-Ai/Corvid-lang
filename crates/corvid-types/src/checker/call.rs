@@ -1121,6 +1121,13 @@ impl<'a> Checker<'a> {
         if let Some(ty) = self.check_type_method_call(target, method_name, args, span) {
             return ty;
         }
+        // `Color.Shade(3)`: a variant written through its type's name.
+        if let Some(ty) = self.refuse_variant_through_its_type(target, method_name, span) {
+            for arg in args {
+                let _ = self.check_expr(arg);
+            }
+            return ty;
+        }
         // 1. Typecheck the receiver and require a struct type. A
         // `Decimal` `/` is accepted here when the method rounds it (B06).
         let recv_ty = self.check_method_receiver(target, method_name);

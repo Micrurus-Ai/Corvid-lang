@@ -518,7 +518,14 @@ impl<'a> Checker<'a> {
                 if let Some(modules) = self.module_resolution {
                     if let Some(target) = modules.lookup_imported_use(&ident.name) {
                         if let Some(module) = modules.lookup_by_path(&target.module_path) {
-                            return self.imported_fn_value(module, target.export.def_id, ident.span).unwrap_or(Type::Unknown);
+                            if let Some(function) = self.imported_fn_value(module, target.export.def_id, ident.span) {
+                                return function;
+                            }
+                            // An imported type's name is no more a value
+                            // than a type of this file is.
+                            if matches!(target.export.kind, DeclKind::Type) {
+                                self.errors.push(TypeError::new(TypeErrorKind::TypeAsValue { name: ident.name.clone() }, ident.span));
+                            }
                         }
                     }
                 }
@@ -561,6 +568,9 @@ impl<'a> Checker<'a> {
                     corvid_resolve::ModuleLookup::UnknownAlias => {}
                 }
             }
+        }
+        if let Some(ty) = self.refuse_variant_through_its_type(target, field, span) {
+            return ty;
         }
         let target_ty = self.check_expr(target);
         self.field_type(&target_ty, target, field, span)

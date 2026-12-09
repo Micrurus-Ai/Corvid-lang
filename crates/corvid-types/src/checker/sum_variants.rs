@@ -9,9 +9,10 @@
 //! ask here, so the two cases cannot drift apart.
 
 use super::Checker;
+use crate::errors::{TypeError, TypeErrorKind};
 use crate::types::Type;
-use corvid_ast::{Decl, SumVariant, TypeDecl, TypeRef};
-use corvid_resolve::{DefId, ResolvedModule};
+use corvid_ast::{Decl, Expr, Ident, Span, SumVariant, TypeDecl, TypeRef};
+use corvid_resolve::{Binding, DeclKind, DefId, ResolvedModule};
 
 /// A variant, the sum type it belongs to, and the module that declares
 /// it (`None` for this file).
@@ -54,6 +55,39 @@ impl<'a> Checker<'a> {
         let owner = self.imported_named_type(module, target.export.def_id, &target.export.name);
         let (decl, _) = self.type_decl_of(&owner)?;
         Some(VariantOf { owner, variant: decl.variants.get(imported.index as usize)?, module: Some(module) })
+    }
+
+    /// `Color.Blue` or `Color.Shade(3)`: a variant written through its
+    /// type's name. That is not a form: a variant is written on its own
+    /// wherever its type is in scope. Left unrefused, an imported type's
+    /// name typed as unknown, a field of unknown was unknown, and the
+    /// program passed the checker and failed on both tiers. Reports the
+    /// error and answers the type, so nothing else is reported for it;
+    /// `None` when `target.name` is anything else.
+    pub(super) fn refuse_variant_through_its_type(&mut self, target: &Expr, name: &Ident, span: Span) -> Option<Type> {
+        let Expr::Ident { name: type_name, .. } = target else { return None };
+        let Some(Binding::Decl(id)) = self.bindings.get(&type_name.span).cloned() else { return None };
+        let ty = match self.symbols.get(id).kind {
+            DeclKind::Type => Type::Struct(id),
+            DeclKind::ImportedUse => {
+                let modules = self.module_resolution?;
+                let target = modules.lookup_imported_use(&type_name.name)?;
+                if !matches!(target.export.kind, DeclKind::Type) {
+                    return None;
+                }
+                let module = modules.lookup_by_path(&target.module_path)?;
+                self.imported_named_type(module, target.export.def_id, &target.export.name)
+            }
+            _ => return None,
+        };
+        let (decl, _) = self.type_decl_of(&ty)?;
+        let variant = decl.variants.iter().find(|variant| variant.name.name == name.name)?;
+        let write = if variant.fields.is_empty() { name.name.clone() } else { format!("{}(...)", name.name) };
+        self.errors.push(TypeError::new(
+            TypeErrorKind::VariantThroughItsType { type_name: type_name.name.clone(), variant: name.name.clone(), write },
+            span,
+        ));
+        Some(ty)
     }
 
     /// Whether `variant_id` is a variant at all, local or imported.

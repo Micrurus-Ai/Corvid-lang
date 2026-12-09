@@ -53,6 +53,9 @@ pub enum TypeErrorKind {
     /// A type name used where a value was expected.
     /// E.g. `x = String` or `greet(Int)`.
     TypeAsValue { name: String },
+    /// `Color.Blue` or `Color.Shade(3)`: a variant written through its
+    /// type's name. A variant is written on its own; `write` is the form.
+    VariantThroughItsType { type_name: String, variant: String, write: String },
 
     /// `T.from_json(text)` or `value.to_json()` on a type that has no
     /// public JSON form, or whose JSON form would drop a guarantee
@@ -856,6 +859,7 @@ impl TypeErrorKind {
             Self::InvalidQualifiedApproval { .. } => "E0102",
             Self::NotAStruct { .. } => "E0204",
             Self::TypeAsValue { .. } => "E0205",
+            Self::VariantThroughItsType { .. } => "E0265",
             Self::NoJsonForm { .. } => "E0407",
             Self::RetiredJsonDecoderTool { .. } => "E0409",
             Self::RegexPatternNotLiteral { .. } => "E0501",
@@ -1072,6 +1076,9 @@ impl TypeErrorKind {
             }
             Self::TypeAsValue { name } => {
                 format!("`{name}` is a type, not a value")
+            }
+            Self::VariantThroughItsType { type_name, variant, write } => {
+                format!("`{type_name}.{variant}` is not how a variant is written: write `{write}`")
             }
             Self::NoJsonForm { method, ty, reason, .. } => {
                 format!("`{method}` is not available for `{ty}`: {reason}")
@@ -1797,6 +1804,9 @@ impl TypeErrorKind {
             ),
             Self::TypeAsValue { name } => Some(format!(
                 "to create a value of type `{name}`, call a tool or prompt that returns one"
+            )),
+            Self::VariantThroughItsType { type_name, variant, .. } => Some(format!(
+                "a variant is written on its own, in the file that declares `{type_name}` and in a file that imports it with `use`: `{variant}` is in scope wherever `{type_name}` is"
             )),
             Self::BareFunctionReference { name } => {
                 Some(format!("did you mean `{name}(...)` ?"))

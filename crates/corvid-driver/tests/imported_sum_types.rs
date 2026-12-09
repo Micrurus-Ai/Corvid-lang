@@ -112,3 +112,38 @@ async fn a_module_that_imports_the_type_has_its_variants() {
     let main = "import \"./lib\" use Color\nimport \"./paint\" use darker, depth\n\nagent main() -> String:\n    return depth(darker(Shade(4))).to_string() + \",\" + depth(darker(Red)).to_string()\n";
     assert_eq!(text(dir.path(), main).await, "5,1");
 }
+
+/// `Color.Blue` is not a form (market readiness, item 3): it passed the
+/// checker and then failed on both tiers. It is refused with what to
+/// write, for an imported type and for one of this file, with or without
+/// a payload.
+#[test]
+fn a_variant_written_through_its_type_is_refused_with_what_to_write() {
+    let dir = project();
+    let imported = "import \"./lib\" use Color\n\nagent main() -> Color:\n    return Color.Blue\n";
+    let found = errors(dir.path(), imported);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with("[E0265]") && found[0].contains("`Color.Blue`") && found[0].contains("write `Blue`"), "{found:#?}");
+
+    let payload = "import \"./lib\" use Color\n\nagent main() -> Color:\n    return Color.Shade(3)\n";
+    let found = errors(dir.path(), payload);
+    assert!(found.iter().any(|e| e.starts_with("[E0265]") && e.contains("write `Shade(...)`")), "{found:#?}");
+
+    let local = "type Light:\n    | On\n    | Off\n\nagent main() -> Light:\n    return Light.On\n";
+    let found = errors(dir.path(), local);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with("[E0265]") && found[0].contains("write `On`"), "{found:#?}");
+}
+
+/// A type's own methods are still called through its name, and an
+/// imported type's name alone is not a value.
+#[test]
+fn a_types_name_still_calls_its_methods_and_is_not_a_value() {
+    let dir = project();
+    std::fs::write(dir.path().join("models.cor"), "public type Note:\n    text: String\n").unwrap();
+    let method = "import \"./models\" use Note\n\nagent main() -> String:\n    return match Note.from_json(\"{}\"):\n        Ok(note) -> note.text\n        Err(problem) -> problem.message\n";
+    assert_eq!(errors(dir.path(), method), Vec::<String>::new());
+    let bare = "import \"./lib\" use Color\n\nagent main() -> Int:\n    x = Color\n    return 1\n";
+    let found = errors(dir.path(), bare);
+    assert!(found.iter().any(|e| e.starts_with("[E0205]")), "{found:#?}");
+}
