@@ -162,9 +162,9 @@ door.
 
 Every new invention ships with:
 
-- A row in the README's invention table and an entry in
-  `docs/reference/invention-catalog.md`, or an explicit update explaining why an
-  existing entry already covers it.
+- A row in the at-a-glance table of `docs/reference/invention-catalog.md` and an
+  entry below it, or an explicit update explaining why an existing entry already
+  covers it.
 - A `corvid tour --topic <name>` demo whose source compiles through the normal
   driver pipeline.
 - A `docs/reference/inventions.md` proof-matrix row with shipped status, runnable command,
