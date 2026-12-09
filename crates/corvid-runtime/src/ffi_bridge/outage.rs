@@ -30,6 +30,9 @@ struct Held {
     /// library's host, which reads it as the call's status (library
     /// failures LF-1). No `try` takes it.
     stop: Option<LibraryStop>,
+    /// The declared limit it is, when it is one, which a served stream
+    /// answers with its own code (native route handlers NR-4b).
+    typed: Option<crate::public_failure_text::TypedStop>,
 }
 
 impl Held {
@@ -209,7 +212,13 @@ fn pending() -> Slot {
 /// returns zero bits; anything else, and any outage in a program that
 /// cannot catch it, stops the program now.
 pub(crate) fn fail(message: String, caught: Option<Caught>) {
-    fail_held(message, caught, None);
+    fail_held(message, caught, None, None);
+}
+
+/// [`fail`] for a declared limit the program reached, `typed`, which a
+/// served stream answers with its own code before the program stops.
+pub(crate) fn fail_typed(message: String, typed: crate::public_failure_text::TypedStop) {
+    fail_held(message, None, None, Some(typed));
 }
 
 /// A failure that is not an outage, of kind `stop`: held inside a call a
@@ -217,13 +226,26 @@ pub(crate) fn fail(message: String, caught: Option<Caught>) {
 /// status (library failures LF-1); anywhere else it stops the program
 /// with `message`, as it always has.
 pub(crate) fn fail_stop(message: String, stop: LibraryStop) {
+    fail_stop_typed(message, stop, None);
+}
+
+/// [`fail_stop`] for a declared limit, `typed`, the program reached.
+pub(crate) fn fail_stop_typed(message: String, stop: LibraryStop, typed: Option<crate::public_failure_text::TypedStop>) {
     if super::library_lock::in_catalog_call() {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline: None, caught: None, stop: Some(stop) });
+            *slot = Some(Held { message, deadline: None, caught: None, stop: Some(stop), typed });
         }
         return;
     }
+    stop_program(&message, typed)
+}
+
+/// End the program on a failure nothing caught: a served stream answers it
+/// first, by its declared limit's code when it is one (native route
+/// handlers NR-4), and the message goes to standard error.
+fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
+    super::route_runner_exports::answer_stop(typed);
     eprintln!("{message}");
     std::process::exit(1);
 }
@@ -307,8 +329,7 @@ pub extern "C" fn corvid_library_failed() -> i64 {
         return 1;
     }
     let held = pending().take().expect("checked above");
-    eprintln!("{}", held.message);
-    std::process::exit(1);
+    stop_program(&held.message, held.typed)
 }
 
 /// [`fail`] for an error the runtime classifies, from the call `call`: its
@@ -338,24 +359,27 @@ pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &st
         .then(|| DEADLINES.with(|stack| stack.borrow().last().map(|d| d.owner)))
         .flatten();
     let caught = error.outage_kind().map(|kind| Caught::new(kind, call, &error.to_string()));
-    fail_held(message, caught, deadline);
+    let typed = match error {
+        crate::RuntimeError::TimedOut { milliseconds } => Some(crate::public_failure_text::TypedStop::Timeout { milliseconds: *milliseconds }),
+        _ => None,
+    };
+    fail_held(message, caught, deadline, typed);
 }
 
-fn fail_held(message: String, caught: Option<Caught>, deadline: Option<usize>) {
+fn fail_held(message: String, caught: Option<Caught>, deadline: Option<usize>, typed: Option<crate::public_failure_text::TypedStop>) {
     // A library's host reads an outage nothing in the program catches as
     // the call's status, like any other failure (LF-1).
     if caught.is_some() && (CATCHING.load(Ordering::Relaxed) || super::library_lock::in_catalog_call()) {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline, caught, stop: None });
+            *slot = Some(Held { message, deadline, caught, stop: None, typed });
         }
         return;
     }
     if caught.is_none() {
-        return fail_stop(message, LibraryStop::Error);
+        return fail_stop_typed(message, LibraryStop::Error, typed);
     }
-    eprintln!("{message}");
-    std::process::exit(1);
+    stop_program(&message, typed)
 }
 
 /// What compiled code reads through the thread's slots that belongs to one
@@ -397,11 +421,11 @@ impl ArmSlots {
 /// The line a held failure stops the program with, when one is held: a
 /// route runner that reads a stream itself, as a compiled loop does,
 /// answers the failure before it stops (native route handlers NR-4).
-pub(crate) fn held_message() -> Option<String> {
+pub(crate) fn held_message() -> Option<(String, Option<crate::public_failure_text::TypedStop>)> {
     if corvid_outage_flag.load(Ordering::Acquire) == 0 {
         return None;
     }
-    pending().as_ref().map(|held| held.message.clone())
+    pending().as_ref().map(|held| (held.message.clone(), held.typed))
 }
 
 /// An outage taken whole out of the arm it unwound, with the deadline it
@@ -421,8 +445,8 @@ impl HeldOutage {
 pub(crate) fn raise_outage(outage: HeldOutage) {
     let held = outage.0;
     match held.stop {
-        Some(stop) => fail_stop(held.message, stop),
-        None => fail_held(held.message, held.caught, held.deadline),
+        Some(stop) => fail_stop_typed(held.message, stop, held.typed),
+        None => fail_held(held.message, held.caught, held.deadline, held.typed),
     }
 }
 
@@ -434,7 +458,7 @@ pub(crate) fn raise_outage(outage: HeldOutage) {
 pub(crate) fn hold_cancellation(message: String) {
     let mut slot = pending();
     if slot.is_none() {
-        *slot = Some(Held { message, deadline: None, caught: None, stop: None });
+        *slot = Some(Held { message, deadline: None, caught: None, stop: None, typed: None });
     }
 }
 
@@ -507,9 +531,9 @@ pub extern "C" fn corvid_outage_clear() {
 /// whose position cannot unwind.
 #[no_mangle]
 pub extern "C" fn corvid_outage_stop_if_pending() {
-    if let Some(held) = pending().take() {
-        eprintln!("{}", held.message);
-        std::process::exit(1);
+    let held = pending().take();
+    if let Some(held) = held {
+        stop_program(&held.message, held.typed);
     }
 }
 

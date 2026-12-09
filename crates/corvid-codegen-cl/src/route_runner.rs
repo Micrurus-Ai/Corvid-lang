@@ -119,11 +119,6 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             if !crate::native_json_encodable_type(item, &ir.types) {
                 return Err(format!("its stream's items, `{}`, have no native JSON form", corvid_ir::type_name_among(&ir.types, item)));
             }
-            if let Some(stop) = typed_stop(ir, handler) {
-                return Err(format!(
-                    "its stream can stop because {stop}, and a built server answers that stop with `corvid serve`'s own code only from native route handlers NR-4b"
-                ));
-            }
             true
         }
         _ => false,
@@ -156,51 +151,6 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         }
     };
     Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body })
-}
-
-/// Why a stream the route's handler returns can stop with a failure
-/// `corvid serve` answers by its own code, when it can: an `@budget`, a
-/// prompt's token limit or confidence floor, or a `try ... timeout`
-/// anywhere the handler reaches. A built server answers each of those
-/// stops with serve's code only from NR-4b, and until then refuses the
-/// route rather than answer them as a plain failure.
-fn typed_stop(ir: &IrFile, handler: &corvid_ir::IrAgent) -> Option<String> {
-    use corvid_ir::{IrCallKind, IrExprKind};
-    let mut seen = std::collections::HashSet::new();
-    let mut queue = vec![handler.id];
-    while let Some(id) = queue.pop() {
-        if !seen.insert(id) {
-            continue;
-        }
-        let Some(agent) = ir.agents.iter().find(|agent| agent.id == id) else { continue };
-        if agent.cost_budget.is_some() {
-            return Some(format!("`{}` declares an `@budget`", agent.name));
-        }
-        let mut found = None;
-        corvid_ir::for_each_agent_expr(agent, &mut |expr| {
-            if found.is_some() {
-                return;
-            }
-            match &expr.kind {
-                IrExprKind::Call { kind: IrCallKind::Agent { def_id }, .. } | IrExprKind::Decl { def_id, .. } => queue.push(*def_id),
-                IrExprKind::Call { kind: IrCallKind::Prompt { def_id, .. }, .. } => {
-                    if let Some(prompt) = ir.prompts.iter().find(|prompt| prompt.id == *def_id) {
-                        if prompt.max_tokens.is_some() {
-                            found = Some(format!("the prompt `{}` declares a token limit", prompt.name));
-                        } else if prompt.min_confidence.is_some() {
-                            found = Some(format!("the prompt `{}` declares a confidence floor", prompt.name));
-                        }
-                    }
-                }
-                IrExprKind::TryRetry { timeout_ms: Some(_), .. } => found = Some(format!("`{}` has a `try ... timeout`", agent.name)),
-                _ => {}
-            }
-        });
-        if found.is_some() {
-            return found;
-        }
-    }
-    None
 }
 
 /// The fields of a record read from form-encoded text, a query or a form
