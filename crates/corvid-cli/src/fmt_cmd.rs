@@ -4,6 +4,8 @@ use corvid_syntax::{lex, parse_file, TokKind, Token};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+mod old_spellings;
+
 pub(crate) fn run(mut files: Vec<PathBuf>, check: bool) -> Result<u8> {
     if files.is_empty() {
         crate::project_source::resolve_project_source(None)?;
@@ -23,7 +25,18 @@ pub(crate) fn run(mut files: Vec<PathBuf>, check: bool) -> Result<u8> {
         if !errors.is_empty() {
             return Err(diagnostics(&path, &source, errors));
         }
-        let formatted = format_source(&source, &tokens);
+        // A deprecated spelling (`fn` at a declaration, `fn (x) ->` for
+        // a lambda) is rewritten first, to text proved to be the same
+        // program; spacing is then formatted as for any file.
+        let respelled = old_spellings::rewrite(&source, &tokens).map_err(|reason| anyhow::anyhow!("{}: {reason}", path.display()))?;
+        let (text, tokens) = match respelled {
+            Some(text) => {
+                let tokens = lex(&text).map_err(|errors| diagnostics(&path, &text, errors))?;
+                (text, tokens)
+            }
+            None => (source.clone(), tokens),
+        };
+        let formatted = format_source(&text, &tokens);
         if formatted != source {
             anyhow::ensure!(
                 lex(&formatted).is_ok_and(|after| after
