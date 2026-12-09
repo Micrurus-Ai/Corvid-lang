@@ -1290,6 +1290,13 @@ fn emit_expr(
         IrExprKind::UnOp { op, operand } | IrExprKind::WrappingUnOp { op, operand } => {
             emit_unary(*op, operand, function, locals, agent_indices, host_plan, string_pool, sites)?;
         }
+        // Where an `Uncertain<T>` is read as its plain `T` (confidence on
+        // values CV-3c): a WebAssembly value carries no confidence, so
+        // this is the value itself. A grounded value's unwrap is still
+        // refused below.
+        IrExprKind::UnwrapGrounded { value } if !matches!(value.ty.untainted(), Type::Grounded(_)) => {
+            emit_expr(value, function, locals, agent_indices, host_plan, string_pool, sites)?;
+        }
         IrExprKind::Decl { .. }
         | IrExprKind::FieldAccess { .. }
         | IrExprKind::Index { .. }

@@ -324,6 +324,10 @@ pub enum BuiltinMethodKind {
     /// the least confidence of what it was computed from (confidence on
     /// values CV-3). A plain value has no such method.
     Confidence,
+    /// `Uncertain<T>.ignoring_confidence() -> T`: the value without its
+    /// confidence, written where dropping it is meant. Required in a
+    /// program that gates a call on confidence (CV-5).
+    IgnoreConfidence,
 
     // ----- text encoding and UUIDs (B03) --------------------------
     //
@@ -1076,6 +1080,7 @@ fn text_result() -> Type {
 /// meant. `builtin_method_names_match_the_table` holds it to the names in
 /// `builtin_method`'s match.
 pub const BUILTIN_METHOD_NAMES: &[&str] = &[
+    "ignoring_confidence",
     "token",
     "abs",
     "add_days",
@@ -1205,6 +1210,9 @@ pub fn builtin_method_name(receiver: &Type, kind: BuiltinMethodKind) -> Option<&
     // value inside it, so the receiver's type alone does not find it.
     if kind == BuiltinMethodKind::Confidence {
         return Some("confidence");
+    }
+    if kind == BuiltinMethodKind::IgnoreConfidence {
+        return Some("ignoring_confidence");
     }
     BUILTIN_METHOD_NAMES
         .iter()
@@ -1597,6 +1605,7 @@ pub fn builtin_method(receiver: &Type, name: &str) -> Option<BuiltinMethodSig> {
 
         // Only a value that carries a confidence can be asked for it.
         (Type::Uncertain(_) | Type::Grounded(_), "confidence") => sig(Confidence, vec![], Type::Float),
+        (Type::Uncertain(inner), "ignoring_confidence") => sig(IgnoreConfidence, vec![], (**inner).clone()),
 
         _ => None,
     }

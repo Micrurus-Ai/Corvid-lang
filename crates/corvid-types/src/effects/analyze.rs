@@ -28,6 +28,10 @@ pub struct AgentEffectSummary {
     pub inferred_effects: Vec<String>,
     pub composed: ComposedProfile,
     pub violations: Vec<ConstraintViolation>,
+    /// An effect this agent reaches, in this file or a module it calls
+    /// into, whose trust is `autonomous_if_confident(...)`: a call gated
+    /// on how sure a model was of its arguments.
+    pub confidence_gate: Option<String>,
 }
 
 /// Analyze all agents in the file and produce per-agent effect summaries.
@@ -89,6 +93,14 @@ pub fn analyze_effects_with_imports(
         // Compose the dimensional profile.
         let refs: Vec<&str> = effect_names.iter().map(|s| s.as_str()).collect();
         let mut composed = registry.compose(&refs);
+        let gated = |registry: &EffectRegistry, names: &[String]| {
+            names.iter().find(|name| {
+                registry.get(name.as_str()).is_some_and(|profile| {
+                    matches!(profile.dimensions.get("trust"), Some(DimensionValue::ConfidenceGated { .. }))
+                })
+            }).cloned()
+        };
+        let mut confidence_gate = gated(registry, &effect_names);
         // Each imported callee's effects, read in its own module.
         if let Some(imports) = imports {
             let mut visited = HashSet::new();
@@ -96,6 +108,9 @@ pub fn analyze_effects_with_imports(
                 for (module_registry, names) in imported_effects(call, imports, &mut visited) {
                     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
                     registry.layer_effects(&mut composed, &module_registry, &refs);
+                    if confidence_gate.is_none() {
+                        confidence_gate = gated(&module_registry, &names);
+                    }
                     effect_names.extend(names);
                 }
             }
@@ -141,6 +156,7 @@ pub fn analyze_effects_with_imports(
             inferred_effects: effect_names,
             composed,
             violations,
+            confidence_gate,
         });
     }
 

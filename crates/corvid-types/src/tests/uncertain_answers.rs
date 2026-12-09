@@ -270,3 +270,94 @@ fn uncertain_is_not_nested_with_the_other_wrappers() {
         assert!(found.iter().any(|m| m.contains(says)), "{written}: {found:?}");
     }
 }
+
+const GATED: &str = "\
+effect paging:
+    trust: autonomous_if_confident(0.8)
+
+tool page_on_call(priority: String) -> String uses paging
+
+fn shout(text: String) -> String:
+    return text.to_upper()
+
+";
+
+fn lost_before_gate(body: &str) -> Vec<String> {
+    let src = format!("{DECLS}{GATED}{body}");
+    let (_, _, checked) = checked_with_file(&src);
+    let (lost, other): (Vec<_>, Vec<_>) = checked
+        .errors
+        .iter()
+        .partition(|e| matches!(e.kind, crate::errors::TypeErrorKind::ConfidenceLostBeforeGate { .. }));
+    assert!(other.is_empty(), "unexpected errors: {other:?}");
+    lost.iter().map(|e| src[e.span.start..e.span.end].to_string()).collect()
+}
+
+/// In a program that gates a call on confidence, a model's answer read as
+/// a plain value is refused, where it is read: the gate would not see how
+/// sure the model was (CV-5).
+#[test]
+fn a_confidence_lost_before_a_gate_is_a_compile_error() {
+    let lost = lost_before_gate(
+        "\
+agent triage(ticket: String) -> String:
+    priority = classify(ticket)
+    loud = shout(priority)
+    return page_on_call(loud)
+",
+    );
+    assert_eq!(lost, ["priority"], "the argument to the plain parameter");
+
+    let returned = lost_before_gate(
+        "\
+agent label_of(ticket: String) -> String:
+    return classify(ticket)
+
+agent triage(ticket: String) -> String:
+    return page_on_call(label_of(ticket))
+",
+    );
+    assert_eq!(returned, ["classify(ticket)"], "a helper that returns the answer as plain launders it");
+}
+
+/// What is not a loss: the gate's own argument, a condition, a slot that
+/// keeps the confidence, and a drop written on purpose.
+#[test]
+fn a_confidence_kept_read_or_dropped_on_purpose_is_accepted() {
+    let none = lost_before_gate(
+        "\
+fn how_sure(label: Uncertain<String>) -> Float:
+    return label.confidence()
+
+agent label_of(ticket: String) -> Uncertain<String>:
+    return classify(ticket)
+
+agent triage(ticket: String) -> String:
+    priority = label_of(ticket)
+    if priority == \"none\" or how_sure(priority) < 0.2:
+        return \"skipped\"
+    loud = shout(priority.ignoring_confidence())
+    return page_on_call(priority.to_upper())
+",
+    );
+    assert_eq!(none, Vec::<String>::new());
+}
+
+/// A program with no confidence gate drops a confidence silently, as
+/// before.
+#[test]
+fn without_a_gate_a_confidence_is_dropped_silently() {
+    let src = format!(
+        "{DECLS}\
+fn shout(text: String) -> String:
+    return text.to_upper()
+
+agent main(ticket: String) -> String:
+    return shout(classify(ticket))
+"
+    );
+    let (_, _, checked) = checked_with_file(&src);
+    assert!(checked.errors.is_empty(), "errors: {:?}", checked.errors);
+    let dropped: Vec<&str> = checked.confidence_dropped_sites.iter().map(|span| &src[span.start..span.end]).collect();
+    assert_eq!(dropped, ["classify(ticket)"], "the run-time value is the plain one at this site");
+}

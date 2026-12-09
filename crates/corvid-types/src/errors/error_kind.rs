@@ -603,6 +603,12 @@ pub enum TypeErrorKind {
     /// and it is never written around `Grounded`, `Tainted` or itself.
     /// `place` completes "cannot be written ...".
     UncertainNotWritableHere { place: String },
+    /// An `Uncertain<T>` read as its plain `T` in a file where a call is
+    /// gated on confidence (confidence on values CV-5). The value would go
+    /// on as a sure one, and a gate it reaches later would not ask a
+    /// person. `effect` is the gating effect. A condition, and an
+    /// argument to a tool or a prompt, are not such a place.
+    ConfidenceLostBeforeGate { effect: String },
     /// A parameter refinement whose form does not fit the parameter's
     /// type, or whose bounds are inverted.
     ParamRefinementInvalid { callable: String, param: String, message: String },
@@ -962,6 +968,7 @@ impl TypeErrorKind {
             Self::TaintedDangerousArgument { .. } => "E0115",
             Self::UntrustedBranchDangerousCall { .. } => "E0119",
             Self::UncertainNotWritableHere { .. } => "E0263",
+            Self::ConfidenceLostBeforeGate { .. } => "E0264",
             Self::RefinementInvalid { .. } => "E0404",
             Self::ParamRefinementInvalid { .. } => "E0403",
             Self::ArgumentOutOfRange { .. } => "E0406",
@@ -1467,6 +1474,9 @@ impl TypeErrorKind {
                 )
             }
             Self::UncertainNotWritableHere { place } => format!("`Uncertain<T>` cannot be written {place}"),
+            Self::ConfidenceLostBeforeGate { effect } => format!(
+                "a model's answer is read as a plain value here, and this program gates a call on confidence (effect `{effect}`): the gate would not see how sure the model was"
+            ),
             Self::UntrustedBranchDangerousCall { callee, through: None } => {
                 format!("untrusted content decides whether `{callee}` runs: this call is inside a branch an untrusted value chose")
             }
@@ -2040,6 +2050,10 @@ impl TypeErrorKind {
                 ),
                 _ => format!("see docs/meta/grounded-propagation-design.md §D6 for the moat contract"),
             }),
+            Self::ConfidenceLostBeforeGate { .. } => Some(
+                "keep the confidence by declaring this slot `Uncertain<T>` (a parameter, a return type or a local), so a gate that the value reaches later still reads it. To drop it on purpose, write `.ignoring_confidence()`. A condition and an argument to a tool or a prompt need neither"
+                    .into(),
+            ),
             Self::UncertainNotWritableHere { .. } => Some(
                 "write the plain type here. A prompt's answer is already `Uncertain<T>` where it is called, and it goes wherever its plain value is wanted. `Uncertain<T>` may be written in the parameters and return type of a `fn` or an `agent`, and on a local, to keep the confidence across a call and read it with `.confidence()`"
                     .into(),

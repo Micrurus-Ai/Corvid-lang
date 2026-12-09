@@ -133,7 +133,7 @@ impl<'a> Checker<'a> {
                         cond.span(),
                     ));
                 }
-                self.record_if_grounded_coercion(cond_ty.untainted(), &Type::Bool, cond.span());
+                self.record_condition(cond_ty.untainted(), cond.span());
                 let chosen_by_untrusted = matches!(cond_ty, Type::Tainted(_));
                 let outer_branch = self.untrusted_branch;
                 if chosen_by_untrusted {
@@ -338,7 +338,7 @@ impl<'a> Checker<'a> {
                 // Same Grounded<Bool> acceptance rule as `if`: the
                 // branch consumes the bool, it does not launder it.
                 let cond_ty = self.check_expr(cond);
-                self.record_if_grounded_coercion(cond_ty.untainted(), &Type::Bool, cond.span());
+                self.record_condition(cond_ty.untainted(), cond.span());
                 if !matches!(cond_ty.bare(), Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {

@@ -160,6 +160,7 @@ Use `None` for an absent option. Pass a type name as the second argument to `ask
 ## Uncertain
 
 - `Uncertain<T>.confidence() -> Float`
+- `Uncertain<T>.ignoring_confidence() -> T`
 
 ## Decimal
 

@@ -526,6 +526,7 @@ impl<'a> Checker<'a> {
                     return Type::Unknown;
                 };
                 let arg_types = self.check_args_collecting_types(name, &prompt.params, args, true, Some(module));
+                self.callee_reads_confidence(args);
                 self.bump_effect(WeakEffect::Llm);
                 let ret = self.imported_type_ref_to_type(&prompt.return_ty, module);
                 self.prompt_answer_type(&prompt.effect_row, ret, &arg_types, self.registry_of(Some(module)))

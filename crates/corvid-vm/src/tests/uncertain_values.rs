@@ -167,3 +167,38 @@ agent run(input: String) -> Float:
     .await;
     assert_confidence(value, 1.0);
 }
+
+/// A confidence ends where the type says (CV-3c). Passed to a parameter
+/// declared `Uncertain<T>` the answer keeps it, and the gate in the helper
+/// asks a person. Dropped on purpose before a plain parameter, it is gone:
+/// the helper's value is a sure one and the gate does not ask. Before, the
+/// interpreter carried it through the plain parameter, which the type did
+/// not say and a compiled binary could not do.
+#[tokio::test]
+async fn a_confidence_ends_where_the_type_says() {
+    let (value, approvals) = run("
+@trust(autonomous)
+agent relay(label: Uncertain<String>) -> String:
+    return act(label)
+
+@trust(autonomous)
+agent run(input: String) -> String:
+    return relay(classify(input))
+")
+    .await;
+    assert_eq!(value, Value::String(Arc::from("acted:refund")));
+    assert_eq!(approvals, 1, "kept across the call, the gate reads it");
+
+    let (value, approvals) = run("
+@trust(autonomous)
+agent relay(label: String) -> String:
+    return act(label)
+
+@trust(autonomous)
+agent run(input: String) -> String:
+    return relay(classify(input).ignoring_confidence())
+")
+    .await;
+    assert_eq!(value, Value::String(Arc::from("acted:refund")));
+    assert_eq!(approvals, 0, "dropped on purpose, the value is a sure one");
+}
