@@ -172,6 +172,7 @@ pub(crate) fn cmd_serve(
     tools_cdylib: Option<&Path>,
     mode: Option<&str>,
     access_log: bool,
+    dev_sign_in: bool,
 ) -> Result<u8> {
     let connector_mode = crate::run_cmd::parse_connector_mode(mode)?;
     let source =
@@ -237,10 +238,24 @@ pub(crate) fn cmd_serve(
     let identity_encryption = identity
         .as_ref()
         .and_then(|identity| identity.encryption.clone().map(|encryption| (identity.name.name.clone(), encryption)));
+    // `--dev-sign-in` signs anyone in as any role, so it is refused
+    // before anything is served unless the server is reachable from this
+    // computer only.
+    if dev_sign_in {
+        let public_url = std::env::var("CORVID_PUBLIC_URL").ok();
+        if let Some(reason) = crate::serve_auth::dev_sign_in::refusal(listen, public_url.as_deref()) {
+            eprintln!("error: {reason}");
+            return Ok(1);
+        }
+        if identity.is_none() {
+            eprintln!("corvid serve: `--dev-sign-in` has nothing to do: {} declares no `identity` block", file.display());
+        }
+    }
     let auth_context = match identity {
         Some(identity) => match crate::serve_auth::context::AuthContext::from_identity(
             &identity,
             data_dir.as_deref(),
+            dev_sign_in,
         ) {
             Ok(ctx) => Some(Arc::new(ctx)),
             Err(err) => {
@@ -248,11 +263,15 @@ pub(crate) fn cmd_serve(
                     "error: {} declares an `identity` block whose login surface cannot be served: {err}",
                     file.display()
                 );
+                if err.starts_with("missing OAuth client") {
+                    eprintln!("       or, to try the app on this computer without a provider, run `corvid serve --dev-sign-in`");
+                }
                 return Ok(1);
             }
         },
         None => None,
     };
+    let dev_sign_in_served = auth_context.as_ref().is_some_and(|ctx| ctx.dev_sign_in.is_some());
 
     let addr: SocketAddr = listen
         .parse()
@@ -993,6 +1012,10 @@ pub(crate) fn cmd_serve(
             println!("  GET    /auth/<provider>/callback   -> complete login, issue a session cookie");
             println!("  POST   /auth/logout                -> revoke the session + clear the cookie");
             println!("  GET    /auth/session               -> the current authenticated actor");
+        }
+        if dev_sign_in_served {
+            println!("  GET    /auth/dev                   -> development sign-in page");
+            println!("corvid serve: WARNING: development sign-in is on. Anyone who can open http://{bound}/auth/dev is signed in as any role; users and sessions are kept in memory only.");
         }
         let (shutdown, requested) = tokio::sync::oneshot::channel();
         let server = std::future::IntoFuture::into_future(

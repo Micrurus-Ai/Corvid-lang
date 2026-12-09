@@ -35,7 +35,7 @@ use super::provider::{IdentityVerification, OAuthProviderConfig};
 /// Time-to-live for a pending login's OAuth state row.
 const LOGIN_STATE_TTL_MS: u64 = 10 * 60 * 1000;
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -50,6 +50,8 @@ pub fn auth_router() -> Router<Arc<AuthContext>> {
         .route("/auth/:provider/callback", get(callback))
         .route("/auth/logout", post(logout))
         .route("/auth/session", get(session))
+        // Answered only under `corvid serve --dev-sign-in`.
+        .route(super::dev_sign_in::DEV_SIGN_IN_PATH, get(super::dev_sign_in::page).post(super::dev_sign_in::sign_in))
 }
 
 #[derive(serde::Deserialize)]
@@ -66,6 +68,11 @@ async fn login(
     Path(provider): Path<String>,
     headers: HeaderMap,
 ) -> Response {
+    // Under `--dev-sign-in`, a provider with no credentials is the
+    // development sign-in page, so an app's own sign-in link works.
+    if ctx.dev_sign_in.as_ref().is_some_and(|dev| dev.providers.contains(&provider)) {
+        return redirect_to(super::dev_sign_in::DEV_SIGN_IN_PATH);
+    }
     let Some(config) = ctx.providers.get(&provider).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown login provider").into_response();
     };
@@ -158,22 +165,33 @@ async fn callback(
         }
     };
 
-    let session_cookie = session_cookie(&ctx, &login.session_token, ctx.session_lifetime_secs);
+    signed_in_response(&ctx, &login)
+}
+
+/// The answer to a completed sign-in: the two cookies of the session and
+/// a redirect into the application. Every way of signing in answers with
+/// this, so a session is the same whichever way it was made.
+pub(super) fn signed_in_response(ctx: &AuthContext, login: &LoginSession) -> Response {
+    let session_cookie = session_cookie(ctx, &login.session_token, ctx.session_lifetime_secs);
     // The CSRF token is a readable (non-HttpOnly) cookie the client
     // echoes in a header on mutations; double-submit binds it to the
     // session. HMAC over the session's binding id makes it unforgeable.
     let csrf_token =
         corvid_runtime::mint_csrf_token(&login.csrf_binding, &ctx.csrf_secret).unwrap_or_default();
-    let csrf_cookie = csrf_cookie(&ctx, &csrf_token, ctx.session_lifetime_secs);
-    (
-        StatusCode::FOUND,
-        [
-            (header::SET_COOKIE, session_cookie),
-            (header::SET_COOKIE, csrf_cookie),
-            (header::LOCATION, ctx.post_login_redirect.clone()),
-        ],
-    )
-        .into_response()
+    let csrf_cookie = csrf_cookie(ctx, &csrf_token, ctx.session_lifetime_secs);
+    let mut response = (StatusCode::FOUND, [(header::LOCATION, ctx.post_login_redirect.clone())]).into_response();
+    // Appended one by one. Given as a list of header pairs, the second
+    // `Set-Cookie` replaced the first, and the browser was never sent
+    // the session cookie.
+    for cookie in [session_cookie, csrf_cookie] {
+        match header::HeaderValue::from_str(&cookie) {
+            Ok(value) => {
+                response.headers_mut().append(header::SET_COOKIE, value);
+            }
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "login error").into_response(),
+        }
+    }
+    response
 }
 
 /// The CSRF cookie name — readable by client JS (not HttpOnly), so it can
@@ -262,13 +280,19 @@ fn run_callback(
     }
 
     // 7. Issue the session only after provisioning succeeds.
+    issue_session(ctx, &provisioned.actor.id, &provisioned.actor.tenant_id, at)
+}
+
+/// A new session for an actor that exists in `tenant_id`. The one place
+/// a session is made, for a provider sign-in and the development one.
+pub(super) fn issue_session(ctx: &AuthContext, actor_id: &str, tenant_id: &str, at: u64) -> Result<LoginSession, String> {
     let raw_token = random_token();
     let csrf_binding = random_token();
     ctx.auth
         .create_session(SessionCreate {
             id: format!("session-{}", random_token()),
-            actor_id: provisioned.actor.id.clone(),
-            tenant_id: provisioned.actor.tenant_id.clone(),
+            actor_id: actor_id.to_string(),
+            tenant_id: tenant_id.to_string(),
             raw_token: raw_token.clone(),
             issued_ms: at,
             expires_ms: at.saturating_add(ctx.session_lifetime_secs.saturating_mul(1000)),
@@ -285,7 +309,7 @@ fn run_callback(
 /// HttpOnly cookie) and the CSRF binding (a readable cookie the client
 /// echoes in a header on mutations).
 #[derive(Debug)]
-struct LoginSession {
+pub(super) struct LoginSession {
     session_token: String,
     csrf_binding: String,
 }
@@ -404,6 +428,21 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A completed sign-in sends both cookies. The session cookie was
+    /// once replaced by the CSRF cookie on the way out, so a browser
+    /// that signed in at a provider was left signed out.
+    #[test]
+    fn a_completed_sign_in_sends_the_session_cookie_and_the_csrf_cookie() {
+        let ctx = ctx_with_cookie(true, true, "Strict");
+        let login = LoginSession { session_token: "the-session".into(), csrf_binding: "the-binding".into() };
+        let response = signed_in_response(&ctx, &login);
+        assert_eq!(response.status(), StatusCode::FOUND);
+        let cookies: Vec<&str> = response.headers().get_all(header::SET_COOKIE).iter().map(|value| value.to_str().unwrap()).collect();
+        assert_eq!(cookies.len(), 2, "{cookies:?}");
+        assert!(cookies[0].starts_with("corvid_session=the-session; ") && cookies[0].contains("HttpOnly"), "{cookies:?}");
+        assert!(cookies[1].starts_with("corvid_csrf=") && !cookies[1].contains("HttpOnly"), "{cookies:?}");
+    }
+
     fn ctx_with_cookie(secure: bool, http_only: bool, same_site: &'static str) -> AuthContext {
         use super::super::context::CookieSettings;
         use corvid_runtime::jwt_verify::mock_idp::MockIdp;
@@ -454,6 +493,7 @@ mod tests {
             kept_providers: Default::default(),
             refreshed_providers: Default::default(),
             caller_tokens: Default::default(),
+            dev_sign_in: None,
         }
     }
 
@@ -594,6 +634,7 @@ mod callback_tests {
             kept_providers: Default::default(),
             refreshed_providers: Default::default(),
             caller_tokens: Default::default(),
+            dev_sign_in: None,
         }
     }
 

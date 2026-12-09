@@ -31,6 +31,25 @@ The runtime auth surface:
   — create / list / inspect / approve / deny / expire / comment /
   delegate / batch, with audit + trace events on every transition.
 
+## Trying an app locally: `corvid serve --dev-sign-in`
+
+A program with an `identity` block needs each provider's client id and secret to be served. To try it on your own computer without registering an application with a provider, start it with the flag:
+
+```sh
+corvid serve main.cor --dev-sign-in
+```
+
+Open `/auth/dev` (the app's own sign-in link leads there too), type a name, tick the roles you want from the ones the `identity` block declares, and you are signed in with an ordinary session. Sign in under a second name to be a second person, for example to review an approval the first one asked for.
+
+The page signs anyone in as any role, so:
+
+- only the flag turns it on; no environment variable or source setting does;
+- the server refuses to start with it unless it listens on `127.0.0.1` or `[::1]`, and refuses when `CORVID_PUBLIC_URL` names another host;
+- the page answers only requests addressed to this computer;
+- users and sessions made this way are kept in memory, even when `CORVID_SERVE_DATA_DIR` is set, so none can exist in a store a real run opens. Invitations and `corvid auth grant` are not seen while the flag is on.
+
+A provider whose credentials are set keeps working beside the page. Safari does not keep a `Secure` cookie on `http://localhost`; use Chrome, Edge or Firefox for a local trial.
+
 ## CLI
 
 Initialise the auth + approval stores (idempotent — safe to re-run

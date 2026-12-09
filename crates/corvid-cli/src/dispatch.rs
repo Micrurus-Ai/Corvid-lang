@@ -173,6 +173,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             port,
             with_tools_cdylib,
             mode,
+            dev_sign_in,
         }) => {
             let file = resolve_project_source(file)?;
             let composed_listen = compose_serve_listen(&listen, host.as_deref(), port);
@@ -182,6 +183,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 with_tools_cdylib.as_deref(),
                 mode.as_deref(),
                 access_log,
+                dev_sign_in,
             )
         }
         Some(Command::Dev { file, listen, out }) => {

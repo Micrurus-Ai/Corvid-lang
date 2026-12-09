@@ -1,0 +1,259 @@
+//! Local development sign-in (`corvid serve --dev-sign-in`).
+//!
+//! A provider with no credentials is replaced by a page at `/auth/dev`
+//! where the developer types a name, ticks roles the `identity` block
+//! declares, and is signed in with the session a real sign-in gives
+//! (proposal "Local development sign-in").
+//!
+//! The page signs anyone in as any role, so it exists only where it
+//! cannot reach production: the flag is the one way to turn it on, the
+//! server refuses to start with it unless it listens on this computer
+//! only, the page answers only requests addressed to this computer, and
+//! what it creates lives in memory (`AuthContext::from_identity`).
+
+use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::extract::{Form, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use corvid_runtime::{AuthActor, TenantSource};
+
+use super::context::AuthContext;
+use super::routes::{issue_session, now_ms, signed_in_response};
+
+/// Where the page is served.
+pub const DEV_SIGN_IN_PATH: &str = "/auth/dev";
+
+/// The tenant a local user is in when the program takes it from an
+/// invitation and the page was given none.
+const DEFAULT_DEV_TENANT: &str = "dev";
+
+/// The providers the page stands in for: the ones declared with no
+/// credentials in the environment. Present on an `AuthContext` only when
+/// the flag was given.
+#[derive(Debug, Clone, Default)]
+pub struct DevSignIn {
+    pub providers: HashSet<String>,
+}
+
+/// Why `--dev-sign-in` cannot be used with this listen address and
+/// public URL, or `None` when the server is reachable from this computer
+/// only.
+pub fn refusal(listen: &str, public_url: Option<&str>) -> Option<String> {
+    if let Ok(addr) = listen.parse::<SocketAddr>() {
+        if !addr.ip().is_loopback() {
+            return Some(format!(
+                "`--dev-sign-in` signs anyone in as any role, so it runs only on an address of this computer (127.0.0.1 or [::1]); `{listen}` can be reached from other machines"
+            ));
+        }
+    }
+    let public_url = public_url.map(str::trim).filter(|url| !url.is_empty())?;
+    let host = public_url.split_once("://").map_or(public_url, |(_, rest)| rest);
+    (!is_this_computer(host)).then(|| {
+        format!(
+            "`--dev-sign-in` signs anyone in as any role, so it cannot be used with `CORVID_PUBLIC_URL={public_url}`, which names another host"
+        )
+    })
+}
+
+/// Whether `host` (a `Host` header, or what follows the scheme of a URL)
+/// names this computer.
+fn is_this_computer(host: &str) -> bool {
+    let host = host.split(['/', '?']).next().unwrap_or("");
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(name, _)| name),
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether a request was addressed to this computer by a page of this
+/// computer. Another website open in the developer's browser, and a DNS
+/// name pointed at loopback, are refused here.
+fn addressed_here(headers: &HeaderMap) -> bool {
+    let text = |name: header::HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
+    if !text(header::HOST).is_some_and(is_this_computer) {
+        return false;
+    }
+    match text(header::ORIGIN) {
+        None => true,
+        Some(origin) => origin.split_once("://").is_some_and(|(_, host)| is_this_computer(host)),
+    }
+}
+
+fn not_served() -> Response {
+    (StatusCode::NOT_FOUND, "not found").into_response()
+}
+
+fn refused(reason: &str) -> Response {
+    (StatusCode::BAD_REQUEST, reason.to_string()).into_response()
+}
+
+/// A name or tenant typed on the page: short, and plain enough to be an
+/// identifier in a log line and an actor id.
+fn plain_name(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 40 && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// `GET /auth/dev`: the page.
+pub(super) async fn page(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap) -> Response {
+    if ctx.dev_sign_in.is_none() || !addressed_here(&headers) {
+        return not_served();
+    }
+    let mut roles: Vec<&String> = ctx.role_permissions.keys().collect();
+    roles.sort();
+    let mut role_rows = String::new();
+    for role in roles {
+        let permissions = ctx.role_permissions[role].join(", ");
+        role_rows.push_str(&format!(
+            "<label><input type=\"checkbox\" name=\"role\" value=\"{role}\"> {role} <small>{permissions}</small></label>",
+            role = escaped(role),
+            permissions = escaped(&permissions),
+        ));
+    }
+    if role_rows.is_empty() {
+        role_rows.push_str("<p><small>This program declares no roles.</small></p>");
+    }
+    let tenant = match &ctx.tenant {
+        TenantSource::Fixed(id) => format!("<p>Tenant: <code>{}</code></p>", escaped(id)),
+        TenantSource::FromInvitation => format!(
+            "<label>Tenant <input name=\"tenant\" value=\"{DEFAULT_DEV_TENANT}\" required></label>"
+        ),
+        TenantSource::Claim { allowlist, .. } => {
+            let options: String = allowlist.iter().map(|id| format!("<option>{}</option>", escaped(id))).collect();
+            format!("<label>Tenant <select name=\"tenant\">{options}</select></label>")
+        }
+    };
+    Html(format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Development sign-in</title>\
+<style>body{{font:16px system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}}label{{display:block;margin:.5rem 0}}small{{color:#666}}.note{{background:#fff3cd;border:1px solid #e0c060;padding:.75rem;border-radius:.375rem}}</style></head><body>\
+<h1>Development sign-in</h1>\
+<p class=\"note\">This page signs you in as anyone, with any role. It is served only by <code>corvid serve --dev-sign-in</code>, only on this computer, and nothing it creates is stored.</p>\
+<form method=\"post\" action=\"{DEV_SIGN_IN_PATH}\">\
+<label>Name <input name=\"name\" value=\"dev\" required maxlength=\"40\" pattern=\"[A-Za-z0-9_.\\-]+\" autofocus></label>\
+<fieldset><legend>Roles</legend>{role_rows}</fieldset>{tenant}\
+<p><button type=\"submit\">Sign in</button></p></form>\
+<p><small>Sign in under another name to be a second person, for example to review an approval you asked for.</small></p>\
+</body></html>"
+    ))
+    .into_response()
+}
+
+/// `POST /auth/dev`: make the named local user, give it exactly the
+/// ticked roles, and sign it in with the session a provider sign-in
+/// gives.
+pub(super) async fn sign_in(
+    State(ctx): State<Arc<AuthContext>>,
+    headers: HeaderMap,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Response {
+    if ctx.dev_sign_in.is_none() || !addressed_here(&headers) {
+        return not_served();
+    }
+    let field = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value.trim());
+    let Some(name) = field("name").filter(|name| plain_name(name)) else {
+        return refused("a name of letters, digits, `_`, `-` or `.`, at most 40 long");
+    };
+    let roles: Vec<&str> = fields.iter().filter(|(key, _)| key == "role").map(|(_, role)| role.as_str()).collect();
+    if let Some(unknown) = roles.iter().find(|role| !ctx.role_permissions.contains_key(**role)) {
+        return refused(&format!("`{unknown}` is not a role this program declares"));
+    }
+    let tenant = match &ctx.tenant {
+        TenantSource::Fixed(id) => id.clone(),
+        TenantSource::FromInvitation => match field("tenant").filter(|tenant| !tenant.is_empty()) {
+            None => DEFAULT_DEV_TENANT.to_string(),
+            Some(tenant) if plain_name(tenant) => tenant.to_string(),
+            Some(_) => return refused("a tenant of letters, digits, `_`, `-` or `.`, at most 40 long"),
+        },
+        TenantSource::Claim { allowlist, .. } => match field("tenant").filter(|tenant| allowlist.iter().any(|allowed| allowed == tenant)) {
+            Some(tenant) => tenant.to_string(),
+            None => return refused("a tenant this program's `allow` list names"),
+        },
+    };
+
+    let at = now_ms();
+    let actor_id = format!("dev:{name}");
+    let signed_in = (|| {
+        ctx.auth.upsert_actor(AuthActor {
+            id: actor_id.clone(),
+            tenant_id: tenant.clone(),
+            display_name: name.to_string(),
+            actor_kind: "user".to_string(),
+            auth_method: "dev".to_string(),
+            assurance_level: "aal1".to_string(),
+            role_fingerprint: String::new(),
+            permission_fingerprint: String::new(),
+            created_ms: 0,
+            updated_ms: 0,
+        })?;
+        // The roles ticked are the roles held: what the same name held
+        // before and is not ticked now is taken away.
+        for held in ctx.auth.actor_roles(&actor_id)? {
+            if !roles.contains(&held.as_str()) {
+                ctx.auth.revoke_actor_role(&actor_id, &held, at)?;
+            }
+        }
+        for role in &roles {
+            ctx.auth.grant_actor_role(&actor_id, role, at)?;
+        }
+        Ok::<_, corvid_runtime::RuntimeError>(())
+    })()
+    .map_err(|error| error.to_string())
+    .and_then(|()| issue_session(&ctx, &actor_id, &tenant, at));
+    match signed_in {
+        Ok(session) => {
+            eprintln!("corvid serve: development sign-in: `{name}` in tenant `{tenant}` with roles [{}]", roles.join(", "));
+            signed_in_response(&ctx, &session)
+        }
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("development sign-in failed: {error}")).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_address_of_this_computer_is_accepted() {
+        assert_eq!(refusal("127.0.0.1:8080", None), None);
+        assert_eq!(refusal("[::1]:8080", None), None);
+        assert_eq!(refusal("127.0.0.1:8080", Some("http://localhost:8080")), None);
+        assert_eq!(refusal("127.0.0.1:8080", Some("  ")), None);
+        assert!(refusal("0.0.0.0:8080", None).unwrap().contains("other machines"));
+        assert!(refusal("192.168.1.20:8080", None).is_some());
+        assert!(refusal("127.0.0.1:8080", Some("https://app.example.com")).unwrap().contains("CORVID_PUBLIC_URL"));
+    }
+
+    #[test]
+    fn a_host_is_this_computer_only_by_name_or_loopback_address() {
+        for host in ["localhost", "localhost:8080", "LOCALHOST:1", "127.0.0.1", "127.0.0.1:8080", "[::1]", "[::1]:8080", "localhost:8080/path"] {
+            assert!(is_this_computer(host), "{host}");
+        }
+        for host in ["", "example.com", "localhost.example.com", "127.0.0.1.example.com:80", "10.0.0.5:8080", "[2001:db8::1]:80", "evil.test:8080"] {
+            assert!(!is_this_computer(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_request_from_another_site_or_for_another_host_is_not_addressed_here() {
+        let headers = |pairs: &[(header::HeaderName, &str)]| {
+            let mut map = HeaderMap::new();
+            for (name, value) in pairs {
+                map.insert(name.clone(), value.parse().unwrap());
+            }
+            map
+        };
+        assert!(addressed_here(&headers(&[(header::HOST, "localhost:8080")])));
+        assert!(addressed_here(&headers(&[(header::HOST, "127.0.0.1:8080"), (header::ORIGIN, "http://localhost:8080")])));
+        assert!(!addressed_here(&headers(&[])));
+        assert!(!addressed_here(&headers(&[(header::HOST, "rebound.example.com:8080")])));
+        assert!(!addressed_here(&headers(&[(header::HOST, "localhost:8080"), (header::ORIGIN, "https://evil.example.com")])));
+        assert!(!addressed_here(&headers(&[(header::HOST, "localhost:8080"), (header::ORIGIN, "null")])));
+    }
+}

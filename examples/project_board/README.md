@@ -2,13 +2,15 @@
 
 Create this project with `corvid new board`. Drag a card onto a column, or press Tab to reach a destination button and Enter to move. The board announces the result and keeps keyboard focus on the card. Other signed-in sessions automatically reread the protected board page. Both gestures and a confirmed assistant move submit the same `MoveCard` input. Its revision identifies the board state the caller saw. If someone has moved the card since, the action returns `Changed(current)`. A missing card returns `Deleted`.
 
-From this directory, initialize the example and serve it with a configured invited-user identity provider:
+From this directory, initialize the example and serve it. To try it on your own computer with no identity provider, use the development sign-in:
 
 ```sh
 corvid migrate up --database board.sqlite
 corvid run src/main.cor --target interp
-corvid serve src/main.cor
+corvid serve src/main.cor --dev-sign-in
 ```
+
+Open `http://127.0.0.1:8080/auth/dev`, type a name and tick `editor`. The flag works only on this computer and stores no users; see [trying an app locally](https://github.com/Micrurus-Ai/Corvid-lang/blob/main/docs/guides/auth.md#trying-an-app-locally-corvid-serve---dev-sign-in). To serve it for other people, set `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`, run `corvid serve src/main.cor`, and invite each person.
 
 The seed command adds two cards. An invited viewer can read their titles, positions and revisions. Assign the editor role to enable moving. The assistant reads `list_cards`, proposes `move_card` and waits for the signed-in editor to confirm. The server checks permission again at confirmation.
 
