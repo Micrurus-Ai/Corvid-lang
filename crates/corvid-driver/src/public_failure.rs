@@ -39,7 +39,8 @@ impl PublicFailure {
 /// A stream item the server could not encode as the route's declared
 /// item type. The reason names internal shapes, so it is logged, not sent.
 pub fn unencodable_item() -> PublicFailure {
-    PublicFailure::new(500, "unencodable_item", "a stream item did not match the route's declared item type")
+    let (error, detail) = corvid_runtime::public_failure_text::UNENCODABLE_ITEM;
+    PublicFailure::new(500, error, detail)
 }
 
 /// Map a handler error to its public answer.
@@ -87,7 +88,8 @@ fn interp_failure(kind: &InterpErrorKind) -> PublicFailure {
 
 /// The answer to any failure the mapping has no more specific code for.
 pub fn handler_failed() -> PublicFailure {
-    PublicFailure::new(500, "handler_failed", "the request handler failed; the server log has the details")
+    let (error, detail) = corvid_runtime::public_failure_text::HANDLER_FAILED;
+    PublicFailure::new(500, error, detail)
 }
 
 /// The answer when the server could not start the handler at all. The

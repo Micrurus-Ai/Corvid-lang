@@ -25,12 +25,9 @@ use super::public_failure::{log_failure, public_failure, unencodable_item, Publi
 use super::ReplyEncoding;
 use corvid_driver::RunError;
 
-/// The SSE event name for one item.
-pub(super) const CHUNK: &str = "chunk";
-/// The SSE event name for the normal end of a route stream.
-pub(super) const COMPLETED: &str = "completed";
-/// The SSE event name for a terminal failure.
-pub(super) const FAILED: &str = "failed";
+/// The SSE event names, shared with a built server's route runner
+/// (`corvid_runtime::route_stream_events`).
+pub(super) use corvid_runtime::route_stream_events::{CHUNK, COMPLETED, FAILED};
 
 /// Answer a `Stream<T>` route: flush each item the moment it arrives.
 pub(super) fn route_stream_response(
