@@ -162,7 +162,7 @@ pub use law::{
 };
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
-    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, run_native, run_with_target, trace_dir_for,
+    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, run_native, run_with_target, trace_dir_for,
     CachedNativeBinary, RunError, RunTarget,
 };
 pub use scaffold::{

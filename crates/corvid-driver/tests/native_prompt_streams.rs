@@ -1274,3 +1274,46 @@ agent read_{name}() -> String:
     let replies: &[(&str, &[&str])] = &[("explain_tides", &["Tides rise."]), ("explain_moons", &["Moons orbit."])];
     assert_eq!(alike_on_both_tiers(&each_its_own, replies, None).await, "Tides rise.|Moons orbit.");
 }
+
+/// NS-6b-3: a streaming agent's body is held to its own `@budget` as it
+/// spends, on both tiers alike. Each `title` call costs about $18 here (its tokens bounded by
+/// bytes, at $1 a token), so a $30 budget stops the body at the second
+/// item's call. Before, the body's model calls reached no budget on the
+/// interpreter: only the chunks it yielded were counted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streaming_agents_model_calls_are_held_to_its_budget() {
+    let program = "model pricey:\n    provider: anthropic\n    name: \"claude-haiku-4-5\"\n    input_cost_per_million: $1000000\n    output_cost_per_million: $1000000\n\nprompt title(topic: String) -> String:\n    \"\"\"Title {topic}\"\"\"\n\n@budget($30)\nagent headlines() -> Stream<String>:\n    for topic in [\"tides\", \"moons\", \"rain\"]:\n        yield title(topic)\n\nagent main() -> String:\n    out = \"\"\n    for t in headlines():\n        out = out + t + \";\"\n    return out\n";
+    let ir = corvid_driver::compile_to_ir(program).unwrap_or_else(|d| panic!("{d:#?}"));
+    let adapter = Pieces::new(&[("title", &["Tides", "Moons", "Rain"])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("pricey").build();
+    let failure = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the body passes its budget").to_string();
+    assert!(failure.contains("budget"), "{failure}");
+    let calls = runtime.llm_usage_records().into_iter().filter(|record| record.prompt == "title").count();
+    assert_eq!(calls, 2, "the body stopped at the call that passed its budget: {failure}");
+
+    // NS-6b-3b: the binary stops at the same call. Its answers report no
+    // tokens either, so both tiers bound them by the same bytes, and the
+    // second call passes $30 on each.
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a streaming agent with a budget runs natively");
+    let binary = built(&source, program, &ir);
+    let native_trace = dir.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "pricey")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"title": ["Tides", "Moons", "Rain"]}"#)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the binary stops at the budget: {stderr}");
+    assert!(stderr.contains("budget"), "{stderr}");
+    let native_calls = read_events_from_path(&native_trace)
+        .unwrap()
+        .into_iter()
+        .filter(|event| matches!(event, TraceEvent::HostEvent { name, payload, .. } if name == "llm.usage" && payload["prompt"] == "title"))
+        .count();
+    assert_eq!(native_calls, 2, "the binary stopped at the same call: {stderr}");
+}

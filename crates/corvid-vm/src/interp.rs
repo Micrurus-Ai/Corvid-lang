@@ -123,6 +123,12 @@ struct EnclosingBudget {
     spent_before: Decimal,
 }
 
+/// What a streaming agent's body has spent and its caller has not yet
+/// counted (native streamed prompts NS-6b-3): the body runs in the stream's
+/// producer, after the call returned, and adds each spend here; the
+/// interpreter that called the agent folds it into its own spend.
+type StreamSpend = Arc<std::sync::Mutex<Decimal>>;
+
 /// Money in the interpreter is exact (exact money EM-1): a budget and its
 /// spend are `Decimal`, so ten thousand calls at $0.00045 are exactly
 /// $4.50, and a budget of $0.10 stops at $0.10, not a float's neighbor.
@@ -176,6 +182,12 @@ struct Interpreter<'ir> {
     enclosing_budgets: Vec<EnclosingBudget>,
     stream_cost_budget: Option<Decimal>,
     stream_cost_used: Decimal,
+    /// The spend counts of the streaming agents this agent called, folded
+    /// into `cost_used` before each charge and when the body ends.
+    opened_streams: Vec<StreamSpend>,
+    /// When this interpreter runs a streaming agent's body: where it adds
+    /// what it spends, for the agent's caller.
+    stream_spend_sink: Option<StreamSpend>,
     /// This arm's view of its `parallel:` block or fan-out, when this
     /// interpreter runs one arm (slice 52d), shared with the sub-interpreters
     /// of the agents the arm calls. Asked at every tool dispatch: it stops
@@ -247,6 +259,8 @@ impl<'ir> Interpreter<'ir> {
             enclosing_budgets: Vec::new(),
             stream_cost_budget: None,
             stream_cost_used: Decimal::ZERO,
+            opened_streams: Vec::new(),
+            stream_spend_sink: None,
             // A watched run can be cancelled (cancel a run CR-1): its code
             // runs inside the run's gate, which every call asks.
             arm_gate: runtime.run_progress().map(|progress| progress.run_gate()),
@@ -2548,6 +2562,10 @@ impl<'ir> Interpreter<'ir> {
                 // Each budget was already held to it as it was spent, so this
                 // only records it.
                 self.cost_used = add_spend(self.cost_used, sub.cost_used, span)?;
+                self.add_to_stream_sink(sub.cost_used);
+                // A streaming agent's body spends after its call returned:
+                // its count is this agent's to fold in (NS-6b-3).
+                self.opened_streams.append(&mut sub.opened_streams);
 
                 if self.should_yield_boundary() {
                     let result_json = match &result {

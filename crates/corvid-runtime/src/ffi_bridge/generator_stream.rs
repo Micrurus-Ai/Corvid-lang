@@ -23,7 +23,9 @@
 //! ordinary returns, releasing what is live.
 //!
 //! Pulled, as a prompt's stream is: no item is computed before the reader
-//! asks for it.
+//! asks for it. What the body spends is charged to the budgets open where
+//! its stream is read after each time it runs (NS-6b-3), and the agent's own
+//! `@budget` scope, opened by its compiled entry, holds it as it spends.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -59,13 +61,15 @@ pub(crate) struct GeneratorStream {
     /// Whether an item is a counted heap value, released if the body hands
     /// one out while it unwinds from a cancellation.
     counted: bool,
+    /// What the body had spent when it was last charged to its reader.
+    charged: crate::observation_handles::Spend,
     handle: tokio::runtime::Handle,
 }
 
 impl GeneratorStream {
     /// A stream whose items `body` yields, the body not started yet.
     pub(crate) fn new(handle: tokio::runtime::Handle, counted: bool, body: impl FnOnce() + 'static) -> Self {
-        Self { body: Some(Arm::new(ArmBody::new(body))), item: Rc::new(Cell::new(None)), counted, handle }
+        Self { body: Some(Arm::new(ArmBody::new(body))), item: Rc::new(Cell::new(None)), counted, charged: Default::default(), handle }
     }
 
     /// Runs the body from where it is suspended, with `input`, until it
@@ -82,6 +86,13 @@ impl GeneratorStream {
             let outer = CURRENT_ITEM.with(|current| current.replace(Some(self.item.clone())));
             let step = body.resume(input);
             CURRENT_ITEM.with(|current| current.replace(outer));
+            // What the body spent this time is charged where its stream is
+            // read, as it happens (NS-6b-3): the budgets open there see it
+            // at the item that spent it.
+            let now = body.spend_so_far();
+            let spent = now.since(&self.charged);
+            self.charged = now;
+            crate::observation_handles::charge_spend(spent);
             match step {
                 CoroutineResult::Yield(call) => {
                     if let Some(item) = self.item.take() {
@@ -92,9 +103,8 @@ impl GeneratorStream {
                 }
                 CoroutineResult::Return(()) => {
                     let mut ended = self.body.take().expect("a body that returned exists");
-                    let (failure, spend) = ended.ended();
-                    // What the body spent is charged where its stream is read.
-                    crate::observation_handles::charge_spend(spend);
+                    // Its spend was charged as it resumed.
+                    let (failure, _) = ended.ended();
                     return match failure {
                         Some(outage) => {
                             super::outage::raise_outage(outage);

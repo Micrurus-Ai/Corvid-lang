@@ -486,7 +486,7 @@ async fn eval_statistical_value_assertion<'ir>(
                 measured: None,
             };
         }
-        match eval_bool_assertion(&mut fresh, expr).await {
+        match eval_bool_assertion(&mut fresh, expr, &mut None).await {
             Ok(true) => passed += 1,
             Ok(false) => {}
             Err(error) => {
@@ -526,7 +526,8 @@ async fn eval_value_assertion<'ir>(
     expr: &'ir IrExpr,
     label: String,
 ) -> TestAssertionExecution {
-    match eval_bool_assertion(interp, expr).await {
+    let mut compared = None;
+    match eval_bool_assertion(interp, expr, &mut compared).await {
         Ok(true) => TestAssertionExecution {
             label,
             status: TestAssertionStatus::Passed,
@@ -536,7 +537,16 @@ async fn eval_value_assertion<'ir>(
         Ok(false) => TestAssertionExecution {
             label,
             status: TestAssertionStatus::Failed,
-            message: Some("assertion evaluated to false".into()),
+            // A comparison that failed says what it compared: "evaluated
+            // to false" alone left the reader to add a print and run again.
+            message: Some(match compared {
+                Some((left, right)) => format!(
+                    "assertion evaluated to false\n      left:  {}\n      right: {}",
+                    crate::repl_display::render_value(&left),
+                    crate::repl_display::render_value(&right)
+                ),
+                None => "assertion evaluated to false".into(),
+            }),
             measured: None,
         },
         Err(error) => TestAssertionExecution {
@@ -548,12 +558,35 @@ async fn eval_value_assertion<'ir>(
     }
 }
 
+/// Evaluate an assertion to its `Bool`. When the assertion is a
+/// comparison (`a == b`, `a < b`, ...), its two sides are evaluated once
+/// each, compared by the operator's own rule, and left in `compared` for
+/// the failure message.
 async fn eval_bool_assertion<'ir>(
     interp: &mut Interpreter<'ir>,
     expr: &'ir IrExpr,
+    compared: &mut Option<(Value, Value)>,
 ) -> Result<bool, InterpError> {
-    let value = match interp.eval_expr(expr).await?.into_value() {
-        Ok(value) | Err(value) => value,
+    use corvid_ast::BinaryOp::{Eq, Gt, GtEq, Lt, LtEq, NotEq};
+    let value = match &expr.kind {
+        corvid_ir::IrExprKind::BinOp { op, left, right } if matches!(op, Eq | NotEq | Lt | LtEq | Gt | GtEq) => {
+            let left = match interp.eval_expr(left).await?.into_value() {
+                Ok(value) | Err(value) => value,
+            };
+            let right = match interp.eval_expr(right).await?.into_value() {
+                Ok(value) | Err(value) => value,
+            };
+            let outcome = super::eval_binop(*op, left.clone(), right.clone(), expr.span, false)?;
+            *compared = Some((left, right));
+            // A comparison with a grounded side is a grounded `Bool`.
+            match outcome {
+                Value::Grounded(grounded) => grounded.inner.get().clone(),
+                other => other,
+            }
+        }
+        _ => match interp.eval_expr(expr).await?.into_value() {
+            Ok(value) | Err(value) => value,
+        },
     };
     match value {
         Value::Bool(value) => Ok(value),
