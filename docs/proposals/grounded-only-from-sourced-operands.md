@@ -75,4 +75,4 @@ One slice: the checker rule in `check_binop`, the `E0209` hint, tests, the inven
 Not in this slice, filed on the list:
 
 - **Builtin methods.** A method is grounded by its receiver *or any argument* (`text.replace(a, b)`, `parts.join(sep)`). The same rule should hold for arguments that become part of the result, and not for ones that only select (`items.get(i)`). It needs a per-method decision.
-- **Named constants** as "written in the program". Only literals (and lists of literals) count today; a constant binding is refused the same as any other name.
+- **Names bound to literals** as "written in the program". Only literals (and lists of literals) count today; `head = "Summary: "` then `head + doc` is refused the same as any other name, and the literal must be written in place. Accepting it needs every assignment to the name checked.

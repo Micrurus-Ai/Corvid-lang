@@ -209,13 +209,12 @@ effect retrieval:
 prompt audit() -> String uses retrieval:
     "Audit"
 
-# `+` lifts `String + Grounded<String>` to `Grounded<String>`
-# via the contagion law; the wrapper rides through to return.
+# A literal is the program's own text, so `"Summary: " + tail` is a
+# `Grounded<String>`. A value with no source in its place would not be.
 @grounded_pure
 agent run() -> Grounded<String>:
-    head = "Summary: "
     tail = audit()
-    return head + tail
+    return "Summary: " + tail
 ```
 
 Spec: [grounded propagation design](../../docs/meta/grounded-propagation-design.md)

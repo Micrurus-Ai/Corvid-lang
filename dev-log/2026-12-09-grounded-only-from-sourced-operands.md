@@ -18,6 +18,8 @@
 
 **Proof.** `crates/corvid-driver/tests/grounded_operands.rs` (five tests: each unsourced operand kind refused on either side and for strings, numbers, comparisons and lists; a named result is plain; literals and sourced operands stay grounded; `@grounded_pure`; the value that runs) and `a_join_with_an_unsourced_operand_is_plain_on_both_tiers` in the native parity suite.
 
+**What relied on the old rule in this repository.** CI found three, none of which my local runs covered: the tour demo and catalog example for provenance propagation (`head = "Summary: "`, then `head + tail`: a name, not a literal), the corpus fixture `combined_all.cor` (an unsourced prompt plus a grounded one, returned as grounded, which was the old design's showcase), and one native test that added a parameter to a grounded number. The demo now writes the literal in place, the fixture's first prompt is grounded too, and the test adds a literal.
+
 **Found and filed.** Built-in methods ground their result by the receiver *or any argument*, so `doc.replace(a, note)` has the same weakness; it needs a decision per method and is item 8a on the market-readiness list, with named constants counting as program text.
 
 **Not checked.** Unary operators (one operand, unchanged). Programs outside this repository that relied on the old rule: they stop compiling with `E0267` or `E0207` where they return such a result as grounded.
