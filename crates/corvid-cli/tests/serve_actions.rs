@@ -35,6 +35,12 @@ fn serve(source: &str, seed: impl FnOnce(&Path)) -> ServedApp {
 /// [`serve`], with the test stand-in as the model: `replies` is each
 /// prompt's answer by name.
 fn serve_with_model(source: &str, replies: &Value, seed: impl FnOnce(&Path)) -> ServedApp {
+    serve_with_slow_model(source, replies, &json!({}), seed)
+}
+
+/// [`serve_with_model`], where `latency_ms` is how long the stand-in
+/// takes to answer each prompt by name, to keep a request busy.
+fn serve_with_slow_model(source: &str, replies: &Value, latency_ms: &Value, seed: impl FnOnce(&Path)) -> ServedApp {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
     let data = dir.path().join("state");
@@ -54,6 +60,7 @@ fn serve_with_model(source: &str, replies: &Value, seed: impl FnOnce(&Path)) -> 
             .env("CORVID_MODEL", "mock-1")
             .env("CORVID_TEST_MOCK_LLM", "1")
             .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+            .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", latency_ms.to_string())
             .current_dir(dir.path()),
     );
     ServedApp { child, port, _dir: dir }
@@ -590,4 +597,48 @@ server desk:
 
     let (status, reply) = post_json(&app, "/how-sure", &json!("urgent"), &[]);
     assert_eq!(status, 400, "{reply}");
+}
+
+/// A held request runs for one decision only. Approving runs it before
+/// the queue records the decision, so two approvals arriving together
+/// both used to find it pending and both ran it, and a denial could land
+/// while an approval was running it. While one decision is being made, a
+/// second on the same approval is a 409 that says so.
+#[test]
+fn a_held_request_runs_for_one_decision_only() {
+    let source = APPROVED.replace(
+        "    approve WipeColumn(column)\n    return column\n",
+        "    approve WipeColumn(column)\n    note = describe(\"the column\")\n    return column\n",
+    ) + "\nprompt describe(text: String) -> String:\n    \"Describe {text}.\"\n";
+    assert!(source.contains("note = describe"), "the action calls the slow prompt");
+    let mut editor = Vec::new();
+    let mut reviewer = Vec::new();
+    let app = serve_with_slow_model(&source, &json!({ "describe": "wiped" }), &json!({ "describe": 2500 }), |data| {
+        editor = seed_actor(data, "editor-1", Some("editor"));
+        reviewer = seed_actor(data, "reviewer-1", Some("reviewer"));
+    });
+    let (status, queued) = post_json(&app, "/actions/wipe_column", &json!({"column": 2}), &editor);
+    assert_eq!(status, 202, "{queued}");
+    let id = queued["approval_id"].as_str().expect("an approval id").to_string();
+    let decide = |verb: &str| request(app.port, "POST", &format!("/__approvals/{id}/{verb}"), "application/json", "", &reviewer).unwrap();
+
+    std::thread::scope(|scope| {
+        // The first approval runs the request, which takes over two seconds.
+        let first = scope.spawn(|| decide("approve"));
+        std::thread::sleep(Duration::from_millis(700));
+
+        let (status, second) = decide("approve");
+        assert_eq!((status, second["error"].as_str()), (409, Some("decision_in_progress")), "{second}");
+        let (status, denied) = decide("deny");
+        assert_eq!((status, denied["error"].as_str()), (409, Some("decision_in_progress")), "{denied}");
+
+        let (status, approved) = first.join().unwrap();
+        assert_eq!(status, 200, "{approved}");
+        assert_eq!(approved["result"], json!(2), "{approved}");
+    });
+
+    // Decided: a later approval is refused as already decided, not run.
+    let (status, late) = decide("approve");
+    assert_eq!(status, 409, "{late}");
+    assert_ne!(late["error"].as_str(), Some("decision_in_progress"), "{late}");
 }
