@@ -79,7 +79,9 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 ### Install and release
 
-- [ ] **25. Native builds need a system C compiler** (Visual Studio Build Tools on Windows, Xcode command line tools on macOS), and the README's install section does not say so. Short term: document it. Long term: bundle a linker (zig cc, or LLD with MinGW/musl import libraries) so installing Corvid is the only step.
+- [ ] **25. Native builds need a system C compiler** (Visual Studio Build Tools on Windows, Xcode command line tools on macOS), and the README's install section does not say so.
+  - [x] Short term: document it. Done 2026-12-09: the README's install section says what runs with nothing else installed and what a native build needs on each system.
+  - [ ] Long term: bundle a linker so installing Corvid is the only step. **Decided by the owner 2026-12-09: do it.** Corvid already generates the machine code; only the final link uses the system compiler (`link.rs` and the two library link steps in `cdylib.rs`), and nothing is compiled from C at build time. What has to ship with the linker is each platform's startup and system-library files, and the runtime archive must be built to match them. A proposal first, with sizes and licences, then one platform at a time starting with Linux; the system compiler stays as the fallback when one is installed.
 - [ ] **26. Publish prebuilt binaries** for Windows x64 and Arm, macOS Arm and Intel, Linux x64 and Arm, so the installer never falls back to building from source.
 - [ ] **27. Ship a prebuilt WebAssembly runtime** so `--target=wasm` does not need rustup.
 - [ ] **28. `rust-version = "1.98"` is stricter than needed**: the workspace builds and passes tests on 1.97. Set the real minimum.
@@ -93,7 +95,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **33. Suppressed warnings**: 76 `allow(dead_code)`, 43 `allow(unused_imports)`, 38 `allow(clippy::too_many_arguments)`. Remove dead code and unused imports; replace long parameter lists with structs.
 - [ ] **34. About 250 `unwrap()` calls in runtime production code**, mostly `lock().unwrap()`. A poisoned lock crashes the user's program. Return errors or recover.
 - [ ] **35. Dozens of `#[path = "..."]` module attributes.** Use Rust's standard module layout.
-- [ ] **36. Repository root clutter**: `ROADMAP.md` (826 KB), `dev-log.md` (1.5 MB), `learnings.md` (521 KB). Move history into folders and keep short indexes in the root. `FEATURES.md` is stale: it says v0.2 is "in progress" and shows v0.1 test counts.
+- [ ] **36. Repository root clutter**: `ROADMAP.md` (826 KB), `dev-log.md` (1.5 MB), `learnings.md` (521 KB). Move history into folders and keep short indexes in the root. `FEATURES.md` is stale: it says v0.2 is "in progress" and shows v0.1 test counts. Also stale, found 2026-12-09: the README's package-manager section says no manifest exists yet, while Homebrew and Scoop manifests have been published since v0.2.0; rewrite it from what each manager installs today.
 
 ## Part B: market-readiness checks
 

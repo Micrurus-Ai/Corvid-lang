@@ -277,6 +277,16 @@ The installer downloads a prebuilt `corvid` for your OS/arch into `~/.corvid/`, 
 
 Override defaults with `CORVID_REPO`, `CORVID_VERSION` (e.g. `v0.1.0`), or `CORVID_HOME`.
 
+**What else you need.** Nothing, to run, check, test and serve programs: `corvid run`, `corvid check`, `corvid test` and `corvid serve` work as installed. Building a native binary (`corvid build`, and the fast path of `corvid run`) also uses your system's C compiler to link it:
+
+| System | Install |
+|---|---|
+| Windows | Visual Studio Build Tools, with the "Desktop development with C++" workload |
+| macOS | `xcode-select --install` |
+| Linux | `sudo apt install build-essential` on Debian or Ubuntu, `sudo dnf install gcc` on Fedora |
+
+Without one, `corvid run` uses the interpreter and says so, and `corvid doctor` tells you whether one was found. Rust is not needed. Corvid will bring its own linker so that this step goes away ([market readiness](docs/launch/market-readiness.md), item 25).
+
 ### Or via your package manager (planned, post-v1.0)
 
 > **Status:** the install scripts above (`install/install.{sh,ps1}`)
