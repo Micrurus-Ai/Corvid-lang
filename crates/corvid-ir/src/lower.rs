@@ -955,6 +955,7 @@ impl<'a> Lowerer<'a> {
         IrEval {
             id: self.remap_def_id(id),
             name: e.name.name.clone(),
+            approvals: e.approvals,
             body: self.lower_block(&e.body),
             assertions: e
                 .assertions
@@ -2992,6 +2993,7 @@ impl<'a> Lowerer<'a> {
             id,
             name: t.name.name.clone(),
             trace_fixture: t.trace_fixture.clone(),
+            approvals: t.approvals,
             body: self.lower_block(&t.body),
             assertions: t
                 .assertions

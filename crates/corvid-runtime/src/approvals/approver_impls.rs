@@ -115,6 +115,23 @@ impl Approver for StdinApprover {
     }
 }
 
+/// The approver of a run that never asks a person: `corvid test` and
+/// `corvid eval`. A test or an eval that reaches an `approve` says what
+/// is decided with an `approvals:` line; one that reaches it with no line
+/// stops here with what to write, and never waits on a terminal.
+pub struct UndeclaredCheckApprover;
+
+impl Approver for UndeclaredCheckApprover {
+    fn approve<'a>(&'a self, req: &'a ApprovalRequest) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
+        let label = req.label.clone();
+        Box::pin(async move {
+            Err(RuntimeError::ApprovalFailed(format!(
+                "this check reached `approve {label}` and does not say what is decided. A test or an eval never asks a person: make `approvals: approve all` or `approvals: deny all` the first line of its body"
+            )))
+        })
+    }
+}
+
 /// Programmatic approver. Wraps a synchronous closure for tests and
 /// embedding hosts.
 pub struct ProgrammaticApprover {

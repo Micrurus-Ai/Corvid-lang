@@ -702,7 +702,13 @@ fixture_decl      ::= 'fixture' IDENT params '->' type_ref ':' INDENT block DEDE
 
 mock_decl         ::= 'mock' IDENT params '->' type_ref uses_clause? ':' INDENT block DEDENT
 
-eval_body         ::= (assertion | stmt)+
+eval_body         ::= check_approvals? (assertion | stmt)+
+
+# What the test or eval answers when its body reaches an `approve`.
+# A check never asks a person: one that reaches an `approve` with no
+# such line fails and says to write one. `approvals` is an ordinary
+# name anywhere else.
+check_approvals   ::= 'approvals' ':' ('approve' | 'deny') 'all' NEWLINE
 
 # `assert similar` (deterministic word-set similarity, no LLM
 # cost) and `assert judged` (LLM-judge score through the normal
