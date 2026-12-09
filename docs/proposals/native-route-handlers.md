@@ -1,6 +1,6 @@
 # Native route handlers
 
-**Status:** proposed 2026-12-09 by the Mac session; NR-1 and NR-2 shipped 2026-12-09. No grammar change. Takes up the roadmap item "No route handler runs natively", filed while scoping NS-6c (a route that serves a stream natively), which waits on it.
+**Status:** proposed 2026-12-09 by the Mac session; NR-1, NR-2 and NR-3 shipped 2026-12-09. No grammar change. Takes up the roadmap item "No route handler runs natively", filed while scoping NS-6c (a route that serves a stream natively), which waits on it.
 
 ## The problem
 
@@ -86,7 +86,7 @@ curl 127.0.0.1:8080/orders/7?status=late     # the same JSON corvid serve answer
   - 404 and 405;
   - a refused route named at build.
 - [x] NR-2. Request bodies on POST, PUT and PATCH: JSON and forms, decoded by the body type's plan. The wrapper already checks CSRF on unsafe methods.
-- [ ] NR-3. Per-request traces (`Corvid-Run`), as serve records them.
+- [x] NR-3. Per-request traces (`Corvid-Run`), as serve records them.
 - [ ] NR-4. A route that serves a stream, as SSE: NS-6c.
 - Filed, waiting on native callers: `requires` and sessions, `@approval`, actions.
 
