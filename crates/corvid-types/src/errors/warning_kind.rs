@@ -52,6 +52,9 @@ pub enum TypeWarningKind {
     /// A function declared with `fn`, the spelling before `calc` (pure
     /// functions as a headline, Phase 1). It compiles for one release.
     FnKeywordDeprecated { name: String },
+    /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
+    /// It compiles for one release.
+    LambdaKeywordDeprecated,
 }
 
 impl TypeWarningKind {
@@ -70,6 +73,7 @@ impl TypeWarningKind {
             Self::BuiltinTypeHidden { .. } => "W0301",
             Self::RetiredCall { .. } => "W0210",
             Self::FnKeywordDeprecated { .. } => "W0211",
+            Self::LambdaKeywordDeprecated => "W0212",
         }
     }
 }
@@ -121,6 +125,7 @@ impl TypeWarningKind {
             }
             Self::RetiredCall { name, reason } => format!("`{name}` is retired: {reason}"),
             Self::FnKeywordDeprecated { name } => format!("`fn` is now `calc`: write `calc {name}`"),
+            Self::LambdaKeywordDeprecated => "a lambda is written without `fn` now: `x -> ...` or `(a, b) -> ...`".to_string(),
         }
     }
 
@@ -153,6 +158,9 @@ impl TypeWarningKind {
             Self::RetiredCall { name, .. } => Some(format!(
                 "`{name}` still works; change the call as the reason says before it is removed"
             )),
+            Self::LambdaKeywordDeprecated => Some(
+                "`fn (x) -> ...` still compiles in this release and stops compiling in the next".into(),
+            ),
             Self::FnKeywordDeprecated { .. } => Some(
                 "`fn` still compiles in this release and stops compiling in the next; a calc is a function that only computes".into(),
             ),
