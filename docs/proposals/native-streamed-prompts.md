@@ -165,7 +165,37 @@ agent main() -> String:
   - a failure inside it caught by the reader's `try`;
   - a reader on a `parallel:` arm;
   - a generator that yields another stream's pieces.
-- [ ] **NS-6b-3. Spend.** A streaming agent's `@budget` and the budgets around its reader see its spend, on both tiers alike. The interpreter's `stream_cost_budget` and native budget scopes give the same stop at the same item.
+- [ ] **NS-6b-3. Spend.** A streaming agent's `@budget` and the budgets around its reader see its spend, on both tiers alike. Designed 2026-12-09 in "A streaming agent's spend (NS-6b-3)" below, which found the interpreter's half weaker than this line assumed.
+
+## A streaming agent's spend (NS-6b-3)
+
+Designed 2026-12-09. A budget covers its whole call tree: every paid call made beneath it counts, and the first budget a spend would pass stops the run (`charge_cost` on the interpreter, budget scopes natively). A streaming agent's body is part of the call tree of the code that called it, but it runs later, as its stream is read. What each tier did about that, when this was designed:
+
+- **Interpreter.** The body runs in a fresh sub-interpreter in the stream's producer task.
+  - Its `@budget` (`stream_cost_budget`) counts only the cost each yielded chunk carries, which is a relayed prompt stream's declared cost. A model or tool call the body makes is charged to the sub-interpreter's own count, which no budget reads.
+  - The sub-interpreter starts with no enclosing budgets, so the budgets around the caller never see the body's spend either.
+  - What holds such a program today is the compile-time priced bound (`E0251` and the bound check). That bound is exact only when every call's tokens are bounded.
+- **Native (NS-6b-1, NS-6b-2).**
+  - The body runs on an arm, which starts with a view of each budget open where the stream was opened. It is held to them as it spends, but its spend reaches those budgets' own counts only when the body ends.
+  - A streaming agent with a `@budget` of its own is refused by name.
+
+**The rule, both tiers.** The body's paid calls are charged as they happen, as any call in the caller's tree is:
+- to the streaming agent's own `@budget`;
+- to every budget open where its stream was opened.
+
+The first budget a call would pass stops the run at that call, which is where the body is when its reader asked for the item that call makes. A yielded chunk's carried cost, a relayed prompt stream's declared cost, is part of the same count: it is charged once, at the yield, as today.
+
+- **Interpreter.** The sub-interpreter starts with the caller's budgets as enclosing budgets, at what had been spent under each when the stream was opened, and with the agent's `@budget` as its own `cost_budget`. So `charge_cost` holds the body's calls to all of them. What the body spends is added to a count the caller shares, an `Arc` the stream holds, so a budget the caller checks after the stream was read sees it, as it sees what a called agent spent. `stream_cost_budget` stays for the chunk costs it already counts, now added to the same count.
+- **Native.**
+  - The streaming agent's entry opens its `@budget` scope around the body, on the coroutine's own observation stack, so the body's calls are held to it as they happen.
+  - After each resume, the spend since the last is charged to the reader's open scopes (`charge_spend`), not only when the body ends. The views the coroutine started with keep it from passing a budget mid-item.
+  - The `StreamingAgentBudget` refusal is lifted.
+
+**Slices.**
+- [ ] NS-6b-3a. Interpreter: the body's calls held to its own and its caller's budgets, and its spend counted where the caller reads it. Tests: a streaming agent whose model call per item passes its `@budget`, and one passing its caller's, each stopping at the same item; spend totals after a stream is read.
+- [ ] NS-6b-3b. Native: the agent's scope in its entry, spend charged per resume, the refusal lifted. Tests: the same programs stopping at the same item on both tiers, leak-checked.
+
+**Not in scope.** Read-ahead. The interpreter's producer may have made the next item's call before the reader asked for it, so on the interpreter a budget can stop one item earlier than its reader read. Native code computes nothing before it is asked. The tests read whole streams or stop at an item both tiers reach.
 
 **NS-6c, a route that serves a stream,** follows. A built server's wrapper runs the native entry per request (`server_render.rs`). Serving a stream means streaming that process's items as they are yielded, which needs NS-6b first.
 
