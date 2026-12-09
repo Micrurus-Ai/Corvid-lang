@@ -317,6 +317,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// library build: its failure is held and unwinds instead of trapping
     /// (library failures LF-3). An operation not hoisted still traps.
     pub arith_held: std::cell::Cell<bool>,
+    /// Where each line of the root file starts (`IrFile::line_starts`),
+    /// to give the handler the line of a failing operation.
+    pub line_starts: Vec<u32>,
+    /// The agents whose spans are in another file (`IrFile::agent_sources`).
+    pub module_agents: std::collections::HashSet<String>,
+    /// Whether the agent being lowered has its spans in the root file,
+    /// so a line can be read from `line_starts`.
+    pub line_known: std::cell::Cell<bool>,
     /// `corvid_library_arithmetic_failed(kind)`.
     pub library_arithmetic_failed: FuncId,
     /// `corvid_library_index_failed(index, length)`.

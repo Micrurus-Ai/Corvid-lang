@@ -94,9 +94,12 @@ pub(crate) fn lower_file(
     let mut func_ids: HashMap<String, FuncId> = HashMap::new();
     let mut func_ids_by_def: HashMap<DefId, FuncId> = HashMap::new();
 
-    // Declare the runtime overflow handler as an imported symbol: void(void).
+    // Declare the handler a failed arithmetic operation stops the program
+    // through: `corvid_runtime_fail(kind, line)`, which does not return.
     let mut overflow_sig = module.make_signature();
     overflow_sig.params.clear();
+    overflow_sig.params.push(AbiParam::new(I64));
+    overflow_sig.params.push(AbiParam::new(I64));
     overflow_sig.returns.clear();
     let overflow_func_id = module
         .declare_function(OVERFLOW_HANDLER_SYMBOL, Linkage::Import, &overflow_sig)
@@ -108,6 +111,8 @@ pub(crate) fn lower_file(
     // return `i64` (pointers / integers); we use I64 across the board
     // so the calling convention is uniform.
     let mut runtime = declare_runtime_funcs(module, overflow_func_id)?;
+    runtime.line_starts = ir.line_starts.clone();
+    runtime.module_agents = ir.agent_sources.keys().cloned().collect();
     // Library targets (cdylib/staticlib) dispatch tool calls through the
     // runtime registry; native binaries call the linked tool wrapper.
     runtime.tools_via_registry = tools_via_registry;

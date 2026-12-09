@@ -62,7 +62,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **10. Mocks work only in the declaring module.** A `mock` in `main.cor` for a tool or prompt imported from `ai.cor` fails ("cannot call a value of type mock target"), and mocks in `ai.cor` do not apply to tests in `main.cor`. Allow mocking imported tools and prompts from a test module.
 - [ ] **11. Streaming prompts cannot be mocked.** A mock for `prompt review(x: String) -> Stream<Finding>` cannot `yield` ("yield is only allowed inside agent bodies").
 - [ ] **12. Native builds refuse real apps without saying why.** The server app was refused with "program calls a builtin method on Int, which native code does not run yet", naming neither the method nor the line. Name both. Track native parity for common builtins and the `Caller` parameter.
-- [ ] **13. Native runtime errors give no cause or location.** Overflow in a native binary prints "integer overflow, division by zero, or index out of bounds" with no line; the interpreter points at the line. Report the actual cause and the source location.
+- [x] **13. Native runtime errors give no cause or location.** Fixed 2026-12-09: a compiled program prints the cause in the interpreter's words and the line ("integer overflow, at line 5"). The line is given for the program's main file; line starts for imported modules are filed with item 12's open half. Overflow in a native binary prints "integer overflow, division by zero, or index out of bounds" with no line; the interpreter points at the line. Report the actual cause and the source location.
 
 ### Developer experience
 

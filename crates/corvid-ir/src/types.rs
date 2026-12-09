@@ -28,6 +28,11 @@ pub struct IrFile {
     /// offset into its agent's file, so this says which file a run
     /// error's span is in.
     pub agent_sources: std::collections::HashMap<String, std::path::PathBuf>,
+    /// The offset each line of the root file starts at, in order, so a
+    /// span of a root agent can be given as a line where the source text
+    /// is not at hand (a native binary's run-time error). Empty when the
+    /// program was not compiled from source text.
+    pub line_starts: Vec<u32>,
     pub agents: Vec<IrAgent>,
     pub evals: Vec<IrEval>,
     pub tests: Vec<IrTest>,
@@ -1815,4 +1820,15 @@ pub enum IrCallKind {
     },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,
+}
+
+/// Where each line of `source` starts, for [`IrFile::line_starts`].
+pub fn line_starts_of(source: &str) -> Vec<u32> {
+    std::iter::once(0).chain(source.match_indices('\n').map(|(at, _)| at as u32 + 1)).collect()
+}
+
+/// The 1-based line of `offset` given `line_starts`, or 0 when there are
+/// none.
+pub fn line_of(line_starts: &[u32], offset: usize) -> u32 {
+    line_starts.partition_point(|start| *start as usize <= offset) as u32
 }
