@@ -13,8 +13,11 @@
 //! - [`net`] — the production reqwest `ProviderGateway`.
 //! - [`context`] — the serve-time auth configuration built from the
 //!   `identity` block.
+//! - [`dev_sign_in`] — the local sign-in page of `corvid serve
+//!   --dev-sign-in`.
 
 pub mod context;
+pub mod dev_sign_in;
 pub mod identity;
 pub mod net;
 pub mod pkce;

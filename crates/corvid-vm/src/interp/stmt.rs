@@ -26,6 +26,8 @@ impl<'ir> Interpreter<'ir> {
         self.cost_budget = agent.cost_budget;
         self.cost_used = super::Decimal::ZERO;
         let flow = self.eval_block(&agent.body).await;
+        // What streaming agents it called spent so far is this agent's.
+        self.fold_opened_streams(agent.span)?;
         let spent = self.cost_used;
         self.enclosing_budgets.truncate(saved_enclosing);
         self.cost_budget = saved_budget;
@@ -54,6 +56,13 @@ impl<'ir> Interpreter<'ir> {
         let env = self.env.clone();
         let local_names = self.local_names.clone();
         let mocks_enabled = !self.mock_tools.is_empty();
+        // The body is part of its caller's call tree (NS-6b-3): it runs
+        // inside every budget open here, at what was spent under each when
+        // the stream was opened, and inside its own `@budget`; what it
+        // spends is added to a count its caller folds in.
+        let enclosing = self.budgets_for_callee();
+        let spend: super::StreamSpend = Arc::new(std::sync::Mutex::new(super::Decimal::ZERO));
+        self.opened_streams.push(spend.clone());
         stream.spawn_producer(async move {
             let mut sub = Interpreter::new(&ir, &runtime);
             if mocks_enabled {
@@ -63,6 +72,9 @@ impl<'ir> Interpreter<'ir> {
             sub.local_names = local_names;
             sub.stream_sender = Some(sender);
             sub.stream_cost_budget = agent.cost_budget;
+            sub.enclosing_budgets = enclosing;
+            sub.cost_budget = agent.cost_budget;
+            sub.stream_spend_sink = Some(spend);
             let outcome = sub.eval_block(&agent.body).await;
             let maybe_sender = sub.stream_sender.take();
             match outcome {
@@ -195,6 +207,7 @@ impl<'ir> Interpreter<'ir> {
     /// budget is spent to the cent, never stopped early or passed by a
     /// float's rounding.
     pub(super) fn charge_cost(&mut self, cost: super::Decimal, span: Span) -> Result<(), InterpError> {
+        self.fold_opened_streams(span)?;
         let used = super::add_spend(self.cost_used, cost, span)?;
         let exceeded = |budget: super::Decimal, used: super::Decimal| {
             InterpError::new(InterpErrorKind::BudgetExceeded { budget: budget.to_float(), used: used.to_float() }, span)
@@ -211,7 +224,30 @@ impl<'ir> Interpreter<'ir> {
             }
         }
         self.cost_used = used;
+        self.add_to_stream_sink(cost);
         Ok(())
+    }
+
+    /// Folds what the streaming agents this agent called have spent since
+    /// the last fold into `cost_used` (NS-6b-3).
+    pub(super) fn fold_opened_streams(&mut self, span: Span) -> Result<(), InterpError> {
+        for spend in &self.opened_streams {
+            let taken = std::mem::replace(&mut *spend.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), super::Decimal::ZERO);
+            self.cost_used = super::add_spend(self.cost_used, taken, span)?;
+        }
+        Ok(())
+    }
+
+    /// When this interpreter runs a streaming agent's body, adds `cost` to
+    /// the count its caller folds in.
+    pub(super) fn add_to_stream_sink(&self, cost: super::Decimal) {
+        if cost.is_zero() {
+            return;
+        }
+        if let Some(sink) = &self.stream_spend_sink {
+            let mut total = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            *total = total.checked_add(&cost).unwrap_or(*total);
+        }
     }
 
     /// Refuses a call to `model` before it is sent when a budget is open and
@@ -351,6 +387,8 @@ impl<'ir> Interpreter<'ir> {
                 if let Ok(spent) = super::add_spend(self.stream_cost_used, chunk.cost, *span) {
                     self.stream_cost_used = spent;
                 }
+                // A relayed chunk's carried cost is spent by this body too.
+                self.add_to_stream_sink(chunk.cost);
                 if !sender.send_chunk(Ok(chunk)).await {
                     return Ok(Flow::Return(Value::Nothing));
                 }
