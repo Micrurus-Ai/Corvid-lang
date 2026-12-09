@@ -8,12 +8,12 @@ use anyhow::{anyhow, bail, Context, Result};
 use corvid_ast::{BackpressurePolicy, Decl, DimensionValue, PromptDecl, ToolDecl, TypeRef};
 use corvid_codegen_cl::build_native_to_disk;
 use corvid_driver::{
-    compile_to_ir, run_ir_with_runtime, MockAdapter, ProgrammaticApprover, Runtime, Tracer,
+    compile_program_at_path, load_corvid_config_for, run_ir_with_runtime, MockAdapter, ProgrammaticApprover, Runtime, Tracer,
 };
-use corvid_resolve::resolve;
 use corvid_syntax::{lex, parse_file};
 use corvid_trace_schema::TraceEvent;
-use corvid_types::{analyze_effects, typecheck, EffectRegistry};
+use corvid_types::effects::analyze_effects_with_imports;
+use corvid_types::{effect_registry_for, CostImports, EffectRegistry};
 use serde::{Deserialize, Serialize};
 
 mod diff;
@@ -118,9 +118,14 @@ struct Frontend {
     path: PathBuf,
     file: corvid_ast::File,
     resolved: corvid_resolve::Resolved,
+    /// The modules the program imports, when it imports any.
+    modules: Option<corvid_resolve::ModuleResolution>,
+    config: Option<corvid_types::CorvidConfig>,
     registry: EffectRegistry,
     ir: corvid_ir::IrFile,
     entry_agent: String,
+    /// Every prompt and tool a run can call: the program's own, and
+    /// those of the modules it imports.
     prompts: HashMap<String, PromptDecl>,
     tools: HashMap<String, ToolDecl>,
 }
@@ -157,6 +162,11 @@ pub fn scan_corpus(dir: &Path) -> Result<CorpusVerification> {
     files.sort();
     let mut result = CorpusVerification::default();
     for path in files {
+        // A file with no agent is a module of the project, checked with
+        // each program that imports it; there is nothing in it to run.
+        if is_module_only(&path) {
+            continue;
+        }
         match verify_program(&path) {
             Ok(report) => result.reports.push(report),
             Err(error) => result.incomplete.push(IncompleteVerification {
@@ -180,59 +190,41 @@ impl Frontend {
     fn load(path: &Path) -> Result<Self> {
         let source = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read `{}`", path.display()))?;
-        let tokens = lex(&source).map_err(|errs| anyhow!("lex failed: {errs:?}"))?;
-        let (file, parse_errors) = parse_file(&tokens);
-        if !parse_errors.is_empty() {
-            bail!("parse failed for `{}`: {:?}", path.display(), parse_errors);
-        }
-        let resolved = resolve(&file);
-        if !resolved.errors.is_empty() {
-            bail!(
-                "resolve failed for `{}`: {:?}",
-                path.display(),
-                resolved.errors
-            );
-        }
-        let checked = typecheck(&file, &resolved);
-        if !checked.errors.is_empty() {
-            bail!(
-                "typecheck failed for `{}`: {:?}",
-                path.display(),
-                checked.errors
-            );
-        }
-        let ir = compile_to_ir(&source)
-            .map_err(|diagnostics| anyhow!("IR lowering failed: {:?}", diagnostics))?;
+        // Through the pipeline `corvid check` uses: imports are resolved
+        // from the file's own directory and `corvid.toml` is read, so a
+        // project of several modules is verified as it is checked. Each
+        // file used to be resolved alone, and any import failed.
+        let config = load_corvid_config_for(path);
+        let program = compile_program_at_path(&source, path, config.as_ref()).map_err(|diagnostics| {
+            let listed: Vec<String> = diagnostics.iter().map(|d| format!("  [{}] {}", d.code, d.message)).collect();
+            anyhow!("`{}` does not compile:\n{}", path.display(), listed.join("\n"))
+        })?;
+        let (file, resolved, modules, ir) = (program.file, program.resolved, program.modules, program.ir);
         let entry_agent = select_entry_agent(&ir)?;
-        let effect_decls: Vec<_> = file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Effect(effect) => Some(effect.clone()),
-                _ => None,
-            })
-            .collect();
-        let registry = EffectRegistry::from_decls(&effect_decls);
-        let prompts = file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Prompt(prompt) => Some((prompt.name.name.clone(), prompt.clone())),
-                _ => None,
-            })
-            .collect();
-        let tools = file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Tool(tool) => Some((tool.name.name.clone(), tool.clone())),
-                _ => None,
-            })
-            .collect();
+        // The registry the checker composes with: imported public
+        // effects, and the dimensions `corvid.toml` declares.
+        let registry = effect_registry_for(&file, modules.as_ref(), config.as_ref());
+        let mut prompts = HashMap::new();
+        let mut tools = HashMap::new();
+        // The program's own declarations first, so they win a shared name.
+        let imported = modules.iter().flat_map(|modules| modules.all_modules.values()).flat_map(|module| module.file.decls.iter());
+        for decl in file.decls.iter().chain(imported) {
+            match decl {
+                Decl::Prompt(prompt) => {
+                    prompts.entry(prompt.name.name.clone()).or_insert_with(|| prompt.clone());
+                }
+                Decl::Tool(tool) => {
+                    tools.entry(tool.name.name.clone()).or_insert_with(|| tool.clone());
+                }
+                _ => {}
+            }
+        }
         Ok(Self {
             path: path.to_path_buf(),
             file,
             resolved,
+            modules,
+            config,
             registry,
             ir,
             entry_agent,
@@ -243,7 +235,9 @@ impl Frontend {
 }
 
 fn checker_report(frontend: &Frontend) -> Result<TierReport> {
-    let summaries = analyze_effects(&frontend.file, &frontend.resolved, &frontend.registry);
+    // Followed into imported modules, as the checker follows them.
+    let imports = frontend.modules.as_ref().map(|modules| CostImports::for_root(modules, frontend.config.as_ref()));
+    let summaries = analyze_effects_with_imports(&frontend.file, &frontend.resolved, &frontend.registry, imports.as_ref());
     let summary = summaries
         .into_iter()
         .find(|summary| summary.agent_name == frontend.entry_agent)
@@ -528,6 +522,16 @@ fn load_trace_events(path: &Path) -> Result<Vec<TraceEvent>> {
         .collect()
 }
 
+/// Whether `path` parses and declares no agent: a module of types,
+/// tools, prompts or functions. A file that does not parse is kept, so
+/// its error is reported.
+fn is_module_only(path: &Path) -> bool {
+    let Ok(source) = std::fs::read_to_string(path) else { return false };
+    let Ok(tokens) = lex(&source) else { return false };
+    let (file, errors) = parse_file(&tokens);
+    errors.is_empty() && !file.decls.iter().any(|decl| matches!(decl, Decl::Agent(_)))
+}
+
 fn collect_programs(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir)
@@ -720,6 +724,59 @@ mod tests {
         assert_eq!(result.incomplete[0].program, invalid);
         assert_eq!(result.reports.len(), 1);
         assert!(result.reports[0].divergences.is_empty());
+    }
+
+    /// A project of several modules is verified as `corvid check` checks
+    /// it (market readiness, item 6): the program's import resolves, the
+    /// imported prompt's cost counts toward the agent's `@budget` on
+    /// every tier, and the module, which has nothing to run, is not
+    /// reported as a failed program. Each file used to be resolved alone,
+    /// so the program was "incomplete" on its first import.
+    #[test]
+    fn a_project_of_several_modules_is_verified_through_its_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("lookups.cor"),
+            "public effect lookup_effect:
+    cost: $0.02
+
+public prompt lookup(question: String) -> String uses lookup_effect:
+    \"Look up {question}\"
+",
+        )
+        .unwrap();
+        let main = dir.path().join("main.cor");
+        std::fs::write(&main, "import \"./lookups\" use lookup
+
+@budget($0.10)
+agent main() -> String:
+    return lookup(\"refunds\")
+").unwrap();
+        let result = scan_corpus(dir.path()).unwrap();
+        let incomplete: Vec<&String> = result.incomplete.iter().map(|failure| &failure.error).collect();
+        assert!(incomplete.is_empty(), "{incomplete:#?}");
+        assert_eq!(result.reports.len(), 1, "the module is not a program");
+        assert_eq!(result.reports[0].program, main);
+        assert!(result.reports[0].divergences.is_empty(), "{}", render_report(&result.reports[0]));
+        // The imported prompt's effect is in every tier's profile.
+        for report in &result.reports[0].reports {
+            assert!(report.effect_names.iter().any(|name| name == "lookup_effect"), "{:?}: {:?}", report.tier, report.effect_names);
+        }
+    }
+
+    /// A program that does not compile is reported with the compiler's
+    /// own messages and codes, one a line.
+    #[test]
+    fn a_program_that_does_not_compile_is_reported_in_words() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("main.cor"), "agent main() -> Int:
+    return missing_name
+").unwrap();
+        let result = scan_corpus(dir.path()).unwrap();
+        assert_eq!(result.incomplete.len(), 1);
+        let error = &result.incomplete[0].error;
+        assert!(error.contains("does not compile") && error.contains("[E") && error.contains("missing_name"), "{error}");
+        assert!(!error.contains("Span {") && !error.contains("kind:"), "{error}");
     }
 
     #[test]
