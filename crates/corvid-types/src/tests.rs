@@ -4420,6 +4420,47 @@ agent writer() -> Stream<String>:
 }
 
 #[test]
+fn a_mock_for_a_streaming_prompt_yields_its_items() {
+    let src = "\
+type Finding:
+    line: Int
+
+prompt review(code: String) -> Stream<Finding>:
+    \"Review {code}\"
+
+mock review(code: String) -> Stream<Finding>:
+    yield Finding(3)
+    yield Finding(7)
+";
+    let c = check(src);
+    assert!(c.errors.is_empty(), "got: {:?}", c.errors);
+}
+
+#[test]
+fn a_mock_that_yields_must_return_a_stream_of_the_yielded_type() {
+    let not_a_stream = check("\
+prompt answer(q: String) -> String:
+    \"Answer {q}\"
+
+mock answer(q: String) -> String:
+    yield \"hi\"
+");
+    assert!(not_a_stream.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::YieldOutsideAgent)), "got: {:?}", not_a_stream.errors);
+    let wrong_item = check("\
+prompt words(q: String) -> Stream<String>:
+    \"Answer {q}\"
+
+mock words(q: String) -> Stream<String>:
+    yield 3
+");
+    assert!(
+        wrong_item.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::YieldReturnTypeMismatch { .. })),
+        "got: {:?}",
+        wrong_item.errors
+    );
+}
+
+#[test]
 fn yield_outside_agent_is_rejected() {
     let src = "\
 eval bad:

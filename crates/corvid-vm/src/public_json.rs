@@ -77,18 +77,10 @@ pub fn decode_request_text(
     }))
 }
 
-/// Whether `ty` is a sum type whose variants all have no fields, as
-/// the IR declares it: the server's answer to the question the checker
-/// answers from the source.
+/// Whether `ty` is a sum type whose variants all have no fields: the
+/// IR's one rule (`corvid_ir::has_plain_variants`).
 pub fn has_plain_variants(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> bool {
-    let id = match ty {
-        Type::Struct(id) => *id,
-        Type::ImportedStruct(imported) => imported.def_id,
-        _ => return false,
-    };
-    types_by_id
-        .get(&id)
-        .is_some_and(|t| !t.variants.is_empty() && t.variants.iter().all(|v| v.fields.is_empty()))
+    corvid_ir::has_plain_variants(ty, types_by_id)
 }
 
 /// Decode JSON `text` into a value of type `expected`: the

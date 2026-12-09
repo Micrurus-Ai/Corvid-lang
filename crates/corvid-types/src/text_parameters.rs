@@ -9,7 +9,7 @@
 use crate::types::Type;
 
 /// How a type is written as one piece of request text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TextShape {
     /// An `Int`: an optional `-` and digits, within range.
     Int,
@@ -63,7 +63,7 @@ pub fn query_field_shape(ty: &Type, plain_variants: &dyn Fn(&Type) -> bool) -> O
 }
 
 /// How a query field is read from the query string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum QueryFieldShape {
     /// Exactly one value; a missing one is refused.
     One(TextShape),

@@ -168,4 +168,4 @@ pub(in crate::lowering) const GROUNDED_ATTEST_STRING_SYMBOL: &str = "corvid_grou
 /// CorvidString descriptor pointer.
 pub(in crate::lowering) const GROUNDED_ATTEST_STRUCT_SYMBOL: &str = "corvid_grounded_attest_struct";
 
-pub(in crate::lowering) const OVERFLOW_HANDLER_SYMBOL: &str = "corvid_runtime_overflow";
+pub(in crate::lowering) const OVERFLOW_HANDLER_SYMBOL: &str = "corvid_runtime_fail";

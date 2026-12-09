@@ -277,6 +277,7 @@ This page is generated from the compiler's diagnostic kinds by
 | Code | Error | Meaning |
 | --- | --- | --- |
 | `E1001` | `native build` | The program cannot be built as native code yet; the message names what stops it. |
+| `E1002` | `server build` | A route cannot run in a built server yet; the message names the route and why, and `corvid serve` runs it. |
 
 ## E52xx: Identity, access and startup
 

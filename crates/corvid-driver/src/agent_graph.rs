@@ -154,7 +154,7 @@ pub fn agent_graph(
         .map_err(|errs| AgentGraphError::Diagnostics(errs.into_iter().map(Diagnostic::from).collect()))?;
     let (file, parse_errs) = corvid_syntax::parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
-    let resolved = corvid_resolve::resolve(&file);
+    let resolved = crate::modules::resolve_at_path(&file, source_path, &|_| None);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let typechecked = typecheck_driver_file(&file, &resolved, source_path, config);
     diagnostics.extend(typechecked.diagnostics);

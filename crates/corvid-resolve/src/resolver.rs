@@ -136,6 +136,44 @@ pub fn resolve(file: &File) -> Resolved {
     resolve_with_imported_variants(file, &[])
 }
 
+/// The variants `file` has through the public sum types it imports with
+/// `use`. `module_file` gives the parsed file an import names. Importing
+/// a sum type brings its variants, since the type cannot be built or
+/// matched without them; `use Color as Hue` renames the type only.
+pub fn imported_variants(file: &File, module_file: &dyn Fn(&corvid_ast::ImportDecl) -> Option<File>) -> Vec<ImportedVariant> {
+    let mut variants = Vec::new();
+    let corvid_imports = file.decls.iter().filter_map(|decl| match decl {
+        Decl::Import(import)
+            if matches!(
+                import.source,
+                corvid_ast::ImportSource::Corvid | corvid_ast::ImportSource::RemoteCorvid | corvid_ast::ImportSource::PackageCorvid
+            ) =>
+        {
+            Some(import)
+        }
+        _ => None,
+    });
+    for import in corvid_imports.filter(|import| !import.use_items.is_empty()) {
+        let Some(module) = module_file(import) else { continue };
+        for item in &import.use_items {
+            let declared = module.decls.iter().find_map(|decl| match decl {
+                Decl::Type(ty) if ty.name.name == item.name.name && ty.visibility.is_callable_from_outside_file() => Some(ty),
+                _ => None,
+            });
+            let Some(ty) = declared else { continue };
+            let type_name = item.alias.as_ref().unwrap_or(&item.name).name.clone();
+            variants.extend(ty.variants.iter().enumerate().map(|(index, variant)| ImportedVariant {
+                type_name: type_name.clone(),
+                variant: variant.name.name.clone(),
+                index: index as u32,
+                module: import.module.clone(),
+                span: item.span,
+            }));
+        }
+    }
+    variants
+}
+
 /// [`resolve`], with the variants of the sum types `file` imports with
 /// `use` in scope as they are in the file that declares them.
 pub fn resolve_with_imported_variants(file: &File, imported: &[ImportedVariant]) -> Resolved {

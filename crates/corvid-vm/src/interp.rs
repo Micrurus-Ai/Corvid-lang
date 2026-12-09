@@ -338,11 +338,21 @@ impl<'ir> Interpreter<'ir> {
     }
 
     async fn eval_mock_body(
-        &self, mock: &'ir IrMock, name: &str, args: Vec<Value>, span: Span,
+        &mut self, mock: &'ir IrMock, name: &str, args: Vec<Value>, span: Span,
     ) -> Result<Value, InterpError> {
         let mut sub = Interpreter::new(self.ir, self.runtime);
         sub.mock_tools = self.mock_tools.clone();
         sub.bind_ir_params(name, &mock.params, args, span)?;
+        // A mock for a streaming prompt or tool yields its items, so its
+        // body runs as a stream's producer, as a streaming agent's does,
+        // inside every budget open at the call; what it spends is folded
+        // into the caller as a streaming agent's spend is.
+        if matches!(mock.return_ty, Type::Stream(_)) {
+            sub.enclosing_budgets = self.budgets_for_callee();
+            let stream = sub.spawn_stream_body(mock.body.clone(), None, mock.span)?;
+            self.opened_streams.append(&mut sub.opened_streams);
+            return Ok(stream);
+        }
         match sub.eval_block(&mock.body).await? {
             Flow::Return(value) => Ok(value),
             Flow::Normal => Ok(Value::Nothing),

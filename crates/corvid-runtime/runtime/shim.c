@@ -5,9 +5,10 @@
  * argv decoding + result printing tailored to the entry agent's
  * type). This file shrinks to:
  *
- *   - `corvid_runtime_overflow`: the no-return function Cranelift
- *     jumps to on integer overflow, division by zero, or list bounds
- *     violation. Prints to stderr and exits 1.
+ *   - `corvid_sleep_ms`. The handler a failed arithmetic operation
+ *     stops the program through, `corvid_runtime_fail(kind, line)`, is
+ *     in the Rust runtime (`ffi_bridge/outage.rs`), beside the table of
+ *     causes a library uses too.
  *
  * Leak-counter printing moved to `runtime/entry.c`'s `corvid_on_exit`,
  * registered by the generated main via `corvid_init` → `atexit(...)`.
@@ -24,16 +25,6 @@
 #else
 #include <time.h>
 #endif
-
-void corvid_runtime_overflow(void) {
-    fprintf(stderr, "corvid: runtime error: integer overflow, division by zero, or index out of bounds\n");
-    exit(1);
-}
-
-void corvid_float_out_of_int_range(void) {
-    fprintf(stderr, "corvid: runtime error: expected a finite Float within Int range\n");
-    exit(1);
-}
 
 void corvid_sleep_ms(long long ms) {
     if (ms <= 0) {

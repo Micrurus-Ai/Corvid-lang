@@ -36,6 +36,7 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
     ("E0651", "table schema", "A table's indexes cannot be derived from its keys, unique rules and queries."),
     ("E0652", "table schema", "A `searched approximately` column's approximate index cannot be named within Postgres's identifier limit."),
     ("E1001", "native build", "The program cannot be built as native code yet; the message names what stops it."),
+    ("E1002", "server build", "A route cannot run in a built server yet; the message names the route and why, and `corvid serve` runs it."),
     ("E5204", "startup refusal", "`corvid serve` refuses to start: a declared contract (such as a route's `requires`) has no runtime path that enforces it."),
     ("E5205", "startup refusal", "`corvid serve` refuses to start: a connector's mode, host or credential is not allowed or not resolved."),
 ];

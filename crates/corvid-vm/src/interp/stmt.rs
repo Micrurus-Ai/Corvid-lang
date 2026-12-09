@@ -48,11 +48,23 @@ impl<'ir> Interpreter<'ir> {
     }
 
     async fn spawn_stream_agent(&mut self, agent: &'ir IrAgent) -> Result<Value, InterpError> {
+        self.spawn_stream_body(agent.body.clone(), agent.cost_budget, agent.span)
+    }
+
+    /// Run `body` as the producer of a stream, as a streaming agent's or a
+    /// streaming mock's body runs: each `yield` sends an item, a returned
+    /// stream is forwarded, and the body is held to `cost_budget` and to
+    /// every budget open here.
+    pub(super) fn spawn_stream_body(
+        &mut self,
+        body: IrBlock,
+        cost_budget: Option<super::Decimal>,
+        span: Span,
+    ) -> Result<Value, InterpError> {
         let (sender, stream) =
             StreamValue::channel(super::effect_compose::default_stream_backpressure());
         let ir = self.ir.clone();
         let runtime = self.runtime.clone();
-        let agent = agent.clone();
         let env = self.env.clone();
         let local_names = self.local_names.clone();
         let mocks_enabled = !self.mock_tools.is_empty();
@@ -71,11 +83,11 @@ impl<'ir> Interpreter<'ir> {
             sub.env = env;
             sub.local_names = local_names;
             sub.stream_sender = Some(sender);
-            sub.stream_cost_budget = agent.cost_budget;
+            sub.stream_cost_budget = cost_budget;
             sub.enclosing_budgets = enclosing;
-            sub.cost_budget = agent.cost_budget;
+            sub.cost_budget = cost_budget;
             sub.stream_spend_sink = Some(spend);
-            let outcome = sub.eval_block(&agent.body).await;
+            let outcome = sub.eval_block(&body).await;
             let maybe_sender = sub.stream_sender.take();
             match outcome {
                 // `return <stream>` from a Stream-returning agent
@@ -120,7 +132,7 @@ impl<'ir> Interpreter<'ir> {
                                 InterpErrorKind::Other(
                                     "loop control flow escaped its enclosing loop".into(),
                                 ),
-                                agent.span,
+                                span,
                             )))
                             .await;
                     }

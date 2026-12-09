@@ -62,12 +62,8 @@ pub(super) fn convert_number(
         let safe = builder.ins().select(valid, rounded, zero);
         return Ok(builder.ins().fcvt_to_sint(I64, safe));
     }
-    let sig = module.make_signature();
-    let handler = module.declare_function("corvid_float_out_of_int_range", Linkage::Import, &sig)
-        .map_err(|e| CodegenError::cranelift(e.to_string(), span))?;
-    let handler = module.declare_func_in_func(handler, builder.func);
-    builder.ins().call(handler, &[]);
-    builder.ins().trap(clir::TrapCode::INTEGER_OVERFLOW);
+    let kind = builder.ins().iconst(I64, 4);
+    stop(builder, kind, span, module, runtime);
     builder.switch_to_block(success);
     builder.seal_block(success);
     Ok(builder.ins().fcvt_to_sint(I64, rounded))
@@ -84,14 +80,28 @@ pub fn with_overflow_trap<F>(
     _r: ClValue,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
+    span: Span,
     op: F,
 ) -> Result<ClValue, CodegenError>
 where
     F: FnOnce(&mut FunctionBuilder) -> (ClValue, ClValue),
 {
     let (result, overflow) = op(builder);
-    fail_if(builder, overflow, 1, module, runtime);
+    let kind = builder.ins().iconst(I64, 1);
+    fail_if(builder, overflow, kind, module, runtime, span);
     Ok(result)
+}
+
+/// Stop the program for a failure of `kind` at `span`: call
+/// `corvid_runtime_fail(kind, line)`, which prints the cause and the
+/// line and exits. The line is 0, and left out of the message, when the
+/// agent's source is not the root file or no source was given.
+fn stop(builder: &mut FunctionBuilder, kind: ClValue, span: Span, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, span.start) } else { 0 };
+    let callee_ref = module.declare_func_in_func(runtime.overflow, builder.func);
+    let line = builder.ins().iconst(I64, i64::from(line));
+    builder.ins().call(callee_ref, &[kind, line]);
+    builder.ins().trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
 }
 
 /// Stop the program when `invalid`, or, for a hoisted operation in a
@@ -103,16 +113,33 @@ pub fn trap_if(
     kind: i64,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
+    span: Span,
 ) -> bool {
-    fail_if(builder, invalid, kind, module, runtime)
+    let kind = builder.ins().iconst(I64, kind);
+    fail_if(builder, invalid, kind, module, runtime, span)
+}
+
+/// [`trap_if`] for a failure whose kind is known only when the program
+/// runs: a division fails by a zero divisor or by overflowing, and the
+/// message names the one that happened.
+pub fn trap_if_kind(
+    builder: &mut FunctionBuilder,
+    invalid: ClValue,
+    kind: ClValue,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    span: Span,
+) -> bool {
+    fail_if(builder, invalid, kind, module, runtime, span)
 }
 
 fn fail_if(
     builder: &mut FunctionBuilder,
     invalid: ClValue,
-    kind: i64,
+    kind: ClValue,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
+    span: Span,
 ) -> bool {
     let held = runtime.arith_held.replace(false);
     let fail_block = builder.create_block();
@@ -124,15 +151,10 @@ fn fail_if(
     builder.seal_block(fail_block);
     if held {
         let failed = module.declare_func_in_func(runtime.library_arithmetic_failed, builder.func);
-        let kind = builder.ins().iconst(I64, kind);
         builder.ins().call(failed, &[kind]);
         builder.ins().jump(cont_block, &[]);
     } else {
-        let callee_ref = module.declare_func_in_func(runtime.overflow, builder.func);
-        builder.ins().call(callee_ref, &[]);
-        builder
-            .ins()
-            .trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+        stop(builder, kind, span, module, runtime);
     }
     builder.switch_to_block(cont_block);
     builder.seal_block(cont_block);

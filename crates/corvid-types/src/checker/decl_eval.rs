@@ -106,8 +106,11 @@ impl<'a> Checker<'a> {
         }
         self.bind_params(&m.params);
         let declared_ret = self.type_ref_to_type(&m.return_ty);
+        // A mock for a streaming prompt or tool yields its items, as a
+        // streaming agent does.
+        let yields = matches!(declared_ret, Type::Stream(_));
         let prev_ret = std::mem::replace(&mut self.current_return, Some(declared_ret));
-        let prev_in_agent = std::mem::replace(&mut self.in_agent_body, false);
+        let prev_in_agent = std::mem::replace(&mut self.in_agent_body, yields);
         self.untrusted_branch = None;
         let prev_in_test = std::mem::replace(&mut self.in_test_body, true);
         let prev_saw_stream_output = std::mem::replace(&mut self.saw_stream_output, false);

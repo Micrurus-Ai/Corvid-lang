@@ -1444,6 +1444,7 @@ agent main() -> Int:
         let ir = IrFile {
             root_dir: None,
             agent_sources: Default::default(),
+            line_starts: Default::default(),
             import_fingerprint: None,
             imports: vec![],
             types: vec![],

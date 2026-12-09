@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 use corvid_ast::{File, ImportSource};
 use corvid_resolve::{
-    collect_public_exports, resolve, ImportedUseTarget, ModuleResolution, Resolved,
-    ResolvedModule,
+    collect_public_exports, imported_variants, resolve_with_imported_variants, ImportedUseTarget, ModuleResolution,
+    Resolved, ResolvedModule,
 };
 use corvid_syntax::{lex, parse_file};
 
@@ -292,7 +292,15 @@ fn load_dfs(
         }
     }
 
-    let resolved = Arc::new(resolve(&file_arc));
+    // With the variants of the sum types it imports with `use` in scope,
+    // by the rule every other compile uses: resolved alone, a pattern on
+    // an imported variant was "not a variant in scope". The imports
+    // above are loaded already.
+    let variants = imported_variants(&file_arc, &|import| {
+        let target = PathBuf::from(resolve_import_key(path, &import.module));
+        modules.get(&target).map(|module| (*module.file).clone())
+    });
+    let resolved = Arc::new(resolve_with_imported_variants(&file_arc, &variants));
     for e in resolved.errors.iter().cloned() {
         diagnostics.push(Diagnostic {
             guarantee_id: None,

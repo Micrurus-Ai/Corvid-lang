@@ -60,6 +60,10 @@ test handles_sample_amount:
     assert refund_allowed(amount) == true
 ```
 
+## Files and the outside world
+
+A test runs with the project's `corvid.toml`, as `corvid run` does: the file root (`[io] root`), the HTTP allowlist, the embedder and the MCP servers are the same. Tests are not sandboxed, so a test that calls `io_write_text` writes under the project's file root. A project with no `[io] root` refuses file calls in a test as in a run, and the call answers an `Err` that names the setting.
+
 ## Trace-bound tests
 
 A test can bind a recorded trace with `from_trace` — the runner
@@ -180,6 +184,32 @@ test classify_ticket:
 
 Run `corvid test main.cor` with no provider credentials. The agent executes
 its own code, and its call to `classify` executes the mock body.
+
+A mock for a prompt that streams its answer yields the items, as a streaming
+agent does. The reader takes them one at a time and may stop early:
+
+```corvid
+type Finding:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Finding>:
+    "List the problems in {code}"
+
+mock review(code: String) -> Stream<Finding>:
+    yield Finding(3, "unused variable")
+    yield Finding(7, "shadowed name")
+
+test a_review_is_read_item_by_item:
+    lines = ""
+    for finding in review("x = 1"):
+        lines = lines + finding.line.to_string() + ";"
+    assert lines == "3;7;"
+```
+
+The mock's body runs inside every `@budget` open at the call, as a
+streaming agent's does. `yield` in a mock that does not return a `Stream` is
+refused.
 
 ### Test a recorded provider conversation
 
