@@ -428,6 +428,52 @@ test mocked_tool_contract:
     }
 
     #[tokio::test]
+    async fn a_mock_for_a_streaming_prompt_yields_its_items_to_the_reader() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("streamed.cor");
+        std::fs::write(
+            &path,
+            r#"
+type Finding:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Finding>:
+    "List the problems in {code}"
+
+mock review(code: String) -> Stream<Finding>:
+    yield Finding(3, "unused " + code)
+    yield Finding(7, "shadowed")
+    yield Finding(9, "never read")
+
+agent first_two(code: String) -> String:
+    seen = ""
+    count = 0
+    for finding in review(code):
+        seen = seen + finding.line.to_string() + ":" + finding.message + ";"
+        count = count + 1
+        if count == 2:
+            break
+    return seen
+
+test a_streamed_review_is_read_item_by_item:
+    seen = ""
+    for finding in review("x"):
+        seen = seen + finding.line.to_string() + ";"
+    assert seen == "3;7;9;"
+
+test a_reader_can_stop_early:
+    assert first_two("x") == "3:unused x;7:shadowed;"
+"#,
+        )
+        .expect("write");
+
+        let report = run_tests_at_path(&path, &runtime()).await.expect("run");
+        assert_eq!(report.tests.len(), 2);
+        assert!(report.passed(), "report: {report:?}");
+    }
+
+    #[tokio::test]
     async fn run_tests_at_path_creates_snapshot_then_detects_diff_and_updates() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("snap.cor");

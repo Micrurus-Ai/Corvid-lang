@@ -1276,7 +1276,7 @@ impl TypeErrorKind {
             Self::UnknownImportMember { alias, name } => {
                 format!("the module imported as `{alias}` has no declaration named `{name}`")
             }
-            Self::YieldOutsideAgent => "`yield` is only allowed inside agent bodies".into(),
+            Self::YieldOutsideAgent => "`yield` is only allowed inside an agent or a mock that returns a `Stream`".into(),
             Self::LoopFlowOutsideLoop { keyword } => {
                 format!("`{keyword}` is only valid inside a `for` or `while` loop")
             }
@@ -1958,7 +1958,7 @@ impl TypeErrorKind {
                 "named literals need every declared field (or `..base` to fill the rest); destructuring needs bare names and `..` only".into(),
             ),
             Self::YieldOutsideAgent => Some(
-                "move `yield` into an `agent ... -> Stream<T>` body, or replace it with `return`".into(),
+                "move `yield` into an `agent ... -> Stream<T>` body or a mock that returns `Stream<T>`, or replace it with `return`".into(),
             ),
             Self::YieldRequiresStreamReturn { .. } => Some(
                 "change the agent return type to `Stream<T>` matching the yielded value type".into(),
