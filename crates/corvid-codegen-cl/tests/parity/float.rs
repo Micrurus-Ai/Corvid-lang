@@ -120,3 +120,12 @@ fn integer_literals_in_float_slots_are_floats_on_both_tiers() {
     let src = "type Point:\n    x: Float\n    y: Float\n\nagent half(x: Float) -> Float:\n    return x / 2.0\n\nagent main() -> Float:\n    ratio: Float = 3\n    p = Point(1, -2)\n    xs: List<Float> = [1, 2.5]\n    return ratio + half(3) + p.y + xs[0]\n";
     assert_eq!(assert_parity_text(src), "3.5");
 }
+
+/// A float literal with an exponent has the same value on both tiers.
+#[test]
+fn float_literals_with_exponents() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    return 2.5e2 == 250.0 and 3e-1 < 0.31 and 1E3 * 2.0 == 2000.0\n",
+        true,
+    );
+}
