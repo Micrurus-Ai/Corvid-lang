@@ -214,10 +214,13 @@ corvid connectors oauth                 # OAuth2 token lifecycle
 ## Migrations (Phase 37)
 
 ```sh
+corvid migrate plan                     # write the migration the program's tables need
 corvid migrate status
 corvid migrate up [--dry-run]
 corvid migrate down [--dry-run]
 ```
+
+Inside a project these need no arguments. `plan` reads the project's `src/main.cor`, and `status`, `up` and `down` run against the database that program declares in its `database` block. Elsewhere, give `plan` the source file and the others `--program <file>`. `--database <sqlite file>` names a file directly. With none of these and no declared database, they use `target/corvid.sqlite`, where a program with no `database` block keeps its stores, and print that name.
 
 ## Data keys
 
