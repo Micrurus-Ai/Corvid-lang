@@ -1348,66 +1348,34 @@ fn enforce_route_policy(
     route_path: &str,
     headers: &axum::http::HeaderMap,
 ) -> Result<EnforcedRouteActor, Response> {
-    use corvid_runtime::{
-        verify_csrf_double_submit, CsrfRequestMethod,
-
-    };
-
     let Some(ctx) = &state.auth_context else {
         // A policy route cannot compile without an identity block, so this
         // is unreachable in practice; refuse rather than run unguarded.
         return Err(auth_error(StatusCode::UNAUTHORIZED, "authentication required"));
     };
-    let summary = requirement_summary(policy);
     let trace = format!("route-authz-{}", crate::serve_auth::pkce::random_token());
-    let at = epoch_ms();
-
-    // 1. Resolve the session cookie — missing / invalid / expired /
-    //    revoked all fail here (the tenant↔actor consistency check is part
-    //    of resolution, so tenant membership is enforced before any role
-    //    evaluation).
-    let deny_401 = |actor: Option<&str>, tenant: Option<&str>| -> Response {
-        let _ =
-            ctx.auth
-                .record_authorization_decision(route_path, actor, tenant, &summary, false, &trace);
-        auth_error(StatusCode::UNAUTHORIZED, "authentication required")
+    let session = cookie_value(headers, &ctx.cookie.name);
+    let csrf_cookie = cookie_value(headers, "corvid_csrf");
+    let credentials = corvid_runtime::route_policy::SessionCredentials {
+        session: session.as_deref(),
+        csrf_cookie: csrf_cookie.as_deref(),
+        csrf_header: headers.get("x-csrf-token").and_then(|value| value.to_str().ok()),
     };
-    let Some(token) = cookie_value(headers, &ctx.cookie.name) else {
-        return Err(deny_401(None, None));
-    };
-    let resolution = match ctx.auth.resolve_session_cookie(&token, &trace, at) {
-        Ok(resolution) => resolution,
-        Err(_) => return Err(deny_401(None, None)),
-    };
-    let actor = resolution.actor;
+    corvid_runtime::route_policy::enforce_session(&ctx.auth, &ctx.role_permissions, &ctx.csrf_secret, policy, method.as_str(), route_path, credentials, &trace, epoch_ms())
+        .map(enforced_actor)
+        .map_err(refused_by_policy)
+}
 
-    // 2. CSRF double-submit for cookie-authenticated mutations.
-    if CsrfRequestMethod::classify(method.as_str()) == CsrfRequestMethod::StateChanging {
-        let csrf_cookie = cookie_value(headers, "corvid_csrf");
-        let csrf_header = headers
-            .get("x-csrf-token")
-            .and_then(|value| value.to_str().ok());
-        if verify_csrf_double_submit(
-            CsrfRequestMethod::StateChanging,
-            csrf_header,
-            csrf_cookie.as_deref(),
-            &ctx.csrf_secret,
-        )
-        .is_err()
-        {
-            let _ = ctx.auth.record_authorization_decision(
-                route_path,
-                Some(&actor.id),
-                Some(&actor.tenant_id),
-                &summary,
-                false,
-                &trace,
-            );
-            return Err(auth_error(StatusCode::FORBIDDEN, "csrf validation failed"));
-        }
-    }
+/// The caller the policy verified, with the typed `actor` value its handler
+/// is bound to.
+fn enforced_actor(caller: corvid_runtime::route_policy::AuthorizedCaller) -> EnforcedRouteActor {
+    let value = authenticated_actor_value(&caller.actor, &caller.roles, &caller.permissions);
+    EnforcedRouteActor { actor: caller.actor, value }
+}
 
-    authorize_actor(ctx, actor, policy, route_path, &summary, &trace)
+/// The answer to a request the policy refused.
+fn refused_by_policy(refusal: corvid_runtime::route_policy::PolicyRefusal) -> Response {
+    auth_error(StatusCode::from_u16(refusal.status).unwrap_or(StatusCode::FORBIDDEN), refusal.message)
 }
 
 /// A caller presenting a delegation grant (`Authorization: Bearer`, B11):
@@ -1424,25 +1392,20 @@ fn enforce_grant(
     headers: &axum::http::HeaderMap,
 ) -> Option<Result<(EnforcedRouteActor, corvid_runtime::DelegationRecord), Response>> {
     let token = own_origin::single_header(headers, "authorization")?.strip_prefix("Bearer ")?.trim().to_string();
-    Some((|| {
-        let Some(ctx) = &state.auth_context else {
-            return Err(auth_error(StatusCode::UNAUTHORIZED, "authentication required"));
-        };
-        let refused = || auth_error(StatusCode::UNAUTHORIZED, "the grant is unknown, expired or revoked");
-        let at = epoch_ms();
-        let grant = match ctx.auth.resolve_delegation(&token, at) {
-            Ok(Some(grant)) if grant.is_live(at) => grant,
-            _ => return Err(refused()),
-        };
-        let actor = match ctx.auth.get_actor(&grant.actor_id) {
-            Ok(Some(actor)) if actor.tenant_id == grant.tenant_id => actor,
-            _ => return Err(refused()),
-        };
-        let summary = requirement_summary(policy);
-        let trace = format!("route-authz-{}", crate::serve_auth::pkce::random_token());
-        let enforced = authorize_actor(ctx, actor, policy, route_path, &summary, &trace)?;
-        Ok((enforced, grant))
-    })())
+    Some(match &state.auth_context {
+        None => Err(auth_error(StatusCode::UNAUTHORIZED, "authentication required")),
+        Some(ctx) => corvid_runtime::route_policy::enforce_grant(
+            &ctx.auth,
+            &ctx.role_permissions,
+            policy,
+            route_path,
+            &token,
+            || format!("route-authz-{}", crate::serve_auth::pkce::random_token()),
+            epoch_ms(),
+        )
+        .map(|(caller, grant)| (enforced_actor(caller), grant))
+        .map_err(refused_by_policy),
+    })
 }
 
 /// The person who started a durable run, with their authority over
@@ -1464,60 +1427,11 @@ fn authorize_stored_actor(
         Ok(Some(actor)) if actor.tenant_id == tenant_id => actor,
         _ => return Err(auth_error(StatusCode::FORBIDDEN, "the person who started this run is gone")),
     };
-    let summary = requirement_summary(policy);
+    let summary = corvid_runtime::route_policy::requirement_summary(policy);
     let trace = format!("durable-run-authz-{}", crate::serve_auth::pkce::random_token());
-    authorize_actor(ctx, actor, policy, route_path, &summary, &trace)
-}
-
-/// Steps 3 and 4 of a policy check, for a caller already verified by a
-/// session or a grant: the person's roles and permissions are read fresh
-/// against `policy`, the decision is audited, and the handler gets the
-/// typed caller.
-fn authorize_actor(
-    ctx: &crate::serve_auth::context::AuthContext,
-    actor: corvid_runtime::AuthActor,
-    policy: &corvid_ir::IrRoutePolicy,
-    route_path: &str,
-    summary: &str,
-    trace: &str,
-) -> Result<EnforcedRouteActor, Response> {
-    use corvid_runtime::{authorize_route, effective_permissions_for, RouteAuthzOutcome, RoutePolicyRequirement};
-    // 3. Role + permission requirements (read FRESH per request, so a
-    //    revoked role denies immediately).
-    let roles = match ctx.auth.actor_roles(&actor.id) {
-        Ok(roles) => roles,
-        Err(_) => return Err(auth_error(StatusCode::FORBIDDEN, "authorization failed")),
-    };
-    let requirement = RoutePolicyRequirement {
-        authenticated: policy.authenticated,
-        roles: policy.roles.clone(),
-        permissions: policy.permissions.clone(),
-    };
-    if let RouteAuthzOutcome::Denied(_) = authorize_route(&roles, &ctx.role_permissions, &requirement)
-    {
-        let _ = ctx.auth.record_authorization_decision(
-            route_path,
-            Some(&actor.id),
-            Some(&actor.tenant_id),
-            &summary,
-            false,
-            &trace,
-        );
-        return Err(auth_error(StatusCode::FORBIDDEN, "insufficient authority"));
-    }
-
-    // 4. Allowed — audit and hand the handler the verified typed actor.
-    let _ = ctx.auth.record_authorization_decision(
-        route_path,
-        Some(&actor.id),
-        Some(&actor.tenant_id),
-        &summary,
-        true,
-        &trace,
-    );
-    let permissions = effective_permissions_for(&roles, &ctx.role_permissions);
-    let value = authenticated_actor_value(&actor, &roles, &permissions);
-    Ok(EnforcedRouteActor { actor, value })
+    corvid_runtime::route_policy::authorize_actor(&ctx.auth, &ctx.role_permissions, actor, policy, route_path, &summary, &trace)
+        .map(enforced_actor)
+        .map_err(refused_by_policy)
 }
 
 /// The permission a reviewer must hold to decide an approval (slice
@@ -1677,22 +1591,6 @@ fn enforce_approval_reviewer(
         &trace,
     );
     Ok((actor, record))
-}
-
-/// A compact, redacted summary of what a route requires, for the audit
-/// event (e.g. `authenticated, role:admin, permission:refund:write`).
-fn requirement_summary(policy: &corvid_ir::IrRoutePolicy) -> String {
-    let mut parts = Vec::new();
-    if policy.authenticated {
-        parts.push("authenticated".to_string());
-    }
-    for role in &policy.roles {
-        parts.push(format!("role:{role}"));
-    }
-    for permission in &policy.permissions {
-        parts.push(format!("permission:{permission}"));
-    }
-    parts.join(", ")
 }
 
 /// The authenticated typed `actor` value bound into a policy route's

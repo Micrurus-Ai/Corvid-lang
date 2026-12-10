@@ -91,7 +91,7 @@ curl 127.0.0.1:8080/orders/7?status=late     # the same JSON corvid serve answer
   - [x] NR-4a. Done 2026-12-09. Items, the end and an untyped stop, with every route whose stream can stop for a typed reason refused at build by name.
   - [x] NR-4b. Done 2026-12-10. Typed stops: a budget, a token limit, a confidence floor and a timeout answer the codes `corvid serve` gives, and NR-4a's refusal is lifted.
 - [x] NR-5. Done 2026-12-10. The answer before the export: a built server answers when the runner's answer is complete, not when its trace export at exit is. Designed in "A run's export after its answer (NR-5)" below.
-- Filed, waiting on native callers: `requires` and sessions, `@approval`, actions.
+- Filed, waiting on native callers: `requires` and sessions, `@approval`, actions. Proposed 2026-12-10 in [native callers](native-callers.md), slices NC-1 to NC-5.
 
 ## A route that serves a stream (NR-4)
 
