@@ -48,6 +48,12 @@ pub const BAD_REQUEST_EXIT: i32 = 3;
 /// id. The server takes it out of what it logs.
 pub const RUN_LINE: &str = "corvid-run: ";
 
+/// The start of the line on standard error that tells the server the
+/// answer on standard output is complete, followed by its length in bytes
+/// (native route handlers NR-5). The server answers then, and the run's
+/// export at exit no longer delays it.
+pub const ANSWER_LINE: &str = "corvid-answered: ";
+
 /// What the compiler knows about the program's routes, by position.
 #[derive(Deserialize)]
 struct RouteTable {
@@ -321,14 +327,19 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
 pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, page: i64) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
-    match (page != 0, answer) {
-        (true, Value::String(text)) => print!("{text}"),
-        (_, answer) => print!("{answer}"),
-    }
+    let text = match (page != 0, answer) {
+        (true, Value::String(text)) => text,
+        (_, answer) => answer.to_string(),
+    };
     // The compiled `main` is not Rust's, so nothing flushes standard output
     // at exit: an answer without a final newline would be lost.
     use std::io::Write;
-    let _ = std::io::stdout().flush();
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+    // The answer is complete: the server may answer now, while the run
+    // finishes and sends its trace (native route handlers NR-5).
+    eprintln!("{ANSWER_LINE}{}", text.len());
     0
 }
 

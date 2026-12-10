@@ -100,6 +100,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     // What the route runner tells the server, from the runtime that says it.
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
+    let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     format!(
@@ -117,7 +118,7 @@ use serde::Serialize;
 use sha2::Sha256;
 use std::io::Read;
 use std::process::{{Command, Stdio}};
-use std::sync::atomic::{{AtomicU64, Ordering}};
+use std::sync::atomic::{{AtomicU64, AtomicUsize, Ordering}};
 use std::sync::{{Arc, Mutex}};
 use std::time::{{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use subtle::ConstantTimeEq;
@@ -143,6 +144,9 @@ const BAD_REQUEST_EXIT: i32 = {bad_request_exit};
 // The start of the route runner's first line on standard error when it
 // records its run: the run's id follows, returned in `Corvid-Run`.
 const RUN_LINE: &str = {run_line};
+// The start of the route runner's line on standard error that says its
+// answer is complete, with the answer's length (NR-5).
+const ANSWER_LINE: &str = {answer_line};
 // A failure's public answer is a fixed sentence (the mapping in
 // `corvid_driver::public_failure`, shared with `corvid serve`); the
 // handler's own error text goes to this server's log, never a body.
@@ -1046,23 +1050,48 @@ fn run_handler(timeout: Duration, route: Option<MatchedRequest>) -> Result<Handl
     }}
     // Both pipes are read as the handler writes them, so an answer larger
     // than a pipe holds never stops the handler before it can finish.
-    let read = |pipe: Option<Box<dyn Read + Send>>| {{
+    let stdout_seen = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stderr_seen = Arc::new(Mutex::new(String::new()));
+    let answered = Arc::new(Mutex::new(None::<usize>));
+    let stdout_reader = {{
+        let seen = stdout_seen.clone();
+        let mut pipe = child.stdout.take();
         std::thread::spawn(move || {{
-            let mut text = String::new();
-            if let Some(mut pipe) = pipe {{
-                let _ = pipe.read_to_string(&mut text);
+            let mut chunk = [0u8; 8192];
+            while let Some(Ok(read)) = pipe.as_mut().map(|pipe| pipe.read(&mut chunk)) {{
+                if read == 0 {{
+                    break;
+                }}
+                seen.lock().unwrap().extend_from_slice(&chunk[..read]);
             }}
-            text
         }})
     }};
-    let stdout_reader = read(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
-    let stderr_reader = read(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let stderr_reader = {{
+        let seen = stderr_seen.clone();
+        let answered = answered.clone();
+        let pipe = child.stderr.take();
+        std::thread::spawn(move || {{
+            let Some(pipe) = pipe else {{ return }};
+            for line in std::io::BufRead::lines(std::io::BufReader::new(pipe)).map_while(Result::ok) {{
+                match line.strip_prefix(ANSWER_LINE).and_then(|length| length.trim().parse::<usize>().ok()) {{
+                    Some(length) => *answered.lock().unwrap() = Some(length),
+                    None => {{
+                        let mut seen = seen.lock().unwrap();
+                        seen.push_str(&line);
+                        seen.push('\n');
+                    }}
+                }}
+            }}
+        }})
+    }};
     let started = Instant::now();
     loop {{
         match child.try_wait() {{
             Ok(Some(status)) => {{
-                let stdout = stdout_reader.join().unwrap_or_default();
-                let (run, stderr) = announced_run(stderr_reader.join().unwrap_or_default());
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                let stdout = String::from_utf8_lossy(&stdout_seen.lock().unwrap()).into_owned();
+                let (run, stderr) = announced_run(stderr_seen.lock().unwrap().clone());
                 return Ok(HandlerOutput {{
                     status_success: status.success(),
                     code: status.code(),
@@ -1071,15 +1100,87 @@ fn run_handler(timeout: Duration, route: Option<MatchedRequest>) -> Result<Handl
                     run,
                 }});
             }}
-            Ok(None) if started.elapsed() >= timeout => {{
-                let _ = child.kill();
-                let _ = child.wait();
-                let (run, _) = announced_run(stderr_reader.join().unwrap_or_default());
-                return Err(HandlerError::TimedOut(run));
+            Ok(None) => {{
+                // The answer is complete while the run still ends, sending
+                // its trace (native route handlers NR-5): answer now.
+                let complete = *answered.lock().unwrap();
+                if let Some(length) = complete.filter(|length| stdout_seen.lock().unwrap().len() >= *length) {{
+                    let stdout = String::from_utf8_lossy(&stdout_seen.lock().unwrap()[..length]).into_owned();
+                    let (run, stderr) = announced_run(stderr_seen.lock().unwrap().clone());
+                    let logged = stderr_seen.lock().unwrap().len();
+                    let ending = (child, stderr_reader, stderr_seen, logged);
+                    if reserve_export() {{
+                        std::thread::spawn(move || {{
+                            finish_after_answer(ending);
+                            EXPORTS_IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
+                        }});
+                    }} else {{
+                        // At the bound, this answer waits for its run, so a
+                        // slow collector slows answers instead of growing the
+                        // server.
+                        finish_after_answer(ending);
+                    }}
+                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run }});
+                }}
+                if started.elapsed() >= timeout {{
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stderr_reader.join();
+                    let (run, _) = announced_run(stderr_seen.lock().unwrap().clone());
+                    return Err(HandlerError::TimedOut(run));
+                }}
+                std::thread::sleep(Duration::from_millis(5));
             }}
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(err) => return Err(HandlerError::Spawn(err.to_string())),
         }}
+    }}
+}}
+
+/// How long a runner that has answered may take to end, sending its trace,
+/// before it is stopped.
+const EXPORT_GRACE: Duration = Duration::from_secs(60);
+
+/// How many answered runners may be ending at once, in the background.
+const EXPORTS_BOUND: usize = 256;
+
+static EXPORTS_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+static EXPORTS_WAITED: AtomicUsize = AtomicUsize::new(0);
+
+/// Take a place for one runner to end in the background, or say the bound
+/// is reached, in the server's log now and then.
+fn reserve_export() -> bool {{
+    if EXPORTS_IN_FLIGHT.fetch_add(1, Ordering::AcqRel) < EXPORTS_BOUND {{
+        return true;
+    }}
+    EXPORTS_IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
+    let waited = EXPORTS_WAITED.fetch_add(1, Ordering::Relaxed) + 1;
+    if waited == 1 || waited.is_power_of_two() {{
+        eprintln!("corvid server: {{EXPORTS_BOUND}} answered runs are still sending their traces; {{waited}} answer(s) waited for theirs");
+    }}
+    false
+}}
+
+/// Wait, within the grace, for a runner that answered to end, and log what
+/// it wrote after its answer, such as an export that failed.
+fn finish_after_answer((mut child, stderr_reader, stderr_seen, logged): (std::process::Child, std::thread::JoinHandle<()>, Arc<Mutex<String>>, usize)) {{
+    let started = Instant::now();
+    loop {{
+        match child.try_wait() {{
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) if started.elapsed() >= EXPORT_GRACE => {{
+                eprintln!("corvid server: a run that answered was still sending its trace after {{}} s, and was stopped", EXPORT_GRACE.as_secs());
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }}
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }}
+    }}
+    let _ = stderr_reader.join();
+    let after = stderr_seen.lock().unwrap();
+    let after = after.get(logged..).unwrap_or("").trim();
+    if !after.is_empty() {{
+        eprintln!("{{after}}");
     }}
 }}
 

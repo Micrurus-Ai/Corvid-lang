@@ -528,3 +528,77 @@ fn a_built_servers_stream_stops_with_the_code_corvid_serve_gives_a_declared_limi
         assert_eq!(built, served, "{path}: the built server gave {built:?}, corvid serve {served:?}");
     }
 }
+
+/// A local OTLP/HTTP collector that takes `delay` to answer each POST, and
+/// sends each request line and body to `seen` once it has.
+fn slow_collector(delay: Duration) -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (seen, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let seen = seen.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap_or(0);
+                let mut length = 0usize;
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; length];
+                let _ = reader.read_exact(&mut body);
+                std::thread::sleep(delay);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+                let _ = seen.send((request_line.trim().to_string(), String::from_utf8_lossy(&body).into_owned()));
+            });
+        }
+    });
+    (port, received)
+}
+
+#[test]
+fn a_built_server_answers_before_its_run_reaches_a_slow_collector() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let traces = tempfile::tempdir().expect("traces");
+    let source = write_program(
+        dir.path(),
+        r#"
+type Card:
+    title: String
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+    export: otlp(env("CORVID_TEST_OTLP_NR5"))
+
+server board:
+    route POST "/cards" body Card -> json String:
+        return "added " + body.title
+"#,
+    );
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (collector_port, received) = slow_collector(Duration::from_secs(3));
+    let runs = traces.path().join("runs");
+    let collector = format!("http://127.0.0.1:{collector_port}");
+    let (_server, addr) = start_built_with(dir.path(), &[("CORVID_TEST_TRACE_DIR", runs.as_os_str()), ("CORVID_TEST_OTLP_NR5", std::ffi::OsStr::new(&collector))]);
+
+    let asked = Instant::now();
+    let answer = send(&addr, "POST", "/cards", Some("application/json"), r#"{"title":"Ship it"}"#);
+    let waited = asked.elapsed();
+    assert_eq!((answer.status, answer.body.as_str()), (200, r#""added Ship it""#), "{answer:?}");
+    assert!(answer.run.is_some(), "the answer names its run: {answer:?}");
+    assert!(waited < Duration::from_secs(2), "the answer waited {waited:?}, for the collector's three seconds");
+
+    let (line, body) = received.recv_timeout(Duration::from_secs(30)).expect("the run still reaches the collector");
+    assert!(line.starts_with("POST /v1/traces"), "{line}");
+    assert!(body.contains("/cards"), "the exported run names its route: {body}");
+}
