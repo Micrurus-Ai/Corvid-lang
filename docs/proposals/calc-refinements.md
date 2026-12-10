@@ -1,0 +1,109 @@
+# A calc as a refinement: one rule, every tier
+
+Phase 2 of [pure functions as a headline feature](pure-functions-as-a-headline.md). Status: decided, to build, in the slices below.
+
+## The problem
+
+A field can be refined today by a range: `where between(1, 50)`, `where len_between(1, 80)`. Any other rule lives in code, and in every stack that means it lives in several places:
+
+- the form checks it in the browser, in JavaScript;
+- the API checks it again on the server;
+- the assistant's tool description says it in English, and the tool handler checks it a third time;
+- the database has a constraint, or does not.
+
+The copies drift. The form accepts what the server refuses; the model is told one rule and held to another.
+
+Corvid already has what is needed to say a rule once: a `calc`, which only computes, and so can run anywhere, at any time, with the same answer.
+
+## The design
+
+A calc that takes one value and returns `Bool` can refine a field or a parameter, with a message for people:
+
+```corvid
+calc valid_sku(s: String) -> Bool:
+    return s.starts_with("SKU-") and s.length() == 10
+
+type Order:
+    sku: String where valid_sku else "Use the format SKU-123456"
+    quantity: Int where between(1, 99) else "Order between 1 and 99"
+```
+
+- `where <calc>`: every value of the field satisfies the calc. The calc takes the field's type and returns `Bool`.
+- `else "<message>"`: what a person is told when a value is refused. It is optional, and works on the range forms too. Without it the message names the rule: "`Order.sku` must satisfy `valid_sku`".
+
+That is all the syntax. `where` and `else` are both already words of the language.
+
+### What it guarantees
+
+A value of `Order` always has a valid `sku`. The rule is enforced wherever a value of the type is made, by the one calc, with the one message:
+
+| Where the value comes from | What happens to a refused value |
+|---|---|
+| Built in code: `Order("x", 1)` | With constants, a compile error (the compiler runs the calc, [calcs at compile time](calcs-at-compile-time.md)); otherwise the run stops with the field and the message. |
+| A request body, a form, an action's input | `400` naming the field, with the message. A browser form gets the failure page with it. |
+| An assistant's tool call | A tool error naming the field, with the message, so the model can correct itself. The tool's description states the message. |
+| A model's structured reply | Refused and re-asked, as a range refinement is today. |
+| A table write, and a row read back | Refused, as a range refinement is today. |
+| The browser, before submit | The same calc, compiled for the web, refuses the value in the page. |
+
+A program cannot have a tier where the rule is not checked. Where a tier cannot run the calc yet, the compiler refuses the program for that tier and names it. It never skips the rule.
+
+### What a rule calc may be
+
+- One parameter, of the refined field's type; returns `Bool`.
+- A calc, so it may call only calcs and pure builtins. That is the existing rule, and it is what lets every tier run it.
+- It may be declared in another module and imported.
+
+## Why this form
+
+- **Shortest for the common case.** A range stays `where between(1, 50)`. A rule is its name. The message is one clause.
+- **One way.** The rule is a calc like any other: tested with `test`, called from code, shown by `corvid callers`. There is no validator object, annotation language or schema dialect.
+- **Reads without the docs.** "`sku` is a `String` where `valid_sku`, else *this message*."
+
+Considered and not chosen:
+
+- **An inline expression** (`where s.starts_with("SKU-")`). It needs a name for the value and gives the rule no name to test, reuse or show in an error.
+- **Several rules on one field** (`where a and b`). A calc that calls both says the same, and one rule gives one message. Left out until a program needs separate messages.
+- **Validation annotations** (`@pattern(...)`, `@email`). A second, weaker language beside the one that already computes. A calc can use a regex builtin.
+- **Messages keyed by code, for translation.** The message is text for now; a calc returning the message, so it can depend on the value and the locale, is a later slice.
+
+## How the tiers get the rule
+
+One design constraint drives this: the places that check a refinement today do it with a small value (`Refinement`) and no interpreter at hand, the JSON decoder among them. A calc has to be *run*.
+
+- **Interpreter.** A value is checked where the interpreter already holds refinements (`hold_refinement`): when a record or variant is built, a field assigned, a parameter bound. Decoded values (request bodies, forms, tool arguments, model replies, table rows) are checked by the interpreter after the decoder returns them, by a walk over the declared type. The decoder keeps checking ranges itself. A rule is run under a step budget and a call-depth limit, as the compiler's own evaluations are, so a rule that loops or recurses on a crafted value ends that request with an error and cannot hang or crash the server.
+- **Native code.** The calc is compiled like any calc. Construction sites call it directly. The runtime's typed decoder is handed the compiled calc's address in the decode plan and calls it per value.
+- **The contract and generated clients.** The application contract carries each field's rule name and message. A generated client shows the message from the server's answer. It does not re-implement the rule.
+- **The browser.** The calc is compiled for the web target and shipped with the page; `form_for` wires it to the field. Until that slice lands, a form is checked by the server and answers with the failure page, which is already correct, one round trip later.
+
+## Slices
+
+1. **Syntax, checking and the interpreter.** `where <calc>` and `else "<message>"` on a calc rule; the checker's rules; enforcement on construction, assignment and parameters; messages in the run's errors. The compiler evaluates constants against the rule for free, through Phase 3. Two refusals keep the guarantee whole until the later slices: a native build of a program with a calc refinement is refused by name, and **decoding a value of a type with a calc rule is refused**, naming the field and the rule, because the decoders check with no interpreter at hand. Nothing is ever decoded unchecked. `else` on the range forms arrives with slice 2.
+2. **Everything decoded, on the interpreter.** Request bodies, forms, action inputs, tool arguments, model replies and table rows, with the message in the `400`, the tool error and the failure page.
+3. **The contract and the assistant.** Rule name and message in the application contract, OpenAPI, the tool description and the generated clients.
+4. **Native code.** Construction, and the typed decoder calling the compiled calc. The refusal from slice 1 goes.
+5. **The browser.** The calc compiled for the web, wired by `form_for`.
+6. **The proof.** A tour demo in which changing `valid_sku` changes the form, the API, the assistant's tool and the table at once, with a test for each tier, and the catalog entries the invention contract asks for.
+
+Each slice is a pull request with its tests. After each one the reference states which tiers enforce a calc refinement and which refuse it.
+
+## Composition with the guarantees
+
+- **Effects and cost.** A rule calc has none.
+- **Replay.** A rule's result follows from recorded values, so nothing new is recorded.
+- **Provenance.** A check reads a value and does not change it.
+- **Approval and budgets.** Unaffected: a refused value never reaches the action.
+- **No hidden default.** A tier that cannot run a rule refuses the program. The message is the author's or the stated default, never silence.
+
+## Three tiers
+
+This slice is the three-tier principle in one line of source: the backend's rule is the form's rule and the assistant's rule, from one definition, and the compiler can show every place a change to `valid_sku` reaches.
+
+## Tests, by slice
+
+1. The grammar forms; a calc of the wrong shape refused (wrong parameter type, not `Bool`, not a calc, more than one parameter); a refused value in construction, assignment and a parameter, with the author's message and with the default; a constant refused at compile time; the native refusal.
+2. A refused value in a JSON body, a form, an action input, a tool call and a model reply, each naming the field with the message; an accepted one passes; a nested record and a list of records are walked.
+3. The contract, OpenAPI and tool description carry the message; a generated client surfaces it.
+4. The interpreter's tests of slices 1 and 2 as parity tests on native code.
+5. A page refuses a value before submit with the same message, and the server still refuses it when the page is bypassed.
+6. The tour demo's test per tier.
