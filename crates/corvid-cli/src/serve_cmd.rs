@@ -65,6 +65,7 @@ use corvid_vm::{
 use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
 mod answered_calls;
+mod approvals_page;
 mod action_runs;
 mod durable_runs;
 mod decision_claims;
@@ -1015,7 +1016,7 @@ pub(crate) fn cmd_serve(
             println!("  POST   {:<28} -> assistant tools (MCP); each call waits for its person", assistant_endpoint::MCP_PATH);
             println!("  POST   /__confirmations/<id>/confirm|decline -> the person decides their assistant's call");
         }
-        println!("  GET    /__approvals                -> list pending approvals");
+        println!("  GET    /__approvals                -> pending approvals: a page for approvers, JSON for programs");
         println!("  GET    /__approvals/<id>           -> fetch one pending approval");
         println!("  POST   /__approvals/<id>/approve   -> approve + re-execute the original request");
         println!("  POST   /__approvals/<id>/deny      -> deny + drop the pending invocation");
@@ -2255,24 +2256,54 @@ async fn list_approvals(
     // never shown a request with them silently left out.
     let listed = state.approval_queue.list_by_tenant(&actor.tenant_id).and_then(|records| {
         records
-            .iter()
+            .into_iter()
             .filter(|r| r.status == "pending")
             .map(|r| {
-                Ok(serde_json::json!({
-                    "id": r.id,
-                    "action": r.action,
-                    "arguments": state.approval_queue.arguments(&r.tenant_id, &r.id)?,
-                    "status": r.status,
-                    "tenant_id": r.tenant_id,
-                    "requester_actor_id": r.requester_actor_id,
-                    "created_ms": r.created_ms,
-                    "expires_ms": r.expires_ms,
-                }))
+                let arguments = state.approval_queue.arguments(&r.tenant_id, &r.id)?;
+                Ok((r, arguments))
             })
-            .collect::<Result<Vec<serde_json::Value>, corvid_runtime::RuntimeError>>()
+            .collect::<Result<Vec<_>, corvid_runtime::RuntimeError>>()
     });
     match listed {
-        Ok(entries) => (StatusCode::OK, Json(serde_json::json!({ "approvals": entries }))).into_response(),
+        // A person's browser gets the page; a program gets the JSON.
+        Ok(waiting) if browser_form::accepts_page(&headers) => {
+            let waiting: Vec<approvals_page::Waiting> = waiting
+                .into_iter()
+                .map(|(r, arguments)| approvals_page::Waiting {
+                    own: r.requester_actor_id == actor.id,
+                    id: r.id,
+                    action: r.action,
+                    arguments,
+                    requester: r.requester_actor_id,
+                    created_ms: r.created_ms,
+                    expires_ms: r.expires_ms,
+                    risk: r.risk_level,
+                    data: r.data_class,
+                    max_cost: r.max_cost_usd.to_string(),
+                    irreversible: r.irreversible,
+                })
+                .collect();
+            let csrf = cookie_value(&headers, corvid_runtime::route_policy::CSRF_COOKIE);
+            approvals_page::page(&waiting, &actor.display_name, csrf.as_deref(), epoch_ms())
+        }
+        Ok(waiting) => {
+            let entries: Vec<serde_json::Value> = waiting
+                .iter()
+                .map(|(r, arguments)| {
+                    serde_json::json!({
+                        "id": r.id,
+                        "action": r.action,
+                        "arguments": arguments,
+                        "status": r.status,
+                        "tenant_id": r.tenant_id,
+                        "requester_actor_id": r.requester_actor_id,
+                        "created_ms": r.created_ms,
+                        "expires_ms": r.expires_ms,
+                    })
+                })
+                .collect();
+            (StatusCode::OK, Json(serde_json::json!({ "approvals": entries }))).into_response()
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({
@@ -2297,7 +2328,21 @@ async fn approve_approval(
     State(state): State<Arc<ServeState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
     headers: axum::http::HeaderMap,
+    body: Bytes,
 ) -> Response {
+    // The approver's page posts a plain form, which carries the CSRF
+    // token in its reserved field; a program sends the header. Either
+    // way the one double-submit check reads it. A browser is then shown
+    // what happened as a page.
+    let checked = browser_form::with_form_csrf(&headers, &body);
+    let answer = approve_decision(state, id, checked).await;
+    if browser_form::wants_page(&headers) {
+        return approvals_page::decision_page(answer, "Approved").await;
+    }
+    answer
+}
+
+async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::http::HeaderMap) -> Response {
     // Slice 52f-4b: only a verified reviewer — a valid session, the
     // `approvals.decide` permission, the approval's own tenant, and NOT
     // the requester — may decide, with a CSRF double-submit. This
@@ -2527,7 +2572,17 @@ async fn deny_approval(
     State(state): State<Arc<ServeState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
     headers: axum::http::HeaderMap,
+    body: Bytes,
 ) -> Response {
+    let checked = browser_form::with_form_csrf(&headers, &body);
+    let answer = deny_decision(state, id, checked).await;
+    if browser_form::wants_page(&headers) {
+        return approvals_page::decision_page(answer, "Denied").await;
+    }
+    answer
+}
+
+async fn deny_decision(state: Arc<ServeState>, id: String, headers: axum::http::HeaderMap) -> Response {
     // Slice 52f-4b: same reviewer enforcement as approve — 404/409/401/403.
     let (reviewer, record) =
         match enforce_approval_reviewer(&state, &id, HttpMethod::Post, &headers) {
