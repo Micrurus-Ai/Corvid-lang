@@ -35,6 +35,14 @@ pub enum ParseErrorKind {
     EmptyBlock,
     /// Expected the start of a block (indent) but found something else.
     ExpectedBlock,
+    /// `pattern -> return x`: a match arm gives a value, and `return`
+    /// belongs before the `match`.
+    ReturnInMatchArm,
+    /// A match arm whose body is an indented block of statements.
+    BlockInMatchArm,
+    /// A line that is not an assertion after the first assertion of a
+    /// `test` or `eval`. `declaration` is that keyword.
+    SetupAfterAssertion { declaration: String },
 }
 
 impl ParseErrorKind {
@@ -50,6 +58,9 @@ impl ParseErrorKind {
             Self::UnclosedBracket { .. } => "E0057",
             Self::EmptyBlock { .. } => "E0054",
             Self::ExpectedBlock { .. } => "E0053",
+            Self::ReturnInMatchArm => "E0058",
+            Self::BlockInMatchArm => "E0059",
+            Self::SetupAfterAssertion { .. } => "E0060",
         }
     }
 }
@@ -71,6 +82,18 @@ impl fmt::Display for ParseErrorKind {
                 write!(f, "block is empty (use `pass` for an intentional no-op)")
             }
             Self::ExpectedBlock => write!(f, "expected an indented block here"),
+            Self::ReturnInMatchArm => write!(
+                f,
+                "a match arm gives a value, so it cannot start with `return`; to return what the match gives, write `return match ...:` and give each arm its value"
+            ),
+            Self::BlockInMatchArm => write!(
+                f,
+                "a match arm is one expression after `->`, and this one is a block of statements, which is not supported yet; put the statements in a `calc` or an `agent` and call it from the arm"
+            ),
+            Self::SetupAfterAssertion { declaration } => write!(
+                f,
+                "every line after the first `assert` of this {declaration} must be an assertion, and setup between assertions is not supported yet; move this line above the first `assert`, or start another {declaration}"
+            ),
         }
     }
 }

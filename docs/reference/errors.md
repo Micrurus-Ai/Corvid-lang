@@ -25,6 +25,9 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0055` | `ParseErrorKind::UnexpectedEof` | Parser reached EOF but expected more tokens. |
 | `E0056` | `ParseErrorKind::UnexpectedToken` | Found one token; expected something else. `got` is a human-readable description of what we saw. |
 | `E0057` | `ParseErrorKind::UnclosedBracket` | Something inside brackets didn't close. |
+| `E0058` | `ParseErrorKind::ReturnInMatchArm` | `pattern -> return x`: a match arm gives a value, and `return` belongs before the `match`. |
+| `E0059` | `ParseErrorKind::BlockInMatchArm` | A match arm whose body is an indented block of statements. |
+| `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. |
 
 ## E01xx: Effects, approval and secrets
 
