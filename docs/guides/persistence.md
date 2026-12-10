@@ -1,6 +1,8 @@
 # Persistence
 
-Persistence in v1.0 ships through three surfaces:
+To store a program's own data, declare a `table`: start with the book's [Tables](../book/20-tables.md) chapter, then the [tables reference](../reference/tables.md). This guide covers the migration command in depth and the older path, where a tool implemented on the host runs the SQL.
+
+Persistence ships through these surfaces:
 
 1. `corvid migrate` — the CLI that owns migration discovery,
    drift detection, applied-state tracking, and SQL execution.
@@ -9,10 +11,9 @@ Persistence in v1.0 ships through three surfaces:
    query / transaction primitives to embedding Rust code.
 3. `agent` declarations + `tool` declarations — the Corvid
    source-level path. Agents call tools that wrap DB queries;
-   the tool implementation lives on the host side. The
-   source-level `db.query(...)` / `db.transaction(...)` ergonomic
-   surface is post-v1.0 — today persistence enters Corvid through
-   tool declarations.
+   the tool implementation lives on the host side. Use it to
+   reach a database Corvid does not own; for the program's own
+   data, a `table` needs no host code.
 
 ## CLI: migrations
 

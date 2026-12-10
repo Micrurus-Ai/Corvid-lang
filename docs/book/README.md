@@ -27,6 +27,7 @@ Look up argument and return types in the [function reference](../reference/funct
 17. [Building and targets](16-building.md) — native, wasm, server, cdylib.
 18. [Replay](17-replay.md) — deterministic re-execution.
 19. [Browser views](19-browser-views.md)
+20. [Tables](20-tables.md) — keep data: declare a table, create it, read and write rows.
 
 ## After the book
 
@@ -34,7 +35,7 @@ When you finish the book, the next stop depends on what you're
 building:
 
 - An HTTP backend → [guides/backend.md](../guides/backend.md).
-- A persistence layer → [guides/persistence.md](../guides/persistence.md).
+- A persistence layer → the [tables reference](../reference/tables.md), after the [Tables](20-tables.md) chapter.
 - A durable agent → [guides/jobs.md](../guides/jobs.md).
 - An auth layer → [guides/auth.md](../guides/auth.md).
 - Production deployment → [operations/production-checklist.md](../operations/production-checklist.md).
