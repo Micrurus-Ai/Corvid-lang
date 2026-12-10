@@ -69,7 +69,7 @@ CORVID_SERVE_DATA_DIR=/var/lib/desk CORVID_CSRF_SECRET=... target/server/desk_se
 
 ## Slices
 
-- [ ] **NC-1. One copy of the route policy check.** Move `enforce_route_policy`, `authorize_actor` and `AuthContext`'s policy translation into `corvid-runtime` (`route_policy`), with serve calling them. This is a refactor with no behavior change, held by serve's auth tests.
+- [x] **NC-1. One copy of the route policy check.** Done 2026-12-10. Move `enforce_route_policy`, `authorize_actor` and `AuthContext`'s policy translation into `corvid-runtime` (`route_policy`), with serve calling them. This is a refactor with no behavior change, held by serve's auth tests.
 - [ ] **NC-2. Signed-in routes in a built server.**
   - The durable store and CSRF secret are required at start.
   - Credentials reach the runner on standard input, and the runner enforces through `route_policy`, answering 401 and 403 as serve does.
@@ -81,7 +81,7 @@ CORVID_SERVE_DATA_DIR=/var/lib/desk CORVID_CSRF_SECRET=... target/server/desk_se
   - [ ] **NC-3b. An answer with headers from the runner.** A route's answer so far is a body and an exit status. A sign-in answer is a redirect with cookies. The runner, run in sign-in mode for `/auth/...`, writes the `SignInAnswer` as one JSON envelope, and the wrapper relays its status and headers, taking only `Location` and `Set-Cookie`, never a header the runner names freely.
   - [ ] **NC-3c. The built server serves sign-in.** `/auth/{provider}/login`, `/callback`, `/logout` and `/session` run through the runner. Provider credentials are read from the environment at start, as serve reads them, and a missing one refuses to start. Tests: a full login against a local provider stub on both servers, and the new session used on a signed-in route.
 - [ ] **NC-4. `Caller` values and actions.** `CallerNotNative` is lifted, the action policy is checked natively, and `POST /actions/<name>` is served.
-- [ ] **NC-5. `@approval`.** The 202 answer, the durable queue and the `/__approvals` routes.
+- [ ] **NC-5. `@approval`.** The 202 answer, the durable queue and the `/__approvals` routes. The reviewer check (`enforce_approval_reviewer`) still carries its own copy of session resolution and the CSRF check, and moves onto `route_policy` here.
 
 ## Not in scope
 
