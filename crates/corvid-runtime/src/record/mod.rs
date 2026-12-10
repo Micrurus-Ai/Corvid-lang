@@ -7,10 +7,17 @@ use crate::tracing::Tracer;
 use corvid_trace_schema::WRITER_INTERPRETER;
 use writer::JsonlTraceWriter;
 
+/// How `corvid run` tells a compiled program which source file its trace
+/// is a run of, beside `CORVID_TRACE_PATH`. The value goes in the trace's
+/// header as it is; see [`Recorder::with_source_path`].
+pub const TRACE_SOURCE_ENV: &str = "CORVID_TRACE_SOURCE";
+
 #[derive(Clone)]
 pub struct Recorder {
     run_id: String,
     schema_writer: &'static str,
+    /// The program the run is of, as the trace's header names it.
+    source_path: Option<String>,
     writer: JsonlTraceWriter,
 }
 
@@ -42,8 +49,17 @@ impl Recorder {
         Self {
             run_id: run_id.into(),
             schema_writer,
+            source_path: None,
             writer,
         }
+    }
+
+    /// Name the program this run is of in the trace's header, so
+    /// `corvid replay <trace>` finds it without being told. A path that
+    /// is not absolute is read from the trace file's directory.
+    pub fn with_source_path(mut self, source_path: Option<String>) -> Self {
+        self.source_path = source_path;
+        self
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -59,6 +75,7 @@ impl Recorder {
             &self.run_id,
             self.schema_writer,
             build_commit_sha(),
+            self.source_path.clone(),
         );
         self.writer.append(&event);
     }

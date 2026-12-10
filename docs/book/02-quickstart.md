@@ -43,7 +43,7 @@ Every run is recorded. List the runs, then replay the last one while the source 
 
 ```sh
 corvid trace list
-corvid replay TRACE_PATH --source src/main.cor
+corvid replay TRACE_PATH
 ```
 
 The replay prints the same greeting with the **same timestamp**, because it reads the clock result the first run recorded.
