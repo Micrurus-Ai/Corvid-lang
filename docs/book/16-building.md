@@ -50,7 +50,7 @@ The wrapper forwards application requests to the compiled entry agent. A file ca
 
 ## Comparing execution tiers
 
-Run `corvid verify --corpus PATH` to compare the checker, interpreter, native execution and replay for each program in a directory. Exit code 0 means all reports agree. Exit code 1 means the comparisons finished and at least one diverged. If a program cannot be verified, the command lists its path and reason, continues checking the other programs, and exits with code 2. With `--json`, a complete run writes the report array to stderr. An incomplete run writes an object containing `reports` and `incomplete`.
+Run `corvid verify --corpus PATH` to compare the checker, interpreter, native execution and replay for each program in a directory. A program is a file that declares an agent; it is compiled with its imports and `corvid.toml`, as `corvid check` compiles it. A file with no agent is a module of the project and is verified with the programs that import it. Exit code 0 means all reports agree. Exit code 1 means the comparisons finished and at least one diverged. If a program cannot be verified, the command lists its path and reason, continues checking the other programs, and exits with code 2. With `--json`, a complete run writes the report array to stderr. An incomplete run writes an object containing `reports` and `incomplete`.
 
 ## Calling a compiled agent from Python
 

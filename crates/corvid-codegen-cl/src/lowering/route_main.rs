@@ -3,10 +3,10 @@
 //!
 //! `main` starts the runtime and hands it the route table
 //! (`corvid_route_select`), which reads the request from the environment and
-//! answers with the route's position. It then decodes the handler's `path`
-//! and `query` arguments through their types' plans (`corvid_route_path`,
-//! `corvid_route_query`), refusing a value not of its type as `corvid serve`
-//! does. It calls the handler as the entry `main` calls its agent, and prints
+//! answers with the route's position. It then decodes the handler's `path`,
+//! `query` and `body` arguments through their types' plans
+//! (`corvid_route_path`, `corvid_route_query`, `corvid_route_body`),
+//! refusing a value not of its type as `corvid serve` does. It calls the handler as the entry `main` calls its agent, and prints
 //! its answer (`corvid_route_answered`).
 
 use super::*;
@@ -107,9 +107,10 @@ fn emit_route_run(
         let read = match param.name.as_str() {
             "path" => runtime.route_path,
             "query" => runtime.route_query,
+            "body" => runtime.route_body,
             other => {
                 return Err(CodegenError::not_supported(
-                    format!("a route handler's `{other}` argument in a built server (native route handlers NR-2)"),
+                    format!("a route handler's `{other}` argument in a built server"),
                     param.span,
                 ))
             }
@@ -127,6 +128,19 @@ fn emit_route_run(
     }
     let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, &refcounted, true)?
         .ok_or_else(|| CodegenError::cranelift(format!("route handler `{}` answers nothing", agent.name), agent.span))?;
+    // A stream is answered item by item as Server-Sent Events (NR-4), and
+    // released once read; the run records it as `Nothing`, as nothing of
+    // it is held whole.
+    if let Type::Stream(item) = &agent.return_ty {
+        let [plan, plan_len, table] = plan_words(builder, module, runtime, item, agent.span)?;
+        let counted = builder.ins().iconst(I64, i64::from(is_refcounted_type(item)));
+        let streamed = module.declare_func_in_func(runtime.route_streamed, builder.func);
+        builder.ins().call(streamed, &[result, plan, plan_len, table, counted]);
+        emit_release(builder, module, runtime, result);
+        let nothing = builder.ins().iconst(I64, 0);
+        super::entry::emit_trace_run_completed(builder, module, runtime, &Type::Nothing, nothing, agent.span)?;
+        return Ok(());
+    }
     let word = match builder.func.dfg.value_type(result) {
         I8 => builder.ins().uextend(I64, result),
         F64 => builder.ins().bitcast(I64, MemFlags::new(), result),

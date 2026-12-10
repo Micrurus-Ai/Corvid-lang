@@ -268,6 +268,23 @@ impl std::fmt::Display for NotNativeReason {
     }
 }
 
+/// A name for a builtin method whose receiver type does not find it in
+/// the method table (a method reached through a wrapper): its kind, in
+/// the lower case methods are written in. The refusal said "a builtin
+/// method" for these, which named nothing.
+fn method_name_of_kind(kind: corvid_types::BuiltinMethodKind) -> String {
+    let debug = format!("{kind:?}");
+    let kind_name = debug.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
+    let mut name = String::new();
+    for (index, letter) in kind_name.chars().enumerate() {
+        if letter.is_ascii_uppercase() && index > 0 {
+            name.push('_');
+        }
+        name.push(letter.to_ascii_lowercase());
+    }
+    name
+}
+
 /// The driver asks the code generator's own native type checks, as they
 /// apply to a whole program before lowering (see `NativeTypeQuestion`), so
 /// the two can never disagree about which types run natively.
@@ -308,6 +325,56 @@ pub fn native_ability(ir: &IrFile) -> Result<(), NotNativeReason> {
     native_ability_with_tools(ir, false)
 }
 
+/// A reason native code cannot run a program, with where in the program
+/// it was found: the agent, and the expression's place in its source.
+/// A refusal used to name the kind of thing only, so the author of a
+/// large program had to search for it.
+#[derive(Debug, Clone)]
+pub struct NativeRefusal {
+    pub reason: NotNativeReason,
+    /// The agent whose body holds it, when the reason is in a body.
+    pub agent: Option<String>,
+    /// The innermost expression the scan refused.
+    pub span: Option<corvid_ast::Span>,
+}
+
+impl NativeRefusal {
+    /// The reason, followed by where it is. The line is given for a
+    /// program of one file, whose source is `source`: a program's IR does
+    /// not record which file an imported agent came from, so with imports
+    /// only the agent is named.
+    pub fn describe(&self, ir: &IrFile, source: &str) -> String {
+        let one_file = !ir.imports.iter().any(|import| !matches!(import.source, IrImportSource::Python));
+        let line = self
+            .span
+            .filter(|span| one_file && span.start < span.end && span.start <= source.len())
+            .map(|span| source.as_bytes()[..span.start].iter().filter(|byte| **byte == b'\n').count() + 1);
+        // An agent the compiler made (a lifted `match` arm) is not one
+        // the author can look for.
+        let agent = self.agent.as_deref().filter(|name| !name.starts_with("__corvid_"));
+        match (agent, line) {
+            (Some(agent), Some(line)) => format!("{} (in `{agent}`, line {line})", self.reason),
+            (Some(agent), None) => format!("{} (in `{agent}`)", self.reason),
+            (None, Some(line)) => format!("{} (line {line})", self.reason),
+            (None, None) => self.reason.to_string(),
+        }
+    }
+}
+
+/// Where the scan found its reason, filled in as the refusal returns
+/// through the expressions and the agent that hold it.
+#[derive(Default)]
+struct RefusalPlace {
+    span: std::cell::Cell<Option<corvid_ast::Span>>,
+    agent: std::cell::RefCell<Option<String>>,
+}
+
+/// [`native_ability_with_tools`], with where the reason was found.
+pub(crate) fn native_refusal(ir: &IrFile, has_tools_lib: bool) -> Result<(), NativeRefusal> {
+    let place = RefusalPlace::default();
+    scan_program(ir, has_tools_lib, &place).map_err(|reason| NativeRefusal { reason, agent: place.agent.take(), span: place.span.take() })
+}
+
 #[derive(Clone, Copy)]
 struct ScanContext<'a> {
     /// Which `try` forms native code catches exactly; native lowering
@@ -318,6 +385,7 @@ struct ScanContext<'a> {
     connectors: &'a [corvid_ir::IrConnector],
     tools: &'a [corvid_ir::IrTool],
     prompts: &'a [corvid_ir::IrPrompt],
+    place: &'a RefusalPlace,
 }
 
 /// Why native code cannot call connector operation `tool_id` yet, or
@@ -362,6 +430,10 @@ fn runtime_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'
 }
 
 pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
+    scan_program(ir, has_tools_lib, &RefusalPlace::default())
+}
+
+fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace) -> Result<(), NotNativeReason> {
     // The program native lowering compiles: failing `match` arms lifted
     // into agents of their own, so the outage plan judges the same IR.
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
@@ -369,7 +441,7 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
-    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts };
+    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts, place };
     if let Some((module, _)) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: module.clone() });
     }
@@ -446,7 +518,10 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
         if matches!(agent.return_ty, Type::Stream(_)) && !corvid_codegen_cl::native_stream_type(&agent.return_ty) {
             return Err(NotNativeReason::StreamLoweringNotImplemented);
         }
-        scan_block(&agent.body, &agent.return_ty, context)?;
+        if let Err(reason) = scan_block(&agent.body, &agent.return_ty, context) {
+            *place.agent.borrow_mut() = Some(agent.name.clone());
+            return Err(reason);
+        }
     }
     Ok(())
 }
@@ -544,7 +619,17 @@ fn adversarial_stage_refusal(def_id: corvid_resolve::DefId, context: ScanContext
     })
 }
 
+/// Scan one expression, remembering the innermost one refused: the
+/// first to fail on the way back out is where the reason is.
 fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
+    let scanned = scan_expr_parts(expr, current_return_ty, context);
+    if scanned.is_err() && context.place.span.get().is_none() {
+        context.place.span.set(Some(expr.span));
+    }
+    scanned
+}
+
+fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
     // An untrusted value is its plain type at run time, and native code
     // lowers an operator or a method on one as on the plain type (tainted
     // methods TM-2). The scan judges the same plain form.
@@ -672,7 +757,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::BuiltinMethod { kind, receiver, .. } => Err(NotNativeReason::BuiltinMethodNotNative {
             method: format!(
                 "`{}` on `{}`",
-                corvid_types::builtin_methods::builtin_method_name(&receiver.ty, *kind).unwrap_or("a builtin method"),
+                corvid_types::builtin_methods::builtin_method_name(&receiver.ty, *kind).map_or_else(|| method_name_of_kind(*kind), str::to_string),
                 receiver.ty.display_name()
             ),
         }),
@@ -947,11 +1032,56 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
 
 #[cfg(test)]
 mod tests {
-    use super::{native_ability, native_ability_with_tools, NotNativeReason};
+    use super::{method_name_of_kind, native_ability, native_ability_with_tools, native_refusal, NotNativeReason};
     use corvid_ast::Span;
     use corvid_ir::{IrAgent, IrBlock, IrFile};
     use corvid_resolve::DefId;
     use corvid_types::Type;
+
+    /// A refusal says where it was found (market readiness, item 12):
+    /// the agent and the line of the expression, and the method by name.
+    /// It named "a builtin method" and no place.
+    #[test]
+    fn a_refusal_names_the_method_the_agent_and_the_line() {
+        let source = "agent count(words: List<String>) -> Int:
+    return words.length()
+
+agent main() -> Int:
+    words = [\"b\", \"a\"]
+    words.sort()
+    return count(words)
+";
+        let ir = crate::compile_to_ir(source).expect("a program that sorts a list");
+        let refusal = native_refusal(&ir, false).expect_err("sorting is not native yet");
+        assert_eq!(refusal.agent.as_deref(), Some("main"));
+        let described = refusal.describe(&ir, source);
+        assert!(described.contains("`sort` on `List<String>`"), "{described}");
+        assert!(described.ends_with("(in `main`, line 6)"), "{described}");
+        // The reason alone is unchanged for callers that match on it.
+        assert_eq!(native_ability(&ir).expect_err("not native"), refusal.reason);
+    }
+
+    /// A method the table does not find by its receiver is named by its
+    /// kind, in the form methods are written in.
+    #[test]
+    fn a_method_is_named_from_its_kind_when_its_receiver_does_not_find_it() {
+        assert_eq!(method_name_of_kind(corvid_types::BuiltinMethodKind::JsonDecodeStrict), "json_decode_strict");
+        assert_eq!(method_name_of_kind(corvid_types::BuiltinMethodKind::Confidence), "confidence");
+    }
+
+    /// A reason that is not in an agent's body has no place to name.
+    #[test]
+    fn a_refusal_outside_a_body_names_no_place() {
+        let source = "action guess(ticket: String) -> Uncertain<String> requires anyone:
+    return ticket
+
+agent main() -> Int:
+    return 1
+";
+        let ir = crate::compile_to_ir(source).expect("an action answering an uncertain value");
+        let refusal = native_refusal(&ir, false).expect_err("not native yet");
+        assert_eq!(refusal.describe(&ir, source), refusal.reason.to_string());
+    }
 
     #[test]
     fn tool_library_does_not_hide_later_interpreter_requirements() {
