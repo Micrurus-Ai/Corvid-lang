@@ -21,6 +21,8 @@ shape, or invariant. Read top-to-bottom rarely.
 ## CLI
 
 - [CLI reference](cli.md) — every `corvid` command, with examples.
+- [Recorded answers](recorded-answers.md) — the `answers/` file format
+  that answers a prompt with no key, and how each type is written.
 
 ## Compile-time guarantees
 
