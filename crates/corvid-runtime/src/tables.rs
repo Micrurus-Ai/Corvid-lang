@@ -242,8 +242,30 @@ impl Runtime {
     }
 
     async fn table_select(&self, table: &TableRef<'_>, sql: &str, params: &[DbValue]) -> Result<Vec<Row>, RuntimeError> {
+        self.table_select_unnamed(table, sql, params).await.map_err(|e| named(table, e))
+    }
+
+    /// Whether `table` is absent from its database: declared in the
+    /// program, and not created by a migration yet. `corvid serve` asks
+    /// before it listens, so a program whose migrations were never
+    /// applied refuses to start instead of failing its first request.
+    ///
+    /// A database that cannot be reached is the error, with the database
+    /// named: nothing is known about its tables then. This reads no row
+    /// and is no step of the program, so it is not recorded.
+    pub async fn table_is_missing(&self, table: &TableRef<'_>) -> Result<bool, RuntimeError> {
+        let sql = format!("SELECT 1 FROM {} LIMIT 0", quote(table.name));
+        match self.table_select_unnamed(table, &sql, &[]).await {
+            Ok(_) => Ok(false),
+            Err(error) if is_missing_table(&error) => Ok(true),
+            Err(error) => Err(named(table, error)),
+        }
+    }
+
+    /// [`Self::table_select`], with the failure as the engine gave it.
+    async fn table_select_unnamed(&self, table: &TableRef<'_>, sql: &str, params: &[DbValue]) -> Result<Vec<Row>, RuntimeError> {
         let asked = Instant::now();
-        let (rows, waited) = match self.table_connection(table).await.map_err(|e| named(table, e))? {
+        let (rows, waited) = match self.table_connection(table).await? {
             // A SQLite read takes no turn in the writer queue.
             TableConnection::Sqlite(handle) => (
                 self.db_registry()
@@ -263,7 +285,7 @@ impl Runtime {
             }
         };
         timing::record(waited, asked.elapsed().saturating_sub(waited));
-        rows.map_err(|e| named(table, e))
+        rows
     }
 
     /// `Shelf.get(key)`, with one value per key column.
@@ -525,6 +547,19 @@ fn named_database(database: &str, error: RuntimeError) -> RuntimeError {
     }
 }
 
+/// What creates a declared table its database does not hold yet: the one
+/// wording, for a failed operation and for `corvid serve`'s refusal to
+/// start.
+pub const CREATE_TABLES_HINT: &str = "run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`";
+
+/// Whether a statement failed because its table is not in the database.
+/// SQLite says so in these words, and the Postgres bridge words its
+/// `undefined_table` failure the same way. A failure that already names
+/// its database is an outage, never this.
+fn is_missing_table(error: &RuntimeError) -> bool {
+    !matches!(error, RuntimeError::DatabaseFailed { .. }) && error.to_string().contains("no such table")
+}
+
 /// A table operation's failure, with its database named, and a missing
 /// table told the commands that create it.
 fn named(table: &TableRef<'_>, error: RuntimeError) -> RuntimeError {
@@ -532,11 +567,8 @@ fn named(table: &TableRef<'_>, error: RuntimeError) -> RuntimeError {
         return error;
     }
     let text = error.to_string();
-    let message = if text.contains("no such table") {
-        format!(
-            "table `{}` does not exist in its database yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`",
-            table.name
-        )
+    let message = if is_missing_table(&error) {
+        format!("table `{}` does not exist in its database yet; {CREATE_TABLES_HINT}", table.name)
     } else {
         text
     };
