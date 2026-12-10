@@ -134,32 +134,16 @@ fn int_arith(
     use BinaryOp::*;
     match op {
         Add if wrapping => Ok(a.wrapping_add(b)),
-        Add => a.checked_add(b).ok_or_else(|| overflow(span)),
         Sub if wrapping => Ok(a.wrapping_sub(b)),
-        Sub => a.checked_sub(b).ok_or_else(|| overflow(span)),
         Mul if wrapping => Ok(a.wrapping_mul(b)),
-        Mul => a.checked_mul(b).ok_or_else(|| overflow(span)),
-        Div => {
-            if b == 0 {
-                Err(InterpError::new(
-                    InterpErrorKind::Arithmetic("division by zero".into()),
-                    span,
-                ))
-            } else {
-                a.checked_div(b).ok_or_else(|| overflow(span))
-            }
-        }
-        Mod => {
-            if b == 0 {
-                Err(InterpError::new(
-                    InterpErrorKind::Arithmetic("modulo by zero".into()),
-                    span,
-                ))
-            } else {
-                Ok(a.wrapping_rem(b))
-            }
-        }
-        _ => unreachable!("non-arithmetic op routed here"),
+        // Checked arithmetic is one function, which the checker also
+        // evaluates constants with, so the two cannot disagree.
+        _ => match corvid_ast::checked_int_arith(op, a, b) {
+            Some(Ok(n)) => Ok(n),
+            Some(Err(corvid_ast::IntArithFault::Overflow)) => Err(overflow(span)),
+            Some(Err(fault)) => Err(InterpError::new(InterpErrorKind::Arithmetic(fault.describe().into()), span)),
+            None => unreachable!("non-arithmetic op routed here"),
+        },
     }
 }
 

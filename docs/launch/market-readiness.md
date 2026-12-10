@@ -80,7 +80,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [x] **21. `corvid replay` needs `--source`** Fixed 2026-12-09: a trace made by `corvid run`, on either tier, names its program by the way from the trace to the source, every replay mode reads it, and a divergence says the step, the trace line, what was recorded and what the run did. because interpreter traces do not record the source path, and a divergence prints a raw Rust debug struct.
 - [x] **22. `corvid contract ts-client --out client.ts` creates a directory named `client.ts`.** Fixed 2026-12-09: a value that reads as a file is refused with what to pass (`--out client`); nothing is written.
 - [x] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Fixed 2026-12-09: the formatter spaces the inside of a record's braces, as the docs do; a map's braces and empty braces stay closed. Pick one.
-- [ ] **24. Constant overflow (`9223372036854775807 + 1`) is caught only when run.** Covered by Phase 3 of the calc project; ticked there.
+- [x] **24. Constant overflow (`9223372036854775807 + 1`) is caught only when run.** Fixed 2026-12-10, as the first slice of Phase 3 of the calc project: `Int` arithmetic on constants that can never succeed (overflow, division or modulo by zero) is `E0268`, evaluated by the function the interpreter runs. Evaluating a `calc` on constant arguments is the rest of Phase 3.
 
 ### Install and release
 

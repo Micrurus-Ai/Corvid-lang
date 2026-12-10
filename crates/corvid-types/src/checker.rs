@@ -622,6 +622,9 @@ struct Checker<'a> {
     /// Declared return type of the currently-checked function-like.
     current_return: Option<Type>,
     in_agent_body: bool,
+    /// The agent being checked is `@wrapping`: its `Int` arithmetic wraps,
+    /// so constant arithmetic that would overflow is not a fault.
+    wrapping_arithmetic: bool,
     /// Nesting depth of `for`/`while` loops around the statement
     /// being checked — `break`/`continue` require depth > 0
     /// (slice 45k).
@@ -1061,6 +1064,7 @@ impl<'a> Checker<'a> {
             browser_field_types: HashMap::new(),
             current_return: None,
             in_agent_body: false,
+            wrapping_arithmetic: false,
             loop_depth: 0,
             untrusted_branch: None,
             pattern_untrusted: false,
@@ -1440,6 +1444,7 @@ mod traces;
 mod schedule_policy;
 mod decl_extern_c;
 mod decimal;
+mod constant_int;
 mod bytes;
 mod crypto_arguments;
 mod secrets;

@@ -147,7 +147,9 @@ fn short_circuit_or_evaluates_rhs_only_when_lhs_false() {
 #[test]
 fn short_circuit_or_skips_div_by_zero_on_rhs() {
     assert_parity_bool(
-        "agent sc() -> Bool:\n    return true or (1 / (3 - 3) == 0)\n",
+        // The divisor is a name: constant arithmetic that cannot succeed
+        // is a compile error, and this is about what runs.
+        "agent sc() -> Bool:\n    zero = 3 - 3\n    return true or (1 / zero == 0)\n",
         true,
     );
 }
@@ -155,7 +157,7 @@ fn short_circuit_or_skips_div_by_zero_on_rhs() {
 #[test]
 fn short_circuit_and_skips_div_by_zero_on_rhs() {
     assert_parity_bool(
-        "agent sc() -> Bool:\n    return false and (1 / (3 - 3) == 0)\n",
+        "agent sc() -> Bool:\n    zero = 3 - 3\n    return false and (1 / zero == 0)\n",
         false,
     );
 }
