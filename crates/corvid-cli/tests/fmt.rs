@@ -40,7 +40,7 @@ fn format_a_project_then_check_run_and_test_it() {
     assert!(cli(&["fmt"]).status.success());
     assert_eq!(
         fs::read_to_string(&math).unwrap(),
-        "public fn double(n: Int) -> Int:\r\n    return n * 2\r\n"
+        "public calc double(n: Int) -> Int:\r\n    return n * 2\r\n"
     );
     assert!(fs::read_to_string(&main)
         .unwrap()
