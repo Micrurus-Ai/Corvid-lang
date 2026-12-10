@@ -150,5 +150,5 @@ All tour demos type-check. 12 of 14 deliberately unsafe programs are rejected (a
 - **37:** five outside developers have to be found and asked; the protocol and the form can be written without them.
 - **40:** the outside reviewer is the owner's to choose and pay; the scope and threat-model notes can be written without one.
 - **48:** a hosted registry and a hosted playground are hosting decisions.
-- **25, long term:** bundling zig or LLD ships a third-party binary.
+- **25, long term:** bundling zig or LLD ships a third-party binary. The [proposal](../proposals/bundled-linker.md) is written (2026-12-09) and waits on five decisions: the order of platforms, macOS library stubs, where LLD comes from, the Windows toolchain, and download size.
 - **26:** a release is the owner's go-ahead each time.
