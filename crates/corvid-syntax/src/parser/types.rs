@@ -183,7 +183,7 @@ impl<'a> Parser<'a> {
                     "human" => Ok(WeakEffect::Human),
                     _ => Err(ParseError {
                         kind: ParseErrorKind::UnexpectedToken {
-                            got: format!("identifier `{name}`"),
+                            got: format!("the name `{name}`"),
                             expected: "`tool_call`, `llm`, `approve`, or `human`".into(),
                         },
                         span,

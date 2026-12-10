@@ -38,17 +38,21 @@ impl<'a> Parser<'a> {
         let mut roles = Vec::new();
         let mut delegation = None;
         let mut encryption = None;
+        // An item that fails to parse is skipped whole, with the lines
+        // nested under it, so they are never read as items of this block.
+        let item_depth = self.block_depth();
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
                 break;
             }
+            let item_start = self.pos;
             if self.peek_ident_is("provider") {
                 match self.parse_identity_provider() {
                     Ok(p) => providers.push(p),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_statement_boundary();
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -58,7 +62,7 @@ impl<'a> Parser<'a> {
                     Ok(p) => provisioning = Some(p),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_statement_boundary();
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -68,7 +72,7 @@ impl<'a> Parser<'a> {
                     Ok(s) => session = Some(s),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_statement_boundary();
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -78,7 +82,7 @@ impl<'a> Parser<'a> {
                     Ok(l) => linking = Some(l),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_statement_boundary();
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -88,7 +92,7 @@ impl<'a> Parser<'a> {
                     Ok(d) => delegation = Some(d),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_statement_boundary();
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -100,7 +104,7 @@ impl<'a> Parser<'a> {
                     Ok(item) => encryption = Some(item),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_statement_boundary();
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -110,7 +114,7 @@ impl<'a> Parser<'a> {
                     Ok(r) => roles = r,
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_statement_boundary();
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -202,39 +206,44 @@ impl<'a> Parser<'a> {
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
                 break;
             }
-            let (name, name_span) = self.expect_ident()?;
-            self.expect(TokKind::Colon, "`:` after a role name")?;
-            let raw = match self.peek().clone() {
-                TokKind::StringLit(s) => {
-                    self.bump();
-                    s
+            // One role that does not parse is reported and the rest are
+            // still read, so the block's other roles stay declared.
+            match self.parse_role() {
+                Ok(role) => roles.push(role),
+                Err(error) => {
+                    self.errors.push(error);
+                    self.sync_to_statement_boundary();
                 }
-                _ => {
-                    return Err(ParseError {
-                        kind: ParseErrorKind::UnexpectedToken {
-                            got: crate::parser::describe_token(self.peek()),
-                            expected: "a comma-separated permission string, e.g. `\"refund:write, user:read\"`".into(),
-                        },
-                        span: self.peek_span(),
-                    });
-                }
-            };
-            let permissions: Vec<String> = raw
-                .split(',')
-                .map(|p| p.trim().to_string())
-                .filter(|p| !p.is_empty())
-                .collect();
-            roles.push(RoleDecl {
-                name,
-                permissions,
-                span: name_span,
-            });
-            self.expect_newline()?;
+            }
         }
         if matches!(self.peek(), TokKind::Dedent) {
             self.bump();
         }
         Ok(roles)
+    }
+
+    /// One role: `name: "perm, perm"`.
+    fn parse_role(&mut self) -> Result<RoleDecl, ParseError> {
+        let (name, name_span) = self.expect_ident()?;
+        self.expect(TokKind::Colon, "`:` after a role name")?;
+        let raw = match self.peek().clone() {
+            TokKind::StringLit(s) => {
+                self.bump();
+                s
+            }
+            _ => {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: crate::parser::describe_token(self.peek()),
+                        expected: "a comma-separated permission string, e.g. `\"refund:write, user:read\"`".into(),
+                    },
+                    span: self.peek_span(),
+                });
+            }
+        };
+        let permissions: Vec<String> = raw.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+        self.expect_newline()?;
+        Ok(RoleDecl { name, permissions, span: name_span })
     }
 
     /// `provisioning:` sub-block (slice 52e). Both `first_login` and

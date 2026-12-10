@@ -331,7 +331,7 @@ impl<'a> Parser<'a> {
         if strictly != "strictly" {
             return Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
-                    got: format!("identifier `{strictly}`"),
+                    got: format!("the name `{strictly}`"),
                     expected: "`strictly` after `cites <param>`".into(),
                 },
                 span: strictly_span,
