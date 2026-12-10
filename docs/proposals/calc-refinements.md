@@ -1,6 +1,6 @@
 # A calc as a refinement: one rule, every tier
 
-Phase 2 of [pure functions as a headline feature](pure-functions-as-a-headline.md). Status: slice 1 built (2026-12-10); slices 2 to 6 to build.
+Phase 2 of [pure functions as a headline feature](pure-functions-as-a-headline.md). Status: slice 1 built, and the first half of slice 2 (a route's and an action's input) (2026-12-10); the rest of slice 2 and slices 3 to 6 to build.
 
 ## The problem
 

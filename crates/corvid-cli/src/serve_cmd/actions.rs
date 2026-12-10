@@ -111,7 +111,7 @@ pub(super) async fn answer_action(
             }
         }
         let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
-        let inputs = match decode_input(endpoint, headers, body, &types_by_id) {
+        let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
             Ok(inputs) => inputs,
             Err(refused) => return refused,
         };
@@ -140,7 +140,7 @@ pub(super) async fn answer_action(
         None
     };
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
-    let inputs = match decode_input(endpoint, headers, body, &types_by_id) {
+    let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
         Err(refused) => return refused,
     };
@@ -392,6 +392,7 @@ fn decode_input(
     headers: &axum::http::HeaderMap,
     body: &[u8],
     types_by_id: &HashMap<DefId, &IrType>,
+    rules: crate::action_calls::Rules<'_>,
 ) -> Result<Vec<Value>, Response> {
     let media_type = headers
         .get(axum::http::header::CONTENT_TYPE)
@@ -407,7 +408,7 @@ fn decode_input(
             } else {
                 serde_json::from_slice(body).map_err(|e| bad_request("invalid_json", &e.to_string()))?
             };
-            decode_json_input(endpoint, &json, types_by_id)
+            decode_json_input(endpoint, &json, types_by_id, rules)
                 .map_err(|refused| (StatusCode::BAD_REQUEST, Json(refused)).into_response())
         }
         "application/x-www-form-urlencoded" => {
@@ -416,7 +417,7 @@ fn decode_input(
             // The CSRF field is the form's, not the action's input; no
             // action input may take its name.
             given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
-            decode_text_input(endpoint, &given, types_by_id, "form").map_err(|refusal| match refusal {
+            decode_text_input(endpoint, &given, types_by_id, "form", rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
                 TextInputRefusal::Refused(detail) => bad_request("invalid_form", &detail),
             })

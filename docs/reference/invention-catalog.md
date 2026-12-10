@@ -1235,7 +1235,9 @@ type Order:
 
 Every `Order` built in code has a valid `sku`; a refused value stops the run with the field, the message and the value, and a constant that breaks the rule is a compile error. The rule is an ordinary calc, tested with `test` and callable from code.
 
-A rule is never skipped. A tier that cannot run a calc rule yet refuses by name: a native build, a value read from JSON, a parameter. They are being built in the slices of the proposal below.
+The rule also holds on what a route or an action receives, however it is called, by an assistant included: a refused value is `400` naming the field, the rule and the message.
+
+A rule is never skipped. A tier that cannot run a calc rule yet refuses by name: a native build, a tool's result, a model's reply, a table row, a parameter. They are being built in the slices of the proposal below.
 
 Spec: [pure functions as a headline feature](../proposals/pure-functions-as-a-headline.md), [calcs evaluated at compile time](../proposals/calcs-at-compile-time.md), [a calc as a refinement](../proposals/calc-refinements.md)
 Tour: `corvid tour --topic calc`

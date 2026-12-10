@@ -169,7 +169,7 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
             };
             let arguments = request["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
             let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
-            let inputs = match decode_json_input(&tool.endpoint, &arguments, &types_by_id) {
+            let inputs = match decode_json_input(&tool.endpoint, &arguments, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
                 Ok(inputs) => inputs,
                 Err(refused) => {
                     let detail = refused["detail"].as_str().unwrap_or("the input was refused").to_string();
@@ -364,7 +364,7 @@ async fn decide(
         return unknown();
     };
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
-    let inputs = match crate::action_calls::decode_json_input(&tool.endpoint, &pending.inputs, &types_by_id) {
+    let inputs = match crate::action_calls::decode_json_input(&tool.endpoint, &pending.inputs, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
         Err(refused) => {
             super::activity_log::refused(state, pending.activity.as_deref(), "its inputs no longer read as the action's");

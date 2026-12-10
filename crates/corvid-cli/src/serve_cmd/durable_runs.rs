@@ -482,7 +482,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
         }
     };
     let types_by_id: std::collections::HashMap<_, _> = state.ir.types.iter().map(|t| (t.id, t)).collect();
-    let inputs = match crate::action_calls::decode_json_input(&endpoint, &job.payload, &types_by_id) {
+    let inputs = match crate::action_calls::decode_json_input(&endpoint, &job.payload, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
         Err(refused) => {
             runs.end(&run.run, "failed", 400, &refused);

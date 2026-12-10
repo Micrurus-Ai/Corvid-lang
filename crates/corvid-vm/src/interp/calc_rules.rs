@@ -188,3 +188,32 @@ pub fn decode_holding_rules<E>(
     hold_decoded(ir, runtime, &decoded)?;
     Ok(Ok(decoded))
 }
+
+/// [`decode_holding_rules`] for a decode that gives several values at
+/// once, such as an action's inputs. `runtime` is the program's when the
+/// caller has one; a rule only computes, so without one a plain runtime
+/// is made, and only when the program has a rule to run.
+pub fn decode_all_holding_rules<E>(
+    ir: &corvid_ir::IrFile,
+    runtime: Option<&corvid_runtime::Runtime>,
+    decode: impl FnOnce() -> Result<Vec<Value>, E>,
+) -> Result<Result<Vec<Value>, E>, InterpError> {
+    let decoded = match corvid_public_json::leaving_calc_rules_to_the_caller(decode) {
+        Ok(values) => values,
+        Err(error) => return Ok(Err(error)),
+    };
+    if has_calc_rules(ir) {
+        let plain;
+        let runtime = match runtime {
+            Some(runtime) => runtime,
+            None => {
+                plain = corvid_runtime::Runtime::builder().build();
+                &plain
+            }
+        };
+        for value in &decoded {
+            hold_decoded(ir, runtime, value)?;
+        }
+    }
+    Ok(Ok(decoded))
+}
