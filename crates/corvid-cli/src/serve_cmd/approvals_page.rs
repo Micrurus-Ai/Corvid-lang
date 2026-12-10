@@ -115,7 +115,10 @@ pub(super) async fn decision_page(answer: Response, decided: &str) -> Response {
         Some(serde_json::Value::Null) | None => String::new(),
         Some(other) => other.to_string(),
     };
-    let (heading, detail) = if status.is_success() {
+    let (heading, detail) = if status.is_success() && text("status") == "not_needed" {
+        // The request ran without reaching what was to be approved.
+        ("No approval was needed".to_string(), format!("{}. It returned: {}", text("detail"), text("result")))
+    } else if status.is_success() {
         (decided.to_string(), text("result"))
     } else {
         let said = [text("detail"), text("error")].into_iter().find(|said| !said.is_empty());
