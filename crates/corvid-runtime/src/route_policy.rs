@@ -1,0 +1,158 @@
+//! A route's `requires` policy applied to a request's credentials: the one
+//! copy every Corvid server decides by (native callers NC-1,
+//! `docs/proposals/native-callers.md`).
+//!
+//! `corvid serve` calls it for each route and action, and a built server's
+//! route runner will call it too, so the two servers cannot decide
+//! differently. It takes the request's credentials as plain text and
+//! answers with the verified caller or a refusal; turning either into an
+//! HTTP answer is the server's part.
+//!
+//! The caller is always derived from a verified session or grant, never
+//! from anything else the request supplies. Roles are read fresh on every
+//! request, so a revoked role denies at once. Every decision is audited.
+
+use std::collections::HashMap;
+
+use corvid_ir::IrRoutePolicy;
+
+use crate::{
+    authorize_route, effective_permissions_for, verify_csrf_double_submit, AuthActor, CsrfRequestMethod, DelegationRecord, RouteAuthzOutcome,
+    RoutePolicyRequirement, SessionAuthRuntime,
+};
+
+/// A request the policy refuses: the HTTP status and the short public
+/// message its `{"error": ...}` body carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicyRefusal {
+    pub status: u16,
+    pub message: &'static str,
+}
+
+impl PolicyRefusal {
+    const UNAUTHENTICATED: Self = Self { status: 401, message: "authentication required" };
+    const CSRF_FAILED: Self = Self { status: 403, message: "csrf validation failed" };
+    const AUTHORIZATION_FAILED: Self = Self { status: 403, message: "authorization failed" };
+    const INSUFFICIENT_AUTHORITY: Self = Self { status: 403, message: "insufficient authority" };
+    const GRANT_REFUSED: Self = Self { status: 401, message: "the grant is unknown, expired or revoked" };
+}
+
+/// The verified caller a handler receives: the person, the roles they hold
+/// now, and the permissions those roles give.
+#[derive(Debug, Clone)]
+pub struct AuthorizedCaller {
+    pub actor: AuthActor,
+    pub roles: Vec<String>,
+    pub permissions: Vec<String>,
+}
+
+/// What a session caller presents: the session cookie, and the CSRF cookie
+/// and header a state-changing request must carry.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SessionCredentials<'a> {
+    pub session: Option<&'a str>,
+    pub csrf_cookie: Option<&'a str>,
+    pub csrf_header: Option<&'a str>,
+}
+
+/// A compact, redacted summary of what a route requires, for the audit
+/// event: `authenticated, role:admin, permission:refund:write`.
+pub fn requirement_summary(policy: &IrRoutePolicy) -> String {
+    let mut parts = Vec::new();
+    if policy.authenticated {
+        parts.push("authenticated".to_string());
+    }
+    for role in &policy.roles {
+        parts.push(format!("role:{role}"));
+    }
+    for permission in &policy.permissions {
+        parts.push(format!("permission:{permission}"));
+    }
+    parts.join(", ")
+}
+
+/// A session caller, checked against `policy`:
+/// 1. the session cookie resolves, which checks expiry, revocation and the
+///    person's tenant;
+/// 2. a state-changing `method` carries a matching CSRF double-submit
+///    token;
+/// 3. and 4. as [`authorize_actor`].
+#[allow(clippy::too_many_arguments)]
+pub fn enforce_session(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    csrf_secret: &[u8],
+    policy: &IrRoutePolicy,
+    method: &str,
+    route_path: &str,
+    credentials: SessionCredentials<'_>,
+    trace: &str,
+    at: u64,
+) -> Result<AuthorizedCaller, PolicyRefusal> {
+    let summary = requirement_summary(policy);
+    let deny_401 = || {
+        let _ = auth.record_authorization_decision(route_path, None, None, &summary, false, trace);
+        PolicyRefusal::UNAUTHENTICATED
+    };
+    let Some(token) = credentials.session else { return Err(deny_401()) };
+    let actor = match auth.resolve_session_cookie(token, trace, at) {
+        Ok(resolution) => resolution.actor,
+        Err(_) => return Err(deny_401()),
+    };
+    if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
+        && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
+    {
+        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), &summary, false, trace);
+        return Err(PolicyRefusal::CSRF_FAILED);
+    }
+    authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace)
+}
+
+/// A caller presenting a delegation grant (`Authorization: Bearer`, B11):
+/// the grant must be live and its person must still exist in its tenant;
+/// then the person's own authority is checked as a session caller's is. A
+/// bearer token is not an ambient credential, so no CSRF check applies.
+pub fn enforce_grant(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    policy: &IrRoutePolicy,
+    route_path: &str,
+    token: &str,
+    trace: impl FnOnce() -> String,
+    at: u64,
+) -> Result<(AuthorizedCaller, DelegationRecord), PolicyRefusal> {
+    let grant = match auth.resolve_delegation(token, at) {
+        Ok(Some(grant)) if grant.is_live(at) => grant,
+        _ => return Err(PolicyRefusal::GRANT_REFUSED),
+    };
+    let actor = match auth.get_actor(&grant.actor_id) {
+        Ok(Some(actor)) if actor.tenant_id == grant.tenant_id => actor,
+        _ => return Err(PolicyRefusal::GRANT_REFUSED),
+    };
+    let summary = requirement_summary(policy);
+    let caller = authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, &trace())?;
+    Ok((caller, grant))
+}
+
+/// Steps 3 and 4 for a caller already verified by a session or a grant:
+/// the person's roles are read fresh and checked against `policy`, the
+/// decision is audited, and the caller is answered with their permissions.
+pub fn authorize_actor(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    actor: AuthActor,
+    policy: &IrRoutePolicy,
+    route_path: &str,
+    summary: &str,
+    trace: &str,
+) -> Result<AuthorizedCaller, PolicyRefusal> {
+    let roles = auth.actor_roles(&actor.id).map_err(|_| PolicyRefusal::AUTHORIZATION_FAILED)?;
+    let requirement = RoutePolicyRequirement { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
+    let allowed = !matches!(authorize_route(&roles, role_permissions, &requirement), RouteAuthzOutcome::Denied(_));
+    let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, allowed, trace);
+    if !allowed {
+        return Err(PolicyRefusal::INSUFFICIENT_AUTHORITY);
+    }
+    let permissions = effective_permissions_for(&roles, role_permissions);
+    Ok(AuthorizedCaller { actor, roles, permissions })
+}
