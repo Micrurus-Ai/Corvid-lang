@@ -35,6 +35,10 @@ pub struct Checked {
     pub warnings: Vec<TypeWarning>,
     /// Stream widget markup compiled for a checked std:ui.stream call, keyed by its callee span.
     pub stream_views: HashMap<Span, String>,
+    /// The record each blank form, `form_for(target, label)`, draws its
+    /// controls from, keyed by the callee's span: the one resolution of
+    /// the target, which lowering reads and never repeats.
+    pub blank_forms: HashMap<Span, DefId>,
     /// Qualified calls that resolved across a `.cor` import boundary,
     /// keyed by the `alias.member` callee expression span. IR lowering
     /// consumes this to emit a direct call to the imported declaration
@@ -495,6 +499,7 @@ fn typecheck_with_everything(
         errors: c.errors,
         warnings: c.warnings,
         stream_views: c.stream_views,
+        blank_forms: c.blank_forms,
         imported_calls: c.imported_calls,
         grounded_coercion_sites: c.grounded_coercion_sites,
         confidence_conversion_sites: c.confidence_conversion_sites,
@@ -520,6 +525,7 @@ struct Checker<'a> {
     /// retires a family at once.
     inside_retired: bool,
     stream_views: HashMap<Span, String>,
+    blank_forms: HashMap<Span, DefId>,
     imported_calls: HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7): every value-expression
     /// span where the legacy `Grounded<T> -> T` rule fired during
@@ -1030,6 +1036,7 @@ impl<'a> Checker<'a> {
             warnings: Vec::new(),
             inside_retired: false,
             stream_views: HashMap::new(),
+            blank_forms: HashMap::new(),
             imported_calls: HashMap::new(),
             grounded_coercion_sites: HashSet::new(),
             unsourced_operands: HashMap::new(),

@@ -256,6 +256,13 @@ pub enum BuiltinMethodKind {
     /// `form_for(action, initial: Record, submit_label: String) -> String`
     /// (B10-2b-5): the receiver is the action's path, `/actions/<name>`.
     ActionForm,
+    /// `form_for(target: String, submit_label: String) -> String`: the
+    /// route's form with nothing filled in. The first argument is the
+    /// input record's definition id, from the checker.
+    BlankRouteForm,
+    /// `form_for(action, submit_label: String) -> String`: the action's
+    /// form with nothing filled in; receiver and first argument as above.
+    BlankActionForm,
     /// `button_for(action, value, submit_label: String) -> String`
     /// (B10-2b-5): the receiver is the action's path; the third argument
     /// names the field a single-value input travels in (empty when the
