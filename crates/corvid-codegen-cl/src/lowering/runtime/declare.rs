@@ -217,6 +217,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let route_streamed = declare_word_import("corvid_route_streamed", 5)?;
     // corvid_route_actor(plan, len, typeinfos) -> the verified caller (NC-2).
     let route_actor = declare_word_import("corvid_route_actor", 3)?;
+    // corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0 (NC-4a).
+    let action_check_caller = declare_word_import("corvid_action_check_caller", 5)?;
     let route_answered = declare_word_import("corvid_route_answered", 5)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
@@ -1247,6 +1249,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         arith_held: Default::default(),
         line_starts: Vec::new(),
         module_agents: Default::default(),
+        action_policies: Default::default(),
+        action_check_caller,
         line_known: Default::default(),
         library_arithmetic_failed: library_arithmetic_failed_id,
         library_index_failed: library_index_failed_id,

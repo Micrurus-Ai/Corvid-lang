@@ -94,6 +94,27 @@ pub fn requirement_summary(policy: &IrRoutePolicy) -> String {
     parts.join(", ")
 }
 
+/// What a caller with `roles` and `permissions` lacks of an action's
+/// `requires`, as a phrase (``role `admin` ``, ``permission `refund` ``), or
+/// `None` when they hold it all. The check every call of an action that
+/// takes a `Caller` makes, on the interpreter and in native code (shared
+/// actions B10, native callers NC-4a).
+pub fn missing_authority(policy: &IrRoutePolicy, roles: &[String], permissions: &[String]) -> Option<String> {
+    policy
+        .roles
+        .iter()
+        .find(|role| !roles.contains(role))
+        .map(|role| format!("role `{role}`"))
+        .or_else(|| policy.permissions.iter().find(|permission| !permissions.contains(permission)).map(|permission| format!("permission `{permission}`")))
+}
+
+/// Why a call of `action` stopped: its caller lacks `missing`, the phrase
+/// [`missing_authority`] gives. The interpreter and native code say it
+/// alike.
+pub fn lacks_authority(action: &str, caller: &str, missing: &str) -> String {
+    format!("action `{action}` requires {missing}, which caller `{caller}` does not hold")
+}
+
 /// A session caller, checked against `policy`:
 /// 1. the session cookie resolves, which checks expiry, revocation and the
 ///    person's tenant;
@@ -183,6 +204,16 @@ pub fn authorize_actor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caller_lacks_the_first_role_or_permission_it_does_not_hold() {
+        let requires = IrRoutePolicy { authenticated: true, roles: vec!["editor".into()], permissions: vec!["board.edit".into()] };
+        let held = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+        assert_eq!(missing_authority(&requires, &held(&["editor"]), &held(&["board.edit"])), None);
+        assert_eq!(missing_authority(&requires, &held(&[]), &held(&["board.edit"])).as_deref(), Some("role `editor`"));
+        assert_eq!(missing_authority(&requires, &held(&["editor"]), &held(&[])).as_deref(), Some("permission `board.edit`"));
+        assert_eq!(lacks_authority("promote", "bob", "role `editor`"), "action `promote` requires role `editor`, which caller `bob` does not hold");
+    }
 
     #[test]
     fn a_cookie_is_read_by_its_exact_name() {

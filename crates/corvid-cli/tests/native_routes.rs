@@ -265,6 +265,9 @@ fn a_route_native_code_cannot_run_yet_is_refused_at_build_by_name() {
     let source = write_program(
         dir.path(),
         r#"
+action ping() -> String requires anyone:
+    return "pong"
+
 traces: none
 
 server hooks:
@@ -283,6 +286,7 @@ server hooks:
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("route `POST /hooks`"), "{said}");
     assert!(said.contains("`Bytes` body"), "{said}");
+    assert!(said.contains("action `ping`") && said.contains("POST /actions/ping") && said.contains("NC-4b"), "an action is refused by name until a built server serves it: {said}");
     assert!(said.contains("corvid serve"), "{said}");
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }

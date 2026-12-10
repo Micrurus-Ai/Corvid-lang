@@ -445,11 +445,11 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
 }
 
 fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_runner: bool) -> Result<(), NotNativeReason> {
-    // A built server's route runner verifies a route handler's `actor`
-    // against the session store before the handler runs (native callers
-    // NC-2), so that parameter is not refused as an unchecked `Caller`.
-    let route_handlers: std::collections::HashSet<&str> =
-        if route_runner { ir.servers.iter().flat_map(|server| &server.routes).map(|route| route.handler_agent.as_str()).collect() } else { Default::default() };
+    // In a built server's route runner, a `Caller` is either a route
+    // handler's `actor`, verified against the session store before the
+    // handler runs (native callers NC-2), or an action's, held against the
+    // action's `requires` on entry (NC-4a), so none is refused there. Any
+    // other build still refuses one: its host could pass any caller.
     // The program native lowering compiles: failing `match` arms lifted
     // into agents of their own, so the outage plan judges the same IR.
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
@@ -521,8 +521,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         }
     }
     for agent in &ir.agents {
-        let verified_actor = |p: &corvid_ir::IrParam| route_handlers.contains(agent.name.as_str()) && p.name == "actor";
-        if agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty) && !verified_actor(p)) {
+        if !route_runner && agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
             return Err(NotNativeReason::CallerNotNative { agent: agent.name.clone() });
         }
         if agent.params.iter().map(|p| &p.ty).chain(std::iter::once(&agent.return_ty))

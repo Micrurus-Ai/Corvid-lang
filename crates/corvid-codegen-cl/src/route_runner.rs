@@ -100,6 +100,12 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
             Err(reason) => refused.push(format!("route `{label}`: {reason}")),
         }
     }
+    // `corvid serve` answers `POST /actions/<name>` for every action. A
+    // built server does not serve them yet, so it refuses the program by
+    // name rather than answer 404 where serve runs the action.
+    for action in &ir.actions {
+        refused.push(format!("action `{}`: `POST /actions/{}` runs under `corvid serve` only for now (native callers NC-4b)", action.name, action.name));
+    }
     if refused.is_empty() {
         Ok(routes)
     } else {

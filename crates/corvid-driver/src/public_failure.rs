@@ -62,9 +62,7 @@ fn interp_failure(kind: &InterpErrorKind) -> PublicFailure {
         InterpErrorKind::ApprovalDenied(_) | InterpErrorKind::Runtime(RuntimeError::ApprovalDenied { .. }) => {
             PublicFailure::new(403, "approval_denied", "an approval this request needed was denied")
         }
-        InterpErrorKind::CallerLacksAuthority { .. } => {
-            PublicFailure::new(403, "insufficient_authority", "an action this request called requires authority the caller does not hold")
-        }
+        InterpErrorKind::CallerLacksAuthority { .. } => typed(TypedStop::InsufficientAuthority),
         InterpErrorKind::Runtime(RuntimeError::ReplayDivergence(_)) => PublicFailure::new(
             500,
             "replay_divergence",

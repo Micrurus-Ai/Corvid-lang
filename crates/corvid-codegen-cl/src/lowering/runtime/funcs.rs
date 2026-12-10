@@ -332,6 +332,11 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub line_starts: Vec<u32>,
     /// The agents whose spans are in another file (`IrFile::agent_sources`).
     pub module_agents: std::collections::HashSet<String>,
+    /// Each action agent's name and `requires`, as JSON, for the check an
+    /// action that takes a `Caller` makes on entry (native callers NC-4a).
+    pub action_policies: HashMap<DefId, String>,
+    /// corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
+    pub action_check_caller: FuncId,
     /// Whether the agent being lowered has its spans in the root file,
     /// so a line can be read from `line_starts`.
     pub line_known: std::cell::Cell<bool>,
