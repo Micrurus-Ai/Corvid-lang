@@ -148,7 +148,7 @@ impl Approver for QueueApprover {
                 risk_level: self.policy.risk_level.clone(),
                 trace_id: format!("serve-trace-{approval_id}"),
             };
-            match self.queue.create(create) {
+            match self.queue.create_with_arguments(create, &req.args) {
                 Ok(_record) => Err(RuntimeError::ApprovalQueued { approval_id }),
                 Err(e) => Err(RuntimeError::ApprovalFailed(format!(
                     "approval queue create failed: {e}"

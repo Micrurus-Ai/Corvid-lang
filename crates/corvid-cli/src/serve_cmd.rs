@@ -2250,28 +2250,29 @@ async fn list_approvals(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    match state.approval_queue.list_by_tenant(&actor.tenant_id) {
-        Ok(records) => {
-            let entries: Vec<serde_json::Value> = records
-                .iter()
-                .filter(|r| r.status == "pending")
-                .map(|r| {
-                    serde_json::json!({
-                        "id": r.id,
-                        "action": r.action,
-                        "status": r.status,
-                        "tenant_id": r.tenant_id,
-                        "requester_actor_id": r.requester_actor_id,
-                        "created_ms": r.created_ms,
-                    })
-                })
-                .collect();
-            (
-                StatusCode::OK,
-                Json(serde_json::json!({ "approvals": entries })),
-            )
-                .into_response()
-        }
+    // What is to be approved is listed with its arguments, not only its
+    // name. Arguments that cannot be read fail the listing: a reviewer is
+    // never shown a request with them silently left out.
+    let listed = state.approval_queue.list_by_tenant(&actor.tenant_id).and_then(|records| {
+        records
+            .iter()
+            .filter(|r| r.status == "pending")
+            .map(|r| {
+                Ok(serde_json::json!({
+                    "id": r.id,
+                    "action": r.action,
+                    "arguments": state.approval_queue.arguments(&r.tenant_id, &r.id)?,
+                    "status": r.status,
+                    "tenant_id": r.tenant_id,
+                    "requester_actor_id": r.requester_actor_id,
+                    "created_ms": r.created_ms,
+                    "expires_ms": r.expires_ms,
+                }))
+            })
+            .collect::<Result<Vec<serde_json::Value>, corvid_runtime::RuntimeError>>()
+    });
+    match listed {
+        Ok(entries) => (StatusCode::OK, Json(serde_json::json!({ "approvals": entries }))).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({
@@ -2646,8 +2647,15 @@ async fn get_approval(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    match state.approval_queue.get(&id) {
-        Ok(Some(record)) if record.tenant_id == actor.tenant_id => {
+    let found = state.approval_queue.get(&id).and_then(|record| match record {
+        Some(record) if record.tenant_id == actor.tenant_id => {
+            let arguments = state.approval_queue.arguments(&record.tenant_id, &record.id)?;
+            Ok(Some((record, arguments)))
+        }
+        _ => Ok(None),
+    });
+    match found {
+        Ok(Some((record, arguments))) => {
             // 33Q2 — surface the captured `last_handler_error` (if any)
             // from the held request so a reviewer probing why an
             // approval is still `pending` after they POSTed /approve
@@ -2657,6 +2665,7 @@ async fn get_approval(
             let mut body = serde_json::json!({
                 "id": record.id,
                 "action": record.action,
+                "arguments": arguments,
                 "status": record.status,
                 "tenant_id": record.tenant_id,
                 "requester_actor_id": record.requester_actor_id,
@@ -2669,7 +2678,7 @@ async fn get_approval(
             }
             (StatusCode::OK, Json(body)).into_response()
         }
-        Ok(Some(_)) | Ok(None) => (
+        Ok(None) => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "approval_not_found", "id": id })),
         )
