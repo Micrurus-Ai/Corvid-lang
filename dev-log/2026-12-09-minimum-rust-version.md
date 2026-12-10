@@ -12,7 +12,7 @@ So the floor is 1.89, and it is a dependency's, not our code's.
 **What changed.**
 
 - `rust-version = "1.89"`, with a comment saying where the number comes from.
-- **The release compiler is unchanged, and now named.** `install/build_linux_release.sh` builds the Linux binaries in the Docker image of the declared `rust-version`. Lowering the floor alone would have quietly built the next Linux release with a compiler seventeen months older than today's. The script now takes `CORVID_RELEASE_RUST`, and the release workflow sets it to `1.98`: the floor says what builds, the release says what is shipped.
+- **The release compiler is unchanged, and now named.** `install/build_linux_release.sh` builds the Linux binaries in the Docker image of the declared `rust-version`. Lowering the floor alone would have quietly built the next Linux release with a compiler more than a year older than the one it uses today. The script now takes `CORVID_RELEASE_RUST`, and the release workflow sets it to `1.98`: the floor says what builds, the release says what is shipped.
 - **The floor stays tested** by a check that already existed: the pull-request release archive check calls the same script with no override, so every pull request builds the release feature set with exactly the declared minimum.
 
 **Found.** The floor and the release compiler were one number. That was deliberate (a dependency that needs a newer Rust fails in the pull-request check), but it meant the floor could not be lowered without changing what ships. They are two decisions now.
