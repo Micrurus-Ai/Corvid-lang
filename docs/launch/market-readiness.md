@@ -104,6 +104,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **34. About 250 `unwrap()` calls in runtime production code**, mostly `lock().unwrap()`. A poisoned lock crashes the user's program. Return errors or recover.
 - [ ] **35. Dozens of `#[path = "..."]` module attributes.** Use Rust's standard module layout.
 - [ ] **36. Repository root clutter**: `ROADMAP.md` (826 KB), `dev-log.md` (1.5 MB), `learnings.md` (521 KB). Move history into folders and keep short indexes in the root. `FEATURES.md` is stale: it says v0.2 is "in progress" and shows v0.1 test counts. Also stale, found 2026-12-09: the README's package-manager section says no manifest exists yet, while Homebrew and Scoop manifests have been published since v0.2.0; rewrite it from what each manager installs today.
+- [ ] **36a. Deep recursion overflows the interpreter's stack.** Found 2026-12-10 while adding a step budget: a recursion about 150 calls deep killed a test thread, and a deeper one would end `corvid run --target interp` with a crash instead of an error. Stronger: a recursion limit that fails with a typed error naming the call, on a stack sized for it, as the budgeted evaluation now has.
 
 ## Part B: market-readiness checks
 

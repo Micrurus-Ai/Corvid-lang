@@ -23,6 +23,7 @@ mod prompt;
 mod replay;
 #[path = "interp/run_validate.rs"]
 mod run_validate;
+mod constant_eval;
 #[path = "interp/parallel_arms.rs"]
 mod parallel_arms;
 #[path = "interp/stmt.rs"]
@@ -60,6 +61,7 @@ pub use run_validate::{
     run_agent_with_env,
 };
 pub use tables::WrittenKeys;
+pub use constant_eval::evaluate_constant;
 pub use rekey::{rekey_table, RekeyOutcome};
 pub use undo::{undo_changes, UndoOutcome};
 pub use test_runner::{
@@ -105,6 +107,11 @@ enum ExprFlow {
     Value(Value),
     Propagate(Value),
 }
+
+/// The deepest a budgeted evaluation may nest calls. Counted, like the
+/// steps, so it does not depend on the machine; low enough that the
+/// interpreter's own stack is never what stops a recursive calc.
+pub(super) const BUDGETED_CALL_DEPTH: u32 = 200;
 
 impl ExprFlow {
     fn into_value(self) -> Result<Value, Value> {
@@ -168,6 +175,18 @@ struct Interpreter<'ir> {
     /// Run-scoped by design — wall-clock cooldowns would break
     /// replay determinism.
     breaker_state: Arc<std::sync::Mutex<HashMap<String, u64>>>,
+    /// How many more expressions this evaluation may evaluate, shared
+    /// with the agents and calcs it calls. `None`, as for every run of a
+    /// program, is no limit. The compiler sets one when it evaluates a
+    /// constant expression, so a calc that loops stops the evaluation
+    /// and never the compiler (`constant_eval`).
+    step_budget: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// How many calls deep this interpreter is, counted only under a
+    /// step budget. Each call nests the host's own stack, so a calc that
+    /// recurses a hundred thousand deep would overflow it long before a
+    /// step budget ran out. A budgeted evaluation stops at
+    /// [`BUDGETED_CALL_DEPTH`] instead, with the budget's own error.
+    call_depth: u32,
     runtime: &'ir Runtime,
     local_names: HashMap<LocalId, String>,
     stepper: Option<StepController>,
@@ -248,6 +267,8 @@ impl<'ir> Interpreter<'ir> {
             connector_ops_by_id,
             mock_tools: HashMap::new(),
             breaker_state: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            step_budget: None,
+            call_depth: 0,
             waiting_on: Arc::new(std::sync::Mutex::new(None)),
             runtime,
             local_names: HashMap::new(),
@@ -342,6 +363,7 @@ impl<'ir> Interpreter<'ir> {
     ) -> Result<Value, InterpError> {
         let mut sub = Interpreter::new(self.ir, self.runtime);
         sub.mock_tools = self.mock_tools.clone();
+        sub.step_budget = self.step_budget.clone();
         sub.bind_ir_params(name, &mock.params, args, span)?;
         // A mock for a streaming prompt or tool yields its items, so its
         // body runs as a stream's producer, as a streaming agent's does,
@@ -529,6 +551,7 @@ impl<'ir> Interpreter<'ir> {
             )
         })?;
         let mut sub = Interpreter::new(self.ir, self.runtime);
+        sub.step_budget = self.step_budget.clone();
         sub.bind_ir_params(callee_name, &tool.params, arg_values, span)?;
         match sub.eval_expr(mock_expr).await?.into_value() {
             Ok(value) => {
@@ -757,6 +780,16 @@ impl<'ir> Interpreter<'ir> {
         &'a mut self,
         expr: &'a IrExpr,
     ) -> futures::future::BoxFuture<'a, Result<ExprFlow, InterpError>> {
+        // An evaluation with a step budget spends one step here, and stops
+        // when none is left. A run of a program has no budget.
+        if let Some(budget) = &self.step_budget {
+            use std::sync::atomic::Ordering;
+            let left = budget.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1));
+            if left.is_err() {
+                let span = expr.span;
+                return Box::pin(async move { Err(InterpError::new(InterpErrorKind::StepLimit, span)) });
+            }
+        }
         // Poll only the selected expression's future at each recursion level.
         // One async match reserves stack space for unrelated variants as well.
         macro_rules! dispatch {
@@ -2542,6 +2575,13 @@ impl<'ir> Interpreter<'ir> {
                 let mut sub = Interpreter::new(self.ir, self.runtime);
                 sub.mock_tools = self.mock_tools.clone();
                 sub.breaker_state = Arc::clone(&self.breaker_state);
+                sub.step_budget = self.step_budget.clone();
+                if sub.step_budget.is_some() {
+                    sub.call_depth = self.call_depth + 1;
+                    if sub.call_depth > BUDGETED_CALL_DEPTH {
+                        return Err(InterpError::new(InterpErrorKind::StepLimit, span));
+                    }
+                }
                 sub.waiting_on = Arc::clone(&self.waiting_on);
                 // Propagate the `parallel` arm's reversibility + cancel
                 // flags into sub-agent calls (slice 52d-2), so an arm
@@ -2611,6 +2651,7 @@ impl<'ir> Interpreter<'ir> {
                 })?;
                 let mut sub = Interpreter::new(self.ir, self.runtime);
                 sub.mock_tools = self.mock_tools.clone();
+                sub.step_budget = self.step_budget.clone();
                 sub.waiting_on = Arc::clone(&self.waiting_on);
                 sub.bind_ir_params(callee_name, &fixture.params, arg_values, span)?;
                 sub.eval_block(&fixture.body)

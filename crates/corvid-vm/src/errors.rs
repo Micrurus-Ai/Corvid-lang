@@ -63,7 +63,9 @@ impl InterpErrorKind {
             Self::Timeout { .. } => Some(FailureKind::Timeout),
             Self::UnusableReply(_) => Some(FailureKind::Unusable),
             Self::Runtime(error) => error.outage_kind(),
-            Self::UndefinedLocal(_)
+            // A spent step budget is never an outage: `try` must not catch it.
+            Self::StepLimit
+            | Self::UndefinedLocal(_)
             | Self::TypeMismatch { .. }
             | Self::UnknownField { .. }
             | Self::Arithmetic(_)
@@ -90,6 +92,10 @@ impl InterpErrorKind {
 #[derive(Debug, Clone)]
 pub enum InterpErrorKind {
     Timeout { milliseconds: u64 },
+    /// An evaluation given a step budget used all of it. Only the
+    /// compiler sets one, to evaluate a constant expression; it reads this
+    /// as "not known while compiling", never as a failure of the program.
+    StepLimit,
     /// A local was referenced that has no binding in the current env.
     /// Reaching this typically means the resolver / IR lowering are out
     /// of sync with the interpreter.
@@ -225,6 +231,7 @@ impl fmt::Display for InterpErrorKind {
                 write!(f, "approval denied for action `{action}`")
             }
             Self::Timeout { milliseconds } => write!(f, "timed out after {milliseconds}ms"),
+            Self::StepLimit => write!(f, "the evaluation used its whole step budget"),
             Self::CallerLacksAuthority { action, caller, missing } => {
                 write!(f, "action `{action}` requires {missing}, which caller `{caller}` does not hold")
             }
