@@ -1,6 +1,6 @@
 # Native route handlers
 
-**Status:** proposed 2026-12-09 by the Mac session; NR-1, NR-2, NR-3 and NR-4a shipped 2026-12-09. No grammar change. Takes up the roadmap item "No route handler runs natively", filed while scoping NS-6c (a route that serves a stream natively), which waits on it.
+**Status:** proposed 2026-12-09 by the Mac session; NR-1 to NR-4a shipped 2026-12-09, NR-4b 2026-12-10. No grammar change. Takes up the roadmap item "No route handler runs natively", filed while scoping NS-6c (a route that serves a stream natively), which waits on it.
 
 ## The problem
 
@@ -87,9 +87,9 @@ curl 127.0.0.1:8080/orders/7?status=late     # the same JSON corvid serve answer
   - a refused route named at build.
 - [x] NR-2. Request bodies on POST, PUT and PATCH: JSON and forms, decoded by the body type's plan. The wrapper already checks CSRF on unsafe methods.
 - [x] NR-3. Per-request traces (`Corvid-Run`), as serve records them.
-- [ ] NR-4. A route that serves a stream, as SSE: NS-6c. Designed 2026-12-09 in "A route that serves a stream (NR-4)" below, in two slices:
+- [x] NR-4. A route that serves a stream, as SSE: NS-6c. Designed 2026-12-09 in "A route that serves a stream (NR-4)" below, in two slices:
   - [x] NR-4a. Done 2026-12-09. Items, the end and an untyped stop, with every route whose stream can stop for a typed reason refused at build by name.
-  - [ ] NR-4b. Typed stops: a budget, a token limit, a confidence floor and a timeout answer the codes `corvid serve` gives, and NR-4a's refusal is lifted.
+  - [x] NR-4b. Done 2026-12-10. Typed stops: a budget, a token limit, a confidence floor and a timeout answer the codes `corvid serve` gives, and NR-4a's refusal is lifted.
 - Filed, waiting on native callers: `requires` and sessions, `@approval`, actions.
 
 ## A route that serves a stream (NR-4)
