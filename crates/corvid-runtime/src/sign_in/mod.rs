@@ -11,6 +11,7 @@
 //!   block, which the sign-in routes read.
 //! - [`answers`] — the login, callback, logout and session routes' answers,
 //!   without HTTP types.
+//! - [`renewal`] — renewing a person's kept provider tokens.
 
 pub mod pkce;
 pub mod provider;
@@ -18,3 +19,4 @@ pub mod identity;
 pub mod net;
 pub mod context;
 pub mod answers;
+pub mod renewal;
