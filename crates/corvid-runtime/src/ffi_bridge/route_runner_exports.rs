@@ -52,10 +52,12 @@ pub const UNAUTHENTICATED_EXIT: i32 = 4;
 /// the server answers 403 with what the runner printed (NC-2).
 pub const FORBIDDEN_EXIT: i32 = 5;
 
-/// The exit status of a sign-in answer: the runner printed a
+/// The exit status of an answer envelope: the runner printed a
 /// `SignInAnswer` as one JSON envelope, whose status, `Location`,
-/// `Set-Cookie`s and body the server relays (native callers NC-3b).
-pub const SIGN_IN_EXIT: i32 = 6;
+/// `Set-Cookie`s and body the server relays. A sign-in route answers with
+/// one (native callers NC-3b), and so does a route that stopped on a limit
+/// the program declared, with that stop's own code.
+pub const ANSWER_EXIT: i32 = 6;
 
 /// The start of the line on standard error that tells the server the run's
 /// id. The server takes it out of what it logs.
@@ -180,6 +182,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         None => HashMap::new(),
     };
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
+    ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
     let label = table.routes[route].route.clone();
     let caller = table.routes[route].policy.as_ref().map(|policy| authorize(&table, policy, &label));
     if REQUEST.set(Request { route, path, query, table, caller }).is_err() {
@@ -236,7 +239,7 @@ fn check_sign_in(table: &RouteTable) -> ! {
 
 /// Answer one sign-in request through the sign-in answers `corvid serve`
 /// gives (`corvid_runtime::sign_in::answers`), print the answer as one
-/// JSON envelope, and end the run with [`SIGN_IN_EXIT`].
+/// JSON envelope, and end the run with [`ANSWER_EXIT`].
 fn answer_sign_in(table: &RouteTable) -> ! {
     use crate::sign_in::answers;
     let mut line = String::new();
@@ -265,7 +268,7 @@ fn answer_sign_in(table: &RouteTable) -> ! {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(envelope.as_bytes());
     let _ = out.flush();
-    std::process::exit(SIGN_IN_EXIT)
+    std::process::exit(ANSWER_EXIT)
 }
 
 /// The credentials a signed-in route's request carries, on the first line
@@ -550,25 +553,45 @@ static STREAMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// Whether the stream's terminal event is written; the first answer wins.
 static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Answer a stream route's stop before the program ends (native route
-/// handlers NR-4b): a declared limit the program reached, `typed`, with
-/// its own code and sentence, as `corvid serve` answers it, and any other
-/// failure as `handler_failed`. A run that is not streaming a route
-/// answers nothing.
-pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) {
+/// Answer a route's stop before the program ends: a declared limit the
+/// program reached, `typed`, with its own code and sentence, as `corvid
+/// serve` answers it. A stream answers it, or any other failure as
+/// `handler_failed`, with its `failed` event (native route handlers NR-4b);
+/// another route answers a typed stop with an answer envelope, and gives
+/// the exit status the run ends with. A run that serves no route answers
+/// nothing.
+pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) -> Option<i32> {
     use std::sync::atomic::Ordering;
-    if !STREAMING.load(Ordering::Acquire) {
-        return;
+    if STREAMING.load(Ordering::Acquire) {
+        let body = match typed {
+            Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
+            None => {
+                let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
+                json!({ "error": error, "detail": detail })
+            }
+        };
+        end_stream(crate::route_stream_events::FAILED, &body.to_string());
+        return None;
     }
-    let body = match typed {
-        Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
-        None => {
-            let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
-            json!({ "error": error, "detail": detail })
-        }
+    // A route's run that stops on a limit the program declared answers with
+    // that stop's status, code and sentence, as serve answers it, rather
+    // than as a failure the mapping has no code for.
+    let stop = typed.filter(|_| ROUTE_RUNNER.load(Ordering::Acquire))?;
+    let answer = crate::sign_in::answers::SignInAnswer {
+        status: stop.status(),
+        location: None,
+        set_cookies: Vec::new(),
+        body: crate::sign_in::answers::SignInBody::Json(json!({ "error": stop.code(), "detail": stop.detail() })),
     };
-    end_stream(crate::route_stream_events::FAILED, &body.to_string());
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
+    let _ = out.flush();
+    Some(ANSWER_EXIT)
 }
+
+/// Whether this run serves a route, set when the route is selected.
+static ROUTE_RUNNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Write the stream's terminal event, once.
 fn end_stream(event: &str, data: &str) {

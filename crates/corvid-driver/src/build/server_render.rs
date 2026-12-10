@@ -101,7 +101,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
     let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
     let forbidden_exit = corvid_runtime::ffi_bridge::FORBIDDEN_EXIT;
-    let sign_in_exit = corvid_runtime::ffi_bridge::SIGN_IN_EXIT;
+    let answer_exit = corvid_runtime::ffi_bridge::ANSWER_EXIT;
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
@@ -151,10 +151,11 @@ const BAD_REQUEST_EXIT: i32 = {bad_request_exit};
 const UNAUTHENTICATED_EXIT: i32 = {unauthenticated_exit};
 const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // Whether the program declares `identity`, so this server signs people in
-// through its runner (native callers NC-3), and the exit status of the
-// sign-in answer the runner printed.
+// through its runner (native callers NC-3), and the exit status of an
+// answer envelope the runner printed: a sign-in answer, or a route's stop
+// on a limit the program declared, answered with that stop's own code.
 const SIGNS_IN: bool = {signs_in};
-const SIGN_IN_EXIT: i32 = {sign_in_exit};
+const ANSWER_EXIT: i32 = {answer_exit};
 // The start of the route runner's first line on standard error when it
 // records its run: the run's id follows, returned in `Corvid-Run`.
 const RUN_LINE: &str = {run_line};
@@ -689,6 +690,14 @@ async fn handle_app(
         }}
         // Only a route runner answers a refused request with exit 3; the
         // entry agent's exit codes are its own, and a failure.
+        // A stop on a limit the program declared, answered with its code.
+        Ok(out) if matched.is_some() && out.code == Some(ANSWER_EXIT) => match serde_json::from_str::<SignInEnvelope>(out.stdout.trim()) {{
+            Ok(envelope) => relay_answer(state, &method_text, &path, request_id, started, envelope),
+            Err(reason) => {{
+                log_failure(&request_id, &method_text, &path, "handler_failed", &reason.to_string());
+                error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started)
+            }}
+        }},
         Ok(out) if matched.is_some() && refusal_status(out.code).is_some() => {{
             let status = refusal_status(out.code).unwrap_or(400);
             complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started)
@@ -995,7 +1004,7 @@ async fn sign_in_answer(state: AppState, method_text: String, path: String, requ
         Err(err) => Err(HandlerError::Spawn(err.to_string())),
     }};
     let envelope = match output {{
-        Ok(out) if out.code == Some(SIGN_IN_EXIT) => serde_json::from_str::<SignInEnvelope>(out.stdout.trim()).map_err(|error| error.to_string()),
+        Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<SignInEnvelope>(out.stdout.trim()).map_err(|error| error.to_string()),
         Ok(out) if out.code == Some(BAD_REQUEST_EXIT) => {{
             return complete(state, &method_text, &path, 400, "application/json", out.stdout.trim().to_string(), request_id, started);
         }}
@@ -1006,18 +1015,23 @@ async fn sign_in_answer(state: AppState, method_text: String, path: String, requ
         }}
         Err(HandlerError::Spawn(err)) => Err(err),
     }};
-    let envelope = match envelope {{
-        Ok(envelope) => envelope,
+    match envelope {{
+        Ok(envelope) => relay_answer(state, &method_text, &path, request_id, started, envelope),
         Err(reason) => {{
             log_failure(&request_id, &method_text, &path, "handler_failed", &reason);
-            return error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started);
+            error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started)
         }}
-    }};
+    }}
+}}
+
+/// An answer envelope as this server's response: its status, `Location`,
+/// each `Set-Cookie` and its body, and nothing else the runner names.
+fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: String, started: Instant, envelope: SignInEnvelope) -> Response {{
     REQUEST_TOTAL.fetch_add(1, Ordering::Relaxed);
     if envelope.status >= 400 {{
         ERROR_TOTAL.fetch_add(1, Ordering::Relaxed);
     }}
-    trace_response(&request_id, &method_text, &path, envelope.status, started);
+    trace_response(&request_id, method_text, path, envelope.status, started);
     maybe_shutdown(&state);
     let status = StatusCode::from_u16(envelope.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = match envelope.body {{

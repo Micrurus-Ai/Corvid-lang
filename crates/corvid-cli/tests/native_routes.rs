@@ -476,6 +476,12 @@ agent waiting() -> Stream<String>:
     yield "first"
     yield try slow("x") timeout 50
 
+@budget($0.50)
+agent spending_whole() -> String:
+    first = answer("one")
+    second = answer("two")
+    return first + second
+
 traces: none
 
 server shop:
@@ -484,6 +490,9 @@ server shop:
 
     route GET "/waiting" -> json Stream<String>:
         return waiting()
+
+    route GET "/spent" -> json String:
+        return spending_whole()
 
     route GET "/explain" -> json Stream<String>:
         return explain("tides")
@@ -527,6 +536,13 @@ fn a_built_servers_stream_stops_with_the_code_corvid_serve_gives_a_declared_limi
         assert_eq!(served.last().map(|(name, data)| (name.as_str(), data["error"].as_str())), Some(("failed", Some(code))), "{path}: corvid serve gave {served:?}");
         assert_eq!(built, served, "{path}: the built server gave {built:?}, corvid serve {served:?}");
     }
+    // A route that answers whole stops on its budget with serve's status and code too.
+    let served = request(&served_addr, "GET", "/spent");
+    let built = request(&built_addr, "GET", "/spent");
+    assert_eq!(served.status, 500, "{served:?}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&served.body).unwrap()["error"], "budget_exceeded", "{served:?}");
+    assert_eq!(built.status, served.status, "corvid serve gave {served:?}, the built server {built:?}");
+    assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
 }
 
 /// A local OTLP/HTTP collector that takes `delay` to answer each POST, and
