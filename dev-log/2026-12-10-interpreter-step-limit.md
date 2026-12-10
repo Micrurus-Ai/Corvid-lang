@@ -11,7 +11,7 @@
 
 **Found.** The first test of a recursive calc killed the test process: the stack overflowed at about 150 nested calls on a test thread, long before the step budget ran out. A step budget alone would have let a recursive calc crash the compiler. The depth limit and the dedicated stack come from that. The same overflow is possible in an ordinary run of a deeply recursive program on a small stack; that is filed below, not fixed here.
 
-**Filed.** Deep recursion in a running program overflows the interpreter's stack instead of failing with an error that names the call. It belongs with the run-time failures in the market-readiness list and is added there with the slice that uses this.
+**Filed.** Deep recursion in a running program overflows the interpreter's stack instead of failing with an error that names the call. It is item 36a on the market-readiness list.
 
 **Design.** Steps and depth are counted, never timed, so the compiler's answer is the same on every machine: one test checks that the same expression uses the same number of steps each time, and that a budget one step short stops it. The limits themselves (1,000,000 steps per evaluation) belong to the caller, the next slice.
 
