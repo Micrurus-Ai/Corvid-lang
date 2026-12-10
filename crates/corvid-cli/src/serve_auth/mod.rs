@@ -1,26 +1,20 @@
 //! Auth-route wiring for `corvid serve` (slice 52e).
 //!
-//! Turns an `identity` block into the running login surface —
-//! `/auth/{provider}/login|callback|logout|session` — wired to the
-//! `corvid-runtime` auth storage and JWT/userinfo identity
-//! verification. The submodules split by responsibility:
+//! Turns an `identity` block into the running login surface,
+//! `/auth/{provider}/login|callback|logout|session`. The sign-in
+//! decisions a built server makes too live in `corvid_runtime::sign_in`
+//! (native callers NC-3a), re-exported here so these paths stay:
+//! [`context`] (the configuration built from the `identity` block),
+//! [`provider`], [`identity`] and [`pkce`]. What is `corvid serve`'s own:
 //!
-//! - [`provider`] — resolve a declared provider to its endpoints,
-//!   verification method, and client credentials.
-//! - [`identity`] — turn a code exchange into a server-verified external
-//!   identity (verify the ID token, or fetch userinfo).
-//! - [`pkce`] — per-login PKCE / state / nonce material, held in
-//!   `corvid_runtime::sign_in` with the other sign-in decisions.
-//! - [`net`] — the production reqwest `ProviderGateway`.
-//! - [`context`] — the serve-time auth configuration built from the
-//!   `identity` block.
+//! - [`routes`] — the axum handlers of the login surface.
+//! - [`renewal`] — renewing a person's kept provider tokens.
 //! - [`dev_sign_in`] — the local sign-in page of `corvid serve
 //!   --dev-sign-in`.
 
-pub mod context;
+pub use corvid_runtime::sign_in::context;
 pub mod dev_sign_in;
 pub use corvid_runtime::sign_in::identity;
-pub use corvid_runtime::sign_in::net;
 pub use corvid_runtime::sign_in::pkce;
 pub use corvid_runtime::sign_in::provider;
 pub mod renewal;

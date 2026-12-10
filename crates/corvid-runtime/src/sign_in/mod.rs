@@ -7,8 +7,11 @@
 //! - [`provider`] — resolve a declared provider to its endpoints, verification method, and client credentials.
 //! - [`identity`] — turn a code exchange into a server-verified external identity (verify the ID token, or fetch userinfo).
 //! - [`net`] — the production reqwest `ProviderGateway`.
+//! - [`context`] — the sign-in configuration built from the `identity`
+//!   block, which the sign-in routes read.
 
 pub mod pkce;
 pub mod provider;
 pub mod identity;
 pub mod net;
+pub mod context;

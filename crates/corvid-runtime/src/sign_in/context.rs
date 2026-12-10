@@ -14,10 +14,10 @@ use std::sync::Arc;
 use corvid_ast::{
     FirstLoginPolicy as AstFirstLogin, IdentityDecl, SameSite, TenantAssignment,
 };
-use corvid_runtime::jwt_verify::{JwksFetcher, ReqwestJwksFetcher};
-use corvid_runtime::{FirstLoginPolicy, SessionAuthRuntime, TenantSource};
+use crate::jwt_verify::{JwksFetcher, ReqwestJwksFetcher};
+use crate::{FirstLoginPolicy, SessionAuthRuntime, TenantSource};
 
-use super::identity::ProviderGateway;
+use crate::sign_in::identity::ProviderGateway;
 use super::net::HttpProviderGateway;
 use super::provider::{
     resolve_provider, IdentityVerification, OAuthProviderConfig, ResolvedProvider,
@@ -42,12 +42,21 @@ pub struct CookieSettings {
 impl Default for CookieSettings {
     fn default() -> Self {
         Self {
-            name: corvid_runtime::route_policy::SESSION_COOKIE.to_string(),
+            name: crate::route_policy::SESSION_COOKIE.to_string(),
             secure: true,
             http_only: true,
             same_site: "Strict",
         }
     }
+}
+
+/// The providers the development sign-in page of `corvid serve
+/// --dev-sign-in` stands in for: the ones declared with no credentials in
+/// the environment. Present on an `AuthContext` only when the flag was
+/// given. The page itself is `corvid serve`'s.
+#[derive(Debug, Clone, Default)]
+pub struct DevSignIn {
+    pub providers: std::collections::HashSet<String>,
 }
 
 /// Everything the auth routes read at request time.
@@ -88,10 +97,10 @@ pub struct AuthContext {
     pub refreshed_providers: std::collections::HashSet<String>,
     /// Where sign-in keeps those tokens; `corvid serve` gives the same store
     /// to its runtime, which `by.token(...)` reads.
-    pub caller_tokens: corvid_runtime::caller_tokens::CallerTokens,
+    pub caller_tokens: crate::caller_tokens::CallerTokens,
     /// `corvid serve --dev-sign-in`: the local sign-in page is served, in
     /// place of the providers it names. `None` without the flag.
-    pub dev_sign_in: Option<super::dev_sign_in::DevSignIn>,
+    pub dev_sign_in: Option<DevSignIn>,
 }
 
 const DEFAULT_SESSION_LIFETIME_SECS: u64 = 8 * 3600;
@@ -99,8 +108,8 @@ const DEFAULT_SESSION_LIFETIME_SECS: u64 = 8 * 3600;
 /// The auth store `corvid serve` keeps in its data directory: sessions,
 /// actors, their roles and the auth audit log. `corvid auth grant` and its
 /// siblings open this same file, so a grant is one serve reads.
-pub(crate) fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
-    corvid_runtime::route_policy::auth_store_in(data_dir)
+pub fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    crate::route_policy::auth_store_in(data_dir)
 }
 
 impl AuthContext {
@@ -173,7 +182,7 @@ impl AuthContext {
         };
 
         let mut providers = HashMap::new();
-        let mut dev = dev_sign_in.then(super::dev_sign_in::DevSignIn::default);
+        let mut dev = dev_sign_in.then(DevSignIn::default);
         for provider in &identity.providers {
             // With the flag, a provider with no credentials is not
             // resolved: the development sign-in page stands in for it.
@@ -229,7 +238,7 @@ impl AuthContext {
                 .filter(|p| p.keep_token.as_ref().is_some_and(|keep| keep.refreshed))
                 .map(|p| p.kind.wire_name())
                 .collect(),
-            caller_tokens: corvid_runtime::caller_tokens::CallerTokens::default(),
+            caller_tokens: crate::caller_tokens::CallerTokens::default(),
             dev_sign_in: dev,
         })
     }
@@ -334,7 +343,7 @@ fn discover_oidc_provider(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::serve_auth::identity::{TokenExchange, TokenResponse};
+    use crate::sign_in::identity::{TokenExchange, TokenResponse};
     use corvid_ast::{
         CookieConfig, Ident, IdentityProvider, ProviderKind, ProvisioningPolicy, SessionConfig,
         Span,
@@ -353,8 +362,8 @@ mod tests {
             Err("unused".to_string())
         }
 
-        fn refresh(&self, _c: &OAuthProviderConfig, _r: &str) -> Result<TokenResponse, crate::serve_auth::identity::RefreshFailure> {
-            Err(crate::serve_auth::identity::RefreshFailure::Unavailable("unused".to_string()))
+        fn refresh(&self, _c: &OAuthProviderConfig, _r: &str) -> Result<TokenResponse, crate::sign_in::identity::RefreshFailure> {
+            Err(crate::sign_in::identity::RefreshFailure::Unavailable("unused".to_string()))
         }
     }
 
@@ -397,7 +406,7 @@ mod tests {
             env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let reader = move |key: &str| map.get(key).cloned();
         let auth = Arc::new(SessionAuthRuntime::open_in_memory().unwrap());
-        let jwks = Arc::new(corvid_runtime::jwt_verify::mock_idp::MockIdp::new("i", "a").fetcher());
+        let jwks = Arc::new(crate::jwt_verify::mock_idp::MockIdp::new("i", "a").fetcher());
         AuthContext::build(id, auth, Arc::new(NullGateway), jwks, &reader, false)
     }
 
