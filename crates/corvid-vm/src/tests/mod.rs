@@ -39,6 +39,7 @@ mod parameter_refinements;
 mod prompt_json;
 mod tool_json;
 mod uncertain_values;
+mod constant_eval;
 
 /// Compile source text all the way down to IR. Panics on any frontend
 /// error — tests should pass clean programs.
