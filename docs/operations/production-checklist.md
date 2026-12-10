@@ -73,5 +73,5 @@
       at expected throughput.
 - [ ] First batch of `corvid eval --swap-model` runs against a
       production-shaped traffic sample.
-- [ ] First `await_approval` round-trip exercised with a real operator.
+- [ ] First approval round trip exercised with a real operator: a request waits, a reviewer approves it, and the held request runs.
 - [ ] First incident playbook walk-through.

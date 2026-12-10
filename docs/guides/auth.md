@@ -1,11 +1,15 @@
 # Auth and approvals
 
-The auth + approval product surface ships in v1.0 as a CLI + host
-API. Source-level `auth Name:` / `tenant Org { ... }` / `approval
-Name:` / `@requires` / `@approval` keywords are post-v1.0 ergonomic
-sugar (tracked at slice `35V2-P39-I-post-v1.0-auth-syntax-sugar`);
-the runtime behaviour they would surface ships today through the
-CLI + host API + `agent` declarations + `approve` boundary.
+Sign-in and approvals are declared in source: an `identity` block
+says how people sign in and which roles exist, `requires ...` on a
+route or an action says who may call it, and `@approval(...)` on a
+route says who may approve what it asks for. The book's
+[Approve](../book/08-approve.md#a-person-approves-it-approval-on-a-route)
+chapter walks through one route from request to approval. This guide
+covers the stores, the command line and the host API beneath them.
+
+Not in the language: `auth Name:`, `tenant Org { ... }` and
+`approval Name:` declarations, and an `await_approval` statement.
 
 ## What ships today
 
