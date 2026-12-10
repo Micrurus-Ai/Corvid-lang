@@ -129,6 +129,45 @@ async fn a_missing_table_names_the_migration_commands() {
         database.finish().await;
     }
 }
+
+/// What `corvid serve` asks before it listens: a declared table its
+/// database does not hold is found without running the program, and is
+/// no longer found once the table is created.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_declared_table_is_found_missing_until_it_is_created() {
+    for database in TestDatabase::every_engine().await {
+        let source = program(&database.settings());
+        let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+        let tables = corvid_driver::program_tables(&ir, &source, std::path::Path::new("main.cor"));
+        assert_eq!(tables.iter().map(|table| table.name.as_str()).collect::<Vec<_>>(), ["Shelf"], "on {}", database.label());
+
+        let runtime = Runtime::builder().build();
+        let before = corvid_vm::table_presence(&ir, &runtime, &tables).await;
+        assert_eq!(before.missing, [("Shelf".to_string(), "library".to_string())], "on {}", database.label());
+        assert!(before.unreachable.is_empty(), "on {}: {:?}", database.label(), before.unreachable);
+
+        database.create_tables(&source).await;
+        let after = corvid_vm::table_presence(&ir, &runtime, &tables).await;
+        assert_eq!(after, corvid_vm::TablePresence::default(), "on {}", database.label());
+        database.finish().await;
+    }
+}
+
+/// A database that cannot be opened is reported as one that could not be
+/// asked, never as one whose tables are missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_database_that_cannot_be_opened_is_not_called_missing_tables() {
+    // A directory where the database file should be.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let location = dir.path().to_string_lossy().replace('\\', "/");
+    let source = program(&format!("    engine: sqlite\n    location: \"{location}\""));
+    let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+    let tables = corvid_driver::program_tables(&ir, &source, std::path::Path::new("main.cor"));
+    let found = corvid_vm::table_presence(&ir, &Runtime::builder().build(), &tables).await;
+    assert!(found.missing.is_empty(), "{found:?}");
+    assert_eq!(found.unreachable.len(), 1, "{found:?}");
+    assert_eq!(found.unreachable[0].0, "library", "{found:?}");
+}
 /// P4: `tls: required` verifies the server's certificate, so a server
 /// with a self-signed certificate (the local test server's) is refused
 /// before any row is read, with the declaration named.
