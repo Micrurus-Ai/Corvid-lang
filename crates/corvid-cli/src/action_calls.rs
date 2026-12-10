@@ -117,6 +117,41 @@ pub(crate) fn decode_json_input(
     endpoint: &ActionEndpoint,
     json: &serde_json::Value,
     types_by_id: &HashMap<DefId, &IrType>,
+    rules: Rules<'_>,
+) -> Result<Vec<Value>, serde_json::Value> {
+    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, || json_input(endpoint, json, types_by_id)) {
+        Ok(decoded) => decoded,
+        Err(refused) => Err(rule_refusal(&refused)),
+    }
+}
+
+/// The program whose calc rules a decoded input is held to (calc
+/// refinements), and its runtime when the caller has one.
+#[derive(Clone, Copy)]
+pub(crate) struct Rules<'a> {
+    pub(crate) ir: &'a corvid_ir::IrFile,
+    pub(crate) runtime: Option<&'a corvid_runtime::Runtime>,
+}
+
+/// The refusal body for an input a calc rule refuses: the field, the
+/// rule and its message for people, in the shape every other refusal of
+/// an action's input has.
+fn rule_refusal(refused: &corvid_vm::InterpError) -> serde_json::Value {
+    let mut body = serde_json::json!({ "error": "invalid_input", "detail": refused.to_string() });
+    if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &refused.kind {
+        body["field"] = serde_json::json!(slot);
+        body["rule"] = serde_json::json!(rule);
+        if let Some(message) = message {
+            body["message"] = serde_json::json!(message);
+        }
+    }
+    body
+}
+
+fn json_input(
+    endpoint: &ActionEndpoint,
+    json: &serde_json::Value,
+    types_by_id: &HashMap<DefId, &IrType>,
 ) -> Result<Vec<Value>, serde_json::Value> {
     let refusal = |error: &str, detail: String| serde_json::json!({ "error": error, "detail": detail });
     if let Some(ty) = &endpoint.whole_input {
@@ -167,6 +202,19 @@ pub(crate) fn decode_text_input(
     given: &HashMap<String, Vec<String>>,
     types_by_id: &HashMap<DefId, &IrType>,
     source: &str,
+    rules: Rules<'_>,
+) -> Result<Vec<Value>, TextInputRefusal> {
+    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, || text_input(endpoint, given, types_by_id, source)) {
+        Ok(decoded) => decoded,
+        Err(refused) => Err(TextInputRefusal::Refused(refused.to_string())),
+    }
+}
+
+fn text_input(
+    endpoint: &ActionEndpoint,
+    given: &HashMap<String, Vec<String>>,
+    types_by_id: &HashMap<DefId, &IrType>,
+    source: &str,
 ) -> Result<Vec<Value>, TextInputRefusal> {
     if let Some(ty) = &endpoint.whole_input {
         return record_from_values(given, ty, types_by_id, source)
@@ -212,7 +260,7 @@ mod tests {
             ("file", serde_json::json!({ "text": "late", "urgent": true })),
         ] {
             let endpoint = actions.iter().find(|a| a.name == name).unwrap();
-            let inputs = decode_json_input(endpoint, &given, &types_by_id).unwrap();
+            let inputs = decode_json_input(endpoint, &given, &types_by_id, Rules { ir: &ir, runtime: None }).unwrap();
             assert_eq!(encode_json_input(endpoint, &inputs, &types_by_id).unwrap(), given, "{name}");
         }
     }

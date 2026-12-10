@@ -1,0 +1,18 @@
+### A request's values are held to their calc rules (calc Phase 2, slice 2, first half)
+
+**Why.** Slice 1 made a calc a field's rule wherever the interpreter builds a value, and made the decoders refuse a calc-refined field outright, because a decoder has nothing that can run a calc. So a route or an action whose input type had a calc rule could not be called at all. This slice lets the values in.
+
+**What changed.**
+
+- **The walk.** `hold_decoded` runs every calc rule inside a value: each record and variant it contains, however deep, through lists, maps, options and results. A value whose type the program does not know is refused.
+- **One step, not two.** The decoders still refuse a calc-refined field by default. They pass one through only inside `decode_holding_rules` (or `decode_all_holding_rules` for an action's several inputs), which decodes and then runs the rules on the result before returning it. The promise the decoders read (`leaving_calc_rules_to_the_caller`) is scoped to that one call on that one thread and is withdrawn when it returns or unwinds. A value cannot be decoded that way and then used unchecked.
+- **A served route**: its query string, its form and its JSON body go through that step (`holding_rules` in `serve_cmd.rs`). A refused value is `400` under the route's usual error (`invalid_query`, `invalid_form`, `invalid_body`), with `field`, `rule` and, when the rule has one, `message`. A browser gets the message on the failure page.
+- **An action's input**: `decode_json_input` and `decode_text_input` take the program and hold what they decode. They are the one pair every surface uses, so the HTTP endpoint, a posted form, an assistant's tool call, a queued or durable run's stored input and `corvid act` all hold the rules. A refusal has the same shape as the action's other input refusals.
+
+**Still refused by name, for the second half of this slice.** Decoding through any other path leaves the decoder's refusal in place: a tool's result, a model's structured reply, `T.from_json`, a table row, a program's command-line arguments, a live feed's input and replay. A parameter still cannot take a calc rule, and `else` still works on a calc rule only.
+
+**Design.** The first sketch had each caller promise and check separately. It was replaced by the single function because two calls can be separated by an edit, and the failure would be silent. A rule runs on a thread of its own per decoded value, so that it has a stack whatever the caller is on. That costs a thread start for each request with a ruled type; it is not measured yet, and a program with no calc rule pays nothing.
+
+**Three tiers.** Backend: a route's and an action's input hold the rule. Frontend: a browser form gets the rule's message on the failure page; checking in the page before submit is slice 5. AI: an assistant's tool call goes through `decode_json_input`, so a refused argument comes back as a tool error naming the field with the message, which the model can act on.
+
+**Tested.** Against a running server: a JSON body accepted and refused with the field, rule and message, a rule with no message, a record inside a list, a wrong-shaped body left as the decoder's answer; a form and a query string; the failure page for a browser; an action called with its one record, with several parameters, and by a form; `corvid act`. In the interpreter: the walk over lists, options and variants, both decoders still refusing without the step, and the promise withdrawn on a panic and absent on another thread. Not tested end to end: an assistant's tool call and a queued run, which share the action input function.

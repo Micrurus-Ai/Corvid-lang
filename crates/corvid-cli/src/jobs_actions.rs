@@ -50,7 +50,7 @@ pub(crate) fn check_enqueue(ir: &IrFile, task: &str, payload: &serde_json::Value
         anyhow::bail!(refused);
     }
     let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|t| (t.id, t)).collect();
-    if let Err(refused) = decode_json_input(endpoint, payload, &types_by_id) {
+    if let Err(refused) = decode_json_input(endpoint, payload, &types_by_id, crate::action_calls::Rules { ir, runtime: None }) {
         anyhow::bail!(
             "the payload is not `{}`'s input: {}",
             endpoint.name,
@@ -100,7 +100,7 @@ impl JobRuntimeExecutor for ActionJobExecutor {
             return Ok(failure("ActionNeedsSignedInCaller", refused));
         }
         let types_by_id: HashMap<DefId, &IrType> = self.ir.types.iter().map(|t| (t.id, t)).collect();
-        let inputs = match decode_json_input(endpoint, &job.payload, &types_by_id) {
+        let inputs = match decode_json_input(endpoint, &job.payload, &types_by_id, crate::action_calls::Rules { ir: &self.ir, runtime: Some(runtime) }) {
             Ok(inputs) => inputs,
             Err(refused) => {
                 return Ok(failure(

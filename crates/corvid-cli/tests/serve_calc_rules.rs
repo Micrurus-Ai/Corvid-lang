@@ -1,0 +1,181 @@
+//! A request's values are held to the calc rules of their types (calc
+//! refinements, slice 2): a JSON body, a form and a query string. A
+//! refused value is `400` naming the field, with the rule's message for
+//! people, and a browser gets that message on the failure page. Each
+//! test starts a real server.
+
+mod serve_support;
+
+use serde_json::json;
+use std::process::{Child, Command};
+
+const SHOP: &str = r#"calc valid_sku(s: String) -> Bool:
+    return s.starts_with("SKU-") and s.length() == 10
+
+calc even(n: Int) -> Bool:
+    return n % 2 == 0
+
+type Order:
+    sku: String where valid_sku else "Use the format SKU-123456"
+    pairs: Int where even
+
+type Basket:
+    orders: List<Order>
+
+traces: none
+
+server shop:
+    route POST "/order" body Order -> json String:
+        return body.sku
+
+    route POST "/basket" body Basket -> json Int:
+        return body.orders.length()
+
+    route POST "/order-form" form Order -> html:
+        return body.sku
+
+    route GET "/find" query Order -> json String:
+        return query.sku
+
+action place(order: Order) -> String requires anyone:
+    return order.sku
+
+action label(sku: String, order: Order) -> String requires anyone:
+    return sku + "/" + order.sku
+"#;
+
+struct Served {
+    child: Child,
+    port: u16,
+    _dir: tempfile::TempDir,
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn serve() -> Served {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("main.cor");
+    std::fs::write(&src, SHOP).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.arg("serve").arg(&src).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+    Served { child, port, _dir: dir }
+}
+
+fn header(name: &str, value: &str) -> (String, String) {
+    (name.to_string(), value.to_string())
+}
+
+#[test]
+fn a_json_body_is_held_to_its_rules() {
+    let app = serve();
+    let post = |path: &str, body: serde_json::Value| serve_support::request(app.port, "POST", path, &body.to_string(), &[]).expect("the server answers");
+
+    let (status, _, answer) = post("/order", json!({"sku": "SKU-123456", "pairs": 2}));
+    assert_eq!((status, &answer), (200, &json!("SKU-123456")));
+
+    // Refused with the field, the rule and the author's message.
+    let (status, _, refused) = post("/order", json!({"sku": "sku 1", "pairs": 2}));
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(refused["error"], "invalid_body", "{refused}");
+    assert_eq!(refused["field"], "Order.sku", "{refused}");
+    assert_eq!(refused["rule"], "valid_sku", "{refused}");
+    assert_eq!(refused["message"], "Use the format SKU-123456", "{refused}");
+    assert!(refused["detail"].as_str().is_some_and(|detail| detail.contains("Use the format SKU-123456")), "{refused}");
+
+    // A rule with no message is named in the detail.
+    let (status, _, refused) = post("/order", json!({"sku": "SKU-123456", "pairs": 3}));
+    assert_eq!((status, refused["field"].as_str()), (400, Some("Order.pairs")), "{refused}");
+    assert!(refused.get("message").is_none() && refused["detail"].as_str().is_some_and(|detail| detail.contains("must satisfy `even`")), "{refused}");
+
+    // A record inside a list is held too.
+    let good = json!({"sku": "SKU-123456", "pairs": 2});
+    let (status, _, answer) = post("/basket", json!({"orders": [good, good]}));
+    assert_eq!((status, &answer), (200, &json!(2)));
+    let (status, _, refused) = post("/basket", json!({"orders": [good, {"sku": "nope", "pairs": 2}]}));
+    assert_eq!((status, refused["field"].as_str()), (400, Some("Order.sku")), "{refused}");
+
+    // A body of the wrong shape is still the decoder's own answer.
+    let (status, _, shape) = post("/order", json!({"sku": 7, "pairs": 2}));
+    assert_eq!((status, shape["error"].as_str()), (400, Some("invalid_body")), "{shape}");
+    assert!(shape.get("rule").is_none(), "{shape}");
+}
+
+#[test]
+fn a_form_and_a_query_are_held_to_their_rules() {
+    let app = serve();
+    let form = |body: &str, headers: &[(String, String)]| {
+        serve_support::request_as(app.port, "POST", "/order-form", "application/x-www-form-urlencoded", body, headers).expect("the server answers")
+    };
+    let (status, _, page) = form("sku=SKU-123456&pairs=2", &[]);
+    assert_eq!((status, page.as_str()), (200, Some("SKU-123456")), "{page}");
+
+    let (status, _, refused) = form("sku=bad&pairs=2", &[]);
+    assert_eq!((status, refused["error"].as_str(), refused["message"].as_str()), (400, Some("invalid_form"), Some("Use the format SKU-123456")), "{refused}");
+
+    // A person's browser is shown the rule's message on the failure page.
+    let (status, _, page) = form("sku=bad&pairs=2", &[header("Accept", "text/html,application/xhtml+xml"), header("Referer", "http://localhost/new")]);
+    assert_eq!(status, 400, "{page}");
+    let page = page.as_str().expect("a page");
+    assert!(page.contains("Use the format SKU-123456") && page.contains("<a href=\"/new\">Back</a>"), "{page}");
+
+    let get = |path: &str| serve_support::request(app.port, "GET", path, "", &[]).expect("the server answers");
+    let (status, _, answer) = get("/find?sku=SKU-123456&pairs=4");
+    assert_eq!((status, &answer), (200, &json!("SKU-123456")));
+    let (status, _, refused) = get("/find?sku=SKU-123456&pairs=5");
+    assert_eq!((status, refused["error"].as_str(), refused["field"].as_str()), (400, Some("invalid_query"), Some("Order.pairs")), "{refused}");
+}
+
+/// An action's input is held the same way, whether it is the action's
+/// one record or one of several parameters: the HTTP endpoint, a form,
+/// and `corvid act` all read it through one function.
+#[test]
+fn an_actions_input_is_held_to_its_rules() {
+    let app = serve();
+    let call = |action: &str, body: serde_json::Value| {
+        serve_support::request(app.port, "POST", &format!("/actions/{action}"), &body.to_string(), &[]).expect("the server answers")
+    };
+    let good = json!({"sku": "SKU-123456", "pairs": 2});
+    let (status, _, answer) = call("place", good.clone());
+    assert_eq!((status, &answer), (200, &json!("SKU-123456")), "{answer}");
+
+    let (status, _, refused) = call("place", json!({"sku": "bad", "pairs": 2}));
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!((refused["error"].as_str(), refused["field"].as_str(), refused["rule"].as_str()), (Some("invalid_input"), Some("Order.sku"), Some("valid_sku")), "{refused}");
+    assert_eq!(refused["message"], "Use the format SKU-123456", "{refused}");
+
+    // One of several parameters.
+    let (status, _, answer) = call("label", json!({"sku": "A", "order": good}));
+    assert_eq!((status, &answer), (200, &json!("A/SKU-123456")), "{answer}");
+    let (status, _, refused) = call("label", json!({"sku": "A", "order": {"sku": "SKU-123456", "pairs": 7}}));
+    assert_eq!((status, refused["field"].as_str()), (400, Some("Order.pairs")), "{refused}");
+
+    // A form posted to the action.
+    let form = |body: &str| serve_support::request_as(app.port, "POST", "/actions/place", "application/x-www-form-urlencoded", body, &[]).expect("the server answers");
+    let (status, _, answer) = form("sku=SKU-123456&pairs=2");
+    assert_eq!(status, 200, "{answer}");
+    let (status, _, refused) = form("sku=bad&pairs=2");
+    assert_eq!(status, 400, "{refused}");
+    assert!(refused["detail"].as_str().is_some_and(|detail| detail.contains("Use the format SKU-123456")), "{refused}");
+}
+
+/// `corvid act` holds the input before it runs the action.
+#[test]
+fn corvid_act_refuses_an_input_a_rule_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("main.cor");
+    std::fs::write(&src, SHOP).unwrap();
+    let act = |input: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(dir.path()).args(["act", "--file", "main.cor", "place", "--json", input]).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let (ok, said) = act(r#"{"sku": "SKU-123456", "pairs": 2}"#);
+    assert!(ok && said.contains("SKU-123456"), "{said}");
+    let (ok, said) = act(r#"{"sku": "bad", "pairs": 2}"#);
+    assert!(!ok && said.contains("Use the format SKU-123456") && said.contains("Order.sku"), "{said}");
+}

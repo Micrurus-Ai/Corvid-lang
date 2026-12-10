@@ -805,6 +805,11 @@ pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) 
     // (`Interpreter::hold_field`). Asked here, with no way to run it, the
     // value is refused whatever it is: never passed unchecked.
     if let Some(rule) = refinement.calc() {
+        // The caller of the decode runs the rule on the decoded value,
+        // and said so (`decode_holding_rules`).
+        if corvid_public_json::caller_checks_calc_rules() {
+            return None;
+        }
         return Some(format!("{}, which the calc `{}` has not checked here", value_to_json(value), rule.name));
     }
     // A list is shown by its length: its items may be large, and the

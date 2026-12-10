@@ -1693,9 +1693,10 @@ async fn run_route(
 
     // Query string → the declared query struct value.
     let query_value = match &meta.query_ty {
-        Some(ty) => match urlencoded_record(&raw_query, ty, &types_by_id, "query") {
-            Ok(v) => Some(v),
-            Err(e) => return bad_request("invalid_query", &e),
+        Some(ty) => match holding_rules(&state, "invalid_query", || urlencoded_record(&raw_query, ty, &types_by_id, "query")) {
+            Ok(Ok(v)) => Some(v),
+            Ok(Err(e)) => return bad_request("invalid_query", &e),
+            Err(refused) => return refused,
         },
         None => None,
     };
@@ -1720,9 +1721,10 @@ async fn run_route(
             let Ok(text) = std::str::from_utf8(&bytes) else {
                 return bad_request("invalid_form", "form body must be UTF-8");
             };
-            match urlencoded_record(text, ty, &types_by_id, "form") {
-                Ok(value) => Some(value),
-                Err(err) => return bad_request("invalid_form", &err),
+            match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, "form")) {
+                Ok(Ok(value)) => Some(value),
+                Ok(Err(err)) => return bad_request("invalid_form", &err),
+                Err(refused) => return refused,
             }
         }
         Some(Type::Upload(_)) => {
@@ -1780,9 +1782,10 @@ async fn run_route(
             // `T.from_json` on an outside API; its declared fields are read
             // and the rest skipped.
             let unknown = if meta.webhook.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
-            match decode_public_json(&json, ty, &types_by_id, unknown) {
-                Ok(v) => Some(v),
-                Err(e) => return invalid_body(&e),
+            match holding_rules(&state, "invalid_body", || decode_public_json(&json, ty, &types_by_id, unknown)) {
+                Ok(Ok(v)) => Some(v),
+                Ok(Err(e)) => return invalid_body(&e),
+                Err(refused) => return refused,
             }
         }
         None => None,
@@ -2687,6 +2690,31 @@ fn bad_request(error: &str, detail: &str) -> Response {
 
 /// 400 for a JSON body that does not match the route's declared type.
 /// `path`, `expected` and `found` locate the problem for the client.
+/// Decode part of a request and hold it to the calc rules of its type
+/// (calc refinements): the one step, so no request value is decoded with
+/// its rules left unchecked. A decode error is `decode`'s own. A value a
+/// rule refuses is `400` under `error`, naming the field, with the
+/// rule's message for people.
+fn holding_rules<E>(
+    state: &ServeState,
+    error: &str,
+    decode: impl FnOnce() -> Result<Value, E>,
+) -> Result<Result<Value, E>, Response> {
+    corvid_vm::decode_holding_rules(&state.ir, &state.runtime, decode).map_err(|refused| {
+        let mut body = serde_json::json!({ "error": error, "detail": refused.to_string() });
+        if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &refused.kind {
+            body["field"] = serde_json::json!(slot);
+            body["rule"] = serde_json::json!(rule);
+            if let Some(message) = message {
+                body["message"] = serde_json::json!(message);
+            }
+            return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+        }
+        // A rule that could not be run is the server's failure, not the caller's.
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "rule_not_checked", "detail": refused.to_string() }))).into_response()
+    })
+}
+
 fn invalid_body(error: &JsonDecodeError) -> Response {
     let mut body = error.to_json();
     body["error"] = serde_json::json!("invalid_body");

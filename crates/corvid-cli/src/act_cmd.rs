@@ -79,7 +79,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                 return Ok(1);
             }
             let value: serde_json::Value = serde_json::from_str(text).context("`--json` is not JSON")?;
-            match decode_json_input(endpoint, &value, &types_by_id) {
+            match decode_json_input(endpoint, &value, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None }) {
                 Ok(inputs) => inputs,
                 Err(refused) => {
                     eprintln!("error: {}", refused["detail"].as_str().unwrap_or("the input was refused"));
@@ -99,7 +99,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                 eprintln!("error: action `{action}` takes no `--{unknown}`");
                 return Ok(1);
             }
-            match decode_text_input(endpoint, &given, &types_by_id, "flag") {
+            match decode_text_input(endpoint, &given, &types_by_id, "flag", crate::action_calls::Rules { ir: &ir, runtime: None }) {
                 Ok(inputs) => inputs,
                 Err(TextInputRefusal::Unsupported(detail) | TextInputRefusal::Refused(detail)) => {
                     eprintln!("error: {detail}");
