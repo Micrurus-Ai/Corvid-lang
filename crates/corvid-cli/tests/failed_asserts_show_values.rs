@@ -53,6 +53,19 @@ fn a_failed_comparison_shows_both_sides() {
     ] {
         assert!(shown.contains(expected), "expected {expected:?} in:\n{shown}");
     }
+    // Each failure quotes its own line, so a test with several
+    // assertions says which one failed, directly above that one's sides.
+    for (line, sides) in [
+        ("Failed: assert name == \"bob\"", "left:  \"ada\""),
+        ("Failed: assert Point(1, 2) == Point(1, 3)", "left:  Point"),
+        ("Failed: assert total(1, 1) > 10", "left:  2"),
+        ("Failed: assert false", ""),
+    ] {
+        let at = shown.find(line).unwrap_or_else(|| panic!("expected `{line}` in:\n{shown}"));
+        let next = shown[at..].lines().nth(1).unwrap_or("");
+        assert!(next.contains(sides), "under `{line}` expected `{sides}`, got `{next}` in:\n{shown}");
+    }
+    assert!(!shown.contains("assert <expr>"), "no assertion is named by its kind alone:\n{shown}");
     // The two records are both shown, with the field that differs.
     let records: Vec<&str> = shown.lines().filter(|line| line.contains("Point")).collect();
     assert!(records.iter().any(|line| line.contains("left:") && line.contains('2')), "{shown}");
