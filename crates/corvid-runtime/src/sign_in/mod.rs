@@ -9,9 +9,12 @@
 //! - [`net`] — the production reqwest `ProviderGateway`.
 //! - [`context`] — the sign-in configuration built from the `identity`
 //!   block, which the sign-in routes read.
+//! - [`answers`] — the login, callback, logout and session routes' answers,
+//!   without HTTP types.
 
 pub mod pkce;
 pub mod provider;
 pub mod identity;
 pub mod net;
 pub mod context;
+pub mod answers;
