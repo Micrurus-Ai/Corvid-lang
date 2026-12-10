@@ -16,7 +16,7 @@ A comment in the code called this "slice MVP assumes a single approve boundary p
 - *Once means once.* The approved call a second time in one run is refused. The first run stopped at the first `approve`, so nobody approved a second.
 - *A route with several `approve` statements is now refused at the second, by name,* where it used to run unseen. Approving a chain step by step is planned work, filed below.
 - *A request held before arguments were kept* (#464) has none stored, so any arguments it now asks with differ, and it is refused. It must be denied and sent again. That fails closed, and ends as old requests are decided.
-- Three tiers: the reviewer's page and a program both get the refusal in the same words; the requester's `approve` statement is unchanged; an assistant's call that waits for approval is held to the same grant.
+- Three tiers: the reviewer's page and a program both get the refusal in the same words; the requester's `approve` statement is unchanged. Whether an assistant's call that waits for approval re-runs through this same path was not checked here.
 
 **Filed.** Approval of several `approve` statements in one request, each shown to a reviewer in turn (to be added to the list with this slice's tick).
 
