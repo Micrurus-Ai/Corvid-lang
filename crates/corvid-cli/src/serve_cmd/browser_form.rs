@@ -14,6 +14,12 @@
 //! JSON callers, and forms submitted by the page script with `fetch`, get
 //! the action's ordinary answer.
 //!
+//! The same holds for every other route ([`failures_as_pages`]): a
+//! request that lists `text/html` in `Accept`, which a browser does when a
+//! person follows a link or submits a form and a script's `fetch` does
+//! not, gets a failure as that small page instead of the JSON body shown
+//! as raw text. The page says what the JSON said and no more.
+//!
 //! A plain form cannot set the `X-CSRF-Token` header, so it carries the
 //! token in the reserved `corvid_csrf` field; [`with_form_csrf`] moves it
 //! into the header the one double-submit check reads.
@@ -25,11 +31,78 @@ use corvid_types::action_input::CSRF_FORM_FIELD;
 
 /// True for a form a browser posted and expects a page back from.
 pub(super) fn wants_page(headers: &HeaderMap) -> bool {
-    is_form(headers)
-        && headers
-            .get(header::ACCEPT)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|accept| accept.split(',').any(|part| part.trim().starts_with("text/html")))
+    is_form(headers) && accepts_page(headers)
+}
+
+/// True when the request lists `text/html` in `Accept`: a person's
+/// browser loading a page or submitting a form. `*/*`, which `fetch` and
+/// command-line clients send, does not count.
+fn accepts_page(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|accept| accept.split(',').any(|part| part.trim().starts_with("text/html")))
+}
+
+/// Every route's failure, for a browser that asked for a page: the JSON
+/// `{error, detail}` body becomes a page with the same status, the same
+/// words and a link back. Anything else passes through untouched: a
+/// success, a failure that is already a page, a caller that did not list
+/// `text/html`. Headers the failure carried (a cookie, a trace id) stay.
+pub(super) async fn failures_as_pages(
+    axum::extract::State(state): axum::extract::State<std::sync::Arc<super::ServeState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if !accepts_page(request.headers()) {
+        return next.run(request).await;
+    }
+    let asked = request.headers().clone();
+    let answer = next.run(request).await;
+    let status = answer.status();
+    let is_json = answer
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"));
+    if !(status.is_client_error() || status.is_server_error()) || !is_json {
+        return answer;
+    }
+    let (parts, body) = answer.into_parts();
+    let body = axum::body::to_bytes(body, 1 << 20).await.unwrap_or_default();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    let reason = status.canonical_reason().unwrap_or("The request failed");
+    let base = state.auth_context.as_ref().and_then(|ctx| ctx.public_base_url.as_deref());
+    let mut page = failure_page(status, reason, &refusal_detail(&json, status), &back_path(&asked, base));
+    for (name, value) in &parts.headers {
+        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
+            page.headers_mut().append(name.clone(), value.clone());
+        }
+    }
+    page
+}
+
+/// What a `{error, detail}` failure says to a person: its detail, or its
+/// error code when it has no detail, or the status's own words.
+fn refusal_detail(json: &serde_json::Value, status: StatusCode) -> String {
+    let text = |key: &str| json.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    match (text("error"), text("detail")) {
+        ("", "") => status.canonical_reason().unwrap_or("refused").to_string(),
+        (error, "") => error.to_string(),
+        (_, detail) => detail.to_string(),
+    }
+}
+
+/// The one small page a browser is shown when something did not happen.
+fn failure_page(status: StatusCode, heading: &str, detail: &str, back: &str) -> Response {
+    let page = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><h1>{h}</h1><p>{d}</p><p><a href=\"{b}\">Back</a></p></body></html>",
+        h = escape(heading),
+        d = escape(detail),
+        b = escape(back),
+    );
+    (status, Html(page)).into_response()
 }
 
 fn is_form(headers: &HeaderMap) -> bool {
@@ -92,24 +165,9 @@ pub(super) async fn page_answer(answer: Response, request: &HeaderMap, public_ba
     } else if status == StatusCode::ACCEPTED {
         (format!("{action} is waiting for approval"), format!("Approval {}", text("approval_id")))
     } else {
-        let error = text("error");
-        let detail = text("detail");
-        (
-            format!("{action} did not run"),
-            match (error.is_empty(), detail.is_empty()) {
-                (true, true) => status.canonical_reason().unwrap_or("refused").to_string(),
-                (false, true) => error,
-                (_, false) => detail,
-            },
-        )
+        (format!("{action} did not run"), refusal_detail(&json, status))
     };
-    let page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><h1>{h}</h1><p>{d}</p><p><a href=\"{b}\">Back</a></p></body></html>",
-        h = escape(&heading),
-        d = escape(&detail),
-        b = escape(&back),
-    );
-    (status, Html(page)).into_response()
+    failure_page(status, &heading, &detail, &back)
 }
 
 /// The path of the page the form came from, when `Referer` has this

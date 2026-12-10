@@ -936,6 +936,8 @@ pub(crate) fn cmd_serve(
     app = app
         .fallback(|| async { no_route(StatusCode::NOT_FOUND, "not_found", "no route answers this path") })
         .method_not_allowed_fallback(|| async { no_route(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "method not allowed") });
+    // A person's browser is shown a failure as a page, on every route.
+    app = app.layer(axum::middleware::from_fn_with_state(state.clone(), browser_form::failures_as_pages));
     if access_log {
         app = app.layer(axum::middleware::from_fn(log_request));
     }
