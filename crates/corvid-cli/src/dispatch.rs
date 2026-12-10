@@ -606,22 +606,24 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
         },
         Some(Command::Migrate { command }) => match command {
             MigrateCommand::Plan { source, dir, dry_run, scratch } => {
+                // As `check`, `run` and `test` do: the project's program.
+                let source = crate::project_source::resolve_project_source(source)?;
                 cmd_migrate_plan(&source, &dir, dry_run, scratch.as_deref())
             }
             MigrateCommand::Rekey { program, dry_run, batch } => crate::migrate_rekey_cmd::cmd_migrate_rekey(&program, dry_run, batch),
             MigrateCommand::Status { dir, state, database, dry_run, program } => migrate_target::run(
                 MigrateRequest { action: "status", dir: &dir, down_dir: None, state: &state, dry_run },
-                &database,
+                database.as_deref(),
                 program.as_deref(),
             ),
             MigrateCommand::Up { dir, state, database, dry_run, program } => migrate_target::run(
                 MigrateRequest { action: "up", dir: &dir, down_dir: None, state: &state, dry_run },
-                &database,
+                database.as_deref(),
                 program.as_deref(),
             ),
             MigrateCommand::Down { dir, down_dir, state, database, dry_run, program } => migrate_target::run(
                 MigrateRequest { action: "down", dir: &dir, down_dir: Some(&down_dir), state: &state, dry_run },
-                &database,
+                database.as_deref(),
                 program.as_deref(),
             ),
         },

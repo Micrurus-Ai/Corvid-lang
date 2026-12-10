@@ -12,8 +12,9 @@ use std::path::PathBuf;
 pub enum MigrateCommand {
     /// Write the migration that brings the stored tables to the program's declarations.
     Plan {
-        /// The Corvid source whose `table` declarations to plan.
-        source: PathBuf,
+        /// The Corvid source whose `table` declarations to plan. Inside a
+        /// project it may be left out: the project's `src/main.cor`.
+        source: Option<PathBuf>,
         /// Directory containing ordered `.sql` migration files.
         #[arg(long, value_name = "DIR", default_value = "migrations")]
         dir: PathBuf,
@@ -40,8 +41,12 @@ pub enum MigrateCommand {
         )]
         state: PathBuf,
         /// SQLite database file migrations are checked against.
-        #[arg(long, value_name = "PATH", default_value = "target/corvid.sqlite")]
-        database: PathBuf,
+        ///
+        /// With neither this nor `--program`: inside a project whose
+        /// program declares a `database`, that database, as `--program`
+        /// would name it; otherwise `target/corvid.sqlite`.
+        #[arg(long, value_name = "PATH")]
+        database: Option<PathBuf>,
         /// Show what would be checked without writing state.
         #[arg(long)]
         dry_run: bool,
@@ -63,8 +68,12 @@ pub enum MigrateCommand {
         )]
         state: PathBuf,
         /// SQLite database file migrations are executed against.
-        #[arg(long, value_name = "PATH", default_value = "target/corvid.sqlite")]
-        database: PathBuf,
+        ///
+        /// With neither this nor `--program`: inside a project whose
+        /// program declares a `database`, that database, as `--program`
+        /// would name it; otherwise `target/corvid.sqlite`.
+        #[arg(long, value_name = "PATH")]
+        database: Option<PathBuf>,
         /// Report pending migrations without applying them.
         #[arg(long)]
         dry_run: bool,
@@ -89,8 +98,12 @@ pub enum MigrateCommand {
         )]
         state: PathBuf,
         /// SQLite database file associated with migration state.
-        #[arg(long, value_name = "PATH", default_value = "target/corvid.sqlite")]
-        database: PathBuf,
+        ///
+        /// With neither this nor `--program`: inside a project whose
+        /// program declares a `database`, that database, as `--program`
+        /// would name it; otherwise `target/corvid.sqlite`.
+        #[arg(long, value_name = "PATH")]
+        database: Option<PathBuf>,
         /// Report the rollback candidate without mutating state.
         #[arg(long)]
         dry_run: bool,
