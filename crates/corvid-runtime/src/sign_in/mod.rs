@@ -4,5 +4,7 @@
 //! HTTP routes, and a built server's route runner will serve them too.
 //!
 //! - [`pkce`] — per-login PKCE / state / nonce material.
+//! - [`provider`] — resolve a declared provider to its endpoints, verification method, and client credentials.
 
 pub mod pkce;
+pub mod provider;
