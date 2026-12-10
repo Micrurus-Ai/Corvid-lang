@@ -1203,18 +1203,10 @@ pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
 }
 
 
-/// Extract the declared `identity` block from the source, if any. The
-/// identity block is a static auth-configuration surface that is not
-/// lowered into IR (slice 51g), so `corvid serve` reads it straight from
-/// the AST to build its login surface (slice 52e). The source already
-/// compiled to IR above, so a parse here does not re-surface errors.
+/// The declared `identity` block, read from the source as every server
+/// reads it (`corvid_driver::declared_identity`).
 pub(crate) fn declared_identity(source: &str) -> Option<corvid_ast::IdentityDecl> {
-    let tokens = corvid_syntax::lex(source).ok()?;
-    let (file, _perr) = corvid_syntax::parse_file(&tokens);
-    file.decls.iter().find_map(|decl| match decl {
-        corvid_ast::Decl::Identity(identity) => Some(identity.clone()),
-        _ => None,
-    })
+    corvid_driver::declared_identity(source)
 }
 
 /// Run a literal-arg handler agent and serialize its result to JSON.
@@ -1355,11 +1347,11 @@ fn enforce_route_policy(
     };
     let trace = format!("route-authz-{}", crate::serve_auth::pkce::random_token());
     let session = cookie_value(headers, &ctx.cookie.name);
-    let csrf_cookie = cookie_value(headers, "corvid_csrf");
+    let csrf_cookie = cookie_value(headers, corvid_runtime::route_policy::CSRF_COOKIE);
     let credentials = corvid_runtime::route_policy::SessionCredentials {
         session: session.as_deref(),
         csrf_cookie: csrf_cookie.as_deref(),
-        csrf_header: headers.get("x-csrf-token").and_then(|value| value.to_str().ok()),
+        csrf_header: headers.get(corvid_runtime::route_policy::CSRF_HEADER).and_then(|value| value.to_str().ok()),
     };
     corvid_runtime::route_policy::enforce_session(&ctx.auth, &ctx.role_permissions, &ctx.csrf_secret, policy, method.as_str(), route_path, credentials, &trace, epoch_ms())
         .map(enforced_actor)
@@ -1636,15 +1628,8 @@ fn auth_error(status: StatusCode, message: &str) -> Response {
 
 /// Read a cookie value out of the request `Cookie` header (slice 52f).
 fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
-    let raw = headers
-        .get(axum::http::header::COOKIE)?
-        .to_str()
-        .ok()?;
-    let prefix = format!("{name}=");
-    raw.split(';')
-        .map(str::trim)
-        .find_map(|pair| pair.strip_prefix(&prefix).map(str::to_string))
-        .filter(|value| !value.is_empty())
+    let raw = headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
+    corvid_runtime::route_policy::cookie_value(raw, name)
 }
 
 /// Milliseconds since the Unix epoch (slice 52f).

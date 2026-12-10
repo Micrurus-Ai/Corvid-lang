@@ -21,6 +21,29 @@ use crate::{
     RoutePolicyRequirement, SessionAuthRuntime,
 };
 
+/// The session cookie a signed-in browser sends.
+pub const SESSION_COOKIE: &str = "corvid_session";
+/// The double-submit CSRF cookie.
+pub const CSRF_COOKIE: &str = "corvid_csrf";
+/// The header a state-changing request repeats the CSRF token in.
+pub const CSRF_HEADER: &str = "x-csrf-token";
+
+/// The session and identity store a server keeps in its data directory.
+pub fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("auth.sqlite")
+}
+
+/// The value of cookie `name` in a request's `Cookie` header, when set and
+/// not empty.
+pub fn cookie_value(cookie_header: &str, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
+    cookie_header
+        .split(';')
+        .map(str::trim)
+        .find_map(|pair| pair.strip_prefix(&prefix).map(str::to_string))
+        .filter(|value| !value.is_empty())
+}
+
 /// A request the policy refuses: the HTTP status and the short public
 /// message its `{"error": ...}` body carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,4 +178,17 @@ pub fn authorize_actor(
     }
     let permissions = effective_permissions_for(&roles, role_permissions);
     Ok(AuthorizedCaller { actor, roles, permissions })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cookie_is_read_by_its_exact_name() {
+        let header = "theme=dark; corvid_session=abc; corvid_csrf=; xcorvid_session=no";
+        assert_eq!(cookie_value(header, SESSION_COOKIE).as_deref(), Some("abc"));
+        assert_eq!(cookie_value(header, CSRF_COOKIE), None, "an empty cookie is no cookie");
+        assert_eq!(cookie_value(header, "missing"), None);
+    }
 }

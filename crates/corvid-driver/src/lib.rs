@@ -262,3 +262,18 @@ pub async fn run_ir_with_runtime(
 
 #[cfg(test)]
 mod tests;
+
+/// Extract the declared `identity` block from the source, if any. The
+/// identity block is a static auth-configuration surface that is not
+/// lowered into IR (slice 51g), so `corvid serve` reads it straight from
+/// the AST to build its login surface (slice 52e), and a server build reads
+/// it for its signed-in routes (native callers NC-2). The source already
+/// compiled to IR, so a parse here does not re-surface errors.
+pub fn declared_identity(source: &str) -> Option<corvid_ast::IdentityDecl> {
+    let tokens = corvid_syntax::lex(source).ok()?;
+    let (file, _perr) = corvid_syntax::parse_file(&tokens);
+    file.decls.iter().find_map(|decl| match decl {
+        corvid_ast::Decl::Identity(identity) => Some(identity.clone()),
+        _ => None,
+    })
+}
