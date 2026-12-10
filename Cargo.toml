@@ -54,11 +54,12 @@ edition = "2021"
 authors = ["Corvid Authors"]
 license = "MIT"
 repository = "https://github.com/Micrurus-Ai/Corvid-lang"
-# The oldest Rust the released feature set builds with: the highest any
-# of its dependencies asks for (`ort`, the ONNX Runtime binding, 1.92).
-# The default feature set alone builds on 1.89. The pull-request release
-# archive check builds with exactly this version, so it stays true.
-rust-version = "1.92"
+# The oldest Rust the released feature set builds with. `candle-core`
+# 0.11 calls `__cpuid_count` as a safe function, which Rust allows from
+# 1.94; it declares no minimum of its own. The default feature set alone
+# builds on 1.89. The pull-request release archive check builds with
+# exactly this version, so it stays true.
+rust-version = "1.94"
 
 [workspace.dependencies]
 # parsing
