@@ -18,6 +18,7 @@ pub(super) fn emit_route_runner_main(
     module: &mut ObjectModule,
     ir: &IrFile,
     routes: &[crate::route_runner::RunnerRoute],
+    identity: Option<&crate::route_runner::RunnerIdentity>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     runtime: &RuntimeFuncs,
     connector_specs: Option<&str>,
@@ -47,7 +48,7 @@ pub(super) fn emit_route_runner_main(
         builder.ins().call(init_ref, &[]);
         super::entry::emit_runtime_start(&mut builder, module, runtime, true, connector_specs, span)?;
 
-        let table = crate::route_runner::runner_table_json(routes);
+        let table = crate::route_runner::runner_table_json(routes, identity);
         let table_text = super::prompt::emit_string_const(&mut builder, module, runtime, &table, span)?;
         let select = module.declare_func_in_func(runtime.route_select, builder.func);
         let call = builder.ins().call(select, &[table_text]);
@@ -108,6 +109,7 @@ fn emit_route_run(
             "path" => runtime.route_path,
             "query" => runtime.route_query,
             "body" => runtime.route_body,
+            "actor" => runtime.route_actor,
             other => {
                 return Err(CodegenError::not_supported(
                     format!("a route handler's `{other}` argument in a built server"),

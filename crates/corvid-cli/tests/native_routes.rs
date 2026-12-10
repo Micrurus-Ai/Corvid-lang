@@ -265,6 +265,9 @@ fn a_route_native_code_cannot_run_yet_is_refused_at_build_by_name() {
     let source = write_program(
         dir.path(),
         r#"
+action ping() -> String requires anyone:
+    return "pong"
+
 traces: none
 
 server hooks:
@@ -283,6 +286,7 @@ server hooks:
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("route `POST /hooks`"), "{said}");
     assert!(said.contains("`Bytes` body"), "{said}");
+    assert!(said.contains("action `ping`") && said.contains("POST /actions/ping") && said.contains("NC-4b"), "an action is refused by name until a built server serves it: {said}");
     assert!(said.contains("corvid serve"), "{said}");
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }
@@ -476,6 +480,12 @@ agent waiting() -> Stream<String>:
     yield "first"
     yield try slow("x") timeout 50
 
+@budget($0.50)
+agent spending_whole() -> String:
+    first = answer("one")
+    second = answer("two")
+    return first + second
+
 traces: none
 
 server shop:
@@ -484,6 +494,9 @@ server shop:
 
     route GET "/waiting" -> json Stream<String>:
         return waiting()
+
+    route GET "/spent" -> json String:
+        return spending_whole()
 
     route GET "/explain" -> json Stream<String>:
         return explain("tides")
@@ -527,6 +540,13 @@ fn a_built_servers_stream_stops_with_the_code_corvid_serve_gives_a_declared_limi
         assert_eq!(served.last().map(|(name, data)| (name.as_str(), data["error"].as_str())), Some(("failed", Some(code))), "{path}: corvid serve gave {served:?}");
         assert_eq!(built, served, "{path}: the built server gave {built:?}, corvid serve {served:?}");
     }
+    // A route that answers whole stops on its budget with serve's status and code too.
+    let served = request(&served_addr, "GET", "/spent");
+    let built = request(&built_addr, "GET", "/spent");
+    assert_eq!(served.status, 500, "{served:?}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&served.body).unwrap()["error"], "budget_exceeded", "{served:?}");
+    assert_eq!(built.status, served.status, "corvid serve gave {served:?}, the built server {built:?}");
+    assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
 }
 
 /// A local OTLP/HTTP collector that takes `delay` to answer each POST, and
@@ -601,4 +621,229 @@ server board:
     let (line, body) = received.recv_timeout(Duration::from_secs(30)).expect("the run still reaches the collector");
     assert!(line.starts_with("POST /v1/traces"), "{line}");
     assert!(body.contains("/cards"), "the exported run names its route: {body}");
+}
+
+const DESK: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+type Card:
+    title: String
+
+type Me:
+    id: String
+    tenant: String
+    permissions: List<String>
+
+agent feed(who: String) -> Stream<String>:
+    yield "hello " + who
+
+agent count(to: Int) -> Stream<Int>:
+    yield to
+
+traces: none
+
+server desk:
+    route GET "/me" -> json Me requires authenticated:
+        return Me(actor.id, actor.tenant, actor.permissions)
+
+    route POST "/cards" body Card -> json String requires permission("board.edit"):
+        return "added " + body.title + " by " + actor.id
+
+    route GET "/feed" -> json Stream<String> requires authenticated:
+        return feed(actor.id)
+
+    route GET "/count/{n: Int}" -> json Stream<Int>:
+        return count(path.n)
+"#;
+
+/// A request with `headers`, as [`send`] sends one.
+fn send_as(addr: &str, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Answer {
+    let mut stream = TcpStream::connect(addr).expect("connect");
+    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("read timeout");
+    let extra: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("write request");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read answer");
+    let raw = String::from_utf8_lossy(&raw).into_owned();
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+    let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
+    let header = |wanted: &str| head.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim().to_string()));
+    Answer { status, content_type: header("content-type").unwrap_or_default().to_ascii_lowercase(), run: header("corvid-run"), body: body.to_string() }
+}
+
+#[test]
+fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), DESK);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let bob = serve_support::seed_actor_with(&data, "bob", None);
+    let ana_without_csrf: Vec<(String, String)> = ana.iter().filter(|(name, _)| name != "X-CSRF-Token").cloned().collect();
+
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let secret = std::ffi::OsStr::new(serve_support::CSRF_SECRET);
+    // Signing in needs the provider's credentials, as under `corvid serve`.
+    let (_built_server, built_addr) = start_built_with(
+        dir.path(),
+        &[
+            ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
+            ("CORVID_CSRF_SECRET", secret),
+            ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+            ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
+        ],
+    );
+    let mut serve = Command::new(corvid_bin());
+    serve
+        .arg("serve")
+        .arg(&source)
+        .arg("--listen")
+        .arg("127.0.0.1:0")
+        .current_dir(dir.path())
+        .env("CORVID_SERVE_DATA_DIR", &data)
+        .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
+    let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
+    let _served = ChildGuard(served);
+    let served_addr = format!("127.0.0.1:{port}");
+
+    let nobody: Vec<(String, String)> = Vec::new();
+    let cases: [(&str, &str, &str, &[(String, String)], u16); 8] = [
+        ("GET", "/me", "", &nobody, 401),
+        ("GET", "/me", "", &ana, 200),
+        ("POST", "/cards", r#"{"title":"Ship it"}"#, &nobody, 401),
+        ("POST", "/cards", r#"{"title":"Ship it"}"#, &bob, 403),
+        ("POST", "/cards", r#"{"title":"Ship it"}"#, &ana_without_csrf, 403),
+        ("POST", "/cards", r#"{"title":"Ship it"}"#, &ana, 200),
+        ("GET", "/feed", "", &nobody, 401),
+        ("GET", "/count/seven", "", &nobody, 400),
+    ];
+    for (method, path, body, headers, status) in cases {
+        let served = send_as(&served_addr, method, path, body, headers);
+        let built = send_as(&built_addr, method, path, body, headers);
+        assert_eq!(served.status, status, "`corvid serve` on {method} {path}: {served:?}");
+        assert_eq!(built.status, served.status, "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+    let me = send_as(&built_addr, "GET", "/me", "", &ana);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&me.body).unwrap(), serde_json::json!({ "id": "ana", "tenant": "public", "permissions": ["board.edit"] }));
+    let feed = send_as(&built_addr, "GET", "/feed", "", &ana);
+    assert_eq!(sse_events(&feed.body).first().map(|(_, data)| data.clone()), Some(serde_json::json!("hello ana")), "{feed:?}");
+}
+
+#[test]
+fn a_built_server_with_signed_in_routes_refuses_to_start_without_its_session_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), DESK);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let binary = dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
+    let out = Command::new(&binary).env("CORVID_PORT", "0").env("CORVID_CSRF_SECRET", "secret").env_remove("CORVID_SERVE_DATA_DIR").output().expect("run the built server");
+    assert!(!out.status.success(), "the server must not start");
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("CORVID_SERVE_DATA_DIR") && said.contains("session store"), "{said}");
+}
+
+/// A request's status, its `Location`, its `Set-Cookie`s and its body.
+fn sign_in_request(addr: &str, method: &str, path: &str, headers: &[(String, String)]) -> (u16, Option<String>, Vec<String>, String) {
+    let mut stream = TcpStream::connect(addr).expect("connect");
+    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("read timeout");
+    let extra: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n").expect("write request");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read answer");
+    let raw = String::from_utf8_lossy(&raw).into_owned();
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+    let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
+    let values = |wanted: &str| -> Vec<String> {
+        head.lines().filter_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim().to_string())).collect()
+    };
+    (status, values("location").into_iter().next(), values("set-cookie"), body.to_string())
+}
+
+#[test]
+fn a_built_server_answers_sign_in_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), DESK);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let env = [
+        ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
+        ("CORVID_CSRF_SECRET", std::ffi::OsStr::new(serve_support::CSRF_SECRET)),
+        ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+        ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
+    ];
+    let (_built_server, built_addr) = start_built_with(dir.path(), &env);
+    let mut serve = Command::new(corvid_bin());
+    serve.arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(env);
+    let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
+    let _served = ChildGuard(served);
+    let served_addr = format!("127.0.0.1:{port}");
+    let nobody: Vec<(String, String)> = Vec::new();
+
+    // The current session, signed out and signed in, and the callback's
+    // refusals, answer alike.
+    for (method, path, headers) in [
+        ("GET", "/auth/session", &nobody),
+        ("GET", "/auth/session", &ana),
+        ("GET", "/auth/google/callback?error=access_denied", &nobody),
+        ("GET", "/auth/google/callback", &nobody),
+        ("GET", "/auth/nobody/login", &nobody),
+        ("POST", "/auth/session", &nobody),
+    ] {
+        let served = sign_in_request(&served_addr, method, path, headers);
+        let built = sign_in_request(&built_addr, method, path, headers);
+        assert_eq!(built.0, served.0, "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        let (served_body, built_body) = (serde_json::from_str::<serde_json::Value>(&served.3).ok(), serde_json::from_str::<serde_json::Value>(&built.3).ok());
+        assert!(served_body == built_body && (served_body.is_some() || served.3 == built.3), "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+    let (status, _, _, body) = sign_in_request(&built_addr, "GET", "/auth/session", &ana);
+    assert_eq!(status, 200);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["actor"]["id"], "ana");
+
+    // Signing in starts at the provider, with this server's callback and a
+    // state the store keeps for it.
+    let (status, location, _, _) = sign_in_request(&built_addr, "GET", "/auth/google/login", &nobody);
+    assert_eq!(status, 302);
+    let location = location.expect("a redirect to the provider");
+    assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2Flocalhost%2Fauth%2Fgoogle%2Fcallback"), "{location}");
+
+    // Signing out clears the cookie and revokes the session in the store
+    // both servers read.
+    let (status, location, cookies, _) = sign_in_request(&built_addr, "POST", "/auth/logout", &ana);
+    assert_eq!((status, location.as_deref()), (302, Some("/")));
+    assert!(cookies.iter().any(|cookie| cookie.starts_with("corvid_session=;") && cookie.contains("Max-Age=0")), "{cookies:?}");
+    assert_eq!(sign_in_request(&served_addr, "GET", "/auth/session", &ana).0, 401, "the session is revoked for both servers");
+}
+
+#[test]
+fn a_built_server_that_signs_people_in_refuses_to_start_without_a_providers_credentials() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), DESK);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let binary = dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
+    let out = Command::new(&binary)
+        .env("CORVID_PORT", "0")
+        .env("CORVID_SERVE_DATA_DIR", &data)
+        .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
+        .env_remove("CORVID_OAUTH_GOOGLE_CLIENT_ID")
+        .env_remove("CORVID_OAUTH_GOOGLE_CLIENT_SECRET")
+        .output()
+        .expect("run the built server");
+    assert!(!out.status.success(), "the server must not start");
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("cannot sign people in") && said.contains("CORVID_OAUTH_GOOGLE_CLIENT_ID"), "{said}");
 }

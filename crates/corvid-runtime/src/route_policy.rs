@@ -1,0 +1,225 @@
+//! A route's `requires` policy applied to a request's credentials: the one
+//! copy every Corvid server decides by (native callers NC-1,
+//! `docs/proposals/native-callers.md`).
+//!
+//! `corvid serve` calls it for each route and action, and a built server's
+//! route runner will call it too, so the two servers cannot decide
+//! differently. It takes the request's credentials as plain text and
+//! answers with the verified caller or a refusal; turning either into an
+//! HTTP answer is the server's part.
+//!
+//! The caller is always derived from a verified session or grant, never
+//! from anything else the request supplies. Roles are read fresh on every
+//! request, so a revoked role denies at once. Every decision is audited.
+
+use std::collections::HashMap;
+
+use corvid_ir::IrRoutePolicy;
+
+use crate::{
+    authorize_route, effective_permissions_for, verify_csrf_double_submit, AuthActor, CsrfRequestMethod, DelegationRecord, RouteAuthzOutcome,
+    RoutePolicyRequirement, SessionAuthRuntime,
+};
+
+/// The session cookie a signed-in browser sends.
+pub const SESSION_COOKIE: &str = "corvid_session";
+/// The double-submit CSRF cookie.
+pub const CSRF_COOKIE: &str = "corvid_csrf";
+/// The header a state-changing request repeats the CSRF token in.
+pub const CSRF_HEADER: &str = "x-csrf-token";
+
+/// The session and identity store a server keeps in its data directory.
+pub fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("auth.sqlite")
+}
+
+/// The value of cookie `name` in a request's `Cookie` header, when set and
+/// not empty.
+pub fn cookie_value(cookie_header: &str, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
+    cookie_header
+        .split(';')
+        .map(str::trim)
+        .find_map(|pair| pair.strip_prefix(&prefix).map(str::to_string))
+        .filter(|value| !value.is_empty())
+}
+
+/// A request the policy refuses: the HTTP status and the short public
+/// message its `{"error": ...}` body carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicyRefusal {
+    pub status: u16,
+    pub message: &'static str,
+}
+
+impl PolicyRefusal {
+    const UNAUTHENTICATED: Self = Self { status: 401, message: "authentication required" };
+    const CSRF_FAILED: Self = Self { status: 403, message: "csrf validation failed" };
+    const AUTHORIZATION_FAILED: Self = Self { status: 403, message: "authorization failed" };
+    const INSUFFICIENT_AUTHORITY: Self = Self { status: 403, message: "insufficient authority" };
+    const GRANT_REFUSED: Self = Self { status: 401, message: "the grant is unknown, expired or revoked" };
+}
+
+/// The verified caller a handler receives: the person, the roles they hold
+/// now, and the permissions those roles give.
+#[derive(Debug, Clone)]
+pub struct AuthorizedCaller {
+    pub actor: AuthActor,
+    pub roles: Vec<String>,
+    pub permissions: Vec<String>,
+}
+
+/// What a session caller presents: the session cookie, and the CSRF cookie
+/// and header a state-changing request must carry.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SessionCredentials<'a> {
+    pub session: Option<&'a str>,
+    pub csrf_cookie: Option<&'a str>,
+    pub csrf_header: Option<&'a str>,
+}
+
+/// A compact, redacted summary of what a route requires, for the audit
+/// event: `authenticated, role:admin, permission:refund:write`.
+pub fn requirement_summary(policy: &IrRoutePolicy) -> String {
+    let mut parts = Vec::new();
+    if policy.authenticated {
+        parts.push("authenticated".to_string());
+    }
+    for role in &policy.roles {
+        parts.push(format!("role:{role}"));
+    }
+    for permission in &policy.permissions {
+        parts.push(format!("permission:{permission}"));
+    }
+    parts.join(", ")
+}
+
+/// What a caller with `roles` and `permissions` lacks of an action's
+/// `requires`, as a phrase (``role `admin` ``, ``permission `refund` ``), or
+/// `None` when they hold it all. The check every call of an action that
+/// takes a `Caller` makes, on the interpreter and in native code (shared
+/// actions B10, native callers NC-4a).
+pub fn missing_authority(policy: &IrRoutePolicy, roles: &[String], permissions: &[String]) -> Option<String> {
+    policy
+        .roles
+        .iter()
+        .find(|role| !roles.contains(role))
+        .map(|role| format!("role `{role}`"))
+        .or_else(|| policy.permissions.iter().find(|permission| !permissions.contains(permission)).map(|permission| format!("permission `{permission}`")))
+}
+
+/// Why a call of `action` stopped: its caller lacks `missing`, the phrase
+/// [`missing_authority`] gives. The interpreter and native code say it
+/// alike.
+pub fn lacks_authority(action: &str, caller: &str, missing: &str) -> String {
+    format!("action `{action}` requires {missing}, which caller `{caller}` does not hold")
+}
+
+/// A session caller, checked against `policy`:
+/// 1. the session cookie resolves, which checks expiry, revocation and the
+///    person's tenant;
+/// 2. a state-changing `method` carries a matching CSRF double-submit
+///    token;
+/// 3. and 4. as [`authorize_actor`].
+#[allow(clippy::too_many_arguments)]
+pub fn enforce_session(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    csrf_secret: &[u8],
+    policy: &IrRoutePolicy,
+    method: &str,
+    route_path: &str,
+    credentials: SessionCredentials<'_>,
+    trace: &str,
+    at: u64,
+) -> Result<AuthorizedCaller, PolicyRefusal> {
+    let summary = requirement_summary(policy);
+    let deny_401 = || {
+        let _ = auth.record_authorization_decision(route_path, None, None, &summary, false, trace);
+        PolicyRefusal::UNAUTHENTICATED
+    };
+    let Some(token) = credentials.session else { return Err(deny_401()) };
+    let actor = match auth.resolve_session_cookie(token, trace, at) {
+        Ok(resolution) => resolution.actor,
+        Err(_) => return Err(deny_401()),
+    };
+    if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
+        && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
+    {
+        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), &summary, false, trace);
+        return Err(PolicyRefusal::CSRF_FAILED);
+    }
+    authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace)
+}
+
+/// A caller presenting a delegation grant (`Authorization: Bearer`, B11):
+/// the grant must be live and its person must still exist in its tenant;
+/// then the person's own authority is checked as a session caller's is. A
+/// bearer token is not an ambient credential, so no CSRF check applies.
+pub fn enforce_grant(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    policy: &IrRoutePolicy,
+    route_path: &str,
+    token: &str,
+    trace: impl FnOnce() -> String,
+    at: u64,
+) -> Result<(AuthorizedCaller, DelegationRecord), PolicyRefusal> {
+    let grant = match auth.resolve_delegation(token, at) {
+        Ok(Some(grant)) if grant.is_live(at) => grant,
+        _ => return Err(PolicyRefusal::GRANT_REFUSED),
+    };
+    let actor = match auth.get_actor(&grant.actor_id) {
+        Ok(Some(actor)) if actor.tenant_id == grant.tenant_id => actor,
+        _ => return Err(PolicyRefusal::GRANT_REFUSED),
+    };
+    let summary = requirement_summary(policy);
+    let caller = authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, &trace())?;
+    Ok((caller, grant))
+}
+
+/// Steps 3 and 4 for a caller already verified by a session or a grant:
+/// the person's roles are read fresh and checked against `policy`, the
+/// decision is audited, and the caller is answered with their permissions.
+pub fn authorize_actor(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    actor: AuthActor,
+    policy: &IrRoutePolicy,
+    route_path: &str,
+    summary: &str,
+    trace: &str,
+) -> Result<AuthorizedCaller, PolicyRefusal> {
+    let roles = auth.actor_roles(&actor.id).map_err(|_| PolicyRefusal::AUTHORIZATION_FAILED)?;
+    let requirement = RoutePolicyRequirement { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
+    let allowed = !matches!(authorize_route(&roles, role_permissions, &requirement), RouteAuthzOutcome::Denied(_));
+    let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, allowed, trace);
+    if !allowed {
+        return Err(PolicyRefusal::INSUFFICIENT_AUTHORITY);
+    }
+    let permissions = effective_permissions_for(&roles, role_permissions);
+    Ok(AuthorizedCaller { actor, roles, permissions })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_caller_lacks_the_first_role_or_permission_it_does_not_hold() {
+        let requires = IrRoutePolicy { authenticated: true, roles: vec!["editor".into()], permissions: vec!["board.edit".into()] };
+        let held = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+        assert_eq!(missing_authority(&requires, &held(&["editor"]), &held(&["board.edit"])), None);
+        assert_eq!(missing_authority(&requires, &held(&[]), &held(&["board.edit"])).as_deref(), Some("role `editor`"));
+        assert_eq!(missing_authority(&requires, &held(&["editor"]), &held(&[])).as_deref(), Some("permission `board.edit`"));
+        assert_eq!(lacks_authority("promote", "bob", "role `editor`"), "action `promote` requires role `editor`, which caller `bob` does not hold");
+    }
+
+    #[test]
+    fn a_cookie_is_read_by_its_exact_name() {
+        let header = "theme=dark; corvid_session=abc; corvid_csrf=; xcorvid_session=no";
+        assert_eq!(cookie_value(header, SESSION_COOKIE).as_deref(), Some("abc"));
+        assert_eq!(cookie_value(header, CSRF_COOKIE), None, "an empty cookie is no cookie");
+        assert_eq!(cookie_value(header, "missing"), None);
+    }
+}

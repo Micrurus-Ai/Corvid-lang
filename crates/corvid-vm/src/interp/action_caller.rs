@@ -40,20 +40,7 @@ impl<'ir> Interpreter<'ir> {
             };
             let roles = held("roles");
             let permissions = held("permissions");
-            let missing = action
-                .policy
-                .roles
-                .iter()
-                .find(|role| !roles.contains(role))
-                .map(|role| format!("role `{role}`"))
-                .or_else(|| {
-                    action
-                        .policy
-                        .permissions
-                        .iter()
-                        .find(|permission| !permissions.contains(permission))
-                        .map(|permission| format!("permission `{permission}`"))
-                });
+            let missing = corvid_runtime::route_policy::missing_authority(&action.policy, &roles, &permissions);
             if let Some(missing) = missing {
                 let caller = match caller.get_field("id") {
                     Some(Value::String(id)) => id.to_string(),

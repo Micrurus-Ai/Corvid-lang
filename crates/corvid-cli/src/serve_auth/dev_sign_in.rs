@@ -11,7 +11,6 @@
 //! only, the page answers only requests addressed to this computer, and
 //! what it creates lives in memory (`AuthContext::from_identity`).
 
-use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -30,13 +29,6 @@ pub const DEV_SIGN_IN_PATH: &str = "/auth/dev";
 /// invitation and the page was given none.
 const DEFAULT_DEV_TENANT: &str = "dev";
 
-/// The providers the page stands in for: the ones declared with no
-/// credentials in the environment. Present on an `AuthContext` only when
-/// the flag was given.
-#[derive(Debug, Clone, Default)]
-pub struct DevSignIn {
-    pub providers: HashSet<String>,
-}
 
 /// Why `--dev-sign-in` cannot be used with this listen address and
 /// public URL, or `None` when the server is reachable from this computer

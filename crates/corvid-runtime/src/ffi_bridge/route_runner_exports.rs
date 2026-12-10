@@ -44,6 +44,21 @@ use crate::abi::CorvidString;
 /// the wrapper answers 400 with what the runner printed.
 pub const BAD_REQUEST_EXIT: i32 = 3;
 
+/// The exit status of a request whose route's policy found no signed-in
+/// caller: the server answers 401 with what the runner printed (NC-2).
+pub const UNAUTHENTICATED_EXIT: i32 = 4;
+
+/// The exit status of a request whose caller the route's policy refused:
+/// the server answers 403 with what the runner printed (NC-2).
+pub const FORBIDDEN_EXIT: i32 = 5;
+
+/// The exit status of an answer envelope: the runner printed a
+/// `SignInAnswer` as one JSON envelope, whose status, `Location`,
+/// `Set-Cookie`s and body the server relays. A sign-in route answers with
+/// one (native callers NC-3b), and so does a route that stopped on a limit
+/// the program declared, with that stop's own code.
+pub const ANSWER_EXIT: i32 = 6;
+
 /// The start of the line on standard error that tells the server the run's
 /// id. The server takes it out of what it logs.
 pub const RUN_LINE: &str = "corvid-run: ";
@@ -58,6 +73,26 @@ pub const ANSWER_LINE: &str = "corvid-answered: ";
 #[derive(Deserialize)]
 struct RouteTable {
     routes: Vec<RouteEntry>,
+    /// The program's `identity` facts, when it declares the block.
+    #[serde(default)]
+    identity: Option<IdentityEntry>,
+}
+
+#[derive(Deserialize)]
+struct IdentityEntry {
+    role_permissions: HashMap<String, Vec<String>>,
+    /// The program's whole `identity` block, which signing in reads
+    /// (native callers NC-3).
+    #[serde(default)]
+    declaration: Option<corvid_ast::IdentityDecl>,
+}
+
+/// A route's `requires`, as the table carries it.
+#[derive(Deserialize)]
+struct PolicyEntry {
+    authenticated: bool,
+    roles: Vec<String>,
+    permissions: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +103,9 @@ struct RouteEntry {
     query: Option<Vec<QueryField>>,
     /// A form body's fields; a route whose body is not a form reads JSON.
     form: Option<Vec<QueryField>>,
+    /// Who may call it (native callers NC-2).
+    #[serde(default)]
+    policy: Option<PolicyEntry>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +126,8 @@ struct Request {
     path: HashMap<String, String>,
     query: HashMap<String, Vec<String>>,
     table: RouteTable,
+    /// The caller the route's policy verified, when it has one.
+    caller: Option<crate::route_policy::AuthorizedCaller>,
 }
 
 static REQUEST: OnceLock<Request> = OnceLock::new();
@@ -124,6 +164,14 @@ fn request() -> &'static Request {
 pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     let table: RouteTable = serde_json::from_str(unsafe { table.as_str() })
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
+    // A sign-in request, or the server's check at start, is answered here
+    // and ends the run (native callers NC-3).
+    if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
+        check_sign_in(&table);
+    }
+    if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
+        answer_sign_in(&table);
+    }
     let var = |name: &str| std::env::var(name).ok();
     let route = var("CORVID_ROUTE")
         .and_then(|text| text.parse::<usize>().ok())
@@ -134,12 +182,163 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         None => HashMap::new(),
     };
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
+    ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
     let label = table.routes[route].route.clone();
-    if REQUEST.set(Request { route, path, query, table }).is_err() {
+    let caller = table.routes[route].policy.as_ref().map(|policy| authorize(&table, policy, &label));
+    if REQUEST.set(Request { route, path, query, table, caller }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
     announce_run(&label);
     route as i64
+}
+
+/// What a sign-in request is, as the server hands it to the runner on one
+/// line of standard input: the route, its provider, its raw query, and the
+/// `Host` and `Cookie` headers.
+#[derive(Deserialize)]
+struct SignInRequest {
+    route: String,
+    #[serde(default)]
+    provider: String,
+    /// The raw query string, read as any route's query is.
+    #[serde(default)]
+    query_string: String,
+    #[serde(default)]
+    host: Option<String>,
+    #[serde(default)]
+    cookie: Option<String>,
+}
+
+/// The sign-in context the program's `identity` block and the deployment's
+/// environment give, built as `corvid serve` builds it: from the durable
+/// store under `CORVID_SERVE_DATA_DIR`, with each provider's credentials
+/// read from the environment, refused by name when one is missing.
+fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::context::AuthContext, String> {
+    let identity = table
+        .identity
+        .as_ref()
+        .and_then(|identity| identity.declaration.as_ref())
+        .ok_or_else(|| "this program declares no `identity` block, so it signs no one in".to_string())?;
+    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty())
+        .ok_or_else(|| "signing in keeps sessions under CORVID_SERVE_DATA_DIR, which is not set".to_string())?;
+    crate::sign_in::context::AuthContext::from_identity(identity, Some(std::path::Path::new(data_dir.trim())), false)
+}
+
+/// Build the sign-in context and end the run: 0 when the deployment can sign
+/// people in, else 1 with the reason, so the server refuses to start rather
+/// than fail at the first sign-in.
+fn check_sign_in(table: &RouteTable) -> ! {
+    match sign_in_context(table) {
+        Ok(_) => std::process::exit(0),
+        Err(reason) => {
+            eprintln!("corvid: {reason}");
+            std::process::exit(1)
+        }
+    }
+}
+
+/// Answer one sign-in request through the sign-in answers `corvid serve`
+/// gives (`corvid_runtime::sign_in::answers`), print the answer as one
+/// JSON envelope, and end the run with [`ANSWER_EXIT`].
+fn answer_sign_in(table: &RouteTable) -> ! {
+    use crate::sign_in::answers;
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the sign-in request could not be read: {error}")));
+    }
+    let request: SignInRequest = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the sign-in request does not read: {error}")));
+    let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
+    let host = request.host.as_deref();
+    let cookie = request.cookie.as_deref();
+    let answer = match request.route.as_str() {
+        "login" => answers::login(&ctx, &request.provider, host),
+        "callback" => {
+            let mut given = form_pairs(&request.query_string, "invalid_query");
+            let mut take = |name: &str| given.remove(name).and_then(|mut values| (!values.is_empty()).then(|| values.remove(0)));
+            let query = answers::CallbackQuery { code: take("code"), state: take("state"), error: take("error") };
+            answers::callback(&ctx, &request.provider, query, host)
+        }
+        "logout" => answers::logout(&ctx, cookie),
+        "session" => answers::session(&ctx, cookie),
+        other => stop(format!("internal compiler error: no sign-in route `{other}`")),
+    };
+    let envelope = serde_json::to_string(&answer).unwrap_or_else(|error| stop(format!("the sign-in answer does not write: {error}")));
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(envelope.as_bytes());
+    let _ = out.flush();
+    std::process::exit(ANSWER_EXIT)
+}
+
+/// The credentials a signed-in route's request carries, on the first line
+/// of standard input, ahead of any body: the server writes them there
+/// rather than in the environment, where other tools could read them.
+#[derive(Deserialize, Default)]
+struct Credentials {
+    #[serde(default)]
+    cookie: Option<String>,
+    #[serde(default)]
+    csrf_header: Option<String>,
+}
+
+/// Check the request's caller against the route's `policy`, as `corvid
+/// serve` checks it (`corvid_runtime::route_policy`), or answer the
+/// refusal and end the run.
+fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str) -> crate::route_policy::AuthorizedCaller {
+    use crate::route_policy::{auth_store_in, cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request's credentials could not be read: {error}")));
+    }
+    let credentials: Credentials = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the request's credentials do not read: {error}")));
+    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
+    let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a signed-in route checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
+    let auth = crate::SessionAuthRuntime::open(auth_store_in(std::path::Path::new(data_dir.trim()))).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")));
+    let role_permissions = table.identity.as_ref().map(|identity| identity.role_permissions.clone()).unwrap_or_default();
+    let ir_policy = corvid_ir::IrRoutePolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
+    let (method, route_path) = label.split_once(' ').unwrap_or(("GET", label));
+    let cookie = credentials.cookie.unwrap_or_default();
+    let session = cookie_value(&cookie, SESSION_COOKIE);
+    let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
+    let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
+    let mut tag = [0u8; 16];
+    let _ = corvid_crypto::fill_random(&mut tag);
+    let trace = format!("route-authz-{}", corvid_hex::encode(&tag));
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    match enforce_session(&auth, &role_permissions, csrf_secret.as_bytes(), &ir_policy, method, route_path, session_credentials, &trace, at) {
+        Ok(caller) => caller,
+        Err(refusal) => {
+            println!("{}", json!({ "error": refusal.message }));
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            std::process::exit(if refusal.status == 401 { UNAUTHENTICATED_EXIT } else { FORBIDDEN_EXIT })
+        }
+    }
+}
+
+/// The verified caller, as the handler's `actor` record, decoded through
+/// its plan (native callers NC-2). It is built from the session alone,
+/// never from anything else the request supplies.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the handler's `actor` type.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let request = request();
+    let Some(caller) = &request.caller else {
+        stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route))
+    };
+    let actor = json!({
+        "id": caller.actor.id,
+        "tenant": caller.actor.tenant_id,
+        "display_name": caller.actor.display_name,
+        "roles": caller.roles,
+        "permissions": caller.permissions,
+    });
+    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }
+        .unwrap_or_else(|error| stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())))
 }
 
 /// Root the run at the route it serves, as `corvid serve` does, and tell the
@@ -354,25 +553,45 @@ static STREAMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// Whether the stream's terminal event is written; the first answer wins.
 static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Answer a stream route's stop before the program ends (native route
-/// handlers NR-4b): a declared limit the program reached, `typed`, with
-/// its own code and sentence, as `corvid serve` answers it, and any other
-/// failure as `handler_failed`. A run that is not streaming a route
-/// answers nothing.
-pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) {
+/// Answer a route's stop before the program ends: a declared limit the
+/// program reached, `typed`, with its own code and sentence, as `corvid
+/// serve` answers it. A stream answers it, or any other failure as
+/// `handler_failed`, with its `failed` event (native route handlers NR-4b);
+/// another route answers a typed stop with an answer envelope, and gives
+/// the exit status the run ends with. A run that serves no route answers
+/// nothing.
+pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) -> Option<i32> {
     use std::sync::atomic::Ordering;
-    if !STREAMING.load(Ordering::Acquire) {
-        return;
+    if STREAMING.load(Ordering::Acquire) {
+        let body = match typed {
+            Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
+            None => {
+                let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
+                json!({ "error": error, "detail": detail })
+            }
+        };
+        end_stream(crate::route_stream_events::FAILED, &body.to_string());
+        return None;
     }
-    let body = match typed {
-        Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
-        None => {
-            let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
-            json!({ "error": error, "detail": detail })
-        }
+    // A route's run that stops on a limit the program declared answers with
+    // that stop's status, code and sentence, as serve answers it, rather
+    // than as a failure the mapping has no code for.
+    let stop = typed.filter(|_| ROUTE_RUNNER.load(Ordering::Acquire))?;
+    let answer = crate::sign_in::answers::SignInAnswer {
+        status: stop.status(),
+        location: None,
+        set_cookies: Vec::new(),
+        body: crate::sign_in::answers::SignInBody::Json(json!({ "error": stop.code(), "detail": stop.detail() })),
     };
-    end_stream(crate::route_stream_events::FAILED, &body.to_string());
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
+    let _ = out.flush();
+    Some(ANSWER_EXIT)
 }
+
+/// Whether this run serves a route, set when the route is selected.
+static ROUTE_RUNNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Write the stream's terminal event, once.
 fn end_stream(event: &str, data: &str) {

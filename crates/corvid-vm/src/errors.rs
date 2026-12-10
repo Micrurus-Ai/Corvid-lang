@@ -226,7 +226,7 @@ impl fmt::Display for InterpErrorKind {
             }
             Self::Timeout { milliseconds } => write!(f, "timed out after {milliseconds}ms"),
             Self::CallerLacksAuthority { action, caller, missing } => {
-                write!(f, "action `{action}` requires {missing}, which caller `{caller}` does not hold")
+                f.write_str(&corvid_runtime::route_policy::lacks_authority(action, caller, missing))
             }
             Self::DispatchFailed(msg) => write!(f, "call dispatch failed: {msg}"),
             Self::Runtime(err) => write!(f, "{err}"),

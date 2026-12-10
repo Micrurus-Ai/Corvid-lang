@@ -70,11 +70,11 @@ pub(crate) fn lower_file(
     job_runner_table: Option<&job_runner::RunnerTable>,
     // A built server's routes, for its route runner (native route handlers
     // NR-1).
-    route_runner: Option<&[crate::route_runner::RunnerRoute]>,
+    route_runner: Option<(&[crate::route_runner::RunnerRoute], Option<&crate::route_runner::RunnerIdentity>)>,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name) => Some(name),
-        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner | crate::ObjectEntry::RouteRunner => None,
+        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner | crate::ObjectEntry::RouteRunner(_) => None,
     };
 
     // A `match` arm that can raise an outage becomes a call to an agent
@@ -117,6 +117,13 @@ pub(crate) fn lower_file(
     let mut runtime = declare_runtime_funcs(module, overflow_func_id)?;
     runtime.line_starts = ir.line_starts.clone();
     runtime.module_agents = ir.agent_sources.keys().cloned().collect();
+    // An action that takes a `Caller` checks its `requires` on entry, as the
+    // interpreter checks every call (native callers NC-4a).
+    runtime.action_policies = ir
+        .actions
+        .iter()
+        .map(|action| (action.agent, serde_json::json!({ "action": action.name, "roles": action.policy.roles, "permissions": action.policy.permissions }).to_string()))
+        .collect();
     // Library targets (cdylib/staticlib) dispatch tool calls through the
     // runtime registry; native binaries call the linked tool wrapper.
     runtime.tools_via_registry = tools_via_registry;
@@ -409,8 +416,8 @@ pub(crate) fn lower_file(
         )?;
     }
 
-    if let Some(routes) = route_runner {
-        route_main::emit_route_runner_main(module, ir, routes, &func_ids_by_def, &runtime, connector_specs)?;
+    if let Some((routes, identity)) = route_runner {
+        route_main::emit_route_runner_main(module, ir, routes, identity, &func_ids_by_def, &runtime, connector_specs)?;
     }
     if let Some(table) = job_runner_table {
         job_runner::emit_job_runner_main(module, ir, table, &func_ids_by_def, &runtime, connector_specs)?;
