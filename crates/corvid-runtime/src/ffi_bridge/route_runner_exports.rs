@@ -7,13 +7,22 @@
 //!
 //! - `CORVID_ROUTE`: the route's position in the runner's table;
 //! - `CORVID_ROUTE_PATH`: a JSON object of the path's raw segments by name;
-//! - `CORVID_ROUTE_QUERY`: the raw query string.
+//! - `CORVID_ROUTE_QUERY`: the raw query string;
+//! - standard input: the request's body, for a route that declares one
+//!   (native route handlers NR-2).
 //!
 //! The runtime reads each parameter record as `corvid serve` reads it:
 //! - every field's text becomes public JSON by its text shape
 //!   (`request_text_json`);
 //! - a query field's texts are read by its shape (`field_texts`);
 //! - the record is decoded through the compiled plan.
+//!
+//! When the program records its runs (`traces:`), the run's first event names
+//! the route, as `corvid serve` records a request (`ROUTE_REQUEST_EVENT`).
+//! Once the route is selected, the runner writes a line on standard error,
+//! [`RUN_LINE`] and the run's id, empty when the run records nothing; the
+//! server returns the id in the `Corvid-Run` header (native route handlers
+//! NR-3).
 //!
 //! A value that is not of its type is answered as serve answers it, a 400
 //! with `{"error", "detail"}` and the same words: the runner prints that body
@@ -24,7 +33,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use corvid_public_json::request_text::{field_text_refused, field_texts, request_text_json, FieldTexts};
+use corvid_public_json::request_text::{decoded_text_refused, field_text_refused, field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -35,10 +44,53 @@ use crate::abi::CorvidString;
 /// the wrapper answers 400 with what the runner printed.
 pub const BAD_REQUEST_EXIT: i32 = 3;
 
+/// The exit status of a request whose route's policy found no signed-in
+/// caller: the server answers 401 with what the runner printed (NC-2).
+pub const UNAUTHENTICATED_EXIT: i32 = 4;
+
+/// The exit status of a request whose caller the route's policy refused:
+/// the server answers 403 with what the runner printed (NC-2).
+pub const FORBIDDEN_EXIT: i32 = 5;
+
+/// The exit status of a sign-in answer: the runner printed a
+/// `SignInAnswer` as one JSON envelope, whose status, `Location`,
+/// `Set-Cookie`s and body the server relays (native callers NC-3b).
+pub const SIGN_IN_EXIT: i32 = 6;
+
+/// The start of the line on standard error that tells the server the run's
+/// id. The server takes it out of what it logs.
+pub const RUN_LINE: &str = "corvid-run: ";
+
+/// The start of the line on standard error that tells the server the
+/// answer on standard output is complete, followed by its length in bytes
+/// (native route handlers NR-5). The server answers then, and the run's
+/// export at exit no longer delays it.
+pub const ANSWER_LINE: &str = "corvid-answered: ";
+
 /// What the compiler knows about the program's routes, by position.
 #[derive(Deserialize)]
 struct RouteTable {
     routes: Vec<RouteEntry>,
+    /// The program's `identity` facts, when it declares the block.
+    #[serde(default)]
+    identity: Option<IdentityEntry>,
+}
+
+#[derive(Deserialize)]
+struct IdentityEntry {
+    role_permissions: HashMap<String, Vec<String>>,
+    /// The program's whole `identity` block, which signing in reads
+    /// (native callers NC-3).
+    #[serde(default)]
+    declaration: Option<corvid_ast::IdentityDecl>,
+}
+
+/// A route's `requires`, as the table carries it.
+#[derive(Deserialize)]
+struct PolicyEntry {
+    authenticated: bool,
+    roles: Vec<String>,
+    permissions: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +99,11 @@ struct RouteEntry {
     route: String,
     path: Vec<TextField>,
     query: Option<Vec<QueryField>>,
+    /// A form body's fields; a route whose body is not a form reads JSON.
+    form: Option<Vec<QueryField>>,
+    /// Who may call it (native callers NC-2).
+    #[serde(default)]
+    policy: Option<PolicyEntry>,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +124,8 @@ struct Request {
     path: HashMap<String, String>,
     query: HashMap<String, Vec<String>>,
     table: RouteTable,
+    /// The caller the route's policy verified, when it has one.
+    caller: Option<crate::route_policy::AuthorizedCaller>,
 }
 
 static REQUEST: OnceLock<Request> = OnceLock::new();
@@ -79,7 +138,12 @@ fn stop(message: String) -> ! {
 /// Answer the request as `corvid serve` answers a refused one, and end the
 /// run.
 fn bad_request(kind: &str, detail: &str) -> ! {
-    println!("{}", json!({ "error": kind, "detail": detail }));
+    answer_refused(&json!({ "error": kind, "detail": detail }))
+}
+
+/// Print a refused request's 400 body and end the run.
+fn answer_refused(body: &Value) -> ! {
+    println!("{body}");
     use std::io::Write;
     let _ = std::io::stdout().flush();
     std::process::exit(BAD_REQUEST_EXIT)
@@ -98,6 +162,14 @@ fn request() -> &'static Request {
 pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     let table: RouteTable = serde_json::from_str(unsafe { table.as_str() })
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
+    // A sign-in request, or the server's check at start, is answered here
+    // and ends the run (native callers NC-3).
+    if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
+        check_sign_in(&table);
+    }
+    if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
+        answer_sign_in(&table);
+    }
     let var = |name: &str| std::env::var(name).ok();
     let route = var("CORVID_ROUTE")
         .and_then(|text| text.parse::<usize>().ok())
@@ -107,16 +179,191 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         Some(text) => serde_json::from_str(&text).unwrap_or_else(|error| stop(format!("CORVID_ROUTE_PATH is not an object of path segments: {error}"))),
         None => HashMap::new(),
     };
-    let mut query: HashMap<String, Vec<String>> = HashMap::new();
-    for pair in var("CORVID_ROUTE_QUERY").unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let decode = |text: &str| corvid_text::decode_form_component(text).unwrap_or_else(|problem| bad_request("invalid_query", &problem));
-        query.entry(decode(key)).or_default().push(decode(value));
-    }
-    if REQUEST.set(Request { route, path, query, table }).is_err() {
+    let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
+    let label = table.routes[route].route.clone();
+    let caller = table.routes[route].policy.as_ref().map(|policy| authorize(&table, policy, &label));
+    if REQUEST.set(Request { route, path, query, table, caller }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
+    announce_run(&label);
     route as i64
+}
+
+/// What a sign-in request is, as the server hands it to the runner on one
+/// line of standard input: the route, its provider, its raw query, and the
+/// `Host` and `Cookie` headers.
+#[derive(Deserialize)]
+struct SignInRequest {
+    route: String,
+    #[serde(default)]
+    provider: String,
+    /// The raw query string, read as any route's query is.
+    #[serde(default)]
+    query_string: String,
+    #[serde(default)]
+    host: Option<String>,
+    #[serde(default)]
+    cookie: Option<String>,
+}
+
+/// The sign-in context the program's `identity` block and the deployment's
+/// environment give, built as `corvid serve` builds it: from the durable
+/// store under `CORVID_SERVE_DATA_DIR`, with each provider's credentials
+/// read from the environment, refused by name when one is missing.
+fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::context::AuthContext, String> {
+    let identity = table
+        .identity
+        .as_ref()
+        .and_then(|identity| identity.declaration.as_ref())
+        .ok_or_else(|| "this program declares no `identity` block, so it signs no one in".to_string())?;
+    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty())
+        .ok_or_else(|| "signing in keeps sessions under CORVID_SERVE_DATA_DIR, which is not set".to_string())?;
+    crate::sign_in::context::AuthContext::from_identity(identity, Some(std::path::Path::new(data_dir.trim())), false)
+}
+
+/// Build the sign-in context and end the run: 0 when the deployment can sign
+/// people in, else 1 with the reason, so the server refuses to start rather
+/// than fail at the first sign-in.
+fn check_sign_in(table: &RouteTable) -> ! {
+    match sign_in_context(table) {
+        Ok(_) => std::process::exit(0),
+        Err(reason) => {
+            eprintln!("corvid: {reason}");
+            std::process::exit(1)
+        }
+    }
+}
+
+/// Answer one sign-in request through the sign-in answers `corvid serve`
+/// gives (`corvid_runtime::sign_in::answers`), print the answer as one
+/// JSON envelope, and end the run with [`SIGN_IN_EXIT`].
+fn answer_sign_in(table: &RouteTable) -> ! {
+    use crate::sign_in::answers;
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the sign-in request could not be read: {error}")));
+    }
+    let request: SignInRequest = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the sign-in request does not read: {error}")));
+    let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
+    let host = request.host.as_deref();
+    let cookie = request.cookie.as_deref();
+    let answer = match request.route.as_str() {
+        "login" => answers::login(&ctx, &request.provider, host),
+        "callback" => {
+            let mut given = form_pairs(&request.query_string, "invalid_query");
+            let mut take = |name: &str| given.remove(name).and_then(|mut values| (!values.is_empty()).then(|| values.remove(0)));
+            let query = answers::CallbackQuery { code: take("code"), state: take("state"), error: take("error") };
+            answers::callback(&ctx, &request.provider, query, host)
+        }
+        "logout" => answers::logout(&ctx, cookie),
+        "session" => answers::session(&ctx, cookie),
+        other => stop(format!("internal compiler error: no sign-in route `{other}`")),
+    };
+    let envelope = serde_json::to_string(&answer).unwrap_or_else(|error| stop(format!("the sign-in answer does not write: {error}")));
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(envelope.as_bytes());
+    let _ = out.flush();
+    std::process::exit(SIGN_IN_EXIT)
+}
+
+/// The credentials a signed-in route's request carries, on the first line
+/// of standard input, ahead of any body: the server writes them there
+/// rather than in the environment, where other tools could read them.
+#[derive(Deserialize, Default)]
+struct Credentials {
+    #[serde(default)]
+    cookie: Option<String>,
+    #[serde(default)]
+    csrf_header: Option<String>,
+}
+
+/// Check the request's caller against the route's `policy`, as `corvid
+/// serve` checks it (`corvid_runtime::route_policy`), or answer the
+/// refusal and end the run.
+fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str) -> crate::route_policy::AuthorizedCaller {
+    use crate::route_policy::{auth_store_in, cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request's credentials could not be read: {error}")));
+    }
+    let credentials: Credentials = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the request's credentials do not read: {error}")));
+    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
+    let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a signed-in route checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
+    let auth = crate::SessionAuthRuntime::open(auth_store_in(std::path::Path::new(data_dir.trim()))).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")));
+    let role_permissions = table.identity.as_ref().map(|identity| identity.role_permissions.clone()).unwrap_or_default();
+    let ir_policy = corvid_ir::IrRoutePolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
+    let (method, route_path) = label.split_once(' ').unwrap_or(("GET", label));
+    let cookie = credentials.cookie.unwrap_or_default();
+    let session = cookie_value(&cookie, SESSION_COOKIE);
+    let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
+    let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
+    let mut tag = [0u8; 16];
+    let _ = corvid_crypto::fill_random(&mut tag);
+    let trace = format!("route-authz-{}", corvid_hex::encode(&tag));
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    match enforce_session(&auth, &role_permissions, csrf_secret.as_bytes(), &ir_policy, method, route_path, session_credentials, &trace, at) {
+        Ok(caller) => caller,
+        Err(refusal) => {
+            println!("{}", json!({ "error": refusal.message }));
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            std::process::exit(if refusal.status == 401 { UNAUTHENTICATED_EXIT } else { FORBIDDEN_EXIT })
+        }
+    }
+}
+
+/// The verified caller, as the handler's `actor` record, decoded through
+/// its plan (native callers NC-2). It is built from the session alone,
+/// never from anything else the request supplies.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the handler's `actor` type.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let request = request();
+    let Some(caller) = &request.caller else {
+        stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route))
+    };
+    let actor = json!({
+        "id": caller.actor.id,
+        "tenant": caller.actor.tenant_id,
+        "display_name": caller.actor.display_name,
+        "roles": caller.roles,
+        "permissions": caller.permissions,
+    });
+    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }
+        .unwrap_or_else(|error| stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())))
+}
+
+/// Root the run at the route it serves, as `corvid serve` does, and tell the
+/// server the run's id. A run that records nothing announces an empty id,
+/// so the server, which may wait for the announcement before it answers a
+/// stream, always hears one before the handler starts.
+fn announce_run(label: &str) {
+    let recording = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()).filter(|runtime| runtime.tracer().is_enabled());
+    let Some(runtime) = recording else {
+        eprintln!("{RUN_LINE}");
+        return;
+    };
+    let (method, route) = label.split_once(' ').unwrap_or(("", label));
+    runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
+    eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
+}
+
+/// Every value under each name of form-encoded `text` (a query or a form
+/// body), in order, as `corvid serve` collects them; a bad escape is a 400
+/// of `kind`.
+fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>> {
+    let mut given: HashMap<String, Vec<String>> = HashMap::new();
+    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let decode = |text: &str| corvid_text::decode_form_component(text).unwrap_or_else(|problem| bad_request(kind, &problem));
+        given.entry(decode(key)).or_default().push(decode(value));
+    }
+    given
 }
 
 /// The raw text the decoder refused at `place` (`id`, `tags[1]`), for the
@@ -138,6 +385,7 @@ fn raw_at<'a>(texts: &'a HashMap<String, Vec<String>>, place: &str) -> Option<&'
 unsafe fn decode_record(
     record: Value,
     texts: &HashMap<String, Vec<String>>,
+    repeated: &dyn Fn(&str) -> bool,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -147,10 +395,11 @@ unsafe fn decode_record(
         Err(error) => {
             let place = error.path.trim_start_matches('.').to_string();
             let field = place.split('[').next().unwrap_or("").to_string();
-            let problem = match raw_at(texts, &place) {
-                Some(raw) => format!("`{raw}` is not {}", error.expected),
-                None => error.message(),
-            };
+            // A repeated field refused as a whole (its length refinement)
+            // is named by what was measured, not by its first text.
+            let whole_list = repeated(&field) && !place.contains('[');
+            let raw = if whole_list { None } else { raw_at(texts, &place) };
+            let problem = if raw.is_some() || whole_list { decoded_text_refused(raw, &error) } else { error.message() };
             Err((field, problem))
         }
     }
@@ -175,8 +424,45 @@ pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typei
         record.insert(field.name.clone(), value);
         texts.insert(field.name.clone(), vec![raw.clone()]);
     }
-    unsafe { decode_record(Value::Object(record), &texts, plan, plan_len, typeinfos) }
+    unsafe { decode_record(Value::Object(record), &texts, &|_| false, plan, plan_len, typeinfos) }
         .unwrap_or_else(|(field, problem)| bad_request("invalid_path_param", &format!("{field}: {problem}")))
+}
+
+/// The record whose `fields` are read from form-encoded `given` texts, by
+/// the request-text rule `corvid serve` reads a query or a form by
+/// (`field_texts`), decoded through its plan. A field not of its type is a
+/// 400 of `kind`, naming the field as from `source`.
+///
+/// # Safety
+/// As for `corvid_json_decode_typed`.
+unsafe fn text_record(
+    fields: &[QueryField],
+    given: &HashMap<String, Vec<String>>,
+    source: &str,
+    kind: &str,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> i64 {
+    let mut record = serde_json::Map::new();
+    let refused = |name: &str, problem: &str| bad_request(kind, &field_text_refused(source, name, problem));
+    for field in fields {
+        let texts = given.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
+        let text = |shape: QueryFieldShape| match shape {
+            QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
+        };
+        let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
+        let value = match field_texts(texts, field.shape, source, &field.name) {
+            Ok(FieldTexts::One(raw)) => one(raw),
+            Ok(FieldTexts::Absent) => Value::Null,
+            Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
+            Err(problem) => bad_request(kind, &problem),
+        };
+        record.insert(field.name.clone(), value);
+    }
+    let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));
+    unsafe { decode_record(Value::Object(record), given, &repeated, plan, plan_len, typeinfos) }
+        .unwrap_or_else(|(field, problem)| bad_request(kind, &field_text_refused(source, &field, &problem)))
 }
 
 /// The request's `query` record, decoded through its plan.
@@ -190,23 +476,39 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
     let Some(fields) = &entry.query else {
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
-    let mut record = serde_json::Map::new();
-    let refused = |name: &str, problem: &str| bad_request("invalid_query", &field_text_refused("query", name, problem));
-    for field in fields {
-        let given = request.query.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
-        let text = |shape: QueryFieldShape| match shape {
-            QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
-        };
-        let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
-        let value = match field_texts(given, field.shape, "query", &field.name) {
-            Ok(FieldTexts::One(raw)) => one(raw),
-            Ok(FieldTexts::Absent) => Value::Null,
-            Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
-            Err(problem) => bad_request("invalid_query", &problem),
-        };
-        record.insert(field.name.clone(), value);
+    unsafe { text_record(fields, &request.query, "query", "invalid_query", plan, plan_len, typeinfos) }
+}
+
+/// The request's `body`, read from standard input and decoded through its
+/// plan, as `corvid serve` reads it: a form's fields by the request-text
+/// rule, any other body as public JSON, whose undeclared fields are refused.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the route's `body` type.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let request = request();
+    let entry = &request.table.routes[request.route];
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    std::io::stdin().read_to_end(&mut bytes).unwrap_or_else(|error| stop(format!("the request's body could not be read: {error}")));
+    if let Some(fields) = &entry.form {
+        let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
+        let given = form_pairs(text, "invalid_form");
+        return unsafe { text_record(fields, &given, "form", "invalid_form", plan, plan_len, typeinfos) };
     }
-    unsafe { decode_record(Value::Object(record), &request.query, plan, plan_len, typeinfos) }.unwrap_or_else(|(field, problem)| bad_request("invalid_query", &field_text_refused("query", &field, &problem)))
+    let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
+    match unsafe { super::typed_json::native_value_from_json_located(&json, plan, plan_len, typeinfos) } {
+        Ok(bits) => bits,
+        Err(error) => {
+            // `corvid serve`'s answer to a body not of its type: the
+            // decoder's located error, with `error` and `detail`.
+            let mut body = error.to_json();
+            body["error"] = json!("invalid_body");
+            body["detail"] = json!(error.message());
+            answer_refused(&body)
+        }
+    }
 }
 
 /// The handler's answer, printed for the server: its public JSON, encoded
@@ -221,13 +523,113 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
 pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, page: i64) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
-    match (page != 0, answer) {
-        (true, Value::String(text)) => print!("{text}"),
-        (_, answer) => print!("{answer}"),
-    }
+    let text = match (page != 0, answer) {
+        (true, Value::String(text)) => text,
+        (_, answer) => answer.to_string(),
+    };
     // The compiled `main` is not Rust's, so nothing flushes standard output
     // at exit: an answer without a final newline would be lost.
     use std::io::Write;
-    let _ = std::io::stdout().flush();
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+    // The answer is complete: the server may answer now, while the run
+    // finishes and sends its trace (native route handlers NR-5).
+    eprintln!("{ANSWER_LINE}{}", text.len());
     0
+}
+
+extern "C" {
+    fn corvid_release(payload: *const u8);
+}
+
+/// Whether this run is answering a stream route, set while
+/// [`corvid_route_streamed`] reads the handler's stream.
+static STREAMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the stream's terminal event is written; the first answer wins.
+static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Answer a stream route's stop before the program ends (native route
+/// handlers NR-4b): a declared limit the program reached, `typed`, with
+/// its own code and sentence, as `corvid serve` answers it, and any other
+/// failure as `handler_failed`. A run that is not streaming a route
+/// answers nothing.
+pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) {
+    use std::sync::atomic::Ordering;
+    if !STREAMING.load(Ordering::Acquire) {
+        return;
+    }
+    let body = match typed {
+        Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
+        None => {
+            let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
+            json!({ "error": error, "detail": detail })
+        }
+    };
+    end_stream(crate::route_stream_events::FAILED, &body.to_string());
+}
+
+/// Write the stream's terminal event, once.
+fn end_stream(event: &str, data: &str) {
+    use std::io::Write;
+    if ENDED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(crate::route_stream_events::frame(event, data).as_bytes());
+    let _ = out.flush();
+}
+
+/// Answer the handler's stream as Server-Sent Events, as `corvid serve`
+/// answers a route that returns `Stream<T>` (native route handlers NR-4):
+/// each item is read as a compiled `for` reads it (`corvid_stream_next`),
+/// encoded through the item type's plan, and written as a `chunk` event the
+/// moment it arrives; the end is `completed`. A stream that stops writes
+/// `failed` with the public answer `corvid serve` gives the stop: a
+/// declared limit's own code (NR-4b), or `handler_failed`, and the run
+/// ends with the failure's message ([`answer_stop`]).
+/// The stream is not consumed: the caller releases it. Returns 0.
+///
+/// # Safety
+/// `stream` must be a live native stream object or null; `plan`,
+/// `plan_len` and `typeinfos` describe the item type; `counted` is 1 when
+/// an item is a counted heap value, which is released once written.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, counted: i64) -> i64 {
+    use crate::route_stream_events::{frame, CHUNK, COMPLETED};
+    use std::io::Write;
+    STREAMING.store(true, std::sync::atomic::Ordering::Release);
+    let send_chunk = |data: &str| {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(frame(CHUNK, data).as_bytes());
+        let _ = out.flush();
+    };
+    loop {
+        let mut item = 0i64;
+        let more = unsafe { super::prompt_stream_object::corvid_stream_next(stream as *mut c_void, &mut item) };
+        // A failure held for a `try` that none around the stream took.
+        if let Some((message, typed)) = super::outage::held_message() {
+            answer_stop(typed);
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        if more == 0 {
+            end_stream(COMPLETED, "null");
+            return 0;
+        }
+        let encoded = unsafe { super::typed_json::native_value_to_json(item, plan, plan_len, typeinfos) };
+        if counted != 0 && item != 0 {
+            unsafe { corvid_release(item as *const u8) };
+        }
+        match encoded {
+            Ok(json) => send_chunk(&json.to_string()),
+            Err(reason) => {
+                let (error, detail) = crate::public_failure_text::UNENCODABLE_ITEM;
+                end_stream(crate::route_stream_events::FAILED, &json!({ "error": error, "detail": detail }).to_string());
+                eprintln!("corvid: a stream item did not match the route's declared item type: {reason}");
+                std::process::exit(1);
+            }
+        }
+    }
 }

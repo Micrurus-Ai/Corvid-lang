@@ -99,6 +99,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub route_select: FuncId,
     pub route_path: FuncId,
     pub route_query: FuncId,
+    pub route_body: FuncId,
+    pub route_streamed: FuncId,
+    pub route_actor: FuncId,
     pub route_answered: FuncId,
     /// Each streaming agent's entry, which its stream runs: takes the call's
     /// arguments from a buffer and runs the body.

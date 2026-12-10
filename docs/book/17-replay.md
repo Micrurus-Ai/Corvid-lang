@@ -16,8 +16,12 @@ corvid trace list                    # show recent traces
 ## Playing
 
 ```sh
-corvid replay target/trace/<trace-id>.jsonl --source src/main.cor
+corvid replay target/trace/<trace-id>.jsonl
 ```
+
+A trace made by `corvid run` names the program it is a run of, by the way from the trace file to the source file, so a project that is moved or sent to someone still replays. For a trace that names no program (one made by an older Corvid, or by a compiled binary run on its own), pass `--source <file>`; `--source` also replays a trace against another copy of the program.
+
+When the program no longer does what the trace recorded, replay stops and says where: the step, the line of the trace, what was recorded there and what the run did instead.
 
 An unpinned prompt uses the model from the recorded exchange. If the application sends different arguments, replay reports a mismatch.
 
@@ -42,4 +46,4 @@ To send the recorded prompts to a configured candidate model and inspect changes
 corvid eval --swap-model candidate-model --source src/main.cor target/trace
 ```
 
-For a single recording, use `corvid replay target/trace/<trace-id>.jsonl --source src/main.cor --model candidate-model`. These comparisons require access to the candidate model. Plain replay uses the recorded responses.
+For a single recording, use `corvid replay target/trace/<trace-id>.jsonl --model candidate-model`. These comparisons require access to the candidate model. Plain replay uses the recorded responses.

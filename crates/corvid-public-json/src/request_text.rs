@@ -152,6 +152,19 @@ pub fn field_text_refused(source: &str, name: &str, problem: &str) -> String {
     format!("{source} param `{name}`: {problem}")
 }
 
+/// Why a value read from request text was refused, from the decoder's
+/// located error: the text as it was sent when one text is at fault
+/// ("`12` is not a value between(1, 10)"), or what the decoder measured
+/// when the whole list is ("a list of 3 items is not a value
+/// len_between(1, 2)"). `corvid serve` and a built server's route runner
+/// both word a refused query, form or path field by it.
+pub fn decoded_text_refused(raw: Option<&str>, error: &crate::JsonDecodeError) -> String {
+    match raw {
+        Some(raw) => format!("`{raw}` is not {}", error.expected),
+        None => format!("{} is not {}", error.found, error.expected),
+    }
+}
+
 /// The message a field whose type no request text can carry is refused
 /// with; the checker refuses such a declaration, so this is a backstop.
 pub fn field_cannot_be_text(source: &str, name: &str) -> String {

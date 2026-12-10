@@ -1,6 +1,6 @@
 # Native route handlers
 
-**Status:** proposed 2026-12-09 by the Mac session; NR-1 shipped 2026-12-09. No grammar change. Takes up the roadmap item "No route handler runs natively", filed while scoping NS-6c (a route that serves a stream natively), which waits on it.
+**Status:** proposed 2026-12-09 by the Mac session; NR-1 to NR-4a shipped 2026-12-09, NR-4b 2026-12-10. No grammar change. Takes up the roadmap item "No route handler runs natively", filed while scoping NS-6c (a route that serves a stream natively), which waits on it.
 
 ## The problem
 
@@ -85,10 +85,69 @@ curl 127.0.0.1:8080/orders/7?status=late     # the same JSON corvid serve answer
   - a bad parameter's 400 with the same words;
   - 404 and 405;
   - a refused route named at build.
-- [ ] NR-2. Request bodies on POST, PUT and PATCH: JSON and forms, decoded by the body type's plan. The wrapper already checks CSRF on unsafe methods.
-- [ ] NR-3. Per-request traces (`Corvid-Run`), as serve records them.
-- [ ] NR-4. A route that serves a stream, as SSE: NS-6c.
-- Filed, waiting on native callers: `requires` and sessions, `@approval`, actions.
+- [x] NR-2. Request bodies on POST, PUT and PATCH: JSON and forms, decoded by the body type's plan. The wrapper already checks CSRF on unsafe methods.
+- [x] NR-3. Per-request traces (`Corvid-Run`), as serve records them.
+- [x] NR-4. A route that serves a stream, as SSE: NS-6c. Designed 2026-12-09 in "A route that serves a stream (NR-4)" below, in two slices:
+  - [x] NR-4a. Done 2026-12-09. Items, the end and an untyped stop, with every route whose stream can stop for a typed reason refused at build by name.
+  - [x] NR-4b. Done 2026-12-10. Typed stops: a budget, a token limit, a confidence floor and a timeout answer the codes `corvid serve` gives, and NR-4a's refusal is lifted.
+- [x] NR-5. Done 2026-12-10. The answer before the export: a built server answers when the runner's answer is complete, not when its trace export at exit is. Designed in "A run's export after its answer (NR-5)" below.
+- Filed, waiting on native callers: `requires` and sessions, `@approval`, actions. Proposed 2026-12-10 in [native callers](native-callers.md), slices NC-1 to NC-5.
+
+## A route that serves a stream (NR-4)
+
+```corvid
+agent findings(code: String) -> Stream<Finding>:
+    for line in lines(code):
+        if suspicious(line):
+            yield Finding(line)
+
+server review:
+    route GET "/review" query Source -> json Stream<Finding>:
+        return findings(query.code)
+```
+
+`corvid serve` answers a route whose handler returns `Stream<T>` with Server-Sent Events, in the protocol both tiers read (`docs/proposals/stream-failures.md`):
+- `chunk` with each item's public JSON;
+- `completed` with `null` when the stream ends;
+- `failed` with `{"error", "detail"}` when it stops, mapped by `corvid_driver::public_failure`.
+
+The built server gives the same events.
+
+- **The runner writes the events.** `corvid_route_streamed(stream, plan, ...)` reads the handler's stream with `corvid_stream_next`, the call a compiled `for` makes, and encodes each item through the item type's plan. It writes each event to standard output as an SSE frame and flushes it. It writes `completed` at the end. The event names come from one place in `corvid-runtime`, which serve's `route_stream` uses too, so the two servers cannot name them differently.
+- **The wrapper passes the frames on as they come.** A stream route answers `text/event-stream` at once, and the body is the runner's standard output, read as it is written. Nothing is held whole.
+- **A runner that stops without `completed`** ends the body with `failed` carrying the public failure for its exit, and the server log gets what the runner wrote to standard error. A crash, a trap or an outage no `try` caught is `handler_failed`, as serve answers an error the mapping has no code for.
+- **A client that leaves stops the work.** Dropping the body kills the runner, so a model stops generating for no one, as dropping serve's stream cancels its producer.
+- **Time.** The handler timeout bounds the time until the stream opens, its first frame. After that the stream runs while the client reads, as under serve, which puts no timeout on a stream.
+- **`Corvid-Run`.** The runner announces its run when it selects the route, before any item. A program that records its runs is answered once the announcement arrives, so the header can name the run. The server knows from the program whether it records runs.
+
+**Typed stops (NR-4b).** Serve answers a stream that broke its budget, its token limit, its confidence floor or a timeout with that stop's own code (`budget_exceeded` and so on). Native code stops the program from many places, with only a message. Answering those stops as `handler_failed` would be degrading. So NR-4a refuses at build, by name, a stream route whose handler can reach one of them: an `@budget`, a prompt with a token limit or a confidence floor, or a `try ... timeout` in the call tree. NR-4b gives the runtime's stop paths the kind of stop. The codes and sentences of `corvid_driver::public_failure` move to `corvid-runtime`, which the driver's mapping then calls. In a route runner, a stop writes its `failed` event before the process ends. NR-4b then lifts the refusal.
+
+**Alternatives considered.**
+- *The runner writes plain items and the wrapper frames them.* The wrapper would need to know the end and the failure apart from a crash. That is a second protocol on standard output, beside SSE, for no gain.
+- *Buffer the stream and answer it whole.* That is not a stream: the first item would wait for the last, and the client could not stop the work.
+- *Map exit statuses to typed stops.* Each kind would need its own exit status, and the budget's amount would still be missing from the sentence.
+
+**Tests.** One program served by `corvid serve` and by the built server gives the same event sequences:
+- a streaming agent's items and `completed`;
+- a stream that fails partway (`failed`, `handler_failed`);
+- an empty stream;
+- a client that leaves early stops the runner;
+- a refused stream route is named at build (NR-4a);
+- each typed stop gives serve's code (NR-4b).
+
+## A run's export after its answer (NR-5)
+
+A program whose `traces:` block declares `export:` sends each run's trace to its collector when the run ends. A compiled run does this at exit (`corvid_runtime_shutdown`), and the built server waits for the runner to exit. So every answer waits on the collector, and the handler timeout counts that wait. `corvid serve` answers first and queues the export.
+
+- **The runner says when its answer is complete.** After printing and flushing the answer, `corvid_route_answered` writes a line on standard error: `ANSWER_LINE` (`corvid-answered: `) and the answer's length in bytes.
+- **The server answers then.** Once it has read that many bytes of standard output, it answers with them, as if the runner had exited 0. A runner that exits first is answered as before, by its exit status.
+- **The export finishes in the background, bounded.** A reaper thread waits for the runner, logs what it writes to standard error after the answer (an export that failed, say), and stops it after `EXPORT_GRACE` (60 s). At most `EXPORTS_IN_FLIGHT` (256) runners may be exporting at once. Past that, a new answer still waits for its runner to exit, the bound serve's queue keeps, so a slow collector slows answers rather than growing the server without limit, and the server says so in its log.
+- A refused request (exit 3) and a stream end as before; a stream's export already follows its last event.
+
+**Alternatives considered.**
+- *The runner re-runs itself to export in a detached process.* That is one more process per request with no bound, under exactly the load where the collector is slow.
+- *The server exports the trace itself.* The OTLP mapping and the collector's credential live in the runtime, and the generated server would need a second copy.
+- *Closing standard output after the answer.* It needs a platform call on each operating system, and the server would still not know the answer was a success until the exit.
 
 ## Not in scope
 

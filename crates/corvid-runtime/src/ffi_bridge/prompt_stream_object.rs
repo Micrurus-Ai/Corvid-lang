@@ -364,7 +364,13 @@ impl NativeStream {
         self.over = true;
         self.chunks = None;
         match stop {
-            ItemStreamStop::Limit(limit) => super::outage::fail(format!("corvid: prompt `{}`: {}", self.prompt, limit_reason(limit)), None),
+            ItemStreamStop::Limit(limit) => {
+                let typed = match &limit {
+                    StreamStop::TokenLimit { limit, .. } => crate::public_failure_text::TypedStop::TokenLimit { limit: *limit },
+                    StreamStop::ConfidenceFloor { floor, .. } => crate::public_failure_text::TypedStop::ConfidenceFloor { floor: *floor },
+                };
+                super::outage::fail_typed(format!("corvid: prompt `{}`: {}", self.prompt, limit_reason(limit)), typed)
+            }
             ItemStreamStop::Unusable(problem) => {
                 let unusable = format!("unusable reply: prompt `{}`: {problem}", self.prompt);
                 let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, self.prompt.as_str(), &unusable);

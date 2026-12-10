@@ -144,13 +144,12 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if saw_assert {
-                return Err(ParseError {
-                    kind: ParseErrorKind::UnexpectedToken {
-                        got: describe_token(self.peek()),
-                        expected: format!(
-                            "only `assert ...` lines after the first {decl_kind} assertion"
-                        ),
-                    },
+                // Said once per line. The line is kept with the setup, as
+                // the message says to move it, so the names it binds are
+                // known to the assertions after it and the rest of the
+                // file is checked without errors this one caused.
+                self.errors.push(ParseError {
+                    kind: ParseErrorKind::SetupAfterAssertion { declaration: decl_kind.to_string() },
                     span: self.peek_span(),
                 });
             }

@@ -42,7 +42,34 @@ impl TraceDirectory {
     pub fn sweep(&self) -> usize {
         sweep_older_than(&self.dir, self.keep, SystemTime::now())
     }
+
+    /// [`Self::sweep`], unless a run swept this directory within the last
+    /// [`SWEEP_EVERY`]. A compiled program sweeps when it starts, and a
+    /// built server starts one per request (native route handlers NR-3), as
+    /// a job worker starts one per job: reading the whole directory each
+    /// time would grow with every run kept. A marker file's time says when
+    /// the last sweep was; two runs that sweep at once delete the same old
+    /// files, which is harmless.
+    pub fn sweep_when_due(&self) -> usize {
+        let marker = self.dir.join(SWEEP_MARKER);
+        let now = SystemTime::now();
+        let recent = std::fs::metadata(&marker)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|swept| now.duration_since(swept).is_ok_and(|age| age < SWEEP_EVERY));
+        if recent {
+            return 0;
+        }
+        let _ = std::fs::File::create(&marker).and_then(|file| file.set_modified(now));
+        sweep_older_than(&self.dir, self.keep, now)
+    }
 }
+
+/// How often a compiled program sweeps its traces directory at most.
+pub const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// The file whose modified time records the directory's last sweep. It is
+/// not a trace, so a sweep never deletes it.
+const SWEEP_MARKER: &str = ".corvid-swept";
 
 /// Delete each run under `dir` last written before `now - keep`: its
 /// `.jsonl` trace and the `.values` directory of large values kept beside
@@ -196,7 +223,7 @@ pub fn declared_tracer(declared: Option<&TracesDeclaration>) -> Result<Tracer, S
         None | Some(TracesDeclaration::Off) => Ok(Tracer::null()),
         Some(TracesDeclaration::Record { location, keep_seconds, .. }) => {
             let directory = TraceDirectory::open(location, Duration::from_secs(*keep_seconds))?;
-            directory.sweep();
+            directory.sweep_when_due();
             Ok(directory.open_run())
         }
     }
@@ -205,6 +232,24 @@ pub fn declared_tracer(declared: Option<&TracesDeclaration>) -> Result<Tracer, S
 #[cfg(test)]
 mod declaration_tests {
     use super::*;
+
+    #[test]
+    fn a_compiled_run_sweeps_at_most_once_an_hour() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = corvid_ast::DatabaseLocation::Path(dir.path().display().to_string());
+        let directory = TraceDirectory::open(&location, Duration::from_secs(60)).unwrap();
+        let old = dir.path().join("run-old.jsonl");
+        let stale = SystemTime::now() - Duration::from_secs(3600);
+        let write_old = || std::fs::File::create(&old).unwrap().set_modified(stale).unwrap();
+        write_old();
+        assert_eq!(directory.sweep_when_due(), 1, "the first run sweeps");
+        write_old();
+        assert_eq!(directory.sweep_when_due(), 0, "a run within the hour does not read the directory again");
+        assert!(old.exists());
+        let marker = dir.path().join(SWEEP_MARKER);
+        std::fs::File::options().write(true).open(&marker).unwrap().set_modified(SystemTime::now() - SWEEP_EVERY).unwrap();
+        assert_eq!(directory.sweep_when_due(), 1, "an hour later a run sweeps again");
+    }
 
     #[test]
     fn no_declaration_or_none_records_nothing_and_a_block_records_under_its_location() {
