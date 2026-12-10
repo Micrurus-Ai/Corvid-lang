@@ -600,7 +600,8 @@ crates/corvid-cli/tests/reference_apps.rs,
 corvid migrate status --dir migrations --database target/support.sqlite
 ```
 
-Prints `applied_count`, `pending_count`, `drift_count` and one line per
+Prints one sentence saying what is applied and what is pending, then
+`applied_count`, `pending_count`, `drift_count` and one line per
 migration with its hash. Drift — an applied file whose content changed or
 that disappeared — prints `drift_found: <n>` and exits `1`; `up` refuses
 to run while drift exists. Archive the `status` output per release.

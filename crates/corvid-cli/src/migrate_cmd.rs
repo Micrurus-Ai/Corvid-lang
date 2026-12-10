@@ -47,22 +47,85 @@ pub(crate) fn cmd_migrate(
         .transpose()?;
     let (mut migration_state, _pending_export) = read_history(tx.as_deref(), state)?;
 
-    let Some(pending_count) =
-        report_migrations(action, dir, state, &database.display().to_string(), dry_run, &migrations, &migration_state)
-    else {
-        return Ok(1);
-    };
-    if action == "up" && !dry_run {
+    // Apply first, so the report below is the state the command left.
+    let label = database.display().to_string();
+    let outcome = Outcome::before(action, dry_run, dir, &label, &migrations, &migration_state);
+    if outcome.applies() {
         let tx = tx.expect("writing opens the database");
         apply_pending_sql_migrations(&tx, &migrations, &mut migration_state)?;
         commit_history(tx, &migration_state, "up")?;
         export_history(connection.as_mut().unwrap(), state)?;
-        println!("state_updated: true");
-    } else {
-        println!("state_updated: false");
     }
-    print_mutation_intent(action, dry_run, pending_count);
-    Ok(0)
+    Ok(outcome.report(state, &migrations, &migration_state))
+}
+
+/// What a `corvid migrate status` or `up` found before it changed
+/// anything, and so what it did: the sentence a person reads first, and
+/// the fields tools read after it.
+pub(crate) struct Outcome<'a> {
+    action: &'a str,
+    dry_run: bool,
+    dir: &'a Path,
+    database: &'a str,
+    /// The migrations not applied when the command started, in order.
+    pending: Vec<String>,
+    found: usize,
+    drifted: bool,
+}
+
+impl<'a> Outcome<'a> {
+    pub(crate) fn before(
+        action: &'a str,
+        dry_run: bool,
+        dir: &'a Path,
+        database: &'a str,
+        migrations: &[MigrationFile],
+        state: &MigrationState,
+    ) -> Self {
+        let pending = migrations
+            .iter()
+            .filter(|migration| !state.migrations.iter().any(|applied| applied.name == migration.name && applied.sha256 == migration.sha256))
+            .map(|migration| migration.name.clone())
+            .collect();
+        let drifted = !detect_migration_drift(migrations, state).is_empty();
+        Self { action, dry_run, dir, database, pending, found: migrations.len(), drifted }
+    }
+
+    /// Whether this command applies the pending migrations.
+    pub(crate) fn applies(&self) -> bool {
+        self.action == "up" && !self.dry_run && !self.drifted
+    }
+
+    /// What happened, in one sentence.
+    pub(crate) fn sentence(&self) -> String {
+        let count = |n: usize| if n == 1 { "1 migration".to_string() } else { format!("{n} migrations") };
+        let (database, dir) = (self.database, self.dir.display());
+        let names = self.pending.join(", ");
+        if self.drifted {
+            return format!("stopped: the migration files in `{dir}` and the history of {database} disagree; nothing was changed");
+        }
+        if self.found == 0 {
+            return format!("nothing to apply: `{dir}` holds no migrations; `corvid migrate plan` writes one from the program's tables");
+        }
+        match (self.action, self.dry_run, self.pending.len()) {
+            (_, _, 0) => format!("{database} is up to date: {} applied, none pending", count(self.found)),
+            ("up", false, pending) => format!("applied {} to {database}: {names}", count(pending)),
+            ("up", true, pending) => format!("would apply {} to {database}: {names}; a dry run changes nothing", count(pending)),
+            (_, _, pending) => format!("{} still to apply to {database}: {names}; run `corvid migrate up`", count(pending)),
+        }
+    }
+
+    /// Print the sentence, then the fields from `state`, the history as
+    /// the command left it. The exit code: `1` when drift stopped it.
+    pub(crate) fn report(&self, state_path: &Path, migrations: &[MigrationFile], state: &MigrationState) -> u8 {
+        println!("{}", self.sentence());
+        if report_migrations(self.action, self.dir, state_path, self.database, self.dry_run, migrations, state).is_none() {
+            return 1;
+        }
+        println!("state_updated: {}", self.action == "up" && !self.dry_run);
+        print_mutation_intent(self.action, self.dry_run, self.pending.len());
+        0
+    }
 }
 
 /// Print the status every `migrate status` and `migrate up` reports, for
@@ -122,7 +185,7 @@ pub(crate) fn report_migrations(
     Some(pending_count)
 }
 
-pub(crate) fn print_mutation_intent(action: &str, dry_run: bool, pending_count: usize) {
+fn print_mutation_intent(action: &str, dry_run: bool, pending_count: usize) {
     println!(
         "mutation_intent: {}",
         if action == "up" && !dry_run && pending_count > 0 {
