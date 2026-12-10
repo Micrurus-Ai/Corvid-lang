@@ -317,7 +317,9 @@ HTTP/1.1 403 Forbidden
 {"error":"reviewer lacks the approval's required role"}
 ```
 
-Sign in again in another browser as `mo` with the role `manager`. `GET /__approvals` lists what is waiting, with who asked. `POST /__approvals/<id>/approve` approves it, and the held request then runs to its end:
+Sign in again in another browser as `mo` with the role `manager`, and open `/__approvals`. The page lists what is waiting: `CloseAsRefunded(1)`, who asked and how long ago, when it expires, and the policy's labels, with **Approve** and **Deny**. Approve it, and the held request runs to its end. The page says what it returned: "Ticket 1 refunded". Deny refuses it instead, and the ticket stays open.
+
+A program uses the same addresses and gets JSON. `GET /__approvals` lists what is waiting with each request's `arguments`, and `POST /__approvals/<id>/approve` answers:
 
 ```text
 HTTP/1.1 200 OK
@@ -325,11 +327,11 @@ HTTP/1.1 200 OK
 {"result":"Ticket 1 refunded","status":"approved"}
 ```
 
-`POST /__approvals/<id>/deny` refuses it instead, and the ticket stays open.
-
 Pending approvals are kept in memory unless `CORVID_SERVE_DATA_DIR` names a directory. Without it a restart loses them, and the server says so when it starts.
 
-Not yet: there is no page for the approver. Approving is a request to the endpoints above, or `corvid approvals approve`. A page of pending approvals is planned.
+Write the `approve` with the values a reviewer needs to decide: which record, how much, why. They are what the page shows.
+
+Not yet: a person whose form is waiting for approval is shown a short notice with the approval's id, and the approver is not told that something is waiting. Both are planned.
 
 ## Adversarial coverage
 
