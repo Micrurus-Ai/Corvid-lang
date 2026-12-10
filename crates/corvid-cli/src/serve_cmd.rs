@@ -68,6 +68,7 @@ mod answered_calls;
 mod approvals_page;
 mod action_runs;
 mod durable_runs;
+mod granted_approval;
 mod decision_claims;
 pub(crate) mod held_requests;
 mod activity_log;
@@ -2440,22 +2441,26 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
         }
     }
 
-    // Re-run the agent under a fresh runtime whose approver is
-    // `ProgrammaticApprover::always_yes()`. The granted approval
-    // lives at the HTTP/queue layer; the inner `approve` boundary
-    // must pass at this layer or the agent would re-queue forever.
-    // The IR / approval queue / pending-invocation map are all
-    // shared, so the re-execution can still hit other approval
-    // boundaries — those would re-queue normally. (Slice MVP
-    // assumes a single approve boundary per route — multi-step
-    // approval chains are a follow-up.)
+    // Re-run the held request under an approver that answers yes to the
+    // one call the reviewer was shown, once, and to nothing else. Data
+    // can have changed since the request was held, so the re-run can
+    // reach its `approve` with other arguments, or reach another
+    // `approve`; every one of them used to be answered yes.
+    let shown = match state.approval_queue.arguments(&record.tenant_id, &id) {
+        Ok(arguments) => arguments,
+        Err(e) => {
+            eprintln!("corvid serve: could not read what approval `{id}` was shown as: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "approval_arguments_unreadable", "id": id }))).into_response();
+        }
+    };
+    let granted = Arc::new(granted_approval::GrantedApprover::new(record.action.clone(), shown.clone()));
 
     // The served runtime with only its approver swapped, as each request
     // gets one: the connector mode, connector calls, model wiring, caller
     // tokens, tools and policies are all the ones serve started with. A
     // fresh runtime here dropped the connector mode and the model wiring,
     // so an approved request that reached a connector or a model failed.
-    let bypass_runtime = state.runtime.with_approver(Arc::new(ProgrammaticApprover::always_yes()));
+    let bypass_runtime = state.runtime.with_approver(granted.clone());
     let reply = reply_encoding(&state, &invocation.agent);
     let outcome = run_ir_with_runtime(
         &state.ir,
@@ -2465,7 +2470,47 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
     )
     .await;
 
+    // The request asked for something the reviewer was not shown, or did
+    // not reach what they approved. It is not recorded as approved, and
+    // stays pending for a reviewer to deny; the person sends it again.
+    if let Some(changed) = approval_no_longer_as_shown(&granted, &record.action, &shown) {
+        state.held_requests.set_error(&id, &changed);
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": "approval_changed", "id": id, "detail": changed, "approval_status": "pending" })),
+        )
+            .into_response();
+    }
+
     match outcome {
+        // The request ran to its end without reaching the approved call:
+        // what it does no longer needs approval. Its work is done, so it
+        // must not stay held to be run again. Nothing was approved, and
+        // the record says so: the approval is closed as not needed.
+        Ok(value) if !granted.used() => {
+            let actor = reviewer_context(&reviewer, &record);
+            let reason = "not needed: the request ran without reaching the approved call";
+            if let Err(e) = state.approval_queue.deny(&id, &record.tenant_id, &actor, Some(reason)) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": "approval_transition_failed", "detail": e.to_string(), "handler_outcome": "succeeded" })),
+                )
+                    .into_response();
+            }
+            state.held_requests.remove(&id);
+            activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "not_needed",
+                    "detail": format!("the request ran without asking for `{}`, so nothing was approved", approvals_page::call_text(&record.action, &shown)),
+                    "result": reply.encode(&value, &reply.ty).unwrap_or_else(|reason| {
+                        serde_json::json!({ "error": "unencodable_response", "detail": reason })
+                    }),
+                })),
+            )
+                .into_response()
+        }
         Ok(value) => {
             // Handler succeeded — NOW transition the queue and pop
             // the pending invocation. The 200 response carries the
@@ -2522,8 +2567,7 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             // handler creates a replayable approval but the reviewer
             // can /deny to exit; nothing here bypasses the original
             // approve boundary because retrying /approve still runs
-            // the same `ProgrammaticApprover::always_yes` bypass
-            // runtime that's local to this handler call.
+            // the same one-call grant, local to this handler call.
             //
             // The 500 body and the `last_handler_error` a reviewer reads
             // over HTTP carry the public sentence, never the error's own
@@ -2547,6 +2591,28 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             )
                 .into_response()
         }
+    }
+}
+
+/// Why a re-run asked for something the reviewer did not approve, in
+/// words for them; `None` when it asked for nothing else.
+fn approval_no_longer_as_shown(
+    granted: &granted_approval::GrantedApprover,
+    action: &str,
+    shown: &[serde_json::Value],
+) -> Option<String> {
+    use granted_approval::NotGranted;
+    let approved = approvals_page::call_text(action, shown);
+    let next = "Deny this approval and ask the person to send the request again";
+    match granted.not_granted() {
+        Some(NotGranted::Other { label, arguments }) => Some(format!(
+            "the request did not run as shown: it was approved as `{approved}` and now asks for `{}`, which nobody was shown. {next}.",
+            approvals_page::call_text(&label, &arguments)
+        )),
+        Some(NotGranted::Again) => {
+            Some(format!("the request did not run as shown: it asked for `{approved}` a second time, and it was approved once. {next}."))
+        }
+        None => None,
     }
 }
 
