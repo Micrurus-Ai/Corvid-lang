@@ -766,7 +766,7 @@ agent opaque_path(text: String) -> Result<Int, String>:
     return Ok(id)
 
 agent typed_path(text: String) -> Result<Int, String>:
-    user = User.from_json(text).map_err(fn (e) -> e.message)?
+    user = User.from_json(text).map_err(e -> e.message)?
     return Ok(user.id)
 "#,
         try_this: None,
@@ -775,7 +775,7 @@ agent typed_path(text: String) -> Result<Int, String>:
         name: "tables",
         title: "Typed Tables With Revision-Checked Writes",
         category: "Executing I/O",
-        pitch: "A `table` is a record type stored in a database the program declares: a `database` block must name its engine, location and tables, because where data lives is a decision the source states. Rows come back as typed records, so a renamed column is a compile error at every read, and SQL text never appears in source. Every row carries a database-maintained `revision`; `Shelf.save(row)` writes only if the stored row still has the revision the row was read at, and a conflict comes back as a typed value holding the row stored now. A query such as `Shelf.where(fn (s) -> s.owner == owner).order_by(fn (s) -> s.title).take(10)` is a `List<Shelf>` run as one parameterized query, and a condition the database cannot run is a compile error. `corvid migrate plan` writes the migrations that create and change declared tables; a rename (`renamed from`) and a drop (`retired`) are declared, so the planner never mistakes one for the other or drops data silently. An `atomic:` block's writes commit together or not at all, and the compiler keeps out anything the database cannot undo. The tour declares a table and the agents that list, read and rename shelves.",
+        pitch: "A `table` is a record type stored in a database the program declares: a `database` block must name its engine, location and tables, because where data lives is a decision the source states. Rows come back as typed records, so a renamed column is a compile error at every read, and SQL text never appears in source. Every row carries a database-maintained `revision`; `Shelf.save(row)` writes only if the stored row still has the revision the row was read at, and a conflict comes back as a typed value holding the row stored now. A query such as `Shelf.where(s -> s.owner == owner).order_by(s -> s.title).take(10)` is a `List<Shelf>` run as one parameterized query, and a condition the database cannot run is a compile error. `corvid migrate plan` writes the migrations that create and change declared tables; a rename (`renamed from`) and a drop (`retired`) are declared, so the planner never mistakes one for the other or drops data silently. An `atomic:` block's writes commit together or not at all, and the compiler keeps out anything the database cannot undo. The tour declares a table and the agents that list, read and rename shelves.",
         spec: "docs/reference/tables.md",
         roadmap: "B09 typed persistence (P1 to P4, P7a, P7b)",
         test: "crates/corvid-driver/tests/tables_e2e.rs + crates/corvid-driver/tests/tables_query.rs + crates/corvid-driver/tests/tables_atomic.rs + crates/corvid-cli/tests/tables_migrate.rs + crates/corvid-types/src/checker/tables.rs tests",
@@ -790,7 +790,7 @@ table Shelf:
     title: String
 
 agent shelves_of(owner: String) -> List<Shelf>:
-    return Shelf.where(fn (s) -> s.owner == owner).order_by(fn (s) -> s.title).take(10)
+    return Shelf.where(s -> s.owner == owner).order_by(s -> s.title).take(10)
 
 agent rename(shelf_id: Int, title: String) -> String:
     return match Shelf.get(shelf_id):
@@ -1282,7 +1282,7 @@ agent board_controls(card: Int) -> String:
         name: "embeddings",
         title: "Embeddings That Know Their Model",
         category: "AI-native ergonomics",
-        pitch: "An embedding only means something beside embeddings from the same model, so the type names the model: `Embedding<text_small>`. A model block pins the provider's exact model and its dimension (`embeds: 1536`), and `text_small.embed(text)` is a model call like a prompt: traced, replayed from its trace and charged to `@budget` by the model's declared effects. A table column of that type stores each vector with the identity of the model that made it. `Passage.nearest(fn (p) -> p.meaning, text_small.embed(question))` ranks rows by closeness inside the database, composing with `.where` and `.take`, and returns `Ranked<Passage>`: the row and its score, one `{item, score}` shape in every client, with the vector never sent to a page. Searching with another model's embedding is a compile error, even of the same dimension, and stored vectors another model made are refused by name rather than ranked as if comparable. A table of retrieved knowledge says so, `table Chunk grounded:`, and each result is then `Grounded`, with its row as the source, so a prompt can be required to cite it. `text.chunks(size)` splits a document into the pieces to embed. On PostgreSQL the column is pgvector's `vector(N)`, and `searched approximately` builds an HNSW index, written in source because it can change results at the margin. The tour declares a model, a table of passages, and the agents that store and search them; set `OPENAI_API_KEY` and `NOTES_DATABASE` to run them.",
+        pitch: "An embedding only means something beside embeddings from the same model, so the type names the model: `Embedding<text_small>`. A model block pins the provider's exact model and its dimension (`embeds: 1536`), and `text_small.embed(text)` is a model call like a prompt: traced, replayed from its trace and charged to `@budget` by the model's declared effects. A table column of that type stores each vector with the identity of the model that made it. `Passage.nearest(p -> p.meaning, text_small.embed(question))` ranks rows by closeness inside the database, composing with `.where` and `.take`, and returns `Ranked<Passage>`: the row and its score, one `{item, score}` shape in every client, with the vector never sent to a page. Searching with another model's embedding is a compile error, even of the same dimension, and stored vectors another model made are refused by name rather than ranked as if comparable. A table of retrieved knowledge says so, `table Chunk grounded:`, and each result is then `Grounded`, with its row as the source, so a prompt can be required to cite it. `text.chunks(size)` splits a document into the pieces to embed. On PostgreSQL the column is pgvector's `vector(N)`, and `searched approximately` builds an HNSW index, written in source because it can change results at the margin. The tour declares a model, a table of passages, and the agents that store and search them; set `OPENAI_API_KEY` and `NOTES_DATABASE` to run them.",
         spec: "docs/reference/tables.md#search-by-meaning",
         roadmap: "docs/proposals/embedding-types.md",
         test: "crates/corvid-driver/tests/tables_grounded.rs + crates/corvid-driver/tests/embedding_types.rs + crates/corvid-driver/tests/embedding_calls.rs + crates/corvid-driver/tests/tables_embedding_columns.rs + crates/corvid-driver/tests/tables_nearest.rs + crates/corvid-driver/tests/ranked_type.rs + crates/corvid-driver/tests/text_chunks.rs",
@@ -1318,8 +1318,8 @@ agent remember(document: String, text: String) -> Int:
     return stored
 
 agent closest(question: String) -> List<Ranked<Passage>>:
-    found = Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
-    return found.filter(fn (r) -> r.score >= 0.5)
+    found = Passage.nearest(p -> p.meaning, text_small.embed(question)).take(5)
+    return found.filter(r -> r.score >= 0.5)
 "#,
         try_this: None,
     },

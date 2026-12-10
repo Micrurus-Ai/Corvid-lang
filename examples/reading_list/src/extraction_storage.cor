@@ -49,12 +49,12 @@ public type JobProgress:
     estimated_microusd: Int
     items: List<ExtractionProgress>
 
-fn text_or_empty(value: Option<String>) -> String:
+calc text_or_empty(value: Option<String>) -> String:
     return match value:
         Some(text) -> text
         None -> ""
 
-fn item_state(item: extraction_items, job: extraction_jobs, now: Int) -> String:
+calc item_state(item: extraction_items, job: extraction_jobs, now: Int) -> String:
     if item.extracted != None:
         return "Completed"
     if item.lease_until > now:
@@ -63,21 +63,21 @@ fn item_state(item: extraction_items, job: extraction_jobs, now: Int) -> String:
         return "Skipped"
     return "Pending"
 
-fn kept_job(result: Result<extraction_jobs, Conflict<extraction_jobs>>) -> Result<Int, String>:
+calc kept_job(result: Result<extraction_jobs, Conflict<extraction_jobs>>) -> Result<Int, String>:
     return match result:
         Ok(row) -> Ok(row.id)
         Err(_) -> Err("Refresh progress and retry at the next checkpoint.")
 
-fn kept_item(result: Result<extraction_items, Conflict<extraction_items>>) -> Result<Int, String>:
+calc kept_item(result: Result<extraction_items, Conflict<extraction_items>>) -> Result<Int, String>:
     return match result:
         Ok(row) -> Ok(row.shelf)
         Err(_) -> Err("The extraction changed. Retry the operation.")
 
 agent job_items(id: Int) -> List<extraction_items>:
-    return extraction_items.where(fn (item) -> item.job == id).order_by(fn (item) -> item.shelf)
+    return extraction_items.where(item -> item.job == id).order_by(item -> item.shelf)
 
 agent may_start(owner: String, now: Int) -> Bool:
-    for job in extraction_jobs.where(fn (row) -> row.owner == owner):
+    for job in extraction_jobs.where(row -> row.owner == owner):
         for item in job_items(job.id):
             state = item_state(item, job, now)
             if state == "Pending" or state == "In flight":
@@ -85,7 +85,7 @@ agent may_start(owner: String, now: Int) -> Bool:
     return true
 
 agent next_job_id() -> Int:
-    rows = extraction_jobs.where(fn (row) -> row.id >= 0).order_by(fn (row) -> row.id).descending().take(1)
+    rows = extraction_jobs.where(row -> row.id >= 0).order_by(row -> row.id).descending().take(1)
     if rows.length() == 0:
         return 1
     return rows[0].id + 1
@@ -123,7 +123,7 @@ agent change_owned_checkpoint(job: extraction_jobs, owner: String, version: Int,
         return Err("Refresh progress and retry at the next checkpoint.")
     if target == 0 and in_flight(job, now):
         return Err("Refresh progress and retry at the next checkpoint.")
-    return kept_job(extraction_jobs.save(extraction_jobs { paused: target, version: version + 1, ..job }))
+    return kept_job(extraction_jobs.save(extraction_jobs {paused: target, version: version + 1, ..job}))
 
 public agent set_checkpoint(owner: String, id: Int, version: Int, target: Int) -> Result<Int, String>:
     now = time_now().epoch_milliseconds() / 1000
@@ -161,16 +161,16 @@ public agent latest_job(owner: String) -> List<JobProgress>:
     progress: List<JobProgress> = []
     now = time_now().epoch_milliseconds() / 1000
     atomic:
-        for job in extraction_jobs.where(fn (row) -> row.owner == owner).order_by(fn (row) -> row.id).descending().take(1):
+        for job in extraction_jobs.where(row -> row.owner == owner).order_by(row -> row.id).descending().take(1):
             progress.append(snapshot(job, now))
     return progress
 
 agent choose_lease(now: Int) -> Result<Option<ExtractionLease>, String>:
-    for job in extraction_jobs.where(fn (row) -> row.paused == 0).order_by(fn (row) -> row.id):
+    for job in extraction_jobs.where(row -> row.paused == 0).order_by(row -> row.id):
         if job.spent < job.budget:
             for item in job_items(job.id):
                 if item_state(item, job, now) == "Pending":
-                    spent = kept_job(extraction_jobs.save(extraction_jobs { spent: job.spent + 1, ..job }))?
+                    spent = kept_job(extraction_jobs.save(extraction_jobs {spent: job.spent + 1, ..job}))?
                     attempt = item.attempt + 1
                     stored = kept_item(extraction_items.save(extraction_items {attempt: attempt, used_instruction: Some(job.instruction), lease_until: now + 45, ..item}))?
                     return Ok(Some(ExtractionLease(job.id, item.shelf, attempt, item.source_title, job.instruction)))

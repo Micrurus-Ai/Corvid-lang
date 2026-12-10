@@ -3,13 +3,13 @@ import "std:ui" as ui
 type VisitPlan:
     days: Int
 
-fn lookout_path() -> String:
+calc lookout_path() -> String:
     return "/trails/river/stops/lookout?days=2"
 
-fn bridge_path() -> String:
+calc bridge_path() -> String:
     return "/trails/ridge/stops/bridge?days=3"
 
-fn stop_page(trail: String, stop: String, days: Int) -> String:
+calc stop_page(trail: String, stop: String, days: Int) -> String:
     title = stop + " on the " + trail + " trail"
     description = "Visit " + stop + " during a " + days.to_string() + "-day walk."
     stops = ui.navigation("Trail stops", [

@@ -239,7 +239,7 @@ fn holders(file: &File) -> Vec<Holder<'_>> {
                 });
             }
             Decl::Fn(function) => found.push(Holder {
-                label: format!("fn {}", function.name.name),
+                label: format!("calc {}", function.name.name),
                 graph_id: None,
                 body: &function.body,
                 extra: Vec::new(),

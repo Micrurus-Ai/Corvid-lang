@@ -1039,7 +1039,7 @@ public type Dimensions:
     width: Int where between(1, 800)
     height: Int where between(1, 600)
 
-fn size_editor(size: Dimensions) -> ui.View:
+calc size_editor(size: Dimensions) -> ui.View:
     browser state selected = size
     controls = ui.row([ui.local_slider("Width", bind selected.width), ui.local_slider("Height", bind selected.height)])
     return ui.local_selection(selected, controls, ui.record_text("{width} x {height}"))

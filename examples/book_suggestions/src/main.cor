@@ -18,7 +18,7 @@ prompt recommend(current: String, context: String) -> Decision:
     system: "Suggest a different book. You may look up shelf 1 or 2 once."
     user: "Current book: {current}. Lookup result: {context}."
 
-fn lookup_shelf(number: Int) -> Result<String, String>:
+calc lookup_shelf(number: Int) -> Result<String, String>:
     if number == 1:
         return Ok("The Odyssey")
     if number == 2:

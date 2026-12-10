@@ -83,7 +83,7 @@ Rounding to more places pads with zeros, so `2.5` rounded with `round_half_even(
 | `d.abs()` | the absolute value |
 | `d.scale()` | the number of digits after the point |
 
-All of these are pure. They run in `@deterministic` code and `fn`s, and replay never needs to record them.
+All of these are pure. They run in `@deterministic` code and calcs, and replay never needs to record them.
 
 ## Formatting money
 

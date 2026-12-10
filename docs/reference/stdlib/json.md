@@ -36,7 +36,7 @@ type User:
     email: String
 
 agent fetch_user(text: String) -> Result<User, String>:
-    return User.from_json(text).map_err(fn (e) -> e.message)
+    return User.from_json(text).map_err(e -> e.message)
 ```
 
 Declare the record and call `from_json` on its name. No import, tool
@@ -65,7 +65,7 @@ A `JsonError` has four `String` fields: `path` (such as
 `expected`, `found`, and `message`, which combines them into one line.
 Text that is not JSON fails at the root, and its `found` gives the line
 and column. In an agent that returns `Result<_, String>`, write
-`T.from_json(text).map_err(fn (e) -> e.message)?` to pass a failure
+`T.from_json(text).map_err(e -> e.message)?` to pass a failure
 to the caller.
 
 `JsonError` is a type you can write, so a helper agent can take the
@@ -270,7 +270,7 @@ and its effect, then change each call:
 user = decode_user_from_json(text)?
 
 # after
-user = User.from_json(text).map_err(fn (e) -> e.message)?
+user = User.from_json(text).map_err(e -> e.message)?
 ```
 
 For a list or map target, name it first with a type alias, such as

@@ -11,7 +11,7 @@ type CalendarLabels:
     short_stay: String
     long_stay: String
 
-fn trip_calendar(labels: CalendarLabels) -> String:
+calc trip_calendar(labels: CalendarLabels) -> String:
     styles = """
     main { max-inline-size: 40rem; margin-inline: auto; padding-inline: 1rem; overflow-wrap: anywhere; }
     label { display: grid; gap: .25rem; }
@@ -30,11 +30,11 @@ fn trip_calendar(labels: CalendarLabels) -> String:
         ui.unordered_list([short_stay, long_stay]), stop]
     return ui.localized_page(labels.language, labels.direction, labels.title, styles, content)
 
-fn english_calendar() -> String:
+calc english_calendar() -> String:
     return trip_calendar(CalendarLabels("en-US", "ltr", "Trip calendar", "Departure", "Destination",
         ["Cairo", "Casablanca"], "06/14/2028", "Two days", "1234 days"))
 
-fn arabic_calendar() -> String:
+calc arabic_calendar() -> String:
     return trip_calendar(CalendarLabels("ar-EG", "rtl", "تقويم الرحلة", "المغادرة", "الوجهة",
         ["القاهرة", "الدار البيضاء"], "١٤/٠٦/٢٠٢٨", "مدة يومين", "١٢٣٤ يومًا"))
 

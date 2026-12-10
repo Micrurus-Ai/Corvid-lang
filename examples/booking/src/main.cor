@@ -28,7 +28,7 @@ agent save_booking(booking: Booking) -> Result<String, String>:
     db_execute(db, "INSERT INTO booking VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET date = excluded.date", [db_param_text(booking.date)])?
     return Ok("Booked for " + booking.date)
 
-fn booking_page(date: String) -> String:
+calc booking_page(date: String) -> String:
     controls = [picker(date), ui.submit("Book date")]
     form = ui.agent_post_form("book_date", "Save the chosen booking date.", "/book", controls)
     return ui.interactive_page("Booking", [form])

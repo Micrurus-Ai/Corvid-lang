@@ -35,7 +35,7 @@ import "std:ui" as ui
 import "std:ui" use View
 import "std:io" use io_write_text
 
-fn search_box(initial: String) -> View:
+calc search_box(initial: String) -> View:
     query = ui.text_field("Search notes", "query", initial)
     return ui.search_form([query, ui.submit("Search")])
 
@@ -69,7 +69,7 @@ On screen, the open note sits below the card without moving its neighbors. The c
 Use `ui.trusted_markup` when you supply the HTML yourself. For example, keep a fixed heading in a trusted fragment and pass a reader's note as a separate text view. Corvid copies the fragment verbatim, so keep user input out of it. Constructing a `View` directly also treats its `html` field as trusted markup.
 
 ```corvid-fragment
-fn notes_page(note: String) -> String:
+calc notes_page(note: String) -> String:
     heading = ui.trusted_markup("<h1 data-topic='notes'>Field notes</h1>")
     return ui.page("Notes", [heading, ui.text(note)])
 ```
@@ -83,7 +83,7 @@ For a multiline preview, use `ui.preformatted_text(note)`. The trail guide uses 
 When a reader's note appears inline with its label, pass the note to `ui.isolated_text`. It escapes the text and wraps it in a native `bdi` element so the browser determines the note's direction independently.
 
 ```corvid-fragment
-fn note_preview(note: String) -> View:
+calc note_preview(note: String) -> View:
     label = ui.strong([ui.inline_text("Current note")])
     return ui.paragraph([label, ui.inline_text(": "), ui.isolated_text(note)])
 ```
@@ -103,7 +103,7 @@ When the link label includes markup, pass inline views in reading order. For exa
 For an opt-in, read-only search that a compatible browser agent can discover, use `ui.agent_query_form(name, description, path, controls)`. Supply a stable unique tool name, an author-written description, and a trusted read-only GET path. The visible form and the agent use the same named fields. The user submits the form. On browsers without declarative WebMCP, the form works as a normal GET form. The server remains responsible for authorizing the request.
 
 ```corvid-fragment
-fn calendar_search() -> View:
+calc calendar_search() -> View:
     day = ui.text_field("Day", "day", "")
     return ui.agent_query_form("find_slots", "Find available calendar slots for a day", "/slots", [day, ui.submit("Find slots")])
 ```
@@ -113,10 +113,10 @@ fn calendar_search() -> View:
 A layout can give each slot a name and a `View` parameter. To fill one slot with several siblings, pass `ui.fragment(content)`. In the example below, both packing items become direct children of the list. Pass `ui.fragment([])` when there are no items.
 
 ```corvid-fragment
-fn packing_list(heading: View, items: View) -> View:
+calc packing_list(heading: View, items: View) -> View:
     return ui.fragment([heading, ui.unordered_list([items])])
 
-fn weekend_packing() -> View:
+calc weekend_packing() -> View:
     items = ui.fragment([
         ui.list_item([ui.inline_text("Water")]),
         ui.list_item([ui.inline_text("Map")])
@@ -145,10 +145,10 @@ Import the callback in the page module and pass its binding through an ordinary 
 import "./events" use add_pair
 import "std:ui" as ui
 
-fn spare_counter(update: ui.IntCallback) -> ui.View:
+calc spare_counter(update: ui.IntCallback) -> ui.View:
     return ui.int_state("Spare bottles", 0, [ui.callback_button("Add spares", update)])
 
-fn packing_controls() -> ui.View:
+calc packing_controls() -> ui.View:
     return spare_counter(add_pair())
 ```
 
@@ -178,7 +178,7 @@ In the trail guide, the route supplies `GuideContext("/guide")` to the page. The
 The trail guide's packing panel takes a callback named `render_preview` with type `(String) -> ui.View`. The panel calls `render_preview(note)` while building the page and places the returned view below **Current note**. The guide supplies a preformatted preview to preserve line breaks. Another caller can supply a paragraph using the same panel.
 
 ```corvid-fragment
-packing = packing_panel(note, context, fn (text: String) -> ui.text(text))
+packing = packing_panel(note, context, (text: String) -> ui.text(text))
 ```
 
 ### Recover inside a component slot
@@ -186,7 +186,7 @@ packing = packing_panel(note, context, fn (text: String) -> ui.text(text))
 Use `ui.recover_view` to handle a failure where the child appears. In the trail guide, `packing_preview` returns an error for an empty note. The caller renders the message under **Current note**, and the editor and footer action still use the route's context. A successful preview keeps its original formatting.
 
 ```corvid-fragment
-preview = ui.recover_view(packing_preview(note), fn (reason: String) -> ui.text(reason))
+preview = ui.recover_view(packing_preview(note), (reason: String) -> ui.text(reason))
 ```
 
 The packing component returns a `Result<PackingPanel, String>`. On success, the record carries two views. The layout renders `content` inside the packing section and `footer_action` in the page footer, after the main landmark. This lets the component send its suggestions form across a layout boundary during server rendering. The form still uses the preview path from the component's context.
@@ -206,7 +206,7 @@ Run `corvid serve examples/trail_guide/src/main.cor --listen 127.0.0.1:8080` fro
 Use `ui.h1` for the page heading, `ui.h2` for its sections, and `ui.h3`, `ui.h4`, `ui.h5`, or `ui.h6` for successively deeper subsections. Each accepts a string and escapes it, so a title such as `Maps & <trails>` appears as literal text.
 
 ```corvid-fragment
-fn trail_page(title: String) -> String:
+calc trail_page(title: String) -> String:
     return ui.page_in_language("en", title, [ui.h1(title), ui.h2("Equipment"), ui.text("Bring a compass.")])
 ```
 
@@ -215,7 +215,7 @@ Pass the document's primary language to `ui.page_in_language`. For example, `"en
 For an interactive translated screen, choose the labels in Corvid and pass the language and reading direction to `ui.localized_page`. Use logical CSS properties such as `padding-inline` to follow that direction. The event module formats units and calendar dates using the surrounding language. Supply readable fallback text for the initial HTML.
 
 ```corvid
-fn departure_summary() -> String:
+calc departure_summary() -> String:
     departure = ui.localized_date("2028-06-14", "١٤ يونيو ٢٠٢٨")
     stay = ui.localized_quantity(2, "day", "يومان")
     return ui.localized_page("ar-EG", "rtl", "الرحلة", "", [ui.paragraph([departure]), ui.paragraph([stay])])
@@ -228,7 +228,7 @@ The [trip calendar](../../examples/trip_calendar/src/main.cor) serves English at
 Use `ui.page_with_landmarks` when navigation or footer links belong to the whole document. It places the three lists of views in a page-level header, main region and footer, in that order.
 
 ```corvid-fragment
-fn trail_guide_page() -> String:
+calc trail_guide_page() -> String:
     header = [ui.h1("Trail guide"), ui.navigation("Guide sections", [ui.link("Route", "#route")])]
     route_section = ui.section("route", "Route", [ui.text("Follow the green markers.")])
     return ui.page_with_landmarks("en", "Trail guide", header, [route_section], [ui.link("Back to route", "#route")])
@@ -251,7 +251,7 @@ Use `ui.aside("Suggested supplies", [checklist])` to group supplementary materia
 Use `ui.navigation(label, content)` to group links in a native `nav` landmark. Give the group a name that describes its destinations. Corvid escapes the label for `aria-label` and renders the children in list order.
 
 ```corvid-fragment
-fn trail_navigation() -> View:
+calc trail_navigation() -> View:
     links = [ui.link("Map", "/map"), ui.link("Trails", "/trails")]
     return ui.navigation("Trail guide", links)
 ```
@@ -265,7 +265,7 @@ When you know the image size, pass its width and height in CSS pixels. The trail
 If your layout displays a map at the viewport width up to 640 CSS pixels, pass that expected width in `sizes`. The browser can use it to choose between the image files listed in `srcset`. The `320w` and `640w` descriptors give the files’ actual pixel widths.
 
 ```corvid-fragment
-fn trail_map() -> View:
+calc trail_map() -> View:
     candidates = "/images/map-320.png 320w, /images/map-640.png 640w"
     return ui.responsive_image("/images/map-320.png", "Trail forks left at the bridge", candidates, "(max-width: 640px) 100vw, 640px")
 ```
@@ -277,7 +277,7 @@ To show a visible caption below an image, use `ui.figure("Follow this marker to 
 This direction marker uses a 12-by-4 coordinate system. The shaft and arrowhead share those coordinates. Translating the arrowhead eight units to the right places it at the end of the shaft.
 
 ```corvid-fragment
-fn direction_marker() -> ui.View:
+calc direction_marker() -> ui.View:
     shaft = ui.svg_path("M0 1 H8 V3 H0 Z", "")
     arrowhead = ui.svg_path("M0 0 L4 2 L0 4 Z", "translate(8 0)")
     return ui.svg_graphic("Trail continues east", "0 0 12 4", [shaft, arrowhead])
@@ -302,7 +302,7 @@ Run `corvid build examples/trail_junction/src/main.cor --target web` to package 
 `ui.data_group` wraps child views in a `div` with a custom data attribute. Supply the name after `data-`. For example, `trail-id` produces `data-trail-id`. The name must contain at least one character and may use lowercase ASCII letters, digits and hyphens. An invalid name returns `Err`. The value can contain quotes or other text because Corvid escapes it.
 
 ```corvid-fragment
-fn trail_card(id: String, title: String) -> Result<View, String>:
+calc trail_card(id: String, title: String) -> Result<View, String>:
     return ui.data_group("trail-id", id, [ui.h2(title), ui.link("Map", "/map")])
 ```
 
@@ -313,7 +313,7 @@ If a route lists only selected stops, use `ui.numbered_list_item(3, [ui.inline_t
 Use `ui.inline_text` for text alongside a link. It escapes the string and preserves surrounding spaces. Put each item's children in reading order with `ui.list_item`. Use `ui.unordered_list` for bullets or `ui.ordered_list` for numbering. The first argument to `ui.ordered_list` sets the first item's number, so a second page can continue an earlier list.
 
 ```corvid-fragment
-fn reading_plan(topic: String) -> View:
+calc reading_plan(topic: String) -> View:
     introduction = ui.list_item([ui.inline_text("Read "), ui.link(topic, "/guide")])
     supplies = ui.unordered_list([ui.list_item([ui.inline_text("Notebook")])])
     exercise = ui.list_item([ui.inline_text("Bring these supplies"), supplies])
@@ -333,7 +333,7 @@ To give the distance a machine-readable value in metres, use `ui.data_value("300
 For a walking time, use `ui.time_value("PT45M", [ui.inline_text("45 minutes")])`. Readers see “45 minutes”. The native `time` element carries the same duration in its `datetime` attribute. You can also supply a date such as `"2026-11-23"` and choose the date wording your readers will see.
 
 ```corvid-fragment
-fn reading_table(topic: String) -> View:
+calc reading_table(topic: String) -> View:
     guide = [ui.link(topic, "/guide"), ui.inline_text("Ready")]
     notes = [ui.inline_text("Field notes"), ui.inline_text("Draft")]
     return ui.table("Reading queue", ["Title", "Status"], [guide, notes])
@@ -346,10 +346,10 @@ Use layout functions to arrange any list of views. `ui.stack(content)` places ch
 For example, a project board can use the same column function for each status.
 
 ```corvid-fragment
-fn column(name: String, tasks: List<View>) -> View:
+calc column(name: String, tasks: List<View>) -> View:
     return ui.stack([ui.text(name)] + tasks)
 
-fn board() -> View:
+calc board() -> View:
     return ui.grid([column("Planned", [ui.text("Design navigation")]), column("Done", [ui.text("Create project")])])
 ```
 
@@ -523,7 +523,7 @@ import "./search" use Search
 import "std:ui" use View
 import "std:io" use io_write_text
 
-fn search_page(request: Search) -> String:
+calc search_page(request: Search) -> String:
     search = View(form_for("GET /search", request, "Search"))
     save = View(form_for("POST /save", request, "Save search"))
     return ui.page("Notes", [search, save, ui.text(request.term)])
@@ -553,7 +553,7 @@ The save example uses a public route. Cookie-authenticated mutations also requir
 A form can call an action in place of a route. The action is named, and the compiler checks the initial record against its input, so renaming a field of `MoveCard` is an error at the form:
 
 ```corvid-fragment
-fn board_page(card: Card) -> String:
+calc board_page(card: Card) -> String:
     move = View(form_for(move_card, MoveCard(card.id, Done, 0), "Move"))
     archive = View(button_for(archive_card, card.id, "Archive"))
     return ui.page("Board", [move, archive])
@@ -685,10 +685,10 @@ Each answer view owns its connection. Removing the view while an answer is arriv
 Pass a named row function to `ui.stream` when each item needs its own view. Given a declared `GET /review/issues` route returning `json Stream<Issue>`, the page can include this view.
 
 ```corvid-fragment
-fn issue_row(issue: Issue) -> ui.View:
+calc issue_row(issue: Issue) -> ui.View:
     return ui.link(issue.file + ": " + issue.message, "#details")
 
-fn findings() -> ui.View:
+calc findings() -> ui.View:
     return ui.stream("GET /review/issues", issue_row)
 ```
 
@@ -981,7 +981,7 @@ public type Color:
     green: Int where between(0, 255)
     blue: Int where between(0, 255)
 
-public fn ColorPicker(color: Color, path: String) -> ui.View:
+public calc ColorPicker(color: Color, path: String) -> ui.View:
     red = ui.slider("Red", "red", color.red, 0, 255)
     green = ui.slider("Green", "green", color.green, 0, 255)
     blue = ui.slider("Blue", "blue", color.blue, 0, 255)
@@ -1009,7 +1009,7 @@ public type Color:
     green: Int where between(0, 255)
     blue: Int where between(0, 255)
 
-public fn LocalColorPicker(color: Color) -> ui.View:
+public calc LocalColorPicker(color: Color) -> ui.View:
     browser state selected = color
     controls = ui.stack([
         ui.local_slider("Red", bind selected.red),
@@ -1092,14 +1092,14 @@ Synchronous edits update the record immediately. The projections render the late
 Open `/agents` in the packaged agent settings example. Each row starts with a record from the application's typed list. The browser keeps its editable values and position until reload.
 
 ```corvid
-fn agent_rows(initial: List<WorkspaceAgent>) -> ui.View:
+calc agent_rows(initial: List<WorkspaceAgent>) -> ui.View:
     browser state members = initial
     return ui.stack:
         for agent in members by agent.id:
             ui.field("Agent name", bind agent.name)
             ui.checkbox("Enabled", bind agent.enabled)
 
-fn agent_list(workspace: Workspace) -> ui.View:
+calc agent_list(workspace: Workspace) -> ui.View:
     new_agent = WorkspaceAgent("agent", "New agent", true)
     editor = ui.list_editor(agent_rows(workspace.agents), agent_rows([new_agent]), "Add agent", "Remove agent")
     return ui.assistant_reorder(editor, "move_agent", "Move an agent up or down by its ID.")
@@ -1116,12 +1116,12 @@ The context contains only string IDs. Names and enabled settings stay in the edi
 Use `ui.value` to place an editable field's current value inside a view you design. For example, a nameplate can accept a view and place it beside a label.
 
 ```corvid
-fn nameplate(name: ui.View) -> ui.View:
+calc nameplate(name: ui.View) -> ui.View:
     return ui.row:
         ui.text("Agent name")
         name
 
-fn name_editor(initial: AgentProfile) -> ui.View:
+calc name_editor(initial: AgentProfile) -> ui.View:
     browser state profile = initial
     control = ui.field("Agent name", bind profile.name)
     preview = nameplate(ui.value(bind profile.name))
@@ -1135,10 +1135,10 @@ The nameplate updates as the user types or an opted-in assistant submits a valid
 A child block passes one list to the function named before the colon. Each line adds one child. A nested block adds the view returned by its container.
 
 ```corvid
-fn settings_panel(children: List<ui.View>) -> ui.View:
+calc settings_panel(children: List<ui.View>) -> ui.View:
     return ui.stack(children)
 
-fn panel_preview() -> ui.View:
+calc panel_preview() -> ui.View:
     return settings_panel:
         ui.text("Agent settings")
         ui.row:
@@ -1200,7 +1200,7 @@ Use the subscription declared by the server as the source of a child loop.
 The table supplies the key, including every column of a composite key.
 
 ```corvid
-fn card_list(board: Int) -> ui.View:
+calc card_list(board: Int) -> ui.View:
     return ui.stack:
         for card in ui.live(board_app.cards, board):
             ui.value(bind card.title)
@@ -1275,7 +1275,7 @@ type ReviewState:
     document: String
     reviewed: Bool
 
-fn review_state(desk: Desk) -> ReviewState:
+calc review_state(desk: Desk) -> ReviewState:
     return ReviewState(desk.document, desk.reviewed)
 
 action read_review_desk(by: Caller) -> Option<ReviewState> requires permission("desk.use"):

@@ -9,7 +9,7 @@ prompt summarize(notes: String) -> Summary:
     Summarize these notes in one sentence and say whether anything is urgent: {notes}
     """
 
-fn welcome_page(summary: String) -> String:
+calc welcome_page(summary: String) -> String:
     return ui.page("Welcome", [ui.text("Hello, Corvid!"), ui.text("Summary: " + summary)])
 
 traces: none

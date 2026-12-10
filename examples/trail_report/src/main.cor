@@ -3,7 +3,7 @@ import "std:ui" as ui
 type TrailSearch:
     trail: String
 
-fn report_page() -> String:
+calc report_page() -> String:
     trail = ui.required_combobox("Trail", "trail", "trail-options", ["River walk", "Ridge path", "Lake loop"])
     search = ui.named_query_form("Find a trail", "/trail", [trail, ui.submit("Find trail")])
     editor = ui.rich_text_editor("Field notes", [ui.inline_text("Trail conditions")])

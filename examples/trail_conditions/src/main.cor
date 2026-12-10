@@ -1,11 +1,11 @@
 import "std:ui" as ui
 
-fn trail_card(theme: String, trail: String, condition: String, note: String) -> ui.View:
+calc trail_card(theme: String, trail: String, condition: String, note: String) -> ui.View:
     summary = ui.class_group("trail-summary", [ui.h2(trail), ui.text(condition)])
     notes = ui.disclosure("Trail note", [ui.text(note)])
     return ui.class_group("trail-card " + theme, [summary, notes])
 
-fn conditions_page() -> String:
+calc conditions_page() -> String:
     css = """@import url("data:text/css,:root{--trail-font:system-ui}") screen;
 body { font-family: var(--trail-font, sans-serif); background: white; color: #18231d }
 .trail-list { display: grid; gap: 1rem }

@@ -24,7 +24,7 @@ type ReviewState:
     document: String
     reviewed: Bool
 
-fn review_state(desk: Desk) -> ReviewState:
+calc review_state(desk: Desk) -> ReviewState:
     return ReviewState(desk.document, desk.reviewed)
 
 agent current_desk(by: Caller) -> Option<Desk>:
@@ -38,10 +38,10 @@ action read_review_desk(by: Caller) -> Option<ReviewState> requires permission("
 
 action finish_review(revision: Int, by: Caller) -> Result<Desk, Conflict<Desk>> requires permission("desk.use"):
     return match current_desk(by):
-        Some(desk) -> Desk.save(Desk { reviewed: true, revision: revision, ..desk })
+        Some(desk) -> Desk.save(Desk {reviewed: true, revision: revision, ..desk})
         None -> Err(Deleted)
 
-fn desk_panel(desk: Desk) -> View:
+calc desk_panel(desk: Desk) -> View:
     state = review_state(desk)
     details = [ui.text(state.document), ui.text(desk.personal_note)]
     if state.reviewed:

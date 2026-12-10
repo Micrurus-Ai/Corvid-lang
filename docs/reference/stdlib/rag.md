@@ -81,7 +81,7 @@ agent remember(source: String, document: String) -> Int:
     return added
 
 agent closest(question: String) -> List<Ranked<Chunk>>:
-    return Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(5)
+    return Chunk.nearest(c -> c.meaning, text_small.embed(question)).take(5)
 ```
 
 - A chunk is at most `size` characters. It ends at a sentence or word

@@ -20,6 +20,6 @@ server boards_app:
     route GET "/boards/{board}/cards" -> json List<Card>:
         return Card.all()
     live "/boards/{board}/cards" -> Card requires permission("board.view"):
-        return Card.where(fn (c) -> c.board == path.board)
+        return Card.where(c -> c.board == path.board)
     route GET "/archive" -> json List<Card>:
         return Card.all()

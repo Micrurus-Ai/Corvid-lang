@@ -10,7 +10,7 @@ type PackingPanel:
     content: ui.View
     footer_action: ui.View
 
-fn guide_layout(title: String, navigation: ui.View, route_details: ui.View, packing: Result<PackingPanel, String>) -> String:
+calc guide_layout(title: String, navigation: ui.View, route_details: ui.View, packing: Result<PackingPanel, String>) -> String:
     panel = match packing:
         Ok(details) -> details
         Err(reason) -> PackingPanel(ui.text(reason), ui.fragment([]))
@@ -18,7 +18,7 @@ fn guide_layout(title: String, navigation: ui.View, route_details: ui.View, pack
         [route_details, ui.section("packing", "Packing note", [panel.content])],
         [panel.footer_action, ui.link("Back to route", "#route")])
 
-fn guide(note: String, context: GuideContext) -> String:
+calc guide(note: String, context: GuideContext) -> String:
     title = "River trail guide"
     navigation = ui.navigation("Guide sections", [
         ui.link_with_content("#route", [ui.inline_text("Route, "), ui.abbreviation("3 km", "3 kilometres")]),
@@ -40,18 +40,18 @@ fn guide(note: String, context: GuideContext) -> String:
     route_details = ui.section("route", "Route", [
         ui.figure("Follow this marker to the lookout.", [marker]), walking_time, stops, distances
     ])
-    packing = packing_panel(note, context, fn (text: String) -> render_packing_preview(text))
+    packing = packing_panel(note, context, (text: String) -> render_packing_preview(text))
     return guide_layout(title, navigation, route_details, packing)
 
-fn packing_preview(note: String) -> Result<ui.View, String>:
+calc packing_preview(note: String) -> Result<ui.View, String>:
     if note == "":
         return Err("Enter a packing note to see its preview.")
     return Ok(ui.preformatted_text(note))
 
-fn render_packing_preview(note: String) -> ui.View:
-    return ui.recover_view(packing_preview(note), fn (reason: String) -> ui.text(reason))
+calc render_packing_preview(note: String) -> ui.View:
+    return ui.recover_view(packing_preview(note), (reason: String) -> ui.text(reason))
 
-fn packing_panel(note: String, context: GuideContext, render_preview: (String) -> ui.View) -> Result<PackingPanel, String>:
+calc packing_panel(note: String, context: GuideContext, render_preview: (String) -> ui.View) -> Result<PackingPanel, String>:
     preview = render_preview(note)
     supplies = ui.unordered_list([
         ui.list_item([ui.checkbox_field_with_value("Water bottle", "supply", "water", false)]),
@@ -63,13 +63,13 @@ fn packing_panel(note: String, context: GuideContext, render_preview: (String) -
         packing_note_editor(note, context)])?
     return Ok(PackingPanel(content, packing_suggestions(context)))
 
-fn packing_note_editor(note: String, context: GuideContext) -> ui.View:
+calc packing_note_editor(note: String, context: GuideContext) -> ui.View:
     note_field = ui.text_area_with_rows("Your note", "note", note, 4, true)
     editor = ui.fieldset("Edit packing note", [note_field, ui.submit("Preview"), ui.reset_button("Restore note")])
     preview_hint = ui.no_script("Select Preview to reload the guide with your note.")
     return ui.named_query_form("Packing note preview", context.preview_path, [preview_hint, editor])
 
-fn packing_suggestions(context: GuideContext) -> ui.View:
+calc packing_suggestions(context: GuideContext) -> ui.View:
     preset = ui.select_field("Suggested note", "note", [
         ui.option_group("Food and drink", [
             ui.option("Bring water", "Water bottle", true),
@@ -83,7 +83,7 @@ fn packing_suggestions(context: GuideContext) -> ui.View:
     return ui.named_query_form("Suggested packing notes", context.preview_path, [preset, ui.submit("Use suggestion")])
 
 test packing_panel_renders_the_note_with_the_callers_preview:
-    panel = packing_panel("Map & compass", GuideContext("/guide"), fn (text: String) -> ui.text(text))
+    panel = packing_panel("Map & compass", GuideContext("/guide"), (text: String) -> ui.text(text))
     has_paragraph_preview = match panel:
         Ok(details) -> details.content.html.contains("<h3>Current note</h3><p>Map &amp; compass</p>")
         Err(_) -> false

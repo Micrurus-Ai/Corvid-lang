@@ -512,7 +512,7 @@ Each item arrives as soon as its text is complete, while the model is still writ
 ### Passing a Corvid function to a prompt
 
 ```corvid
-fn add(left: Int, right: Int) -> Int:
+calc add(left: Int, right: Int) -> Int:
     return left + right
 
 prompt answer(question: String, calculate: (Int, Int) -> Int) -> String:

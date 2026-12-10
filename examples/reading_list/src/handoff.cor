@@ -19,10 +19,10 @@ public type Revision:
     correction: String
     instruction: String
 
-fn hidden(name: String, number: Int) -> View:
+calc hidden(name: String, number: Int) -> View:
     return View("<input type='hidden' name='" + name + "' value='" + number.to_string() + "'>")
 
-fn checkpoint_form(job: Int, version: Int, command: String) -> View:
+calc checkpoint_form(job: Int, version: Int, command: String) -> View:
     return View("<form method='post' action='/work/checkpoint'>" + hidden("job", job).html + hidden("version", version).html + "<button name='command' value='" + command + "'>" + command + "</button></form>")
 
 public agent start_extraction(owner: String, request: ExtractionRequest) -> Result<String, String>:
@@ -115,7 +115,7 @@ public agent work_screen(owner: String) -> Result<String, String>:
     content.append(View("<p role='status' data-corvid-form-status></p></section>"))
     return Ok(ui.page("Shelf extraction progress", content))
 
-public fn work_response(result: Result<String, String>) -> String:
+public calc work_response(result: Result<String, String>) -> String:
     return match result:
         Ok(message) -> ui.page(message, [ui.text(message), ui.link("Refresh progress", "/work")])
         Err(reason) -> ui.page("Extraction unavailable", [View("<div role='alert'>"), ui.text(reason), View("</div>"), ui.link("Refresh progress", "/work")])
