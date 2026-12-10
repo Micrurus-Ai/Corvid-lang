@@ -67,6 +67,7 @@ Considered and not chosen:
 ## Not in this slice
 
 - **Mirroring refinements in the browser** (`minlength`, `min`, `max`, `pattern`, and `required` on text whose refinement refuses empty). It would catch a mistake before the round trip, for blank and filled forms alike. The server's check is the one that counts, so this is a convenience; filed as 15a.
+- **An imported record.** A blank form whose record, or a field's type, is imported from another module is refused at compile time, by name, saying to declare it in this module or pass values. A running form looks types up by this module's ids; filed as 15b.
 - **Hint text and field labels chosen by the author.** A label is the field's name today, on both forms.
 - **A built server.** `form_for` runs on the interpreter today; the native tier refuses it by name, and the blank form is refused the same way until forms are native.
 
@@ -74,6 +75,6 @@ Considered and not chosen:
 
 - A blank form for an action and for a `GET` and a `POST` route: each control is empty, numbers and choices are `required`, a choice opens on no variant, and the CSRF field and action attributes are as on the form with values.
 - A record with a refined field, which has no valid empty value, gets a blank form.
-- Posting the blank form's empty text to a refined field is refused by the server with the field named.
+- The form with values renders exactly as before, from the same function.
 - The checker refuses a wrong label type, an unknown target and a record a form cannot carry, as on the form with values, and the arity message names both forms.
 - `corvid callers` lists a blank form as a use.

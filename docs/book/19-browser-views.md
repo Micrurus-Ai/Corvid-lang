@@ -559,6 +559,8 @@ fn board_page(card: Card) -> String:
     return ui.page("Board", [move, archive])
 ```
 
+To open a form with nothing filled in, leave the values out: `form_for(move_card, "Move")` or `form_for("POST /save", "Save")`. Text starts empty; a number, a `Bool` and a choice of variants must be filled in before the browser sends the form, and a choice opens on no variant, so nothing is picked on the person's behalf. Use it for a form that creates something, and the form with values for editing what exists. The server checks what arrives against the record's types and `where` refinements either way. A blank form is drawn from a record declared in the same module; one whose record, or a field's type, is imported is refused by name for now.
+
 `form_for(move_card, ...)` needs an action whose input is one record, and posts to `/actions/move_card`. `button_for(action, value, label)` is a single button that posts `value` as the action's whole input, in hidden fields: either the action's one input record, or its one input of a form type, such as `archive_card(card: Int)`. Both forms carry a hidden `corvid_csrf` field. The page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script, the field stays empty and a signed-in action refuses the post. `corvid_csrf` is reserved, so no action input may use that name. A form submitted without the page script gets a page back: `303` to the page it came from when the action succeeds, or a page naming the refused field or the error, with a link back.
 
 The separate preview route accepts the same record as JSON. Posting `{"term":"meeting","limit":2}` to `/preview` returns its rendered page.
