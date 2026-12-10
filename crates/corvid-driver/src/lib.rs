@@ -46,7 +46,7 @@ pub mod declaration_text;
 pub mod program_requirements;
 pub mod run_error;
 mod table_schema;
-pub use table_schema::{declared_databases, sealed_tables, table_schemas, DeclaredDatabase};
+pub use table_schema::{declared_databases, program_tables, sealed_tables, table_schemas, DeclaredDatabase};
 pub use program_requirements::{program_requirements, NeededWhen, ProgramRequirements, RequiredVariable, VariableReader};
 
 pub use add_dimension::{

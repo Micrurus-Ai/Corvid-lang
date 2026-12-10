@@ -197,12 +197,35 @@ fn embedding_models(ir: &corvid_ir::IrFile, record: &corvid_ir::IrType) -> Vec<(
 /// at rest K4b) runs over these. The program must compile.
 pub fn sealed_tables(source: &str, source_path: &Path) -> Result<(IrFile, Vec<corvid_ir::IrTable>), Vec<Diagnostic>> {
     let (ir, file) = compile_program(source, source_path)?;
-    let (modules, _, _) = crate::modules::resolve_module_graph(&file, source_path, &|_| None);
-    let tables = placed_tables(&file, &modules)
+    let sealed = |record: &corvid_ir::IrType| record.fields.iter().any(|field| corvid_runtime::tables::is_sealed_column(&field.ty));
+    let tables = tables_reached(&ir, &file, source_path, &sealed);
+    Ok((ir, tables))
+}
+
+/// Every table of the compiled program `ir`, whose source is `source` at
+/// `source_path`: its own and those of the modules it imports, as table
+/// operations reach them. `corvid serve` checks each one exists before it
+/// listens.
+pub fn program_tables(ir: &IrFile, source: &str, source_path: &Path) -> Vec<corvid_ir::IrTable> {
+    let Ok(tokens) = corvid_syntax::lex(source) else { return Vec::new() };
+    let (file, _) = corvid_syntax::parse_file(&tokens);
+    tables_reached(ir, &file, source_path, &|_| true)
+}
+
+/// The program's tables whose record `wanted` accepts, as table
+/// operations reach them.
+fn tables_reached(
+    ir: &IrFile,
+    file: &corvid_ast::File,
+    source_path: &Path,
+    wanted: &dyn Fn(&corvid_ir::IrType) -> bool,
+) -> Vec<corvid_ir::IrTable> {
+    let (modules, _, _) = crate::modules::resolve_module_graph(file, source_path, &|_| None);
+    placed_tables(file, &modules)
         .into_iter()
         .filter_map(|(table, database)| {
             let record = ir.types.iter().find(|ty| ty.name == table.name().name)?;
-            if !record.fields.iter().any(|field| corvid_runtime::tables::is_sealed_column(&field.ty)) {
+            if !wanted(record) {
                 return None;
             }
             Some(corvid_ir::IrTable {
@@ -215,8 +238,7 @@ pub fn sealed_tables(source: &str, source_path: &Path) -> Result<(IrFile, Vec<co
                 grounded: table.grounded,
             })
         })
-        .collect();
-    Ok((ir, tables))
+        .collect()
 }
 
 /// What each query in the program asks of its table: the columns its

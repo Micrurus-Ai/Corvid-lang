@@ -830,6 +830,21 @@ it, then apply it with `corvid migrate up`, passing the database the
 so a migration that fails changes nothing. A program that uses a table
 no migration created fails with a message naming these commands.
 
+`corvid serve` checks before it listens. It asks each database whether
+it holds every table the program declares, its own and those of the
+modules it imports, and refuses to start when one is missing:
+
+```text
+error: `corvid serve` did not start: table `Ticket` of database `desk` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
+
+A database that cannot be reached at that moment does not stop the
+start, because nothing is known about its tables: it is named in a
+warning, and each request that uses it fails with the database named
+until it can be reached. The check is whether each table exists. A
+table whose stored columns are behind the declaration is still found by
+the first operation that uses it.
+
 On SQLite the planner's database is in memory. On Postgres it is a scratch
 database you name, and `migrate up` reads the database from the program:
 

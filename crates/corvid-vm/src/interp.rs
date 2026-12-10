@@ -33,6 +33,7 @@ mod stmt;
 mod stream_ops;
 mod tables;
 mod rekey;
+mod table_presence;
 mod undo;
 #[path = "interp/test_runner.rs"]
 mod test_runner;
@@ -65,6 +66,7 @@ pub use tables::WrittenKeys;
 pub use constant_eval::evaluate_constant;
 pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded};
 pub use rekey::{rekey_table, RekeyOutcome};
+pub use table_presence::{table_presence, TablePresence};
 pub use undo::{undo_changes, UndoOutcome};
 pub use test_runner::{
     run_all_tests, run_all_tests_with_options, run_test, SnapshotOptions, TestAssertionExecution,
