@@ -54,7 +54,10 @@ edition = "2021"
 authors = ["Corvid Authors"]
 license = "MIT"
 repository = "https://github.com/Micrurus-Ai/Corvid-lang"
-rust-version = "1.98"
+# The oldest Rust the workspace builds with: the highest any locked
+# dependency asks for (rusqlite, 1.89). The pull-request release archive
+# check builds with exactly this version, so it stays true.
+rust-version = "1.89"
 
 [workspace.dependencies]
 # parsing
