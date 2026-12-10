@@ -82,8 +82,14 @@ CORVID_SERVE_DATA_DIR=/var/lib/desk CORVID_CSRF_SECRET=... target/server/desk_se
   - [x] **NC-3c. The built server serves sign-in.** Done 2026-12-10, except the full login against a provider stub, filed on the roadmap for both servers. `/auth/{provider}/login`, `/callback`, `/logout` and `/session` run through the runner. Provider credentials are read from the environment at start, as serve reads them, and a missing one refuses to start. Tests: a full login against a local provider stub on both servers, and the new session used on a signed-in route.
 - [ ] **NC-4. `Caller` values and actions.** `CallerNotNative` is lifted, the action policy is checked natively, and `POST /actions/<name>` is served. Designed in "Actions in a built server (NC-4)" below, in three steps:
   - [x] **NC-4a. A `Caller` checked natively.** Built 2026-12-10; its end-to-end parity test comes with NC-4b, since a built server refuses a program with actions until it serves them. An action that takes a `Caller` checks its `requires` against it on entry, as the interpreter checks every call (B10), and a caller without the authority stops the run with `insufficient_authority`. A route runner build stops refusing `Caller` parameters.
-  - [ ] **NC-4b. `POST /actions/<name>`.** A signed-in caller's JSON or form input, decoded by the rule the contract publishes, runs the action and answers as serve does. The features below are refused at build by name until their own steps.
-  - [ ] **NC-4c. Assistants' grants.** A bearer grant calls an action its source offers with `assistants: allow`, through `route_policy::enforce_grant`, as `/actions/<name>` does under serve.
+  - [ ] **NC-4b. `POST /actions/<name>`, and what a person sees of it.**
+    - A signed-in caller's JSON or form input, decoded by the rule the contract publishes, runs the action and answers as serve does.
+    - Each signed-in call is recorded in the activity store (`corvid_runtime::activity`, `activity.sqlite` beside the sessions), from its request to its outcome, as serve records it.
+    - The person's feed, `GET /__activity` and `GET /__activity/<id>`, is answered through the runner, from the same store. Its decisions move out of `serve_cmd/activity_log.rs` into the runtime, as the sign-in answers did in NC-3a.
+
+    The features below are refused at build by name until their own steps.
+  - [ ] **NC-4c. Assistants' grants.** A bearer grant calls an action its source offers with `assistants: allow`, through `route_policy::enforce_grant`, as `/actions/<name>` does under serve, and its activity names the assistant that asked.
+  - [ ] **NC-4d. Undo.** A reversible action's run records the rows it changes (`change_log`) in native code. `POST /__activity/<id>/undo` restores them, refusing a row changed since, as serve does.
 - [ ] **NC-5. `@approval`.** The 202 answer, the durable queue and the `/__approvals` routes. The reviewer check (`enforce_approval_reviewer`) still carries its own copy of session resolution and the CSRF check, and moves onto `route_policy` here.
 
 ## Actions in a built server (NC-4)
@@ -98,7 +104,9 @@ An action that takes a `Caller` parameter has its `requires` checked against tha
 - **A `Caller` is the record NC-2 already builds.** `Caller` and a route's `actor` are one type (`Type::actor()`): `id`, `tenant`, `display_name`, `roles`, `permissions`. It holds the caller's roles and permissions as the session read them. Native code decodes it from the verified caller through its plan, and it is never read from the request.
 - **The check is made where the action begins.** An action agent with a `Caller` parameter starts with a runtime call that holds the caller's roles and permissions against the action's `requires`, the same comparison `route_policy::authorize_actor` makes. A caller without the authority stops the run with a new typed stop, `TypedStop::InsufficientAuthority`. It answers `403 insufficient_authority` with the sentence `corvid serve`'s mapping gives, through the stop path NR-4b built. Checking at the callee's entry covers every caller (a route, another action, a page) with one check, where checking at each call site would need one per call.
 - **The endpoint runs through the route runner.** The wrapper treats each action as a route at `POST /actions/<name>`, with the action's policy and an input decoded by the action rule. The table carries whether the input is whole or one field per parameter. The input decoding is the public JSON decoding routes use, so the contract and both servers agree.
+- **What a person sees.** Under serve, every signed-in action call is recorded as an activity, which is the person's view of what they and their assistants did. A built server records the same entries in the same store and answers the same feed, so a deployment never runs an action its person cannot see (NC-4b).
 - **Refused at build, by name, until their own steps:**
+  - a reversible action, whose undo needs its changes recorded in native code (NC-4d);
   - a `durable` action (run receipts and resumption, durable action runs);
   - `retries answered for:` (idempotency keys and their store);
   - `@approval` on an action (NC-5);
