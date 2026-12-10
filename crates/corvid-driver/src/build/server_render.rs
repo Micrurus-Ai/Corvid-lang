@@ -87,7 +87,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     // program's entry, run for every GET, as before routes ran natively.
     let routes = routes
         .iter()
-        .map(|route| format!("({:?}, {:?}, {}, {:?}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream))
+        .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.is_some()))
         .collect::<Vec<_>>()
         .join(", ");
     // The public failure answers come from the mapping `corvid serve`
@@ -99,6 +99,8 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
     // What the route runner tells the server, from the runtime that says it.
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
+    let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
+    let forbidden_exit = corvid_runtime::ffi_bridge::FORBIDDEN_EXIT;
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
@@ -133,14 +135,20 @@ type HmacSha256 = Hmac<Sha256>;
 const HANDLER: &str = "{handler}";
 // The program's routes, in the order its route runner numbers them: method,
 // path pattern, whether the answer is a page, and how its body is read
-// (`json`, `form`, or empty for none), and whether it answers a stream.
-const ROUTES: &[(&str, &str, bool, &str, bool)] = &[{routes}];
+// (`json`, `form`, or empty for none), whether it answers a stream, and
+// whether it `requires` a signed-in caller (native callers NC-2).
+const ROUTES: &[(&str, &str, bool, &str, bool, bool)] = &[{routes}];
 // The events a stream route answers with (`corvid_runtime::route_stream_events`).
 const STREAM_COMPLETED: &str = {stream_completed};
 const STREAM_FAILED: &str = {stream_failed};
 // The exit status of a request the route runner refused before its handler
 // ran; it printed the 400 body `corvid serve` answers with.
 const BAD_REQUEST_EXIT: i32 = {bad_request_exit};
+// The exit statuses of a request a route's `requires` refused: no
+// signed-in caller (401), or one without the authority (403). The runner
+// printed the body `corvid serve` answers with.
+const UNAUTHENTICATED_EXIT: i32 = {unauthenticated_exit};
+const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // The start of the route runner's first line on standard error when it
 // records its run: the run's id follows, returned in `Corvid-Run`.
 const RUN_LINE: &str = {run_line};
@@ -283,7 +291,10 @@ async fn backend_middleware(
             started,
         );
     }}
-    if !state.csrf_secret.is_empty() {{
+    // A program with routes is checked by its routes' own policies, as under
+    // `corvid serve` (native callers NC-2); this token check guards only a
+    // program served by its entry agent.
+    if ROUTES.is_empty() && !state.csrf_secret.is_empty() {{
         if let Err(reason) = verify_csrf(&method, request.headers(), &state.csrf_secret) {{
             return error_response(
                 state,
@@ -593,6 +604,7 @@ async fn handle_app(
             );
         }}
     }}
+    let request_headers = request.headers().clone();
     let body = if body_kind.is_empty() {{
         None
     }} else {{
@@ -600,6 +612,19 @@ async fn handle_app(
             Ok(bytes) => Some(bytes.to_vec()),
             Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
         }}
+    }};
+    // A signed-in route's credentials go to the runner on the first line of
+    // its standard input, ahead of any body, never in its environment
+    // (native callers NC-2).
+    let body = match matched.as_ref().filter(|(index, _)| ROUTES[*index].5) {{
+        Some(_) => {{
+            let header = |name: &str| request_headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+            let credentials = serde_json::json!({{ "cookie": header("cookie"), "csrf_header": header("x-csrf-token") }});
+            let mut payload = format!("{{credentials}}\n").into_bytes();
+            payload.extend(body.unwrap_or_default());
+            Some(payload)
+        }}
+        None => body,
     }};
     // A route that answers a stream passes the runner's events on as they
     // come (native route handlers NR-4).
@@ -633,8 +658,9 @@ async fn handle_app(
         }}
         // Only a route runner answers a refused request with exit 3; the
         // entry agent's exit codes are its own, and a failure.
-        Ok(out) if matched.is_some() && out.code == Some(BAD_REQUEST_EXIT) => {{
-            complete(state, &method_text, &path, 400, "application/json", out.stdout.trim().to_string(), request_id, started)
+        Ok(out) if matched.is_some() && refusal_status(out.code).is_some() => {{
+            let status = refusal_status(out.code).unwrap_or(400);
+            complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started)
         }}
         Ok(out) => {{
             log_failure(&request_id, &method_text, &path, "handler_failed", out.stderr.trim());
@@ -739,7 +765,10 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
     let runner = Arc::new(Mutex::new(child));
     let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (frames_tx, frames_rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);
-    let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<()>();
+    // How the stream opened: with its first event, or with a refusal the
+    // runner printed before any (a bad parameter, no signed-in caller, too
+    // little authority), answered by its exit status as any route's is.
+    let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<Option<(Option<i32>, String)>>();
     let reader_runner = runner.clone();
     let reader_finished = finished.clone();
     let (log_id, log_method, log_path) = (request_id.clone(), method_text.clone(), path.clone());
@@ -758,6 +787,26 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             if read == 0 {{
                 break;
             }}
+            if opened.is_some() && !chunk[..read].starts_with(b"event: ") {{
+                // A refusal, not a stream: read it whole and answer it.
+                let mut refusal = chunk[..read].to_vec();
+                if let Some(out) = stdout.as_mut() {{
+                    let _ = out.read_to_end(&mut refusal);
+                }}
+                let status = loop {{
+                    match reader_runner.lock().unwrap().try_wait() {{
+                        Ok(Some(status)) => break status.code(),
+                        Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                        Err(_) => break None,
+                    }}
+                }};
+                reader_finished.store(true, Ordering::Release);
+                let _ = stderr_reader.join();
+                if let Some(opened) = opened.take() {{
+                    let _ = opened.send(Some((status, String::from_utf8_lossy(&refusal).trim().to_string())));
+                }}
+                return;
+            }}
             for byte in &chunk[..read] {{
                 if *byte == b'\n' {{
                     if let Some(name) = std::str::from_utf8(&line).ok().and_then(|text| text.strip_prefix("event: ")) {{
@@ -769,7 +818,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
                 }}
             }}
             if let Some(opened) = opened.take() {{
-                let _ = opened.send(());
+                let _ = opened.send(None);
             }}
             if frames_tx.blocking_send(Ok(chunk[..read].to_vec())).is_err() {{
                 // The client left: stop the work nobody reads.
@@ -798,13 +847,25 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             eprintln!("{{}}", log.trim_end());
         }}
         if let Some(opened) = opened.take() {{
-            let _ = opened.send(());
+            let _ = opened.send(None);
         }}
     }});
-    if tokio::time::timeout(handler_timeout(), opened_rx).await.is_err() {{
-        let _ = runner.lock().unwrap().kill();
-        let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
-        return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
+    match tokio::time::timeout(handler_timeout(), opened_rx).await {{
+        Err(_) => {{
+            let _ = runner.lock().unwrap().kill();
+            let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
+            return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
+        }}
+        Ok(Ok(Some((code, refusal)))) => {{
+            return match refusal_status(code) {{
+                Some(status) => complete(state, &method_text, &path, status, "application/json", refusal, request_id, started),
+                None => {{
+                    log_failure(&request_id, &method_text, &path, "handler_failed", &refusal);
+                    error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started)
+                }}
+            }};
+        }}
+        Ok(_) => {{}}
     }}
     // The runner announced its run before its first event.
     let run = tokio::task::spawn_blocking(move || run_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()).await.ok().flatten();
@@ -845,6 +906,17 @@ impl Drop for RunnerFrames {{
                 let _ = runner.kill();
             }}
         }}
+    }}
+}}
+
+/// The status a route runner's refusal exit answers with: a bad request, no
+/// signed-in caller, or a caller without the authority.
+fn refusal_status(code: Option<i32>) -> Option<u16> {{
+    match code? {{
+        BAD_REQUEST_EXIT => Some(400),
+        UNAUTHENTICATED_EXIT => Some(401),
+        FORBIDDEN_EXIT => Some(403),
+        _ => None,
     }}
 }}
 
@@ -961,7 +1033,7 @@ fn announced_run(stderr: String) -> (Option<String>, String) {{
 fn match_route(path: &str) -> Vec<(usize, String)> {{
     let given: Vec<&str> = path.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
     let mut found = Vec::new();
-    for (index, (_, pattern, _, _, _)) in ROUTES.iter().enumerate() {{
+    for (index, (_, pattern, _, _, _, _)) in ROUTES.iter().enumerate() {{
         let parts: Vec<&str> = pattern.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
         if parts.len() != given.len() {{
             continue;
@@ -1350,6 +1422,19 @@ fn decode_nibble(byte: u8) -> Option<u8> {{
 }}
 
 fn validate_runtime_config() -> std::io::Result<()> {{
+    // A signed-in route reads its sessions from the program's durable store
+    // and checks tokens every runner shares: neither has a default
+    // (native callers NC-2).
+    if ROUTES.iter().any(|route| route.5) {{
+        for (name, why) in [
+            ("CORVID_SERVE_DATA_DIR", "the directory of the session store its signed-in routes read"),
+            ("CORVID_CSRF_SECRET", "the secret every request's CSRF token is checked with"),
+        ] {{
+            if std::env::var(name).map_or(true, |value| value.trim().is_empty()) {{
+                return Err(invalid_config(name, &format!("must be set: {{why}}")));
+            }}
+        }}
+    }}
     if let Ok(port) = std::env::var("CORVID_PORT") {{
         if port.parse::<u16>().is_err() {{
             return Err(invalid_config("CORVID_PORT", "expected integer port 0-65535"));

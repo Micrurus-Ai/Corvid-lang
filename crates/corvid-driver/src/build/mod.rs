@@ -142,7 +142,12 @@ fn build_native_entry(
             // a `Caller` and those reaching one (WT-3); the rest is judged.
             let runner_program = (product == NativeProduct::JobRunner).then(|| corvid_codegen_cl::job_runner_program::job_runner_program(&ir));
             let judged = runner_program.as_ref().unwrap_or(&ir);
-            if let Err(reason) = crate::native_ability::native_refusal(judged, tools_supplied).map_err(|refusal| refusal.describe(judged, &source)) {
+            let refusal = if serves_routes {
+                crate::native_ability::native_refusal_for_route_runner(judged, tools_supplied)
+            } else {
+                crate::native_ability::native_refusal(judged, tools_supplied)
+            };
+            if let Err(reason) = refusal.map_err(|refusal| refusal.describe(judged, &source)) {
                 return Ok(NativeBuildOutput {
                     source,
                     output_path: None,
@@ -177,7 +182,11 @@ fn build_native_entry(
             let produced = match product {
                 NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs),
                 NativeProduct::ServerEntry if serves_routes => {
-                    corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs)
+                    // Its signed-in routes are checked by the roles the
+                    // program's `identity` block declares (native callers NC-2).
+                    let identity = crate::declared_identity(&source)
+                        .map(|identity| corvid_codegen_cl::route_runner::RunnerIdentity { role_permissions: identity.role_permissions() });
+                    corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, identity.as_ref())
                 }
                 NativeProduct::Entry | NativeProduct::ServerEntry => {
                     corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)

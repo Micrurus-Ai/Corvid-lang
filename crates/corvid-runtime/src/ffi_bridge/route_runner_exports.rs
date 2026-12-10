@@ -44,6 +44,14 @@ use crate::abi::CorvidString;
 /// the wrapper answers 400 with what the runner printed.
 pub const BAD_REQUEST_EXIT: i32 = 3;
 
+/// The exit status of a request whose route's policy found no signed-in
+/// caller: the server answers 401 with what the runner printed (NC-2).
+pub const UNAUTHENTICATED_EXIT: i32 = 4;
+
+/// The exit status of a request whose caller the route's policy refused:
+/// the server answers 403 with what the runner printed (NC-2).
+pub const FORBIDDEN_EXIT: i32 = 5;
+
 /// The start of the line on standard error that tells the server the run's
 /// id. The server takes it out of what it logs.
 pub const RUN_LINE: &str = "corvid-run: ";
@@ -58,6 +66,22 @@ pub const ANSWER_LINE: &str = "corvid-answered: ";
 #[derive(Deserialize)]
 struct RouteTable {
     routes: Vec<RouteEntry>,
+    /// The program's `identity` facts, when it declares the block.
+    #[serde(default)]
+    identity: Option<IdentityEntry>,
+}
+
+#[derive(Deserialize)]
+struct IdentityEntry {
+    role_permissions: HashMap<String, Vec<String>>,
+}
+
+/// A route's `requires`, as the table carries it.
+#[derive(Deserialize)]
+struct PolicyEntry {
+    authenticated: bool,
+    roles: Vec<String>,
+    permissions: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +92,9 @@ struct RouteEntry {
     query: Option<Vec<QueryField>>,
     /// A form body's fields; a route whose body is not a form reads JSON.
     form: Option<Vec<QueryField>>,
+    /// Who may call it (native callers NC-2).
+    #[serde(default)]
+    policy: Option<PolicyEntry>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +115,8 @@ struct Request {
     path: HashMap<String, String>,
     query: HashMap<String, Vec<String>>,
     table: RouteTable,
+    /// The caller the route's policy verified, when it has one.
+    caller: Option<crate::route_policy::AuthorizedCaller>,
 }
 
 static REQUEST: OnceLock<Request> = OnceLock::new();
@@ -135,11 +164,82 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     };
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
     let label = table.routes[route].route.clone();
-    if REQUEST.set(Request { route, path, query, table }).is_err() {
+    let caller = table.routes[route].policy.as_ref().map(|policy| authorize(&table, policy, &label));
+    if REQUEST.set(Request { route, path, query, table, caller }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
     announce_run(&label);
     route as i64
+}
+
+/// The credentials a signed-in route's request carries, on the first line
+/// of standard input, ahead of any body: the server writes them there
+/// rather than in the environment, where other tools could read them.
+#[derive(Deserialize, Default)]
+struct Credentials {
+    #[serde(default)]
+    cookie: Option<String>,
+    #[serde(default)]
+    csrf_header: Option<String>,
+}
+
+/// Check the request's caller against the route's `policy`, as `corvid
+/// serve` checks it (`corvid_runtime::route_policy`), or answer the
+/// refusal and end the run.
+fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str) -> crate::route_policy::AuthorizedCaller {
+    use crate::route_policy::{auth_store_in, cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request's credentials could not be read: {error}")));
+    }
+    let credentials: Credentials = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the request's credentials do not read: {error}")));
+    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
+    let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a signed-in route checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
+    let auth = crate::SessionAuthRuntime::open(auth_store_in(std::path::Path::new(data_dir.trim()))).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")));
+    let role_permissions = table.identity.as_ref().map(|identity| identity.role_permissions.clone()).unwrap_or_default();
+    let ir_policy = corvid_ir::IrRoutePolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
+    let (method, route_path) = label.split_once(' ').unwrap_or(("GET", label));
+    let cookie = credentials.cookie.unwrap_or_default();
+    let session = cookie_value(&cookie, SESSION_COOKIE);
+    let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
+    let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
+    let mut tag = [0u8; 16];
+    let _ = corvid_crypto::fill_random(&mut tag);
+    let trace = format!("route-authz-{}", corvid_hex::encode(&tag));
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    match enforce_session(&auth, &role_permissions, csrf_secret.as_bytes(), &ir_policy, method, route_path, session_credentials, &trace, at) {
+        Ok(caller) => caller,
+        Err(refusal) => {
+            println!("{}", json!({ "error": refusal.message }));
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            std::process::exit(if refusal.status == 401 { UNAUTHENTICATED_EXIT } else { FORBIDDEN_EXIT })
+        }
+    }
+}
+
+/// The verified caller, as the handler's `actor` record, decoded through
+/// its plan (native callers NC-2). It is built from the session alone,
+/// never from anything else the request supplies.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the handler's `actor` type.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let request = request();
+    let Some(caller) = &request.caller else {
+        stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route))
+    };
+    let actor = json!({
+        "id": caller.actor.id,
+        "tenant": caller.actor.tenant_id,
+        "display_name": caller.actor.display_name,
+        "roles": caller.roles,
+        "permissions": caller.permissions,
+    });
+    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }
+        .unwrap_or_else(|error| stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())))
 }
 
 /// Root the run at the route it serves, as `corvid serve` does, and tell the
