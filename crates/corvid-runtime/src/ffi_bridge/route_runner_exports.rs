@@ -7,13 +7,22 @@
 //!
 //! - `CORVID_ROUTE`: the route's position in the runner's table;
 //! - `CORVID_ROUTE_PATH`: a JSON object of the path's raw segments by name;
-//! - `CORVID_ROUTE_QUERY`: the raw query string.
+//! - `CORVID_ROUTE_QUERY`: the raw query string;
+//! - standard input: the request's body, for a route that declares one
+//!   (native route handlers NR-2).
 //!
 //! The runtime reads each parameter record as `corvid serve` reads it:
 //! - every field's text becomes public JSON by its text shape
 //!   (`request_text_json`);
 //! - a query field's texts are read by its shape (`field_texts`);
 //! - the record is decoded through the compiled plan.
+//!
+//! When the program records its runs (`traces:`), the run's first event names
+//! the route, as `corvid serve` records a request (`ROUTE_REQUEST_EVENT`).
+//! Once the route is selected, the runner writes a line on standard error,
+//! [`RUN_LINE`] and the run's id, empty when the run records nothing; the
+//! server returns the id in the `Corvid-Run` header (native route handlers
+//! NR-3).
 //!
 //! A value that is not of its type is answered as serve answers it, a 400
 //! with `{"error", "detail"}` and the same words: the runner prints that body
@@ -24,7 +33,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use corvid_public_json::request_text::{field_text_refused, field_texts, request_text_json, FieldTexts};
+use corvid_public_json::request_text::{decoded_text_refused, field_text_refused, field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -34,6 +43,10 @@ use crate::abi::CorvidString;
 /// The exit status of a request the route refused before its handler ran:
 /// the wrapper answers 400 with what the runner printed.
 pub const BAD_REQUEST_EXIT: i32 = 3;
+
+/// The start of the line on standard error that tells the server the run's
+/// id. The server takes it out of what it logs.
+pub const RUN_LINE: &str = "corvid-run: ";
 
 /// What the compiler knows about the program's routes, by position.
 #[derive(Deserialize)]
@@ -47,6 +60,8 @@ struct RouteEntry {
     route: String,
     path: Vec<TextField>,
     query: Option<Vec<QueryField>>,
+    /// A form body's fields; a route whose body is not a form reads JSON.
+    form: Option<Vec<QueryField>>,
 }
 
 #[derive(Deserialize)]
@@ -79,7 +94,12 @@ fn stop(message: String) -> ! {
 /// Answer the request as `corvid serve` answers a refused one, and end the
 /// run.
 fn bad_request(kind: &str, detail: &str) -> ! {
-    println!("{}", json!({ "error": kind, "detail": detail }));
+    answer_refused(&json!({ "error": kind, "detail": detail }))
+}
+
+/// Print a refused request's 400 body and end the run.
+fn answer_refused(body: &Value) -> ! {
+    println!("{body}");
     use std::io::Write;
     let _ = std::io::stdout().flush();
     std::process::exit(BAD_REQUEST_EXIT)
@@ -107,16 +127,41 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         Some(text) => serde_json::from_str(&text).unwrap_or_else(|error| stop(format!("CORVID_ROUTE_PATH is not an object of path segments: {error}"))),
         None => HashMap::new(),
     };
-    let mut query: HashMap<String, Vec<String>> = HashMap::new();
-    for pair in var("CORVID_ROUTE_QUERY").unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let decode = |text: &str| corvid_text::decode_form_component(text).unwrap_or_else(|problem| bad_request("invalid_query", &problem));
-        query.entry(decode(key)).or_default().push(decode(value));
-    }
+    let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
+    let label = table.routes[route].route.clone();
     if REQUEST.set(Request { route, path, query, table }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
+    announce_run(&label);
     route as i64
+}
+
+/// Root the run at the route it serves, as `corvid serve` does, and tell the
+/// server the run's id. A run that records nothing announces an empty id,
+/// so the server, which may wait for the announcement before it answers a
+/// stream, always hears one before the handler starts.
+fn announce_run(label: &str) {
+    let recording = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()).filter(|runtime| runtime.tracer().is_enabled());
+    let Some(runtime) = recording else {
+        eprintln!("{RUN_LINE}");
+        return;
+    };
+    let (method, route) = label.split_once(' ').unwrap_or(("", label));
+    runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
+    eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
+}
+
+/// Every value under each name of form-encoded `text` (a query or a form
+/// body), in order, as `corvid serve` collects them; a bad escape is a 400
+/// of `kind`.
+fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>> {
+    let mut given: HashMap<String, Vec<String>> = HashMap::new();
+    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let decode = |text: &str| corvid_text::decode_form_component(text).unwrap_or_else(|problem| bad_request(kind, &problem));
+        given.entry(decode(key)).or_default().push(decode(value));
+    }
+    given
 }
 
 /// The raw text the decoder refused at `place` (`id`, `tags[1]`), for the
@@ -138,6 +183,7 @@ fn raw_at<'a>(texts: &'a HashMap<String, Vec<String>>, place: &str) -> Option<&'
 unsafe fn decode_record(
     record: Value,
     texts: &HashMap<String, Vec<String>>,
+    repeated: &dyn Fn(&str) -> bool,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -147,10 +193,11 @@ unsafe fn decode_record(
         Err(error) => {
             let place = error.path.trim_start_matches('.').to_string();
             let field = place.split('[').next().unwrap_or("").to_string();
-            let problem = match raw_at(texts, &place) {
-                Some(raw) => format!("`{raw}` is not {}", error.expected),
-                None => error.message(),
-            };
+            // A repeated field refused as a whole (its length refinement)
+            // is named by what was measured, not by its first text.
+            let whole_list = repeated(&field) && !place.contains('[');
+            let raw = if whole_list { None } else { raw_at(texts, &place) };
+            let problem = if raw.is_some() || whole_list { decoded_text_refused(raw, &error) } else { error.message() };
             Err((field, problem))
         }
     }
@@ -175,8 +222,45 @@ pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typei
         record.insert(field.name.clone(), value);
         texts.insert(field.name.clone(), vec![raw.clone()]);
     }
-    unsafe { decode_record(Value::Object(record), &texts, plan, plan_len, typeinfos) }
+    unsafe { decode_record(Value::Object(record), &texts, &|_| false, plan, plan_len, typeinfos) }
         .unwrap_or_else(|(field, problem)| bad_request("invalid_path_param", &format!("{field}: {problem}")))
+}
+
+/// The record whose `fields` are read from form-encoded `given` texts, by
+/// the request-text rule `corvid serve` reads a query or a form by
+/// (`field_texts`), decoded through its plan. A field not of its type is a
+/// 400 of `kind`, naming the field as from `source`.
+///
+/// # Safety
+/// As for `corvid_json_decode_typed`.
+unsafe fn text_record(
+    fields: &[QueryField],
+    given: &HashMap<String, Vec<String>>,
+    source: &str,
+    kind: &str,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> i64 {
+    let mut record = serde_json::Map::new();
+    let refused = |name: &str, problem: &str| bad_request(kind, &field_text_refused(source, name, problem));
+    for field in fields {
+        let texts = given.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
+        let text = |shape: QueryFieldShape| match shape {
+            QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
+        };
+        let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
+        let value = match field_texts(texts, field.shape, source, &field.name) {
+            Ok(FieldTexts::One(raw)) => one(raw),
+            Ok(FieldTexts::Absent) => Value::Null,
+            Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
+            Err(problem) => bad_request(kind, &problem),
+        };
+        record.insert(field.name.clone(), value);
+    }
+    let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));
+    unsafe { decode_record(Value::Object(record), given, &repeated, plan, plan_len, typeinfos) }
+        .unwrap_or_else(|(field, problem)| bad_request(kind, &field_text_refused(source, &field, &problem)))
 }
 
 /// The request's `query` record, decoded through its plan.
@@ -190,23 +274,39 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
     let Some(fields) = &entry.query else {
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
-    let mut record = serde_json::Map::new();
-    let refused = |name: &str, problem: &str| bad_request("invalid_query", &field_text_refused("query", name, problem));
-    for field in fields {
-        let given = request.query.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
-        let text = |shape: QueryFieldShape| match shape {
-            QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
-        };
-        let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
-        let value = match field_texts(given, field.shape, "query", &field.name) {
-            Ok(FieldTexts::One(raw)) => one(raw),
-            Ok(FieldTexts::Absent) => Value::Null,
-            Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
-            Err(problem) => bad_request("invalid_query", &problem),
-        };
-        record.insert(field.name.clone(), value);
+    unsafe { text_record(fields, &request.query, "query", "invalid_query", plan, plan_len, typeinfos) }
+}
+
+/// The request's `body`, read from standard input and decoded through its
+/// plan, as `corvid serve` reads it: a form's fields by the request-text
+/// rule, any other body as public JSON, whose undeclared fields are refused.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the route's `body` type.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let request = request();
+    let entry = &request.table.routes[request.route];
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    std::io::stdin().read_to_end(&mut bytes).unwrap_or_else(|error| stop(format!("the request's body could not be read: {error}")));
+    if let Some(fields) = &entry.form {
+        let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
+        let given = form_pairs(text, "invalid_form");
+        return unsafe { text_record(fields, &given, "form", "invalid_form", plan, plan_len, typeinfos) };
     }
-    unsafe { decode_record(Value::Object(record), &request.query, plan, plan_len, typeinfos) }.unwrap_or_else(|(field, problem)| bad_request("invalid_query", &field_text_refused("query", &field, &problem)))
+    let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
+    match unsafe { super::typed_json::native_value_from_json_located(&json, plan, plan_len, typeinfos) } {
+        Ok(bits) => bits,
+        Err(error) => {
+            // `corvid serve`'s answer to a body not of its type: the
+            // decoder's located error, with `error` and `detail`.
+            let mut body = error.to_json();
+            body["error"] = json!("invalid_body");
+            body["detail"] = json!(error.message());
+            answer_refused(&body)
+        }
+    }
 }
 
 /// The handler's answer, printed for the server: its public JSON, encoded
@@ -230,4 +330,99 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
     use std::io::Write;
     let _ = std::io::stdout().flush();
     0
+}
+
+extern "C" {
+    fn corvid_release(payload: *const u8);
+}
+
+/// Whether this run is answering a stream route, set while
+/// [`corvid_route_streamed`] reads the handler's stream.
+static STREAMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the stream's terminal event is written; the first answer wins.
+static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Answer a stream route's stop before the program ends (native route
+/// handlers NR-4b): a declared limit the program reached, `typed`, with
+/// its own code and sentence, as `corvid serve` answers it, and any other
+/// failure as `handler_failed`. A run that is not streaming a route
+/// answers nothing.
+pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) {
+    use std::sync::atomic::Ordering;
+    if !STREAMING.load(Ordering::Acquire) {
+        return;
+    }
+    let body = match typed {
+        Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
+        None => {
+            let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
+            json!({ "error": error, "detail": detail })
+        }
+    };
+    end_stream(crate::route_stream_events::FAILED, &body.to_string());
+}
+
+/// Write the stream's terminal event, once.
+fn end_stream(event: &str, data: &str) {
+    use std::io::Write;
+    if ENDED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(crate::route_stream_events::frame(event, data).as_bytes());
+    let _ = out.flush();
+}
+
+/// Answer the handler's stream as Server-Sent Events, as `corvid serve`
+/// answers a route that returns `Stream<T>` (native route handlers NR-4):
+/// each item is read as a compiled `for` reads it (`corvid_stream_next`),
+/// encoded through the item type's plan, and written as a `chunk` event the
+/// moment it arrives; the end is `completed`. A stream that stops writes
+/// `failed` with the public answer `corvid serve` gives the stop: a
+/// declared limit's own code (NR-4b), or `handler_failed`, and the run
+/// ends with the failure's message ([`answer_stop`]).
+/// The stream is not consumed: the caller releases it. Returns 0.
+///
+/// # Safety
+/// `stream` must be a live native stream object or null; `plan`,
+/// `plan_len` and `typeinfos` describe the item type; `counted` is 1 when
+/// an item is a counted heap value, which is released once written.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, counted: i64) -> i64 {
+    use crate::route_stream_events::{frame, CHUNK, COMPLETED};
+    use std::io::Write;
+    STREAMING.store(true, std::sync::atomic::Ordering::Release);
+    let send_chunk = |data: &str| {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(frame(CHUNK, data).as_bytes());
+        let _ = out.flush();
+    };
+    loop {
+        let mut item = 0i64;
+        let more = unsafe { super::prompt_stream_object::corvid_stream_next(stream as *mut c_void, &mut item) };
+        // A failure held for a `try` that none around the stream took.
+        if let Some((message, typed)) = super::outage::held_message() {
+            answer_stop(typed);
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        if more == 0 {
+            end_stream(COMPLETED, "null");
+            return 0;
+        }
+        let encoded = unsafe { super::typed_json::native_value_to_json(item, plan, plan_len, typeinfos) };
+        if counted != 0 && item != 0 {
+            unsafe { corvid_release(item as *const u8) };
+        }
+        match encoded {
+            Ok(json) => send_chunk(&json.to_string()),
+            Err(reason) => {
+                let (error, detail) = crate::public_failure_text::UNENCODABLE_ITEM;
+                end_stream(crate::route_stream_events::FAILED, &json!({ "error": error, "detail": detail }).to_string());
+                eprintln!("corvid: a stream item did not match the route's declared item type: {reason}");
+                std::process::exit(1);
+            }
+        }
+    }
 }

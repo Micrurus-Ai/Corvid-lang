@@ -660,6 +660,10 @@ agent lambda_demo(xs: List<Int>) -> Int:
     base = 10
     add_base = fn (n: Int) -> n + base
     scale: (Int) -> Int = fn (m) -> m * 2
+    tripled = xs.map(x -> x * 3)
+    summed = xs.fold(0, (acc, x) -> acc + x)
+    constant = () -> 42
+    annotated = (n: Int) -> n + base
     return total + add_base(doubled.length()) + scale(evens.length())
 
 agent mutate(w: Wallet, xs: List<Int>) -> Float:
@@ -971,6 +975,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("field_pattern", "statements"),
     ("map_entry", "statements"),
     ("lambda_expr", "statements"),
+    ("deprecated_lambda_expr", "statements"),
     ("lambda_param", "statements"),
     ("function_type", "statements"),
     ("retry_expr", "expressions"),

@@ -49,6 +49,7 @@ ed25519-dalek = {{ version = "2", features = ["std"] }}
 base64 = "0.22"
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
+tokio-stream = "0.1"
 "#
     )
 }
@@ -60,7 +61,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     // program's entry, run for every GET, as before routes ran natively.
     let routes = routes
         .iter()
-        .map(|route| format!("({:?}, {:?}, {})", route.method, route.path, route.page))
+        .map(|route| format!("({:?}, {:?}, {}, {:?}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream))
         .collect::<Vec<_>>()
         .join(", ");
     // The public failure answers come from the mapping `corvid serve`
@@ -69,6 +70,12 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let handler_failed_detail = format!("{:?}", handler_failed().detail);
     let handler_not_started_detail = format!("{:?}", handler_not_started().detail);
     let (timeout_before, timeout_after) = (format!("{:?}", TIMEOUT_DETAIL[0]), format!("{:?}", TIMEOUT_DETAIL[1]));
+    let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
+    // What the route runner tells the server, from the runtime that says it.
+    let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
+    let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
+    let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
+    let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     format!(
         r#"use axum::extract::State;
 use axum::http::{{HeaderValue, Method, Request, StatusCode}};
@@ -98,18 +105,27 @@ type HmacSha256 = Hmac<Sha256>;
 
 const HANDLER: &str = "{handler}";
 // The program's routes, in the order its route runner numbers them: method,
-// path pattern, and whether the answer is a page.
-const ROUTES: &[(&str, &str, bool)] = &[{routes}];
+// path pattern, whether the answer is a page, and how its body is read
+// (`json`, `form`, or empty for none), and whether it answers a stream.
+const ROUTES: &[(&str, &str, bool, &str, bool)] = &[{routes}];
+// The events a stream route answers with (`corvid_runtime::route_stream_events`).
+const STREAM_COMPLETED: &str = {stream_completed};
+const STREAM_FAILED: &str = {stream_failed};
 // The exit status of a request the route runner refused before its handler
 // ran; it printed the 400 body `corvid serve` answers with.
-const BAD_REQUEST_EXIT: i32 = 3;
+const BAD_REQUEST_EXIT: i32 = {bad_request_exit};
+// The start of the route runner's first line on standard error when it
+// records its run: the run's id follows, returned in `Corvid-Run`.
+const RUN_LINE: &str = {run_line};
 // A failure's public answer is a fixed sentence (the mapping in
 // `corvid_driver::public_failure`, shared with `corvid serve`); the
 // handler's own error text goes to this server's log, never a body.
 const HANDLER_FAILED_DETAIL: &str = {handler_failed_detail};
 const HANDLER_NOT_STARTED_DETAIL: &str = {handler_not_started_detail};
 const HANDLER_TIMEOUT_DETAIL: [&str; 2] = [{timeout_before}, {timeout_after}];
-const MAX_REQUEST_BYTES: usize = 4096;
+// The largest body either Corvid server reads
+// (`corvid_driver::request_limits`).
+const MAX_REQUEST_BYTES: usize = {body_limit};
 // Mirrors `corvid-runtime::auth::csrf` (the canonical
 // implementation + adversarial tests live there). Inlined here
 // so the rendered server stays standalone; the `build_server`
@@ -504,33 +520,78 @@ async fn handle_app(
     }}
     // A program with routes is served by them: the request is matched to
     // one, and its route runner gets the route, the path's segments and the
-    // query (native route handlers NR-1). As under `corvid serve`, a path
-    // no route declares is a 404 whatever its method, and only then is a
-    // method the path does not declare a 405.
+    // query in its environment and the body on its standard input (native
+    // route handlers NR-1, NR-2). As under `corvid serve`, a path no route
+    // declares is a 404 whatever its method, and only then is a method the
+    // path does not declare a 405.
     let query = request.uri().query().unwrap_or("").to_string();
     let matched = if ROUTES.is_empty() {{
+        if method != Method::GET {{
+            return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+        }}
         None
     }} else {{
-        match match_route(&path) {{
+        let candidates = match_route(&path);
+        if candidates.is_empty() {{
+            return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started);
+        }}
+        match candidates.into_iter().find(|(index, _)| ROUTES[*index].0 == method.as_str()) {{
             Some(matched) => Some(matched),
-            None => return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started),
+            None => return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started),
         }}
     }};
-    if method != Method::GET {{
-        return error_response(
-            state,
-            405,
-            &method_text,
-            &path,
-            "method_not_allowed",
-            "method not allowed",
-            request_id,
-            started,
-        );
-    }}
     let page = matched.as_ref().is_some_and(|(index, _)| ROUTES[*index].2);
-    let output = run_handler(handler_timeout(), matched.as_ref().map(|(index, segments)| (*index, segments.as_str(), query.as_str())));
-    match output {{
+    let body_kind = matched.as_ref().map_or("", |(index, _)| ROUTES[*index].3);
+    if body_kind == "form" {{
+        let media_type = request
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .unwrap_or("")
+            .trim();
+        if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {{
+            return error_response(
+                state,
+                415,
+                &method_text,
+                &path,
+                "unsupported_media_type",
+                "expected application/x-www-form-urlencoded",
+                request_id,
+                started,
+            );
+        }}
+    }}
+    let body = if body_kind.is_empty() {{
+        None
+    }} else {{
+        match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+            Ok(bytes) => Some(bytes.to_vec()),
+            Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+        }}
+    }};
+    // A route that answers a stream passes the runner's events on as they
+    // come (native route handlers NR-4).
+    if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4) {{
+        return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body)).await;
+    }}
+    // The handler runs as its own process; waiting for it holds a thread
+    // set aside for blocking work, never one of the server's own.
+    let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body));
+    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), route)).await {{
+        Ok(output) => output,
+        Err(err) => Err(HandlerError::Spawn(err.to_string())),
+    }};
+    // The run that served the request, when the program records its runs
+    // (native route handlers NR-3), named in `Corvid-Run` as `corvid serve`
+    // names it, whatever the answer.
+    let run = match &output {{
+        Ok(out) => out.run.clone(),
+        Err(HandlerError::TimedOut(run)) => run.clone(),
+        Err(HandlerError::Spawn(_)) => None,
+    }};
+    let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
             complete(state, &method_text, &path, 200, content_type, out.stdout, request_id, started)
@@ -558,7 +619,7 @@ async fn handle_app(
                 started,
             )
         }}
-        Err(HandlerError::TimedOut) => {{
+        Err(HandlerError::TimedOut(_)) => {{
             let detail = format!(
                 "{{}}{{}}{{}}",
                 HANDLER_TIMEOUT_DETAIL[0],
@@ -580,7 +641,186 @@ async fn handle_app(
                 started,
             )
         }}
+    }};
+    if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
+        response.headers_mut().insert("corvid-run", value);
     }}
+    response
+}}
+
+/// Answer a route whose handler returns a stream (native route handlers
+/// NR-4): the runner writes its Server-Sent Events, and they are passed on
+/// as they are written. The handler's time bounds the wait for the first
+/// event; after that the stream runs while the client reads, as under
+/// `corvid serve`. A client that leaves stops the runner. A runner that
+/// stops without ending its stream is ended with `failed`, as serve ends a
+/// stream whose failure has no more specific code.
+async fn stream_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, route: MatchedRequest) -> Response {{
+    let (index, segments, query, body) = route;
+    let mut command = Command::new(HANDLER);
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(if body.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }})
+        .env("CORVID_ROUTE", index.to_string())
+        .env("CORVID_ROUTE_PATH", segments)
+        .env("CORVID_ROUTE_QUERY", query);
+    let mut child = match command.spawn() {{
+        Ok(child) => child,
+        Err(err) => {{
+            log_failure(&request_id, &method_text, &path, "handler_spawn_failed", &err.to_string());
+            return error_response(state, 500, &method_text, &path, "handler_spawn_failed", HANDLER_NOT_STARTED_DETAIL, request_id, started);
+        }}
+    }};
+    if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {{
+        std::thread::spawn(move || {{
+            use std::io::Write;
+            let _ = stdin.write_all(&body);
+        }});
+    }}
+    // The run the runner announces when it selects its route, and the rest
+    // of its standard error, for the log.
+    let (run_tx, run_rx) = std::sync::mpsc::channel::<Option<String>>();
+    let stderr = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {{
+        let mut announced = false;
+        let mut log = String::new();
+        if let Some(stderr) = stderr {{
+            for line in std::io::BufRead::lines(std::io::BufReader::new(stderr)).map_while(Result::ok) {{
+                match line.strip_prefix(RUN_LINE.trim_end()) {{
+                    Some(id) if !announced => {{
+                        announced = true;
+                        let id = id.trim().to_string();
+                        let _ = run_tx.send(Some(id).filter(|id| !id.is_empty()));
+                    }}
+                    _ => {{
+                        log.push_str(&line);
+                        log.push('\n');
+                    }}
+                }}
+            }}
+        }}
+        if !announced {{
+            let _ = run_tx.send(None);
+        }}
+        log
+    }});
+    let stdout = child.stdout.take();
+    let runner = Arc::new(Mutex::new(child));
+    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (frames_tx, frames_rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);
+    let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<()>();
+    let reader_runner = runner.clone();
+    let reader_finished = finished.clone();
+    let (log_id, log_method, log_path) = (request_id.clone(), method_text.clone(), path.clone());
+    std::thread::spawn(move || {{
+        let mut opened = Some(opened_tx);
+        let mut last_event = String::new();
+        let mut line = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let mut stdout = stdout;
+        let mut client_left = false;
+        loop {{
+            let read = match stdout.as_mut().map(|out| out.read(&mut chunk)) {{
+                Some(Ok(read)) => read,
+                _ => 0,
+            }};
+            if read == 0 {{
+                break;
+            }}
+            for byte in &chunk[..read] {{
+                if *byte == b'\n' {{
+                    if let Some(name) = std::str::from_utf8(&line).ok().and_then(|text| text.strip_prefix("event: ")) {{
+                        last_event = name.to_string();
+                    }}
+                    line.clear();
+                }} else {{
+                    line.push(*byte);
+                }}
+            }}
+            if let Some(opened) = opened.take() {{
+                let _ = opened.send(());
+            }}
+            if frames_tx.blocking_send(Ok(chunk[..read].to_vec())).is_err() {{
+                // The client left: stop the work nobody reads.
+                client_left = true;
+                let _ = reader_runner.lock().unwrap().kill();
+                break;
+            }}
+        }}
+        // Waited for without holding the runner, so a client leaving can
+        // still stop it.
+        let status = loop {{
+            match reader_runner.lock().unwrap().try_wait() {{
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {{}}
+                Err(_) => break None,
+            }}
+            std::thread::sleep(Duration::from_millis(5));
+        }};
+        reader_finished.store(true, Ordering::Release);
+        let log = stderr_reader.join().unwrap_or_default();
+        if !client_left && last_event != STREAM_COMPLETED && last_event != STREAM_FAILED {{
+            log_failure(&log_id, &log_method, &log_path, "handler_failed", &format!("the stream ended without completing ({{:?}}): {{}}", status.and_then(|status| status.code()), log.trim()));
+            let failed = format!("event: {{}}\ndata: {{}}\n\n", STREAM_FAILED, failure_body("handler_failed", HANDLER_FAILED_DETAIL));
+            let _ = frames_tx.blocking_send(Ok(failed.into_bytes()));
+        }} else if !log.trim().is_empty() {{
+            eprintln!("{{}}", log.trim_end());
+        }}
+        if let Some(opened) = opened.take() {{
+            let _ = opened.send(());
+        }}
+    }});
+    if tokio::time::timeout(handler_timeout(), opened_rx).await.is_err() {{
+        let _ = runner.lock().unwrap().kill();
+        let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
+        return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
+    }}
+    // The runner announced its run before its first event.
+    let run = tokio::task::spawn_blocking(move || run_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()).await.ok().flatten();
+    REQUEST_TOTAL.fetch_add(1, Ordering::Relaxed);
+    trace_response(&request_id, &method_text, &path, 200, started);
+    maybe_shutdown(&state);
+    let frames = RunnerFrames {{ frames: tokio_stream::wrappers::ReceiverStream::new(frames_rx), runner, finished }};
+    let mut response = (StatusCode::OK, axum::body::Body::from_stream(frames)).into_response();
+    let headers = response.headers_mut();
+    headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    headers.insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert("x-corvid-request-id", HeaderValue::from_str(&request_id).unwrap());
+    if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
+        headers.insert("corvid-run", value);
+    }}
+    response
+}}
+
+/// A stream route's body: the runner's events as they come. Dropped before
+/// the runner finished, which is a client that left, it stops the runner.
+struct RunnerFrames {{
+    frames: tokio_stream::wrappers::ReceiverStream<Result<Vec<u8>, std::io::Error>>,
+    runner: Arc<Mutex<std::process::Child>>,
+    finished: Arc<std::sync::atomic::AtomicBool>,
+}}
+
+impl tokio_stream::Stream for RunnerFrames {{
+    type Item = Result<Vec<u8>, std::io::Error>;
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {{
+        std::pin::Pin::new(&mut self.frames).poll_next(cx)
+    }}
+}}
+
+impl Drop for RunnerFrames {{
+    fn drop(&mut self) {{
+        if !self.finished.load(Ordering::Acquire) {{
+            if let Ok(mut runner) = self.runner.lock() {{
+                let _ = runner.kill();
+            }}
+        }}
+    }}
+}}
+
+/// The public failure body: `{{"error": code, "detail": sentence}}`.
+fn failure_body(error: &str, detail: &str) -> String {{
+    format!("{{{{\"error\":{{}},\"detail\":{{}}}}}}", json_string(error), json_string(detail))
 }}
 
 fn error_response(
@@ -666,13 +906,32 @@ struct HandlerOutput {{
     code: Option<i32>,
     stdout: String,
     stderr: String,
+    /// The id of the run the route runner recorded, from its first line on
+    /// standard error.
+    run: Option<String>,
 }}
 
-/// The route `path` matches, by position, with its segments by name as a
-/// JSON object, or `None` when no route answers it.
-fn match_route(path: &str) -> Option<(usize, String)> {{
+/// The run id a route runner announced on `stderr`, and the rest of what it
+/// wrote there. The runtime may write before it announces, so the line is
+/// looked for, not assumed first.
+fn announced_run(stderr: String) -> (Option<String>, String) {{
+    let mut run = None;
+    let mut rest = String::with_capacity(stderr.len());
+    for line in stderr.split_inclusive('\n') {{
+        match line.strip_prefix(RUN_LINE) {{
+            Some(id) if run.is_none() => run = Some(id.trim().to_string()).filter(|id| !id.is_empty()),
+            _ => rest.push_str(line),
+        }}
+    }}
+    (run, rest)
+}}
+
+/// Every route whose pattern `path` matches, by position, with the path's
+/// segments by name as a JSON object; empty when no route answers it.
+fn match_route(path: &str) -> Vec<(usize, String)> {{
     let given: Vec<&str> = path.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-    for (index, (_, pattern, _)) in ROUTES.iter().enumerate() {{
+    let mut found = Vec::new();
+    for (index, (_, pattern, _, _, _)) in ROUTES.iter().enumerate() {{
         let parts: Vec<&str> = pattern.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
         if parts.len() != given.len() {{
             continue;
@@ -698,10 +957,10 @@ fn match_route(path: &str) -> Option<(usize, String)> {{
             }}
         }}
         if matches {{
-            return Some((index, serde_json::Value::Object(segments).to_string()));
+            found.push((index, serde_json::Value::Object(segments).to_string()));
         }}
     }}
-    None
+    found
 }}
 
 /// A path segment with its `%XX` escapes decoded, or `None` when it is not
@@ -725,19 +984,40 @@ fn percent_decode(text: &str) -> Option<String> {{
 
 enum HandlerError {{
     Spawn(String),
-    TimedOut,
+    /// The handler ran past its time; the run it announced, if any.
+    TimedOut(Option<String>),
 }}
 
-fn run_handler(timeout: Duration, route: Option<(usize, &str, &str)>) -> Result<HandlerOutput, HandlerError> {{
+/// The route a request runs: its position, its path segments as a JSON
+/// object, its raw query, and its body when the route declares one.
+type MatchedRequest = (usize, String, String, Option<Vec<u8>>);
+
+fn run_handler(timeout: Duration, route: Option<MatchedRequest>) -> Result<HandlerOutput, HandlerError> {{
     if timeout.is_zero() {{
-        return Err(HandlerError::TimedOut);
+        return Err(HandlerError::TimedOut(None));
     }}
     let mut command = Command::new(HANDLER);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    if let Some((index, segments, query)) = route {{
-        command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query);
+    let mut body = None;
+    match route {{
+        Some((index, segments, query, given)) => {{
+            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query);
+            command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
+            body = given;
+        }}
+        None => {{
+            command.stdin(Stdio::null());
+        }}
     }}
     let mut child = command.spawn().map_err(|err| HandlerError::Spawn(err.to_string()))?;
+    // The body is written as the handler reads it, on a thread of its own,
+    // so a body larger than a pipe holds never stops the server.
+    if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {{
+        std::thread::spawn(move || {{
+            use std::io::Write;
+            let _ = stdin.write_all(&body);
+        }});
+    }}
     // Both pipes are read as the handler writes them, so an answer larger
     // than a pipe holds never stops the handler before it can finish.
     let read = |pipe: Option<Box<dyn Read + Send>>| {{
@@ -756,18 +1036,20 @@ fn run_handler(timeout: Duration, route: Option<(usize, &str, &str)>) -> Result<
         match child.try_wait() {{
             Ok(Some(status)) => {{
                 let stdout = stdout_reader.join().unwrap_or_default();
-                let stderr = stderr_reader.join().unwrap_or_default();
+                let (run, stderr) = announced_run(stderr_reader.join().unwrap_or_default());
                 return Ok(HandlerOutput {{
                     status_success: status.success(),
                     code: status.code(),
                     stdout,
                     stderr,
+                    run,
                 }});
             }}
             Ok(None) if started.elapsed() >= timeout => {{
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(HandlerError::TimedOut);
+                let (run, _) = announced_run(stderr_reader.join().unwrap_or_default());
+                return Err(HandlerError::TimedOut(run));
             }}
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(err) => return Err(HandlerError::Spawn(err.to_string())),

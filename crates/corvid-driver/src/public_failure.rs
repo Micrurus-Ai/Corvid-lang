@@ -39,7 +39,8 @@ impl PublicFailure {
 /// A stream item the server could not encode as the route's declared
 /// item type. The reason names internal shapes, so it is logged, not sent.
 pub fn unencodable_item() -> PublicFailure {
-    PublicFailure::new(500, "unencodable_item", "a stream item did not match the route's declared item type")
+    let (error, detail) = corvid_runtime::public_failure_text::UNENCODABLE_ITEM;
+    PublicFailure::new(500, error, detail)
 }
 
 /// Map a handler error to its public answer.
@@ -51,25 +52,13 @@ pub fn public_failure(error: &RunError) -> PublicFailure {
 }
 
 fn interp_failure(kind: &InterpErrorKind) -> PublicFailure {
+    use corvid_runtime::public_failure_text::TypedStop;
+    let typed = |stop: TypedStop| PublicFailure::new(stop.status(), stop.code(), stop.detail());
     match kind {
-        InterpErrorKind::Timeout { milliseconds } => {
-            PublicFailure::new(504, "handler_timeout", timeout_detail(*milliseconds as u128))
-        }
-        InterpErrorKind::BudgetExceeded { budget, .. } => PublicFailure::new(
-            500,
-            "budget_exceeded",
-            format!("the stream reached its declared ${budget:.4} budget"),
-        ),
-        InterpErrorKind::TokenLimitExceeded { limit, .. } => PublicFailure::new(
-            500,
-            "token_limit_exceeded",
-            format!("the stream reached its declared limit of {limit} tokens"),
-        ),
-        InterpErrorKind::ConfidenceFloorBreached { floor, .. } => PublicFailure::new(
-            500,
-            "confidence_below_floor",
-            format!("the stream's confidence fell below its declared floor of {floor:.3}"),
-        ),
+        InterpErrorKind::Timeout { milliseconds } => typed(TypedStop::Timeout { milliseconds: *milliseconds }),
+        InterpErrorKind::BudgetExceeded { budget, .. } => typed(TypedStop::Budget { budget: *budget }),
+        InterpErrorKind::TokenLimitExceeded { limit, .. } => typed(TypedStop::TokenLimit { limit: *limit }),
+        InterpErrorKind::ConfidenceFloorBreached { floor, .. } => typed(TypedStop::ConfidenceFloor { floor: *floor }),
         InterpErrorKind::ApprovalDenied(_) | InterpErrorKind::Runtime(RuntimeError::ApprovalDenied { .. }) => {
             PublicFailure::new(403, "approval_denied", "an approval this request needed was denied")
         }
@@ -87,7 +76,8 @@ fn interp_failure(kind: &InterpErrorKind) -> PublicFailure {
 
 /// The answer to any failure the mapping has no more specific code for.
 pub fn handler_failed() -> PublicFailure {
-    PublicFailure::new(500, "handler_failed", "the request handler failed; the server log has the details")
+    let (error, detail) = corvid_runtime::public_failure_text::HANDLER_FAILED;
+    PublicFailure::new(500, error, detail)
 }
 
 /// The answer when the server could not start the handler at all. The
@@ -100,15 +90,9 @@ pub fn handler_not_started() -> PublicFailure {
     )
 }
 
-/// The timeout sentence around its number. The server `corvid build`
-/// generates reads its timeout at run time, so it embeds the two parts
-/// and joins them as [`timeout_detail`] does.
-pub const TIMEOUT_DETAIL: [&str; 2] = ["the handler did not finish within its ", " ms timeout"];
-
-/// The detail for a handler stopped by its `milliseconds` timeout.
-pub fn timeout_detail(milliseconds: u128) -> String {
-    format!("{}{milliseconds}{}", TIMEOUT_DETAIL[0], TIMEOUT_DETAIL[1])
-}
+/// The timeout sentence around its number, and its joining, shared with a
+/// native route runner (`corvid_runtime::public_failure_text`).
+pub use corvid_runtime::public_failure_text::{timeout_detail, TIMEOUT_DETAIL};
 
 #[cfg(test)]
 mod tests {

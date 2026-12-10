@@ -1,10 +1,11 @@
 //! A built server runs the program's routes as `corvid serve` does (native
-//! route handlers NR-1, `docs/proposals/native-route-handlers.md`).
+//! route handlers NR-1 and NR-2, `docs/proposals/native-route-handlers.md`).
 //!
 //! One program is served by `corvid serve` on the interpreter and by the
 //! server `corvid build --target=server` produces, and every request gets
 //! the same status and the same body from both: typed path and query
-//! parameters, JSON and HTML answers, a bad parameter's 400, 404 and 405.
+//! parameters, JSON and form bodies, JSON and HTML answers, a bad
+//! parameter's or body's 400, 404, 405 and 415.
 //! A route native code cannot run yet is refused at build, by name.
 
 mod serve_support;
@@ -23,7 +24,21 @@ type OrderView:
 
 type OrderQuery:
     status: Option<String>
-    tag: List<String>
+    tag: List<String> where len_between(0, 2)
+
+type NewOrder:
+    item: String
+    quantity: Int where between(1, 10)
+    tags: List<String>
+
+type OrderForm:
+    item: String
+    quantity: Int where between(1, 10)
+
+type Created:
+    item: String
+    quantity: Int
+    tags: List<String>
 
 traces: none
 
@@ -36,6 +51,18 @@ server shop:
 
     route GET "/" -> html:
         return "<h1>Shop</h1>"
+
+    route GET "/orders" -> json String:
+        return "every order"
+
+    route POST "/orders" body NewOrder -> json Created:
+        return Created(body.item, body.quantity, body.tags)
+
+    route PUT "/orders/{id: Int}/form" form OrderForm -> json Created:
+        return Created(body.item + " #" + path.id.to_string(), body.quantity, ["form"])
+
+    route DELETE "/orders/{id: Int}" -> json Int:
+        return path.id
 "#;
 
 fn corvid_bin() -> PathBuf {
@@ -51,31 +78,54 @@ impl Drop for ChildGuard {
     }
 }
 
-/// A request's status, content type and body.
+/// A request's status, content type, run and body.
 #[derive(Debug, PartialEq)]
 struct Answer {
     status: u16,
     content_type: String,
+    /// The `Corvid-Run` header: the run that served the request.
+    run: Option<String>,
     body: String,
 }
 
 fn request(addr: &str, method: &str, path: &str) -> Answer {
+    send(addr, method, path, None, "")
+}
+
+/// A request with `body`, sent as `content_type` when one is given.
+fn send(addr: &str, method: &str, path: &str, content_type: Option<&str>, body: &str) -> Answer {
     let mut stream = TcpStream::connect(addr).expect("connect");
     stream.set_read_timeout(Some(Duration::from_secs(20))).expect("read timeout");
-    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").expect("write request");
+    let content_type = content_type.map(|ty| format!("Content-Type: {ty}\r\n")).unwrap_or_default();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\n{content_type}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()).expect("write request");
+    // A server may answer before reading a body it refuses.
+    let _ = stream.write_all(body.as_bytes());
+    // A server that refuses a body before reading it may close the
+    // connection while the body is still arriving; its answer came first.
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).expect("read answer");
+    let mut chunk = [0u8; 8192];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(error) if !raw.is_empty() => {
+                eprintln!("connection closed after the answer: {error}");
+                break;
+            }
+            Err(error) => panic!("read answer: {error}"),
+        }
+    }
     let raw = String::from_utf8_lossy(&raw).into_owned();
     let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
     let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
-    let content_type = head
-        .lines()
-        .find_map(|line| {
+    let header = |wanted: &str| {
+        head.lines().find_map(|line| {
             let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-type").then(|| value.trim().to_ascii_lowercase())
+            name.eq_ignore_ascii_case(wanted).then(|| value.trim().to_string())
         })
-        .unwrap_or_default();
-    Answer { status, content_type, body: body.to_string() }
+    };
+    let content_type = header("content-type").unwrap_or_default().to_ascii_lowercase();
+    Answer { status, content_type, run: header("corvid-run"), body: body.to_string() }
 }
 
 /// JSON bodies compare as values, so key order does not matter.
@@ -106,8 +156,14 @@ fn build_server(dir: &Path, source: &Path) -> std::process::Output {
 }
 
 fn start_built(dir: &Path) -> (ChildGuard, String) {
+    start_built_with::<&str>(dir, &[])
+}
+
+/// Start the built server with `env` set, as an operator would.
+fn start_built_with<V: AsRef<std::ffi::OsStr>>(dir: &Path, env: &[(&str, V)]) -> (ChildGuard, String) {
     let binary = dir.join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
     let child = Command::new(&binary)
+        .envs(env.iter().map(|(name, value)| (*name, value.as_ref())))
         .env("CORVID_PORT", "0")
         .current_dir(dir)
         .stdout(Stdio::piped())
@@ -143,6 +199,7 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         ("GET", "/orders/7?tag=caf%C3%A9+au+lait", 200),
         ("GET", "/orders/seven", 400),
         ("GET", "/orders/7?status=late&status=early", 400),
+        ("GET", "/orders/7?tag=a&tag=b&tag=c", 400),
         ("GET", "/", 200),
         ("GET", "/missing", 404),
         ("POST", "/orders/7", 405),
@@ -161,6 +218,40 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         );
     }
 
+    const JSON: Option<&str> = Some("application/json");
+    const FORM: Option<&str> = Some("application/x-www-form-urlencoded");
+    let bodies: [(&str, &str, Option<&str>, &str, u16); 12] = [
+        ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":["green"]}"#, 200),
+        ("POST", "/orders", None, r#"{"item":"tea","quantity":2,"tags":[]}"#, 200),
+        ("POST", "/orders", JSON, r#"{"item":"tea","quantity":"two","tags":[]}"#, 400),
+        ("POST", "/orders", JSON, r#"{"item":"tea","quantity":11,"tags":[]}"#, 400),
+        ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":[],"price":3}"#, 400),
+        ("POST", "/orders", JSON, r#"{"item":"tea""#, 400),
+        ("PUT", "/orders/7/form", FORM, "item=caf%C3%A9+au+lait&quantity=3", 200),
+        ("PUT", "/orders/7/form", FORM, "item=tea&quantity=two", 400),
+        ("PUT", "/orders/7/form", FORM, "item=tea&quantity=12", 400),
+        ("PUT", "/orders/7/form", FORM, "item=tea&item=coffee&quantity=1", 400),
+        ("PUT", "/orders/7/form", JSON, r#"{"item":"tea","quantity":1}"#, 415),
+        ("DELETE", "/orders/7", None, "", 200),
+    ];
+    for (method, path, content_type, body, status) in bodies {
+        let served = send(&served_addr, method, path, content_type, body);
+        let built = send(&built_addr, method, path, content_type, body);
+        assert_eq!(served.status, status, "`corvid serve` on {method} {path} {body}: {served:?}");
+        assert_eq!(built.status, served.status, "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+    // A path with routes for some methods: one it declares runs, another is 405.
+    assert_eq!(request(&built_addr, "GET", "/orders").body, r#""every order""#);
+    for addr in [&served_addr, &built_addr] {
+        assert_eq!(request(addr, "PATCH", "/orders").status, 405, "{addr}");
+    }
+    // A body over the limit both servers read is refused by both.
+    let oversized = format!(r#"{{"item":"{}","quantity":1,"tags":[]}}"#, "x".repeat(corvid_driver::request_limits::REQUEST_BODY_LIMIT_BYTES));
+    for addr in [&served_addr, &built_addr] {
+        assert_eq!(send(addr, "POST", "/orders", JSON, &oversized).status, 413, "{addr}");
+    }
+
     let order = request(&built_addr, "GET", "/orders/7?status=late&tag=a&tag=b");
     assert_eq!(serde_json::from_str::<serde_json::Value>(&order.body).unwrap(), serde_json::json!({ "id": 7, "status": "late", "tags": ["a", "b"] }));
     let page = request(&built_addr, "GET", "/");
@@ -174,26 +265,266 @@ fn a_route_native_code_cannot_run_yet_is_refused_at_build_by_name() {
     let source = write_program(
         dir.path(),
         r#"
-type Note:
-    text: String
-
 traces: none
 
-server notes:
-    route GET "/notes" -> json String:
+server hooks:
+    route GET "/hooks" -> json String:
         return "ok"
 
-    route POST "/notes" body Note -> json String:
-        return body.text
+    route POST "/hooks" body Bytes -> json Int:
+        return 1
 "#,
     );
     let out = build_server(dir.path(), &source);
-    assert!(!out.status.success(), "the build should refuse a POST route");
+    assert!(!out.status.success(), "the build should refuse a `Bytes` body");
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let said = format!("{stdout}{stderr}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
-    assert!(said.contains("route `POST /notes`"), "{said}");
+    assert!(said.contains("route `POST /hooks`"), "{said}");
+    assert!(said.contains("`Bytes` body"), "{said}");
     assert!(said.contains("corvid serve"), "{said}");
-    assert!(!said.contains("route `GET /notes`"), "only the refused route is named: {said}");
+    assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
+}
+
+#[test]
+fn each_request_to_a_built_server_is_a_run_named_in_the_answer_and_rooted_at_its_route() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let traces = tempfile::tempdir().expect("traces");
+    let runs = traces.path().join("runs");
+    let source = write_program(
+        dir.path(),
+        r#"
+type Card:
+    title: String
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+
+server board:
+    route POST "/cards" body Card -> json String:
+        return "added " + body.title
+"#,
+    );
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_server, addr) = start_built_with(dir.path(), &[("CORVID_TEST_TRACE_DIR", &runs)]);
+    const JSON: Option<&str> = Some("application/json");
+
+    let first = send(&addr, "POST", "/cards", JSON, r#"{"title":"Ship it"}"#);
+    assert_eq!((first.status, first.body.as_str()), (200, r#""added Ship it""#), "{first:?}");
+    let run = first.run.clone().unwrap_or_else(|| panic!("no Corvid-Run header: {first:?}"));
+    let second = send(&addr, "POST", "/cards", JSON, r#"{"title":"Again"}"#);
+    assert_ne!(Some(&run), second.run.as_ref(), "each request is a run of its own");
+    // A refused request is a run too, named the same way.
+    let refused = send(&addr, "POST", "/cards", JSON, r#"{"title":3}"#);
+    assert_eq!(refused.status, 400, "{refused:?}");
+    assert!(refused.run.is_some(), "a refused request names its run: {refused:?}");
+
+    let trace_path = runs.join(format!("{run}.jsonl"));
+    let trace = std::fs::read_to_string(&trace_path).unwrap_or_else(|e| panic!("{}: {e}", trace_path.display()));
+    assert!(trace.contains("route.request") && trace.contains("/cards"), "the run names its route:\n{trace}");
+    assert!(trace.contains("Ship it") && !trace.contains("Again"), "the run holds only its own request");
+    let lineage = Command::new(corvid_bin()).args(["trace", "lineage", trace_path.to_str().unwrap()]).output().unwrap();
+    let tree = String::from_utf8_lossy(&lineage.stdout);
+    assert!(tree.contains("POST /cards"), "the lineage is rooted at the route, as under corvid serve:\n{tree}");
+}
+
+const TICKS: &str = r#"
+type Tick:
+    n: Int
+    label: String
+
+agent ticker() -> Stream<Tick>:
+    yield Tick(1, "first")
+    yield Tick(2, "second")
+    yield Tick(3, "third")
+
+agent no_ticks() -> Stream<Tick>:
+    for n in [1, 2]:
+        if n > 5:
+            yield Tick(n, "never")
+
+agent breaks(at: Int) -> Stream<Tick>:
+    yield Tick(1, "first")
+    xs = [1]
+    yield Tick(xs[at], "unreachable")
+
+agent forever() -> Stream<Tick>:
+    n = 0
+    while true:
+        n = n + 1
+        yield Tick(n, "again")
+
+traces: none
+
+server shop:
+    route GET "/ticks" -> json Stream<Tick>:
+        return ticker()
+
+    route GET "/empty" -> json Stream<Tick>:
+        return no_ticks()
+
+    route GET "/breaks" -> json Stream<Tick>:
+        return breaks(5)
+
+    route GET "/forever" -> json Stream<Tick>:
+        return forever()
+"#;
+
+/// The `(event, data)` pairs of a Server-Sent Events body, each `data`
+/// parsed as JSON, skipping the lines of HTTP's chunked framing.
+fn sse_events(body: &str) -> Vec<(String, serde_json::Value)> {
+    let mut events = Vec::new();
+    let mut name = String::from("message");
+    for line in body.lines().map(|line| line.trim_end_matches('\r')) {
+        if let Some(event) = line.strip_prefix("event: ") {
+            name = event.to_string();
+        } else if let Some(data) = line.strip_prefix("data: ") {
+            let value = serde_json::from_str(data).unwrap_or_else(|e| panic!("data `{data}` is not JSON: {e}"));
+            events.push((std::mem::replace(&mut name, String::from("message")), value));
+        }
+    }
+    events
+}
+
+#[test]
+fn a_built_server_streams_a_routes_items_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), TICKS);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_built_server, built_addr) = start_built(dir.path());
+    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
+    let _served = ChildGuard(served);
+    let served_addr = format!("127.0.0.1:{port}");
+
+    for path in ["/ticks", "/empty", "/breaks"] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!((served.status, built.status), (200, 200), "{path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(built.content_type.starts_with("text/event-stream"), "{path}: {built:?}");
+        assert_eq!(sse_events(&built.body), sse_events(&served.body), "{path}: corvid serve gave\n{}\nthe built server\n{}", served.body, built.body);
+    }
+    let ticks = sse_events(&request(&built_addr, "GET", "/ticks").body);
+    let names: Vec<&str> = ticks.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["chunk", "chunk", "chunk", "completed"]);
+    assert_eq!(ticks[0].1, serde_json::json!({"n": 1, "label": "first"}));
+    let breaks = sse_events(&request(&built_addr, "GET", "/breaks").body);
+    assert_eq!(breaks.last().map(|(name, data)| (name.as_str(), data["error"].as_str())), Some(("failed", Some("handler_failed"))), "{breaks:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_client_that_leaves_a_built_servers_stream_stops_its_runner() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), TICKS);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_server, addr) = start_built(dir.path());
+    let runner = dir.path().join("target").join("bin").join("shop");
+    let running = || {
+        Command::new("pgrep").arg("-f").arg(runner.to_str().unwrap()).output().map(|out| !out.stdout.is_empty()).unwrap_or(false)
+    };
+    {
+        let mut stream = TcpStream::connect(&addr).expect("connect");
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(stream, "GET /forever HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        let mut first = [0u8; 512];
+        let read = stream.read(&mut first).expect("the stream opens");
+        assert!(String::from_utf8_lossy(&first[..read]).contains("200"), "{}", String::from_utf8_lossy(&first[..read]));
+        assert!(running(), "the runner streams while the client reads");
+    }
+    let start = Instant::now();
+    while running() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!running(), "the runner was stopped when its client left");
+}
+
+/// Every call to the mock model costs $0.30 (a thousand tokens each way at
+/// $150 a million); a call to `slow` answers after two seconds; a streamed
+/// answer comes in four-character pieces, so `explain`'s third piece passes
+/// its two tokens, and `judge`'s third piece falls below its floor.
+const STOPS: &str = r#"
+model priced:
+    input_cost_per_million: $150
+    output_cost_per_million: $150
+
+prompt answer(q: String) -> String:
+    "Answer {q}."
+
+prompt slow(q: String) -> String:
+    "Answer {q} slowly."
+
+prompt explain(topic: String) -> Stream<String>:
+    with max_tokens 2
+    """Explain {topic}"""
+
+prompt judge(topic: String) -> Stream<String>:
+    with min_confidence 0.6
+    """Judge {topic}"""
+
+@budget($0.50)
+agent spending() -> Stream<String>:
+    yield answer("one")
+    yield answer("two")
+    yield answer("three")
+
+agent waiting() -> Stream<String>:
+    yield "first"
+    yield try slow("x") timeout 50
+
+traces: none
+
+server shop:
+    route GET "/spending" -> json Stream<String>:
+        return spending()
+
+    route GET "/waiting" -> json Stream<String>:
+        return waiting()
+
+    route GET "/explain" -> json Stream<String>:
+        return explain("tides")
+
+    route GET "/judge" -> json Stream<String>:
+        return judge("tides")
+"#;
+
+/// The mock model, priced by the program, as both servers read it.
+const MOCK_MODEL: [(&str, &str); 7] = [
+    ("CORVID_MODEL", "priced"),
+    ("CORVID_TEST_MOCK_LLM", "1"),
+    ("CORVID_TEST_MOCK_LLM_RESPONSE", "\"abcdefghijklmnop\""),
+    ("CORVID_TEST_MOCK_LLM_TOKENS", "1000,1000"),
+    ("CORVID_TEST_MOCK_LLM_LATENCY_MS", r#"{"slow": [2000]}"#),
+    ("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4"),
+    ("CORVID_TEST_MOCK_LLM_STREAM_CONFIDENCE", r#"{"judge": [0.9, 0.9, 0.3]}"#),
+];
+
+#[test]
+fn a_built_servers_stream_stops_with_the_code_corvid_serve_gives_a_declared_limit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), STOPS);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_built_server, built_addr) = start_built_with(dir.path(), &MOCK_MODEL);
+    let mut serve = Command::new(corvid_bin());
+    serve.arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(MOCK_MODEL);
+    let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
+    let _served = ChildGuard(served);
+    let served_addr = format!("127.0.0.1:{port}");
+
+    for (path, code) in [
+        ("/spending", "budget_exceeded"),
+        ("/waiting", "handler_timeout"),
+        ("/explain", "token_limit_exceeded"),
+        ("/judge", "confidence_below_floor"),
+    ] {
+        let served = sse_events(&request(&served_addr, "GET", path).body);
+        let built = sse_events(&request(&built_addr, "GET", path).body);
+        assert_eq!(served.last().map(|(name, data)| (name.as_str(), data["error"].as_str())), Some(("failed", Some(code))), "{path}: corvid serve gave {served:?}");
+        assert_eq!(built, served, "{path}: the built server gave {built:?}, corvid serve {served:?}");
+    }
 }

@@ -122,7 +122,7 @@ impl<'a> Parser<'a> {
             vec![key_value, string(key, start.expanded(24)), fields, children], start.expanded(25));
         let render = Expr::Lambda {
             params: vec![LambdaParam { name: Ident::new(row.clone(), row_span), ty: None, span: row_span }],
-            body: Box::new(item), span: start.expanded(26),
+            body: Box::new(item), deprecated_fn: None, span: start.expanded(26),
         };
         let rows = method(source, "map", vec![render], start.expanded(27));
         Ok(method(ident(&alias, start.expanded(28)), "browser_rows",
@@ -521,6 +521,13 @@ impl<'a> Parser<'a> {
                 self.parse_parallel_for()
             }
             TokKind::KwFn => self.parse_lambda_expr(),
+            // `x -> x + 1`, `(a, b) -> a + b`: a lambda, except in a
+            // guard, where the arrow ends the guard.
+            TokKind::Ident(_) | TokKind::LParen
+                if self.at_lambda_start() && !matches!(self.lambda_stop, Some(super::LambdaStop::ArrowEndsGuard)) =>
+            {
+                self.parse_bare_lambda()
+            }
             TokKind::Ident(name) => {
                 self.bump();
                 let name = self.parse_namespaced_ident_from(name)?;
@@ -689,10 +696,92 @@ impl<'a> Parser<'a> {
 
     /// `fn (x, y) -> expr` — lambda expression (slice 45j).
     /// Parameters may carry optional annotations: `fn (x: Int) -> x + 1`.
+    /// Whether the next tokens start a lambda written without a keyword:
+    /// a name and an arrow, or a parenthesised list of names (each
+    /// optionally `: Type`) and an arrow. A parenthesised expression
+    /// such as `(a + b)` is not one.
+    fn at_lambda_start(&self) -> bool {
+        if matches!(self.peek(), TokKind::Ident(_)) {
+            return matches!(self.peek_ahead(1), TokKind::Arrow);
+        }
+        if !matches!(self.peek(), TokKind::LParen) {
+            return false;
+        }
+        // Brackets inside a type (a function type's parentheses), and
+        // the angle brackets of a generic one, whose commas do not
+        // separate parameters.
+        let (mut brackets, mut angles) = (0usize, 0usize);
+        let (mut at_name, mut in_type) = (true, false);
+        let mut ahead = 1;
+        loop {
+            match self.peek_ahead(ahead) {
+                TokKind::RParen if brackets == 0 => return matches!(self.peek_ahead(ahead + 1), TokKind::Arrow),
+                TokKind::Eof | TokKind::Newline | TokKind::Indent | TokKind::Dedent => return false,
+                TokKind::Ident(_) if at_name => {
+                    if !matches!(self.peek_ahead(ahead + 1), TokKind::Comma | TokKind::Colon | TokKind::RParen) {
+                        return false;
+                    }
+                    at_name = false;
+                }
+                _ if at_name => return false,
+                TokKind::Colon if brackets == 0 && angles == 0 => in_type = true,
+                TokKind::Comma if brackets == 0 && angles == 0 => {
+                    at_name = true;
+                    in_type = false;
+                }
+                TokKind::LParen | TokKind::LBracket | TokKind::LBrace => brackets += 1,
+                TokKind::RParen | TokKind::RBracket | TokKind::RBrace => brackets = brackets.saturating_sub(1),
+                TokKind::Lt if in_type => angles += 1,
+                TokKind::Gt if in_type => angles = angles.saturating_sub(1),
+                _ if !in_type => return false,
+                _ => {}
+            }
+            ahead += 1;
+        }
+    }
+
+    /// A lambda written without a keyword: `x -> expr`, `(a, b) -> expr`,
+    /// `() -> expr`, `(x: Int) -> expr`.
+    fn parse_bare_lambda(&mut self) -> Result<Expr, ParseError> {
+        let start = self.peek_span();
+        if let Some(super::LambdaStop::NeedsParentheses(place)) = self.lambda_stop {
+            return Err(ParseError {
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: format!("a lambda as {place}, without parentheses"),
+                    expected: "parentheses around the lambda: `(x -> ...)`".into(),
+                },
+                span: start,
+            });
+        }
+        let params = if matches!(self.peek(), TokKind::LParen) {
+            self.bump();
+            self.parse_lambda_params()?
+        } else {
+            let (name, span) = self.expect_ident()?;
+            vec![LambdaParam { name: Ident::new(name, span), ty: None, span }]
+        };
+        self.expect(TokKind::Arrow, "`->` before the lambda body")?;
+        let body = self.parse_expr()?;
+        let span = start.merge(body.span());
+        Ok(Expr::Lambda { params, body: Box::new(body), deprecated_fn: None, span })
+    }
+
+    /// `fn (x) -> expr`, the spelling before `x -> expr`: accepted for
+    /// one release with a warning that points at the keyword.
     fn parse_lambda_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.peek_span();
         self.bump(); // `fn`
         self.expect(TokKind::LParen, "`(` after `fn` in a lambda")?;
+        let params = self.parse_lambda_params()?;
+        self.expect(TokKind::Arrow, "`->` before the lambda body")?;
+        let body = self.parse_expr()?;
+        let span = start.merge(body.span());
+        Ok(Expr::Lambda { params, body: Box::new(body), deprecated_fn: Some(start), span })
+    }
+
+    /// A lambda's parameters and the `)` that ends them; the `(` is
+    /// already read.
+    fn parse_lambda_params(&mut self) -> Result<Vec<LambdaParam>, ParseError> {
         let mut params: Vec<LambdaParam> = Vec::new();
         if !matches!(self.peek(), TokKind::RParen) {
             loop {
@@ -720,14 +809,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(TokKind::RParen, "`)` after lambda parameters")?;
-        self.expect(TokKind::Arrow, "`->` before the lambda body")?;
-        let body = self.parse_expr()?;
-        let span = start.merge(body.span());
-        Ok(Expr::Lambda {
-            params,
-            body: Box::new(body),
-            span,
-        })
+        Ok(params)
     }
 
     fn parse_try_retry_expr(&mut self) -> Result<Expr, ParseError> {
@@ -790,7 +872,7 @@ impl<'a> Parser<'a> {
                 self.bump(); // ->
                 failure = Some(Ident::new(name, span));
             }
-            Some(Box::new(self.parse_expr()?))
+            Some(Box::new(self.parse_expr_with_lambda_stop(super::LambdaStop::NeedsParentheses("the `else` value of a `try`"))?))
         } else {
             None
         };

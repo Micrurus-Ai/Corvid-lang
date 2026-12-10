@@ -822,6 +822,7 @@ primary_expr      ::= literal
                     | match_expr
                     | parallel_for
                     | lambda_expr
+                    | deprecated_lambda_expr
                     | bounded_ask
                     | retry_expr
 
@@ -922,9 +923,22 @@ field_pattern     ::= IDENT (':' pattern)?      # bare field name binds it
 # expected function type at the use site (e.g. `map`'s parameter);
 # annotations win when both exist. Lambda parameters shadow outer
 # locals inside the body.
-lambda_expr       ::= 'fn' '(' (lambda_param (',' lambda_param)*)? ')' '->' expr
+#
+# A lambda starts an expression. Three places already put `->` after an
+# expression, and there the existing meaning wins: in a match arm's
+# guard and in a prompt route's guard the arrow ends the guard (`Low if
+# ready -> 1`, `urgent -> fast_model`), and after `try ... else` a name
+# and an arrow bind the failure. A lambda as a
+# match arm's result or as the `else` value must be parenthesised
+# (`Low -> (x -> x + 1)`); inside any brackets a lambda is free.
+lambda_expr       ::= IDENT '->' expr
+                    | '(' (lambda_param (',' lambda_param)*)? ')' '->' expr
 
 lambda_param      ::= IDENT (':' type_ref)?
+
+# Deprecated spelling, accepted with a warning until the next release
+# (W0212); `corvid fmt` rewrites it.
+deprecated_lambda_expr ::= 'fn' '(' (lambda_param (',' lambda_param)*)? ')' '->' expr
 
 # `try` retries and catches outages only: a tool, model, database or
 # provider that failed or answered unusably, and an expired `timeout`.

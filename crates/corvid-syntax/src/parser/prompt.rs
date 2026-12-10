@@ -614,7 +614,9 @@ impl<'a> Parser<'a> {
             self.bump();
             RoutePattern::Wildcard { span }
         } else {
-            RoutePattern::Guard(self.parse_expr()?)
+            // The arrow ends the guard, as in a `match` arm: `urgent ->
+            // fast` is the guard `urgent`, never a lambda.
+            RoutePattern::Guard(self.parse_expr_with_lambda_stop(super::LambdaStop::ArrowEndsGuard)?)
         };
 
         self.expect(TokKind::Arrow, "`->` after route pattern")?;

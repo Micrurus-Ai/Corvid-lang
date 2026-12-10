@@ -43,8 +43,16 @@ pub(crate) fn record_from_values(
     let mut fields: Vec<(String, Value)> = Vec::new();
     for field in &ir_type.fields {
         let value = urlencoded_value(given, &field.name, &field.ty, types_by_id, source)?;
-        corvid_vm::conv::check_field_refinement(&ir_type.name, field, &value)
-            .map_err(|err| err.to_string())?;
+        // The field's `where` refinement, by the rule and in the words the
+        // JSON decoder and a built server's route runner use.
+        if let Some(error) = corvid_public_json::refinement_violation(&field.name, field, &corvid_vm::value_to_json(&value)) {
+            let raw = match &value {
+                Value::List(_) => None,
+                _ => given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str),
+            };
+            let problem = corvid_public_json::request_text::decoded_text_refused(raw, &error);
+            return Err(corvid_public_json::request_text::field_text_refused(source, &field.name, &problem));
+        }
         fields.push((field.name.clone(), value));
     }
     Ok(Value::Struct(corvid_driver::StructValue::new(
