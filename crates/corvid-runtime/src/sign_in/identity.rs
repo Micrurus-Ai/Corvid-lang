@@ -18,8 +18,8 @@
 
 use std::sync::Arc;
 
-use corvid_runtime::jwt_verify::{JwksFetcher, JwtVerifier};
-use corvid_runtime::JwtVerificationContract;
+use crate::jwt_verify::{JwksFetcher, JwtVerifier};
+use crate::JwtVerificationContract;
 use sha2::{Digest, Sha256};
 
 use super::provider::{IdentityVerification, OAuthProviderConfig};
@@ -268,7 +268,7 @@ fn string_claim(value: &serde_json::Value, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use corvid_runtime::jwt_verify::mock_idp::MockIdp;
+    use crate::jwt_verify::mock_idp::MockIdp;
     use std::cell::RefCell;
 
     /// A gateway that returns pre-canned tokens + userinfo and records
@@ -323,8 +323,8 @@ mod tests {
             Ok(self.userinfo.clone())
         }
 
-        fn refresh(&self, _c: &OAuthProviderConfig, _r: &str) -> Result<TokenResponse, crate::serve_auth::identity::RefreshFailure> {
-            Err(crate::serve_auth::identity::RefreshFailure::Unavailable("unused".to_string()))
+        fn refresh(&self, _c: &OAuthProviderConfig, _r: &str) -> Result<TokenResponse, super::RefreshFailure> {
+            Err(super::RefreshFailure::Unavailable("unused".to_string()))
         }
     }
 
