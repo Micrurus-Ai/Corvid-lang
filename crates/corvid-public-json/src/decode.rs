@@ -2,6 +2,7 @@
 //! [`JsonDecodeError`] out.
 
 use crate::error::{parse_json_text, JsonDecodeError, UnknownFields};
+use corvid_ast::Measured;
 use corvid_ir::{IrField, IrType};
 use corvid_resolve::DefId;
 use corvid_types::Type;
@@ -523,13 +524,19 @@ pub fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<Json
             raw.to_string(),
         ));
     }
-    let expected = || format!("a value {}", refinement.describe());
+    // In words, because the caller of a route, a person at a form and a
+    // model repairing its reply all read this, and none of them reads the
+    // program's source.
+    let expected = |measured| refinement.in_words(measured).unwrap_or_else(|| format!("a value {}", refinement.describe()));
     match (untainted(&field.ty), raw) {
-        (Type::Int, J::Number(n)) => n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| JsonDecodeError::new(path, expected(), raw.to_string())),
-        (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| JsonDecodeError::new(path, expected(), raw.to_string())),
+        (Type::Int, J::Number(n)) => {
+            n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| JsonDecodeError::new(path, expected(Measured::Number), raw.to_string()))
+        }
+        (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| JsonDecodeError::new(path, expected(Measured::Characters), raw.to_string())),
         (Type::List(_), J::Array(items)) => {
             let length = items.len();
-            (!refinement.admits_length(length as u64)).then(|| JsonDecodeError::new(path, expected(), format!("a list of {length} items")))
+            let found = if length == 1 { "a list of 1 item".to_string() } else { format!("a list of {length} items") };
+            (!refinement.admits_length(length as u64)).then(|| JsonDecodeError::new(path, expected(Measured::Items), found))
         }
         _ => None,
     }

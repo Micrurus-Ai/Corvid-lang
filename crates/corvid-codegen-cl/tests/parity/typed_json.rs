@@ -115,7 +115,7 @@ agent main() -> String:
     );
     let messages: Vec<&str> = text.split(" | ").collect();
     assert_eq!(messages[0], "at `lines[0].quantity`: expected Int, found a string");
-    assert_eq!(messages[1], "at `lines[1].quantity`: expected a value between(1, 99), found 100");
+    assert_eq!(messages[1], "at `lines[1].quantity`: expected a number between 1 and 99, found 100");
     assert_eq!(messages[2], "at `id`: expected Int, found no value (the field is missing)");
     assert_eq!(messages[3], "at `tags.y`: expected Int, found a string");
     assert!(messages[4].starts_with("expected JSON text, found text that ends early"), "{}", messages[4]);

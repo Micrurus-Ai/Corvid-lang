@@ -259,7 +259,7 @@ fn a_refinement_violation_is_located_at_its_field() {
     let (status, reply) = post(&app, "/orders", &body);
     assert_eq!(status, 400, "{reply}");
     assert_eq!(reply["path"], "lines[0].quantity");
-    assert_eq!(reply["expected"], "a value between(1, 99)");
+    assert_eq!(reply["expected"], "a number between 1 and 99");
     assert_eq!(reply["found"], "100");
 }
 

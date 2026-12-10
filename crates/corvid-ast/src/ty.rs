@@ -342,6 +342,27 @@ pub fn json_key(field_name: &str, explicit: Option<&str>, case: Option<JsonCase>
 }
 
 #[cfg(test)]
+mod refinement_words_tests {
+    use super::*;
+
+    #[test]
+    fn a_range_is_worded_by_what_it_measures() {
+        let words = |refinement: Refinement, measured| refinement.in_words(measured);
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(words(Refinement::Between { min: 1, max: 99 }, Measured::Number), some("a number between 1 and 99"));
+        assert_eq!(words(Refinement::Between { min: -5, max: -5 }, Measured::Number), some("the number -5"));
+        assert_eq!(words(Refinement::LenBetween { min: 1, max: 80 }, Measured::Characters), some("text of 1 to 80 characters"));
+        assert_eq!(words(Refinement::LenBetween { min: 0, max: 1 }, Measured::Characters), some("text of at most 1 character"));
+        assert_eq!(words(Refinement::LenBetween { min: 6, max: 6 }, Measured::Characters), some("text of exactly 6 characters"));
+        assert_eq!(words(Refinement::LenBetween { min: 1, max: 2 }, Measured::Items), some("a list of 1 to 2 items"));
+        assert_eq!(words(Refinement::LenBetween { min: 1, max: 1 }, Measured::Items), some("a list of exactly 1 item"));
+        // A range that does not measure the value has no words.
+        assert_eq!(words(Refinement::Between { min: 1, max: 2 }, Measured::Items), None);
+        assert_eq!(words(Refinement::LenBetween { min: 1, max: 2 }, Measured::Number), None);
+    }
+}
+
+#[cfg(test)]
 mod json_key_tests {
     use super::*;
 
@@ -427,6 +448,15 @@ pub enum Refinement {
     Calc(CalcRule),
 }
 
+/// What a refinement measures on the value it refines: an `Int` itself,
+/// a `String`'s characters or a `List`'s items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measured {
+    Number,
+    Characters,
+    Items,
+}
+
 /// The calc a refinement names, and what a person is told when it
 /// refuses a value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +480,31 @@ impl Refinement {
             Self::Between { min, max } => format!("between({min}, {max})"),
             Self::LenBetween { min, max } => format!("len_between({min}, {max})"),
             Self::Calc(rule) => rule.name.clone(),
+        }
+    }
+
+    /// What a value of this refinement is, in words for the person or
+    /// the model whose value was refused: "a number between 1 and 99",
+    /// "text of 1 to 80 characters", "a list of 1 to 2 items". `measured`
+    /// is what the value is. A range that does not measure that kind of
+    /// value has no words, as it has no meaning; the checker refuses it. [`Refinement::describe`] stays the
+    /// spelling for the program's author, who reads it next to the source.
+    /// A calc rule has its author's own message instead, so it has none.
+    pub fn in_words(&self, measured: Measured) -> Option<String> {
+        let range = |min: u64, max: u64, one: &str, many: &str| {
+            let unit = |n: u64| if n == 1 { one } else { many };
+            match (min, max) {
+                (min, max) if min == max => format!("exactly {min} {}", unit(min)),
+                (0, max) => format!("at most {max} {}", unit(max)),
+                (min, max) => format!("{min} to {max} {}", unit(max)),
+            }
+        };
+        match (self, measured) {
+            (Self::Between { min, max }, Measured::Number) if min == max => Some(format!("the number {min}")),
+            (Self::Between { min, max }, Measured::Number) => Some(format!("a number between {min} and {max}")),
+            (Self::LenBetween { min, max }, Measured::Items) => Some(format!("a list of {}", range(*min, *max, "item", "items"))),
+            (Self::LenBetween { min, max }, Measured::Characters) => Some(format!("text of {}", range(*min, *max, "character", "characters"))),
+            (Self::Between { .. }, _) | (Self::LenBetween { .. }, Measured::Number) | (Self::Calc(_), _) => None,
         }
     }
 
