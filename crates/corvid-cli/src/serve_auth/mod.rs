@@ -19,7 +19,7 @@
 
 pub mod context;
 pub mod dev_sign_in;
-pub mod identity;
+pub use corvid_runtime::sign_in::identity;
 pub mod net;
 pub use corvid_runtime::sign_in::pkce;
 pub use corvid_runtime::sign_in::provider;
