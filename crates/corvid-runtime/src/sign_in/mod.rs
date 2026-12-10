@@ -1,0 +1,8 @@
+//! Signing a person in through the program's `identity` block: the
+//! decisions every Corvid server makes the same way (native callers NC-3,
+//! `docs/proposals/native-callers.md`). `corvid serve` adapts them to its
+//! HTTP routes, and a built server's route runner will serve them too.
+//!
+//! - [`pkce`] — per-login PKCE / state / nonce material.
+
+pub mod pkce;

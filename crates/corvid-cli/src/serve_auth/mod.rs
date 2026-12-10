@@ -9,7 +9,8 @@
 //!   verification method, and client credentials.
 //! - [`identity`] — turn a code exchange into a server-verified external
 //!   identity (verify the ID token, or fetch userinfo).
-//! - [`pkce`] — per-login PKCE / state / nonce material.
+//! - [`pkce`] — per-login PKCE / state / nonce material, held in
+//!   `corvid_runtime::sign_in` with the other sign-in decisions.
 //! - [`net`] — the production reqwest `ProviderGateway`.
 //! - [`context`] — the serve-time auth configuration built from the
 //!   `identity` block.
@@ -20,7 +21,7 @@ pub mod context;
 pub mod dev_sign_in;
 pub mod identity;
 pub mod net;
-pub mod pkce;
+pub use corvid_runtime::sign_in::pkce;
 pub mod provider;
 pub mod renewal;
 pub mod routes;
