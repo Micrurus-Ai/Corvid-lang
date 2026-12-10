@@ -82,7 +82,12 @@ impl ApprovalQueueRuntime {
                     trace_id text not null,
                     created_ms integer not null
                 );
-                create index if not exists approval_queue_audit_approval on approval_queue_audit(approval_id);",
+                create index if not exists approval_queue_audit_approval on approval_queue_audit(approval_id);
+                create table if not exists approval_arguments (
+                    approval_id text primary key,
+                    tenant_id text not null,
+                    arguments text not null
+                );",
             )
             .map_err(sqlite_error)?;
         self.add_exact_cost_columns()

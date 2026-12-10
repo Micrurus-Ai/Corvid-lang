@@ -27,6 +27,16 @@ pub struct ApprovalQueueRuntime {
 
 impl ApprovalQueueRuntime {
     pub fn create(&self, input: ApprovalCreate) -> Result<ApprovalQueueRecord, RuntimeError> {
+        self.create_with_arguments(input, &[])
+    }
+
+    /// [`Self::create`], keeping what is to be approved: the arguments
+    /// of the `approve` statement, as the JSON the approver is shown.
+    /// They are stored with the record in one transaction, so a reviewer
+    /// never sees a request without them. Without them a reviewer saw
+    /// only the name, `Refund`, and could not tell which customer or how
+    /// much.
+    pub fn create_with_arguments(&self, input: ApprovalCreate, arguments: &[serde_json::Value]) -> Result<ApprovalQueueRecord, RuntimeError> {
         validate_create(&input)?;
         if input.tenant_id != input.contract.tenant_id {
             return Err(RuntimeError::Other(
@@ -115,6 +125,11 @@ impl ApprovalQueueRuntime {
             &input.trace_id,
             now,
         )?;
+        tx.execute(
+            "insert into approval_arguments (approval_id, tenant_id, arguments) values (?1, ?2, ?3)",
+            params![input.id, input.tenant_id, serde_json::Value::Array(arguments.to_vec()).to_string()],
+        )
+        .map_err(sqlite_error)?;
         tx.commit().map_err(sqlite_error)?;
         drop(conn);
         self.get(&input.id)?
@@ -133,6 +148,29 @@ impl ApprovalQueueRuntime {
             )
             .optional()
             .map_err(sqlite_error)
+    }
+
+    /// The arguments approval `id` of `tenant_id` was asked with, in the
+    /// order written. Empty for an `approve` with none, and for a record
+    /// stored before arguments were kept, which is the one case a
+    /// reviewer is not shown them.
+    pub fn arguments(&self, tenant_id: &str, id: &str) -> Result<Vec<serde_json::Value>, RuntimeError> {
+        let stored: Option<String> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "select arguments from approval_arguments where approval_id = ?1 and tenant_id = ?2",
+                params![id, tenant_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sqlite_error)?;
+        match stored {
+            None => Ok(Vec::new()),
+            Some(text) => serde_json::from_str(&text)
+                .map_err(|e| RuntimeError::Other(format!("the stored arguments of approval `{id}` cannot be read: {e}"))),
+        }
     }
 
     pub fn list_by_tenant(
@@ -521,6 +559,31 @@ mod tests {
             tenant_id: tenant_id.to_string(),
             role: role.to_string(),
         }
+    }
+
+    /// What is to be approved is kept with the request and read back in
+    /// order, for its own tenant only. A request made without arguments
+    /// has none.
+    #[test]
+    fn an_approvals_arguments_are_kept_with_it() {
+        let queue = ApprovalQueueRuntime::open_in_memory().unwrap();
+        let create = |id: &str| ApprovalCreate {
+            id: id.to_string(),
+            tenant_id: "org-1".to_string(),
+            requester_actor_id: "user-1".to_string(),
+            contract: contract(now_ms().saturating_add(60_000)),
+            risk_level: "external_side_effect".to_string(),
+            trace_id: format!("trace-{id}"),
+        };
+        let asked = [serde_json::json!(42), serde_json::json!("charged twice"), serde_json::json!({"amount": "19.99"})];
+        queue.create_with_arguments(create("with"), &asked).unwrap();
+        queue.create(create("without")).unwrap();
+
+        assert_eq!(queue.arguments("org-1", "with").unwrap(), asked);
+        assert!(queue.arguments("org-1", "without").unwrap().is_empty());
+        // Another tenant is told nothing, and so is an id that does not exist.
+        assert!(queue.arguments("org-2", "with").unwrap().is_empty());
+        assert!(queue.arguments("org-1", "missing").unwrap().is_empty());
     }
 
     fn queued_approval(queue: &ApprovalQueueRuntime, id: &str) -> ApprovalQueueRecord {
