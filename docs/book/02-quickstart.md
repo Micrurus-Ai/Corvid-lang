@@ -227,4 +227,4 @@ ok: src/main.cor — no errors
 
 The last command typechecks the refund example. To execute it you would also need a registered implementation for the refund tool.
 
-To build a browser interface for a Corvid service, continue with [Browser views](19-browser-views.md).
+To keep data in a database, continue with [Tables](20-tables.md). To build a browser interface for a Corvid service, continue with [Browser views](19-browser-views.md).

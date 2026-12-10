@@ -77,7 +77,7 @@ Found 2026-12-10 building the [outsider test](outsider-test.md)'s help desk from
 - [x] **61. `corvid migrate up` does not say what it did.** After applying a migration it prints `applied_count: 0`, `pending_count: 1` and `status:pending`. Stronger: a first line a person can read ("applied 1 migration to desk.sqlite: 001_create_ticket.sql"), with the fields kept for tools. *Done for `up` and `status`, on SQLite and Postgres: the sentence comes first, and the fields now describe the database as the command left it. `down` is 61a.*
 - [ ] **61a. `corvid migrate down` prints only fields.** It says `rollback: 001_create_ticket.sql` and `mutation_intent: rollback_latest`, never a sentence. Stronger: the same first line as `up` ("rolled back 001_create_ticket.sql on desk.sqlite", "nothing to roll back"), from the same code on both engines.
 - [ ] **62. A refused value is worded for a program.** An empty name gives "form param `customer`: `` is not a value len_between(1, 80)". Stronger: a sentence for a person ("customer must be 1 to 80 characters"), and the author's own with `else` on a range, which calc refinements slice 2 adds.
-- [ ] **63. The book has no chapter on tables.** The README's first example declares one; the book it sends the reader to explains them nowhere. Stronger: a chapter on databases, tables and migrations, on the path from the quickstart.
+- [x] **63. The book has no chapter on tables.** The README's first example declares one; the book it sends the reader to explains them nowhere. Stronger: a chapter on databases, tables and migrations, on the path from the quickstart. *Done: `docs/book/20-tables.md`, linked from the quickstart, with its program compiled by the book's snippet test.*
 
 ### Developer experience
 
