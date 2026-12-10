@@ -33,6 +33,29 @@ pub struct RunnerRoute {
     pub query_fields: Option<Vec<(String, QueryFieldShape)>>,
     /// How the request's body is read, when the route declares one.
     pub body: Option<RunnerBody>,
+    /// Who may call it, when the route `requires` a signed-in caller
+    /// (native callers NC-2): the runner checks the caller's credentials
+    /// against it before the handler runs.
+    pub policy: Option<RunnerPolicy>,
+}
+
+/// A route's `requires`, as the runner checks it.
+#[derive(Debug, Clone)]
+pub struct RunnerPolicy {
+    pub authenticated: bool,
+    pub roles: Vec<String>,
+    pub permissions: Vec<String>,
+}
+
+/// What the program's `identity` block says that the runner needs: each
+/// role's permissions (`IdentityDecl::role_permissions`), to authorize a
+/// caller, and the block itself, to sign one in.
+#[derive(Debug, Clone, Default)]
+pub struct RunnerIdentity {
+    pub role_permissions: std::collections::BTreeMap<String, Vec<String>>,
+    /// The whole `identity` block, as JSON, which signing a person in reads
+    /// (native callers NC-3): its providers, provisioning and session.
+    pub declaration: serde_json::Value,
 }
 
 /// How a route's body is read (native route handlers NR-2).
@@ -94,9 +117,6 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     if !matches!(route.method, HttpMethod::Get | HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch | HttpMethod::Delete) {
         return Err("a route's method must be `GET`, `POST`, `PUT`, `PATCH` or `DELETE`".into());
     }
-    if route.policy.is_some() {
-        return Err("a route that `requires` a signed-in caller runs under `corvid serve` only for now: native code has no sessions yet".into());
-    }
     if route.approval_policy.is_some() {
         return Err("a route behind `@approval` runs under `corvid serve` only for now".into());
     }
@@ -106,13 +126,8 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     if route.verified.is_some() {
         return Err("a `verified` webhook runs under `corvid serve` only for now".into());
     }
-    let handler = ir
-        .agents
-        .iter()
-        .find(|agent| agent.name == route.handler_agent)
-        .ok_or_else(|| format!("internal compiler error: the handler `{}` is missing", route.handler_agent))?;
-    if handler.params.iter().any(|param| param.name == "actor") {
-        return Err("a route that reads its caller runs under `corvid serve` only for now".into());
+    if !ir.agents.iter().any(|agent| agent.name == route.handler_agent) {
+        return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
     }
     let stream = match &route.response_ty {
         Type::Stream(item) => {
@@ -139,6 +154,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         None => None,
         Some(query_ty) => Some(record_fields(ir, query_ty, plain, "query", "a query string")?),
     };
+    let policy = route.policy.as_ref().map(|policy| RunnerPolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() });
     let body = match &route.body_ty {
         None => None,
         Some(Type::Bytes) => return Err("a `Bytes` body runs under `corvid serve` only for now".into()),
@@ -150,7 +166,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy })
 }
 
 /// The fields of a record read from form-encoded text, a query or a form
@@ -185,7 +201,7 @@ fn method_name(method: HttpMethod) -> &'static str {
 }
 
 /// The table the runner's runtime reads (`corvid_route_select`).
-pub fn runner_table_json(routes: &[RunnerRoute]) -> String {
+pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentity>) -> String {
     let routes: Vec<serde_json::Value> = routes
         .iter()
         .map(|route| {
@@ -193,6 +209,7 @@ pub fn runner_table_json(routes: &[RunnerRoute]) -> String {
                 "route": route.label(),
                 "path": route.path_fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>(),
                 "query": route.query_fields.as_ref().map(|fields| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
+                "policy": route.policy.as_ref().map(|policy| serde_json::json!({ "authenticated": policy.authenticated, "roles": policy.roles, "permissions": policy.permissions })),
                 "form": match &route.body {
                     Some(RunnerBody::Form(fields)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
                     _ => None,
@@ -200,5 +217,6 @@ pub fn runner_table_json(routes: &[RunnerRoute]) -> String {
             })
         })
         .collect();
-    serde_json::json!({ "routes": routes }).to_string()
+    let identity = identity.map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
+    serde_json::json!({ "routes": routes, "identity": identity }).to_string()
 }

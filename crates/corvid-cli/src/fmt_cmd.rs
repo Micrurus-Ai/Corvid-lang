@@ -4,6 +4,8 @@ use corvid_syntax::{lex, parse_file, TokKind, Token};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+mod old_spellings;
+
 pub(crate) fn run(mut files: Vec<PathBuf>, check: bool) -> Result<u8> {
     if files.is_empty() {
         crate::project_source::resolve_project_source(None)?;
@@ -23,7 +25,18 @@ pub(crate) fn run(mut files: Vec<PathBuf>, check: bool) -> Result<u8> {
         if !errors.is_empty() {
             return Err(diagnostics(&path, &source, errors));
         }
-        let formatted = format_source(&source, &tokens);
+        // A deprecated spelling (`fn` at a declaration, `fn (x) ->` for
+        // a lambda) is rewritten first, to text proved to be the same
+        // program; spacing is then formatted as for any file.
+        let respelled = old_spellings::rewrite(&source, &tokens).map_err(|reason| anyhow::anyhow!("{}: {reason}", path.display()))?;
+        let (text, tokens) = match respelled {
+            Some(text) => {
+                let tokens = lex(&text).map_err(|errors| diagnostics(&path, &text, errors))?;
+                (text, tokens)
+            }
+            None => (source.clone(), tokens),
+        };
+        let formatted = format_source(&text, &tokens);
         if formatted != source {
             anyhow::ensure!(
                 lex(&formatted).is_ok_and(|after| after
@@ -84,8 +97,10 @@ fn format_source(source: &str, tokens: &[Token]) -> String {
     let mut depth = 0;
     let mut statement_start = true;
     let mut end = 0;
-    let mut previous = None;
+    let mut previous: Option<&TokKind> = None;
     let mut previous_unary = false;
+    // For each open brace, whether it belongs to a record (`Name {`).
+    let mut record_braces: Vec<bool> = Vec::new();
     for token in tokens {
         match token.kind {
             Indent => {
@@ -110,9 +125,30 @@ fn format_source(source: &str, tokens: &[Token]) -> String {
             out.push_str(leading);
             out.extend(std::iter::repeat_n(' ', depth * 4));
         } else if gap.bytes().all(|b| matches!(b, b' ' | b'\t')) {
-            out.push_str(spacing(previous.unwrap(), &token.kind, previous_unary, gap));
+            // A record's braces are spaced inside, `Incident { a: 1, ..row }`,
+            // as the book writes them; a map's are not, `{"a": 1}`, and
+            // empty braces stay closed.
+            let in_record = record_braces.last() == Some(&true);
+            let inside_record_braces = match (previous, &token.kind) {
+                (Some(LBrace), RBrace) => false,
+                (Some(LBrace), _) | (_, RBrace) => in_record,
+                _ => false,
+            };
+            if inside_record_braces {
+                out.push(' ');
+            } else {
+                out.push_str(spacing(previous.unwrap(), &token.kind, previous_unary, gap));
+            }
         } else {
             out.push_str(gap);
+        }
+        match token.kind {
+            // A brace after a name opens a record literal or pattern.
+            LBrace => record_braces.push(matches!(previous, Some(Ident(_)))),
+            RBrace => {
+                record_braces.pop();
+            }
+            _ => {}
         }
         out.push_str(&source[token.span.start..token.span.end]);
         previous_unary = matches!(token.kind, Minus | Plus) && !previous.is_some_and(ends_operand);

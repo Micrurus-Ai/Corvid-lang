@@ -86,8 +86,16 @@ pub fn run_replay(
                 "`--model` and `--mutate` are mutually exclusive; pick one counterfactual axis"
             );
         }
-        (Some(model_id), None) => differential_replay_live(trace, source, model_id),
-        (None, Some(args)) => mutate_replay_live(trace, source, args, &events),
+        // Every mode finds the program the same way: `--source`, or the
+        // path the trace's header names.
+        (Some(model_id), None) => {
+            let source = plain::resolve_source_path(trace, source, &events)?;
+            differential_replay_live(trace, Some(&source), model_id)
+        }
+        (None, Some(args)) => {
+            let named = plain::resolve_source_path(trace, source, &events).ok();
+            mutate_replay_live(trace, source.or(named.as_deref()), args, &events)
+        }
         (None, None) => plain_replay_live(trace, source, &events),
     }
 }
@@ -159,6 +167,18 @@ mod tests {
             std::env::temp_dir().join(format!("corvid-cli-replay-test-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The sample trace as an older Corvid or another recorder wrote it:
+    /// its header names no program.
+    fn write_sample_naming_no_program(dir: &std::path::Path, run_id: &str, with_llm: bool) -> PathBuf {
+        let path = write_sample(dir, run_id, with_llm);
+        let mut events = read_events_from_path(&path).unwrap();
+        if let Some(TraceEvent::SchemaHeader { source_path, .. }) = events.first_mut() {
+            *source_path = None;
+        }
+        write_events_to_path(&path, &events).unwrap();
+        path
     }
 
     fn write_sample(dir: &std::path::Path, run_id: &str, with_llm: bool) -> PathBuf {
@@ -244,7 +264,7 @@ agent demo() -> Int:
         // fast with a message naming the flag rather than
         // attempting replay.
         let dir = test_dir();
-        let path = write_sample(&dir, "run-diff", true);
+        let path = write_sample_naming_no_program(&dir, "run-diff", true);
         let err = run_replay(&path, None, Some("claude-opus-5-0"), None).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
@@ -287,7 +307,7 @@ agent demo() -> Int:
         // requires `--source` because the runtime still needs the
         // IR to replay the RunStarted / RunCompleted pair.
         let dir = test_dir();
-        let path = write_sample(&dir, "run-no-llm", false);
+        let path = write_sample_naming_no_program(&dir, "run-no-llm", false);
         let err = run_replay(&path, None, Some("claude-opus-5-0"), None).unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("--source"), "got: {msg}");
@@ -305,7 +325,7 @@ agent demo() -> Int:
         // fast with a message naming the flag rather than
         // attempting replay.
         let dir = test_dir();
-        let path = write_sample(&dir, "run-mutate", true);
+        let path = write_sample_naming_no_program(&dir, "run-mutate", true);
         let args = mutate_args(1, "\"cancel\"");
         let err = run_replay(&path, None, None, Some(args.as_slice())).unwrap_err();
         let msg = format!("{err:#}");

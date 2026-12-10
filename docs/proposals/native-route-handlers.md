@@ -90,7 +90,8 @@ curl 127.0.0.1:8080/orders/7?status=late     # the same JSON corvid serve answer
 - [x] NR-4. A route that serves a stream, as SSE: NS-6c. Designed 2026-12-09 in "A route that serves a stream (NR-4)" below, in two slices:
   - [x] NR-4a. Done 2026-12-09. Items, the end and an untyped stop, with every route whose stream can stop for a typed reason refused at build by name.
   - [x] NR-4b. Done 2026-12-10. Typed stops: a budget, a token limit, a confidence floor and a timeout answer the codes `corvid serve` gives, and NR-4a's refusal is lifted.
-- Filed, waiting on native callers: `requires` and sessions, `@approval`, actions.
+- [x] NR-5. Done 2026-12-10. The answer before the export: a built server answers when the runner's answer is complete, not when its trace export at exit is. Designed in "A run's export after its answer (NR-5)" below.
+- Filed, waiting on native callers: `requires` and sessions, `@approval`, actions. Proposed 2026-12-10 in [native callers](native-callers.md), slices NC-1 to NC-5.
 
 ## A route that serves a stream (NR-4)
 
@@ -133,6 +134,20 @@ The built server gives the same events.
 - a client that leaves early stops the runner;
 - a refused stream route is named at build (NR-4a);
 - each typed stop gives serve's code (NR-4b).
+
+## A run's export after its answer (NR-5)
+
+A program whose `traces:` block declares `export:` sends each run's trace to its collector when the run ends. A compiled run does this at exit (`corvid_runtime_shutdown`), and the built server waits for the runner to exit. So every answer waits on the collector, and the handler timeout counts that wait. `corvid serve` answers first and queues the export.
+
+- **The runner says when its answer is complete.** After printing and flushing the answer, `corvid_route_answered` writes a line on standard error: `ANSWER_LINE` (`corvid-answered: `) and the answer's length in bytes.
+- **The server answers then.** Once it has read that many bytes of standard output, it answers with them, as if the runner had exited 0. A runner that exits first is answered as before, by its exit status.
+- **The export finishes in the background, bounded.** A reaper thread waits for the runner, logs what it writes to standard error after the answer (an export that failed, say), and stops it after `EXPORT_GRACE` (60 s). At most `EXPORTS_IN_FLIGHT` (256) runners may be exporting at once. Past that, a new answer still waits for its runner to exit, the bound serve's queue keeps, so a slow collector slows answers rather than growing the server without limit, and the server says so in its log.
+- A refused request (exit 3) and a stream end as before; a stream's export already follows its last event.
+
+**Alternatives considered.**
+- *The runner re-runs itself to export in a detached process.* That is one more process per request with no bound, under exactly the load where the collector is slow.
+- *The server exports the trace itself.* The OTLP mapping and the collector's credential live in the runtime, and the generated server would need a second copy.
+- *Closing standard output after the answer.* It needs a platform call on each operating system, and the server would still not know the answer was a success until the exit.
 
 ## Not in scope
 

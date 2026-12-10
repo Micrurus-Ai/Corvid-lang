@@ -29,8 +29,27 @@ pub const RECORDED_ANSWERS: &str = "recorded-answers";
 /// Model calls served from a project's recorded answers.
 pub struct RecordedAnswers {
     dir: PathBuf,
-    /// Each prompt's answers, read from its file the first time it is asked.
-    loaded: Mutex<HashMap<String, HashMap<String, serde_json::Value>>>,
+    /// Each prompt's answers as its file last held them. The file is read
+    /// again when it has changed, so an answer added while a server runs
+    /// is served on the next call.
+    loaded: Mutex<HashMap<String, LoadedAnswers>>,
+}
+
+/// One prompt's answers and the state of the file they were read from.
+struct LoadedAnswers {
+    file: FileState,
+    answers: HashMap<String, serde_json::Value>,
+}
+
+/// What tells a changed answers file from the one already read: when it
+/// was last written and how long it is. `None` is a file that is not
+/// there. An edit that keeps the length, inside the file system's time
+/// step, is not seen until the next change.
+type FileState = Option<(std::time::SystemTime, u64)>;
+
+fn file_state(path: &Path) -> FileState {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
 }
 
 impl RecordedAnswers {
@@ -78,10 +97,17 @@ impl RecordedAnswers {
 
     fn answer(&self, prompt: &str, asked: &str) -> Result<Option<serde_json::Value>, RuntimeError> {
         let mut loaded = self.loaded.lock().map_err(|_| RuntimeError::Other("the recorded answers are unusable".into()))?;
-        if !loaded.contains_key(prompt) {
-            loaded.insert(prompt.to_string(), read_answers(&Self::file_for(&self.dir, prompt))?);
+        let path = Self::file_for(&self.dir, prompt);
+        // The state is taken before the read: a write that lands between
+        // the two leaves an older state, and the next call reads again.
+        let file = file_state(&path);
+        if loaded.get(prompt).is_none_or(|held| held.file != file) {
+            // A file that cannot be read keeps nothing, so the next call
+            // tries it again instead of serving what it used to hold.
+            loaded.remove(prompt);
+            loaded.insert(prompt.to_string(), LoadedAnswers { file, answers: read_answers(&path)? });
         }
-        Ok(loaded.get(prompt).and_then(|answers| answers.get(asked)).cloned())
+        Ok(loaded.get(prompt).and_then(|held| held.answers.get(asked)).cloned())
     }
 }
 
@@ -224,6 +250,45 @@ mod tests {
             sampling: SamplingParams::default(),
             messages: &[],
         }
+    }
+
+    /// A long-running server answers from the file as it is now: an
+    /// answer added, changed or removed after the first call is what the
+    /// next call gets. It used to keep the first read until a restart.
+    #[tokio::test]
+    async fn an_answers_file_changed_after_the_first_call_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("summarize.jsonl");
+        let answers = RecordedAnswers::new(dir.path());
+        let bread = request("summarize", "Summarize: bread");
+        let milk = request("summarize", "Summarize: milk");
+
+        // No file yet: refused, and the refusal is not kept.
+        assert!(answers.call(&bread).await.is_err());
+        std::fs::write(&file, "{\"asked\": \"Summarize: bread\", \"answer\": \"Buy bread.\"}\n").unwrap();
+        assert_eq!(answers.call(&bread).await.unwrap().value, "Buy bread.");
+
+        // A line added.
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str("{\"asked\": \"Summarize: milk\", \"answer\": \"Buy milk.\"}\n");
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(answers.call(&milk).await.unwrap().value, "Buy milk.");
+        assert_eq!(answers.call(&bread).await.unwrap().value, "Buy bread.");
+
+        // An answer changed, to a different length.
+        std::fs::write(&file, text.replace("Buy milk.", "Buy two bottles of milk.")).unwrap();
+        assert_eq!(answers.call(&milk).await.unwrap().value, "Buy two bottles of milk.");
+
+        // A broken file is refused with its line, and mended it answers again.
+        std::fs::write(&file, "{\"asked\": \"Summarize: milk\"").unwrap();
+        let refused = answers.call(&milk).await.unwrap_err().to_string();
+        assert!(refused.contains("line 1"), "{refused}");
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(answers.call(&milk).await.unwrap().value, "Buy milk.");
+
+        // The file removed: nothing it held is served.
+        std::fs::remove_file(&file).unwrap();
+        assert!(answers.call(&bread).await.is_err());
     }
 
     #[tokio::test]

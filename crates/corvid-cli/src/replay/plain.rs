@@ -31,7 +31,10 @@ pub(super) fn plain_replay_live(
     Ok(0)
 }
 
-fn resolve_source_path(
+/// The program a trace is a run of: `--source` when given, or the path
+/// the trace's header names, read from the trace file's directory when
+/// it is not absolute.
+pub(super) fn resolve_source_path(
     trace: &Path,
     source: Option<&Path>,
     events: &[TraceEvent],
@@ -48,8 +51,8 @@ fn resolve_source_path(
     });
     let Some(recorded) = recorded else {
         anyhow::bail!(
-            "`corvid replay <trace>` needs either `--source <FILE>` or a SchemaHeader.source_path \
-             recorded in the trace"
+            "this trace does not name the program it is a run of, so say which: `corvid replay {} --source <FILE>`. A trace made by `corvid run` names it; this one was made another way or by an older Corvid.",
+            trace.display()
         );
     };
     let path = PathBuf::from(recorded);
