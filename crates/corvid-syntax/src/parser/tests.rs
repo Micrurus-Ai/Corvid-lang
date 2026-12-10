@@ -3482,6 +3482,25 @@ traces: none
         assert!(file.decls.iter().any(|decl| matches!(decl, Decl::Traces(_))));
     }
 
+    /// An item whose error is found after its last line (a
+    /// `provisioning:` with no `tenant:`) is one error too: the parser is
+    /// already at the next line, so nothing more is skipped.
+    #[test]
+    fn an_item_that_fails_at_its_end_keeps_the_identity_block() {
+        let src = "identity staff:
+    provider google
+    provisioning:
+        first_login: open
+
+traces: none
+";
+        let tokens = lex(src).expect("lex failed");
+        let (file, errors) = parse_file(&tokens);
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert!(file.decls.iter().any(|decl| matches!(decl, Decl::Identity(_))));
+        assert!(file.decls.iter().any(|decl| matches!(decl, Decl::Traces(_))));
+    }
+
     /// Every keyword is read from, and named by, the one table.
     #[test]
     fn every_keyword_reads_back_as_its_own_text() {

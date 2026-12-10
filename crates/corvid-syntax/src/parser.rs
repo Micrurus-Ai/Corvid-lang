@@ -309,11 +309,12 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
 
         while !matches!(self.peek(), TokKind::Eof) {
+            let started_at = self.pos;
             match self.parse_decl() {
                 Ok(d) => decls.push(d),
                 Err(e) => {
                     self.errors.push(e);
-                    self.sync_to_next_decl();
+                    self.sync_to_line_at_depth(0, started_at);
                 }
             }
             self.skip_newlines();
@@ -367,21 +368,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// After a parse error in a declaration, skip the rest of that
-    /// declaration: to the next line that starts at the top level, or the
-    /// end of the file.
-    ///
-    /// The rest is found by indentation, never by looking for a word that
-    /// can start a declaration. Such a word can be inside the broken
-    /// declaration (a role named `agent`, an `@approval` on a route), and
-    /// stopping there read the rest of the block as new declarations and
-    /// reported each line of it. A declaration that starts with a
-    /// contextual word (`traces`, `database`, `table`) was skipped, and
-    /// then reported as missing.
-    fn sync_to_next_decl(&mut self) {
-        self.sync_to_line_at_depth(0);
-    }
-
     /// How many blocks deep the next token is.
     pub(super) fn block_depth(&self) -> usize {
         self.tokens[..self.pos.min(self.tokens.len())].iter().fold(0usize, |depth, token| match token.kind {
@@ -391,14 +377,27 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// Skip to the next line that starts `target` blocks deep, or to the
-    /// end of the block that deep, or the end of the file. What an item
-    /// of a block uses after a parse error, so the lines nested under the
-    /// broken item are skipped with it and never read as items themselves.
-    pub(super) fn sync_to_line_at_depth(&mut self, target: usize) {
+    /// After a parse error in a declaration or an item of a block, skip
+    /// the rest of it: to the next line that starts `target` blocks deep,
+    /// the end of the block that deep, or the end of the file. A
+    /// declaration is at depth 0. `started_at` is where the broken thing
+    /// began.
+    ///
+    /// The rest is found by indentation, never by looking for a word that
+    /// can start a declaration. Such a word can be inside the broken
+    /// declaration (a role named `agent`, an `@approval` on a route), and
+    /// stopping there read the rest of the block as new declarations and
+    /// reported each line of it. A declaration that starts with a
+    /// contextual word (`traces`, `database`, `table`) was skipped, and
+    /// then reported as missing. The lines nested under a broken item are
+    /// skipped with it, so they are never read as items themselves.
+    pub(super) fn sync_to_line_at_depth(&mut self, target: usize, started_at: usize) {
         let mut depth = self.block_depth();
-        // Always moves on by at least one token, so recovery ends.
-        let mut at_line_start = false;
+        // An error found after the broken thing's last line leaves the
+        // parser already at the start of the next one: nothing to skip.
+        // With no token read yet, one is skipped, so recovery always ends.
+        let mut at_line_start = self.pos > started_at
+            && self.pos.checked_sub(1).and_then(|before| self.tokens.get(before)).is_some_and(|t| matches!(t.kind, TokKind::Newline | TokKind::Dedent));
         loop {
             let next = self.peek().clone();
             if matches!(next, TokKind::Eof) || (depth <= target && at_line_start && !matches!(next, TokKind::Indent | TokKind::Newline)) {

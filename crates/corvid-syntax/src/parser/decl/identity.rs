@@ -46,12 +46,13 @@ impl<'a> Parser<'a> {
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
                 break;
             }
+            let item_start = self.pos;
             if self.peek_ident_is("provider") {
                 match self.parse_identity_provider() {
                     Ok(p) => providers.push(p),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_line_at_depth(item_depth);
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -61,7 +62,7 @@ impl<'a> Parser<'a> {
                     Ok(p) => provisioning = Some(p),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_line_at_depth(item_depth);
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -71,7 +72,7 @@ impl<'a> Parser<'a> {
                     Ok(s) => session = Some(s),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_line_at_depth(item_depth);
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -81,7 +82,7 @@ impl<'a> Parser<'a> {
                     Ok(l) => linking = Some(l),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_line_at_depth(item_depth);
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -91,7 +92,7 @@ impl<'a> Parser<'a> {
                     Ok(d) => delegation = Some(d),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_line_at_depth(item_depth);
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -103,7 +104,7 @@ impl<'a> Parser<'a> {
                     Ok(item) => encryption = Some(item),
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_line_at_depth(item_depth);
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
@@ -113,7 +114,7 @@ impl<'a> Parser<'a> {
                     Ok(r) => roles = r,
                     Err(e) => {
                         self.errors.push(e);
-                        self.sync_to_line_at_depth(item_depth);
+                        self.sync_to_line_at_depth(item_depth, item_start);
                     }
                 }
                 continue;
