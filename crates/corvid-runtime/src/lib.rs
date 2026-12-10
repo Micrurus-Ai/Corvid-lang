@@ -35,6 +35,8 @@ pub mod conversation;
 pub mod prompt_stream;
 pub mod route_stream_events;
 pub mod public_failure_text;
+pub mod route_policy;
+pub mod sign_in;
 pub mod judged_guard;
 pub mod approval_authorization;
 pub mod approval_policy;

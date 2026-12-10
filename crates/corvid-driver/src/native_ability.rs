@@ -371,8 +371,19 @@ struct RefusalPlace {
 
 /// [`native_ability_with_tools`], with where the reason was found.
 pub(crate) fn native_refusal(ir: &IrFile, has_tools_lib: bool) -> Result<(), NativeRefusal> {
+    native_refusal_judged(ir, has_tools_lib, false)
+}
+
+/// [`native_refusal`] for a built server's route runner (native callers
+/// NC-2): a route handler's `actor` is the caller the runner verified, so
+/// it is not refused. Any other `Caller` still is.
+pub(crate) fn native_refusal_for_route_runner(ir: &IrFile, has_tools_lib: bool) -> Result<(), NativeRefusal> {
+    native_refusal_judged(ir, has_tools_lib, true)
+}
+
+fn native_refusal_judged(ir: &IrFile, has_tools_lib: bool, route_runner: bool) -> Result<(), NativeRefusal> {
     let place = RefusalPlace::default();
-    scan_program(ir, has_tools_lib, &place).map_err(|reason| NativeRefusal { reason, agent: place.agent.take(), span: place.span.take() })
+    scan_program(ir, has_tools_lib, &place, route_runner).map_err(|reason| NativeRefusal { reason, agent: place.agent.take(), span: place.span.take() })
 }
 
 #[derive(Clone, Copy)]
@@ -430,10 +441,15 @@ fn runtime_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'
 }
 
 pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
-    scan_program(ir, has_tools_lib, &RefusalPlace::default())
+    scan_program(ir, has_tools_lib, &RefusalPlace::default(), false)
 }
 
-fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace) -> Result<(), NotNativeReason> {
+fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_runner: bool) -> Result<(), NotNativeReason> {
+    // A built server's route runner verifies a route handler's `actor`
+    // against the session store before the handler runs (native callers
+    // NC-2), so that parameter is not refused as an unchecked `Caller`.
+    let route_handlers: std::collections::HashSet<&str> =
+        if route_runner { ir.servers.iter().flat_map(|server| &server.routes).map(|route| route.handler_agent.as_str()).collect() } else { Default::default() };
     // The program native lowering compiles: failing `match` arms lifted
     // into agents of their own, so the outage plan judges the same IR.
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
@@ -505,7 +521,8 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace) -> Resul
         }
     }
     for agent in &ir.agents {
-        if agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
+        let verified_actor = |p: &corvid_ir::IrParam| route_handlers.contains(agent.name.as_str()) && p.name == "actor";
+        if agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty) && !verified_actor(p)) {
             return Err(NotNativeReason::CallerNotNative { agent: agent.name.clone() });
         }
         if agent.params.iter().map(|p| &p.ty).chain(std::iter::once(&agent.return_ty))

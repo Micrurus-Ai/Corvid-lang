@@ -215,6 +215,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let route_query = declare_word_import("corvid_route_query", 3)?;
     let route_body = declare_word_import("corvid_route_body", 3)?;
     let route_streamed = declare_word_import("corvid_route_streamed", 5)?;
+    // corvid_route_actor(plan, len, typeinfos) -> the verified caller (NC-2).
+    let route_actor = declare_word_import("corvid_route_actor", 3)?;
     let route_answered = declare_word_import("corvid_route_answered", 5)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
@@ -1136,6 +1138,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         route_query,
         route_body,
         route_streamed,
+        route_actor,
         route_answered,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,

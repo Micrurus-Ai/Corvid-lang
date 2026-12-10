@@ -155,6 +155,14 @@ pub struct RoleDecl {
     pub span: Span,
 }
 
+impl IdentityDecl {
+    /// Each declared role and the permissions it grants, the mapping every
+    /// Corvid server reads an actor's effective permissions by.
+    pub fn role_permissions(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        self.roles.iter().map(|role| (role.name.clone(), role.permissions.clone())).collect()
+    }
+}
+
 /// First-login provisioning policy (slice 52e). How an unknown verified
 /// OAuth subject becomes an actor, and how its tenant is assigned. Both
 /// are explicit — no consequential default.

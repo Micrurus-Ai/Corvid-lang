@@ -95,8 +95,10 @@ pub enum ObjectEntry<'a> {
     /// job's arguments (native durable jobs ND-2).
     JobRunner,
     /// A `main` that runs the route its server matched, with the request's
-    /// path and query (native route handlers NR-1).
-    RouteRunner,
+    /// path and query (native route handlers NR-1), and the program's
+    /// `identity` facts its signed-in routes are checked by (native callers
+    /// NC-2).
+    RouteRunner(Option<&'a route_runner::RunnerIdentity>),
 }
 
 /// Compile `ir` to a relocatable object file at `object_path`. If
@@ -138,9 +140,12 @@ fn compile_object(
         .then(|| lowering::job_runner::runner_table(ir, &job_runner_program::job_runner_exclusions(ir)));
     let runner_program = job_runner_table.as_ref().map(|_| job_runner_program::job_runner_program(ir));
     let route_runner = match entry {
-        ObjectEntry::RouteRunner => Some(route_runner::runner_routes(ir).map_err(|refused| {
-            CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.join("; ")), span_zero())
-        })?),
+        ObjectEntry::RouteRunner(identity) => Some((
+            route_runner::runner_routes(ir).map_err(|refused| {
+                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.join("; ")), span_zero())
+            })?,
+            identity,
+        )),
         _ => None,
     };
     let ir = runner_program.as_ref().unwrap_or(ir);
@@ -208,7 +213,7 @@ fn compile_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_deref())?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, identity)| (routes.as_slice(), *identity)))?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }
@@ -301,6 +306,7 @@ pub fn build_route_runner_to_disk(
     module_name: &str,
     bin_path: &Path,
     extra_tool_libs: &[&Path],
+    identity: Option<&route_runner::RunnerIdentity>,
 ) -> Result<PathBuf, CodegenError> {
     let out_bin = link::binary_path_for(
         bin_path.parent().unwrap_or(Path::new(".")),
@@ -311,7 +317,7 @@ pub fn build_route_runner_to_disk(
         .tempdir()
         .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
-    compile_object(ir, module_name, &object_path, ObjectEntry::RouteRunner, None, None, false)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::RouteRunner(identity), None, None, false)?;
     link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use corvid_crypto::Secret;
-use corvid_runtime::caller_tokens::{RenewFailure, Renewed, Renewer};
+use crate::caller_tokens::{RenewFailure, Renewed, Renewer};
 
 use super::context::AuthContext;
 use super::identity::RefreshFailure;
