@@ -18,7 +18,7 @@
 use super::{describe_token, Parser};
 use crate::errors::{ParseError, ParseErrorKind};
 use crate::token::TokKind;
-use corvid_ast::{Expr, FieldPattern, Ident, Literal, MatchArm, Pattern};
+use corvid_ast::{Expr, FieldPattern, Ident, Literal, MatchArm, Pattern, Stmt};
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_match_expr(&mut self) -> Result<Expr, ParseError> {
@@ -79,6 +79,15 @@ impl<'a> Parser<'a> {
             None
         };
         self.expect(TokKind::Arrow, "`->` between pattern and arm body")?;
+        if let Some(body) = self.block_arm_refused() {
+            return Ok(MatchArm { pattern, guard, span: start.merge(body.span()), body });
+        }
+        // An arm gives a value. `-> return x` is said once and read as
+        // `-> x`, so the rest of the match is still checked.
+        if matches!(self.peek(), TokKind::KwReturn) {
+            self.errors.push(ParseError { kind: ParseErrorKind::ReturnInMatchArm, span: self.peek_span() });
+            self.bump();
+        }
         let body = self.parse_expr_with_lambda_stop(super::LambdaStop::NeedsParentheses("a match arm's result"))?;
         let end = body.span();
         self.expect_newline()?;
@@ -88,6 +97,37 @@ impl<'a> Parser<'a> {
             body,
             span: start.merge(end),
         })
+    }
+
+    /// An arm whose arrow ends the line and whose body is an indented
+    /// block. It is refused by name and its block is read, so the arms
+    /// after it are read as arms.
+    ///
+    /// The rest of the file is still checked after a parse error, so the
+    /// arm needs a value that does not start errors of its own: the value
+    /// its last `return` or closing expression gives, which is what the
+    /// author meant the arm to give. It is never run. A block that binds
+    /// names of its own can still leave one undefined in that value.
+    fn block_arm_refused(&mut self) -> Option<Expr> {
+        if !matches!(self.peek(), TokKind::Newline) || !matches!(self.peek_ahead(1), TokKind::Indent) {
+            return None;
+        }
+        let span = self.peek_span();
+        self.errors.push(ParseError { kind: ParseErrorKind::BlockInMatchArm, span });
+        self.bump(); // Newline
+        self.bump(); // Indent
+        let meant = match self.parse_block_after_indent(span) {
+            Ok(block) => block.stmts.into_iter().rev().find_map(|stmt| match stmt {
+                Stmt::Return { value: Some(value), .. } => Some(value),
+                Stmt::Expr { expr, .. } => Some(expr),
+                _ => None,
+            }),
+            Err(e) => {
+                self.errors.push(e);
+                None
+            }
+        };
+        Some(meant.unwrap_or(Expr::Literal { value: Literal::Nothing, span }))
     }
 
     /// A number just read in a pattern, followed by a unit word, is a

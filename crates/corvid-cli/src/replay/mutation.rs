@@ -76,9 +76,7 @@ pub(super) fn mutate_replay_live(
 
     let source_path = source.ok_or_else(|| {
         anyhow::anyhow!(
-            "`--mutate` replay requires `--source <FILE>` pointing at the Corvid source the \
-             trace was recorded against. Once `SchemaHeader.source_path` is populated at \
-             record time, this flag becomes optional."
+            "`--mutate` replay needs the program the trace is a run of, and this trace does not name it; pass `--source <FILE>`"
         )
     })?;
 

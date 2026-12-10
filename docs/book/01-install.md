@@ -118,7 +118,7 @@ corvid run
 
 The run prints a greeting with the current UTC time, then a one-sentence summary of some notes from the starter's AI step, `summarize`. You need no account or API key: the project's `corvid.toml` says `answers = "recorded"`, so the model's answer comes from `answers/summarize.jsonl`, a real model's reply saved with the project. Change the notes in `src/main.cor` and the run stops and names the command that records a new answer: `corvid run --live --record`. That asks your configured model once and keeps its answer. To ask a model on every run, set `answers = "live"` and a provider's key, such as `ANTHROPIC_API_KEY`.
 
-To confirm replay works in your installation, run `corvid trace list`, copy the JSONL path for that run, and run `corvid replay TRACE_PATH --source src/main.cor` with that path. The replay should print the original timestamp.
+To confirm replay works in your installation, run `corvid trace list`, copy the JSONL path for that run, and run `corvid replay TRACE_PATH` with that path. The replay should print the original timestamp.
 
 ## Editor setup
 

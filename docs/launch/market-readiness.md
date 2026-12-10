@@ -68,17 +68,19 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 ### Developer experience
 
-- [ ] **14. Failed asserts never show values.** Half done 2026-12-09: a failed comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) prints both sides. Open: the report labels every value assertion `assert <expr>`; print the assertion's source text, so a test with several says which one failed. `assert a == b` prints only "assertion evaluated to false". Show both sides.
+- [x] **14. Failed asserts never show values.** Fixed 2026-12-09: a failed comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) prints both sides, and each failure quotes its own line (`Failed: assert b == 7`), so a test with several says which one failed. The quoting was already done by `label_from_source` in the driver; the list had it as open, and a test now holds it. `assert a == b` prints only "assertion evaluated to false". Show both sides.
 - [ ] **15. No blank forms.** `form_for` needs an initial record and a refined field cannot take an empty value, so forms open prefilled ("Your name"). Add an empty form or placeholders.
 - [x] **16. The recorded-answer format is undocumented.** Fixed 2026-12-09: the [recorded answers reference](../reference/recorded-answers.md) gives the file format and how each type is written, and a missing answer now shows the exact question and a line to paste, shaped by the prompt's return type. A sum type is written `{"tag":"variant","type":"Priority","variant":"Urgent","fields":[]}`, discoverable only from compiler tests. Document it, and have the "no recorded answer" error print the exact question and a template line to paste.
-- [ ] **17. Recorded answers load only at startup.** `corvid serve` needs a restart after adding answers. Reload on change in dev mode.
+- [x] **17. Recorded answers load only at startup.** Fixed 2026-12-09: a prompt's answers file is read again whenever it has changed, in every command, so no mode is needed. `corvid serve` needs a restart after adding answers. Reload on change in dev mode.
 - [x] **18. A failed HTML form gets a JSON 500.** Fixed 2026-12-09: under `corvid serve`, a request that lists `text/html` gets any route's failure as a page with the same status and words and a link back. A built server is 18a. When the request accepts `text/html`, return a readable error page.
 - [ ] **18a. A built server answers a browser's failed request with JSON.** `corvid build`'s server has no failure page, so a form that fails shows raw JSON there. Stronger: the same page from the same renderer, held to `corvid serve`'s by the native route parity test.
 - [x] **19. Misleading error.** Fixed 2026-12-09: `lib.Red` is the variant, in expressions and patterns; a variant of a private type names the type as what is private. `lib.Red` on a public type's variant says "is private; mark it public", which cannot fix it. Point to the correct form.
-- [ ] **20. `return` is not allowed inside a match arm, and a test body allows assignments only before the first assert.** Allow both, or explain the rule in the error.
-- [ ] **21. `corvid replay` needs `--source`** because interpreter traces do not record the source path, and a divergence prints a raw Rust debug struct.
+- [x] **20. `return` is not allowed inside a match arm, and a test body allows assignments only before the first assert.** Fixed 2026-12-09 by explaining the rule: each is refused once, with what to write instead (`E0058`, `E0059`, `E0060`), and the lines after are no longer reported as errors. Allowing them is 20a and 20b. Allow both, or explain the rule in the error.
+- [ ] **20a. A match arm cannot hold statements.** An arm is one expression, so branching logic that needs a few lines has to move into a helper. Stronger: an arm may be an indented block whose last expression is its value, with `return` leaving the enclosing agent, on both tiers. It changes grammar, checking and lowering, so it needs a proposal.
+- [ ] **20b. A test cannot set something up between two assertions.** A test's body is its setup followed by its assertions, kept as two lists. Stronger: setup and assertions in the order written, each assertion seeing the values as they are at its line. It changes the test and eval runners and scoring, so it needs a proposal.
+- [x] **21. `corvid replay` needs `--source`** Fixed 2026-12-09: a trace made by `corvid run`, on either tier, names its program by the way from the trace to the source, every replay mode reads it, and a divergence says the step, the trace line, what was recorded and what the run did. because interpreter traces do not record the source path, and a divergence prints a raw Rust debug struct.
 - [x] **22. `corvid contract ts-client --out client.ts` creates a directory named `client.ts`.** Fixed 2026-12-09: a value that reads as a file is refused with what to pass (`--out client`); nothing is written.
-- [ ] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Pick one.
+- [x] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Fixed 2026-12-09: the formatter spaces the inside of a record's braces, as the docs do; a map's braces and empty braces stay closed. Pick one.
 - [ ] **24. Constant overflow (`9223372036854775807 + 1`) is caught only when run.** Covered by Phase 3 of the calc project; ticked there.
 
 ### Install and release
@@ -151,5 +153,5 @@ All tour demos type-check. 12 of 14 deliberately unsafe programs are rejected (a
 - **37:** five outside developers have to be found and asked; the protocol and the form can be written without them.
 - **40:** the outside reviewer is the owner's to choose and pay; the scope and threat-model notes can be written without one.
 - **48:** a hosted registry and a hosted playground are hosting decisions.
-- **25, long term:** bundling zig or LLD ships a third-party binary.
+- **25, long term:** bundling zig or LLD ships a third-party binary. The [proposal](../proposals/bundled-linker.md) is written (2026-12-09) and waits on five decisions: the order of platforms, macOS library stubs, where LLD comes from, the Windows toolchain, and download size.
 - **26:** a release is the owner's go-ahead each time.

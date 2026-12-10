@@ -64,11 +64,14 @@ Paste the line, edit the values, and run again. The template uses empty text, ze
 
 The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
 
+## Changing answers while a server runs
+
+A prompt's file is read again whenever it has changed, so an answer you add or edit while `corvid serve` is running is used by the next call, with no restart. A change is seen by the file's write time and length.
+
 ## Recording from a model
 
 `corvid run --live --record` asks the configured model and appends its answers to these files, so the next run is offline again. Recorded answers are ordinary text: review them and commit them with the project.
 
 ## Limits today
 
-- `corvid serve` reads a prompt's file the first time that prompt is asked and keeps it; add an answer and restart the server to pick it up.
 - A prompt that sends an image is not answered from a file.

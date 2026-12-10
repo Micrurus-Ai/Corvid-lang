@@ -40,7 +40,7 @@ fn format_a_project_then_check_run_and_test_it() {
     assert!(cli(&["fmt"]).status.success());
     assert_eq!(
         fs::read_to_string(&math).unwrap(),
-        "public fn double(n: Int) -> Int:\r\n    return n * 2\r\n"
+        "public calc double(n: Int) -> Int:\r\n    return n * 2\r\n"
     );
     assert!(fs::read_to_string(&main)
         .unwrap()
@@ -56,4 +56,36 @@ fn format_a_project_then_check_run_and_test_it() {
     let run = cli(&["run"]);
     assert!(run.status.success(), "{run:?}");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "x:  -  y");
+}
+
+/// A record's braces are spaced inside, in a literal, an update and a
+/// pattern, as the book writes them; a map's are not, and empty braces
+/// stay closed (market readiness, item 23). The formatter wrote
+/// `Incident {a: 1, ..row}` where every document wrote
+/// `Incident { a: 1, ..row }`.
+#[test]
+fn record_braces_are_spaced_inside_and_map_braces_are_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("main.cor");
+    let source = "type Incident:\n    title: String\n    level: Int\n\nagent main() -> String:\n    row = Incident {title: \"a\", level: 1}\n    next = Incident {   level: 2, ..row   }\n    counts = { \"a\": 1, \"b\": 2 }\n    empty: Map<String, Int> = { }\n    return match next:\n        Incident {level: 2, title} -> title\n        Incident {..} -> counts.length().to_string() + empty.length().to_string()\n";
+    fs::write(&path, source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["fmt", "main.cor"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let formatted = fs::read_to_string(&path).unwrap();
+    for line in [
+        "    row = Incident { title: \"a\", level: 1 }\n",
+        "    next = Incident { level: 2, ..row }\n",
+        "    counts = {\"a\": 1, \"b\": 2}\n",
+        "    empty: Map<String, Int> = {}\n",
+        "        Incident { level: 2, title } -> title\n",
+        "        Incident { .. } -> counts.length().to_string() + empty.length().to_string()\n",
+    ] {
+        assert!(formatted.contains(line), "expected {line:?} in:\n{formatted}");
+    }
+    // Formatting again changes nothing, and the program still runs.
+    let check = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["fmt", "--check", "main.cor"]).output().unwrap();
+    assert!(check.status.success(), "{check:?}");
+    let run = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["run", "main.cor", "--target", "interp"]).output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "a");
 }
