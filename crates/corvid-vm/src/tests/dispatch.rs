@@ -2156,7 +2156,7 @@ agent outer(n: Int) -> Int:
 
 #[tokio::test]
 async fn span_is_preserved_in_errors() {
-    let ir = ir_of("agent bad() -> Int:\n    return 10 / 0\n");
+    let ir = ir_of("agent bad() -> Int:\n    zero = 0\n    return 10 / zero\n");
     let rt = empty_runtime();
     let err = run_agent(&ir, "bad", vec![], &rt).await.unwrap_err();
     assert_ne!(err.span, Span::new(0, 0));

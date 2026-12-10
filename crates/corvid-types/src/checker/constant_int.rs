@@ -54,10 +54,12 @@ pub(super) fn constant_int(expr: &Expr) -> ConstantInt {
 impl<'a> Checker<'a> {
     /// `left op right` on two `Int` constants that can never succeed is
     /// refused here, naming the values and the fault. An operand that
-    /// already faulted was reported at its own operator. An `@wrapping`
-    /// agent's arithmetic wraps and is left alone.
+    /// already faulted was reported at its own operator. In an `@wrapping`
+    /// agent `+`, `-` and `*` wrap and are left alone; division and
+    /// remainder still fault there, as they do when run.
     pub(super) fn check_constant_int_arithmetic(&mut self, op: BinaryOp, left: &Expr, right: &Expr, left_ty: &Type, right_ty: &Type, operator: Span) {
-        if self.wrapping_arithmetic || !matches!((left_ty, right_ty), (Type::Int, Type::Int)) {
+        let wraps = self.wrapping_arithmetic && matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul);
+        if wraps || !matches!((left_ty, right_ty), (Type::Int, Type::Int)) {
             return;
         }
         let (ConstantInt::Value(a), ConstantInt::Value(b)) = (constant_int(left), constant_int(right)) else { return };
