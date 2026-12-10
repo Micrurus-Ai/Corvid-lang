@@ -43,7 +43,7 @@ Every run is recorded. List the runs, then replay the last one while the source 
 
 ```sh
 corvid trace list
-corvid replay TRACE_PATH --source src/main.cor
+corvid replay TRACE_PATH
 ```
 
 The replay prints the same greeting with the **same timestamp**, because it reads the clock result the first run recorded.
@@ -64,9 +64,9 @@ In `src/main.cor`, change the notes, for example `Buy milk.` to `Buy bread.`, an
 corvid run
 ```
 
-The run stops, naming the prompt and the question it has no recorded answer for, and showing how to record one. It never guesses an answer or quietly calls a model. You have two ways forward:
+The run stops and shows the question it has no recorded answer for, with a line to paste that answers it. It never guesses an answer or quietly calls a model. You have two ways forward:
 
-- add a line to `answers/summarize.jsonl` by hand, with the new question and the answer you want; or
+- paste that line into `answers/summarize.jsonl` and write the answer you want in it (the [recorded answers reference](../reference/recorded-answers.md) has the format for every type); or
 - record a real model's answer, as in Step 3.
 
 ## Step 3 — Connect a model

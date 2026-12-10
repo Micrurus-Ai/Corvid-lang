@@ -1,0 +1,74 @@
+# Recorded answers
+
+A project can answer its model calls from files, with no API key, no network and no cost. `corvid new` sets a project up this way, `corvid test` and `corvid eval` use it unless told `--live`, and `corvid.toml` chooses it for `corvid run` and `corvid serve`:
+
+```toml
+[models]
+answers = "recorded"
+```
+
+## Where answers live
+
+One file per prompt, in the project's `answers` directory: `answers/<prompt>.jsonl`. A prompt called `summarize` reads `answers/summarize.jsonl`.
+
+## One answer per line
+
+Each line is a JSON object with two fields:
+
+```json
+{"asked": "Summarize: \"buy milk\"", "answer": {"text": "Buy milk.", "urgent": false}}
+```
+
+- `asked` is the text the prompt sent to the model, after its parameters were filled in. A prompt puts quotes round a `String` it is given, so `"Summarize: {notes}"` with `notes = "buy milk"` asks `Summarize: "buy milk"`.
+- `answer` is the reply, in the form the prompt's return type has as JSON.
+
+Blank lines are ignored. A line that is not such an object is an error naming the file and the line number.
+
+## What `asked` must match
+
+An answer is found by the prompt's name and the text it asked. The text is compared after trimming each line and dropping blank lines at the start and end, so re-indenting a prompt's template keeps its answers. Anything else that changes what the model is asked (a different argument, a reworded template) is a different question and needs its own line.
+
+A prompt with several messages is keyed by its messages: `asked` is then the JSON list of `{"role": ..., "content": ...}`, written as a string. A prompt that sends an image cannot be answered from a file yet; run it with `--live`.
+
+## How each type is written
+
+`answer` uses the public JSON form, the one `T.to_json()` writes and HTTP bodies carry. The full table is in the [JSON reference](stdlib/json.md#public-json-mapping). The common ones:
+
+| Return type | `answer` |
+|---|---|
+| `String` | `"some text"` |
+| `Int`, `Float` | `42`, `0.5` |
+| `Bool` | `true` |
+| `List<T>` | `[..., ...]` |
+| `Option<T>` | the value, or `null` |
+| a record | `{"field": ..., "other": ...}` |
+| a sum type's variant | `{"tag": "variant", "type": "Priority", "variant": "Urgent", "fields": []}` |
+| a variant with fields | the same, with the fields' values in declaration order in `fields` |
+| `Result<T, E>` | `{"tag": "ok", "ok": ...}` or `{"tag": "err", "err": ...}` |
+
+For a sum type only `variant` is required when reading, and `fields` when the variant has any.
+
+## When an answer is missing
+
+A question with no recorded answer stops the run. The message shows the exact question and a line to paste, with the answer's shape already filled in from the prompt's return type:
+
+```text
+prompt `triage` has no recorded answer for what it asked. It asked:
+    Triage this ticket: "the site is down"
+To answer it offline, add this line to `/home/you/desk/answers/triage.jsonl` with the answer you want:
+    {"asked":"Triage this ticket: \"the site is down\"","answer":{"priority":{"fields":[],"tag":"variant","type":"Priority","variant":"Urgent"},"score":0,"summary":"","tags":[]}}
+Or record a model's answer once with `corvid run --live --record`.
+```
+
+Paste the line, edit the values, and run again. The template uses empty text, zeros, empty lists and the first variant of each sum type. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
+
+The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
+
+## Recording from a model
+
+`corvid run --live --record` asks the configured model and appends its answers to these files, so the next run is offline again. Recorded answers are ordinary text: review them and commit them with the project.
+
+## Limits today
+
+- `corvid serve` reads a prompt's file the first time that prompt is asked and keeps it; add an answer and restart the server to pick it up.
+- A prompt that sends an image is not answered from a file.

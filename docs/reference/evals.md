@@ -13,7 +13,7 @@ FAILED: 1 eval regressed against the baseline. If the change is intended, record
 
 ## Answers
 
-- A prompt with no recorded answer for what it asked fails with the command that records one: `corvid run --live --record`.
+- A prompt with no recorded answer for what it asked fails, showing the question, a line to paste into its [answers file](recorded-answers.md), and the command that records one: `corvid run --live --record`.
 - `corvid test --live` asks a model instead. It costs money, so it is written out. A live run's scores are reported but vary, so record a baseline from recorded answers.
 - A `mock` declaration for a prompt still answers before the recorded answers, as in any test.
 

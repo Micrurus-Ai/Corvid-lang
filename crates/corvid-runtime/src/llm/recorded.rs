@@ -136,13 +136,73 @@ impl LlmAdapter for RecordedAnswers {
                     engine: None,
                     device: None,
                 }),
-                None => Err(RuntimeError::Other(format!(
-                    "prompt `{}` has no recorded answer for what it asked; record one with `corvid run --live --record`, which asks a model once and keeps its answer in `{}`",
-                    req.prompt,
-                    Self::file_for(&self.dir, req.prompt).display()
-                ))),
+                None => Err(RuntimeError::Other(missing_answer(req, &asked, &Self::file_for(&self.dir, req.prompt)))),
             }
         })
+    }
+}
+
+/// What to say when a prompt asks something no answer is recorded for:
+/// the exact question, the file, and a line to paste with the answer's
+/// shape filled in from the prompt's return type, or how to record a
+/// model's answer. It used to name the prompt only, so the author had to
+/// work out both the key and the JSON form of the answer.
+fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
+    // Written field by field so the question comes first in every build:
+    // a JSON object's key order depends on a serde_json feature.
+    let answer = req.output_schema.map_or_else(|| serde_json::json!(""), |schema| answer_template(schema, schema, 0));
+    let line = format!("{{\"asked\":{},\"answer\":{answer}}}", serde_json::Value::from(asked));
+    let shown: String = asked.lines().map(|line| format!("    {line}\n")).collect();
+    format!(
+        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}To answer it offline, add this line to `{}` with the answer you want:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.",
+        req.prompt,
+        file.display()
+    )
+}
+
+/// A value of the shape `schema` describes, with empty text, zeros and
+/// the first choice of each alternative: something to edit, in the form
+/// an answer is read in.
+fn answer_template(schema: &serde_json::Value, root: &serde_json::Value, depth: usize) -> serde_json::Value {
+    use serde_json::{json, Value};
+    if depth > 12 {
+        return Value::Null;
+    }
+    let again = |part: &Value| answer_template(part, root, depth + 1);
+    if let Some(fixed) = schema.get("const") {
+        return fixed.clone();
+    }
+    if let Some(first) = schema.get("enum").and_then(Value::as_array).and_then(|choices| choices.first()) {
+        return first.clone();
+    }
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        return reference.strip_prefix("#/").and_then(|path| root.pointer(&format!("/{path}"))).map_or(Value::Null, again);
+    }
+    for alternatives in ["oneOf", "anyOf"] {
+        if let Some(first) = schema.get(alternatives).and_then(Value::as_array).and_then(|choices| choices.first()) {
+            return again(first);
+        }
+    }
+    let kind = match schema.get("type") {
+        Some(Value::String(kind)) => kind.as_str(),
+        Some(Value::Array(kinds)) => kinds.iter().filter_map(Value::as_str).find(|kind| *kind != "null").unwrap_or("null"),
+        _ if schema.get("properties").is_some() => "object",
+        _ => "",
+    };
+    match kind {
+        "object" => {
+            let fields = schema.get("properties").and_then(Value::as_object);
+            Value::Object(fields.into_iter().flatten().map(|(name, field)| (name.clone(), again(field))).collect())
+        }
+        "array" => match schema.get("prefixItems").and_then(Value::as_array) {
+            Some(items) => Value::Array(items.iter().map(again).collect()),
+            None => json!([]),
+        },
+        "string" => json!(""),
+        "integer" => json!(0),
+        "number" => json!(0.0),
+        "boolean" => json!(false),
+        _ => Value::Null,
     }
 }
 
@@ -183,6 +243,61 @@ mod tests {
         assert!(new_question.contains("`summarize`") && new_question.contains("--live --record"), "{new_question}");
         let no_file = answers.call(&request("translate", "Bonjour")).await.unwrap_err().to_string();
         assert!(no_file.contains("translate.jsonl"), "{no_file}");
+    }
+
+    /// A question with no answer is shown, with a line to paste whose
+    /// answer has the prompt's return shape; pasting it answers the
+    /// question (market readiness, item 16).
+    #[tokio::test]
+    async fn a_missing_answer_shows_the_question_and_a_line_to_paste() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "text": { "type": "string" },
+                "urgent": { "type": "boolean" },
+                "score": { "type": ["integer", "null"] },
+                "priority": { "$ref": "#/$defs/Priority" },
+                "tags": { "type": "array", "items": { "type": "string" } }
+            },
+            "$defs": {
+                "Priority": { "oneOf": [
+                    { "type": "object", "properties": {
+                        "tag": { "const": "variant" }, "type": { "const": "Priority" },
+                        "variant": { "const": "Urgent" }, "fields": { "type": "array", "prefixItems": [] }
+                    } },
+                    { "type": "object", "properties": { "variant": { "const": "Low" } } }
+                ] }
+            }
+        });
+        let mut asking = request("summarize", "  Summarize:\n    bread and \"milk\"  ");
+        asking.output_schema = Some(&schema);
+        let answers = RecordedAnswers::new(dir.path());
+        let refused = answers.call(&asking).await.unwrap_err().to_string();
+        assert!(refused.contains("It asked:\n    Summarize:\n    bread and \"milk\"\n"), "{refused}");
+        assert!(refused.contains("summarize.jsonl") && refused.contains("--live --record"), "{refused}");
+
+        // The line to paste is one line of valid JSON in the file's form.
+        // The question comes first, in every build.
+        let line = refused.lines().find(|line| line.trim_start().starts_with("{\"asked\":")).expect("a line to paste").trim();
+        let entry: serde_json::Value = serde_json::from_str(line).expect("valid JSON");
+        assert_eq!(entry["asked"], "Summarize:\nbread and \"milk\"");
+        assert_eq!(
+            entry["answer"],
+            serde_json::json!({
+                "text": "", "urgent": false, "score": 0, "tags": [],
+                "priority": { "tag": "variant", "type": "Priority", "variant": "Urgent", "fields": [] }
+            })
+        );
+
+        // Pasted as it is, it answers that question.
+        std::fs::write(dir.path().join("summarize.jsonl"), format!("{line}\n")).unwrap();
+        let reply = RecordedAnswers::new(dir.path()).call(&asking).await.expect("the pasted line answers it");
+        assert_eq!(reply.value, entry["answer"]);
+
+        // With no return shape to go by, the answer is left as empty text.
+        let plain = answers.call(&request("translate", "Bonjour")).await.unwrap_err().to_string();
+        assert!(plain.contains("{\"answer\":\"\",\"asked\":\"Bonjour\"}") || plain.contains("{\"asked\":\"Bonjour\",\"answer\":\"\"}"), "{plain}");
     }
 
     #[tokio::test]
