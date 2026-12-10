@@ -52,6 +52,11 @@ pub const UNAUTHENTICATED_EXIT: i32 = 4;
 /// the server answers 403 with what the runner printed (NC-2).
 pub const FORBIDDEN_EXIT: i32 = 5;
 
+/// The exit status of a sign-in answer: the runner printed a
+/// `SignInAnswer` as one JSON envelope, whose status, `Location`,
+/// `Set-Cookie`s and body the server relays (native callers NC-3b).
+pub const SIGN_IN_EXIT: i32 = 6;
+
 /// The start of the line on standard error that tells the server the run's
 /// id. The server takes it out of what it logs.
 pub const RUN_LINE: &str = "corvid-run: ";
@@ -74,6 +79,10 @@ struct RouteTable {
 #[derive(Deserialize)]
 struct IdentityEntry {
     role_permissions: HashMap<String, Vec<String>>,
+    /// The program's whole `identity` block, which signing in reads
+    /// (native callers NC-3).
+    #[serde(default)]
+    declaration: Option<corvid_ast::IdentityDecl>,
 }
 
 /// A route's `requires`, as the table carries it.
@@ -153,6 +162,14 @@ fn request() -> &'static Request {
 pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     let table: RouteTable = serde_json::from_str(unsafe { table.as_str() })
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
+    // A sign-in request, or the server's check at start, is answered here
+    // and ends the run (native callers NC-3).
+    if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
+        check_sign_in(&table);
+    }
+    if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
+        answer_sign_in(&table);
+    }
     let var = |name: &str| std::env::var(name).ok();
     let route = var("CORVID_ROUTE")
         .and_then(|text| text.parse::<usize>().ok())
@@ -170,6 +187,85 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     }
     announce_run(&label);
     route as i64
+}
+
+/// What a sign-in request is, as the server hands it to the runner on one
+/// line of standard input: the route, its provider, its raw query, and the
+/// `Host` and `Cookie` headers.
+#[derive(Deserialize)]
+struct SignInRequest {
+    route: String,
+    #[serde(default)]
+    provider: String,
+    /// The raw query string, read as any route's query is.
+    #[serde(default)]
+    query_string: String,
+    #[serde(default)]
+    host: Option<String>,
+    #[serde(default)]
+    cookie: Option<String>,
+}
+
+/// The sign-in context the program's `identity` block and the deployment's
+/// environment give, built as `corvid serve` builds it: from the durable
+/// store under `CORVID_SERVE_DATA_DIR`, with each provider's credentials
+/// read from the environment, refused by name when one is missing.
+fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::context::AuthContext, String> {
+    let identity = table
+        .identity
+        .as_ref()
+        .and_then(|identity| identity.declaration.as_ref())
+        .ok_or_else(|| "this program declares no `identity` block, so it signs no one in".to_string())?;
+    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty())
+        .ok_or_else(|| "signing in keeps sessions under CORVID_SERVE_DATA_DIR, which is not set".to_string())?;
+    crate::sign_in::context::AuthContext::from_identity(identity, Some(std::path::Path::new(data_dir.trim())), false)
+}
+
+/// Build the sign-in context and end the run: 0 when the deployment can sign
+/// people in, else 1 with the reason, so the server refuses to start rather
+/// than fail at the first sign-in.
+fn check_sign_in(table: &RouteTable) -> ! {
+    match sign_in_context(table) {
+        Ok(_) => std::process::exit(0),
+        Err(reason) => {
+            eprintln!("corvid: {reason}");
+            std::process::exit(1)
+        }
+    }
+}
+
+/// Answer one sign-in request through the sign-in answers `corvid serve`
+/// gives (`corvid_runtime::sign_in::answers`), print the answer as one
+/// JSON envelope, and end the run with [`SIGN_IN_EXIT`].
+fn answer_sign_in(table: &RouteTable) -> ! {
+    use crate::sign_in::answers;
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the sign-in request could not be read: {error}")));
+    }
+    let request: SignInRequest = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the sign-in request does not read: {error}")));
+    let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
+    let host = request.host.as_deref();
+    let cookie = request.cookie.as_deref();
+    let answer = match request.route.as_str() {
+        "login" => answers::login(&ctx, &request.provider, host),
+        "callback" => {
+            let mut given = form_pairs(&request.query_string, "invalid_query");
+            let mut take = |name: &str| given.remove(name).and_then(|mut values| (!values.is_empty()).then(|| values.remove(0)));
+            let query = answers::CallbackQuery { code: take("code"), state: take("state"), error: take("error") };
+            answers::callback(&ctx, &request.provider, query, host)
+        }
+        "logout" => answers::logout(&ctx, cookie),
+        "session" => answers::session(&ctx, cookie),
+        other => stop(format!("internal compiler error: no sign-in route `{other}`")),
+    };
+    let envelope = serde_json::to_string(&answer).unwrap_or_else(|error| stop(format!("the sign-in answer does not write: {error}")));
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(envelope.as_bytes());
+    let _ = out.flush();
+    std::process::exit(SIGN_IN_EXIT)
 }
 
 /// The credentials a signed-in route's request carries, on the first line

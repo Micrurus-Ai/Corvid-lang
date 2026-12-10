@@ -43,7 +43,7 @@ pub fn now_ms() -> u64 {
 /// What a sign-in route answers: a status, where to go next, the cookies
 /// to set (each its own `Set-Cookie`, in order), and a body. A server
 /// turns it into its HTTP answer and adds nothing of its own.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SignInAnswer {
     pub status: u16,
     pub location: Option<String>,
@@ -52,11 +52,12 @@ pub struct SignInAnswer {
 }
 
 /// A sign-in answer's body.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SignInBody {
     Empty,
     /// A short sentence, sent as `text/plain`.
-    Text(&'static str),
+    Text(std::borrow::Cow<'static, str>),
     /// Sent as `application/json`.
     Json(serde_json::Value),
 }
@@ -67,7 +68,7 @@ impl SignInAnswer {
     }
 
     fn text(status: u16, text: &'static str) -> Self {
-        Self { body: SignInBody::Text(text), ..Self::status(status) }
+        Self { body: SignInBody::Text(std::borrow::Cow::Borrowed(text)), ..Self::status(status) }
     }
 
     fn json(status: u16, value: serde_json::Value) -> Self {

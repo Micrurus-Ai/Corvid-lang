@@ -47,12 +47,15 @@ pub struct RunnerPolicy {
     pub permissions: Vec<String>,
 }
 
-/// What the program's `identity` block says that the runner needs to
-/// authorize a caller: each role's permissions
-/// (`IdentityDecl::role_permissions`).
+/// What the program's `identity` block says that the runner needs: each
+/// role's permissions (`IdentityDecl::role_permissions`), to authorize a
+/// caller, and the block itself, to sign one in.
 #[derive(Debug, Clone, Default)]
 pub struct RunnerIdentity {
     pub role_permissions: std::collections::BTreeMap<String, Vec<String>>,
+    /// The whole `identity` block, as JSON, which signing a person in reads
+    /// (native callers NC-3): its providers, provisioning and session.
+    pub declaration: serde_json::Value,
 }
 
 /// How a route's body is read (native route handlers NR-2).
@@ -214,6 +217,6 @@ pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentit
             })
         })
         .collect();
-    let identity = identity.map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions }));
+    let identity = identity.map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
     serde_json::json!({ "routes": routes, "identity": identity }).to_string()
 }
