@@ -194,7 +194,7 @@ fn a_list_fields_length_refinement_is_checked() {
         let (result, builder) = decode_picks(json.clone());
         let error = result.expect_err("a list outside its length refinement is refused");
         assert_eq!(error.path, "picks");
-        assert_eq!(error.expected, "a value len_between(1, 2)");
+        assert_eq!(error.expected, "a list of 1 to 2 items");
         assert_eq!(error.found, format!("a list of {length} items"));
         assert!(builder.live.is_empty(), "{json} leaked {:?}", builder.live);
     }

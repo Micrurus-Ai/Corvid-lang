@@ -154,12 +154,16 @@ pub fn field_text_refused(source: &str, name: &str, problem: &str) -> String {
 
 /// Why a value read from request text was refused, from the decoder's
 /// located error: the text as it was sent when one text is at fault
-/// ("`12` is not a value between(1, 10)"), or what the decoder measured
-/// when the whole list is ("a list of 3 items is not a value
-/// len_between(1, 2)"). `corvid serve` and a built server's route runner
-/// both word a refused query, form or path field by it.
+/// ("`12` is not a number between 1 and 10"), or what the decoder
+/// measured when the whole list is ("a list of 3 items is not a list of
+/// 1 to 2 items"). A field left empty is called that ("an empty value is
+/// not text of 1 to 80 characters"), where two backticks would say
+/// nothing to the person who left it blank. `corvid serve` and a built
+/// server's route runner both word a refused query, form or path field
+/// by it.
 pub fn decoded_text_refused(raw: Option<&str>, error: &crate::JsonDecodeError) -> String {
     match raw {
+        Some("") => format!("an empty value is not {}", error.expected),
         Some(raw) => format!("`{raw}` is not {}", error.expected),
         None => format!("{} is not {}", error.found, error.expected),
     }
@@ -174,6 +178,22 @@ pub fn field_cannot_be_text(source: &str, name: &str) -> String {
 #[cfg(test)]
 mod field_texts_tests {
     use super::*;
+
+    #[test]
+    fn a_refused_text_is_worded_for_the_person_who_sent_it() {
+        let error = |expected: &str, found: &str| crate::JsonDecodeError::new("customer", expected, found);
+        let names = error("text of 1 to 80 characters", r#""""#);
+        assert_eq!(decoded_text_refused(Some(""), &names), "an empty value is not text of 1 to 80 characters");
+        assert_eq!(decoded_text_refused(Some("12"), &error("a number between 1 and 10", "12")), "`12` is not a number between 1 and 10");
+        assert_eq!(
+            decoded_text_refused(None, &error("a list of 1 to 2 items", "a list of 3 items")),
+            "a list of 3 items is not a list of 1 to 2 items"
+        );
+        assert_eq!(
+            field_text_refused("form", "customer", &decoded_text_refused(Some(""), &names)),
+            "form param `customer`: an empty value is not text of 1 to 80 characters"
+        );
+    }
     use corvid_types::text_parameters::{QueryFieldShape, TextShape};
 
     #[test]

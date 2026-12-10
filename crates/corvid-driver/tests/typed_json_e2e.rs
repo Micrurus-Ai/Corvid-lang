@@ -86,7 +86,7 @@ agent main() -> String:
     assert_eq!(
         run_text(out),
         "lines[0].quantity | Int | a string\n\
-         lines[0].quantity | a value between(1, 99) | 100\n\
+         lines[0].quantity | a number between 1 and 99 | 100\n\
          id | Int | no value (the field is missing)\n \
          | JSON text | text that ends early, at line 1, column 9"
     );
