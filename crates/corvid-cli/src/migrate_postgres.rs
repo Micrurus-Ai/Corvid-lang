@@ -14,7 +14,7 @@
 //! with the same connector the runtime uses.
 
 use crate::migrate_cmd::{
-    load_migration_state, now_unix_seconds, print_mutation_intent, report_migrations, rollback_migration_path,
+    load_migration_state, now_unix_seconds, report_migrations, rollback_migration_path, Outcome,
     save_migration_state, scan_migration_files, AppliedMigration, MigrationFile, MigrationState,
 };
 use anyhow::{bail, Context, Result};
@@ -46,18 +46,13 @@ pub(crate) fn cmd_migrate(action: &str, dir: &Path, state: &Path, label: &str, c
     let mut tx = client.transaction()?;
     tx.execute("SELECT pg_advisory_xact_lock($1)", &[&MIGRATION_LOCK])?;
     let (mut migration_state, _) = read_history(&mut tx, state)?;
-    let Some(pending_count) = report_migrations(action, dir, state, label, dry_run, &migrations, &migration_state) else {
-        return Ok(1);
-    };
-    if action == "up" && !dry_run {
+    // Apply first, so the report is the state the command left.
+    let outcome = Outcome::before(action, dry_run, dir, label, &migrations, &migration_state);
+    if outcome.applies() {
         apply_pending(&mut tx, &migrations, &mut migration_state)?;
         commit_history(tx, &migration_state, state)?;
-        println!("state_updated: true");
-    } else {
-        println!("state_updated: false");
     }
-    print_mutation_intent(action, dry_run, pending_count);
-    Ok(0)
+    Ok(outcome.report(state, &migrations, &migration_state))
 }
 
 /// `corvid migrate down` against a Postgres database.

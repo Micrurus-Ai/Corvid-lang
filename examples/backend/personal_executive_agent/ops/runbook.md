@@ -615,9 +615,10 @@ corvid migrate status --dir migrations --database data/pea.sqlite \
   --state data/pea-migrations.json
 ```
 
-Prints counts, then one line per migration file:
+Prints one sentence, then counts, then one line per migration file:
 
 ```
+data/pea.sqlite is up to date: 5 migrations applied, none pending
 applied_count: 5
 pending_count: 0
 drift_count: 0
