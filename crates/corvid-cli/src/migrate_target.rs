@@ -20,9 +20,21 @@ pub(crate) struct MigrateRequest<'a> {
     pub dry_run: bool,
 }
 
-pub(crate) fn run(request: MigrateRequest<'_>, database: &Path, program: Option<&Path>) -> Result<u8> {
-    let Some(program) = program else {
-        return run_sqlite(&request, database);
+/// The SQLite file a program with no `database` block keeps its stores
+/// in, which `corvid migrate` runs against when nothing names another.
+const DEFAULT_DATABASE: &str = "target/corvid.sqlite";
+
+pub(crate) fn run(request: MigrateRequest<'_>, database: Option<&Path>, program: Option<&Path>) -> Result<u8> {
+    // Neither named: inside a project whose program declares a database,
+    // that is the one meant. `corvid migrate up` used to run against the
+    // default file there, find no migrations and report success, while
+    // the program's own database stayed empty.
+    let project = match (program, database) {
+        (None, None) => project_program_with_a_database(),
+        _ => None,
+    };
+    let Some(program) = program.or(project.as_deref()) else {
+        return run_sqlite(&request, database.unwrap_or(Path::new(DEFAULT_DATABASE)));
     };
     let source = std::fs::read_to_string(program).with_context(|| format!("cannot read `{}`", program.display()))?;
     let databases = match corvid_driver::declared_databases(&source, program) {
@@ -51,6 +63,18 @@ pub(crate) fn run(request: MigrateRequest<'_>, database: &Path, program: Option<
             }
             Ok(status)
         }
+    }
+}
+
+/// The project's program, when the command is run inside a project and
+/// that program declares a `database` (or does not compile, so that the
+/// reason is shown instead of another database being used).
+fn project_program_with_a_database() -> Option<PathBuf> {
+    let program = crate::project_source::resolve_project_source(None).ok()?;
+    let source = std::fs::read_to_string(&program).ok()?;
+    match corvid_driver::declared_databases(&source, &program) {
+        Ok(databases) if databases.is_empty() => None,
+        _ => Some(program),
     }
 }
 
