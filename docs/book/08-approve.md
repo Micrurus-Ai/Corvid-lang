@@ -207,20 +207,129 @@ One form is narrowed for now: methods that change a list in place
 `approve` is compile-time only. There is no runtime `approve` machinery
 to bypass — the binary either carries the proof or it doesn't.
 
-## With human approval
+## A person approves it: approval on a route
 
-For workflows where a human approves a specific run (not just the code
-path), use `await_approval`:
+Everything above is checked when the program is compiled. This section is about the moment it runs: a request arrives, it reaches an `approve`, and it must wait until a person says yes.
 
-```corvid-fragment
-agent main() -> String:
-    await_approval RefundDecision(amount: 50.0, customer: "cust_123")
-    approve Refund(50.0, "cust_123")
-    return refund(50.0, "cust_123")
+An `approve` does not need a tool. It can guard a write of your own. Here a help desk closes a ticket as refunded, and that must not happen until a manager approves it:
+
+```corvid
+database desk:
+    engine: sqlite
+    location: "desk.sqlite"
+
+table Ticket in desk:
+    key id: Int
+    customer: String
+    message: String
+    priority: String
+    status: String
+
+type CloseRequest:
+    id: Int
+
+agent open_one() -> String:
+    return match Ticket.insert(Ticket(1, "Ada", "Charged twice", "Urgent", "open")):
+        Ok(saved) -> "opened"
+        Err(_) -> "exists"
+
+agent close_as_refunded(id: Int) -> String:
+    approve CloseAsRefunded(id)
+    return match Ticket.get(id):
+        None -> "no such ticket"
+        Some(ticket) -> match Ticket.save(Ticket { status: "refunded", ..ticket }):
+            Ok(saved) -> "Ticket " + saved.id.to_string() + " refunded"
+            Err(_) -> "Could not close the ticket"
+
+identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("helpdesk")
+    roles:
+        helper: "tickets.use"
+        manager: "approvals.decide"
+
+traces: none
+
+server helpdesk:
+    route POST "/open" -> json String:
+        return open_one()
+
+    @approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+    route POST "/refund" body CloseRequest -> json String requires authenticated:
+        return close_as_refunded(body.id)
+
+    route GET "/status" -> json String:
+        return match Ticket.get(1):
+            None -> "none"
+            Some(ticket) -> ticket.status
 ```
 
-`await_approval` pauses the run, persists state, and resumes when an
-operator approves through the approval product surface (Phase 39).
+Four things make the wait possible, and the compiler asks for each one by name if it is missing.
+
+- **`approve CloseAsRefunded(id)`** marks the point that needs a person. The lines after it do not run until the request is approved.
+- **`requires authenticated`** on the route. An approval records who asked, so the caller must be signed in.
+- **The `identity` block** says how people sign in and which roles exist. A role that may decide approvals grants `approvals.decide`.
+- **`@approval(...)`** on the route is the policy. Each value is a decision, so none has a default:
+
+| Value | What it decides |
+| --- | --- |
+| `role:` | Who may approve. The role must be declared and grant `approvals.decide`. |
+| `expires_ms:` | How long a request waits before it expires unapproved. `900000` is fifteen minutes. |
+| `risk:` | A label of your own for what kind of action this is, recorded with each request. |
+| `data:` | A label of your own for the kind of data it touches, recorded with each request. |
+| `max_cost_usd:` | The cost limit recorded with each request. `$0.0` for an action that spends nothing. |
+| `irreversible:` | Whether the action can be undone, recorded with each request. |
+
+### Try it on your own computer
+
+Signing in normally needs an account with a provider. To try the program without one, start it with `--dev-sign-in`, which adds a page where you sign in as any name with any declared role. It works only on this computer.
+
+```sh
+corvid migrate plan main.cor
+corvid migrate up --program main.cor
+corvid serve main.cor --dev-sign-in
+```
+
+The server lists what it serves, with the route marked:
+
+```text
+  POST   /refund  (approval-gated -> 202 + queued)
+  GET    /auth/dev                   -> development sign-in page
+```
+
+Open `/auth/dev` and sign in as `hana` with the role `helper`. Then ask for the refund. A request that changes something carries the CSRF token from the `corvid_csrf` cookie in an `X-CSRF-Token` header; a form made with `form_for` sends it for you.
+
+The answer is not the result. It is a receipt:
+
+```text
+HTTP/1.1 202 Accepted
+
+{"approval_id":"serve-1796927831960681615-0","status":"pending","poll":"/__approvals/serve-1796927831960681615-0", ...}
+```
+
+The ticket is still open. Hana cannot approve her own request, because she is not a manager:
+
+```text
+HTTP/1.1 403 Forbidden
+
+{"error":"reviewer lacks the approval's required role"}
+```
+
+Sign in again in another browser as `mo` with the role `manager`. `GET /__approvals` lists what is waiting, with who asked. `POST /__approvals/<id>/approve` approves it, and the held request then runs to its end:
+
+```text
+HTTP/1.1 200 OK
+
+{"result":"Ticket 1 refunded","status":"approved"}
+```
+
+`POST /__approvals/<id>/deny` refuses it instead, and the ticket stays open.
+
+Pending approvals are kept in memory unless `CORVID_SERVE_DATA_DIR` names a directory. Without it a restart loses them, and the server says so when it starts.
+
+Not yet: there is no page for the approver. Approving is a request to the endpoints above, or `corvid approvals approve`. A page of pending approvals is planned.
 
 ## Adversarial coverage
 
