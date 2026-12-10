@@ -37,7 +37,12 @@ pub(crate) struct ConstantFindings {
 /// Evaluate each largest constant expression of `ir`'s own file that
 /// calls a calc. `source` is that file's text, quoted in the messages.
 pub(crate) fn evaluate_constant_calls(ir: &IrFile, source: &str) -> ConstantFindings {
-    let calcs: HashSet<DefId> = ir.agents.iter().filter(|agent| agent.pure_fn).map(|agent| agent.id).collect();
+    // What runs a calc when it is evaluated: a calc, and a record or
+    // variant type with a field refined by one, whose construction runs
+    // the rule (calc refinements).
+    let ruled = |fields: &[corvid_ir::IrField]| fields.iter().any(|field| field.refinement.as_ref().is_some_and(|r| r.calc().is_some()));
+    let ruled_types = ir.types.iter().filter(|ty| ruled(&ty.fields) || ty.variants.iter().any(|variant| ruled(&variant.fields))).map(|ty| ty.id);
+    let calcs: HashSet<DefId> = ir.agents.iter().filter(|agent| agent.pure_fn).map(|agent| agent.id).chain(ruled_types).collect();
     let mut findings = ConstantFindings::default();
     if calcs.is_empty() {
         return findings;
@@ -98,6 +103,7 @@ pub(crate) fn evaluate_constant_calls(ir: &IrFile, source: &str) -> ConstantFind
             // What the expression does every time it runs.
             InterpErrorKind::Arithmetic(_)
             | InterpErrorKind::RefinementViolated { .. }
+            | InterpErrorKind::RuleRefused { .. }
             | InterpErrorKind::ArgumentOutOfRange { .. }
             | InterpErrorKind::IndexOutOfBounds { .. } => findings.errors.push(Diagnostic {
                 origin: None,
@@ -132,7 +138,7 @@ fn constness(expr: &IrExpr, calcs: &HashSet<DefId>) -> Option<bool> {
             }
             true
         }
-        IrExprKind::Call { kind: IrCallKind::StructConstructor { .. } | IrCallKind::EnumConstructor { .. }, .. } => false,
+        IrExprKind::Call { kind: IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. }, .. } => calcs.contains(def_id),
         // Builtin methods are pure. The few that read who is calling, or
         // are built to be slow, are never evaluated here.
         IrExprKind::BuiltinMethod { kind, .. } => {

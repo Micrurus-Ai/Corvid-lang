@@ -25,6 +25,12 @@ pub enum NotNativeReason {
     },
     /// An `atomic:` block (B09 P7a), which groups table writes.
     AtomicBlock,
+    /// A field or parameter refined by a calc (calc refinements). Native
+    /// code does not run the rule yet, and never builds a value unchecked.
+    CalcRefinement {
+        slot: String,
+        calc: String,
+    },
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
@@ -198,6 +204,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::TableOperation { table } => write!(
                 f,
                 "program reads or writes table `{table}` - table operations run on the interpreter until native tables land (B09 P6)"
+            ),
+            Self::CalcRefinement { slot, calc } => write!(
+                f,
+                "`{slot}` is refined by the calc `{calc}`, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,
@@ -445,6 +455,16 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
 }
 
 fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_runner: bool) -> Result<(), NotNativeReason> {
+    // A rule a tier cannot run refuses the program for that tier.
+    for ty in &ir.types {
+        let fields = ty.fields.iter().map(|field| (ty.name.as_str(), field));
+        let payloads = ty.variants.iter().flat_map(|variant| variant.fields.iter().map(move |field| (variant.name.as_str(), field)));
+        for (owner, field) in fields.chain(payloads) {
+            if let Some(rule) = field.refinement.as_ref().and_then(corvid_ast::Refinement::calc) {
+                return Err(NotNativeReason::CalcRefinement { slot: format!("{owner}.{}", field.name), calc: rule.name.clone() });
+            }
+        }
+    }
     // A built server's route runner verifies a route handler's `actor`
     // against the session store before the handler runs (native callers
     // NC-2), so that parameter is not refused as an unchecked `Caller`.

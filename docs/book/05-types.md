@@ -503,6 +503,44 @@ outside the program cannot hand on a value its column forbids. Native
 code checks refinements the same way and stops with the same message,
 so a refined program compiles with `corvid build`.
 
+### A calc as the rule
+
+A range covers numbers and lengths. For any other rule, name a `calc`
+that takes the value and returns `Bool`, and say what a person should
+be told when a value is refused:
+
+```corvid
+calc valid_sku(s: String) -> Bool:
+    return s.starts_with("SKU-") and s.length() == 10
+
+type Order:
+    sku: String where valid_sku else "Use the format SKU-123456"
+
+agent order_for(sku: String) -> Order:
+    return Order(sku)
+```
+
+Every `Order` built in code has a valid `sku`. A refused value stops
+the run with the field, your message and the value:
+
+```text
+`Order.sku`: Use the format SKU-123456 (this value is "sku 1", which `valid_sku` refuses)
+```
+
+Without `else`, the message names the rule: "`Order.sku` must satisfy
+`valid_sku`". A constant that breaks the rule is a compile error. The
+rule is an ordinary calc, so it is tested with `test` and can be called
+from code.
+
+A calc rule is being built tier by tier, and where a tier cannot run
+the rule yet it refuses the program and says so; it never skips the
+rule. Today it holds wherever the interpreter builds a value. Until the
+next slices land: a native build refuses a program with a calc rule
+(use `corvid run --target interp`); a value of such a type cannot be
+read from JSON (a request body, a form, a tool call, a model's reply);
+a parameter takes a range but not a calc; and the calc must be declared
+in the same module as the type.
+
 ### Refined parameters
 
 A parameter takes the refinement a field takes, after its type:

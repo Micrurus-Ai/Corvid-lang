@@ -57,7 +57,7 @@ fn a_plan_reads_back_exactly_as_written() {
     for (a, b) in read.types.iter().zip(&plan.types) {
         assert_eq!((a.id, &a.name), (b.id, &b.name));
         let fields = |t: &IrType| t.fields.iter().chain(t.variants.iter().flat_map(|v| &v.fields))
-            .map(|f| (f.name.clone(), f.ty.clone(), f.refinement)).collect::<Vec<_>>();
+            .map(|f| (f.name.clone(), f.ty.clone(), f.refinement.clone())).collect::<Vec<_>>();
         assert_eq!(fields(a), fields(b));
         assert_eq!(a.variants.iter().map(|v| &v.name).collect::<Vec<_>>(), b.variants.iter().map(|v| &v.name).collect::<Vec<_>>());
     }

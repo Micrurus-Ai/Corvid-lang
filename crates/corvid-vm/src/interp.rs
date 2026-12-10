@@ -24,6 +24,7 @@ mod replay;
 #[path = "interp/run_validate.rs"]
 mod run_validate;
 mod constant_eval;
+mod calc_rules;
 #[path = "interp/parallel_arms.rs"]
 mod parallel_arms;
 #[path = "interp/stmt.rs"]
@@ -1030,7 +1031,7 @@ impl<'ir> Interpreter<'ir> {
                 if let Some(record) = self.types_by_id.get(def_id).copied() {
                     for (name, value) in &out {
                         if let Some(field) = record.fields.iter().find(|f| f.name == *name) {
-                            hold_refinement(type_name, field, value, expr.span)?;
+                            self.hold_field(type_name, field, value, expr.span).await?;
                         }
                     }
                 }
@@ -2713,7 +2714,7 @@ impl<'ir> Interpreter<'ir> {
                     ));
                 }
                 for (field, value) in variant.fields.iter().zip(&arg_values) {
-                    hold_refinement(&variant.name, field, value, span)?;
+                    self.hold_field(&variant.name, field, value, span).await?;
                 }
                 Ok(ExprFlow::Value(Value::Enum(crate::value::EnumValue::new(
                     ir_type.id,
@@ -2746,7 +2747,7 @@ impl<'ir> Interpreter<'ir> {
                     ));
                 }
                 for (field, value) in ir_type.fields.iter().zip(&arg_values) {
-                    hold_refinement(&ir_type.name, field, value, span)?;
+                    self.hold_field(&ir_type.name, field, value, span).await?;
                 }
                 let fields: Vec<(String, Value)> = ir_type
                     .fields
