@@ -85,7 +85,9 @@ async fn division_by_zero_is_a_runtime_error() {
 
 #[tokio::test]
 async fn integer_overflow_is_a_runtime_error() {
-    let src = "agent oops() -> Int:\n    return 9223372036854775807 + 1\n";
+    // One operand is a name: the same sum written as constants is a
+    // compile error.
+    let src = "agent oops() -> Int:\n    most = 9223372036854775807\n    return most + 1\n";
     let ir = ir_of(src);
     let rt = empty_runtime();
     let err = run_agent(&ir, "oops", vec![], &rt).await.unwrap_err();
@@ -398,7 +400,9 @@ async fn boolean_chains_call_each_operand_in_order_until_the_result_is_known() {
             .map(|index| format!("mark(trace, {index}, {})", !stop))
             .collect();
         terms.push(format!("mark(trace, 24, {stop})"));
-        terms.push("(1 / 0 == 0)".to_owned());
+        // A name for the divisor: constant arithmetic that cannot
+        // succeed is a compile error, and this must compile and never run.
+        terms.push("(1 / zero == 0)".to_owned());
         let chain = terms.join(&format!(" {operator} "));
         let source = format!(
             "agent mark(trace: List<Int>, index: Int, flag: Bool) -> Bool:
@@ -407,6 +411,7 @@ async fn boolean_chains_call_each_operand_in_order_until_the_result_is_known() {
 
 agent main() -> List<Int>:
     trace: List<Int> = []
+    zero = 0
     result = {chain}
     if result == {stop}:
         return trace

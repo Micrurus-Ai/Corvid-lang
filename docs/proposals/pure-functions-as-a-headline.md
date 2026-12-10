@@ -55,6 +55,8 @@ A calc called with constant arguments is evaluated during compilation, under a s
 
 Proof: tests for overflow, refinement failures through calcs, and the step limit.
 
+Built so far (2026-12-10): constant `Int` arithmetic. `+ - * / %` on literals is evaluated while checking, by the one function the interpreter runs (`corvid_ast::checked_int_arith`); a fault is `E0268`, and refinement checks see the value. Names and calc calls are not followed yet.
+
 ## Phase 4: promises the compiler checks (`ensures`)
 
 ```corvid

@@ -14,6 +14,11 @@ pub enum TypeErrorKind {
     /// `Search("dune", 500)` where `limit: Int where between(1, 50)`.
     RefinementOutOfRange { type_name: String, field: String, refinement: String, value: String },
 
+    /// `Int` arithmetic on constants that can never succeed:
+    /// `9223372036854775807 + 1`, `total = 10 / 0`. It was found only
+    /// when the line ran.
+    ConstantArithmeticFault { left: i64, operator: &'static str, right: i64, fault: corvid_ast::IntArithFault },
+
     /// A pattern names a conflict case the matched value can never be:
     /// `Err(Changed(_))` on an `insert`, which only returns `Taken`.
     ImpossibleConflictCase { case: String, possible: String },
@@ -857,6 +862,7 @@ impl TypeErrorKind {
             Self::NonExhaustiveMatch { .. } => "E0401",
             Self::LiveDeclarationInvalid { .. } => "E0701",
             Self::RefinementOutOfRange { .. } => "E0402",
+            Self::ConstantArithmeticFault { .. } => "E0268",
             Self::ImpossibleConflictCase { .. } => "E0210",
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
@@ -1039,6 +1045,12 @@ impl TypeErrorKind {
             }
             Self::LiveDeclarationInvalid { path, problem } => {
                 format!("`live \"{path}\"` {problem}")
+            }
+            Self::ConstantArithmeticFault { left, operator, right, fault } => {
+                format!("`{left} {operator} {right}` can never succeed: it is {}", match fault {
+                    corvid_ast::IntArithFault::Overflow => "integer overflow, a result that does not fit in an `Int`",
+                    other => other.describe(),
+                })
             }
             Self::RefinementOutOfRange { type_name, field, refinement, value } => {
                 format!("`{type_name}.{field}` must be {refinement}, but this value is {value}")
@@ -1768,6 +1780,10 @@ impl TypeErrorKind {
                 "places is the number of digits after the point, from 0 to 28".into(),
             ),
             Self::DecimalDivisionByZero => Some("divide by a non-zero value".into()),
+            Self::ConstantArithmeticFault { fault: corvid_ast::IntArithFault::Overflow, .. } => Some(
+                "an `Int` holds -9223372036854775808 to 9223372036854775807; use a `Decimal` for a larger exact number, or mark the agent `@wrapping` if the arithmetic is meant to wrap".into(),
+            ),
+            Self::ConstantArithmeticFault { .. } => Some("divide by a non-zero value".into()),
             Self::UnknownTimeZone { suggestion: Some(suggestion), .. } => Some(format!("did you mean `{suggestion}`?")),
             Self::UnknownTimeZone { suggestion: None, .. } => Some(
                 "use an IANA zone name such as `Europe/Berlin` or `America/New_York`; for a name chosen at run time, use `parse_time_zone()`".into(),

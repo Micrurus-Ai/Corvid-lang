@@ -110,6 +110,8 @@ impl<'a> Checker<'a> {
         let tainted = matches!(lt, Type::Tainted(_)) || matches!(rt, Type::Tainted(_));
         let lt = lt.bare().clone();
         let rt = rt.bare().clone();
+        // Arithmetic on constants that can never succeed (calc Phase 3).
+        self.check_constant_int_arithmetic(op, l, r, &lt, &rt, span);
 
         // A side of a comparison written only as literals takes the other
         // side's type, as an annotated binding gives one its type:

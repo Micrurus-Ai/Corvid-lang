@@ -87,7 +87,10 @@ agent main() -> Int:
 #[test]
 fn overflow_on_add_is_parity_error() {
     assert_parity_overflow(
-        "agent oops() -> Int:\n    return 9223372036854775807 + 1\n",
+        // One operand is a name: constant arithmetic that cannot succeed
+        // is a compile error (`constant_arithmetic.rs` in corvid-driver),
+        // and these tests are about what runs.
+        "agent oops() -> Int:\n    most = 9223372036854775807\n    return most + 1\n",
     );
 }
 
@@ -118,13 +121,13 @@ agent calc() -> Int:
 #[test]
 fn division_by_zero_is_parity_error() {
     assert_parity_overflow(
-        "agent oops() -> Int:\n    return 10 / (3 - 3)\n",
+        "agent oops() -> Int:\n    zero = 3 - 3\n    return 10 / zero\n",
     );
 }
 
 #[test]
 fn modulo_by_zero_is_parity_error() {
     assert_parity_overflow(
-        "agent oops() -> Int:\n    return 10 % (3 - 3)\n",
+        "agent oops() -> Int:\n    zero = 3 - 3\n    return 10 % zero\n",
     );
 }

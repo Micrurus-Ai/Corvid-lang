@@ -12,7 +12,7 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn invalid_form(span: Span) -> InterpError {
+pub(super) fn invalid_form(span: Span) -> InterpError {
     InterpError::new(InterpErrorKind::Other("form requires a declared route or action and a record of form fields".into()), span)
 }
 
@@ -105,35 +105,94 @@ fn edit_fields(html: &mut String, initial: &Value, types: &HashMap<DefId, &IrTyp
     let Value::Struct(values) = initial else { return Err(invalid_form(span)) };
     let record = types.get(&values.type_id()).ok_or_else(|| invalid_form(span))?;
     for field in &record.fields {
-        let name = escape(&field.name);
-        write!(html, "<label>{}", name.replace('_', " ")).unwrap();
-        match values.get_field(&field.name).ok_or_else(|| invalid_form(span))? {
-            Value::String(s) => write!(html, "<input name=\"{name}\" value=\"{}\">", escape(&s)).unwrap(),
-            Value::Int(n) => write!(html, "<input required type=\"number\" step=\"1\" name=\"{name}\" value=\"{n}\">").unwrap(),
-            Value::Float(n) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\" value=\"{n}\">").unwrap(),
-            Value::Bool(b) => {
-                write!(html, "<select name=\"{name}\">").unwrap();
-                for value in [true, false] {
-                    let selected = if value == b { " selected" } else { "" };
-                    write!(html, "<option{selected}>{value}</option>").unwrap();
-                }
-                html.push_str("</select>");
-            }
-            // A type of plain variants: one option per variant, by name.
-            Value::Enum(e) => {
-                let choice = types.get(&e.type_id()).ok_or_else(|| invalid_form(span))?;
-                write!(html, "<select name=\"{name}\">").unwrap();
-                for variant in &choice.variants {
-                    let selected = if variant.name == e.variant_name() { " selected" } else { "" };
-                    write!(html, "<option{selected}>{}</option>", escape(&variant.name)).unwrap();
-                }
-                html.push_str("</select>");
-            }
-            _ => return Err(invalid_form(span)),
-        }
-        html.push_str("</label>");
+        let value = values.get_field(&field.name).ok_or_else(|| invalid_form(span))?;
+        control(html, &field.name, Some(&value), &field.ty, types, span)?;
     }
     Ok(())
+}
+
+/// `form_for(target, label)`: the form for `record` with nothing filled
+/// in. A route's form opens as [`render`] opens it and an action's as
+/// [`render_action`] does; the controls come from the record's declared
+/// fields, so no value of the record is needed. A record with a refined
+/// field has no valid empty value, and still has a blank form.
+pub(super) fn render_blank(
+    target: &str,
+    record: DefId,
+    label: &str,
+    for_action: bool,
+    types: &HashMap<DefId, &IrType>,
+    span: Span,
+) -> Result<Value, InterpError> {
+    let mut html = if for_action {
+        action_form_open(target)
+    } else {
+        let (method, path) = target.split_once(' ').ok_or_else(|| invalid_form(span))?;
+        format!("<form method=\"{}\" action=\"{}\">", escape(method), escape(path))
+    };
+    let record = types.get(&record).ok_or_else(|| invalid_form(span))?;
+    for field in &record.fields {
+        control(&mut html, &field.name, None, &field.ty, types, span)?;
+    }
+    write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
+    Ok(Value::String(html.into()))
+}
+
+/// One labelled control for a field of type `ty`: holding `value`, or
+/// blank. The one place a field becomes a control, for both forms.
+///
+/// A blank number, `Bool` or variant has no empty value to send, so its
+/// control is `required`, and a blank choice opens on an empty option
+/// that cannot be chosen, so no value is picked on the person's behalf.
+/// Blank text is sent as written; the server checks it as any input.
+fn control(
+    html: &mut String,
+    field: &str,
+    value: Option<&Value>,
+    ty: &corvid_types::Type,
+    types: &HashMap<DefId, &IrType>,
+    span: Span,
+) -> Result<(), InterpError> {
+    use corvid_types::Type;
+    let name = escape(field);
+    write!(html, "<label>{}", name.replace('_', " ")).unwrap();
+    let truth = ["true".to_string(), "false".to_string()];
+    let variants = |id: &DefId| -> Result<Vec<String>, InterpError> {
+        let declared = types.get(id).filter(|declared| !declared.variants.is_empty()).ok_or_else(|| invalid_form(span))?;
+        Ok(declared.variants.iter().map(|variant| variant.name.clone()).collect())
+    };
+    match (value, ty) {
+        // Holding a value: the value says what it is.
+        (Some(Value::String(s)), _) => write!(html, "<input name=\"{name}\" value=\"{}\">", escape(s)).unwrap(),
+        (Some(Value::Int(n)), _) => write!(html, "<input required type=\"number\" step=\"1\" name=\"{name}\" value=\"{n}\">").unwrap(),
+        (Some(Value::Float(n)), _) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\" value=\"{n}\">").unwrap(),
+        (Some(Value::Bool(b)), _) => choice(html, &name, &truth, Some(&b.to_string())),
+        // A type of plain variants: one option per variant, by name.
+        (Some(Value::Enum(e)), _) => choice(html, &name, &variants(&e.type_id())?, Some(e.variant_name())),
+        // Blank: the field's declared type says what it is.
+        (None, Type::String) => write!(html, "<input name=\"{name}\">").unwrap(),
+        (None, Type::Int) => write!(html, "<input required type=\"number\" step=\"1\" name=\"{name}\">").unwrap(),
+        (None, Type::Float) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\">").unwrap(),
+        (None, Type::Bool) => choice(html, &name, &truth, None),
+        (None, Type::Struct(id)) => choice(html, &name, &variants(id)?, None),
+        _ => return Err(invalid_form(span)),
+    }
+    html.push_str("</label>");
+    Ok(())
+}
+
+/// A choice among `options`, opened on `chosen`, or on nothing: an empty
+/// first option that cannot be chosen, in a control that must be.
+fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str>) {
+    match chosen {
+        Some(_) => write!(html, "<select name=\"{name}\">").unwrap(),
+        None => write!(html, "<select required name=\"{name}\"><option value=\"\" selected disabled></option>").unwrap(),
+    }
+    for option in options {
+        let selected = if chosen == Some(option.as_str()) { " selected" } else { "" };
+        write!(html, "<option{selected}>{}</option>", escape(option)).unwrap();
+    }
+    html.push_str("</select>");
 }
 
 pub(super) fn browser_fields(
