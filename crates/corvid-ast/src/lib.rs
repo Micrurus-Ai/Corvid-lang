@@ -9,6 +9,7 @@
 pub mod decl;
 pub mod effect;
 pub mod expr;
+pub mod int_arith;
 pub mod model_capability;
 mod model_methods;
 pub mod model_price;
@@ -24,6 +25,7 @@ pub mod visit;
 pub use decl::*;
 pub use effect::*;
 pub use expr::*;
+pub use int_arith::{checked_int_arith, IntArithFault};
 /// The kinds of outage a `try ... else failure -> ...` fallback tells
 /// apart; defined beside the trace that records them.
 pub use corvid_trace_schema::FailureKind;

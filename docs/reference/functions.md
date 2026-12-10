@@ -116,6 +116,8 @@ For worked examples, see [Function usage notes and examples](function-usage.md),
 - `range(start: Int, end: Int) -> List<Int>`
 - `form_for(target: String, initial: Record, submit_label: String) -> String`
 - `form_for(action, initial: Record, submit_label: String) -> String`
+- `form_for(target: String, submit_label: String) -> String`
+- `form_for(action, submit_label: String) -> String`
 - `button_for(action, value, submit_label: String) -> String`
 - `Ok(value: T) -> Result<T, E>`
 - `Err(error: E) -> Result<T, E>`

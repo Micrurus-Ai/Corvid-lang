@@ -194,6 +194,7 @@ struct Lowerer<'a> {
     current_module: Option<&'a ResolvedModule>,
     imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
     stream_views: &'a HashMap<Span, String>,
+    blank_forms: &'a HashMap<Span, DefId>,
     imported_calls: &'a HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7b): every value-expression
     /// span the typechecker flagged (`Checked.grounded_coercion_sites`)
@@ -275,6 +276,7 @@ impl<'a> Lowerer<'a> {
             current_module,
             imported_def_ids,
             stream_views: &checked.stream_views,
+            blank_forms: &checked.blank_forms,
             imported_calls: &checked.imported_calls,
             grounded_coercion_sites: &checked.grounded_coercion_sites,
             type_refs: &checked.type_refs,
@@ -2481,6 +2483,21 @@ impl<'a> Lowerer<'a> {
                         receiver: Box::new(receiver),
                         args: lowered,
                     };
+                }
+                // `form_for(target, label)`: a blank form, drawn from the
+                // input record the checker resolved for this call.
+                Some(Binding::BuiltIn(BuiltIn::FormFor)) if args.len() == 2 && self.blank_forms.contains_key(&name.span) => {
+                    let record = self.blank_forms[&name.span];
+                    let record = IrExpr { kind: IrExprKind::Literal(IrLiteral::Int(i64::from(record.0))), ty: Type::Int, span: name.span };
+                    let (kind, receiver) = match self.action_named(&args[0]) {
+                        Some(agent) => {
+                            let path = format!("{}{}", corvid_types::action_input::ACTIONS_PATH, agent.name.name);
+                            let path = IrExpr { kind: IrExprKind::Literal(IrLiteral::String(path)), ty: Type::String, span: args[0].span() };
+                            (corvid_types::BuiltinMethodKind::BlankActionForm, path)
+                        }
+                        None => (corvid_types::BuiltinMethodKind::BlankRouteForm, self.lower_expr(&args[0])),
+                    };
+                    return IrExprKind::BuiltinMethod { kind, receiver: Box::new(receiver), args: vec![record, self.lower_expr(&args[1])] };
                 }
                 Some(Binding::BuiltIn(BuiltIn::FormFor)) if args.len() == 3 => {
                     return IrExprKind::BuiltinMethod {

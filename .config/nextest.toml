@@ -9,7 +9,8 @@
 shared-build-dir = { max-threads = 1 }
 
 [[profile.default.overrides]]
-# build_server: a generated server wrapper. cdylib_catalog: a catalog
-# cdylib. trace_record: native programs it records and replays.
-filter = 'binary(build_server) | binary(cdylib_catalog) | binary(trace_record)'
+# build_server and native_routes: a generated server wrapper, each test
+# from its own program. cdylib_catalog: a catalog cdylib. trace_record:
+# native programs it records and replays.
+filter = 'binary(build_server) | binary(native_routes) | binary(cdylib_catalog) | binary(trace_record)'
 test-group = 'shared-build-dir'

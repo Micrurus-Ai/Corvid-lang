@@ -32,6 +32,9 @@ agent board_controls(card: Int) -> String:
     move = form_for(move_card, MoveCard(card, Done, 0), "Move")
     archive = button_for(archive_card, card, "Archive")
     return move + archive
+
+agent new_move() -> String:
+    return form_for(move_card, "Move a card")
 "#;
 
 fn write(dir: &std::path::Path, name: &str, source: &str) -> std::path::PathBuf {
@@ -50,6 +53,8 @@ fn an_action_is_found_in_its_form_and_its_assistant_exposure() {
     assert!(uses.contains(&(UseKind::AssistantExposure, "action move_card")), "{callers:#?}");
     let form = callers.iter().find(|c| c.use_kind == UseKind::Form).unwrap();
     assert_eq!(form.line, 27, "{form:?}");
+    // A blank form, with no values, is a use of the action all the same.
+    assert!(uses.contains(&(UseKind::Form, "agent new_move")), "{callers:#?}");
 
     let archive = callers_of(BOARD, &main, "archive_card").unwrap();
     assert_eq!(archive.iter().map(|c| c.use_kind).collect::<Vec<_>>(), [UseKind::Button], "{archive:#?}");

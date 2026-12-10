@@ -223,13 +223,18 @@ jobs:
 
       # The generated container runs on Debian 12. Link its release binary
       # against the same glibc and Python ABI on both Linux architectures,
-      # on the workspace's declared Rust (the script says why).
+      # with the Rust named below (the script says why).
       - name: Build Linux distribution on Bookworm
         if: runner.os == 'Linux'
         env:
           CORVID_BUILD_SHA: ${{ needs.prepare.outputs.short_sha }}
           CORVID_BUILD_DATE: ${{ needs.prepare.outputs.commit_date }}
           CORVID_RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          # The Rust the Linux binaries are built with. It was the
+          # workspace's declared minimum while that was 1.98; the minimum
+          # is now lower, and a release keeps the newer compiler. Raise it
+          # deliberately, with a release.
+          CORVID_RELEASE_RUST: "1.98"
         run: install/build_linux_release.sh ${{ matrix.target }}
 
       - name: Verify an executable linked to a Rust tool
