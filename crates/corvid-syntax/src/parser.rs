@@ -229,7 +229,12 @@ impl<'a> Parser<'a> {
             other => Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
                     got: describe_token(&other),
-                    expected: "an identifier".into(),
+                    // A keyword where a name goes is the usual cause, and
+                    // the fix is another name, so say so.
+                    expected: match other.keyword_text() {
+                        Some(keyword) => format!("a name; `{keyword}` is a word of the language, so choose another"),
+                        None => "a name".into(),
+                    },
                 },
                 span,
             }),
@@ -362,30 +367,50 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Skip tokens until we reach a token that could start a declaration
-    /// (or EOF). Used after a parse error at the top level.
+    /// After a parse error in a declaration, skip the rest of that
+    /// declaration: to the next line that starts at the top level, or the
+    /// end of the file.
+    ///
+    /// The rest is found by indentation, never by looking for a word that
+    /// can start a declaration. Such a word can be inside the broken
+    /// declaration (a role named `agent`, an `@approval` on a route), and
+    /// stopping there read the rest of the block as new declarations and
+    /// reported each line of it. A declaration that starts with a
+    /// contextual word (`traces`, `database`, `table`) was skipped, and
+    /// then reported as missing.
     fn sync_to_next_decl(&mut self) {
+        self.sync_to_line_at_depth(0);
+    }
+
+    /// How many blocks deep the next token is.
+    pub(super) fn block_depth(&self) -> usize {
+        self.tokens[..self.pos.min(self.tokens.len())].iter().fold(0usize, |depth, token| match token.kind {
+            TokKind::Indent => depth + 1,
+            TokKind::Dedent => depth.saturating_sub(1),
+            _ => depth,
+        })
+    }
+
+    /// Skip to the next line that starts `target` blocks deep, or to the
+    /// end of the block that deep, or the end of the file. What an item
+    /// of a block uses after a parse error, so the lines nested under the
+    /// broken item are skipped with it and never read as items themselves.
+    pub(super) fn sync_to_line_at_depth(&mut self, target: usize) {
+        let mut depth = self.block_depth();
+        // Always moves on by at least one token, so recovery ends.
+        let mut at_line_start = false;
         loop {
-            match self.peek() {
-                TokKind::KwImport
-                | TokKind::KwType
-                | TokKind::KwSession
-                | TokKind::KwMemory
-                | TokKind::KwTool
-                | TokKind::KwPrompt
-                | TokKind::KwEval
-                | TokKind::KwTest
-                | TokKind::KwServer
-                | TokKind::KwAgent
-                | TokKind::KwEffect
-                | TokKind::KwModel
-                | TokKind::At
-                | TokKind::KwExtend
-                | TokKind::Eof => return,
-                _ => {
-                    self.bump();
-                }
+            let next = self.peek().clone();
+            if matches!(next, TokKind::Eof) || (depth <= target && at_line_start && !matches!(next, TokKind::Indent | TokKind::Newline)) {
+                return;
             }
+            match next {
+                TokKind::Indent => depth += 1,
+                TokKind::Dedent => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            at_line_start = matches!(next, TokKind::Newline | TokKind::Dedent);
+            self.bump();
         }
     }
 
@@ -411,14 +436,24 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// A token as the person who wrote it knows it: by its spelling in the
+/// source, never by the parser's own name for it.
 fn describe_token(t: &TokKind) -> String {
     match t {
-        TokKind::Ident(s) => format!("identifier `{s}`"),
-        TokKind::Int(n) => format!("integer `{n}`"),
-        TokKind::Float { value: f, .. } => format!("float `{f}`"),
-        TokKind::StringLit(s) => format!("string `\"{s}\"`"),
-        TokKind::Eof => "end of input".into(),
-        other => format!("{other:?}"),
+        TokKind::Ident(s) => format!("the name `{s}`"),
+        TokKind::Int(n) => format!("the number `{n}`"),
+        TokKind::Float { text, .. } => format!("the number `{text}`"),
+        TokKind::StringLit(s) => format!("the text `\"{s}\"`"),
+        TokKind::Eof => "the end of the file".into(),
+        TokKind::Newline => "the end of the line".into(),
+        TokKind::Indent => "an indented line".into(),
+        TokKind::Dedent => "the end of the block".into(),
+        other => match (other.keyword_text(), other.spelling()) {
+            (Some(keyword), _) => format!("the keyword `{keyword}`"),
+            (None, Some(spelling)) => format!("`{spelling}`"),
+            // Every other token is handled above.
+            (None, None) => "this".into(),
+        },
     }
 }
 

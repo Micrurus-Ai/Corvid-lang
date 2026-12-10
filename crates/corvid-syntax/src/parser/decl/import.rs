@@ -66,7 +66,7 @@ impl<'a> Parser<'a> {
                     _ => {
                         return Err(ParseError {
                             kind: ParseErrorKind::UnexpectedToken {
-                                got: format!("identifier `{source_name}`"),
+                                got: format!("the name `{source_name}`"),
                                 expected:
                                     "an import source (`python`, `model`) or a Corvid path string"
                                         .into(),

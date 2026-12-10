@@ -131,7 +131,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(ParseError {
                         kind: ParseErrorKind::UnexpectedToken {
-                            got: format!("identifier `{name}`"),
+                            got: format!("the name `{name}`"),
                             expected: "`min_confidence`, `max_tokens`, `temperature`, `top_p`, `repair`, `judged`, `backpressure`, `escalate_to`, `provider_cache`, or `batch`".into(),
                         },
                         span,

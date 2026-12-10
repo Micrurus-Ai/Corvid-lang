@@ -3367,7 +3367,132 @@ replay \"t.jsonl\":
         let tokens = lex(src).expect("lex failed");
         let err = parse_expr(&tokens).expect_err("expected parse error");
         let msg = err.to_string();
-        assert!(msg.contains("identifier"), "got: {msg}");
+        assert!(msg.ends_with("found `->`, expected a name"), "got: {msg}");
+    }
+
+    /// A token is named as the source spells it, never by the parser's
+    /// own name for it, and a keyword where a name goes says to choose
+    /// another name.
+    #[test]
+    fn an_unexpected_token_is_named_as_it_is_written() {
+        let message = |src: &str| {
+            let tokens = lex(src).expect("lex failed");
+            let (_, errors) = parse_file(&tokens);
+            errors.first().map(|e| e.kind.to_string()).unwrap_or_default()
+        };
+        assert_eq!(
+            message("type Roles:
+    agent: String
+"),
+            "found the keyword `agent`, expected a name; `agent` is a word of the language, so choose another"
+        );
+        assert_eq!(message("agent 7() -> Int:
+    return 1
+"), "found the number `7`, expected a name");
+        assert_eq!(message("agent main() -> Int
+    return 1
+"), "found the end of the line, expected `:` after agent signature");
+        let all: Vec<String> = ["type T:
+    if: Int
+", "agent main() -> Int:
+    return (1 +
+", "agent main(a b) -> Int:
+    return 1
+"]
+            .iter()
+            .map(|src| message(src))
+            .collect();
+        for said in &all {
+            assert!(!said.contains("Kw") && !said.contains("LParen") && !said.contains("Newline") && !said.contains("Dedent"), "{said}");
+        }
+    }
+
+    /// One mistake inside a declaration is one error: the rest of that
+    /// declaration is skipped by its indentation, and the declarations
+    /// after it are read as usual. A word that can start a declaration
+    /// (`agent`, `@`) inside the broken one does not restart parsing
+    /// there, and a declaration that starts with a contextual word
+    /// (`traces`) is not skipped.
+    #[test]
+    fn a_broken_declaration_is_one_error_and_the_rest_is_read() {
+        let src = "type Roles:
+    agent: String
+    manager: String
+    tool: String
+
+traces: none
+
+type Kept:
+    name: String
+
+agent main() -> Int:
+    return 1
+";
+        let tokens = lex(src).expect("lex failed");
+        let (file, errors) = parse_file(&tokens);
+        let said: Vec<String> = errors.iter().map(|e| e.kind.to_string()).collect();
+        // Two mistakes, two errors, and no others.
+        assert_eq!(
+            said,
+            [
+                "found the keyword `agent`, expected a name; `agent` is a word of the language, so choose another",
+                "found the keyword `tool`, expected a name; `tool` is a word of the language, so choose another"
+            ]
+        );
+        let kinds: Vec<&str> = file
+            .decls
+            .iter()
+            .map(|decl| match decl {
+                Decl::Traces(_) => "traces",
+                Decl::Type(_) => "type",
+                Decl::Agent(_) => "agent",
+                _ => "other",
+            })
+            .collect();
+        // The broken type is kept with its good field; nothing after it is lost.
+        assert_eq!(kinds, ["type", "traces", "type", "agent"]);
+    }
+
+    /// A role that does not parse is one error. The identity block is
+    /// still declared with its other roles, and what follows it is read,
+    /// so nothing reports the block as missing.
+    #[test]
+    fn a_bad_role_keeps_the_identity_block() {
+        let src = "identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed(\"helpdesk\")
+    roles:
+        agent: \"tickets.use\"
+        manager: \"approvals.decide\"
+
+traces: none
+";
+        let tokens = lex(src).expect("lex failed");
+        let (file, errors) = parse_file(&tokens);
+        let said: Vec<String> = errors.iter().map(|e| e.kind.to_string()).collect();
+        assert_eq!(said, ["found the keyword `agent`, expected a name; `agent` is a word of the language, so choose another"]);
+        let identity = file.decls.iter().find_map(|decl| match decl {
+            Decl::Identity(identity) => Some(identity),
+            _ => None,
+        });
+        let roles: Vec<&str> = identity.expect("the identity block is declared").roles.iter().map(|role| role.name.as_str()).collect();
+        assert_eq!(roles, ["manager"]);
+        assert!(file.decls.iter().any(|decl| matches!(decl, Decl::Traces(_))));
+    }
+
+    /// Every keyword is read from, and named by, the one table.
+    #[test]
+    fn every_keyword_reads_back_as_its_own_text() {
+        for word in ["agent", "tool", "prompt", "if", "else", "match", "return", "not", "approve", "nothing"] {
+            let kind = TokKind::keyword_from(word).unwrap_or_else(|| panic!("`{word}` is a keyword"));
+            assert_eq!(kind.keyword_text(), Some(word));
+            assert_eq!(kind.spelling(), Some(word));
+        }
+        assert_eq!(TokKind::Ident("agents".into()).keyword_text(), None);
+        assert_eq!(TokKind::Arrow.spelling(), Some("->"));
+        assert_eq!(TokKind::Newline.spelling(), None);
     }
 
     #[test]

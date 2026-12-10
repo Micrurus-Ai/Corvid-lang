@@ -70,7 +70,7 @@ impl fmt::Display for ParseErrorKind {
         match self {
             Self::UnexpectedEof => write!(f, "unexpected end of input"),
             Self::UnexpectedToken { got, expected } => {
-                write!(f, "unexpected token `{got}`, expected {expected}")
+                write!(f, "found {got}, expected {expected}")
             }
             Self::ChainedComparison => write!(
                 f,
