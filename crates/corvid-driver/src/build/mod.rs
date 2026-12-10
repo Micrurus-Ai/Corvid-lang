@@ -515,7 +515,7 @@ pub fn build_server_to_disk(
     let output_path = server_binary_path_for(&server_dir, stem);
     std::fs::create_dir_all(source_rs.parent().expect("server source dir"))?;
     std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes))?;
-    let package = server_package_name(stem);
+    let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
         render_server_cargo_toml(&package),
