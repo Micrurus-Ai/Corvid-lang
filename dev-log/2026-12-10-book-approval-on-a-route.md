@@ -17,7 +17,7 @@
 **Decisions.**
 - *The program is the one that was run.* Every response quoted in the chapter is what the server answered in the dry run.
 - *The `@approval` table says "recorded with each request"* for the risk, data, cost and reversibility values, because that is what the code does with them today. It does not claim they are enforced.
-- Three tiers: the section shows the backend's `approve`, the browser's sign-in and CSRF token, and says where an assistant's request would wait the same way.
+- Three tiers: the section shows the backend's `approve` and the browser's sign-in and CSRF token. It does not cover an assistant's call waiting for approval; that belongs with the actions chapter.
 
 **Proof.** `book_snippets_compile` compiles the chapter's new program. Before this change the chapter had no compiled program for this path, only an uncompiled fragment with the missing keyword.
 
