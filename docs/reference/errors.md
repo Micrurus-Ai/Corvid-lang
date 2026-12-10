@@ -123,6 +123,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0266` | `TypeErrorKind::ModuleHasNoVariant` | `lib.Blue` in a pattern, where no sum type of the module imported as `lib` has a variant `Blue`. |
 | `E0267` | `TypeErrorKind::OperandWithoutSource` | `return doc + note` where `Grounded<T>` is declared: one operand of the operator has no source, so the result is not grounded. |
 | `E0268` | `TypeErrorKind::ConstantArithmeticFault` | `Int` arithmetic on constants that can never succeed: `9223372036854775807 + 1`, `total = 10 / 0`. It was found only when the line ran. |
+| `E0269` | `constant evaluation` | An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range). |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one (schedule policy SP-1). `missing` names each line. |
 
 ## E03xx: Names and imports
@@ -307,6 +308,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0210` | `TypeWarningKind::RetiredCall` | A call to a declaration marked `@retired("…")` (retired declarations RD-1). It still works; the warning names the reason, so the program learns where to change and to what. |
 | `W0211` | `TypeWarningKind::FnKeywordDeprecated` | A function declared with `fn`, the spelling before `calc` (pure functions as a headline, Phase 1). It compiles for one release. |
 | `W0212` | `TypeWarningKind::LambdaKeywordDeprecated` | A lambda written `fn (x) -> ...`, the spelling before `x -> ...`. It compiles for one release. |
+| `W0213` | `constant evaluation` | A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run. |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. |
 
 ## W03xx: Warnings: names

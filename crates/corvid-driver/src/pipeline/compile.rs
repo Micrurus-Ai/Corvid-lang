@@ -18,7 +18,7 @@ use corvid_types::{typecheck_with_config, CorvidConfig};
 
 use crate::diagnostic::Diagnostic;
 
-use super::{lower_driver_file, typecheck_with_sources};
+use super::typecheck_with_sources;
 
 /// Outcome of a check: the diagnostics found, and warnings apart.
 pub struct CompileResult {
@@ -182,11 +182,11 @@ fn compile_front_at_path(
         );
     }
 
-    match lower_driver_file(&file, &resolved, &typechecked.result, Some(source_path), source) {
-        Ok(ir) => (
+    match super::lower_driver_file_with_notes(&file, &resolved, &typechecked.result, Some(source_path), source) {
+        Ok((ir, notes)) => (
             CompileResult {
                 diagnostics: Vec::new(),
-                warnings,
+                warnings: warnings.into_iter().chain(notes).collect(),
             },
             Some(ir),
         ),
