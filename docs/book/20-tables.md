@@ -1,0 +1,182 @@
+# Tables
+
+A program that keeps anything needs somewhere to keep it. In Corvid that is a `table`: a record type whose rows live in a database the program declares. You read and write rows as typed values. There is no SQL in the source and no mapping layer to configure.
+
+This chapter builds one small program, creates its table, and runs it. The [tables reference](../reference/tables.md) covers everything else.
+
+## Say where the data lives
+
+A `database` block names the engine and the location. Neither has a default, because where data is kept is a decision the source should show.
+
+```corvid-fragment
+database library:
+    engine: sqlite
+    location: "library.sqlite"
+```
+
+SQLite keeps the database in one file, which suits a first program and many real ones. For Postgres, the location is an environment variable holding the connection string, and the block also states `tls:` and `connections:`. The code that reads and writes rows is the same on both.
+
+## Declare a table
+
+A table is written like a `type`, with one field marked `key`:
+
+```corvid-fragment
+table Shelf:
+    key shelf: Int
+    owner: String
+    title: String where len_between(1, 80)
+    note: Option<String>
+```
+
+- `key` is what identifies a row. A table without one is a compile error.
+- `where len_between(1, 80)` is a rule every stored title satisfies. The same rule checks a form, a JSON request and an assistant's call that carries a `Shelf`.
+- `Option<String>` is a column that may be empty.
+- Every row also has a `revision: Int`, which the database advances on each write. You do not declare it.
+
+## Read and write rows
+
+Each table has four operations on one row:
+
+| Call | Gives back |
+| --- | --- |
+| `Shelf.get(key)` | `Option<Shelf>`: the row, or `None` |
+| `Shelf.insert(row)` | `Ok(stored)`, or `Err(Taken(holder))` when the key is in use |
+| `Shelf.save(row)` | `Ok(saved)`, or `Err(Changed(current))` or `Err(Deleted)` |
+| `Shelf.delete(row)` | `Ok(deleted)`, or the same two conflicts |
+
+A write that cannot happen is a value, not an exception, and `match` makes you handle each case. `save` writes only if the row is still at the revision you read. If someone else changed it first, you get `Changed(current)` with the row as it is now, and nothing is overwritten.
+
+Here is the whole program:
+
+```corvid
+database library:
+    engine: sqlite
+    location: "library.sqlite"
+
+table Shelf:
+    key shelf: Int
+    owner: String
+    title: String where len_between(1, 80)
+    note: Option<String>
+
+agent add(shelf: Int, owner: String, title: String) -> String:
+    return match Shelf.insert(Shelf(shelf, owner, title, None)):
+        Ok(stored) -> "added " + stored.title
+        Err(Taken(holder)) -> "shelf " + holder.shelf.to_string() + " is already " + holder.title
+
+agent rename(shelf: Int, title: String) -> String:
+    return match Shelf.get(shelf):
+        None -> "there is no such shelf"
+        Some(found) -> store(Shelf { title: title, ..found })
+
+agent store(renamed: Shelf) -> String:
+    return match Shelf.save(renamed):
+        Ok(saved) -> "saved revision " + saved.revision.to_string()
+        Err(Changed(current)) -> "someone else changed the shelf first"
+        Err(Deleted) -> "the shelf was removed"
+
+agent shelves_of(owner: String) -> List<Shelf>:
+    return Shelf.where(s -> s.owner == owner).order_by(s -> s.title).take(20)
+
+agent main() -> String:
+    first = add(1, "ana", "Reading")
+    again = add(1, "ana", "Cooking")
+    renamed = rename(1, "Read next")
+    return first + "; " + again + "; " + renamed + "; " + shelves_of("ana").length().to_string() + " found"
+```
+
+`Shelf { title: title, ..found }` copies the row with one field changed. It keeps the revision that was read, which is what `save` checks.
+
+## Ask for many rows
+
+A query starts with `Shelf.where(...)` or `Shelf.all()`, and may add `.order_by(...)`, `.descending()` and `.take(n)`. The chain is one expression of type `List<Shelf>` and runs as one database query, so rows are filtered, sorted and limited in the database.
+
+```corvid-fragment
+Shelf.where(s -> s.owner == owner and s.note != None).order_by(s -> s.title).take(20)
+```
+
+The compiler reads every query, so it knows which indexes the table needs and writes them into the migration for you.
+
+## Create the table
+
+A table is declared in source and created by a migration. Save the program as `main.cor`, then:
+
+```sh
+corvid migrate plan main.cor
+```
+
+```text
+plan: wrote migrations/001_create_shelf.sql for Shelf
+```
+
+The file it wrote is plain SQL for you to read before anything runs:
+
+```sql
+-- Create `Shelf`.
+CREATE TABLE "Shelf" (
+    "shelf" INTEGER PRIMARY KEY NOT NULL,
+    "owner" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "note" TEXT,
+    "revision" INTEGER NOT NULL
+);
+
+-- `Shelf`: index (owner, title) for the queries in `shelves_of`.
+CREATE INDEX IF NOT EXISTS "Shelf_by_owner_title" ON "Shelf" ("owner", "title");
+```
+
+Apply it to the database the program declares:
+
+```sh
+corvid migrate up --program main.cor
+```
+
+Inside a project made by `corvid new`, both commands need no arguments.
+
+## Run it
+
+```sh
+corvid run main.cor
+```
+
+```text
+added Reading; shelf 1 is already Reading; saved revision 2; 1 found
+```
+
+The second `add` did not overwrite the first: the key was taken, and the program was told which row holds it. Run it again and the first `add` is refused too, because the row is still there from the last run:
+
+```text
+shelf 1 is already Read next; shelf 1 is already Read next; saved revision 3; 1 found
+```
+
+## When the table changes
+
+Change the declaration, then run `corvid migrate plan` again. It compares the declared tables with what the existing migrations create and writes the one migration that brings them level.
+
+- A renamed column is declared, so its data moves with it: `name: String renamed from title`.
+- A removed column is declared too: `retired legacy_note`.
+
+Because rows are typed records, renaming a field reports every read of it at compile time, in every agent, route and view.
+
+If you forget to migrate:
+
+- `corvid serve` refuses to start and names each missing table and the commands that create it.
+- `corvid run` stops at the first operation on a missing table, with the same commands.
+
+## Several writes that must happen together
+
+Put them in an `atomic:` block. They commit together when the block ends, and if an error leaves the block, all of them are undone.
+
+```corvid-fragment
+agent move_title(from: Shelf, to: Shelf) -> Result<String, Conflict<Shelf>>:
+    atomic:
+        cleared = Shelf.save(Shelf { title: "moved", ..from })?
+        filled = Shelf.save(Shelf { title: from.title, ..to })?
+    return Ok(filled.title)
+```
+
+## Where to go next
+
+- The [tables reference](../reference/tables.md): keys of several columns, `unique` values, Postgres, aggregates, sealed `Secret` columns, embeddings and nearest-row search.
+- [Browser views](19-browser-views.md): a form made from a table's type, validated by its rules.
+- [Replay](17-replay.md): a recorded run replays its table operations without opening the database.
