@@ -77,7 +77,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **20. `return` is not allowed inside a match arm, and a test body allows assignments only before the first assert.** Allow both, or explain the rule in the error.
 - [ ] **21. `corvid replay` needs `--source`** because interpreter traces do not record the source path, and a divergence prints a raw Rust debug struct.
 - [x] **22. `corvid contract ts-client --out client.ts` creates a directory named `client.ts`.** Fixed 2026-12-09: a value that reads as a file is refused with what to pass (`--out client`); nothing is written.
-- [ ] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Pick one.
+- [x] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Fixed 2026-12-09: the formatter spaces the inside of a record's braces, as the docs do; a map's braces and empty braces stay closed. Pick one.
 - [ ] **24. Constant overflow (`9223372036854775807 + 1`) is caught only when run.** Covered by Phase 3 of the calc project; ticked there.
 
 ### Install and release
