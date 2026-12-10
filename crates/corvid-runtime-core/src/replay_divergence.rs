@@ -39,11 +39,66 @@ impl ReplayDivergence {
 
 impl std::fmt::Display for ReplayDivergence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (kind, recorded) = recorded_event(&self.expected);
         write!(
             f,
-            "replay divergence at step {}: expected {:?}, got {} ({})",
-            self.step, self.expected, self.got_kind, self.got_description
+            "replay divergence at step {} (line {} of the trace): the trace recorded `{kind}` next, and this run did `{}` ({}).\n  recorded: {recorded}",
+            self.step,
+            self.step + 1,
+            self.got_kind,
+            self.got_description
         )
+    }
+}
+
+/// A recorded event for a person to read: its kind, and its own fields
+/// as the trace file writes them, without the time and run id every
+/// event carries. Long values are cut, since the trace has them in full.
+/// It used to be the event's Rust debug form.
+fn recorded_event(event: &TraceEvent) -> (String, String) {
+    const SHOWN: usize = 400;
+    let mut fields = match serde_json::to_value(event) {
+        Ok(serde_json::Value::Object(fields)) => fields,
+        _ => return ("event".into(), format!("{event:?}")),
+    };
+    let kind = match fields.remove("kind") {
+        Some(serde_json::Value::String(kind)) => kind,
+        _ => "event".into(),
+    };
+    fields.remove("ts_ms");
+    fields.remove("run_id");
+    let text = serde_json::Value::Object(fields).to_string();
+    if text.chars().count() <= SHOWN {
+        return (kind, text);
+    }
+    let cut: String = text.chars().take(SHOWN).collect();
+    (kind, format!("{cut}... (cut; the trace has the rest)"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_divergence_reads_as_what_was_recorded_and_what_the_run_did() {
+        let divergence = ReplayDivergence {
+            step: 4,
+            expected: TraceEvent::ToolCall { ts_ms: 1, run_id: "run-1".into(), tool: "lookup".into(), args: vec![serde_json::json!("ord_42")] },
+            got_kind: "llm_call",
+            got_description: "prompt `summarize`".into(),
+        };
+        let shown = divergence.to_string();
+        assert!(shown.starts_with("replay divergence at step 4 (line 5 of the trace): the trace recorded `tool_call` next, and this run did `llm_call` (prompt `summarize`)."), "{shown}");
+        assert!(shown.contains("recorded: {") && shown.contains("\"tool\":\"lookup\"") && shown.contains("ord_42"), "{shown}");
+        // Not the Rust debug form, and not the fields every event has.
+        assert!(!shown.contains("ToolCall {") && !shown.contains("ts_ms") && !shown.contains("run-1"), "{shown}");
+
+        let long = ReplayDivergence {
+            expected: TraceEvent::ToolCall { ts_ms: 1, run_id: "run-1".into(), tool: "lookup".into(), args: vec![serde_json::json!("x".repeat(2000))] },
+            ..divergence
+        };
+        let shown = long.to_string();
+        assert!(shown.len() < 800 && shown.ends_with("(cut; the trace has the rest)"), "{shown}");
     }
 }
 

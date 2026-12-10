@@ -51,6 +51,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     super::model_exports::open_registered_models();
     let mut b: RuntimeBuilder = Runtime::builder()
         .tracer(build_tracer_from_env_or_default()?)
+        .trace_source(std::env::var(crate::TRACE_SOURCE_ENV).ok().filter(|source| !source.is_empty()))
         .trace_schema_writer(WRITER_NATIVE);
     // A native executable's configuration is the `corvid.toml` beside it
     // (or the file `CORVID_CONFIG` names), never one near the directory it

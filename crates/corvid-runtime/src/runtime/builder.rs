@@ -31,6 +31,7 @@ pub struct RuntimeBuilder {
     tracer: Option<Tracer>,
     caller_tokens: crate::caller_tokens::CallerTokens,
     pub(super) trace_schema_writer: &'static str,
+    pub(super) trace_source: Option<String>,
     default_model: String,
     model_catalog: ModelCatalog,
     model_catalog_root: Option<PathBuf>,
@@ -86,6 +87,7 @@ impl Default for RuntimeBuilder {
             tracer: None,
             caller_tokens: crate::caller_tokens::CallerTokens::default(),
             trace_schema_writer: WRITER_INTERPRETER,
+            trace_source: None,
             default_model: String::new(),
             model_catalog: ModelCatalog::default(),
             model_catalog_root: None,
@@ -277,6 +279,13 @@ impl RuntimeBuilder {
         self
     }
 
+    /// The program this run is of, written in the trace's header so a
+    /// replay finds it. See [`Recorder::with_source_path`].
+    pub fn trace_source(mut self, source_path: Option<String>) -> Self {
+        self.trace_source = source_path;
+        self
+    }
+
     pub fn trace_schema_writer(mut self, writer: &'static str) -> Self {
         self.trace_schema_writer = writer;
         self
@@ -400,7 +409,8 @@ impl RuntimeBuilder {
             None
         };
         let tracer = self.tracer.unwrap_or_else(Tracer::null);
-        let recorder = Recorder::for_tracer(&tracer, self.trace_schema_writer).map(Arc::new);
+        let recorder = Recorder::for_tracer(&tracer, self.trace_schema_writer)
+            .map(|recorder| Arc::new(recorder.with_source_path(self.trace_source.clone())));
         let (mode, replay_error, rollout_seed) = if let Some(path) = self.replay_trace {
             let replay_load = if let Some((step_1based, replacement)) = self.replay_mutation {
                 ReplaySource::from_path_with_mutation(path, step_1based, replacement)

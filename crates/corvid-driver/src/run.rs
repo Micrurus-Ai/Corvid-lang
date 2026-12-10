@@ -463,7 +463,8 @@ pub fn interpreter_runtime(
 
     let mut builder = Runtime::builder()
         .approver(std::sync::Arc::new(StdinApprover::new()))
-        .tracer(tracer);
+        .tracer(tracer)
+        .trace_source(Some(source_for_trace(path, &trace_dir)));
     #[cfg(feature = "python")]
     if !ir.tools.is_empty() {
         let tools = corvid_runtime::python_tools::install_python_tools(path)?;
@@ -678,6 +679,9 @@ fn run_via_native_tier(
         std::fs::create_dir_all(&trace_dir).map_err(|e| anyhow::anyhow!("create `{}`: {e}", trace_dir.display()))?;
         let trace_path = trace_dir.join(format!("{}.jsonl", corvid_runtime::fresh_run_id()));
         connector_env.push(("CORVID_TRACE_PATH", trace_path.display().to_string()));
+        // The trace names the program it is a run of, as an interpreter
+        // run's does, so `corvid replay <trace>` finds it.
+        connector_env.push((corvid_runtime::TRACE_SOURCE_ENV, source_for_trace(path, &trace_dir)));
     }
     // Slice 33Q17a: forward CLI positional args verbatim. The
     // codegen-emitted `main` decodes argv per parameter type, so the
@@ -762,6 +766,26 @@ pub fn build_or_get_cached_native(
 }
 
 /// Pick a trace directory next to the source file's project root.
+/// How a trace kept in `trace_dir` names the program it is a run of: the
+/// way from that directory to the file (`../../src/main.cor`), so the
+/// project can be moved or sent to someone and its traces still replay,
+/// and a trace holds no path of the machine it was made on. When there is
+/// no such way (another drive, a path that cannot be resolved) it is the
+/// file's full path. `corvid replay` reads either.
+pub fn source_for_trace(source_path: &Path, trace_dir: &Path) -> String {
+    let full = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let (source, dir) = (full(source_path), full(trace_dir));
+    let (source_parts, dir_parts): (Vec<_>, Vec<_>) = (source.components().collect(), dir.components().collect());
+    let shared = source_parts.iter().zip(&dir_parts).take_while(|(a, b)| a == b).count();
+    // Nothing shared (another drive): there is no way from one to the other.
+    if shared == 0 {
+        return source.to_string_lossy().into_owned();
+    }
+    let mut way: Vec<String> = dir_parts[shared..].iter().map(|_| "..".to_string()).collect();
+    way.extend(source_parts[shared..].iter().map(|part| part.as_os_str().to_string_lossy().into_owned()));
+    way.join("/")
+}
+
 pub fn trace_dir_for(source_path: &Path) -> PathBuf {
     let mut ancestor: Option<&Path> = source_path.parent();
     while let Some(dir) = ancestor {

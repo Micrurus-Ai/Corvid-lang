@@ -5,12 +5,13 @@ pub(crate) fn schema_header(
     run_id: &str,
     writer: &str,
     commit_sha: Option<String>,
+    source_path: Option<String>,
 ) -> TraceEvent {
     TraceEvent::SchemaHeader {
         version: SCHEMA_VERSION,
         writer: writer.to_string(),
         commit_sha,
-        source_path: None,
+        source_path,
         // B06 — replay compares this with its own database version.
         tzdb_version: Some(corvid_time::TZDB_VERSION.to_string()),
         ts_ms: now_ms(),
