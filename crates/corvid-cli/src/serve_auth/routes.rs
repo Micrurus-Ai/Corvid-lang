@@ -85,7 +85,7 @@ fn response(answer: SignInAnswer) -> Response {
     let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = match answer.body {
         SignInBody::Empty => status.into_response(),
-        SignInBody::Text(text) => (status, text).into_response(),
+        SignInBody::Text(text) => (status, text.into_owned()).into_response(),
         SignInBody::Json(value) => (status, Json(value)).into_response(),
     };
     if let Some(location) = answer.location {

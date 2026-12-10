@@ -185,7 +185,10 @@ fn build_native_entry(
                     // Its signed-in routes are checked by the roles the
                     // program's `identity` block declares (native callers NC-2).
                     let identity = crate::declared_identity(&source)
-                        .map(|identity| corvid_codegen_cl::route_runner::RunnerIdentity { role_permissions: identity.role_permissions() });
+                        .map(|identity| corvid_codegen_cl::route_runner::RunnerIdentity {
+                            role_permissions: identity.role_permissions(),
+                            declaration: serde_json::to_value(&identity).unwrap_or(serde_json::Value::Null),
+                        });
                     corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, identity.as_ref())
                 }
                 NativeProduct::Entry | NativeProduct::ServerEntry => {
@@ -523,7 +526,10 @@ pub fn build_server_to_disk(
     let source_rs = server_dir.join("src").join("main.rs");
     let output_path = server_binary_path_for(&server_dir, stem);
     std::fs::create_dir_all(source_rs.parent().expect("server source dir"))?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes))?;
+    // A program with routes and an `identity` block signs people in through
+    // its runner (native callers NC-3).
+    let signs_in = !native.server_routes.is_empty() && crate::declared_identity(&native.source).is_some();
+    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

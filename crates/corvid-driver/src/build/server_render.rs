@@ -80,7 +80,7 @@ tokio-stream = "0.1"
     )
 }
 
-pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute]) -> String {
+pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool) -> String {
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
     // The routes the handler, a route runner, serves, by the position it
     // reads (native route handlers NR-1). None: the handler is the
@@ -101,6 +101,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
     let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
     let forbidden_exit = corvid_runtime::ffi_bridge::FORBIDDEN_EXIT;
+    let sign_in_exit = corvid_runtime::ffi_bridge::SIGN_IN_EXIT;
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
@@ -149,6 +150,11 @@ const BAD_REQUEST_EXIT: i32 = {bad_request_exit};
 // printed the body `corvid serve` answers with.
 const UNAUTHENTICATED_EXIT: i32 = {unauthenticated_exit};
 const FORBIDDEN_EXIT: i32 = {forbidden_exit};
+// Whether the program declares `identity`, so this server signs people in
+// through its runner (native callers NC-3), and the exit status of the
+// sign-in answer the runner printed.
+const SIGNS_IN: bool = {signs_in};
+const SIGN_IN_EXIT: i32 = {sign_in_exit};
 // The start of the route runner's first line on standard error when it
 // records its run: the run's id follows, returned in `Corvid-Run`.
 const RUN_LINE: &str = {run_line};
@@ -222,6 +228,7 @@ async fn main() -> std::io::Result<()> {{
     let host = std::env::var("CORVID_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
+    check_sign_in()?;
     let listener = TcpListener::bind(format!("{{host}}:{{port}}")).await?;
     let addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -566,6 +573,29 @@ async fn handle_app(
     // declares is a 404 whatever its method, and only then is a method the
     // path does not declare a 405.
     let query = request.uri().query().unwrap_or("").to_string();
+    // The program's sign-in routes, answered by its runner as `corvid
+    // serve` answers them (native callers NC-3).
+    if SIGNS_IN {{
+        if let Some((route, provider, allowed)) = sign_in_route(&path) {{
+            if method != allowed {{
+                return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+            }}
+            // Built whole before the answer is awaited, so no borrow of the
+            // request is held across it.
+            let payload = {{
+                let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+                let sign_in = serde_json::json!({{
+                    "route": route,
+                    "provider": provider,
+                    "query_string": query,
+                    "host": header("host"),
+                    "cookie": header("cookie"),
+                }});
+                format!("{{sign_in}}\n").into_bytes()
+            }};
+            return sign_in_answer(state, method_text, path, request_id, started, payload).await;
+        }}
+    }}
     let matched = if ROUTES.is_empty() {{
         if method != Method::GET {{
             return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
@@ -634,7 +664,8 @@ async fn handle_app(
     // The handler runs as its own process; waiting for it holds a thread
     // set aside for blocking work, never one of the server's own.
     let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body));
-    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), route)).await {{
+    let run = route.map(Run::Route).unwrap_or(Run::Entry);
+    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
         Ok(output) => output,
         Err(err) => Err(HandlerError::Spawn(err.to_string())),
     }};
@@ -925,6 +956,104 @@ fn failure_body(error: &str, detail: &str) -> String {{
     format!("{{{{\"error\":{{}},\"detail\":{{}}}}}}", json_string(error), json_string(detail))
 }}
 
+/// The sign-in route `path` names, its provider, and the one method it
+/// answers, as `corvid serve`'s login router declares them.
+fn sign_in_route(path: &str) -> Option<(&'static str, String, Method)> {{
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match parts.as_slice() {{
+        ["auth", "session"] => Some(("session", String::new(), Method::GET)),
+        ["auth", "logout"] => Some(("logout", String::new(), Method::POST)),
+        ["auth", provider, "login"] => Some(("login", provider.to_string(), Method::GET)),
+        ["auth", provider, "callback"] => Some(("callback", provider.to_string(), Method::GET)),
+        _ => None,
+    }}
+}}
+
+/// The answer the runner printed for a sign-in request: what serve answers
+/// for it, relaying only its status, `Location`, each `Set-Cookie` and its
+/// body, never a header the runner names freely.
+#[derive(serde::Deserialize)]
+struct SignInEnvelope {{
+    status: u16,
+    location: Option<String>,
+    #[serde(default)]
+    set_cookies: Vec<String>,
+    body: SignInEnvelopeBody,
+}}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SignInEnvelopeBody {{
+    Empty,
+    Text(String),
+    Json(serde_json::Value),
+}}
+
+async fn sign_in_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, request: Vec<u8>) -> Response {{
+    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), Run::SignIn(request))).await {{
+        Ok(output) => output,
+        Err(err) => Err(HandlerError::Spawn(err.to_string())),
+    }};
+    let envelope = match output {{
+        Ok(out) if out.code == Some(SIGN_IN_EXIT) => serde_json::from_str::<SignInEnvelope>(out.stdout.trim()).map_err(|error| error.to_string()),
+        Ok(out) if out.code == Some(BAD_REQUEST_EXIT) => {{
+            return complete(state, &method_text, &path, 400, "application/json", out.stdout.trim().to_string(), request_id, started);
+        }}
+        Ok(out) => Err(out.stderr.trim().to_string()),
+        Err(HandlerError::TimedOut(_)) => {{
+            let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
+            return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
+        }}
+        Err(HandlerError::Spawn(err)) => Err(err),
+    }};
+    let envelope = match envelope {{
+        Ok(envelope) => envelope,
+        Err(reason) => {{
+            log_failure(&request_id, &method_text, &path, "handler_failed", &reason);
+            return error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started);
+        }}
+    }};
+    REQUEST_TOTAL.fetch_add(1, Ordering::Relaxed);
+    if envelope.status >= 400 {{
+        ERROR_TOTAL.fetch_add(1, Ordering::Relaxed);
+    }}
+    trace_response(&request_id, &method_text, &path, envelope.status, started);
+    maybe_shutdown(&state);
+    let status = StatusCode::from_u16(envelope.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut response = match envelope.body {{
+        SignInEnvelopeBody::Empty => status.into_response(),
+        SignInEnvelopeBody::Text(text) => (status, text).into_response(),
+        SignInEnvelopeBody::Json(value) => (status, axum::Json(value)).into_response(),
+    }};
+    let headers = response.headers_mut();
+    if let Some(location) = envelope.location.and_then(|location| HeaderValue::from_str(&location).ok()) {{
+        headers.insert(axum::http::header::LOCATION, location);
+    }}
+    for cookie in envelope.set_cookies {{
+        if let Ok(cookie) = HeaderValue::from_str(&cookie) {{
+            headers.append(axum::http::header::SET_COOKIE, cookie);
+        }}
+    }}
+    headers.insert("x-corvid-request-id", HeaderValue::from_str(&request_id).unwrap());
+    response
+}}
+
+/// Whether this deployment can sign people in: the runner builds the
+/// sign-in context as it will for each request, with each provider's
+/// credentials from the environment, so a missing one stops the server
+/// now, by name, rather than at the first sign-in.
+fn check_sign_in() -> std::io::Result<()> {{
+    if !SIGNS_IN {{
+        return Ok(());
+    }}
+    let out = Command::new(HANDLER).env("CORVID_SIGN_IN_CHECK", "1").stdin(Stdio::null()).output()?;
+    if out.status.success() {{
+        return Ok(());
+    }}
+    let reason = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("this server cannot sign people in: {{reason}}")))
+}}
+
 fn error_response(
     state: AppState,
     status: u16,
@@ -1094,20 +1223,33 @@ enum HandlerError {{
 /// object, its raw query, and its body when the route declares one.
 type MatchedRequest = (usize, String, String, Option<Vec<u8>>);
 
-fn run_handler(timeout: Duration, route: Option<MatchedRequest>) -> Result<HandlerOutput, HandlerError> {{
+/// What one run of the handler serves: the program's entry agent (a
+/// program with no routes), a matched route, or a sign-in request, handed
+/// over on standard input (native callers NC-3).
+enum Run {{
+    Entry,
+    Route(MatchedRequest),
+    SignIn(Vec<u8>),
+}}
+
+fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerError> {{
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut(None));
     }}
     let mut command = Command::new(HANDLER);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut body = None;
-    match route {{
-        Some((index, segments, query, given)) => {{
+    match run {{
+        Run::Route((index, segments, query, given)) => {{
             command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query);
             command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
             body = given;
         }}
-        None => {{
+        Run::SignIn(request) => {{
+            command.env("CORVID_SIGN_IN", "1").stdin(Stdio::piped());
+            body = Some(request);
+        }}
+        Run::Entry => {{
             command.stdin(Stdio::null());
         }}
     }}
