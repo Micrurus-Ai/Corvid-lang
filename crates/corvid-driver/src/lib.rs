@@ -18,6 +18,7 @@ mod dimension_registry;
 pub mod mcp_codegen;
 pub mod modules;
 pub mod public_failure;
+pub mod request_limits;
 pub use corvid_codegen_wasm::FORM_CONTROLS_JS;
 /// Whether native builds can link on this machine; the same discovery the
 /// link step uses, so `corvid doctor` cannot disagree with `corvid build`.
@@ -89,7 +90,7 @@ pub use effect_diff::{
 pub use meta_verify::{
     render_meta_report, verify_counterexample_corpus, Counterexample, MetaKind, MetaVerdict, CORPUS,
 };
-pub use native_ability::{native_ability, NotNativeReason};
+pub use native_ability::{native_ability, NativeRefusal, NotNativeReason};
 pub use render::{render_all_pretty, render_all_pretty_warnings, render_pretty};
 pub use spec_check::{
     extract_spec_examples, render_spec_report, verify_spec_examples, Expectation, SpecExample,

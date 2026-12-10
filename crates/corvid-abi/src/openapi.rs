@@ -357,10 +357,7 @@ fn schema_for_field(field: &ContractField) -> Value {
     if let Some(upload) = &field.upload {
         return schema_for_upload(upload);
     }
-    let mut schema = match scalar_schema(&field.type_name) {
-        Some(s) => s,
-        None => return schema_for_type_name(&field.type_name),
-    };
+    let mut schema = scalar_schema(&field.type_name).unwrap_or_else(|| schema_for_type_name(&field.type_name));
     write_bounds(&mut schema, &field.bounds);
     schema
 }
@@ -373,8 +370,12 @@ fn schema_for_param(param: &crate::app_contract::ContractParam) -> Value {
     schema
 }
 
-/// Add a refinement's bounds to a scalar schema, in JSON Schema's names.
+/// Add a refinement's bounds to a schema, in JSON Schema's names: a length
+/// bounds a string's characters (`minLength`) or an array's items
+/// (`minItems`), as the decoder counts them.
 fn write_bounds(schema: &mut Value, bounds: &crate::app_contract::ContractBounds) {
+    let array = schema.get("type").and_then(Value::as_str) == Some("array");
+    let (min_length, max_length) = if array { ("minItems", "maxItems") } else { ("minLength", "maxLength") };
     if let Value::Object(map) = schema {
         if let Some(min) = bounds.minimum {
             map.insert("minimum".into(), json!(min));
@@ -383,10 +384,10 @@ fn write_bounds(schema: &mut Value, bounds: &crate::app_contract::ContractBounds
             map.insert("maximum".into(), json!(max));
         }
         if let Some(min) = bounds.min_length {
-            map.insert("minLength".into(), json!(min));
+            map.insert(min_length.into(), json!(min));
         }
         if let Some(max) = bounds.max_length {
-            map.insert("maxLength".into(), json!(max));
+            map.insert(max_length.into(), json!(max));
         }
     }
 }
@@ -615,6 +616,24 @@ mod tests {
             schema::text_keyed_map(json!({"type": "string"})),
         );
         assert_eq!(schema_for_type_name("Result<Map<Int, List<Option<Bool>>>, Map<String, String>>"), expected);
+    }
+
+    #[test]
+    fn a_length_refinement_bounds_a_strings_characters_and_a_lists_items() {
+        let bounds = crate::app_contract::ContractBounds { min_length: Some(1), max_length: Some(2), ..Default::default() };
+        let field = |type_name: &str| ContractField {
+            name: "picks".into(),
+            type_name: type_name.into(),
+            bounds: bounds.clone(),
+            ui: Default::default(),
+            upload: None,
+            json_key: None,
+        };
+        let list = schema_for_field(&field("List<String>"));
+        assert_eq!((list["type"].as_str(), &list["minItems"], &list["maxItems"]), (Some("array"), &json!(1), &json!(2)));
+        assert!(list.get("minLength").is_none(), "{list}");
+        let text = schema_for_field(&field("String"));
+        assert_eq!((&text["minLength"], &text["maxLength"]), (&json!(1), &json!(2)));
     }
 
     fn sample() -> ApplicationContract {

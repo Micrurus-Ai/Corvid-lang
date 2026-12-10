@@ -501,16 +501,23 @@ impl<B: ValueBuilder> Decoder<'_, B> {
 }
 
 /// A refinement failure for a field whose JSON `raw` already decoded.
-/// Refinements constrain `Int` and `String` fields (through `Tainted`),
-/// and the finding is the value as JSON, so `"ab"` keeps its quotes.
-fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<JsonDecodeError> {
+/// Refinements constrain `Int` and `String` fields and the length of a
+/// `List` field (through `Tainted`), as the interpreter's own check does
+/// (`corvid_vm::conv::refinement_breach_of`). The finding is the value as
+/// JSON, so `"ab"` keeps its quotes, or a list by its length, which is what
+/// the refinement measures and which stays short however large the list.
+pub fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<JsonDecodeError> {
     let refinement = field.refinement.as_ref()?;
-    let admitted = match (untainted(&field.ty), raw) {
-        (Type::Int, J::Number(n)) => n.as_i64().map_or(true, |i| refinement.admits_int(i)),
-        (Type::String, J::String(s)) => refinement.admits_text(s),
-        _ => true,
-    };
-    (!admitted).then(|| JsonDecodeError::new(path, format!("a value {}", refinement.describe()), raw.to_string()))
+    let expected = || format!("a value {}", refinement.describe());
+    match (untainted(&field.ty), raw) {
+        (Type::Int, J::Number(n)) => n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| JsonDecodeError::new(path, expected(), raw.to_string())),
+        (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| JsonDecodeError::new(path, expected(), raw.to_string())),
+        (Type::List(_), J::Array(items)) => {
+            let length = items.len();
+            (!refinement.admits_length(length as u64)).then(|| JsonDecodeError::new(path, expected(), format!("a list of {length} items")))
+        }
+        _ => None,
+    }
 }
 
 /// `ty` without any `Tainted` wrappers; taint is tracked statically.
