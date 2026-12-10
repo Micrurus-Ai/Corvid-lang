@@ -27,6 +27,7 @@ use crate::modules::{resolve_module_graph, ModuleLoadError};
 mod abi;
 mod contract_types;
 mod compile;
+mod constant_calls;
 mod ir;
 mod local_prompts;
 mod priced_budgets;
@@ -146,6 +147,19 @@ pub(crate) fn lower_driver_file(
     source_path: Option<&std::path::Path>,
     source: &str,
 ) -> Result<IrFile, Vec<Diagnostic>> {
+    lower_driver_file_with_notes(file, resolved, typechecked, source_path, source).map(|(ir, _notes)| ir)
+}
+
+/// [`lower_driver_file`], with what the compiler has to say that is not an
+/// error: a constant expression it left for run time. `corvid check`
+/// shows these with the warnings.
+pub(crate) fn lower_driver_file_with_notes(
+    file: &File,
+    resolved: &Resolved,
+    typechecked: &DriverTypecheck,
+    source_path: Option<&std::path::Path>,
+    source: &str,
+) -> Result<(IrFile, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut ir = match &typechecked.modules {
         Some(modules) => lower_with_modules(
             file,
@@ -188,10 +202,16 @@ pub(crate) fn lower_driver_file(
         }
     }
     diagnostics.extend(priced_budgets::priced_budget_diagnostics(file, resolved, typechecked, &ir));
-    if diagnostics.is_empty() {
-        Ok(ir)
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
+    // Last, on a program with nothing else wrong: what its constant
+    // expressions that call a calc do (calcs at compile time).
+    let constants = constant_calls::evaluate_constant_calls(&ir, source);
+    if constants.errors.is_empty() {
+        Ok((ir, constants.notes))
     } else {
-        Err(diagnostics)
+        Err(constants.errors)
     }
 }
 

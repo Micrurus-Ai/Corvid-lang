@@ -20,6 +20,8 @@ const KIND_SOURCES: &[(&str, &str, &str)] = &[
 /// no kind enum to carry a doc comment. `every_written_code_is_described`
 /// holds this table to the codes the source actually writes.
 const OTHER_CODES: &[(&str, &str, &str)] = &[
+    ("E0269", "constant evaluation", "An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range)."),
+    ("W0213", "constant evaluation", "A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run."),
     ("E0330", "ModuleLoadError::FileNotFound", "An imported module's file does not exist."),
     ("E0331", "ModuleLoadError::ReadError", "An imported module's file could not be read."),
     ("E0332", "ModuleLoadError::HashMismatch", "An imported module's content does not match its pinned `hash:sha256:`."),
@@ -206,6 +208,7 @@ mod tests {
     fn every_written_code_is_described() {
         let sources = [
             include_str!("pipeline/mod.rs"),
+            include_str!("pipeline/constant_calls.rs"),
             include_str!("pipeline/model_imports.rs"),
             include_str!("table_schema.rs"),
             include_str!("build/mod.rs"),
