@@ -17,7 +17,7 @@
 use corvid_ast::Span;
 
 mod error_kind;
-pub use error_kind::TypeErrorKind;
+pub use error_kind::{TypeErrorKind, SMALLEST_IDENTITY_BLOCK};
 mod warning_kind;
 pub use warning_kind::TypeWarningKind;
 mod display;

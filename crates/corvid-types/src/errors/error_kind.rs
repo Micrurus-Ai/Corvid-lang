@@ -846,6 +846,20 @@ pub enum TypeErrorKind {
     },
 }
 
+/// The smallest `identity` block that compiles, and how to try it with no
+/// provider account: what an error asking for a block shows, so the next
+/// step is in the message. `the_smallest_identity_block_compiles` holds
+/// it to the compiler.
+pub const SMALLEST_IDENTITY_BLOCK: &str = "The smallest one:
+
+    identity people:
+        provider google
+        provisioning:
+            first_login: open
+            tenant: fixed(\"main\")
+
+`first_login: open` lets anyone who signs in become a user; to admit only people you invite, write `first_login: invited` with `tenant: from_invitation`. To try the app on this computer without registering with a provider, run `corvid serve --dev-sign-in`.";
+
 impl TypeErrorKind {
     /// This error's code (`E0208`), declared here rather than inferred
     /// from the message, so rewording a message never changes it. Every
@@ -2279,9 +2293,9 @@ impl TypeErrorKind {
             Self::IdentityConfigInvalid { .. } => Some(
                 "declare at least one `provider`; keep cookies `secure`+`http_only` and `same_site: strict|lax`. An unsafe cookie choice requires an explicit `insecure_opt_out: true`.".into(),
             ),
-            Self::RoutePolicyWithoutIdentity { .. } => Some(
-                "add an `identity <name>:` block declaring the sign-in providers; the auth routes and the typed `actor` derive from it".into(),
-            ),
+            Self::RoutePolicyWithoutIdentity { .. } => Some(format!(
+                "add an `identity` block, which says how people sign in; the sign-in routes and the typed `actor` come from it. {SMALLEST_IDENTITY_BLOCK}"
+            )),
             Self::RoutePolicyUndeclaredAuthority { kind, name, .. } => Some(format!(
                 "declare it in the identity block's `roles:` — e.g. a role granting `{name}`, or a role named `{name}` (for a `requires {kind}`)"
             )),
@@ -2301,9 +2315,9 @@ impl TypeErrorKind {
             Self::TryElseAroundOnFailure { variant, .. } => Some(format!(
                 "drop the `try` and match the result: `Err({variant}(reason)) -> ...`"
             )),
-            Self::ActionPolicyWithoutIdentity { .. } => Some(
-                "add an `identity <name>:` block declaring the sign-in providers, or write `requires anyone` for an action every caller may use".into(),
-            ),
+            Self::ActionPolicyWithoutIdentity { .. } => Some(format!(
+                "write `requires anyone` for an action every caller may use, or add an `identity` block, which says how people sign in. {SMALLEST_IDENTITY_BLOCK}"
+            )),
             Self::ActionPolicyUndeclaredAuthority { kind, name, .. } => Some(format!(
                 "declare it in the identity block's `roles:`, e.g. a role granting `{name}`, or a role named `{name}` (for a `requires {kind}`)"
             )),
