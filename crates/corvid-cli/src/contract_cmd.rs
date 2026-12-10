@@ -425,9 +425,32 @@ fn refused(refusal: &corvid_abi::sdk_gen::SdkRefusal) -> u8 {
     1
 }
 
+/// A generated client is several files in a directory. `--out
+/// client.ts` used to make a directory called `client.ts`; a name that
+/// reads as a file is refused with what to pass instead. An existing
+/// directory of that name is taken as the directory it is.
+fn out_is_a_directory(out_dir: &Path, files: &str) -> bool {
+    let reads_as_a_file = out_dir.extension().is_some_and(|extension| {
+        matches!(extension.to_string_lossy().as_ref(), "ts" | "tsx" | "js" | "mjs" | "json" | "py" | "swift" | "kt")
+    });
+    if !reads_as_a_file || out_dir.is_dir() {
+        return true;
+    }
+    let directory = out_dir.with_extension("");
+    eprintln!(
+        "error: `--out {}` names a file, and the generated client is a directory of files ({files}). Pass a directory, for example `--out {}`.",
+        out_dir.display(),
+        directory.display()
+    );
+    false
+}
+
 /// Slice 51l — generate the TypeScript client (`types.ts` + `api.ts`)
 /// into `out_dir`. The generated code delegates to `@corvid/client`.
 pub fn run_ts_client(file: Option<&Path>, out_dir: &Path) -> Result<u8> {
+    if !out_is_a_directory(out_dir, "`types.ts` and `api.ts`") {
+        return Ok(1);
+    }
     let Some(contract) = build_contract(file)? else {
         return Ok(1);
     };
@@ -465,6 +488,9 @@ pub fn run_generate_sdk(
     let Some(lang) = SdkLanguage::parse(language) else {
         anyhow::bail!("unknown --language `{language}` — expected `ts`, `swift`, `kotlin`, or `python`");
     };
+    if !out_is_a_directory(out_dir, "typed models and a client") {
+        return Ok(1);
+    }
     let Some(contract) = build_contract(file)? else {
         return Ok(1);
     };

@@ -191,7 +191,12 @@ impl<'a> Checker<'a> {
                 arms,
                 span,
             } => self.check_match(scrutinee, arms, *span, expected),
-            Expr::Lambda { params, body, span } => {
+            Expr::Lambda { params, body, deprecated_fn, span } => {
+                // `fn (x) -> ...` is the spelling before `x -> ...`:
+                // still accepted, and said.
+                if let Some(keyword) = deprecated_fn {
+                    self.warnings.push(crate::errors::TypeWarning::new(crate::errors::TypeWarningKind::LambdaKeywordDeprecated, *keyword));
+                }
                 self.check_lambda(params, body, *span, expected)
             }
             Expr::ParallelFor { var, iterable, limit, body, .. } => {

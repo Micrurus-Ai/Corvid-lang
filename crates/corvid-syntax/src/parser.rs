@@ -115,11 +115,30 @@ struct Parser<'a> {
     /// Cleared by every `bump`, so the credit only survives when the
     /// block expression IS the end of the statement.
     block_expr_terminated: bool,
+    /// What an arrow means at the top level of the expression being
+    /// parsed, where it is not free to start a lambda (see
+    /// [`LambdaStop`]). Inside any brackets it is free again: `bump`
+    /// sets this aside at an opening bracket and restores it at the
+    /// closing one.
+    lambda_stop: Option<LambdaStop>,
+    lambda_stop_outside: Vec<Option<LambdaStop>>,
     row_bindings: Vec<RowBinding>,
     generated: Vec<Decl>,
     components: Vec<Component>,
     browser_callbacks: Vec<Span>,
     emit_browser_exports: bool,
+}
+
+/// Where a lambda written without a keyword (`x -> x + 1`) cannot start,
+/// because an arrow there already means something.
+#[derive(Debug, Clone, Copy)]
+enum LambdaStop {
+    /// In a `match` arm's guard the arrow ends the guard: `Low if ready
+    /// -> 1` is the guard `ready` and the result `1`.
+    ArrowEndsGuard,
+    /// A lambda here reads two ways (`Low -> x -> x + 1`), so it must be
+    /// parenthesised. The text names the place.
+    NeedsParentheses(&'static str),
 }
 
 impl<'a> Parser<'a> {
@@ -129,6 +148,8 @@ impl<'a> Parser<'a> {
             pos: 0,
             errors: Vec::new(),
             block_expr_terminated: false,
+            lambda_stop: None,
+            lambda_stop_outside: Vec::new(),
             row_bindings: Vec::new(),
             generated: Vec::new(),
             components: Vec::new(),
@@ -174,7 +195,28 @@ impl<'a> Parser<'a> {
         let tok = &self.tokens[self.pos];
         self.pos += 1;
         self.block_expr_terminated = false;
+        match tok.kind {
+            TokKind::LParen | TokKind::LBracket | TokKind::LBrace => {
+                let outside = self.lambda_stop.take();
+                self.lambda_stop_outside.push(outside);
+            }
+            TokKind::RParen | TokKind::RBracket | TokKind::RBrace => {
+                if let Some(outside) = self.lambda_stop_outside.pop() {
+                    self.lambda_stop = outside;
+                }
+            }
+            _ => {}
+        }
         tok
+    }
+
+    /// Parse an expression at whose top level an arrow is not free to
+    /// start a lambda.
+    fn parse_expr_with_lambda_stop(&mut self, stop: LambdaStop) -> Result<Expr, ParseError> {
+        let before = self.lambda_stop.replace(stop);
+        let parsed = self.parse_expr();
+        self.lambda_stop = before;
+        parsed
     }
 
     fn expect_ident(&mut self) -> Result<(String, Span), ParseError> {

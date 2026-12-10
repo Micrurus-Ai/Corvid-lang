@@ -74,7 +74,7 @@ impl<'a> Parser<'a> {
         let pattern = self.parse_pattern()?;
         let guard = if matches!(self.peek(), TokKind::KwIf) {
             self.bump();
-            Some(self.parse_expr()?)
+            Some(self.parse_expr_with_lambda_stop(super::LambdaStop::ArrowEndsGuard)?)
         } else {
             None
         };
@@ -88,7 +88,7 @@ impl<'a> Parser<'a> {
             self.errors.push(ParseError { kind: ParseErrorKind::ReturnInMatchArm, span: self.peek_span() });
             self.bump();
         }
-        let body = self.parse_expr()?;
+        let body = self.parse_expr_with_lambda_stop(super::LambdaStop::NeedsParentheses("a match arm's result"))?;
         let end = body.span();
         self.expect_newline()?;
         Ok(MatchArm {
