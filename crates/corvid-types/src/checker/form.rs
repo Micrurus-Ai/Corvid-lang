@@ -311,16 +311,22 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn check_form_for(&mut self, name: &Ident, args: &[Expr]) -> Type {
-        let [target, initial, label] = args else {
-            self.errors.push(TypeError::new(
-                TypeErrorKind::ArityMismatch {
-                    callee: name.name.clone(),
-                    expected: 3,
-                    got: args.len(),
-                },
-                name.span,
-            ));
-            return Type::String;
+        // With its values, `form_for(target, initial, label)`, or blank,
+        // `form_for(target, label)`.
+        let (target, initial, label) = match args {
+            [target, initial, label] => (target, Some(initial), label),
+            [target, label] => (target, None, label),
+            _ => {
+                self.form_error(
+                    name.span,
+                    format!(
+                        "`form_for` takes a target and a submit label, `form_for(target, label)`, for a blank form, or the values it opens with between them, `form_for(target, initial, label)`; this call has {} argument{}",
+                        args.len(),
+                        if args.len() == 1 { "" } else { "s" }
+                    ),
+                );
+                return Type::String;
+            }
         };
         let label_ty = self.check_expr(label);
         if label_ty != Type::String {
@@ -330,7 +336,7 @@ impl<'a> Checker<'a> {
         if let Expr::Ident { name: action, .. } = target {
             if let Some(record) = self.action_form_input(action, "form_for") {
                 self.check_form_record(&record, action.span);
-                self.check_initial(initial, &record, &action.name);
+                self.check_form_values(name, initial, &record, &action.name, action.span);
             }
             return Type::String;
         }
@@ -371,8 +377,48 @@ impl<'a> Checker<'a> {
         };
         let expected = self.type_ref_to_type(record);
         self.check_form_record(&expected, target.span());
-        self.check_initial(initial, &expected, action);
+        self.check_form_values(name, initial, &expected, action, target.span());
         Type::String
+    }
+
+    /// The values a form opens with are the target's input; a blank form
+    /// has none, and is drawn from the input record itself.
+    fn check_form_values(&mut self, form_for: &Ident, initial: Option<&Expr>, record: &Type, target: &str, target_span: Span) {
+        match (initial, record) {
+            (Some(initial), _) => self.check_initial(initial, record, target),
+            (None, Type::Struct(id)) => {
+                // The same narrowing for a field: a blank choice is drawn
+                // from its type's declaration, which must be this module's.
+                let declared: Vec<(String, TypeRef)> = self
+                    .record_decl(record)
+                    .map(|decl| decl.fields.iter().map(|field| (field.name.name.clone(), field.ty.clone())).collect())
+                    .unwrap_or_default();
+                for (field, field_ty) in declared {
+                    if let Type::ImportedStruct(imported) = self.type_ref_to_type(&field_ty) {
+                        self.form_error(
+                            target_span,
+                            format!(
+                                "a blank form cannot yet show field `{field}`, whose type `{}` is imported from another module; declare the type in this module, or give the form its values: `form_for({target}, initial, label)`",
+                                imported.name
+                            ),
+                        );
+                        return;
+                    }
+                }
+                self.blank_forms.insert(form_for.span, *id);
+            }
+            // Narrowed for now, by name: a record from another module is
+            // not yet among the types a running form can look up.
+            (None, Type::ImportedStruct(imported)) => self.form_error(
+                target_span,
+                format!(
+                    "a blank form for `{}`, a record imported from another module, is not supported yet; declare the record in this module, or give the form its values: `form_for({target}, initial, label)`",
+                    imported.name
+                ),
+            ),
+            // `check_form_record` has already said it is not a record.
+            (None, _) => {}
+        }
     }
 
     /// `initial` must be exactly the input the form's target reads.

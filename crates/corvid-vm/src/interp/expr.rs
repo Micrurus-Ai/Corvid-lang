@@ -744,6 +744,12 @@ pub(super) fn eval_builtin_method(
             let label = want_string(&args[1], span)?;
             super::form::render_action(&path, &args[0], &label, types, span)
         }
+        BlankRouteForm | BlankActionForm => {
+            let target = want_string(&recv, span)?;
+            let record = corvid_resolve::DefId(u32::try_from(want_int(&args[0], span)?).map_err(|_| super::form::invalid_form(span))?);
+            let label = want_string(&args[1], span)?;
+            super::form::render_blank(&target, record, &label, matches!(kind, BlankActionForm), types, span)
+        }
         ActionButton => {
             let path = want_string(&recv, span)?;
             let label = want_string(&args[1], span)?;
