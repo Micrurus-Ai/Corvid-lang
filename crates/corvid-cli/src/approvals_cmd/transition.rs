@@ -36,7 +36,7 @@ pub fn run_approvals_approve(args: ApprovalsTransitionArgs) -> Result<ApprovalSu
     let record = approvals
         .approve(&args.approval_id, &args.tenant_id, &actor, args.reason.as_deref())
         .map_err(|e| anyhow!("approve: {e}"))?;
-    Ok(summarise(record))
+    summarise(&approvals, record)
 }
 
 pub fn run_approvals_deny(args: ApprovalsTransitionArgs) -> Result<ApprovalSummary> {
@@ -50,7 +50,7 @@ pub fn run_approvals_deny(args: ApprovalsTransitionArgs) -> Result<ApprovalSumma
     let record = approvals
         .deny(&args.approval_id, &args.tenant_id, &actor, args.reason.as_deref())
         .map_err(|e| anyhow!("deny: {e}"))?;
-    Ok(summarise(record))
+    summarise(&approvals, record)
 }
 
 #[derive(Debug, Clone)]
@@ -78,7 +78,7 @@ pub fn run_approvals_expire(args: ApprovalsExpireArgs) -> Result<ApprovalSummary
             now_ms,
         )
         .map_err(|e| anyhow!("expire: {e}"))?;
-    Ok(summarise(record))
+    summarise(&approvals, record)
 }
 
 #[cfg(test)]

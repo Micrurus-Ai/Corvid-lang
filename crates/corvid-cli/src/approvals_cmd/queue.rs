@@ -40,7 +40,7 @@ pub fn run_approvals_queue(args: ApprovalsQueueArgs) -> Result<ApprovalsQueueOut
     };
     Ok(ApprovalsQueueOutput {
         tenant_id: args.tenant_id,
-        approvals: filtered.into_iter().map(summarise).collect(),
+        approvals: filtered.into_iter().map(|record| summarise(&approvals, record)).collect::<Result<_>>()?,
     })
 }
 
@@ -78,7 +78,7 @@ pub fn run_approvals_inspect(args: ApprovalsInspectArgs) -> Result<ApprovalsInsp
         .audit_events(&args.approval_id)
         .map_err(|e| anyhow!("approval audit: {e}"))?;
     Ok(ApprovalsInspectOutput {
-        approval: summarise(record),
+        approval: summarise(&approvals, record)?,
         audit_events: events.into_iter().map(summarise_audit).collect(),
     })
 }
@@ -122,7 +122,7 @@ pub fn run_approvals_export(args: ApprovalsExportArgs) -> Result<ApprovalsExport
             .audit_events(&record.id)
             .map_err(|e| anyhow!("audit events: {e}"))?;
         entries.push(ApprovalExportEntry {
-            approval: summarise(record),
+            approval: summarise(&approvals, record)?,
             audit_events: events.into_iter().map(summarise_audit).collect(),
         });
     }
@@ -148,6 +148,11 @@ mod tests {
     }
 
     fn seed_pending_approval(approvals_state: &PathBuf, id: &str, tenant: &str, role: &str) {
+        seed_pending_approval_asking(approvals_state, id, tenant, role, &[]);
+    }
+
+    /// A pending approval asked with `arguments`.
+    fn seed_pending_approval_asking(approvals_state: &PathBuf, id: &str, tenant: &str, role: &str, arguments: &[serde_json::Value]) {
         let approvals = ApprovalQueueRuntime::open(approvals_state).unwrap();
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -169,15 +174,45 @@ mod tests {
             created_ms: now_ms,
         };
         approvals
-            .create(ApprovalCreate {
-                id: id.to_string(),
-                tenant_id: tenant.to_string(),
-                requester_actor_id: "requester-1".to_string(),
-                contract,
-                risk_level: "high".to_string(),
-                trace_id: format!("trace-{id}"),
-            })
+            .create_with_arguments(
+                ApprovalCreate {
+                    id: id.to_string(),
+                    tenant_id: tenant.to_string(),
+                    requester_actor_id: "requester-1".to_string(),
+                    contract,
+                    risk_level: "high".to_string(),
+                    trace_id: format!("trace-{id}"),
+                },
+                arguments,
+            )
             .unwrap();
+    }
+
+    /// Every view of an approval shows what is asked, not only its name:
+    /// the queue, one approval, the export, and the JSON printed for each.
+    #[test]
+    fn an_approvals_arguments_are_shown_wherever_it_is() {
+        let (_dir, approvals_state) = temp_paths();
+        let asked = [serde_json::json!("ord_42"), serde_json::json!("19.99")];
+        seed_pending_approval_asking(&approvals_state, "with", "tenant-1", "Reviewer", &asked);
+        seed_pending_approval(&approvals_state, "without", "tenant-1", "Reviewer");
+
+        let queue = run_approvals_queue(ApprovalsQueueArgs { approvals_state: approvals_state.clone(), tenant_id: "tenant-1".to_string(), status: None }).unwrap();
+        let of = |id: &str| queue.approvals.iter().find(|approval| approval.id == id).unwrap().arguments.clone();
+        assert_eq!(of("with"), asked);
+        assert!(of("without").is_empty());
+
+        let one = run_approvals_inspect(ApprovalsInspectArgs {
+            approvals_state: approvals_state.clone(),
+            tenant_id: "tenant-1".to_string(),
+            approval_id: "with".to_string(),
+        })
+        .unwrap();
+        assert_eq!(one.approval.arguments, asked);
+        assert_eq!(crate::format::approval_summary_value(&one.approval)["arguments"], serde_json::json!(["ord_42", "19.99"]));
+
+        let export = run_approvals_export(ApprovalsExportArgs { approvals_state, tenant_id: "tenant-1".to_string(), since_ms: None }).unwrap();
+        assert!(export.approvals.iter().any(|entry| entry.approval.id == "with" && entry.approval.arguments == asked));
     }
 
     /// Slice 39L: `corvid approvals queue` lists by tenant, filters by status.

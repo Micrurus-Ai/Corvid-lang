@@ -38,7 +38,7 @@ pub use queue::*;
 pub use transition::*;
 
 use corvid_runtime::approval_queue::{
-    ApprovalQueueAuditEvent, ApprovalQueueRecord,
+    ApprovalQueueAuditEvent, ApprovalQueueRecord, ApprovalQueueRuntime,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +46,9 @@ pub struct ApprovalSummary {
     pub id: String,
     pub status: String,
     pub action: String,
+    /// The arguments of the `approve` statement: what is to be approved,
+    /// beyond its name.
+    pub arguments: Vec<serde_json::Value>,
     pub target_kind: String,
     pub target_id: String,
     pub required_role: String,
@@ -70,11 +73,20 @@ pub struct AuditEventSummary {
 /// Runtime → CLI summary projector. Crate-visible because every
 /// sub-module of `approvals_cmd` (and the residual transition /
 /// interaction code still in `auth_cmd` mid-refactor) calls it.
-pub(crate) fn summarise(record: ApprovalQueueRecord) -> ApprovalSummary {
-    ApprovalSummary {
+///
+/// It reads the approval's arguments from `queue`, so every command that
+/// prints an approval shows what is asked, not only its name. Arguments
+/// that cannot be read are the command's error: an approval is never
+/// printed with them silently left out.
+pub(crate) fn summarise(queue: &ApprovalQueueRuntime, record: ApprovalQueueRecord) -> anyhow::Result<ApprovalSummary> {
+    let arguments = queue
+        .arguments(&record.tenant_id, &record.id)
+        .map_err(|e| anyhow::anyhow!("read the arguments of approval `{}`: {e}", record.id))?;
+    Ok(ApprovalSummary {
         id: record.id,
         status: record.status,
         action: record.action,
+        arguments,
         target_kind: record.target_kind,
         target_id: record.target_id,
         required_role: record.required_role,
@@ -83,7 +95,7 @@ pub(crate) fn summarise(record: ApprovalQueueRecord) -> ApprovalSummary {
         expires_at_ms: record.expires_ms,
         created_at_ms: record.created_ms,
         trace_id: record.trace_id,
-    }
+    })
 }
 
 /// Runtime → CLI audit-event projector. Same crate-visibility
