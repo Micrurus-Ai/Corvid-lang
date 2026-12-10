@@ -37,7 +37,7 @@ pub(super) fn wants_page(headers: &HeaderMap) -> bool {
 /// True when the request lists `text/html` in `Accept`: a person's
 /// browser loading a page or submitting a form. `*/*`, which `fetch` and
 /// command-line clients send, does not count.
-fn accepts_page(headers: &HeaderMap) -> bool {
+pub(super) fn accepts_page(headers: &HeaderMap) -> bool {
     headers
         .get(header::ACCEPT)
         .and_then(|value| value.to_str().ok())
