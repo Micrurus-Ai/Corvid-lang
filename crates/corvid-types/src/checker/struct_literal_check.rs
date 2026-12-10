@@ -20,17 +20,16 @@ enum Constant<'e> {
     Text(&'e str),
 }
 
-/// The constant an expression is, when it is a literal: `500`, `-3`,
-/// `"dune"`.
+/// The constant an expression is, when it is written in the program:
+/// `500`, `-3`, `20 + 40`, `"dune"`. An `Int` is evaluated by the one
+/// constant evaluator (`constant_int`).
 fn constant_value(expr: &Expr) -> Option<Constant<'_>> {
     match expr {
-        Expr::Literal { value: corvid_ast::Literal::Int(n), .. } => Some(Constant::Int(*n)),
         Expr::Literal { value: corvid_ast::Literal::String(text), .. } => Some(Constant::Text(text)),
-        Expr::UnOp { op: corvid_ast::UnaryOp::Neg, operand, .. } => match operand.as_ref() {
-            Expr::Literal { value: corvid_ast::Literal::Int(n), .. } => n.checked_neg().map(Constant::Int),
+        _ => match super::constant_int::constant_int(expr) {
+            super::constant_int::ConstantInt::Value(n) => Some(Constant::Int(n)),
             _ => None,
         },
-        _ => None,
     }
 }
 
