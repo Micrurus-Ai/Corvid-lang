@@ -355,7 +355,7 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 
 ### [std/crypto](../../std/crypto.cor)
 
-- `fn owasp_2023() -> PasswordCost`
+- `calc owasp_2023() -> PasswordCost`
 - `tool random_token(bytes: Int where between(16, 1024)) -> Secret uses crypto_random`
 - `tool hash_password(password: Secret, cost: PasswordCost) -> String uses crypto_random`
 
@@ -520,132 +520,132 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 
 ### [std/ui](../../std/ui.cor)
 
-- `fn fragment(content: List<View>) -> View`
-- `fn portal(target_id: String, content: List<View>) -> View`
-- `fn portal_target(target_id: String) -> View`
-- `fn owned_element(element: View, mount: ElementCallback, release: ElementCallback) -> View`
-- `fn recover_view(result: Result<View, String>, render_error: (String) -> View) -> View`
-- `fn text(value: String) -> View`
-- `fn inline_text(value: String) -> View`
-- `fn no_script(message: String) -> View`
-- `fn isolated_text(value: String) -> View`
-- `fn preformatted_text(value: String) -> View`
-- `fn paragraph(content: List<View>) -> View`
-- `fn strong(content: List<View>) -> View`
-- `fn abbreviation(label: String, expansion: String) -> View`
-- `fn data_value(value: String, content: List<View>) -> View`
-- `fn time_value(datetime: String, content: List<View>) -> View`
-- `fn localized_date(iso_date: String, fallback: String) -> View`
-- `fn localized_quantity(amount: Int, unit: String, fallback: String) -> View`
-- `fn h1(label: String) -> View`
-- `fn h2(label: String) -> View`
-- `fn h3(label: String) -> View`
-- `fn h4(label: String) -> View`
-- `fn h5(label: String) -> View`
-- `fn h6(label: String) -> View`
-- `fn trusted_markup(html: String) -> View`
-- `fn class_group(classes: String, content: List<View>) -> View`
-- `fn data_group(name: String, value: String, content: List<View>) -> Result<View, String>`
-- `fn navigation(label: String, content: List<View>) -> View`
-- `fn aside(label: String, content: List<View>) -> View`
-- `fn activity_history(title: String) -> View`
-- `fn section(heading_id: String, title: String, content: List<View>) -> View`
-- `fn image(src: String, alt: String) -> View`
-- `fn svg_graphic(label: String, view_box: String, content: List<View>) -> View`
-- `fn svg_path(path_data: String, transform: String) -> View`
-- `fn image_with_dimensions(src: String, alt: String, width: Int, height: Int) -> View`
-- `fn responsive_image(src: String, alt: String, srcset: String, sizes: String) -> View`
-- `fn figure(caption: String, content: List<View>) -> View`
-- `fn list_item(content: List<View>) -> View`
-- `fn numbered_list_item(value: Int, content: List<View>) -> View`
-- `fn ordered_list(start: Int, items: List<View>) -> View`
-- `fn unordered_list(items: List<View>) -> View`
-- `fn table(caption: String, columns: List<String>, rows: List<List<View>>) -> View`
-- `fn table_with_row_headers(caption: String, columns: List<String>, rows: List<List<View>>) -> View`
-- `fn stack(content: List<View>) -> View`
-- `fn row(content: List<View>) -> View`
-- `fn grid(content: List<View>) -> View`
-- `fn text_field(label: String, name: String, initial: String) -> View`
-- `fn required_combobox(label: String, name: String, list_id: String, suggestions: List<String>) -> View`
-- `fn modal_dialog(id: String, opener: String, title: String, content: List<View>, close_label: String) -> View`
-- `fn file_drop_field(label: String, name: String) -> View`
-- `fn module_field(control: View, module_path: String, reader: String, handler: TextCallback) -> View`
-- `fn rich_text_editor(label: String, content: List<View>) -> View`
-- `fn checkbox_field(label: String, name: String, checked: Bool) -> View`
-- `fn checkbox_field_with_value(label: String, name: String, value: String, checked: Bool) -> View`
-- `fn text_area(label: String, name: String, initial: String) -> View`
-- `fn text_area_with_requirement(label: String, name: String, initial: String, required: Bool) -> View`
-- `fn text_area_with_rows(label: String, name: String, initial: String, rows: Int, required: Bool) -> View`
-- `fn date_field(label: String, name: String, initial: String) -> View`
-- `fn bind_field(field: View, component: View) -> View`
-- `fn submit(label: String) -> View`
-- `fn reset_button(label: String) -> View`
-- `fn post_form(path: String, controls: List<View>) -> View`
-- `fn agent_post_form(name: String, description: String, path: String, controls: List<View>) -> View`
-- `fn option(value: String, label: String, selected: Bool) -> View`
-- `fn option_group(label: String, options: List<View>) -> View`
-- `fn select_field(label: String, name: String, options: List<View>) -> View`
-- `fn submit_on_change_select(label: String, name: String, options: List<View>) -> View`
-- `fn keyed_item(key: String, label: String, content: List<View>) -> View`
-- `fn keyed_list(label: String, items: List<View>) -> View`
-- `fn browser_row(key: String, key_field: String, fields: Map<String, List<String>>, content: List<View>) -> View`
-- `fn live_rows(server_name: String, subscription: String, arguments: List<String>, content: List<View>) -> View`
-- `fn browser_rows(label: String, rows: List<View>) -> View`
-- `fn list_editor(rows: View, new_row: View, add_label: String, remove_label: String) -> View`
-- `fn assistant_reorder(component: View, name: String, description: String) -> View`
-- `fn quantity_field(label: String, name: String, initial: Int, handler: String, result_label: String, initial_result: Int) -> View`
-- `fn search_form(controls: List<View>) -> View`
-- `fn disclosure(label: String, content: List<View>) -> View`
-- `fn disclosure_with_initial_state(label: String, initially_open: Bool, content: List<View>) -> View`
-- `fn page(title: String, content: List<View>) -> String`
-- `fn page_in_language(language: String, title: String, content: List<View>) -> String`
-- `fn navigation_page(language: String, title: String, description: String, content: List<View>) -> String`
-- `fn redirect_page(language: String, title: String, destination: String) -> String`
-- `fn page_with_landmarks(language: String, title: String, header: List<View>, content: List<View>, footer: List<View>) -> String`
-- `fn styled_page(language: String, title: String, trusted_css: String, content: List<View>) -> String`
-- `fn localized_page(language: String, direction: String, title: String, trusted_css: String, content: List<View>) -> String`
-- `fn callback_button(label: String, update: IntCallback) -> View`
-- `fn action(label: String, handler: String) -> View`
-- `fn assistant_action(label: String, handler: String, name: String, description: String) -> View`
-- `fn int_state(label: String, initial: Int, controls: List<View>) -> View`
-- `fn shared_int_state(name: String, label: String, initial: Int, controls: List<View>) -> View`
-- `fn state_output(name: String, label: String) -> View`
-- `fn event_module() -> View`
-- `fn interactive_page(title: String, content: List<View>) -> String`
-- `fn text_state(label: String, initial: String, handler: String) -> View`
-- `fn assistant_text_state(label: String, initial: String, handler: String, name: String, description: String) -> View`
-- `fn fieldset(legend: String, controls: List<View>) -> View`
-- `fn query_form(path: String, controls: List<View>) -> View`
-- `fn named_query_form(label: String, path: String, controls: List<View>) -> View`
-- `fn agent_query_form(name: String, description: String, path: String, controls: List<View>) -> View`
-- `fn link(label: String, path: String) -> View`
-- `fn link_with_content(path: String, content: List<View>) -> View`
-- `fn stream_text(label: String, path: String) -> View`
-- `fn drag_canvas(label: String, initial: Int, width: Int, height: Int, handler: String, draw: Bool) -> View`
-- `fn drag_panel(label: String, initial: Int, minimum: Int, maximum: Int, handler: String, content: List<View>) -> View`
-- `fn assistant_drag(component: View, name: String, description: String) -> View`
-- `fn slider(label: String, name: String, value: Int, minimum: Int, maximum: Int) -> View`
-- `fn selection(path: String, controls: View, preview: View) -> View`
-- `fn assistant_selection(component: View, name: String, description: String) -> View`
-- `fn color_sample(red: Int, green: Int, blue: Int) -> View`
-- `fn local_slider(label: String, name: String) -> View`
-- `fn record_text(pattern: String) -> View`
-- `fn value(field: String) -> View`
-- `fn derived_value(handler: String, fields: List<String>) -> View`
-- `fn conditional_view(predicate: String, fields: List<String>, content: List<View>) -> View`
-- `fn projected_rows(label: String, count: String, key_at: String, fields: List<String>, row: List<View>) -> View`
-- `fn row_key() -> View`
-- `fn boolean_children(field: String, content: List<View>) -> View`
-- `fn choice_children(field: String, variant: String, content: List<View>) -> View`
-- `fn record_swatch(red: String, green: String, blue: String) -> View`
-- `fn local_selection(state: RecordState, controls: View, preview: View) -> View`
-- `fn record_state(bounds: Map<String, List<Int>>) -> RecordState`
-- `fn browser_record(rows: Map<String, List<String>>) -> RecordState`
-- `fn local_field(label: String, name: String) -> View`
-- `fn field(label: String, name: String) -> View`
-- `fn local_checkbox(label: String, field: String) -> View`
-- `fn checkbox(label: String, field: String) -> View`
-- `fn segmented_choice(label: String, field: String) -> View`
+- `calc fragment(content: List<View>) -> View`
+- `calc portal(target_id: String, content: List<View>) -> View`
+- `calc portal_target(target_id: String) -> View`
+- `calc owned_element(element: View, mount: ElementCallback, release: ElementCallback) -> View`
+- `calc recover_view(result: Result<View, String>, render_error: (String) -> View) -> View`
+- `calc text(value: String) -> View`
+- `calc inline_text(value: String) -> View`
+- `calc no_script(message: String) -> View`
+- `calc isolated_text(value: String) -> View`
+- `calc preformatted_text(value: String) -> View`
+- `calc paragraph(content: List<View>) -> View`
+- `calc strong(content: List<View>) -> View`
+- `calc abbreviation(label: String, expansion: String) -> View`
+- `calc data_value(value: String, content: List<View>) -> View`
+- `calc time_value(datetime: String, content: List<View>) -> View`
+- `calc localized_date(iso_date: String, fallback: String) -> View`
+- `calc localized_quantity(amount: Int, unit: String, fallback: String) -> View`
+- `calc h1(label: String) -> View`
+- `calc h2(label: String) -> View`
+- `calc h3(label: String) -> View`
+- `calc h4(label: String) -> View`
+- `calc h5(label: String) -> View`
+- `calc h6(label: String) -> View`
+- `calc trusted_markup(html: String) -> View`
+- `calc class_group(classes: String, content: List<View>) -> View`
+- `calc data_group(name: String, value: String, content: List<View>) -> Result<View, String>`
+- `calc navigation(label: String, content: List<View>) -> View`
+- `calc aside(label: String, content: List<View>) -> View`
+- `calc activity_history(title: String) -> View`
+- `calc section(heading_id: String, title: String, content: List<View>) -> View`
+- `calc image(src: String, alt: String) -> View`
+- `calc svg_graphic(label: String, view_box: String, content: List<View>) -> View`
+- `calc svg_path(path_data: String, transform: String) -> View`
+- `calc image_with_dimensions(src: String, alt: String, width: Int, height: Int) -> View`
+- `calc responsive_image(src: String, alt: String, srcset: String, sizes: String) -> View`
+- `calc figure(caption: String, content: List<View>) -> View`
+- `calc list_item(content: List<View>) -> View`
+- `calc numbered_list_item(value: Int, content: List<View>) -> View`
+- `calc ordered_list(start: Int, items: List<View>) -> View`
+- `calc unordered_list(items: List<View>) -> View`
+- `calc table(caption: String, columns: List<String>, rows: List<List<View>>) -> View`
+- `calc table_with_row_headers(caption: String, columns: List<String>, rows: List<List<View>>) -> View`
+- `calc stack(content: List<View>) -> View`
+- `calc row(content: List<View>) -> View`
+- `calc grid(content: List<View>) -> View`
+- `calc text_field(label: String, name: String, initial: String) -> View`
+- `calc required_combobox(label: String, name: String, list_id: String, suggestions: List<String>) -> View`
+- `calc modal_dialog(id: String, opener: String, title: String, content: List<View>, close_label: String) -> View`
+- `calc file_drop_field(label: String, name: String) -> View`
+- `calc module_field(control: View, module_path: String, reader: String, handler: TextCallback) -> View`
+- `calc rich_text_editor(label: String, content: List<View>) -> View`
+- `calc checkbox_field(label: String, name: String, checked: Bool) -> View`
+- `calc checkbox_field_with_value(label: String, name: String, value: String, checked: Bool) -> View`
+- `calc text_area(label: String, name: String, initial: String) -> View`
+- `calc text_area_with_requirement(label: String, name: String, initial: String, required: Bool) -> View`
+- `calc text_area_with_rows(label: String, name: String, initial: String, rows: Int, required: Bool) -> View`
+- `calc date_field(label: String, name: String, initial: String) -> View`
+- `calc bind_field(field: View, component: View) -> View`
+- `calc submit(label: String) -> View`
+- `calc reset_button(label: String) -> View`
+- `calc post_form(path: String, controls: List<View>) -> View`
+- `calc agent_post_form(name: String, description: String, path: String, controls: List<View>) -> View`
+- `calc option(value: String, label: String, selected: Bool) -> View`
+- `calc option_group(label: String, options: List<View>) -> View`
+- `calc select_field(label: String, name: String, options: List<View>) -> View`
+- `calc submit_on_change_select(label: String, name: String, options: List<View>) -> View`
+- `calc keyed_item(key: String, label: String, content: List<View>) -> View`
+- `calc keyed_list(label: String, items: List<View>) -> View`
+- `calc browser_row(key: String, key_field: String, fields: Map<String, List<String>>, content: List<View>) -> View`
+- `calc live_rows(server_name: String, subscription: String, arguments: List<String>, content: List<View>) -> View`
+- `calc browser_rows(label: String, rows: List<View>) -> View`
+- `calc list_editor(rows: View, new_row: View, add_label: String, remove_label: String) -> View`
+- `calc assistant_reorder(component: View, name: String, description: String) -> View`
+- `calc quantity_field(label: String, name: String, initial: Int, handler: String, result_label: String, initial_result: Int) -> View`
+- `calc search_form(controls: List<View>) -> View`
+- `calc disclosure(label: String, content: List<View>) -> View`
+- `calc disclosure_with_initial_state(label: String, initially_open: Bool, content: List<View>) -> View`
+- `calc page(title: String, content: List<View>) -> String`
+- `calc page_in_language(language: String, title: String, content: List<View>) -> String`
+- `calc navigation_page(language: String, title: String, description: String, content: List<View>) -> String`
+- `calc redirect_page(language: String, title: String, destination: String) -> String`
+- `calc page_with_landmarks(language: String, title: String, header: List<View>, content: List<View>, footer: List<View>) -> String`
+- `calc styled_page(language: String, title: String, trusted_css: String, content: List<View>) -> String`
+- `calc localized_page(language: String, direction: String, title: String, trusted_css: String, content: List<View>) -> String`
+- `calc callback_button(label: String, update: IntCallback) -> View`
+- `calc action(label: String, handler: String) -> View`
+- `calc assistant_action(label: String, handler: String, name: String, description: String) -> View`
+- `calc int_state(label: String, initial: Int, controls: List<View>) -> View`
+- `calc shared_int_state(name: String, label: String, initial: Int, controls: List<View>) -> View`
+- `calc state_output(name: String, label: String) -> View`
+- `calc event_module() -> View`
+- `calc interactive_page(title: String, content: List<View>) -> String`
+- `calc text_state(label: String, initial: String, handler: String) -> View`
+- `calc assistant_text_state(label: String, initial: String, handler: String, name: String, description: String) -> View`
+- `calc fieldset(legend: String, controls: List<View>) -> View`
+- `calc query_form(path: String, controls: List<View>) -> View`
+- `calc named_query_form(label: String, path: String, controls: List<View>) -> View`
+- `calc agent_query_form(name: String, description: String, path: String, controls: List<View>) -> View`
+- `calc link(label: String, path: String) -> View`
+- `calc link_with_content(path: String, content: List<View>) -> View`
+- `calc stream_text(label: String, path: String) -> View`
+- `calc drag_canvas(label: String, initial: Int, width: Int, height: Int, handler: String, draw: Bool) -> View`
+- `calc drag_panel(label: String, initial: Int, minimum: Int, maximum: Int, handler: String, content: List<View>) -> View`
+- `calc assistant_drag(component: View, name: String, description: String) -> View`
+- `calc slider(label: String, name: String, value: Int, minimum: Int, maximum: Int) -> View`
+- `calc selection(path: String, controls: View, preview: View) -> View`
+- `calc assistant_selection(component: View, name: String, description: String) -> View`
+- `calc color_sample(red: Int, green: Int, blue: Int) -> View`
+- `calc local_slider(label: String, name: String) -> View`
+- `calc record_text(pattern: String) -> View`
+- `calc value(field: String) -> View`
+- `calc derived_value(handler: String, fields: List<String>) -> View`
+- `calc conditional_view(predicate: String, fields: List<String>, content: List<View>) -> View`
+- `calc projected_rows(label: String, count: String, key_at: String, fields: List<String>, row: List<View>) -> View`
+- `calc row_key() -> View`
+- `calc boolean_children(field: String, content: List<View>) -> View`
+- `calc choice_children(field: String, variant: String, content: List<View>) -> View`
+- `calc record_swatch(red: String, green: String, blue: String) -> View`
+- `calc local_selection(state: RecordState, controls: View, preview: View) -> View`
+- `calc record_state(bounds: Map<String, List<Int>>) -> RecordState`
+- `calc browser_record(rows: Map<String, List<String>>) -> RecordState`
+- `calc local_field(label: String, name: String) -> View`
+- `calc field(label: String, name: String) -> View`
+- `calc local_checkbox(label: String, field: String) -> View`
+- `calc checkbox(label: String, field: String) -> View`
+- `calc segmented_choice(label: String, field: String) -> View`
 
 `assistant_action` opts an integer-state button into WebMCP. Use a unique tool name per page. `assistant_text_state` exposes a single-line text control. Its tool requires one string field named for the handler parameter and returns the handler's string result.
 

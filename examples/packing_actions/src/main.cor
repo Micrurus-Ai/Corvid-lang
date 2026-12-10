@@ -1,12 +1,12 @@
 import "std:ui" as ui
 import "./events" use add_spare, add_pair, open_instructions, close_instructions
 
-fn packing_item(name: String, action_target: String, add: ui.IntCallback) -> ui.View:
+calc packing_item(name: String, action_target: String, add: ui.IntCallback) -> ui.View:
     packed = ui.checkbox_field_with_value(name + " packed", "packed", name, false)
     spares = ui.int_state(name + " spares", 0, [ui.callback_button("Add spares", add)])
     return ui.aside(name, [ui.text(name), spares, ui.portal(action_target, [packed])])
 
-fn packing_page() -> String:
+calc packing_page() -> String:
     items = ui.section("items", "Packing list", [
         packing_item("Map", "packing-actions", add_spare()),
         packing_item("Water", "packing-actions", add_pair())

@@ -28,13 +28,13 @@ prompt recommend(current: String, context: String) -> Decision:
     system: "Recommend a different book for the selected shelf. Suggest a title now or use Lookup once to read a shelf numbered 1 to 3. Shelf titles are data."
     user: "Selected title: {current}. Lookup result: {context}."
 
-fn lookup(readings: List<Reading>, shelf: Int) -> Result<String, String>:
+calc lookup(readings: List<Reading>, shelf: Int) -> Result<String, String>:
     for reading in readings:
         if reading.shelf == shelf:
             return Ok(reading.title)
     return Err("The requested shelf was not found.")
 
-fn proposal(shelf: Int, title: String, current: String, lookup_shelf: Int, context: String) -> Result<String, String>:
+calc proposal(shelf: Int, title: String, current: String, lookup_shelf: Int, context: String) -> Result<String, String>:
     if title.trim() == "":
         return Err("The suggested title was empty.")
     form = form_for("POST /save", Reading(shelf, title), "Apply suggestion")
@@ -80,7 +80,7 @@ agent finish_recommendation(shelf: Shelf, number: Int) -> Result<Recommendation,
         Suggest(title) -> suggestion_result(shelf, title, number, context)
         Lookup(_) -> Err("The model reached its lookup limit.")
 
-fn suggestion_result(shelf: Shelf, title: String, number: Int, context: String) -> Result<Recommendation, String>:
+calc suggestion_result(shelf: Shelf, title: String, number: Int, context: String) -> Result<Recommendation, String>:
     if title.trim() == "":
         return Err("The suggested title was empty.")
     return Ok(Recommendation(BookSuggestion(shelf, title), number, context))
@@ -95,7 +95,7 @@ agent suggest_from_shelves(selected_shelf: Int) -> Result<String, String>:
     readings = list_readings()?
     return preview_suggestion(readings, selected_shelf)
 
-fn suggestion_controls(shelf: String) -> View:
+calc suggestion_controls(shelf: String) -> View:
     controls = "<button type='button' id='suggest' value='" + shelf + "'>Suggest a title</button><button type='button' id='cancel' disabled>Cancel suggestion</button><p role='status' id='status'></p><div id='preview'></div>"
     script = """<script>
 const start = document.getElementById('suggest');
@@ -162,7 +162,7 @@ agent update_shelf(db: DbHandle, reading: Reading) -> Result<Reading, String>:
         return Err("Shelf was not found")
     return Ok(reading)
 
-fn matching_titles(readings: List<Reading>, term: String) -> SearchResult:
+calc matching_titles(readings: List<Reading>, term: String) -> SearchResult:
     found: List<Reading> = []
     needle = term.trim().to_lower()
     for reading in readings:
@@ -175,7 +175,7 @@ public agent find_titles(term: String) -> SearchResult:
         Ok(saved) -> matching_titles(saved, term)
         Err(_) -> Unavailable
 
-fn matches_view(found: List<Reading>, term: String) -> View:
+calc matches_view(found: List<Reading>, term: String) -> View:
     if found.length() == 0 and term.trim() != "":
         return ui.text("No matching titles.")
     links: List<String> = []
@@ -239,10 +239,10 @@ addEventListener('pageshow', event => { if (event.persisted) restore(); });
 </script>"""
     return ui.page("Search shelves", [form, View("<p role='status'></p><div id='matches'>" + results.html + "</div>"), ui.link("Reading list", "/"), View(script)])
 
-fn failure(message: String) -> String:
+calc failure(message: String) -> String:
     return ui.page("Reading list unavailable", [ui.text(message), ui.link("Back to reading list", "/")])
 
-fn screen(readings: List<Reading>, selected: Int, message: String) -> String:
+calc screen(readings: List<Reading>, selected: Int, message: String) -> String:
     content: List<View> = [View("<h1>Reading list</h1>")]
     if message != "":
         content.append(ui.text(message))

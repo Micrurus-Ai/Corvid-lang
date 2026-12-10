@@ -193,14 +193,14 @@ agent describe(amount: Float) -> String:
 The method shorthands cover the common cases without a full
 `match`: `unwrap_or(default)` on both envelopes, `is_ok`/`is_err`
 and `is_some`/`is_none` for inspection, `ok_or(err)` to convert an
-`Option` into a `Result`, and `map_err(fn (e) -> ...)` to rewrap
+`Option` into a `Result`, and `map_err(e -> ...)` to rewrap
 the error side (`Ok` passes through untouched — the lambda runs
 only on `Err`). All compiled in CI:
 
 ```corvid
 agent summarize(s: String) -> String:
     n = s.parse_int().unwrap_or(0)
-    tagged = s.parse_int().map_err(fn (e) -> "bad input: " + e)
+    tagged = s.parse_int().map_err(e -> "bad input: " + e)
     if tagged.is_err():
         return "fallback used: " + n.to_string()
     return n.to_string()

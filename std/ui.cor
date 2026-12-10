@@ -2,103 +2,103 @@
 public type View:
     html: String
 
-fn escaped(value: String) -> String:
+calc escaped(value: String) -> String:
     return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-fn children(views: List<View>) -> String:
+calc children(views: List<View>) -> String:
     parts: List<String> = []
     for item in views:
         parts.append(item.html)
     return parts.join("")
 
-public fn fragment(content: List<View>) -> View:
+public calc fragment(content: List<View>) -> View:
     return View(children(content))
 
-public fn portal(target_id: String, content: List<View>) -> View:
+public calc portal(target_id: String, content: List<View>) -> View:
     return View("<corvid-portal data-target-id=\"" + escaped(target_id) + "\"><div>" + children(content) + "</div></corvid-portal>")
 
-public fn portal_target(target_id: String) -> View:
+public calc portal_target(target_id: String) -> View:
     return View("<div id=\"" + escaped(target_id) + "\" data-corvid-portal-target></div>")
 
 public type ElementCallback:
     export_name: String
 
-public fn owned_element(element: View, mount: ElementCallback, release: ElementCallback) -> View:
+public calc owned_element(element: View, mount: ElementCallback, release: ElementCallback) -> View:
     return View("<corvid-owned-element data-mount=\"" + escaped(mount.export_name) + "\" data-release=\"" + escaped(release.export_name) + "\">" + element.html + "<span role=\"alert\"></span></corvid-owned-element>")
 
-public fn recover_view(result: Result<View, String>, render_error: (String) -> View) -> View:
+public calc recover_view(result: Result<View, String>, render_error: (String) -> View) -> View:
     recovered = match result:
         Ok(content) -> content
         Err(reason) -> render_error(reason)
     return recovered
 
-public fn text(value: String) -> View:
+public calc text(value: String) -> View:
     return View("<p>" + escaped(value) + "</p>")
 
-public fn inline_text(value: String) -> View:
+public calc inline_text(value: String) -> View:
     return View(escaped(value))
 
-public fn no_script(message: String) -> View:
+public calc no_script(message: String) -> View:
     return View("<noscript><p>" + escaped(message) + "</p></noscript>")
 
-public fn isolated_text(value: String) -> View:
+public calc isolated_text(value: String) -> View:
     return View("<bdi>" + escaped(value) + "</bdi>")
 
-public fn preformatted_text(value: String) -> View:
+public calc preformatted_text(value: String) -> View:
     # HTML parsers discard the first newline after a pre start tag.
     return View("<pre dir=\"auto\">\n" + escaped(value) + "</pre>")
 
-public fn paragraph(content: List<View>) -> View:
+public calc paragraph(content: List<View>) -> View:
     return View("<p>" + children(content) + "</p>")
 
-public fn strong(content: List<View>) -> View:
+public calc strong(content: List<View>) -> View:
     return View("<strong>" + children(content) + "</strong>")
 
-public fn abbreviation(label: String, expansion: String) -> View:
+public calc abbreviation(label: String, expansion: String) -> View:
     return View("<abbr title=\"" + escaped(expansion) + "\">" + escaped(label) + "</abbr>")
 
-public fn data_value(value: String, content: List<View>) -> View:
+public calc data_value(value: String, content: List<View>) -> View:
     return View("<data value=\"" + escaped(value) + "\">" + children(content) + "</data>")
 
-public fn time_value(datetime: String, content: List<View>) -> View:
+public calc time_value(datetime: String, content: List<View>) -> View:
     return View("<time datetime=\"" + escaped(datetime) + "\">" + children(content) + "</time>")
 
 # The event module formats a calendar date in the surrounding language.
-public fn localized_date(iso_date: String, fallback: String) -> View:
+public calc localized_date(iso_date: String, fallback: String) -> View:
     return View("<time data-corvid-local-date datetime=\"" + escaped(iso_date) + "\">" + escaped(fallback) + "</time>")
 
-public fn localized_quantity(amount: Int, unit: String, fallback: String) -> View:
+public calc localized_quantity(amount: Int, unit: String, fallback: String) -> View:
     return View("<data data-corvid-unit=\"" + escaped(unit) + "\" value=\"" + amount.to_string() + "\">" + escaped(fallback) + "</data>")
 
-fn heading(tag: String, label: String) -> View:
+calc heading(tag: String, label: String) -> View:
     return View("<" + tag + ">" + escaped(label) + "</" + tag + ">")
 
-public fn h1(label: String) -> View:
+public calc h1(label: String) -> View:
     return heading("h1", label)
 
-public fn h2(label: String) -> View:
+public calc h2(label: String) -> View:
     return heading("h2", label)
 
-public fn h3(label: String) -> View:
+public calc h3(label: String) -> View:
     return heading("h3", label)
 
-public fn h4(label: String) -> View:
+public calc h4(label: String) -> View:
     return heading("h4", label)
 
-public fn h5(label: String) -> View:
+public calc h5(label: String) -> View:
     return heading("h5", label)
 
-public fn h6(label: String) -> View:
+public calc h6(label: String) -> View:
     return heading("h6", label)
 
 # Insert an application-authored HTML fragment verbatim.
-public fn trusted_markup(html: String) -> View:
+public calc trusted_markup(html: String) -> View:
     return View(html)
 
-public fn class_group(classes: String, content: List<View>) -> View:
+public calc class_group(classes: String, content: List<View>) -> View:
     return View("<div class=\"" + escaped(classes) + "\">" + children(content) + "</div>")
 
-public fn data_group(name: String, value: String, content: List<View>) -> Result<View, String>:
+public calc data_group(name: String, value: String, content: List<View>) -> Result<View, String>:
     if name == "":
         return Err("A data attribute needs a name after data-.")
     allowed = "abcdefghijklmnopqrstuvwxyz0123456789-"
@@ -107,37 +107,37 @@ public fn data_group(name: String, value: String, content: List<View>) -> Result
             return Err("Use lowercase ASCII letters, digits or hyphens in a data attribute name.")
     return Ok(View("<div data-" + name + "=\"" + escaped(value) + "\">" + children(content) + "</div>"))
 
-public fn navigation(label: String, content: List<View>) -> View:
+public calc navigation(label: String, content: List<View>) -> View:
     return View("<nav aria-label=\"" + escaped(label) + "\">" + children(content) + "</nav>")
 
-public fn aside(label: String, content: List<View>) -> View:
+public calc aside(label: String, content: List<View>) -> View:
     return View("<aside aria-label=\"" + escaped(label) + "\">" + children(content) + "</aside>")
 
-public fn activity_history(title: String) -> View:
+public calc activity_history(title: String) -> View:
     heading = "<h2 id=\"corvid-activity-heading\">" + escaped(title) + "</h2>"
     body = heading + "<p role=\"status\"></p><ol></ol>"
     panel = "<section aria-labelledby=\"corvid-activity-heading\" data-corvid-activity=\"20\">" + body + "</section>"
     return View(panel + "<script type=\"module\" src=\"/target/wasm/activity-history.js\"></script>")
 
-public fn section(heading_id: String, title: String, content: List<View>) -> View:
+public calc section(heading_id: String, title: String, content: List<View>) -> View:
     id = escaped(heading_id)
     heading_html = "<h2 id=\"" + id + "\">" + escaped(title) + "</h2>"
     return View("<section aria-labelledby=\"" + id + "\">" + heading_html + children(content) + "</section>")
 
-public fn image(src: String, alt: String) -> View:
+public calc image(src: String, alt: String) -> View:
     return image_element(src, alt, "")
 
-public fn svg_graphic(label: String, view_box: String, content: List<View>) -> View:
+public calc svg_graphic(label: String, view_box: String, content: List<View>) -> View:
     attributes = " role=\"img\" aria-label=\"" + escaped(label) + "\""
     return View("<svg" + attributes + " viewBox=\"" + escaped(view_box) + "\" width=\"100%\">" + children(content) + "</svg>")
 
-public fn svg_path(path_data: String, transform: String) -> View:
+public calc svg_path(path_data: String, transform: String) -> View:
     attributes = " d=\"" + escaped(path_data) + "\""
     if transform != "":
         attributes = attributes + " transform=\"" + escaped(transform) + "\""
     return View("<path" + attributes + "></path>")
 
-public fn image_with_dimensions(src: String, alt: String, width: Int, height: Int) -> View:
+public calc image_with_dimensions(src: String, alt: String, width: Int, height: Int) -> View:
     dimensions = ""
     if width >= 0:
         dimensions = " width=\"" + width.to_string() + "\""
@@ -145,7 +145,7 @@ public fn image_with_dimensions(src: String, alt: String, width: Int, height: In
         dimensions = dimensions + " height=\"" + height.to_string() + "\""
     return image_element(src, alt, dimensions)
 
-public fn responsive_image(src: String, alt: String, srcset: String, sizes: String) -> View:
+public calc responsive_image(src: String, alt: String, srcset: String, sizes: String) -> View:
     if srcset == "":
         return image(src, alt)
     attributes = " srcset=\"" + escaped(srcset) + "\""
@@ -153,31 +153,31 @@ public fn responsive_image(src: String, alt: String, srcset: String, sizes: Stri
         attributes = attributes + " sizes=\"" + escaped(sizes) + "\""
     return image_element(src, alt, attributes)
 
-fn image_element(src: String, alt: String, attributes: String) -> View:
+calc image_element(src: String, alt: String, attributes: String) -> View:
     return View("<img src=\"" + escaped(src) + "\" alt=\"" + escaped(alt) + "\"" + attributes + ">")
 
-public fn figure(caption: String, content: List<View>) -> View:
+public calc figure(caption: String, content: List<View>) -> View:
     return View("<figure>" + children(content) + "<figcaption>" + escaped(caption) + "</figcaption></figure>")
 
-public fn list_item(content: List<View>) -> View:
+public calc list_item(content: List<View>) -> View:
     return View("<li>" + children(content) + "</li>")
 
-public fn numbered_list_item(value: Int, content: List<View>) -> View:
+public calc numbered_list_item(value: Int, content: List<View>) -> View:
     return View("<li value=\"" + value.to_string() + "\">" + children(content) + "</li>")
 
-public fn ordered_list(start: Int, items: List<View>) -> View:
+public calc ordered_list(start: Int, items: List<View>) -> View:
     return View("<ol start=\"" + start.to_string() + "\">" + children(items) + "</ol>")
 
-public fn unordered_list(items: List<View>) -> View:
+public calc unordered_list(items: List<View>) -> View:
     return View("<ul>" + children(items) + "</ul>")
 
-public fn table(caption: String, columns: List<String>, rows: List<List<View>>) -> View:
+public calc table(caption: String, columns: List<String>, rows: List<List<View>>) -> View:
     return render_table(caption, columns, rows, false)
 
-public fn table_with_row_headers(caption: String, columns: List<String>, rows: List<List<View>>) -> View:
+public calc table_with_row_headers(caption: String, columns: List<String>, rows: List<List<View>>) -> View:
     return render_table(caption, columns, rows, true)
 
-fn render_table(caption: String, columns: List<String>, rows: List<List<View>>, row_headers: Bool) -> View:
+calc render_table(caption: String, columns: List<String>, rows: List<List<View>>, row_headers: Bool) -> View:
     parts = ["<table><caption>" + escaped(caption) + "</caption><thead><tr>"]
     for column in columns:
         parts.append("<th scope=\"col\">" + escaped(column) + "</th>")
@@ -195,19 +195,19 @@ fn render_table(caption: String, columns: List<String>, rows: List<List<View>>, 
     parts.append("</tbody></table>")
     return View(parts.join(""))
 
-public fn stack(content: List<View>) -> View:
+public calc stack(content: List<View>) -> View:
     return View("<div style=\"display:flex;flex-direction:column;gap:1rem\">" + children(content) + "</div>")
 
-public fn row(content: List<View>) -> View:
+public calc row(content: List<View>) -> View:
     return View("<div style=\"display:flex;flex-wrap:wrap;align-items:center;gap:1rem\">" + children(content) + "</div>")
 
-public fn grid(content: List<View>) -> View:
+public calc grid(content: List<View>) -> View:
     return View("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem\">" + children(content) + "</div>")
 
-public fn text_field(label: String, name: String, initial: String) -> View:
+public calc text_field(label: String, name: String, initial: String) -> View:
     return View("<label>" + escaped(label) + "<input type=\"text\" name=\"" + escaped(name) + "\" value=\"" + escaped(initial) + "\"></label>")
 
-public fn required_combobox(label: String, name: String, list_id: String, suggestions: List<String>) -> View:
+public calc required_combobox(label: String, name: String, list_id: String, suggestions: List<String>) -> View:
     options: List<String> = []
     for suggestion in suggestions:
         option_id = list_id + "-option-" + options.length().to_string()
@@ -217,45 +217,45 @@ public fn required_combobox(label: String, name: String, list_id: String, sugges
     choices = "<ul role=\"listbox\" aria-label=\"" + escaped(label) + "\" id=\"" + list_ref + "\" hidden>" + options.join("") + "</ul>"
     return View("<corvid-combobox>" + field + choices + "<span role=\"alert\" id=\"" + list_ref + "-error\"></span></corvid-combobox>")
 
-public fn modal_dialog(id: String, opener: String, title: String, content: List<View>, close_label: String) -> View:
+public calc modal_dialog(id: String, opener: String, title: String, content: List<View>, close_label: String) -> View:
     dialog_id = escaped(id)
     trigger = "<button type=\"button\" command=\"show-modal\" commandfor=\"" + dialog_id + "\">" + escaped(opener) + "</button>"
     dismiss = "<button type=\"button\" command=\"close\" commandfor=\"" + dialog_id + "\">" + escaped(close_label) + "</button>"
     return View(trigger + "<dialog id=\"" + dialog_id + "\" aria-labelledby=\"" + dialog_id + "-title\"><h2 id=\"" + dialog_id + "-title\">" + escaped(title) + "</h2>" + children(content) + dismiss + "</dialog>")
 
-public fn file_drop_field(label: String, name: String) -> View:
+public calc file_drop_field(label: String, name: String) -> View:
     return View("<label data-corvid-file-drop>" + escaped(label) + "<input type=\"file\" name=\"" + escaped(name) + "\" multiple></label>")
 
 public type TextCallback:
     export_name: String
 
 # Export a field whose changes are processed by a JavaScript module.
-public fn module_field(control: View, module_path: String, reader: String, handler: TextCallback) -> View:
+public calc module_field(control: View, module_path: String, reader: String, handler: TextCallback) -> View:
     binding = " data-corvid-module-field=\"" + escaped(module_path) + "\" data-reader=\"" + escaped(reader) + "\" data-handler=\"" + escaped(handler.export_name) + "\""
     return View("<div" + binding + "><div data-corvid-control>" + control.html + "</div><slot name=\"hint\"></slot><output></output><span role=\"alert\"></span></div>")
 
-public fn rich_text_editor(label: String, content: List<View>) -> View:
+public calc rich_text_editor(label: String, content: List<View>) -> View:
     return View("<div contenteditable=\"true\" role=\"textbox\" aria-multiline=\"true\" aria-label=\"" + escaped(label) + "\">" + children(content) + "</div>")
 
-public fn checkbox_field(label: String, name: String, checked: Bool) -> View:
+public calc checkbox_field(label: String, name: String, checked: Bool) -> View:
     return render_checkbox(label, name, "", checked)
 
-public fn checkbox_field_with_value(label: String, name: String, value: String, checked: Bool) -> View:
+public calc checkbox_field_with_value(label: String, name: String, value: String, checked: Bool) -> View:
     return render_checkbox(label, name, " value=\"" + escaped(value) + "\"", checked)
 
-fn render_checkbox(label: String, name: String, value_attribute: String, checked: Bool) -> View:
+calc render_checkbox(label: String, name: String, value_attribute: String, checked: Bool) -> View:
     attributes = value_attribute
     if checked:
         attributes = attributes + " checked"
     return View("<label><input type=\"checkbox\" name=\"" + escaped(name) + "\"" + attributes + ">" + escaped(label) + "</label>")
 
-public fn text_area(label: String, name: String, initial: String) -> View:
+public calc text_area(label: String, name: String, initial: String) -> View:
     return text_area_with_requirement(label, name, initial, false)
 
-public fn text_area_with_requirement(label: String, name: String, initial: String, required: Bool) -> View:
+public calc text_area_with_requirement(label: String, name: String, initial: String, required: Bool) -> View:
     return text_area_with_rows(label, name, initial, 0, required)
 
-public fn text_area_with_rows(label: String, name: String, initial: String, rows: Int, required: Bool) -> View:
+public calc text_area_with_rows(label: String, name: String, initial: String, rows: Int, required: Bool) -> View:
     attributes = ""
     if rows > 0:
         attributes = " rows=\"" + rows.to_string() + "\""
@@ -264,107 +264,107 @@ public fn text_area_with_rows(label: String, name: String, initial: String, rows
     # HTML parsers discard the first newline after a textarea start tag.
     return View("<label>" + escaped(label) + "<textarea name=\"" + escaped(name) + "\"" + attributes + ">\n" + escaped(initial) + "</textarea></label>")
 
-public fn date_field(label: String, name: String, initial: String) -> View:
+public calc date_field(label: String, name: String, initial: String) -> View:
     return View("<label>" + escaped(label) + "<input type=\"date\" required name=\"" + escaped(name) + "\" value=\"" + escaped(initial) + "\"></label>")
 
 # Pair one native field with a custom element that has a value property and a change event.
-public fn bind_field(field: View, component: View) -> View:
+public calc bind_field(field: View, component: View) -> View:
     return View("<div data-corvid-bind-field>" + field.html + "<div hidden data-corvid-component>" + component.html + "</div><corvid-field-binding hidden></corvid-field-binding></div>")
 
-public fn submit(label: String) -> View:
+public calc submit(label: String) -> View:
     return View("<button type=\"submit\">" + escaped(label) + "</button>")
 
-public fn reset_button(label: String) -> View:
+public calc reset_button(label: String) -> View:
     return View("<button type=\"reset\">" + escaped(label) + "</button>")
 
-public fn post_form(path: String, controls: List<View>) -> View:
+public calc post_form(path: String, controls: List<View>) -> View:
     return View("<form method=\"post\" action=\"" + escaped(path) + "\">" + children(controls) + "</form>")
 
 # Expose a form with a text or HTML receipt to assistants. The person confirms submission in the browser.
-public fn agent_post_form(name: String, description: String, path: String, controls: List<View>) -> View:
+public calc agent_post_form(name: String, description: String, path: String, controls: List<View>) -> View:
     attributes = " toolname=\"" + escaped(name) + "\" tooldescription=\"" + escaped(description) + "\""
     return View("<form method=\"post\" action=\"" + escaped(path) + "\"" + attributes + " data-corvid-receipt>" + children(controls) + "<output role='status'></output></form>")
 
-public fn option(value: String, label: String, selected: Bool) -> View:
+public calc option(value: String, label: String, selected: Bool) -> View:
     attributes = ""
     if selected:
         attributes = " selected"
     return View("<option value=\"" + escaped(value) + "\"" + attributes + ">" + escaped(label) + "</option>")
 
-public fn option_group(label: String, options: List<View>) -> View:
+public calc option_group(label: String, options: List<View>) -> View:
     return View("<optgroup label=\"" + escaped(label) + "\">" + children(options) + "</optgroup>")
 
-public fn select_field(label: String, name: String, options: List<View>) -> View:
+public calc select_field(label: String, name: String, options: List<View>) -> View:
     return render_select(label, name, options, "")
 
 # A change submits the surrounding native form once its event module attaches.
-public fn submit_on_change_select(label: String, name: String, options: List<View>) -> View:
+public calc submit_on_change_select(label: String, name: String, options: List<View>) -> View:
     return render_select(label, name, options, " data-corvid-submit-change")
 
-fn render_select(label: String, name: String, options: List<View>, attributes: String) -> View:
+calc render_select(label: String, name: String, options: List<View>, attributes: String) -> View:
     return View("<label>" + escaped(label) + " <select name=\"" + escaped(name) + "\"" + attributes + ">" + children(options) + "</select></label>")
 
 # Each direct child has a stable application key. Movement controls attach in place.
-public fn keyed_item(key: String, label: String, content: List<View>) -> View:
+public calc keyed_item(key: String, label: String, content: List<View>) -> View:
     earlier = "<button type=\"button\" data-corvid-move=\"up\" hidden>Move " + escaped(label) + " earlier</button>"
     later = "<button type=\"button\" data-corvid-move=\"down\" hidden>Move " + escaped(label) + " later</button>"
     return View("<li data-corvid-key=\"" + escaped(key) + "\">" + children(content) + earlier + later + "</li>")
 
-public fn keyed_list(label: String, items: List<View>) -> View:
+public calc keyed_list(label: String, items: List<View>) -> View:
     return View("<div data-corvid-list><ol aria-label=\"" + escaped(label) + "\">" + children(items) + "</ol><span role=\"status\"></span></div>")
 
-public fn browser_row(key: String, key_field: String, fields: Map<String, List<String>>, content: List<View>) -> View:
+public calc browser_row(key: String, key_field: String, fields: Map<String, List<String>>, content: List<View>) -> View:
     editor = local_selection(browser_record(fields), stack(content), text(""))
     return keyed_item(key, key, [View("<div data-row-key-field=\"" + escaped(key_field) + "\">" + editor.html + "</div>")])
 
 # The compiler supplies the declaration and its checked positional arguments.
-public fn live_rows(server_name: String, subscription: String, arguments: List<String>, content: List<View>) -> View:
+public calc live_rows(server_name: String, subscription: String, arguments: List<String>, content: List<View>) -> View:
     declaration = " data-server=\"" + escaped(server_name) + "\" data-live=\"" + escaped(subscription) + "\""
     attrs = declaration + " data-arguments=\"" + escaped(arguments.to_json()) + "\""
     rows = "<ol></ol><template><li>" + children(content) + "</li></template><span role=\"status\"></span>"
     return View("<corvid-live" + attrs + ">" + rows + "</corvid-live><script type=\"module\" src=\"/target/wasm/live-element.js\"></script>")
 
-public fn browser_rows(label: String, rows: List<View>) -> View:
+public calc browser_rows(label: String, rows: List<View>) -> View:
     return View("<div data-browser-rows><ol aria-label=\"" + escaped(label) + "\">" + children(rows) + "</ol><span role=\"status\"></span></div>")
 
-public fn list_editor(rows: View, new_row: View, add_label: String, remove_label: String) -> View:
+public calc list_editor(rows: View, new_row: View, add_label: String, remove_label: String) -> View:
     add = "<button type=\"button\" data-add-row hidden>" + escaped(add_label) + "</button>"
     return View("<section data-list-editor data-remove-label=\"" + escaped(remove_label) + "\">" + rows.html + add + "<template>" + new_row.html + "</template></section>")
 
-public fn assistant_reorder(component: View, name: String, description: String) -> View:
+public calc assistant_reorder(component: View, name: String, description: String) -> View:
     return View("<div data-reorder-owner" + tool_attributes(name, description) + ">" + component.html + "</div>")
 
 # A named native form control with an optional (Int) -> Int derived output.
-public fn quantity_field(label: String, name: String, initial: Int, handler: String, result_label: String, initial_result: Int) -> View:
+public calc quantity_field(label: String, name: String, initial: Int, handler: String, result_label: String, initial_result: Int) -> View:
     field = "<label>" + escaped(label) + "<input type=\"text\" inputmode=\"numeric\" pattern=\"[0-9]{1,2}\" maxlength=\"2\" required name=\"" + escaped(name) + "\" value=\"" + initial.to_string() + "\" data-corvid-quantity=\"" + escaped(handler) + "\"></label>"
     return View("<div data-corvid-quantity-field>" + field + "<label hidden>" + escaped(result_label) + " <output>" + initial_result.to_string() + "</output></label><span role=\"alert\"></span></div>")
 
-public fn search_form(controls: List<View>) -> View:
+public calc search_form(controls: List<View>) -> View:
     return View("<form method=\"get\">" + children(controls) + "</form>")
 
-public fn disclosure(label: String, content: List<View>) -> View:
+public calc disclosure(label: String, content: List<View>) -> View:
     return disclosure_with_initial_state(label, false, content)
 
-public fn disclosure_with_initial_state(label: String, initially_open: Bool, content: List<View>) -> View:
+public calc disclosure_with_initial_state(label: String, initially_open: Bool, content: List<View>) -> View:
     attributes = ""
     if initially_open:
         attributes = " open"
     return View("<details" + attributes + "><summary>" + escaped(label) + "</summary>" + children(content) + "</details>")
 
-fn document_page(html_attributes: String, title: String, head: String, body: String) -> String:
+calc document_page(html_attributes: String, title: String, head: String, body: String) -> String:
     return "<!doctype html><html" + html_attributes + "><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + escaped(title) + "</title>" + head + "</head><body>" + body + "</body></html>"
 
-fn main_landmark(content: List<View>) -> String:
+calc main_landmark(content: List<View>) -> String:
     return "<main>" + children(content) + "</main>"
 
-public fn page(title: String, content: List<View>) -> String:
+public calc page(title: String, content: List<View>) -> String:
     return document_page("", title, "", main_landmark(content))
 
-public fn page_in_language(language: String, title: String, content: List<View>) -> String:
+public calc page_in_language(language: String, title: String, content: List<View>) -> String:
     return document_page(" lang=\"" + escaped(language) + "\"", title, "", main_landmark(content))
 
 # Full-document navigation uses the browser's history, scroll and link handling.
-public fn navigation_page(language: String, title: String, description: String, content: List<View>) -> String:
+public calc navigation_page(language: String, title: String, description: String, content: List<View>) -> String:
     metadata = "<meta name=\"description\" content=\"" + escaped(description) + "\">"
     restore_focus = """<script>
 addEventListener('focusin', event => {
@@ -392,90 +392,90 @@ addEventListener('pageshow', event => {
     return document_page(" lang=\"" + escaped(language) + "\"", title, metadata + restore_focus, main_landmark(content))
 
 # Supply a trusted application URL for a moved document.
-public fn redirect_page(language: String, title: String, destination: String) -> String:
+public calc redirect_page(language: String, title: String, destination: String) -> String:
     refresh = "<meta http-equiv=\"refresh\" content=\"0;url=" + escaped(destination) + "\">"
     return document_page(" lang=\"" + escaped(language) + "\"", title, refresh, main_landmark([link(title, destination)]))
 
-public fn page_with_landmarks(language: String, title: String, header: List<View>, content: List<View>, footer: List<View>) -> String:
+public calc page_with_landmarks(language: String, title: String, header: List<View>, content: List<View>, footer: List<View>) -> String:
     body = "<header>" + children(header) + "</header>" + main_landmark(content) + "<footer>" + children(footer) + "</footer>"
     return document_page(" lang=\"" + escaped(language) + "\"", title, "", body)
 
 # Supply application-authored CSS, just as for a literal style element.
-public fn styled_page(language: String, title: String, trusted_css: String, content: List<View>) -> String:
+public calc styled_page(language: String, title: String, trusted_css: String, content: List<View>) -> String:
     return document_page(" lang=\"" + escaped(language) + "\"", title, "<style>" + trusted_css + "</style>", main_landmark(content))
 
-public fn localized_page(language: String, direction: String, title: String, trusted_css: String, content: List<View>) -> String:
+public calc localized_page(language: String, direction: String, title: String, trusted_css: String, content: List<View>) -> String:
     attributes = " lang=\"" + escaped(language) + "\" dir=\"" + escaped(direction) + "\""
     return document_page(attributes, title, "<style>" + trusted_css + "</style>", main_landmark(content + [event_module()]))
 
 public type IntCallback:
     export_name: String
 
-public fn callback_button(label: String, update: IntCallback) -> View:
+public calc callback_button(label: String, update: IntCallback) -> View:
     return action(label, update.export_name)
 
-public fn action(label: String, handler: String) -> View:
+public calc action(label: String, handler: String) -> View:
     return View("<button type=\"button\" data-corvid-action=\"" + escaped(handler) + "\" disabled>" + escaped(label) + "</button>")
 
 # Opt this control into assistant discovery under a page-wide, stable tool name.
-public fn assistant_action(label: String, handler: String, name: String, description: String) -> View:
+public calc assistant_action(label: String, handler: String, name: String, description: String) -> View:
     return View("<button type=\"button\" data-corvid-action=\"" + escaped(handler) + "\"" + tool_attributes(name, description) + " disabled>" + escaped(label) + "</button>")
 
-fn tool_attributes(name: String, description: String) -> String:
+calc tool_attributes(name: String, description: String) -> String:
     return " data-corvid-tool=\"" + escaped(name) + "\" data-corvid-description=\"" + escaped(description) + "\""
 
-public fn int_state(label: String, initial: Int, controls: List<View>) -> View:
+public calc int_state(label: String, initial: Int, controls: List<View>) -> View:
     return View("<fieldset data-corvid-state><legend>" + escaped(label) + "</legend><output>" + initial.to_string() + "</output>" + children(controls) + "<span role=\"alert\"></span></fieldset>")
 
 # Give one integer control a page-wide name so other views can display its value.
-public fn shared_int_state(name: String, label: String, initial: Int, controls: List<View>) -> View:
+public calc shared_int_state(name: String, label: String, initial: Int, controls: List<View>) -> View:
     return View("<div data-corvid-owner=\"" + escaped(name) + "\">" + int_state(label, initial, controls).html + "</div>")
 
-public fn state_output(name: String, label: String) -> View:
+public calc state_output(name: String, label: String) -> View:
     return View("<label>" + escaped(label) + " <output data-corvid-read=\"" + escaped(name) + "\"></output></label>")
 
-public fn event_module() -> View:
+public calc event_module() -> View:
     return View("<script type=\"module\" data-corvid-ui src=\"/target/wasm/events.js\"></script>")
 
-public fn interactive_page(title: String, content: List<View>) -> String:
+public calc interactive_page(title: String, content: List<View>) -> String:
     return page(title, content + [event_module()])
 
-public fn text_state(label: String, initial: String, handler: String) -> View:
+public calc text_state(label: String, initial: String, handler: String) -> View:
     return text_control(label, initial, handler, "")
 
-public fn assistant_text_state(label: String, initial: String, handler: String, name: String, description: String) -> View:
+public calc assistant_text_state(label: String, initial: String, handler: String, name: String, description: String) -> View:
     return text_control(label, initial, handler, tool_attributes(name, description))
 
-fn text_control(label: String, initial: String, handler: String, attributes: String) -> View:
+calc text_control(label: String, initial: String, handler: String, attributes: String) -> View:
     field = "<label>" + escaped(label) + "<input type=\"text\" value=\"" + escaped(initial) + "\" data-corvid-input=\"" + escaped(handler) + "\"" + attributes + " disabled></label>"
     return View("<fieldset data-corvid-state>" + field + "<output></output><span role=\"alert\"></span></fieldset>")
 
-public fn fieldset(legend: String, controls: List<View>) -> View:
+public calc fieldset(legend: String, controls: List<View>) -> View:
     return View("<fieldset><legend>" + escaped(legend) + "</legend>" + children(controls) + "</fieldset>")
 
 # Submit named controls to an application-relative GET route.
-public fn query_form(path: String, controls: List<View>) -> View:
+public calc query_form(path: String, controls: List<View>) -> View:
     return render_query_form(path, "", controls)
 
-public fn named_query_form(label: String, path: String, controls: List<View>) -> View:
+public calc named_query_form(label: String, path: String, controls: List<View>) -> View:
     return render_query_form(path, " aria-label=\"" + escaped(label) + "\"", controls)
 
-fn render_query_form(path: String, attributes: String, controls: List<View>) -> View:
+calc render_query_form(path: String, attributes: String, controls: List<View>) -> View:
     return View("<form method=\"get\" action=\"" + escaped(path) + "\"" + attributes + ">" + children(controls) + "</form>")
 
 # Opt a read-only application query into declarative WebMCP discovery.
-public fn agent_query_form(name: String, description: String, path: String, controls: List<View>) -> View:
+public calc agent_query_form(name: String, description: String, path: String, controls: List<View>) -> View:
     attributes = " toolname=\"" + escaped(name) + "\" tooldescription=\"" + escaped(description) + "\""
     return render_query_form(path, attributes, controls)
 
 # Navigate to an application route. Supply a trusted path from the application.
-public fn link(label: String, path: String) -> View:
+public calc link(label: String, path: String) -> View:
     return link_with_content(path, [inline_text(label)])
 
-public fn link_with_content(path: String, content: List<View>) -> View:
+public calc link_with_content(path: String, content: List<View>) -> View:
     return View("<a href=\"" + escaped(path) + "\" tabindex=\"0\">" + children(content) + "</a>")
 
-public fn stream_text(label: String, path: String) -> View:
+public calc stream_text(label: String, path: String) -> View:
     controls = "<button type=\"button\" data-start disabled>Start</button><button type=\"button\" data-cancel disabled>Cancel</button>"
     content = "<span role=\"status\">Ready</span><pre data-output></pre>"
     widget = "<corvid-text-stream data-path=\"" + escaped(path) + "\"><fieldset><legend>" + escaped(label) + "</legend>" + controls + content + "</fieldset></corvid-text-stream>"
@@ -490,36 +490,36 @@ public type Stroke:
     start: Point
     end: Point
 
-fn drag_region(label: String, initial: Int, handler: String, control: String) -> View:
+calc drag_region(label: String, initial: Int, handler: String, control: String) -> View:
     return View("<fieldset data-corvid-drag=\"" + escaped(handler) + "\"><legend>" + escaped(label) + " <output>" + initial.to_string() + "</output></legend>" + control + "<span role=\"alert\"></span></fieldset>")
 
-public fn drag_canvas(label: String, initial: Int, width: Int, height: Int, handler: String, draw: Bool) -> View:
+public calc drag_canvas(label: String, initial: Int, width: Int, height: Int, handler: String, draw: Bool) -> View:
     paint = ""
     if draw:
         paint = " data-corvid-line"
     control = "<canvas" + paint + " tabindex=\"0\" aria-label=\"Drawing surface. Drag or use arrow keys to draw.\" width=\"" + width.to_string() + "\" height=\"" + height.to_string() + "\" style=\"touch-action:none;outline:1px solid currentColor\"></canvas>"
     return drag_region(label, initial, handler, control)
 
-public fn drag_panel(label: String, initial: Int, minimum: Int, maximum: Int, handler: String, content: List<View>) -> View:
+public calc drag_panel(label: String, initial: Int, minimum: Int, maximum: Int, handler: String, content: List<View>) -> View:
     control = "<div data-corvid-panel style=\"box-sizing:border-box;display:flex;justify-content:space-between;border:1px solid currentColor;width:" + initial.to_string() + "px\"><div style=\"min-width:0;overflow:auto\">" + children(content) + "</div><span tabindex=\"0\" role=\"separator\" aria-label=\"Resize panel\" aria-orientation=\"vertical\" aria-valuemin=\"" + minimum.to_string() + "\" aria-valuemax=\"" + maximum.to_string() + "\" aria-valuenow=\"" + initial.to_string() + "\" style=\"width:1.25rem;min-height:2rem;background:ButtonFace;cursor:ew-resize;touch-action:none\"></span></div>"
     return drag_region(label, initial, handler, control)
 
 # Explicitly expose this instance's drag action to a compatible assistant.
-public fn assistant_drag(component: View, name: String, description: String) -> View:
+public calc assistant_drag(component: View, name: String, description: String) -> View:
     return View("<div data-corvid-drag-owner" + tool_attributes(name, description) + ">" + component.html + "</div>")
 
 # A labelled integer control usable in forms and record selections.
-public fn slider(label: String, name: String, value: Int, minimum: Int, maximum: Int) -> View:
+public calc slider(label: String, name: String, value: Int, minimum: Int, maximum: Int) -> View:
     return View("<label>" + escaped(label) + "<input type=\"range\" name=\"" + escaped(name) + "\" value=\"" + value.to_string() + "\" min=\"" + minimum.to_string() + "\" max=\"" + maximum.to_string() + "\"></label>")
 
 # Render a server-backed selection. Controls and initial preview are ordinary views.
-public fn selection(path: String, controls: View, preview: View) -> View:
+public calc selection(path: String, controls: View, preview: View) -> View:
     return View("<form method=\"post\" action=\"" + escaped(path) + "\" data-corvid-selection>" + controls.html + "<button type=\"submit\">Apply</button><div data-corvid-preview role=\"status\">" + preview.html + "</div><span role=\"alert\"></span></form>")
 
-public fn assistant_selection(component: View, name: String, description: String) -> View:
+public calc assistant_selection(component: View, name: String, description: String) -> View:
     return View("<div data-corvid-selection-owner" + tool_attributes(name, description) + ">" + component.html + "</div>")
 
-public fn color_sample(red: Int, green: Int, blue: Int) -> View:
+public calc color_sample(red: Int, green: Int, blue: Int) -> View:
     color = "rgb(" + red.to_string() + ", " + green.to_string() + ", " + blue.to_string() + ")"
     return View("<span style=\"display:inline-block;width:3rem;height:2rem;background-color:" + color + "\" aria-hidden=\"true\"></span>")
 
@@ -533,43 +533,43 @@ public type RecordState:
     fields: List<IntegerField>
     descriptors: List<String>
 
-public fn local_slider(label: String, name: String) -> View:
+public calc local_slider(label: String, name: String) -> View:
     return View("<label>" + escaped(label) + "<input disabled type=\"range\" name=\"" + escaped(name) + "\"></label>")
 
-public fn record_text(pattern: String) -> View:
+public calc record_text(pattern: String) -> View:
     return View("<span data-record-text=\"" + escaped(pattern) + "\"></span>")
 
 # Display the current value of a bound browser field anywhere inside its editor.
-public fn value(field: String) -> View:
+public calc value(field: String) -> View:
     return record_text("{" + field + "}")
 
 # Evaluate a browser export against the listed fields of the surrounding record.
-fn record_projection(handler: String, fields: List<String>, attributes: String, content: String) -> View:
+calc record_projection(handler: String, fields: List<String>, attributes: String, content: String) -> View:
     return View("<corvid-record-projection data-handler=\"" + escaped(handler) + "\" data-fields=\"" + escaped(fields.join(" ")) + "\"" + attributes + ">" + content + "</corvid-record-projection>")
 
-public fn derived_value(handler: String, fields: List<String>) -> View:
+public calc derived_value(handler: String, fields: List<String>) -> View:
     return record_projection(handler, fields, "", "<output></output>")
 
-public fn conditional_view(predicate: String, fields: List<String>, content: List<View>) -> View:
+public calc conditional_view(predicate: String, fields: List<String>, content: List<View>) -> View:
     return record_projection(predicate, fields, " hidden data-condition", children(content))
 
-public fn projected_rows(label: String, count: String, key_at: String, fields: List<String>, row: List<View>) -> View:
+public calc projected_rows(label: String, count: String, key_at: String, fields: List<String>, row: List<View>) -> View:
     content = "<ol aria-label=\"" + escaped(label) + "\"></ol><template><li>" + children(row) + "</li></template>"
     return record_projection(count, fields, " data-key-at=\"" + escaped(key_at) + "\"", content)
 
-public fn row_key() -> View:
+public calc row_key() -> View:
     return View("<span data-projected-key></span>")
 
-public fn boolean_children(field: String, content: List<View>) -> View:
+public calc boolean_children(field: String, content: List<View>) -> View:
     return View("<div hidden data-boolean-field=\"" + escaped(field) + "\">" + children(content) + "</div>")
 
-public fn choice_children(field: String, variant: String, content: List<View>) -> View:
+public calc choice_children(field: String, variant: String, content: List<View>) -> View:
     return View("<div hidden data-choice-field=\"" + escaped(field) + "\" data-choice-variant=\"" + escaped(variant) + "\">" + children(content) + "</div>")
 
-public fn record_swatch(red: String, green: String, blue: String) -> View:
+public calc record_swatch(red: String, green: String, blue: String) -> View:
     return View("<span data-record-swatch data-red=\"" + escaped(red) + "\" data-green=\"" + escaped(green) + "\" data-blue=\"" + escaped(blue) + "\" style=\"display:inline-block;width:3rem;height:2rem\" aria-hidden=\"true\"></span>")
 
-public fn local_selection(state: RecordState, controls: View, preview: View) -> View:
+public calc local_selection(state: RecordState, controls: View, preview: View) -> View:
     schema = ""
     for field in state.fields:
         schema = schema + "<i hidden data-field=\"" + escaped(field.name) + "\" data-value=\"" + field.value.to_string() + "\" data-min=\"" + field.minimum.to_string() + "\" data-max=\"" + field.maximum.to_string() + "\"></i>"
@@ -578,14 +578,14 @@ public fn local_selection(state: RecordState, controls: View, preview: View) -> 
     return View("<fieldset data-local-selection>" + schema + controls.html + "<div role=\"status\" data-local-preview>" + preview.html + "</div><span role=\"alert\"></span></fieldset>")
 
 # Build the editor descriptor from the compiler-checked browser state initializer.
-public fn record_state(bounds: Map<String, List<Int>>) -> RecordState:
+public calc record_state(bounds: Map<String, List<Int>>) -> RecordState:
     fields: List<IntegerField> = []
     for name in bounds.keys():
         parts = bounds[name].unwrap_or([])
         fields.append(IntegerField(name, parts[0], parts[1], parts[2]))
     return RecordState(fields, [])
 
-public fn browser_record(rows: Map<String, List<String>>) -> RecordState:
+public calc browser_record(rows: Map<String, List<String>>) -> RecordState:
     fields: List<IntegerField> = []
     descriptors: List<String> = []
     for name in rows.keys():
@@ -596,16 +596,16 @@ public fn browser_record(rows: Map<String, List<String>>) -> RecordState:
             descriptors.append(row[1])
     return RecordState(fields, descriptors)
 
-public fn local_field(label: String, name: String) -> View:
+public calc local_field(label: String, name: String) -> View:
     return field(label, name)
 
-public fn field(label: String, name: String) -> View:
+public calc field(label: String, name: String) -> View:
     return View("<label>" + escaped(label) + "<span data-local-field=\"" + escaped(name) + "\"></span></label>")
-public fn local_checkbox(label: String, field: String) -> View:
+public calc local_checkbox(label: String, field: String) -> View:
     return checkbox(label, field)
 
-public fn checkbox(label: String, field: String) -> View:
+public calc checkbox(label: String, field: String) -> View:
     return View("<label><input disabled type=\"checkbox\" name=\"" + escaped(field) + "\">" + escaped(label) + "</label>")
 
-public fn segmented_choice(label: String, field: String) -> View:
+public calc segmented_choice(label: String, field: String) -> View:
     return View("<fieldset disabled data-choice-group=\"" + escaped(field) + "\"><legend>" + escaped(label) + "</legend><span data-options style=\"display:inline-flex;flex-wrap:wrap;border:1px solid currentColor;border-radius:0.35rem\"></span></fieldset>")

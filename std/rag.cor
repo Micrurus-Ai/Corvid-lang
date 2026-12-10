@@ -84,10 +84,10 @@ public tool rag_ingest(index_path: String, doc_id: String, source: String, text:
 # Retrieve the `limit` chunks closest in meaning to `query`, by cosine
 # similarity over embeddings. Without a `[rag] embedder` it returns an
 # Err naming the fix. Every retrieved chunk carries its provenance key.
-@retired("search a typed table instead: `Chunk.nearest(fn (c) -> c.meaning, model.embed(query))`, which keeps the model in the type and each result's sources; see docs/reference/tables.md#search-by-meaning")
+@retired("search a typed table instead: `Chunk.nearest(c -> c.meaning, model.embed(query))`, which keeps the model in the type and each result's sources; see docs/reference/tables.md#search-by-meaning")
 public tool rag_search(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read
 
 # Retrieve the `limit` chunks that share the most words with `query`,
 # with no embedder. Every retrieved chunk carries its provenance key.
-@retired("filter a typed table instead: `Chunk.where(fn (c) -> c.text.contains(word))`; see docs/reference/tables.md")
+@retired("filter a typed table instead: `Chunk.where(c -> c.text.contains(word))`; see docs/reference/tables.md")
 public tool rag_search_keywords(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read

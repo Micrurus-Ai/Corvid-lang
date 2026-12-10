@@ -215,7 +215,7 @@ return `Nothing` (reference semantics — see the callout above).
 `range(start, end)` is a builtin function producing a half-open
 `List<Int>`.
 
-The lambda-taking methods take `fn (x) -> expr` lambdas and are
+The lambda-taking methods take `x -> expr` lambdas and are
 fully checked — `filter`'s predicate must return `Bool`, `map`'s
 result element type is inferred from the lambda body, and `fold`'s
 accumulator type comes from its `init` argument. `any`/`all`
@@ -227,13 +227,13 @@ captured list observes later mutations (compiled in CI):
 
 ```corvid
 agent transform(xs: List<Int>) -> Int:
-    ys = xs.map(fn (x) -> x * 2)
-    zs = xs.filter(fn (x) -> x > 1)
-    total = xs.fold(0, fn (acc, x) -> acc + x)
-    has_big = xs.any(fn (x) -> x > 100)
+    ys = xs.map(x -> x * 2)
+    zs = xs.filter(x -> x > 1)
+    total = xs.fold(0, (acc, x) -> acc + x)
+    has_big = xs.any(x -> x > 100)
     base = 10
-    add_base: (Int) -> Int = fn (n) -> n + base
-    if has_big and xs.all(fn (x) -> x > 0):
+    add_base: (Int) -> Int = n -> n + base
+    if has_big and xs.all(x -> x > 0):
         return total
     return add_base(ys.length() + zs.length())
 ```
@@ -598,7 +598,7 @@ agent report(v: Verdict) -> String:
 > workload.
 
 ```corvid-planned
-fn first<T>(xs: List<T>) -> Option<T>:
+calc first<T>(xs: List<T>) -> Option<T>:
     if xs.length() > 0:
         return Some(xs[0])
     return None
@@ -678,11 +678,11 @@ Both CLI targets accept a named integer function or a closure as a callback on a
 ```corvid
 agent main() -> Int:
     values = [3, 1, 4]
-    doubled = values.map(fn (n) -> n * 2)
-    large = values.filter(fn (n) -> n >= 3)
-    total = values.fold(0, fn (acc, n) -> acc + n)
-    positive = values.all(fn (n) -> n > 0)
-    has_four = values.any(fn (n) -> n == 4)
+    doubled = values.map(n -> n * 2)
+    large = values.filter(n -> n >= 3)
+    total = values.fold(0, (acc, n) -> acc + n)
+    positive = values.all(n -> n > 0)
+    has_four = values.any(n -> n == 4)
     return total
 ```
 

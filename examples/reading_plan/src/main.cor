@@ -5,7 +5,7 @@ type ReadingPlan:
     even_only: Bool
     newest_first: Bool
 
-fn plan_editor(initial: ReadingPlan) -> ui.View:
+calc plan_editor(initial: ReadingPlan) -> ui.View:
     browser state plan = initial
     controls = ui.fieldset("Plan settings", [
         ui.field("Pages", bind plan.pages),

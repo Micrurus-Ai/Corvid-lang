@@ -1,7 +1,7 @@
 import "corvid://@trial/color-picker/v1.0.0" use ColorPicker, Color, color_name
 import "std:ui" as ui
 
-fn palette(value: Color) -> String:
+calc palette(value: Color) -> String:
     return ui.interactive_page("Palette", [ui.text("Selected: " + color_name(value)), ColorPicker(value, "/")])
 
 traces: none

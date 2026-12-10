@@ -402,7 +402,7 @@ Non-scope: local models only, as hosted providers keep their own structured-outp
 An embedding only means something beside embeddings from the same model, so its type names the model: `Embedding<text_small>`. Two models can both give 1,536 numbers that mean different things, and in other languages a vector store holds plain `float[]` with the model a string in a config file, so searching one model's index with another's query returns wrong results and no error. In Corvid that search is a compile error naming both models, and vectors another model stored are refused by name, never ranked as if comparable.
 
 - **The model is pinned in source.** `provider:`, `name:` and `embeds: <dimension>` say exactly which model made a vector; each answer is checked against the dimension. `model.embed(text)` is a model call: traced, replayed from its trace, and charged to `@budget` by the model's declared `effects:` (a model with none is refused, so a call's cost is never assumed to be nothing).
-- **A table stores and searches them.** An `Embedding<m>` column stores each vector with the model's identity. `Table.nearest(fn (r) -> r.column, query)` ranks by cosine similarity inside the database, composing with `.where` and `.take`, so only the best rows are read.
+- **A table stores and searches them.** An `Embedding<m>` column stores each vector with the model's identity. `Table.nearest(r -> r.column, query)` ranks by cosine similarity inside the database, composing with `.where` and `.take`, so only the best rows are read.
 - **Each result says how close it is.** A search returns `Ranked<Row>`, the row as `item` and its `score`. It has one `{item, score}` shape in every client, and the row's vector is never sent to a page. Only a search makes a score: there is no constructor, and a prompt cannot claim one.
 - **On PostgreSQL** the column is pgvector's `vector(N)` with its model recorded on the column, and `searched approximately` builds an HNSW index. It is written in source because it can return different rows at the margin.
 - **Or no provider at all.** `import model "models/all-MiniLM-L6-v2" as minilm` makes `Embedding<minilm>` from a sentence-transformers folder, in-process and offline, its length read from the folder and its identity the folder's files; with the local reranker a program embeds, searches and reranks with nothing leaving the machine.
@@ -441,8 +441,8 @@ agent remember(document: String, text: String) -> Int:
     return stored
 
 agent closest(question: String) -> List<Ranked<Passage>>:
-    found = Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
-    return found.filter(fn (r) -> r.score >= 0.5)
+    found = Passage.nearest(p -> p.meaning, text_small.embed(question)).take(5)
+    return found.filter(r -> r.score >= 0.5)
 ```
 
 Spec: [search by meaning](./tables.md#search-by-meaning) and [the design](../proposals/embedding-types.md)
@@ -597,7 +597,7 @@ agent illustrate(idea: String) -> Illustrated:
 - **Cached prompts priced honestly.** `with provider_cache` lets Anthropic keep the prompt's fixed text; cache reads and writes are priced on their own, and a cached prompt to a model without a write price is refused (`E0254`), so a budget never under-counts.
 - **One budget across every kind.** `@budget($0.10)` adds the worst case of the caption, the picture and the narration at compile time.
 - **Replay without a provider.** The trace keeps each answer's hash and media type, and a replay gives back the recorded audio and image, in a native build too.
-- **Rankings and transcripts too.** `ranker.rerank(question, found, fn (c) -> c.text)` ranks search results with a local cross-encoder, keeping their sources, and a hosted transcription answers the same `Stream<Segment>` as a local Whisper model.
+- **Rankings and transcripts too.** `ranker.rerank(question, found, c -> c.text)` ranks search results with a local cross-encoder, keeping their sources, and a hosted transcription answers the same `Stream<Segment>` as a local Whisper model.
 
 Spec: [speaking](./local-models.md#speaking-with-a-hosted-model), [drawing](./local-models.md#drawing-with-a-hosted-model), [reranking](./local-models.md#reranking-search-results), [provider caching](../proposals/ai-breadth.md)
 Tour: `corvid tour --topic every-kind-of-model`
@@ -1081,7 +1081,7 @@ agent opaque(text: String) -> Result<Int, String>:
     return json_get_int(parsed, "id")
 
 agent typed(text: String) -> Result<Int, String>:
-    user = User.from_json(text).map_err(fn (e) -> e.message)?
+    user = User.from_json(text).map_err(e -> e.message)?
     return Ok(user.id)
 ```
 
@@ -1385,7 +1385,7 @@ so renaming a column is a compile error at every read, and SQL text never
 appears in source. Every row carries a database-maintained `revision`:
 `Shelf.save(row)` writes only if the stored row still has the revision
 the row was read at, and a conflict is an ordinary typed value holding
-the row stored now. A query, `Shelf.where(fn (s) -> s.owner == owner)`
+the row stored now. A query, `Shelf.where(s -> s.owner == owner)`
 with optional `order_by`, `descending` and `take`, is a `List<Shelf>`
 run as one parameterized query, and a condition the database cannot run
 is a compile error. `corvid migrate plan` writes the migrations that

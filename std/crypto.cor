@@ -46,7 +46,7 @@ public type PasswordCost:
 
 # The OWASP Password Storage Cheat Sheet's 2023 minimum for Argon2id:
 # 19 MiB of memory, 2 iterations, 1 lane.
-public fn owasp_2023() -> PasswordCost:
+public calc owasp_2023() -> PasswordCost:
     return PasswordCost(19456, 2, 1)
 
 # `bytes` random bytes from the operating system, as a `Secret` holding

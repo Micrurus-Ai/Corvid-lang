@@ -1,12 +1,12 @@
 import "std:ui" as ui
 
-fn direction_link(destination: String, label: String, transform: String) -> ui.View:
+calc direction_link(destination: String, label: String, transform: String) -> ui.View:
     shaft = ui.svg_path("M1 2 H8 V4 H1 Z", transform)
     tip = ui.svg_path("M8 0 L11 3 L8 6 Z", transform)
     arrow = ui.svg_graphic(label, "0 0 12 6", [shaft, tip])
     return ui.link_with_content(destination, [arrow])
 
-fn junction_page() -> String:
+calc junction_page() -> String:
     choices = ui.navigation("Trail junction", [
         direction_link("#bridge", "West to the bridge", "rotate(180 6 3)"),
         direction_link("#lookout", "East to the lookout", "")

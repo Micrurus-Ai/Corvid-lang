@@ -10,11 +10,11 @@ type Quantities:
     notebook: Int where between(0, 99)
     pencil: Int where between(0, 99)
 
-fn cart_line(key: String, name: String, price: Int, handler: String) -> View:
+calc cart_line(key: String, name: String, price: Int, handler: String) -> View:
     quantity = ui.quantity_field(name + " quantity", key, 1, handler, "Line total (cents)", price)
     return ui.keyed_item(key, name, [ui.text(name + " · " + price.to_string() + " cents each"), quantity])
 
-fn cart() -> String:
+calc cart() -> String:
     lines = [cart_line("notebook", "Notebook", 450, "notebook_cents"), cart_line("pencil", "Pencil", 125, "pencil_cents")]
     checkout = ui.post_form("/checkout", [ui.keyed_list("Cart items", lines), ui.submit("Checkout")])
     return shop_page("Shopping cart", [ui.link("Catalog", "/"), View("<h1>Shopping cart</h1>"), ui.text("Enter 0 to skip an item. Use Alt + Up or Down in a row to change its position when move controls appear."), checkout, ui.event_module()])
@@ -25,7 +25,7 @@ agent receipt(quantities: Quantities) -> String:
         return shop_page("Empty cart", [View("<h1>Your cart is empty</h1>"), ui.link("Return to cart", "/cart")])
     return shop_page("Checkout summary", [View("<h1>Checkout summary</h1>"), ui.text("Notebooks: " + quantities.notebook.to_string()), ui.text("Pencils: " + quantities.pencil.to_string()), ui.text("Total: " + total.to_string() + " cents"), ui.link("Catalog", "/")])
 
-fn catalog(products: List<View>) -> String:
+calc catalog(products: List<View>) -> String:
     if products.length() == 0:
         return shop_page("Catalog", [ui.h1("Catalog"), ui.text("No products available."), ui.link("Open cart", "/cart")])
     return shop_page("Catalog", [ui.h1("Catalog"), ui.link("Open cart", "/cart"), ui.grid(products)])

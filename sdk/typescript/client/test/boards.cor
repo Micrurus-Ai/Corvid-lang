@@ -28,7 +28,7 @@ type RenameCard:
 
 action rename_card(change: RenameCard) -> String requires permission("board.edit"):
     return match Card.get(change.board, change.card):
-        Some(row) -> saved(Card.save(Card { title: change.title, ..row }))
+        Some(row) -> saved(Card.save(Card {title: change.title, ..row}))
         None -> saved(Card.insert(Card(change.board, change.card, change.title)))
 
 action check_edit(change: RenameCard) -> Result<String, String> requires permission("board.edit"):
@@ -41,22 +41,22 @@ action request_review(card: Int) -> Int requires permission("board.edit"):
 
 server board_app:
     live "/boards/{board: Int}/cards" -> Card requires permission("board.view"):
-        return Card.where(fn (c) -> c.board == path.board).order_by(fn (c) -> c.card)
+        return Card.where(c -> c.board == path.board).order_by(c -> c.card)
 
     route GET "/boards/{board: Int}" -> html:
         return ui.page("Board", [card_list(path.board), ui.View(form_for(rename_card, RenameCard(path.board, 1, "New title"), "Rename card")), ui.View(form_for(check_edit, RenameCard(path.board, 1, "Draft"), "Check edit"))])
 
     route POST "/boards/{board: Int}/cards/{card: Int}/{title}" -> json String requires permission("board.view"):
         return match Card.get(path.board, path.card):
-            Some(row) -> saved(Card.save(Card { title: path.title, ..row }))
+            Some(row) -> saved(Card.save(Card {title: path.title, ..row}))
             None -> saved(Card.insert(Card(path.board, path.card, path.title)))
 
-fn saved(result: Result<Card, Conflict<Card>>) -> String:
+calc saved(result: Result<Card, Conflict<Card>>) -> String:
     return match result:
         Ok(row) -> row.title
         Err(_) -> "conflict"
 
-fn card_list(board: Int) -> ui.View:
+calc card_list(board: Int) -> ui.View:
     return ui.stack:
         for card in ui.live(board_app.cards, board):
             ui.value(bind card.title)

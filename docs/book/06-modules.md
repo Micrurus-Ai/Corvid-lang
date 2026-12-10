@@ -39,11 +39,11 @@ public tool refund(amount: Float, id: String) -> String dangerous uses refund_ef
 
 ## Reusing a named function
 
-A module can export a pure function with `public fn`. Both CLI targets can call it by its qualified name or by a name introduced with `use`.
+A module can export a pure function with `public calc`. Both CLI targets can call it by its qualified name or by a name introduced with `use`.
 
 ```corvid-fragment
 # math.cor
-public fn double(n: Int) -> Int:
+public calc double(n: Int) -> Int:
     return n * 2
 ```
 
@@ -108,7 +108,7 @@ public type Color:
 # main.cor
 import "./colors" use Color
 
-fn describe(c: Color) -> String:
+calc describe(c: Color) -> String:
     return match c:
         Red -> "red"
         Blue -> "blue"
@@ -130,7 +130,7 @@ build them and to match them:
 ```corvid-fragment
 import "./colors" as colors
 
-fn describe(c: colors.Color) -> String:
+calc describe(c: colors.Color) -> String:
     return match c:
         colors.Red -> "red"
         colors.Blue -> "blue"
@@ -172,20 +172,20 @@ embedded PyO3 runtime (see the [Python FFI guide](../guides/ffi-python.md)).
 
 ### Passing a named function from another module
 
-Given a module `math.cor` exporting `public fn double(n: Int) -> Int`, import it with `import "./math" as m`. Use `m.double(3)` to call it immediately or `transform = m.double` to keep the function for later. The interpreter accepts `[1, 2].map(transform)` and produces `[2, 4]`. A renamed import such as `import "./math" use double as twice` keeps the same `(Int) -> Int` signature.
+Given a module `math.cor` exporting `public calc double(n: Int) -> Int`, import it with `import "./math" as m`. Use `m.double(3)` to call it immediately or `transform = m.double` to keep the function for later. The interpreter accepts `[1, 2].map(transform)` and produces `[2, 4]`. A renamed import such as `import "./math" use double as twice` keeps the same `(Int) -> Int` signature.
 
 A module can return a closure that keeps its captured values after the call returns.
 
 ```corvid
 public agent add_offset(offset: Int) -> (Int) -> Int:
-    return fn (n: Int) -> n + offset
+    return (n: Int) -> n + offset
 ```
 
 With this function in a module imported as `ops`, write `add_three = ops.add_offset(3)`. Calling `add_three(4)` returns `7` on both CLI targets. Integer captures keep their value at creation. A captured `List<Int>` stays alive and reflects updates made through another reference to the same list.
 
 ### Imports in nested directories
 
-Import paths are relative to the file containing the import. If `main.cor` imports `"./lib/ops"` and `lib/ops.cor` imports `"../math"`, Corvid loads `math.cor` next to `main.cor`. Mark functions used across this boundary with `public fn`. The caller must supply the declared argument types.
+Import paths are relative to the file containing the import. If `main.cor` imports `"./lib/ops"` and `lib/ops.cor` imports `"../math"`, Corvid loads `math.cor` next to `main.cor`. Mark functions used across this boundary with `public calc`. The caller must supply the declared argument types.
 
 When an imported name conflicts with a local declaration, use a qualified call such as `ops.answer(21)` or give the import a distinct name with `use answer as compute`. Imports must form an acyclic graph. Run `corvid check main.cor` to locate a visibility error, argument mismatch, duplicate declaration, or import cycle before running the program.
 

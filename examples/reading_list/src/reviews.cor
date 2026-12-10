@@ -78,7 +78,7 @@ agent discover_review(context: ProposalContext, owner: String) -> Result<String,
         return Ok(ui.page("Review unavailable", []))
     return Ok(review_form(context.proposal_key, Titles("", "", ""), "", "", ""))
 
-fn review_form(key: String, titles: Titles, first: String, second: String, third: String) -> String:
+calc review_form(key: String, titles: Titles, first: String, second: String, third: String) -> String:
     controls = [
         View("<form method='post' action='/actions/apply_reviewed_titles' data-corvid-action='apply_reviewed_titles' data-corvid-receipt-field='message' toolname='apply_reviewed_titles' tooldescription='Apply the three reviewed shelf titles after confirmation.'>"),
         View("<input type='hidden' name='proposal_key' value='" + key + "'>"),
@@ -93,7 +93,7 @@ fn review_form(key: String, titles: Titles, first: String, second: String, third
 
 agent owned_review(key: String, owner: String) -> List<proposal_items>:
     rows: List<proposal_items> = []
-    for row in proposal_items.where(fn (item) -> item.proposal_key == key).order_by(fn (item) -> item.shelf):
+    for row in proposal_items.where(item -> item.proposal_key == key).order_by(item -> item.shelf):
         if row.owner == Some(owner):
             rows.append(row)
     return rows
@@ -121,7 +121,7 @@ agent apply_three(edit: ApplyTitles, owner: String) -> Result<ApplyResult, Confl
                     outcome = "Conflict"
                     if saved:
                         outcome = "Saved"
-                    item = proposal_items.save(proposal_items { applied_title: Some(title), outcome: Some(outcome), ..row })?
+                    item = proposal_items.save(proposal_items {applied_title: Some(title), outcome: Some(outcome), ..row})?
                 if saved:
                     outcomes.append(SavedShelf(row.shelf))
                 else:
@@ -138,14 +138,14 @@ type ReviewReceipt:
     result: ApplyResult
     message: String
 
-fn outcome_message(outcome: ShelfOutcome) -> String:
+calc outcome_message(outcome: ShelfOutcome) -> String:
     return match outcome:
         SavedShelf(shelf) -> "Shelf " + shelf.to_string() + " saved."
         ChangedShelf(shelf) -> "Shelf " + shelf.to_string() + " changed since review. Its current title was kept."
 
-fn review_message(result: ApplyResult) -> String:
+calc review_message(result: ApplyResult) -> String:
     return match result:
-        Reviewed(outcomes) -> outcomes.map(fn (outcome) -> outcome_message(outcome)).join(" ")
+        Reviewed(outcomes) -> outcomes.map(outcome -> outcome_message(outcome)).join(" ")
         InvalidProposal -> "Review the proposal and enter a title for every shelf."
         KeyConflict -> "These edits differ from the applied proposal. Start a new review."
         StorageUnavailable -> "Storage unavailable. Go back and retry the review."
@@ -155,7 +155,7 @@ action apply_reviewed_titles(edit: ApplyTitles, by: Caller) -> ReviewReceipt req
     result = apply_result(edit, by.id)
     return ReviewReceipt(result, review_message(result))
 
-fn failure(message: String) -> String:
+calc failure(message: String) -> String:
     return ui.page("Review unavailable", [ui.text(message), ui.link("Back to review", "/")])
 
 agent review_screen(selected: Int) -> Result<String, String>:

@@ -18,22 +18,22 @@ type AgentSettings:
     interval_minutes: Int where between(1, 60)
     retries: Int where between(0, 5)
 
-fn settings_panel(children: List<ui.View>) -> ui.View:
+calc settings_panel(children: List<ui.View>) -> ui.View:
     return ui.grid(children)
 
-fn preview_row(label: String, content: ui.View) -> ui.View:
+calc preview_row(label: String, content: ui.View) -> ui.View:
     return ui.row:
         ui.text(label)
         content
 
-fn agent_card(name: ui.View, mode: ui.View, search: ui.View, retries: ui.View) -> ui.View:
+calc agent_card(name: ui.View, mode: ui.View, search: ui.View, retries: ui.View) -> ui.View:
     return ui.stack:
         preview_row("Agent name", name)
         preview_row("Run mode", mode)
         preview_row("Web search", search)
         preview_row("Retry limit", retries)
 
-fn settings_editor(initial: AgentSettings) -> ui.View:
+calc settings_editor(initial: AgentSettings) -> ui.View:
     browser state settings = initial
     controls = settings_panel:
         ui.field("Agent name", bind settings.profile.name)
@@ -60,14 +60,14 @@ type WorkspaceAgent:
 type Workspace:
     agents: List<WorkspaceAgent>
 
-fn agent_rows(initial: List<WorkspaceAgent>) -> ui.View:
+calc agent_rows(initial: List<WorkspaceAgent>) -> ui.View:
     browser state members = initial
     return ui.stack:
         for agent in members by agent.id:
             ui.field("Agent name", bind agent.name)
             ui.checkbox("Enabled", bind agent.enabled)
 
-fn agent_list(workspace: Workspace) -> ui.View:
+calc agent_list(workspace: Workspace) -> ui.View:
     new_agent = WorkspaceAgent("agent", "New agent", true)
     editor = ui.list_editor(agent_rows(workspace.agents), agent_rows([new_agent]), "Add agent", "Remove agent")
     return ui.assistant_reorder(editor, "move_agent", "Move an agent up or down by its ID.")

@@ -149,7 +149,7 @@ The answer is `false` for a forged or altered signature, a changed message or an
 `corvid release` signs its manifest as a DSSE envelope: the signature covers `DSSEv1 <type length> <type> <payload length> <payload>`, so it cannot be moved to a payload of another type. Corvid checks one with string methods and `verify_ed25519`:
 
 ```corvid
-fn pre_authentication_encoding(payload_type: String, payload: String) -> Bytes:
+calc pre_authentication_encoding(payload_type: String, payload: String) -> Bytes:
     type_length = payload_type.utf8().length().to_string()
     payload_length = payload.utf8().length().to_string()
     return ("DSSEv1 " + type_length + " " + payload_type + " " + payload_length + " " + payload).utf8()

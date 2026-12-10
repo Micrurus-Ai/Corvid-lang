@@ -20,13 +20,13 @@ type ...          # record type
 import ...        # bring in another module
 ```
 
-`fn` declares a **pure function** — the body is statically
+`calc` declares a **pure function** — the body is statically
 effect-free (no tools, prompts, agents, `approve`, `ask`, or
-`replay`), so a `fn` is callable from `@deterministic` contexts
+`replay`), so a calc is callable from `@deterministic` contexts
 with zero ceremony and composes into every agent (compiled in CI):
 
 ```corvid
-fn clamp(x: Int, lo: Int, hi: Int) -> Int:
+calc clamp(x: Int, lo: Int, hi: Int) -> Int:
     if x < lo:
         return lo
     elif x > hi:
@@ -38,8 +38,8 @@ agent score(x: Int) -> Int:
     return clamp(x, 0, 100)
 ```
 
-Calling a tool from a `fn` body is a compile error naming the call;
-generic `fn first<T>(...)` forms stay post-v1.0 (see
+Calling a tool from a calc's body is a compile error naming the call;
+generic `calc first<T>(...)` forms stay post-v1.0 (see
 [Types](./05-types.md#generics)).
 
 ## Comments

@@ -78,6 +78,7 @@ An item is ticked when its pull request has merged. A finding that turns out not
 - [ ] **21. `corvid replay` needs `--source`** because interpreter traces do not record the source path, and a divergence prints a raw Rust debug struct.
 - [ ] **22. `corvid contract ts-client --out client.ts` creates a directory named `client.ts`.**
 - [ ] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Pick one.
+- [ ] **23a. Convert the Corvid programs written inside Rust test files to `calc` and the new lambdas.** Filed 2026-12-09 with the `calc` conversion: about 60 declarations and 220 lambdas in test sources still say `fn` and compile with the deprecation warning. They must be converted before the release that removes `fn`; so must the keyword in a Python import's signatures.
 - [ ] **24. Constant overflow (`9223372036854775807 + 1`) is caught only when run.** Covered by Phase 3 of the calc project; ticked there.
 
 ### Install and release

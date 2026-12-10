@@ -297,15 +297,15 @@ start and how it ended, as `table:<database>.begin`, `.commit` or
 
 ## Queries
 
-A query starts with `Shelf.where(fn (s) -> condition)` or `Shelf.all()`,
-then may add `.order_by(fn (s) -> s.column)`, `.descending()` and
+A query starts with `Shelf.where(s -> condition)` or `Shelf.all()`,
+then may add `.order_by(s -> s.column)`, `.descending()` and
 `.take(n)`, in that order. The whole chain is one expression of type
 `List<Shelf>`, and it runs as one database query: the rows are filtered,
 sorted and limited in the database, not in the program.
 
 ```corvid
 agent recent(owner: String, count: Int) -> List<Shelf>:
-    return Shelf.where(fn (s) -> s.owner == owner and s.note != None).order_by(fn (s) -> s.title).descending().take(count)
+    return Shelf.where(s -> s.owner == owner and s.note != None).order_by(s -> s.title).descending().take(count)
 ```
 
 A `where` condition may use:
@@ -330,7 +330,7 @@ To filter by another table, use its query's keys directly:
 
 ```corvid
 agent my_cards(owner: String) -> List<Card>:
-    return Card.where(fn (c) -> Board.where(fn (b) -> b.owner == owner).keys().contains(c.board))
+    return Card.where(c -> Board.where(b -> b.owner == owner).keys().contains(c.board))
 ```
 
 `keys()` ends a query with its rows' keys, in key order, for a table keyed
@@ -349,7 +349,7 @@ each card with its board reads two queries instead of one per card:
 agent card_titles() -> String:
     boards = Board.all().by_key()
     out = ""
-    for card in Card.where(fn (c) -> boards.keys().contains(c.board)):
+    for card in Card.where(c -> boards.keys().contains(c.board)):
         out = out + card.title + " on " + match boards[card.board]:
             Some(board) -> board.title
             None -> "no board"
@@ -380,7 +380,7 @@ equal values keep key order; without it, rows come back in key order.
 `==` matches missing values, so `s.note == None` finds the rows with no
 note.
 
-A query uses `db_egress_read`, like `Shelf.get`, so pure `fn`s and
+A query uses `db_egress_read`, like `Shelf.get`, so calcs and
 `@deterministic` agents cannot run one.
 
 ### Counts, totals and extremes
@@ -391,10 +391,10 @@ the database instead of reading every row:
 | Stage | Type | For no rows |
 | --- | --- | --- |
 | `.count()` | `Int` | `0` |
-| `.sum(fn (s) -> s.column)` | the column's type: `Int`, `Decimal` or `Duration` | `0` |
-| `.min(fn (s) -> s.column)`, `.max(...)` | `Option` of the column's type | `None` |
-| `.count_by(fn (s) -> s.key)` | `Map<K, Int>` | an empty map |
-| `.sum_by(fn (s) -> s.key, fn (s) -> s.column)` | `Map<K, T>`, `T` as for `sum` | an empty map |
+| `.sum(s -> s.column)` | the column's type: `Int`, `Decimal` or `Duration` | `0` |
+| `.min(s -> s.column)`, `.max(...)` | `Option` of the column's type | `None` |
+| `.count_by(s -> s.key)` | `Map<K, Int>` | an empty map |
+| `.sum_by(s -> s.key, s -> s.column)` | `Map<K, T>`, `T` as for `sum` | an empty map |
 
 `count_by` and `sum_by` group the rows by a column and give one entry per
 value that has rows, in the column's order, so `m[k]` is `None` for a key
@@ -405,8 +405,8 @@ group by value, so `1.0` and `1.00` are one key.
 
 ```corvid
 agent shelf_summary(owner: String) -> String:
-    count = Shelf.where(fn (s) -> s.owner == owner).count()
-    return match Shelf.where(fn (s) -> s.owner == owner).max(fn (s) -> s.shelf):
+    count = Shelf.where(s -> s.owner == owner).count()
+    return match Shelf.where(s -> s.owner == owner).max(s -> s.shelf):
         Some(top) -> count.to_string() + " shelves, up to " + top.to_string()
         None -> "no shelves"
 ```
@@ -445,15 +445,15 @@ table Passage:
     meaning: Embedding<text_small>
 
 agent closest(question: String) -> List<Ranked<Passage>>:
-    return Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
+    return Passage.nearest(p -> p.meaning, text_small.embed(question)).take(5)
 
 agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
-    return Passage.where(fn (p) -> p.topic == topic).nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
+    return Passage.where(p -> p.topic == topic).nearest(p -> p.meaning, text_small.embed(question)).take(5)
 ```
 
 - Each result is a `Ranked<Passage>`: the row as `item`, and its cosine
   similarity to the question as `score`, from -1 to 1, best first. Keep
-  only strong matches with an ordinary filter, `found.filter(fn (r) -> r.score >= 0.8)`.
+  only strong matches with an ordinary filter, `found.filter(r -> r.score >= 0.8)`.
 - `nearest` takes the place of `order_by`: `.where(...)` may come before
   it and `.take(n)` after it. A count or a sum after it is a compile error.
 - An embedding from another model is a compile error, even of the same
@@ -485,8 +485,8 @@ of them by how well each answers the question:
 
 ```corvid
 agent search(word: String, question: String) -> List<Ranked<Passage>>:
-    found = Passage.where(fn (p) -> p.text.contains(word)).nearest(fn (p) -> p.meaning, text_small.embed(question)).take(20)
-    return ranker.rerank(question, found, fn (p) -> p.text)
+    found = Passage.where(p -> p.text.contains(word)).nearest(p -> p.meaning, text_small.embed(question)).take(20)
+    return ranker.rerank(question, found, p -> p.text)
 ```
 
 #### A table of retrieved knowledge
@@ -504,14 +504,14 @@ table Chunk grounded:
     meaning: Embedding<text_small>
 
 agent closest(question: String) -> List<Grounded<Ranked<Chunk>>>:
-    return Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(5)
+    return Chunk.nearest(c -> c.meaning, text_small.embed(question)).take(5)
 
 prompt answer(question: String, found: List<Grounded<Ranked<Chunk>>>) -> Grounded<String>:
     cites found strictly
     "Answer {question} from {found}"
 
 agent by_keyword(word: String) -> List<Grounded<Chunk>>:
-    return Chunk.where(fn (c) -> c.source == word).take(10)
+    return Chunk.where(c -> c.source == word).take(10)
 
 agent one(id: String) -> Option<Grounded<Chunk>>:
     return Chunk.get(id)
@@ -622,7 +622,7 @@ compares with `<`, `<=`, `>` or `>=`.
 
 ```corvid
 agent latest(owner: String) -> List<Job>:
-    return Job.where(fn (j) -> j.owner == owner and not j.paused).order_by(fn (j) -> j.job).descending().take(1)
+    return Job.where(j -> j.owner == owner and not j.paused).order_by(j -> j.job).descending().take(1)
 ```
 
 plans
@@ -644,7 +644,7 @@ without an index of their own.
 
 `Shelf.get` uses the built-in `db_egress_read` effect, and `insert`,
 `save` and `delete` use `db_egress_write`, the effects `std.db` uses.
-A pure `fn` cannot call a table operation, and neither can a
+A calc cannot call a table operation, and neither can a
 `@deterministic` agent. Table operations run through the same database
 handles as `std.db`, so they share its one-writer-per-file lock and its
 parameter-only binding.
@@ -705,7 +705,7 @@ agent:
 
 ```corvid
 agent large_recent(since: Instant) -> List<Invoice>:
-    return Invoice.where(fn (i) -> i.issued >= since and i.total > 1000.00).order_by(fn (i) -> i.total).descending()
+    return Invoice.where(i -> i.issued >= since and i.total > 1000.00).order_by(i -> i.total).descending()
 ```
 
 - `i.total == 10` matches a stored `10.0`, and `9.50` sorts before
@@ -743,7 +743,7 @@ program looks up an API key by its token's hash:
 ```corvid
 agent owner_of(token: String) -> List<ApiKey>:
     digest = token.utf8().sha256()
-    return ApiKey.where(fn (k) -> k.token_hash == digest)
+    return ApiKey.where(k -> k.token_hash == digest)
 ```
 
 `Bytes` has no order, so `order_by` on one is a compile error. In Corvid

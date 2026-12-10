@@ -67,8 +67,8 @@ def render():
                   "lists its declared effects. Each module heading links to its source."])
     for module in sorted((ROOT / "std").rglob("*.cor")):
         source = module.read_text(encoding="utf-8")
-        calls = re.findall(r"^public ((?:agent|tool|prompt|fn)\s+\w+\([^)]*\)[^\n]*)", source, re.M)
-        declarations = re.findall(r"^public (?:agent|tool|prompt|fn)\b", source, re.M)
+        calls = re.findall(r"^public ((?:agent|tool|prompt|calc|fn)\s+\w+\([^)]*\)[^\n]*)", source, re.M)
+        declarations = re.findall(r"^public (?:agent|tool|prompt|calc|fn)\b", source, re.M)
         if len(declarations) != len(calls):
             raise ValueError(f"Unrecognized public callable declaration in {module}")
         if calls:

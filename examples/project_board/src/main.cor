@@ -34,19 +34,19 @@ type MoveCard:
 action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permission("board.edit"):
     assistants: confirm "Move a project card to the selected column and position."
     return match Card.get(move.card):
-        Some(card) -> Card.save(Card { column: move.to, position: move.position, revision: move.revision, ..card })
+        Some(card) -> Card.save(Card {column: move.to, position: move.position, revision: move.revision, ..card})
         None -> Err(Deleted)
 
-fn column_label(column: Column) -> String:
+calc column_label(column: Column) -> String:
     return match column:
         Planned -> "Planned"
         InProgress -> "In progress"
         Done -> "Done"
 
-fn move_button(card: Card, to: Column, position: Int, label: String) -> View:
+calc move_button(card: Card, to: Column, position: Int, label: String) -> View:
     return View(button_for(move_card, MoveCard(card.id, to, position, card.revision), label))
 
-fn card_panel(card: Card, can_edit: Bool) -> View:
+calc card_panel(card: Card, can_edit: Bool) -> View:
     controls = [ui.text(column_label(card.column) + ", position " + card.position.to_string())]
     if can_edit:
         for destination in [Planned, InProgress, Done]:
@@ -61,7 +61,7 @@ fn card_panel(card: Card, can_edit: Bool) -> View:
 
 action list_cards(by: Caller) -> List<Card> requires permission("board.view"):
     assistants: allow "Read the project cards, their positions and their current revisions."
-    return Card.all().order_by(fn (row) -> row.position)
+    return Card.all().order_by(row -> row.position)
 
 agent board_page(by: Caller) -> String:
     rows = list_cards(by)
