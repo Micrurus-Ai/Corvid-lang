@@ -42,7 +42,7 @@ pub struct CookieSettings {
 impl Default for CookieSettings {
     fn default() -> Self {
         Self {
-            name: "corvid_session".to_string(),
+            name: corvid_runtime::route_policy::SESSION_COOKIE.to_string(),
             secure: true,
             http_only: true,
             same_site: "Strict",
@@ -100,7 +100,7 @@ const DEFAULT_SESSION_LIFETIME_SECS: u64 = 8 * 3600;
 /// actors, their roles and the auth audit log. `corvid auth grant` and its
 /// siblings open this same file, so a grant is one serve reads.
 pub(crate) fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
-    data_dir.join("auth.sqlite")
+    corvid_runtime::route_policy::auth_store_in(data_dir)
 }
 
 impl AuthContext {
@@ -201,11 +201,7 @@ impl AuthContext {
             .and_then(|s| s.lifetime_secs)
             .unwrap_or(DEFAULT_SESSION_LIFETIME_SECS);
 
-        let role_permissions = identity
-            .roles
-            .iter()
-            .map(|r| (r.name.clone(), r.permissions.clone()))
-            .collect();
+        let role_permissions = identity.role_permissions().into_iter().collect();
 
         Ok(Self {
             auth,
