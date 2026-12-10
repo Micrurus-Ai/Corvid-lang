@@ -70,7 +70,7 @@ CORVID_SERVE_DATA_DIR=/var/lib/desk CORVID_CSRF_SECRET=... target/server/desk_se
 ## Slices
 
 - [x] **NC-1. One copy of the route policy check.** Done 2026-12-10. Move `enforce_route_policy`, `authorize_actor` and `AuthContext`'s policy translation into `corvid-runtime` (`route_policy`), with serve calling them. This is a refactor with no behavior change, held by serve's auth tests.
-- [ ] **NC-2. Signed-in routes in a built server.**
+- [x] **NC-2. Signed-in routes in a built server.** Done 2026-12-10.
   - The durable store and CSRF secret are required at start.
   - Credentials reach the runner on standard input, and the runner enforces through `route_policy`, answering 401 and 403 as serve does.
   - The handler's `actor` is a native record.

@@ -602,3 +602,122 @@ server board:
     assert!(line.starts_with("POST /v1/traces"), "{line}");
     assert!(body.contains("/cards"), "the exported run names its route: {body}");
 }
+
+const DESK: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+type Card:
+    title: String
+
+type Me:
+    id: String
+    tenant: String
+    permissions: List<String>
+
+agent feed(who: String) -> Stream<String>:
+    yield "hello " + who
+
+agent count(to: Int) -> Stream<Int>:
+    yield to
+
+traces: none
+
+server desk:
+    route GET "/me" -> json Me requires authenticated:
+        return Me(actor.id, actor.tenant, actor.permissions)
+
+    route POST "/cards" body Card -> json String requires permission("board.edit"):
+        return "added " + body.title + " by " + actor.id
+
+    route GET "/feed" -> json Stream<String> requires authenticated:
+        return feed(actor.id)
+
+    route GET "/count/{n: Int}" -> json Stream<Int>:
+        return count(path.n)
+"#;
+
+/// A request with `headers`, as [`send`] sends one.
+fn send_as(addr: &str, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Answer {
+    let mut stream = TcpStream::connect(addr).expect("connect");
+    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("read timeout");
+    let extra: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("write request");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read answer");
+    let raw = String::from_utf8_lossy(&raw).into_owned();
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+    let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
+    let header = |wanted: &str| head.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim().to_string()));
+    Answer { status, content_type: header("content-type").unwrap_or_default().to_ascii_lowercase(), run: header("corvid-run"), body: body.to_string() }
+}
+
+#[test]
+fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), DESK);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let bob = serve_support::seed_actor_with(&data, "bob", None);
+    let ana_without_csrf: Vec<(String, String)> = ana.iter().filter(|(name, _)| name != "X-CSRF-Token").cloned().collect();
+
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let secret = std::ffi::OsStr::new(serve_support::CSRF_SECRET);
+    let (_built_server, built_addr) = start_built_with(dir.path(), &[("CORVID_SERVE_DATA_DIR", data.as_os_str()), ("CORVID_CSRF_SECRET", secret)]);
+    let mut serve = Command::new(corvid_bin());
+    serve
+        .arg("serve")
+        .arg(&source)
+        .arg("--listen")
+        .arg("127.0.0.1:0")
+        .current_dir(dir.path())
+        .env("CORVID_SERVE_DATA_DIR", &data)
+        .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
+    let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
+    let _served = ChildGuard(served);
+    let served_addr = format!("127.0.0.1:{port}");
+
+    let nobody: Vec<(String, String)> = Vec::new();
+    let cases: [(&str, &str, &str, &[(String, String)], u16); 8] = [
+        ("GET", "/me", "", &nobody, 401),
+        ("GET", "/me", "", &ana, 200),
+        ("POST", "/cards", r#"{"title":"Ship it"}"#, &nobody, 401),
+        ("POST", "/cards", r#"{"title":"Ship it"}"#, &bob, 403),
+        ("POST", "/cards", r#"{"title":"Ship it"}"#, &ana_without_csrf, 403),
+        ("POST", "/cards", r#"{"title":"Ship it"}"#, &ana, 200),
+        ("GET", "/feed", "", &nobody, 401),
+        ("GET", "/count/seven", "", &nobody, 400),
+    ];
+    for (method, path, body, headers, status) in cases {
+        let served = send_as(&served_addr, method, path, body, headers);
+        let built = send_as(&built_addr, method, path, body, headers);
+        assert_eq!(served.status, status, "`corvid serve` on {method} {path}: {served:?}");
+        assert_eq!(built.status, served.status, "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+    let me = send_as(&built_addr, "GET", "/me", "", &ana);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&me.body).unwrap(), serde_json::json!({ "id": "ana", "tenant": "public", "permissions": ["board.edit"] }));
+    let feed = send_as(&built_addr, "GET", "/feed", "", &ana);
+    assert_eq!(sse_events(&feed.body).first().map(|(_, data)| data.clone()), Some(serde_json::json!("hello ana")), "{feed:?}");
+}
+
+#[test]
+fn a_built_server_with_signed_in_routes_refuses_to_start_without_its_session_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), DESK);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let binary = dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
+    let out = Command::new(&binary).env("CORVID_PORT", "0").env("CORVID_CSRF_SECRET", "secret").env_remove("CORVID_SERVE_DATA_DIR").output().expect("run the built server");
+    assert!(!out.status.success(), "the server must not start");
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("CORVID_SERVE_DATA_DIR") && said.contains("session store"), "{said}");
+}
