@@ -513,6 +513,10 @@ pub fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<Json
     // (calc refinements, slice 1; the interpreter checks decoded values
     // in slice 2).
     if let Some(rule) = refinement.calc() {
+        // The caller runs the rule on the decoded value, and said so.
+        if crate::caller_checks_calc_rules() {
+            return None;
+        }
         return Some(JsonDecodeError::new(
             path,
             format!("a value the calc `{}` accepts, which decoding cannot check yet", rule.name),

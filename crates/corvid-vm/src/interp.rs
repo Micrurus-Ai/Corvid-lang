@@ -63,6 +63,7 @@ pub use run_validate::{
 };
 pub use tables::WrittenKeys;
 pub use constant_eval::evaluate_constant;
+pub use calc_rules::{decode_holding_rules, has_calc_rules, hold_decoded};
 pub use rekey::{rekey_table, RekeyOutcome};
 pub use undo::{undo_changes, UndoOutcome};
 pub use test_runner::{
