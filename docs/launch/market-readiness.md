@@ -70,14 +70,14 @@ An item is ticked when its pull request has merged. A finding that turns out not
 
 - [ ] **14. Failed asserts never show values.** Half done 2026-12-09: a failed comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) prints both sides. Open: the report labels every value assertion `assert <expr>`; print the assertion's source text, so a test with several says which one failed. `assert a == b` prints only "assertion evaluated to false". Show both sides.
 - [ ] **15. No blank forms.** `form_for` needs an initial record and a refined field cannot take an empty value, so forms open prefilled ("Your name"). Add an empty form or placeholders.
-- [ ] **16. The recorded-answer format is undocumented.** A sum type is written `{"tag":"variant","type":"Priority","variant":"Urgent","fields":[]}`, discoverable only from compiler tests. Document it, and have the "no recorded answer" error print the exact question and a template line to paste.
+- [x] **16. The recorded-answer format is undocumented.** Fixed 2026-12-09: the [recorded answers reference](../reference/recorded-answers.md) gives the file format and how each type is written, and a missing answer now shows the exact question and a line to paste, shaped by the prompt's return type. A sum type is written `{"tag":"variant","type":"Priority","variant":"Urgent","fields":[]}`, discoverable only from compiler tests. Document it, and have the "no recorded answer" error print the exact question and a template line to paste.
 - [ ] **17. Recorded answers load only at startup.** `corvid serve` needs a restart after adding answers. Reload on change in dev mode.
 - [ ] **18. A failed HTML form gets a JSON 500.** When the request accepts `text/html`, return a readable error page.
 - [x] **19. Misleading error.** Fixed 2026-12-09: `lib.Red` is the variant, in expressions and patterns; a variant of a private type names the type as what is private. `lib.Red` on a public type's variant says "is private; mark it public", which cannot fix it. Point to the correct form.
 - [ ] **20. `return` is not allowed inside a match arm, and a test body allows assignments only before the first assert.** Allow both, or explain the rule in the error.
 - [ ] **21. `corvid replay` needs `--source`** because interpreter traces do not record the source path, and a divergence prints a raw Rust debug struct.
 - [x] **22. `corvid contract ts-client --out client.ts` creates a directory named `client.ts`.** Fixed 2026-12-09: a value that reads as a file is refused with what to pass (`--out client`); nothing is written.
-- [ ] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Pick one.
+- [x] **23. `corvid fmt` writes `Incident {a: 1, ..row}`, and the docs write `Incident { a: 1, ..row }` everywhere.** Fixed 2026-12-09: the formatter spaces the inside of a record's braces, as the docs do; a map's braces and empty braces stay closed. Pick one.
 - [ ] **24. Constant overflow (`9223372036854775807 + 1`) is caught only when run.** Covered by Phase 3 of the calc project; ticked there.
 
 ### Install and release

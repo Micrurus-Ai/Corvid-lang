@@ -156,14 +156,14 @@ fn build_server(dir: &Path, source: &Path) -> std::process::Output {
 }
 
 fn start_built(dir: &Path) -> (ChildGuard, String) {
-    start_built_with(dir, &[])
+    start_built_with::<&str>(dir, &[])
 }
 
 /// Start the built server with `env` set, as an operator would.
-fn start_built_with(dir: &Path, env: &[(&str, &Path)]) -> (ChildGuard, String) {
+fn start_built_with<V: AsRef<std::ffi::OsStr>>(dir: &Path, env: &[(&str, V)]) -> (ChildGuard, String) {
     let binary = dir.join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
     let child = Command::new(&binary)
-        .envs(env.iter().copied())
+        .envs(env.iter().map(|(name, value)| (*name, value.as_ref())))
         .env("CORVID_PORT", "0")
         .current_dir(dir)
         .stdout(Stdio::piped())
@@ -265,10 +265,6 @@ fn a_route_native_code_cannot_run_yet_is_refused_at_build_by_name() {
     let source = write_program(
         dir.path(),
         r#"
-@budget($0.10)
-agent counted() -> Stream<Int>:
-    yield 1
-
 traces: none
 
 server hooks:
@@ -277,9 +273,6 @@ server hooks:
 
     route POST "/hooks" body Bytes -> json Int:
         return 1
-
-    route GET "/costly" -> json Stream<Int>:
-        return counted()
 "#,
     );
     let out = build_server(dir.path(), &source);
@@ -290,7 +283,6 @@ server hooks:
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("route `POST /hooks`"), "{said}");
     assert!(said.contains("`Bytes` body"), "{said}");
-    assert!(said.contains("route `GET /costly`") && said.contains("`counted` declares an `@budget`") && said.contains("NR-4b"), "{said}");
     assert!(said.contains("corvid serve"), "{said}");
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }
@@ -449,4 +441,90 @@ fn a_client_that_leaves_a_built_servers_stream_stops_its_runner() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(!running(), "the runner was stopped when its client left");
+}
+
+/// Every call to the mock model costs $0.30 (a thousand tokens each way at
+/// $150 a million); a call to `slow` answers after two seconds; a streamed
+/// answer comes in four-character pieces, so `explain`'s third piece passes
+/// its two tokens, and `judge`'s third piece falls below its floor.
+const STOPS: &str = r#"
+model priced:
+    input_cost_per_million: $150
+    output_cost_per_million: $150
+
+prompt answer(q: String) -> String:
+    "Answer {q}."
+
+prompt slow(q: String) -> String:
+    "Answer {q} slowly."
+
+prompt explain(topic: String) -> Stream<String>:
+    with max_tokens 2
+    """Explain {topic}"""
+
+prompt judge(topic: String) -> Stream<String>:
+    with min_confidence 0.6
+    """Judge {topic}"""
+
+@budget($0.50)
+agent spending() -> Stream<String>:
+    yield answer("one")
+    yield answer("two")
+    yield answer("three")
+
+agent waiting() -> Stream<String>:
+    yield "first"
+    yield try slow("x") timeout 50
+
+traces: none
+
+server shop:
+    route GET "/spending" -> json Stream<String>:
+        return spending()
+
+    route GET "/waiting" -> json Stream<String>:
+        return waiting()
+
+    route GET "/explain" -> json Stream<String>:
+        return explain("tides")
+
+    route GET "/judge" -> json Stream<String>:
+        return judge("tides")
+"#;
+
+/// The mock model, priced by the program, as both servers read it.
+const MOCK_MODEL: [(&str, &str); 7] = [
+    ("CORVID_MODEL", "priced"),
+    ("CORVID_TEST_MOCK_LLM", "1"),
+    ("CORVID_TEST_MOCK_LLM_RESPONSE", "\"abcdefghijklmnop\""),
+    ("CORVID_TEST_MOCK_LLM_TOKENS", "1000,1000"),
+    ("CORVID_TEST_MOCK_LLM_LATENCY_MS", r#"{"slow": [2000]}"#),
+    ("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4"),
+    ("CORVID_TEST_MOCK_LLM_STREAM_CONFIDENCE", r#"{"judge": [0.9, 0.9, 0.3]}"#),
+];
+
+#[test]
+fn a_built_servers_stream_stops_with_the_code_corvid_serve_gives_a_declared_limit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), STOPS);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_built_server, built_addr) = start_built_with(dir.path(), &MOCK_MODEL);
+    let mut serve = Command::new(corvid_bin());
+    serve.arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(MOCK_MODEL);
+    let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
+    let _served = ChildGuard(served);
+    let served_addr = format!("127.0.0.1:{port}");
+
+    for (path, code) in [
+        ("/spending", "budget_exceeded"),
+        ("/waiting", "handler_timeout"),
+        ("/explain", "token_limit_exceeded"),
+        ("/judge", "confidence_below_floor"),
+    ] {
+        let served = sse_events(&request(&served_addr, "GET", path).body);
+        let built = sse_events(&request(&built_addr, "GET", path).body);
+        assert_eq!(served.last().map(|(name, data)| (name.as_str(), data["error"].as_str())), Some(("failed", Some(code))), "{path}: corvid serve gave {served:?}");
+        assert_eq!(built, served, "{path}: the built server gave {built:?}, corvid serve {served:?}");
+    }
 }
