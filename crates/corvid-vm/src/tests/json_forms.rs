@@ -142,5 +142,5 @@ agent main() -> String:
         Err(e) -> e.path + \": \" + e.expected
 ";
     let out = text_of(src).await;
-    assert!(out.starts_with("fields[0]: ") && out.contains("between(1, 50)"), "{out}");
+    assert!(out == "fields[0]: a number between 1 and 50", "{out}");
 }
