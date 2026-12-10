@@ -360,7 +360,7 @@ mod json_key_tests {
 impl Field {
     /// Bounds a browser can represent exactly in a native integer control.
     pub fn browser_integer_bounds(&self) -> Option<(i64, i64)> {
-        let Refinement::Between { min, max } = self.refinement? else { return None };
+        let (min, max) = self.refinement.as_ref()?.int_bounds()?;
         const LIMIT: i64 = (1 << 53) - 1;
         (matches!(&self.ty, TypeRef::Named { name, .. } if name.name == "Int")
             && -LIMIT <= min && min <= max && max <= LIMIT).then_some((min, max))
@@ -410,12 +410,37 @@ pub struct ApprovalSpec {
 /// A field value refinement (slice 50j). Deliberately small in v1:
 /// integer ranges and string-length ranges cover the bulk of the
 /// "structurally valid, semantically nonsense" decode failures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refinement {
     /// `where between(min, max)` — inclusive Int range.
     Between { min: i64, max: i64 },
     /// `where len_between(min, max)` — inclusive String char-count range.
     LenBetween { min: u64, max: u64 },
+    /// `where valid_sku` / `where valid_sku else "Use SKU-123456"`: a
+    /// calc that takes the value and returns `Bool` (calc refinements,
+    /// `docs/proposals/calc-refinements.md`).
+    ///
+    /// A calc has to be run, which a range does not. The `admits_*`
+    /// answers below are therefore `false` for it: a check that has no
+    /// way to run the calc refuses the value, and never passes it
+    /// unchecked. What can run it asks [`Refinement::calc`] first.
+    Calc(CalcRule),
+}
+
+/// The calc a refinement names, and what a person is told when it
+/// refuses a value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalcRule {
+    /// The calc's name as written.
+    pub name: String,
+    /// Where the name is written; the resolver binds it there.
+    pub span: Span,
+    /// `else "<message>"`, when given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The calc's definition, filled in when the program is lowered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub def_id: Option<u32>,
 }
 
 impl Refinement {
@@ -424,6 +449,32 @@ impl Refinement {
         match self {
             Self::Between { min, max } => format!("between({min}, {max})"),
             Self::LenBetween { min, max } => format!("len_between({min}, {max})"),
+            Self::Calc(rule) => rule.name.clone(),
+        }
+    }
+
+    /// The inclusive `Int` range this refinement gives, when it is one.
+    /// What bounds a loop or a number control; a calc bounds neither.
+    pub fn int_bounds(&self) -> Option<(i64, i64)> {
+        match self {
+            Self::Between { min, max } => Some((*min, *max)),
+            Self::LenBetween { .. } | Self::Calc(_) => None,
+        }
+    }
+
+    /// The inclusive length range this refinement gives, when it is one.
+    pub fn length_bounds(&self) -> Option<(u64, u64)> {
+        match self {
+            Self::LenBetween { min, max } => Some((*min, *max)),
+            Self::Between { .. } | Self::Calc(_) => None,
+        }
+    }
+
+    /// The calc this refinement runs, when it is one.
+    pub fn calc(&self) -> Option<&CalcRule> {
+        match self {
+            Self::Calc(rule) => Some(rule),
+            Self::Between { .. } | Self::LenBetween { .. } => None,
         }
     }
 
@@ -434,6 +485,7 @@ impl Refinement {
         match self {
             Self::Between { min, max } => (*min..=*max).contains(&value),
             Self::LenBetween { .. } => true,
+            Self::Calc(_) => false,
         }
     }
 
@@ -448,6 +500,7 @@ impl Refinement {
         match self {
             Self::LenBetween { min, max } => (*min..=*max).contains(&length),
             Self::Between { .. } => true,
+            Self::Calc(_) => false,
         }
     }
 }

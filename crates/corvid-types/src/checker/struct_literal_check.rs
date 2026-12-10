@@ -257,6 +257,11 @@ impl<'a> Checker<'a> {
 /// `value` as shown in a message, when it is a constant `refinement`
 /// refuses; `None` for a value that is admitted or not a constant.
 fn constant_outside(refinement: &corvid_ast::Refinement, value: &Expr) -> Option<String> {
+    // A calc rule is run, not read: the compiler runs it on constants
+    // after lowering (calcs at compile time), with the calc's own answer.
+    if refinement.calc().is_some() {
+        return None;
+    }
     let (admitted, shown) = match constant_value(value)? {
         Constant::Int(n) => (refinement.admits_int(n), n.to_string()),
         Constant::Text(text) => (refinement.admits_text(text), format!("{text:?}")),

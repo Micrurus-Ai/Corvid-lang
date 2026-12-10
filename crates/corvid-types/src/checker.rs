@@ -39,6 +39,9 @@ pub struct Checked {
     /// controls from, keyed by the callee's span: the one resolution of
     /// the target, which lowering reads and never repeats.
     pub blank_forms: HashMap<Span, DefId>,
+    /// The calc each `where <calc>` refinement runs, keyed by where the
+    /// calc's name is written: resolved once, here, and read by lowering.
+    pub calc_rules: HashMap<Span, DefId>,
     /// Qualified calls that resolved across a `.cor` import boundary,
     /// keyed by the `alias.member` callee expression span. IR lowering
     /// consumes this to emit a direct call to the imported declaration
@@ -500,6 +503,7 @@ fn typecheck_with_everything(
         warnings: c.warnings,
         stream_views: c.stream_views,
         blank_forms: c.blank_forms,
+        calc_rules: c.calc_rules,
         imported_calls: c.imported_calls,
         grounded_coercion_sites: c.grounded_coercion_sites,
         confidence_conversion_sites: c.confidence_conversion_sites,
@@ -526,6 +530,7 @@ struct Checker<'a> {
     inside_retired: bool,
     stream_views: HashMap<Span, String>,
     blank_forms: HashMap<Span, DefId>,
+    calc_rules: HashMap<Span, DefId>,
     imported_calls: HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7): every value-expression
     /// span where the legacy `Grounded<T> -> T` rule fired during
@@ -857,7 +862,11 @@ impl<'a> Checker<'a> {
         for param in params {
             let Some(refinement) = &param.refinement else { continue };
             let type_name = self.refined_type_name(&param.ty);
-            if let Some(message) = refinement_problem(refinement, &type_name, "parameter") {
+            let problem = match refinement.calc() {
+                Some(rule) => self.calc_rule_problem(rule, &param.ty, "parameter"),
+                None => refinement_problem(refinement, &type_name, "parameter"),
+            };
+            if let Some(message) = problem {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::ParamRefinementInvalid {
                         callable: callable.to_string(),
@@ -901,6 +910,44 @@ impl<'a> Checker<'a> {
         String::new()
     }
 
+    /// Why the calc `rule` names cannot refine a slot of type `slot`, if
+    /// it cannot (calc refinements). A rule is a calc of this module that
+    /// takes the one value it judges, of the slot's type, and returns
+    /// `Bool`. A rule that fits is recorded for lowering by where its
+    /// name is written.
+    fn calc_rule_problem(&mut self, rule: &corvid_ast::CalcRule, slot: &corvid_ast::TypeRef, what: &str) -> Option<String> {
+        let name = &rule.name;
+        let calc = self.file.decls.iter().find_map(|decl| match decl {
+            Decl::Fn(calc) if calc.name.name == *name => Some(calc),
+            _ => None,
+        });
+        let Some(calc) = calc else {
+            let declared = self.symbols.lookup_def(name).is_some();
+            return Some(if declared {
+                format!("`{name}` is not a calc; only a calc can be a rule, because a rule must only compute, the same way every time")
+            } else if self.module_resolution.is_some_and(|modules| modules.lookup_imported_use(name).is_some()) {
+                format!("`{name}` is imported from another module, and a rule must be a calc declared in this module for now; declare a calc here that calls it")
+            } else {
+                format!("there is no calc `{name}`; a {what} is refined by a range, `where between(1, 50)`, or by a calc that takes the value and returns `Bool`")
+            });
+        };
+        let [param] = calc.params.as_slice() else {
+            return Some(format!("`{name}` takes {} parameters; a rule takes the one value it judges", calc.params.len()));
+        };
+        let (takes, given) = (self.type_ref_to_type(&param.ty), self.type_ref_to_type(slot));
+        if takes != given {
+            return Some(format!("`{name}` takes a `{}`, and the {what} is a `{}`", self.type_name(&takes), self.type_name(&given)));
+        }
+        let returns = self.type_ref_to_type(&calc.return_ty);
+        if returns != Type::Bool {
+            return Some(format!("`{name}` returns `{}`; a rule returns `Bool`", self.type_name(&returns)));
+        }
+        if let Some(id) = self.symbols.lookup_def(name) {
+            self.calc_rules.insert(rule.span, id);
+        }
+        None
+    }
+
     fn check_field_refinements(&mut self, t: &corvid_ast::TypeDecl) {
         // A variant's payload fields take refinements as record fields do.
         for field in t.fields.iter().chain(t.variants.iter().flat_map(|v| v.fields.iter())) {
@@ -908,7 +955,10 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let field_type_name = self.refined_type_name(&field.ty);
-            let message = refinement_problem(refinement, &field_type_name, "field");
+            let message = match refinement.calc() {
+                Some(rule) => self.calc_rule_problem(rule, &field.ty, "field"),
+                None => refinement_problem(refinement, &field_type_name, "field"),
+            };
             if let Some(message) = message {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::RefinementInvalid {
@@ -1040,6 +1090,7 @@ impl<'a> Checker<'a> {
             inside_retired: false,
             stream_views: HashMap::new(),
             blank_forms: HashMap::new(),
+            calc_rules: HashMap::new(),
             imported_calls: HashMap::new(),
             grounded_coercion_sites: HashSet::new(),
             unsourced_operands: HashMap::new(),

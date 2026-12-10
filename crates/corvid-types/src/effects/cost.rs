@@ -565,10 +565,7 @@ impl<'a> CostAnalyzer<'a> {
             corvid_ast::Decl::Table(table) if table.record.span == span => Some(table.record.fields.as_slice()),
             _ => None,
         })?;
-        match fields.iter().find(|f| f.name.name == field)?.refinement? {
-            corvid_ast::Refinement::Between { min, max } => Some((min, max)),
-            corvid_ast::Refinement::LenBetween { .. } => None,
-        }
+        fields.iter().find(|f| f.name.name == field)?.refinement.as_ref()?.int_bounds()
     }
 
     fn analyze_expr(&mut self, expr: &corvid_ast::Expr, agent_name: &str) -> CostEstimate {
@@ -1576,10 +1573,7 @@ fn refined_param_bounds(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
 ) -> HashMap<corvid_resolve::LocalId, (i64, i64)> {
-    refined_params(file, resolved, |refinement| match refinement {
-        corvid_ast::Refinement::Between { min, max } => Some((min, max)),
-        corvid_ast::Refinement::LenBetween { .. } => None,
-    })
+    refined_params(file, resolved, |refinement| refinement.int_bounds())
 }
 
 /// The most items of every length-refined parameter in `file` (a `List`
@@ -1588,17 +1582,14 @@ fn refined_param_lengths(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
 ) -> HashMap<corvid_resolve::LocalId, u64> {
-    refined_params(file, resolved, |refinement| match refinement {
-        corvid_ast::Refinement::LenBetween { max, .. } => Some(max),
-        corvid_ast::Refinement::Between { .. } => None,
-    })
+    refined_params(file, resolved, |refinement| refinement.length_bounds().map(|(_, max)| max))
 }
 
 /// `bound` of each refined parameter in `file`, by its local.
 fn refined_params<T>(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
-    bound: impl Fn(corvid_ast::Refinement) -> Option<T>,
+    bound: impl Fn(&corvid_ast::Refinement) -> Option<T>,
 ) -> HashMap<corvid_resolve::LocalId, T> {
     let mut out = HashMap::new();
     // A parameter the body rebinds (`limit = 1000`, `limit += 1`) is
@@ -1609,7 +1600,7 @@ fn refined_params<T>(
         rebound_locals(body, resolved, &mut rebound);
         for param in params {
             if let (Some(refinement), Some(corvid_resolve::Binding::Local(local))) =
-                (param.refinement, resolved.bindings.get(&param.name.span))
+                (&param.refinement, resolved.bindings.get(&param.name.span))
             {
                 if let (false, Some(value)) = (rebound.contains(local), bound(refinement)) {
                     out.insert(*local, value);

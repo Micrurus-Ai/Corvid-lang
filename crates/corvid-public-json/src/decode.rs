@@ -508,6 +508,17 @@ impl<B: ValueBuilder> Decoder<'_, B> {
 /// the refinement measures and which stays short however large the list.
 pub fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<JsonDecodeError> {
     let refinement = field.refinement.as_ref()?;
+    // A calc rule has to be run, and nothing here can run one. The value
+    // is refused whatever it is, saying so: never decoded unchecked
+    // (calc refinements, slice 1; the interpreter checks decoded values
+    // in slice 2).
+    if let Some(rule) = refinement.calc() {
+        return Some(JsonDecodeError::new(
+            path,
+            format!("a value the calc `{}` accepts, which decoding cannot check yet", rule.name),
+            raw.to_string(),
+        ));
+    }
     let expected = || format!("a value {}", refinement.describe());
     match (untainted(&field.ty), raw) {
         (Type::Int, J::Number(n)) => n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| JsonDecodeError::new(path, expected(), raw.to_string())),
