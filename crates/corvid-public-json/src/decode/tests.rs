@@ -201,3 +201,25 @@ fn a_list_fields_length_refinement_is_checked() {
     let (result, _) = decode_picks(json!({"picks": ["a"]}));
     assert!(result.is_ok(), "a list within its refinement decodes");
 }
+
+/// A field refined by a calc cannot be checked here, where nothing can
+/// run the calc. Its value is refused whatever it is, saying so, and is
+/// never decoded unchecked (calc refinements, slice 1).
+#[test]
+fn a_field_refined_by_a_calc_is_refused_whatever_its_value() {
+    let rule = corvid_ast::CalcRule { name: "valid_sku".into(), span: Span::new(0, 0), message: None, def_id: Some(9) };
+    for (ty, raw) in [
+        (Type::String, json!("SKU-123456")),
+        (Type::Int, json!(4)),
+        (Type::Bool, json!(true)),
+        (Type::Float, json!(1.5)),
+        (Type::Struct(DefId(1)), json!({"sku": "a", "quantity": 2})),
+        (Type::List(Box::new(Type::Int)), json!([1, 2])),
+    ] {
+        let mut refined = field("sku", ty);
+        refined.refinement = Some(Refinement::Calc(rule.clone()));
+        let refused = super::refinement_violation("$.sku", &refined, &raw).unwrap_or_else(|| panic!("{raw} was decoded unchecked"));
+        let said = format!("{refused:?}");
+        assert!(said.contains("valid_sku") && said.contains("cannot check yet"), "{said}");
+    }
+}

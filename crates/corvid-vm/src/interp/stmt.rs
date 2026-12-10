@@ -792,7 +792,7 @@ impl<'ir> Interpreter<'ir> {
                             .get(&sv.type_id())
                             .and_then(|record| record.fields.iter().find(|f| f.name == *field))
                         {
-                            crate::interp::hold_refinement(sv.type_name(), declared, &new_v, *span)?;
+                            self.hold_field(sv.type_name(), declared, &new_v, *span).await?;
                         }
                         sv.set_field(field.clone(), new_v);
                     }

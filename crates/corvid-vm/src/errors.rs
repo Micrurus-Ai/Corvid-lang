@@ -71,6 +71,7 @@ impl InterpErrorKind {
             | Self::Arithmetic(_)
             | Self::IndexOutOfBounds { .. }
             | Self::RefinementViolated { .. }
+            | Self::RuleRefused { .. }
             | Self::ArgumentOutOfRange { .. }
             | Self::BudgetExceeded { .. }
             | Self::FanOutOverBudget { .. }
@@ -117,6 +118,10 @@ pub enum InterpErrorKind {
     /// A value built or assigned in code breaks its field's refinement
     /// (B09): `Search(q, n)` with `n` outside `between(1, 50)`.
     RefinementViolated { type_name: String, field: String, refinement: String, value: String },
+    /// A value its field's calc rule refuses (calc refinements): a bug in
+    /// what built the value, never an outage. `message` is the rule's
+    /// `else "..."`, what a person is told.
+    RuleRefused { slot: String, rule: String, message: Option<String>, value: String },
     /// An argument outside its parameter's refinement, found when the
     /// call starts: a bug in the caller, never an outage.
     ArgumentOutOfRange { callable: String, param: String, refinement: String, value: String },
@@ -195,6 +200,12 @@ impl fmt::Display for InterpErrorKind {
             Self::Arithmetic(msg) => write!(f, "arithmetic error: {msg}"),
             Self::IndexOutOfBounds { len, index } => {
                 write!(f, "index {index} out of bounds for list of length {len}")
+            }
+            Self::RuleRefused { slot, rule, message: Some(message), value } => {
+                write!(f, "`{slot}`: {message} (this value is {value}, which `{rule}` refuses)")
+            }
+            Self::RuleRefused { slot, rule, message: None, value } => {
+                write!(f, "`{slot}` must satisfy `{rule}`, and this value does not: {value}")
             }
             Self::RefinementViolated { type_name, field, refinement, value } => {
                 write!(f, "`{type_name}.{field}` must be {refinement}, but this value is {value}")

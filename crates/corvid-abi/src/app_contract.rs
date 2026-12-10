@@ -461,13 +461,16 @@ pub struct ContractBounds {
 
 impl ContractBounds {
     /// The bounds `refinement` states, or none.
-    pub fn of(refinement: Option<Refinement>) -> Self {
+    pub fn of(refinement: Option<&Refinement>) -> Self {
         match refinement {
-            Some(Refinement::Between { min, max }) => Self { minimum: Some(min), maximum: Some(max), ..Self::default() },
+            Some(Refinement::Between { min, max }) => Self { minimum: Some(*min), maximum: Some(*max), ..Self::default() },
             Some(Refinement::LenBetween { min, max }) => {
-                Self { min_length: Some(min), max_length: Some(max), ..Self::default() }
+                Self { min_length: Some(*min), max_length: Some(*max), ..Self::default() }
             }
-            None => Self::default(),
+            // A calc rule states no bounds a schema can carry. The server
+            // holds the rule; the contract names it and its message in
+            // slice 3 of calc refinements.
+            Some(Refinement::Calc(_)) | None => Self::default(),
         }
     }
 }
@@ -1565,7 +1568,7 @@ fn contract_field(f: &corvid_ast::Field, case: Option<corvid_ast::JsonCase>, nam
         json_key: (key != f.name.name).then_some(key),
         name: f.name.name.clone(),
         type_name: names.name(&f.ty),
-        bounds: ContractBounds::of(f.refinement),
+        bounds: ContractBounds::of(f.refinement.as_ref()),
         ui: ui_hints_map(&f.ui),
         upload: names.upload(&f.ty, f.upload.as_ref()),
     };
@@ -1738,7 +1741,7 @@ fn contract_callable(
         .map(|p| ContractParam {
             name: p.name.name.clone(),
             type_name: names.name(&p.ty),
-            bounds: ContractBounds::of(p.refinement),
+            bounds: ContractBounds::of(p.refinement.as_ref()),
         })
         .collect::<Vec<_>>();
 

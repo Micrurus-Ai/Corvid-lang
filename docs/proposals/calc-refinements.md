@@ -1,6 +1,6 @@
 # A calc as a refinement: one rule, every tier
 
-Phase 2 of [pure functions as a headline feature](pure-functions-as-a-headline.md). Status: decided, to build, in the slices below.
+Phase 2 of [pure functions as a headline feature](pure-functions-as-a-headline.md). Status: slice 1 built (2026-12-10); slices 2 to 6 to build.
 
 ## The problem
 

@@ -52,6 +52,7 @@ Each Corvid invention with its example, specification, tour, roadmap entry, proo
 | Verification | [Executing Time & Randomness Surface](#executing-time--randomness-surface) | `corvid tour --topic deterministic-time` |
 | Verification | [The Agent Graph, Drawn from the Code](#the-agent-graph-drawn-from-the-code) | `corvid tour --topic agent-graph` |
 | Verification | [Ask the Compiler, Not the Text](#ask-the-compiler-not-the-text) | `corvid tour --topic compiler-questions` |
+| Verification | [Calcs the Compiler Runs](#calcs-the-compiler-runs) | `corvid tour --topic calc` |
 | The Application Surface | [Define Once, Get Everything](#define-once-get-everything) | `corvid tour --topic application-surface` |
 | The Complete Application Runtime | [The Backend Proves Its Own Contract, Or Refuses To Start](#the-backend-proves-its-own-contract-or-refuses-to-start) | `corvid tour --topic contract-closure` |
 | The Complete Application Runtime | [Cancel Fast, But Never Past a Point of No Return](#cancel-fast-but-never-past-a-point-of-no-return) | `corvid tour --topic parallel-cancellation` |
@@ -1207,6 +1208,40 @@ Tour: `corvid tour --topic compiler-questions`
 Roadmap: Compiler questions for coding AIs in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [driver tests](../../crates/corvid-driver/tests/callers.rs) + [MCP session tests](../../crates/corvid-cli/tests/compiler_mcp.rs)
 Non-scope: what a change to the working tree breaks (`impact_of_change`, next) and an effect and cost summary (`effects_of`); writing code.
+
+#### Calcs the Compiler Runs
+
+A `calc` is a function that only computes. It may call other calcs and pure builtins; a tool, a prompt, an agent, an `approve` or an `ask` inside one is a compile error. Most languages cannot promise that of a function. Corvid can, and builds on it: what only computes can be run by the compiler, and can be a rule that holds in every tier.
+
+**The compiler runs it.** An expression made only of constants and calls to calcs is evaluated while compiling, by the interpreter that would run it. One that can never succeed is a compile error at the expression:
+
+```console
+$ corvid check src/main.cor
+[E0269] `share(100, 0)` can never succeed: division by zero
+    it stops at line 5: `return total / people`
+```
+
+Nothing is written to ask for this. The limits are counted steps, never time, so every machine gives the same answer; a calc that takes too long is left for run time with a note (`W0213`), and the compiler neither hangs nor crashes on one that loops or recurses for ever.
+
+**It can be a field's rule.** A calc that takes a value and returns `Bool` refines a field, with what a person should be told:
+
+```corvid
+calc valid_sku(s: String) -> Bool:
+    return s.starts_with("SKU-") and s.length() == 10
+
+type Order:
+    sku: String where valid_sku else "Use the format SKU-123456"
+```
+
+Every `Order` built in code has a valid `sku`; a refused value stops the run with the field, the message and the value, and a constant that breaks the rule is a compile error. The rule is an ordinary calc, tested with `test` and callable from code.
+
+A rule is never skipped. A tier that cannot run a calc rule yet refuses by name: a native build, a value read from JSON, a parameter. They are being built in the slices of the proposal below.
+
+Spec: [pure functions as a headline feature](../proposals/pure-functions-as-a-headline.md), [calcs evaluated at compile time](../proposals/calcs-at-compile-time.md), [a calc as a refinement](../proposals/calc-refinements.md)
+Tour: `corvid tour --topic calc`
+Roadmap: the phases in [pure functions as a headline feature](../proposals/pure-functions-as-a-headline.md)
+Proof: [compile-time evaluation tests](../../crates/corvid-driver/tests/calcs_at_compile_time.rs) + [calc rule tests](../../crates/corvid-driver/tests/calc_refinements.rs) + [step budget tests](../../crates/corvid-vm/src/tests/constant_eval.rs)
+Non-scope: a calc rule on native code, on decoded values, on parameters and in the browser (refused by name until built); following names bound to constants; writing the computed value into the program.
 
 ### The Application Surface
 

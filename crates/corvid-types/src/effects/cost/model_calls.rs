@@ -233,7 +233,7 @@ fn input_bound(prompt: &PromptDecl, unknown: &mut Vec<UnknownReason>) -> u64 {
                 TemplatePart::Text(text) => bytes = bytes.saturating_add(text.len() as u64),
                 TemplatePart::Param(index) => {
                     let param = &prompt.params[index];
-                    match placed_bytes(&param.ty, param.refinement) {
+                    match placed_bytes(&param.ty, param.refinement.as_ref()) {
                         Some(widest) => bytes = bytes.saturating_add(widest),
                         None if reported.insert(index) => unknown.push(unplaceable(name, &param.name.name, &param.ty)),
                         None => {}
@@ -265,15 +265,14 @@ fn input_bound(prompt: &PromptDecl, unknown: &mut Vec<UnknownReason>) -> u64 {
 
 /// The most bytes an argument of type `ty` takes in its JSON form, when
 /// something bounds it.
-fn placed_bytes(ty: &TypeRef, refinement: Option<Refinement>) -> Option<u64> {
+fn placed_bytes(ty: &TypeRef, refinement: Option<&Refinement>) -> Option<u64> {
     match ty {
         TypeRef::Named { name, .. } => match name.name.as_str() {
-            "String" => match refinement {
-                Some(Refinement::LenBetween { max, .. }) => {
-                    Some(max.saturating_mul(STRING_JSON_BYTES_PER_CHAR).saturating_add(STRING_JSON_QUOTES))
-                }
-                _ => None,
-            },
+            // Only a length range bounds a text's size; a calc says
+            // nothing about how long a value it accepts may be.
+            "String" => refinement
+                .and_then(Refinement::length_bounds)
+                .map(|(_, max)| max.saturating_mul(STRING_JSON_BYTES_PER_CHAR).saturating_add(STRING_JSON_QUOTES)),
             "Int" => Some(INT_JSON_BYTES),
             "Float" => Some(FLOAT_JSON_BYTES),
             "Bool" => Some(BOOL_JSON_BYTES),

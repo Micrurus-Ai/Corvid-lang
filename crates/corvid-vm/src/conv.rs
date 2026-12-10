@@ -801,6 +801,12 @@ pub fn refinement_breach(field: &corvid_ir::IrField, value: &Value) -> Option<St
 /// [`refinement_breach`] for any refinement, a parameter's included: the
 /// value as shown in a message when `refinement` refuses it.
 pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) -> Option<String> {
+    // A calc rule has to be run, which only the interpreter can do
+    // (`Interpreter::hold_field`). Asked here, with no way to run it, the
+    // value is refused whatever it is: never passed unchecked.
+    if let Some(rule) = refinement.calc() {
+        return Some(format!("{}, which the calc `{}` has not checked here", value_to_json(value), rule.name));
+    }
     // A list is shown by its length: its items may be large, and the
     // length is what the refinement measures.
     if let Value::List(list) = value {

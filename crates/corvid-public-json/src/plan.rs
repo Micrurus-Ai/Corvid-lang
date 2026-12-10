@@ -322,10 +322,18 @@ fn write_fields(fields: &[IrField]) -> Result<J, String> {
     fields
         .iter()
         .map(|field| {
-            let refinement = match field.refinement {
+            let refinement = match &field.refinement {
                 None => J::Null,
                 Some(Refinement::Between { min, max }) => json!({ "between": [min, max] }),
                 Some(Refinement::LenBetween { min, max }) => json!({ "len_between": [min, max] }),
+                // A plan is data, and a calc has to be run. Refused by
+                // name, so no plan ever decodes the field unchecked.
+                Some(Refinement::Calc(rule)) => {
+                    return Err(format!(
+                        "field `{}` is refined by the calc `{}`, which a decode plan cannot run yet",
+                        field.name, rule.name
+                    ))
+                }
             };
             let mut written = json!({ "name": field.name, "type": write_type(&field.ty)?, "refinement": refinement });
             if let Some(key) = &field.json_key {

@@ -195,6 +195,7 @@ struct Lowerer<'a> {
     imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
     stream_views: &'a HashMap<Span, String>,
     blank_forms: &'a HashMap<Span, DefId>,
+    calc_rules: &'a HashMap<Span, DefId>,
     imported_calls: &'a HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7b): every value-expression
     /// span the typechecker flagged (`Checked.grounded_coercion_sites`)
@@ -223,6 +224,18 @@ struct Lowerer<'a> {
 impl<'a> Lowerer<'a> {
     /// The action of this module an expression names, for `form_for` and
     /// `button_for` (B10-2b-5).
+    /// A field's or parameter's refinement as the program runs it: a calc
+    /// rule carries the definition the checker resolved its name to.
+    fn lowered_refinement(&self, refinement: &Option<corvid_ast::Refinement>) -> Option<corvid_ast::Refinement> {
+        match refinement {
+            Some(corvid_ast::Refinement::Calc(rule)) => Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule {
+                def_id: self.calc_rules.get(&rule.span).map(|id| id.0),
+                ..rule.clone()
+            })),
+            other => other.clone(),
+        }
+    }
+
     fn action_named(&self, expr: &Expr) -> Option<&'a AgentDecl> {
         let Expr::Ident { name, .. } = expr else { return None };
         self.file.decls.iter().find_map(|decl| match decl {
@@ -277,6 +290,7 @@ impl<'a> Lowerer<'a> {
             imported_def_ids,
             stream_views: &checked.stream_views,
             blank_forms: &checked.blank_forms,
+            calc_rules: &checked.calc_rules,
             imported_calls: &checked.imported_calls,
             grounded_coercion_sites: &checked.grounded_coercion_sites,
             type_refs: &checked.type_refs,
@@ -1068,7 +1082,7 @@ impl<'a> Lowerer<'a> {
                 IrField {
                     name: f.name.name.clone(),
                     ty: self.type_ref_keeping_confidence(&f.ty),
-                    refinement: f.refinement,
+                    refinement: self.lowered_refinement(&f.refinement),
                     json_key: (key != f.name.name).then_some(key),
                     span: f.span,
                 }
@@ -1085,7 +1099,7 @@ impl<'a> Lowerer<'a> {
                     .map(|f| IrField {
                         name: f.name.name.clone(),
                         ty: self.type_ref_keeping_confidence(&f.ty),
-                        refinement: f.refinement,
+                        refinement: self.lowered_refinement(&f.refinement),
                         json_key: None,
                         span: f.span,
                     })
@@ -1481,7 +1495,7 @@ impl<'a> Lowerer<'a> {
                     name: p.name.name.clone(),
                     local_id,
                     ty: self.type_ref_to_type(&p.ty),
-                    refinement: p.refinement,
+                    refinement: self.lowered_refinement(&p.refinement),
                     span: p.span,
                 }
             })

@@ -1223,6 +1223,37 @@ agent score_some(count: Int where between(1, 10)) -> List<Int>:
         try_this: None,
     },
     TourTopic {
+        name: "calc",
+        title: "Calcs the Compiler Runs",
+        category: "Verification",
+        pitch: "A `calc` only computes: it may call other calcs and pure builtins, and a tool, a prompt, an agent or an approval inside one is a compile error. Because it only computes, the compiler can run it. A calc called with constants is evaluated while compiling, by the interpreter that would run it, and a call that can never succeed is a compile error at the call. A calc that returns `Bool` can also be a field's rule, with a message for people: `sku: String where valid_sku else \"Use the format SKU-123456\"`. Every value of the field built in code satisfies the rule, and a constant that breaks it is a compile error.",
+        spec: "docs/proposals/pure-functions-as-a-headline.md",
+        roadmap: "docs/proposals/calc-refinements.md",
+        test: "crates/corvid-driver/tests/calcs_at_compile_time.rs",
+        non_scope: "A calc rule is enforced where the interpreter builds a value. Native code, values read from JSON, parameters and the browser refuse a calc rule by name until their slices land; none of them skips it. Names bound to constants are not followed at compile time.",
+        source: r#"calc valid_sku(s: String) -> Bool:
+    return s.starts_with("SKU-") and s.length() == 10
+
+calc share(total: Int, people: Int) -> Int:
+    return total / people
+
+type Order:
+    sku: String where valid_sku else "Use the format SKU-123456"
+    quantity: Int where between(1, 99)
+
+agent each_pays(total: Int) -> Int:
+    return share(total, 4)
+
+agent place(sku: String, quantity: Int) -> Order:
+    return Order(sku, quantity)
+"#,
+        try_this: Some(TryThis {
+            says: "Call a calc with constants that can never work; the compiler runs it and refuses the call before the program runs:",
+            input: "agent broke() -> Int:\n    return share(100, 0)\n",
+            shows: "E0269",
+        }),
+    },
+    TourTopic {
         name: "compiler-questions",
         title: "Ask the Compiler, Not the Text",
         category: "Verification",

@@ -1,0 +1,128 @@
+//! A calc as a field's refinement (calc refinements, slice 1;
+//! `docs/proposals/calc-refinements.md`): `sku: String where valid_sku
+//! else "..."`. Every value of the field satisfies the calc, wherever the
+//! interpreter builds one, with the author's message; a constant that
+//! breaks it is a compile error; and a tier that cannot run the rule yet
+//! refuses, by name, instead of skipping it.
+
+use corvid_driver::{compile_to_ir, native_ability, run_ir_with_runtime};
+use corvid_runtime::Runtime;
+use corvid_vm::Value;
+
+const SHOP: &str = "
+calc valid_sku(s: String) -> Bool:
+    return s.starts_with(\"SKU-\") and s.length() == 10
+
+calc even(n: Int) -> Bool:
+    return n % 2 == 0
+
+type Order:
+    sku: String where valid_sku else \"Use the format SKU-123456\"
+    pairs: Int where even
+
+type Shipment:
+    | Boxed(sku: String where valid_sku, weight: Int)
+    | Loose
+";
+
+fn errors(body: &str) -> Vec<String> {
+    match compile_to_ir(&format!("{SHOP}\n{body}")) {
+        Ok(_) => Vec::new(),
+        Err(errors) => errors.into_iter().map(|e| format!("[{}] {}", e.code, e.message)).collect(),
+    }
+}
+
+/// Run `main(sku, pairs)` of a program of [`SHOP`] and `body`.
+async fn run(body: &str, sku: &str, pairs: i64) -> Result<Value, String> {
+    let ir = compile_to_ir(&format!("{SHOP}\n{body}")).unwrap_or_else(|e| panic!("must compile: {e:#?}"));
+    run_ir_with_runtime(&ir, Some("main"), vec![Value::String(sku.into()), Value::Int(pairs)], &Runtime::builder().build())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tokio::test]
+async fn a_value_built_in_code_is_held_to_its_fields_rule() {
+    let build = "agent main(sku: String, pairs: Int) -> String:\n    return Order(sku, pairs).sku\n";
+    assert_eq!(run(build, "SKU-123456", 2).await.unwrap(), Value::String("SKU-123456".into()));
+
+    // Refused with the author's message, the field and the value.
+    let refused = run(build, "sku 1", 2).await.unwrap_err();
+    assert!(refused.contains("`Order.sku`: Use the format SKU-123456"), "{refused}");
+    assert!(refused.contains("\"sku 1\"") && refused.contains("`valid_sku` refuses"), "{refused}");
+
+    // With no message, the rule is named.
+    let refused = run(build, "SKU-123456", 3).await.unwrap_err();
+    assert!(refused.contains("`Order.pairs` must satisfy `even`, and this value does not: 3"), "{refused}");
+
+    // A variant's payload field.
+    let boxed = "agent main(sku: String, pairs: Int) -> Int:\n    return match Boxed(sku, pairs):\n        Boxed(_, weight) -> weight\n        Loose -> 0\n";
+    assert_eq!(run(boxed, "SKU-123456", 7).await.unwrap(), Value::Int(7));
+    assert!(run(boxed, "nope", 7).await.unwrap_err().contains("`Boxed.sku` must satisfy `valid_sku`"));
+
+    // A record literal, and an update of one.
+    let literal = "agent main(sku: String, pairs: Int) -> String:\n    base = Order { sku: \"SKU-000000\", pairs: 2 }\n    return Order { sku: sku, ..base }.sku\n";
+    assert_eq!(run(literal, "SKU-123456", 0).await.unwrap(), Value::String("SKU-123456".into()));
+    assert!(run(literal, "short", 0).await.unwrap_err().contains("`Order.sku`: Use the format SKU-123456"));
+
+    // A field assigned after the record is built.
+    let assign = "agent main(sku: String, pairs: Int) -> String:\n    order = Order(\"SKU-000000\", 2)\n    order.sku = sku\n    return order.sku\n";
+    assert_eq!(run(assign, "SKU-123456", 0).await.unwrap(), Value::String("SKU-123456".into()));
+    assert!(run(assign, "short", 0).await.unwrap_err().contains("`Order.sku`: Use the format SKU-123456"));
+}
+
+/// The compiler runs the rule on a constant, as it runs any calc.
+#[test]
+fn a_constant_that_breaks_the_rule_is_a_compile_error() {
+    let found = errors("agent main() -> String:\n    return Order(\"sku 1\", 2).sku\n");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with("[E0269] `Order(\"sku 1\", 2)") && found[0].contains("Use the format SKU-123456"), "{}", found[0]);
+    assert!(errors("agent main() -> String:\n    return Order(\"SKU-123456\", 2).sku\n").is_empty());
+}
+
+#[test]
+fn a_rule_must_be_a_calc_of_the_fields_type_that_returns_bool() {
+    let one = |declarations: &str| {
+        let found = errors(declarations);
+        assert_eq!(found.len(), 1, "{declarations}: {found:#?}");
+        found.into_iter().next().unwrap()
+    };
+    assert!(one("type T:\n    a: String where nothing_here\n").contains("there is no calc `nothing_here`"));
+    assert!(one("agent helper(s: String) -> Bool:\n    return true\n\ntype T:\n    a: String where helper\n").contains("`helper` is not a calc"));
+    assert!(one("type T:\n    a: String where even\n").contains("`even` takes a `Int`, and the field is a `String`"));
+    assert!(one("calc size(s: String) -> Int:\n    return s.length()\n\ntype T:\n    a: String where size\n").contains("`size` returns `Int`; a rule returns `Bool`"));
+    assert!(one("calc both(a: String, b: String) -> Bool:\n    return a == b\n\ntype T:\n    a: String where both\n").contains("takes 2 parameters; a rule takes the one value it judges"));
+    // Narrowed for now, by name: a parameter's rule.
+    assert!(one("agent take(sku: String where valid_sku) -> String:\n    return sku\n").contains("a parameter cannot be refined by a calc yet"));
+    // The message is text.
+    assert!(one("type T:\n    a: String where valid_sku else 3\n").contains("the message for a refused value"));
+}
+
+/// A rule that loops is stopped, with an error that names it; it cannot
+/// hang the run.
+#[tokio::test]
+async fn a_rule_that_never_finishes_ends_the_run_with_its_name() {
+    let source = "
+calc stuck(n: Int) -> Bool:
+    i = 0
+    while true:
+        i = i + 1
+    return true
+
+type Job:
+    id: Int where stuck
+
+agent main(id: Int) -> Int:
+    return Job(id).id
+";
+    let ir = compile_to_ir(source).unwrap_or_else(|e| panic!("{e:#?}"));
+    let stopped = run_ir_with_runtime(&ir, Some("main"), vec![Value::Int(1)], &Runtime::builder().build()).await.unwrap_err().to_string();
+    assert!(stopped.contains("`Job.id`: the rule `stuck` did not finish for this value"), "{stopped}");
+}
+
+/// Native code does not run a rule yet, and says so by name.
+#[test]
+fn a_native_build_is_refused_by_name() {
+    let ir = compile_to_ir(&format!("{SHOP}\nagent main(sku: String) -> String:\n    return Order(sku, 2).sku\n")).unwrap();
+    let refused = native_ability(&ir).unwrap_err().to_string();
+    assert!(refused.contains("`Order.sku` is refined by the calc `valid_sku`, which native code does not run yet"), "{refused}");
+}

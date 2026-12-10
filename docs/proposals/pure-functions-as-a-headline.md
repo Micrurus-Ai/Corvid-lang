@@ -49,6 +49,8 @@ That one definition validates, with the same result and the same message: the br
 
 Proof: a tour demo where changing `valid_sku` changes behaviour in every tier at once, with a test per tier.
 
+The design and its six slices are in [a calc as a refinement](calc-refinements.md). Built so far (2026-12-10): slice 1, the syntax, the checker's rules and the interpreter, with every tier that cannot run a rule yet refusing by name.
+
 ## Phase 3: calcs evaluated at compile time
 
 A calc called with constant arguments is evaluated during compilation, under a step limit. Refinement checks see the result, so `Order(sku: make_sku(5))` is checked before the program runs. Arithmetic overflow on constants is a compile error (`9223372036854775807 + 1` is caught only when run today). A calc that exceeds the step limit is evaluated at run time and the compiler says so; it never hangs the compiler.

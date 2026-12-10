@@ -330,6 +330,13 @@ memory prefs:
 
 type BoardError:
     | ColumnFull(limit: Int where between(1, 50), note: String where len_between(0, 80))
+
+calc valid_sku(s: String) -> Bool:
+    return s.starts_with("SKU-")
+
+type Order:
+    sku: String where valid_sku else "Use the format SKU-123456"
+    code: String where valid_sku
 "#,
     ),
     (

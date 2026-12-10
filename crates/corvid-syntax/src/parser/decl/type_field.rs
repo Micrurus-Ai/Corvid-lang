@@ -2,7 +2,7 @@
 //! the per-field parser shared with no other decl family.
 
 use crate::errors::{ParseError, ParseErrorKind};
-use crate::parser::Parser;
+use crate::parser::{describe_token, Parser};
 use crate::token::TokKind;
 use corvid_ast::{Field, Ident, TypeDecl, Visibility};
 
@@ -537,6 +537,31 @@ impl<'a> Parser<'a> {
         }
         self.bump(); // where
         let (form, form_span) = self.expect_ident()?;
+        // `where valid_sku`, with no bounds: a calc that judges the value
+        // (calc refinements), and what to say when it refuses one.
+        if !matches!(self.peek(), TokKind::LParen) {
+            let message = if matches!(self.peek(), TokKind::KwElse) {
+                self.bump();
+                match self.peek().clone() {
+                    TokKind::StringLit(message) => {
+                        self.bump();
+                        Some(message)
+                    }
+                    other => {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: describe_token(&other),
+                                expected: "the message for a refused value, as text: `else \"Use the format SKU-123456\"`".into(),
+                            },
+                            span: self.peek_span(),
+                        })
+                    }
+                }
+            } else {
+                None
+            };
+            return Ok(Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule { name: form, span: form_span, message, def_id: None })));
+        }
         self.expect(TokKind::LParen, "`(` after the refinement form")?;
         let min = self.expect_refinement_int()?;
         self.expect(TokKind::Comma, "`,` between refinement bounds")?;
