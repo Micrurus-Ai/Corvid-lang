@@ -17,7 +17,14 @@ pub(super) fn server_binary_path_for(out_dir: &Path, stem: &str) -> PathBuf {
     }
 }
 
-pub(super) fn server_package_name(stem: &str) -> String {
+/// The generated server crate's package name: the program's stem and a
+/// short hash of the directory the crate is written to. With a shared
+/// `CARGO_TARGET_DIR`, two programs with the same file name built at once
+/// would otherwise build one package to one executable path, and one build
+/// could copy out the other's server. The hash keeps each program's
+/// executable apart while their dependencies stay shared in the cache.
+pub(super) fn server_package_name(stem: &str, server_dir: &Path) -> String {
+    use std::hash::{Hash, Hasher};
     let mut out = String::from("corvid_generated_");
     for ch in stem.chars() {
         if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
@@ -26,7 +33,26 @@ pub(super) fn server_package_name(stem: &str) -> String {
             out.push('_');
         }
     }
+    let place = server_dir.canonicalize().unwrap_or_else(|_| server_dir.to_path_buf());
+    let mut hasher = std::hash::DefaultHasher::new();
+    place.hash(&mut hasher);
+    out.push_str(&format!("_{:08x}", hasher.finish() as u32));
     out
+}
+
+#[cfg(test)]
+mod package_name_tests {
+    use super::server_package_name;
+
+    #[test]
+    fn two_programs_with_one_name_build_apart_and_one_program_builds_alike() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let name = server_package_name("shop", first.path());
+        assert!(name.starts_with("corvid_generated_shop_"), "{name}");
+        assert_eq!(name, server_package_name("shop", first.path()), "the same program keeps its package");
+        assert_ne!(name, server_package_name("shop", second.path()), "another program named `shop` gets its own");
+    }
 }
 
 pub(super) fn render_server_cargo_toml(package: &str) -> String {
