@@ -47,7 +47,7 @@ pub async fn run_all_tests_with_options(
             Err(error) => results.push(TestExecution {
                 name: test.name.clone(),
                 assertions: Vec::new(),
-                setup_error: Some(error.to_string()),
+                setup_error: Some(in_a_report(&error)),
             }),
         }
     }
@@ -191,7 +191,7 @@ async fn eval_similar_assertion<'ir>(
             return TestAssertionExecution {
                 label,
                 status: TestAssertionStatus::Error,
-                message: Some(e.to_string()),
+                message: Some(in_a_report(&e)),
                 measured: None,
             }
         }
@@ -202,7 +202,7 @@ async fn eval_similar_assertion<'ir>(
             return TestAssertionExecution {
                 label,
                 status: TestAssertionStatus::Error,
-                message: Some(e.to_string()),
+                message: Some(in_a_report(&e)),
                 measured: None,
             }
         }
@@ -260,7 +260,7 @@ async fn eval_judged_assertion<'ir>(
             return TestAssertionExecution {
                 label,
                 status: TestAssertionStatus::Error,
-                message: Some(e.to_string()),
+                message: Some(in_a_report(&e)),
                 measured: None,
             }
         }
@@ -377,7 +377,7 @@ async fn eval_snapshot_assertion<'ir>(
             return TestAssertionExecution {
                 label,
                 status: TestAssertionStatus::Error,
-                message: Some(error.to_string()),
+                message: Some(in_a_report(&error)),
                 measured: None,
             };
         }
@@ -493,7 +493,7 @@ async fn eval_statistical_value_assertion<'ir>(
                 return TestAssertionExecution {
                     label: assertion_label(assertion),
                     status: TestAssertionStatus::Error,
-                    message: Some(error.to_string()),
+                    message: Some(in_a_report(&error)),
                     measured: None,
                 };
             }
@@ -552,7 +552,7 @@ async fn eval_value_assertion<'ir>(
         Err(error) => TestAssertionExecution {
             label,
             status: TestAssertionStatus::Error,
-            message: Some(error.to_string()),
+            message: Some(in_a_report(&error)),
             measured: None,
         },
     }
@@ -805,4 +805,13 @@ test mocked_tool_contract:
         assert_eq!(results.len(), 1);
         assert!(results[0].passed(), "result: {:?}", results[0]);
     }
+}
+
+/// An error as a test report words it: what went wrong, without the
+/// `[start..end]` byte positions an interpreter error prints first. The
+/// report already quotes the assertion that failed, and a reader of
+/// "[2321..2366] prompt `triage` has no recorded answer" cannot turn two
+/// byte offsets into a place in their file.
+fn in_a_report(error: &InterpError) -> String {
+    error.kind.to_string()
 }
