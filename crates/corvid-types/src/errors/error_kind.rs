@@ -353,7 +353,7 @@ pub enum TypeErrorKind {
 
     /// An approval-capable route or action omitted or contradicted its
     /// complete source-declared queue/reviewer policy.
-    ApprovalPolicyInvalid { subject: String, message: String },
+    ApprovalPolicyInvalid { subject: String, message: String, help: String },
 
     /// A route-level `@upload(...)` policy is missing, incomplete, or
     /// attached to a route whose body is not `Upload<Format>`.
@@ -1353,9 +1353,8 @@ impl TypeErrorKind {
             Self::ApprovalRequiresAuthentication { subject } => {
                 format!("{subject} can request approval but does not require an authenticated caller")
             }
-            Self::ApprovalPolicyInvalid { subject, message } => {
-                format!("invalid approval policy on {subject}: {message}")
-            }
+            // The message is a whole sentence naming the declaration.
+            Self::ApprovalPolicyInvalid { message, .. } => message.clone(),
             Self::InvalidStreamView { message } => format!("invalid stream view: {message}"),
             Self::InvalidLiveBinding { message } => format!("invalid live binding: {message}"),
             Self::InvalidForm { message } => format!("invalid form: {message}"),
@@ -2305,9 +2304,7 @@ impl TypeErrorKind {
             Self::ApprovalRequiresAuthentication { .. } => Some(
                 "require a signed-in caller, such as `requires authenticated`; Corvid records the verified actor and tenant as the approval requester and never substitutes an anonymous global identity".into(),
             ),
-            Self::ApprovalPolicyInvalid { .. } => Some(
-                "add a complete `@approval(role: \"...\", risk: \"...\", data: \"...\", expires_ms: N, max_cost_usd: $N, irreversible: true|false)` before the declaration; the role must be declared and able to decide approvals".into(),
-            ),
+            Self::ApprovalPolicyInvalid { help, .. } => Some(help.clone()),
             Self::InvalidForm { .. } | Self::InvalidLiveBinding { .. } | Self::InvalidStreamView { .. } => None,
             Self::TryElseFallbackType { .. } => Some(
                 "give the fallback the expression's type: the form evaluates to one or the other".into(),

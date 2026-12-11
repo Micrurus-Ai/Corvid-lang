@@ -1097,7 +1097,11 @@ impl<'a> Checker<'a> {
         approval: Option<&corvid_ast::ApprovalSpec>,
         span: Span,
     ) {
-        let invalid = |message: String| TypeErrorKind::ApprovalPolicyInvalid { subject: subject.to_string(), message };
+        // Each message is a whole sentence that names the declaration and
+        // has no colon before the reason, so the reason is in the first
+        // line of the report; the help is the fix for that reason.
+        let invalid = |message: String, help: String| TypeErrorKind::ApprovalPolicyInvalid { subject: subject.to_string(), message, help };
+        let complete_policy = "add a complete `@approval(role: \"...\", risk: \"...\", data: \"...\", expires_ms: N, max_cost_usd: $N, irreversible: true|false)` before the declaration; the role must be declared and able to decide approvals";
         if reaches_approval && !signed_in {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ApprovalRequiresAuthentication { subject: subject.to_string() },
@@ -1106,26 +1110,42 @@ impl<'a> Checker<'a> {
         }
         match (reaches_approval, approval) {
             (true, None) => self.errors.push(TypeError::with_guarantee(
-                invalid(format!("{subject} can reach an `approve`, so it must declare a complete `@approval(...)` policy; serve never invents reviewer authority or expiry")),
+                invalid(
+                    format!("{subject} can reach an `approve`, so it must declare a complete `@approval(...)` policy; serve never invents reviewer authority or expiry"),
+                    complete_policy.to_string(),
+                ),
                 span,
                 "approval.policy_clause_static_check",
             )),
             (false, Some(spec)) => self.errors.push(TypeError::with_guarantee(
-                invalid("`@approval(...)` is only valid when it can reach an `approve` boundary".into()),
+                invalid(
+                    format!("the `@approval(...)` on {subject} is only valid when it can reach an `approve` boundary, and nothing it runs does"),
+                    "remove the `@approval(...)`, or add the `approve` statement it is for".to_string(),
+                ),
                 spec.span,
                 "approval.policy_clause_static_check",
             )),
             (true, Some(spec)) => {
-                if !self.identity_roles.contains(&spec.role) {
+                let role = &spec.role;
+                let roles_line = format!("under `roles:` in the identity block, write `{role}: \"approvals.decide\"`");
+                // One cause, one error: a role that is not declared is the
+                // error, and whether any role may decide is asked only
+                // once the named one exists.
+                if !self.identity_roles.contains(role) {
                     self.errors.push(TypeError::with_guarantee(
-                        invalid(format!("reviewer role `{}` is not declared in the identity block", spec.role)),
+                        invalid(
+                            format!("the approval policy on {subject} names the reviewer role `{role}`, and role `{role}` is not declared in the identity block"),
+                            format!("declare the role and let it decide approvals; {roles_line}"),
+                        ),
                         spec.span,
                         "approval.policy_clause_static_check",
                     ));
-                }
-                if !self.identity_permissions.contains("approvals.decide") {
+                } else if !self.identity_permissions.contains("approvals.decide") {
                     self.errors.push(TypeError::with_guarantee(
-                        invalid("the identity roles grant no `approvals.decide` permission, so this approval could never be decided".into()),
+                        invalid(
+                            format!("no role in the identity block grants `approvals.decide`, so the approval {subject} asks for could never be decided"),
+                            format!("give the reviewer role the permission; {roles_line}"),
+                        ),
                         spec.span,
                         "approval.policy_clause_static_check",
                     ));
