@@ -52,6 +52,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/book/16-building.md",
     "docs/book/17-replay.md",
     "docs/book/18-talking-to-the-outside-world.md",
+    "docs/book/19-browser-views.md",
     "docs/book/20-tables.md",
     "docs/guides/auth.md",
     "docs/guides/backend.md",
@@ -143,7 +144,14 @@ fn every_corvid_block_in_guarded_chapters_compiles() {
                     }
                 }
                 "corvid interp" => {
-                    if let Err(diagnostics) = corvid_driver::compile_to_ir(&fence.body) {
+                    // Compiled as a file, the way `corvid check` compiles
+                    // what a reader saves: an example that imports the
+                    // standard library (`import "std:ui" as ui`) resolves
+                    // only when it has a path to resolve from.
+                    let saved = tempfile::tempdir().expect("a directory for the example");
+                    let path = saved.path().join("main.cor");
+                    std::fs::write(&path, &fence.body).expect("write the example");
+                    if let Err(diagnostics) = corvid_driver::compile_to_ir_with_config_at_path(&fence.body, &path, None) {
                         failures.push(format!(
                             "{chapter}:{} interpreter example failed to lower:\n{diagnostics:#?}",
                             fence.start_line
