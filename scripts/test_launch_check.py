@@ -189,6 +189,12 @@ class Report(unittest.TestCase):
         self.assertTrue(said.endswith("1 of 2 gates do not pass"))
         self.assertTrue(launch_check.report([launch_check.Gate("one", True)]).endswith("every gate passes"))
 
+    def test_a_waived_gate_is_shown_as_waived_and_never_as_passing(self):
+        said = launch_check.report([launch_check.Gate("one", True), launch_check.Gate("two", True, "by the owner", waived=True)])
+        self.assertIn("  WAIVED  two", said)
+        self.assertNotIn("ok    two", said)
+        self.assertTrue(said.endswith("every gate that is held passes; 1 waived"))
+
 
 if __name__ == "__main__":
     unittest.main()
