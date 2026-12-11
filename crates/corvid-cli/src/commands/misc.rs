@@ -53,9 +53,14 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
     println!("  cd {name}");
     println!("  corvid check");
     if board {
-        println!("  corvid migrate up --database board.sqlite");
+        // Each line is a command that works as printed on this computer
+        // with no account anywhere: the board needs someone signed in,
+        // and `--dev-sign-in` is the sign-in that needs no provider.
+        println!("  corvid migrate up");
         println!("  corvid run src/main.cor --target interp");
-        println!("  corvid serve src/main.cor");
+        println!("  corvid serve --dev-sign-in");
+        println!("
+Then open http://127.0.0.1:8080/auth/dev, type a name and tick `editor`.");
     } else if web {
         println!("  corvid test src/main.cor");
         println!("  corvid serve src/main.cor --listen 127.0.0.1:8080");
