@@ -375,6 +375,7 @@ mod tests {
             unique: Vec::new(),
             indexes: Vec::new(),
             embedding_models: Vec::new(),
+            numbered: false,
         }
     }
 

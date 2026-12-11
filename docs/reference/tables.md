@@ -85,6 +85,56 @@ may share a `proposal` or a `shelf` but not both, inserting a repeated
 pair is a conflict, and queries come back in key order: by `proposal`,
 then `shelf`. The table is created with `PRIMARY KEY (proposal, shelf)`.
 
+### A key the table numbers
+
+Most tables want a row number nobody has to think of. Mark the key
+`numbered` and the table gives each new row the next one:
+
+```corvid in database
+table Card:
+    key id: Int numbered
+    title: String
+    column: String
+
+agent add_card(title: String) -> String:
+    card = Card.add(title, "To do")
+    return "Card " + card.id.to_string() + " added"
+```
+
+`Card.add(...)` takes the row's other fields, in the order declared, and
+returns the stored row with its number and revision 1.
+
+- **A number is never given twice,** not after a delete and not to two
+  requests at once: the database assigns it in the statement that stores
+  the row. Numbers may skip. A row refused for a
+  [unique value](#unique-values) uses one up, as a sequence does in any
+  database.
+- **What `add` returns follows the table.** With no `unique` rule,
+  nothing can refuse a new row, so `add` is the row. With one, it is
+  `Result<Card, Conflict<Card>>`, whose conflict is only `Taken(holder)`.
+  Adding a `unique` line later makes the compiler point at every `add`
+  that must now say what happens when the value is taken.
+- **One way to make a row.** On a numbered table `Card.insert(row)` is
+  a compile error that says to write `Card.add(...)`, so a number chosen
+  by hand can never run into the table's own. `Card.add` on a table that
+  is not numbered is refused the same way.
+- `Card(...)`, the row written out in full, still takes every field,
+  `id` included. It is how a row already read is rebuilt, as in
+  `Card { column: "Done", ..card }`.
+- A field's `where` rule holds for a row that is added, as for any other.
+- `numbered` is for the table's one key, an `Int`.
+
+A replay returns the row the run was given, number included, and opens
+no database. `add` is recorded as `table:Card.add`.
+
+Not yet, each refused by name:
+
+- a numbered key on PostgreSQL (it works on SQLite);
+- a numbered table with [sealed columns](#sealed-columns);
+- making a table that already exists numbered: the table is created
+  with its key already `numbered`;
+- bringing rows in with numbers they already have.
+
 Every row also carries `revision: Int`, its last field, which the
 database advances on each write. A table cannot declare a field named
 `revision`. A row built in code may leave `revision` out, in the
@@ -218,13 +268,14 @@ writes rows. Migrations are planned and applied as on SQLite; see
 
 ## Operations
 
-Each table offers four operations on single rows as methods; [queries](#queries)
+Each table offers these operations on single rows as methods; [queries](#queries)
 read many rows.
 
 | Call | Result |
 | --- | --- |
 | `Shelf.get(key)` | `Option<Shelf>` |
 | `Shelf.insert(row)` | `Result<Shelf, Conflict<Shelf>>`. `Ok` holds the stored row, with revision 1. Its conflict is only `Taken(holder)`: the row with that key or one of its [unique values](#unique-values). |
+| `Card.add(fields...)` | On a table whose key is [`numbered`](#a-key-the-table-numbers): the stored row, with the number the table gave it, or a `Result` when the table declares `unique` values. |
 | `Shelf.save(row)` | `Result<Shelf, Conflict<Shelf>>`. It writes only if the stored row still has `row.revision`. `Ok` holds the stored row with its new revision. Its conflict is `Changed(current)` or `Deleted`, and also `Taken(holder)` when the table declares [unique values](#unique-values). |
 | `Shelf.delete(row)` | `Result<Shelf, Conflict<Shelf>>`, checked like `save`. `Ok` holds the deleted row. Its conflict is `Changed(current)` or `Deleted`. |
 

@@ -326,6 +326,107 @@ impl Runtime {
         }
     }
 
+    /// `Card.add(...)` on a table whose one key is `numbered`: `values`
+    /// are the row's other columns, in [`TableRef::columns`] order without
+    /// the key and without `revision`. One statement stores the row and
+    /// the database gives it the next number, so two writers never get
+    /// the same one. `Ok` with the stored row (its number, revision 1), or
+    /// `Taken` with the row that holds one of its `unique` values.
+    async fn table_add_live(&self, table: &TableRef<'_>, values: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
+        let key_index = match key_indices(table)?.as_slice() {
+            [one] => *one,
+            _ => return Err(RuntimeError::Other(format!("table `{}`: a numbered key stands alone", table.name))),
+        };
+        let stored: Vec<usize> = (0..table.columns.len() - 1).filter(|i| *i != key_index).collect();
+        if values.len() != stored.len() {
+            return Err(RuntimeError::Other(format!(
+                "table `{}`: a new row has {} values for {} columns",
+                table.name,
+                values.len(),
+                stored.len()
+            )));
+        }
+        let handle = match self.table_connection(table).await.map_err(|e| named(table, e))? {
+            TableConnection::Sqlite(handle) => handle,
+            _ => {
+                return Err(RuntimeError::Other(format!(
+                    "table `{}`: a numbered key is not built for PostgreSQL yet; it works on SQLite",
+                    table.name
+                )))
+            }
+        };
+        self.check_numbered_storage(table, &handle).await?;
+        let values = values
+            .into_iter()
+            .zip(&stored)
+            .map(|(value, column)| table.engine.bind(table.kinds[*column], value))
+            .collect::<Result<Vec<_>, _>>()?;
+        let names = stored.iter().map(|column| quote(&table.columns[*column])).collect::<Vec<_>>();
+        let marks = stored
+            .iter()
+            .enumerate()
+            .map(|(n, column)| table.engine.mark(n + 1, table.kinds[*column], &values[n]))
+            .collect::<Vec<_>>();
+        let revision = quote(corvid_ast::TableDecl::REVISION_FIELD);
+        let sql = if names.is_empty() {
+            format!("INSERT INTO {} ({revision}) VALUES (1) ON CONFLICT DO NOTHING", quote(table.name))
+        } else {
+            format!(
+                "INSERT INTO {} ({}, {revision}) VALUES ({}, 1) ON CONFLICT DO NOTHING",
+                quote(table.name),
+                names.join(", "),
+                marks.join(", ")
+            )
+        };
+        let asked = Instant::now();
+        let (result, waited) = self.db_registry().execute_queued_timed(&handle, &sql, &values).await;
+        timing::record(waited, asked.elapsed().saturating_sub(waited));
+        let result = result.map_err(|e| named(table, e))?;
+        // The whole row, in column order: the number where the key goes.
+        let mut row = values;
+        row.insert(key_index, DbValue::Integer(result.last_insert_rowid));
+        if result.rows_affected == 1 {
+            row.push(DbValue::Integer(1));
+            return Ok(Ok(row));
+        }
+        // Nothing was stored, so no number was given: another row holds a
+        // `unique` value. No row has the key `0`, so the holder is found
+        // among all the others.
+        row[key_index] = DbValue::Integer(0);
+        match self.unique_holder(table, &row).await? {
+            Some(holder) => Ok(Err(WriteConflict::Taken(holder))),
+            None => Err(RuntimeError::Other(format!("table `{}`: a new row conflicted with a row that is gone", table.name))),
+        }
+    }
+
+    /// Once a run: a numbered table is stored with `AUTOINCREMENT`, which
+    /// is what keeps a deleted row's number from being given again. A
+    /// table created before its key was declared `numbered` is not, and
+    /// is refused by name here instead of quietly reusing numbers.
+    async fn check_numbered_storage(&self, table: &TableRef<'_>, handle: &crate::db::DbHandleInner) -> Result<(), RuntimeError> {
+        let key = (table.database.to_string(), table.name.to_string());
+        if self.checked_numbered_tables.lock().unwrap().contains(&key) {
+            return Ok(());
+        }
+        let stored = self
+            .db_registry()
+            .query_table_rows(handle.handle_id, "SELECT \"sql\" AS text FROM sqlite_master WHERE type = 'table' AND name = ?1", &[DbValue::Text(table.name.to_string())])
+            .map_err(|e| named(table, e))?;
+        let numbered = stored
+            .rows
+            .iter()
+            .filter_map(|row| row.get("text"))
+            .any(|cell| format!("{cell:?}").to_ascii_uppercase().contains("AUTOINCREMENT"));
+        if !numbered {
+            return Err(RuntimeError::Other(format!(
+                "table `{}` was created before its key was declared `numbered`, so the database would give a deleted row's number again; making an existing table numbered is not built yet. Create the table with its key already `numbered`",
+                table.name
+            )));
+        }
+        self.checked_numbered_tables.lock().unwrap().insert(key);
+        Ok(())
+    }
+
     /// `Shelf.save(row)`: `Ok` with the stored row and its new revision,
     /// or why not: `Changed` with the row stored now, `Deleted`, or
     /// `Taken` with the row that holds one of its `unique` values.

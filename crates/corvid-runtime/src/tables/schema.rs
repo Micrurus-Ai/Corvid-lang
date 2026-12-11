@@ -31,6 +31,8 @@ pub struct TableSchema {
     /// Each embedding column and the identity of the model it holds vectors
     /// from (embeddings E3b), recorded in the column's comment on Postgres.
     pub embedding_models: Vec<(String, String)>,
+    /// `key id: Int numbered`: the table gives each new row its number.
+    pub numbered: bool,
 }
 
 /// The `CREATE TABLE` statement for a declared table, on SQLite.
@@ -56,7 +58,14 @@ fn create_table_named_on(table: &TableSchema, name: &str, engine: TableEngine) -
             let (kind, nullable) = column_kind(ty);
             // A one-column key is declared on its column; a key of several
             // columns is a table constraint after the columns.
-            let key = if table.keys.len() == 1 && table.keys[0] == *name { " PRIMARY KEY" } else { "" };
+            let is_key = table.keys.len() == 1 && table.keys[0] == *name;
+            // A numbered key: `AUTOINCREMENT` is what keeps SQLite from
+            // giving a deleted row's number again. It follows `PRIMARY
+            // KEY` directly.
+            if is_key && table.numbered && !engine.is_postgres() {
+                return format!("    {} INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL", quote(name));
+            }
+            let key = if is_key { " PRIMARY KEY" } else { "" };
             let null = if nullable { "" } else { " NOT NULL" };
             format!("    {} {}{key}{null}", quote(name), engine.column_type(kind))
         })

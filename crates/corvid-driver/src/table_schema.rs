@@ -146,6 +146,7 @@ pub fn table_schemas(source: &str, source_path: &Path) -> Result<Vec<TableSchema
                 unique: table.unique.iter().map(|rule| rule.iter().map(|c| c.name.clone()).collect()).collect(),
                 indexes: Vec::new(),
                 embedding_models: embedding_models(&ir, record),
+                numbered: table.numbered_key().is_some(),
             })
         })
         .collect();

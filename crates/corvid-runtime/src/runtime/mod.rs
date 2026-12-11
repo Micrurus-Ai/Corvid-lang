@@ -104,6 +104,9 @@ pub struct Runtime {
     /// The `(database, table)` pairs whose embedding columns' recorded
     /// models this run has checked (embeddings E3b), so each is read once.
     pub(crate) checked_embedding_tables: Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
+    /// The numbered tables found, once a run, to be stored so that a
+    /// number is never given twice (database and table name).
+    pub(crate) checked_numbered_tables: Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
     approver: Arc<dyn Approver>,
     human: Arc<dyn HumanInteractor>,
     tracer: Tracer,

@@ -665,6 +665,13 @@ pub enum TypeErrorKind {
     TableKeyRequired { table: String },
     /// B09 — a table's key is neither `Int` nor `String`.
     TableKeyType { table: String, key: String, found: String },
+    /// A key the table numbers: `numbered` somewhere it cannot be. `why`
+    /// finishes the sentence "`numbered` on `field` of table `T`: ...".
+    TableNumberedMisplaced { table: String, field: String, why: String },
+    /// A key the table numbers: `insert` on a numbered table, or `add` on
+    /// one that is not. `written` is what the program wrote and `write`
+    /// what it should write.
+    TableRowMadeTheOtherWay { table: String, written: String, why: String, write: String },
     /// B09 — a table declares `revision`, which every row carries.
     TableFieldReserved { table: String, field: String },
     /// B09 — a `public` table; tables are private to their module.
@@ -1014,6 +1021,8 @@ impl TypeErrorKind {
             Self::AtomicBlockRefused { .. } => "E0605",
             Self::TableKeyRequired { .. } => "E0606",
             Self::TableKeyType { .. } => "E0607",
+            Self::TableNumberedMisplaced { .. } => "E0618",
+            Self::TableRowMadeTheOtherWay { .. } => "E0619",
             Self::TableFieldReserved { .. } => "E0608",
             Self::TableNotPublic { .. } => "E0609",
             Self::TableOutsideDatabase { .. } => "E0610",
@@ -1561,6 +1570,12 @@ impl TypeErrorKind {
             Self::TableKeyRequired { table } => format!("table `{table}` declares no key field"),
             Self::TableKeyType { table, key, found } => {
                 format!("the key `{key}` of table `{table}` is `{found}`; a key is `Int` or `String`")
+            }
+            Self::TableNumberedMisplaced { table, field, why } => {
+                format!("`numbered` on `{field}` of table `{table}`: {why}")
+            }
+            Self::TableRowMadeTheOtherWay { table, written, why, .. } => {
+                format!("`{written}`: {why} `{table}`")
             }
             Self::TableFieldReserved { table, field } => {
                 format!("table `{table}` declares `{field}`, which every row already carries")
@@ -2140,6 +2155,10 @@ impl TypeErrorKind {
                 "mark the field that identifies a row, for example `key shelf: Int`; rows are saved by key with a revision check".into(),
             ),
             Self::TableKeyType { .. } => Some("declare the key as `Int` or `String`".into()),
+            Self::TableNumberedMisplaced { .. } => Some(
+                "a table numbers its rows through its one key, an `Int`: write `key id: Int numbered`".into(),
+            ),
+            Self::TableRowMadeTheOtherWay { write, .. } => Some(format!("write `{write}`")),
             Self::TableFieldReserved { .. } => Some(
                 "the database maintains `revision` and advances it on every write; give the field another name".into(),
             ),

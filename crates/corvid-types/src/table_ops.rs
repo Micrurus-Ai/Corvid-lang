@@ -20,6 +20,12 @@ pub enum TableOp {
     /// conflict is only `Taken(holder)`: the row with that key or one of
     /// its `unique` values.
     Insert,
+    /// `Card.add(title, column)`, on a table whose key is `numbered`: the
+    /// row's other fields in declaration order. The table gives the row
+    /// its number. It returns the stored row, or, when the table declares
+    /// `unique` values, `Result<Card, Conflict<Card>>` whose conflict is
+    /// only `Taken(holder)` (`docs/proposals/a-key-the-table-numbers.md`).
+    Add,
     /// `Shelf.save(row) -> Result<Shelf, Conflict<Shelf>>`: succeeds only
     /// if the stored row still has `row.revision`. Its conflict is
     /// `Changed(current)` or `Deleted`, and `Taken(holder)` when the
@@ -36,6 +42,7 @@ impl TableOp {
         Some(match name {
             "get" => Self::Get,
             "insert" => Self::Insert,
+            "add" => Self::Add,
             "save" => Self::Save,
             "delete" => Self::Delete,
             _ => return None,
@@ -46,6 +53,7 @@ impl TableOp {
         match self {
             Self::Get => "get",
             Self::Insert => "insert",
+            Self::Add => "add",
             Self::Save => "save",
             Self::Delete => "delete",
         }
@@ -55,7 +63,7 @@ impl TableOp {
     pub fn effect(self) -> &'static str {
         match self {
             Self::Get => "db_egress_read",
-            Self::Insert | Self::Save | Self::Delete => "db_egress_write",
+            Self::Insert | Self::Add | Self::Save | Self::Delete => "db_egress_write",
         }
     }
 
@@ -84,7 +92,7 @@ impl TableOp {
         use crate::ConflictCase::{Changed, Deleted, Taken};
         crate::ConflictCases::of(match (self, has_unique) {
             (Self::Get, _) => &[],
-            (Self::Insert, _) => &[Taken],
+            (Self::Insert | Self::Add, _) => &[Taken],
             (Self::Save, true) => &[Changed, Deleted, Taken],
             (Self::Save, false) | (Self::Delete, _) => &[Changed, Deleted],
         })

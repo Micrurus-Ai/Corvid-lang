@@ -59,6 +59,7 @@ impl<'a> Parser<'a> {
         let mut renamed = Vec::new();
         let mut retired = Vec::new();
         let mut approximate = Vec::new();
+        let mut numbered = Vec::new();
         let mut unique = Vec::new();
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
@@ -103,7 +104,7 @@ impl<'a> Parser<'a> {
             if marks_key {
                 self.bump();
             }
-            match self.parse_table_field(&mut renamed, &mut approximate) {
+            match self.parse_table_field(&mut renamed, &mut approximate, &mut numbered) {
                 Ok(field) => {
                     if marks_key {
                         keys.push(field.name.clone());
@@ -141,13 +142,20 @@ impl<'a> Parser<'a> {
             visibility,
             span: start.merge(end),
         };
-        Ok(TableDecl { record, database, keys, renamed, retired, unique, approximate, grounded })
+        Ok(TableDecl { record, database, keys, renamed, retired, unique, approximate, grounded, numbered })
     }
 
-    /// A table field, optionally followed by `searched approximately`, then
-    /// `renamed from <old name>`.
-    fn parse_table_field(&mut self, renamed: &mut Vec<TableRename>, approximate: &mut Vec<Ident>) -> Result<Field, ParseError> {
+    /// A table field, optionally followed by `numbered` or `searched
+    /// approximately`, then `renamed from <old name>`.
+    fn parse_table_field(&mut self, renamed: &mut Vec<TableRename>, approximate: &mut Vec<Ident>, numbered: &mut Vec<Ident>) -> Result<Field, ParseError> {
         let field = self.parse_field_before_newline()?;
+        // `key id: Int numbered`: the table gives each new row its number.
+        // Which field may carry it is the checker's rule, so a misplaced
+        // one gets a message that says where it belongs.
+        if matches!(self.peek(), TokKind::Ident(w) if w == "numbered") {
+            self.bump();
+            numbered.push(field.name.clone());
+        }
         if matches!(self.peek(), TokKind::Ident(w) if w == "searched") {
             self.bump();
             match self.peek() {
