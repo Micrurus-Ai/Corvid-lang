@@ -1,6 +1,6 @@
 # What may change, and how you will be told
 
-**Draft, revised 2026-12-11. This is not yet a promise.** The owner's direction is to do as the most established languages do, so each rule below names the practice it follows. It becomes a promise when the owner confirms the numbers and this page is merged.
+**Decided by the owner, 2026-12-11.** The rule: do as the most established languages do. Each section names the practice it follows. One part is a promise only once it can be held: stored data and traces, from release 0.2.0, as that section says.
 
 Corvid is before 1.0. Things will change. This page says which things, how much warning you get, and what moves your code for you.
 
@@ -21,8 +21,6 @@ This is how `fn` became `calc` and `fn (x) -> ...` became `x -> ...`: both compi
 
 **Meaning.** A change to what a correct program computes or does is the rarest kind and gets the most notice: its own heading in the release notes, the old and new behaviour side by side, and a warning in the release before wherever the compiler can see the affected code.
 
-*For the owner to confirm: two releases and six months. Before this revision the draft said one release.*
-
 ## Tools
 
 **Commands and flags.** A command or flag that is renamed keeps its old name for the same period as old syntax, and says so when used. Output meant for people may be reworded at any time. Output meant for programs (`name: value` fields, JSON) keeps its field names; fields may be added.
@@ -37,9 +35,7 @@ This is how `fn` became `calc` and `fn (x) -> ...` became `x -> ...`: both compi
 
 **The application contract and generated clients.** `corvid contract` compares two releases of your app and lists what changed for its callers.
 
-**How this is held.** Each release adds a database and a set of traces it wrote to a collection in this repository, and every later release must open and replay all of them in CI. That collection does not exist yet; it starts with 0.2.0, and this section is a promise only from then. Before this revision the draft promised one release back.
-
-*For the owner to confirm: every release from 0.2.0 on, and the cost that comes with it, a compatibility run that grows with each release.*
+**How this is held.** Each release adds a database and a set of traces it wrote to a collection in this repository, and every later release must open and replay all of them in CI. That collection does not exist yet; it starts with 0.2.0, and this section is a promise only from then.
 
 ## What is not covered
 
@@ -54,10 +50,7 @@ Every release has notes in [`docs/releases/`](releases/) with these headings, ea
 
 **Who approves a change of meaning.** The owner, in writing, on the proposal for the change. Before it is approved the change is run against every example, recipe and reference application in this repository, and what it alters is listed in the proposal. Rust does this against its public packages before a breaking change; this repository's own programs are the nearest equivalent today.
 
-*For the owner to confirm: the releases page now. An announcement list and a page on the website follow when the website exists; both are hosting decisions.*
-
 ## After 1.0
 
 The intent is the promise Go and Rust make: a program that compiles on 1.0 compiles on every 1.x. A change that cannot keep that promise is made only as an edition a project opts into, and `corvid fmt` moves the code across. The exact wording is settled when 1.0 is near.
 
-*For the owner to confirm: this intent.*
