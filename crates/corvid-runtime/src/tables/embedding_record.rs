@@ -118,6 +118,7 @@ mod tests {
             unique: Vec::new(),
             indexes: Vec::new(),
             embedding_models: embedding_models.into_iter().map(|(c, i)| (c.to_string(), i.to_string())).collect(),
+            numbered: false,
         }
     }
 

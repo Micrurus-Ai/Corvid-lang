@@ -362,6 +362,9 @@ impl DbHandleRegistry {
             .map_err(redacted_sql_error)?;
         Ok(DbExecuteResult {
             rows_affected: rows_affected as u64,
+            // Read under the same lock as the write, so it is this
+            // statement's row and no other writer's.
+            last_insert_rowid: conn.last_insert_rowid(),
         })
     }
 
@@ -497,6 +500,11 @@ pub struct DbQueryRows {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DbExecuteResult {
     pub rows_affected: u64,
+    /// On SQLite, the row id of the row this statement inserted, read
+    /// under the lock the statement ran under; `0` where the engine does
+    /// not report one. A table that numbers its rows reads the number it
+    /// gave here.
+    pub last_insert_rowid: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -538,14 +546,11 @@ impl SqliteDbRuntime {
 
     pub fn execute(&self, sql: &str, params: &[DbValue]) -> Result<DbExecuteResult, RuntimeError> {
         let sql_params = params.iter().map(db_value_to_sql_value).collect::<Vec<_>>();
-        let rows_affected = self
-            .conn
-            .lock()
-            .unwrap()
-            .execute(sql, params_from_iter(sql_params))
-            .map_err(redacted_sql_error)?;
+        let conn = self.conn.lock().unwrap();
+        let rows_affected = conn.execute(sql, params_from_iter(sql_params)).map_err(redacted_sql_error)?;
         Ok(DbExecuteResult {
             rows_affected: rows_affected as u64,
+            last_insert_rowid: conn.last_insert_rowid(),
         })
     }
 
@@ -560,7 +565,7 @@ impl SqliteDbRuntime {
             );
         }
         tx.commit().map_err(redacted_sql_error)?;
-        Ok(DbExecuteResult { rows_affected })
+        Ok(DbExecuteResult { rows_affected, last_insert_rowid: 0 })
     }
 
     pub fn query(&self, sql: &str, params: &[DbValue]) -> Result<DbQueryRows, RuntimeError> {
@@ -625,7 +630,7 @@ impl PostgresDbRuntime {
             .unwrap()
             .execute(sql, &param_refs)
             .map_err(redacted_postgres_error)?;
-        Ok(DbExecuteResult { rows_affected })
+        Ok(DbExecuteResult { rows_affected, last_insert_rowid: 0 })
     }
 
     pub fn query(&self, sql: &str, params: &[DbValue]) -> Result<DbQueryRows, RuntimeError> {

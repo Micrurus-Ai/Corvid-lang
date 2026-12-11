@@ -81,12 +81,47 @@ impl<'ir> Interpreter<'ir> {
                     None => Value::OptionNone,
                 }
             }
-            // Work in progress (a key the table numbers): the checker types
-            // `add`; running it needs the database layer to store a row
-            // without its key and hand back the number it was given, in
-            // one statement. Until that is built this refuses by name, and
-            // the branch is not merged.
-            TableOp::Add => return Err(fail(format!("`{}.add` is not built yet: the table cannot number a row until the database layer returns the number it assigned", table.name))),
+            // `Card.add(title, column)`: the row's fields without its
+            // numbered key. The database gives the number in the statement
+            // that stores the row (a key the table numbers).
+            TableOp::Add => {
+                let key = table.keys.first().ok_or_else(|| fail(format!("table `{}` has no key", table.name)))?;
+                let revision = corvid_ast::TableDecl::REVISION_FIELD;
+                let given_fields: Vec<&corvid_ir::IrField> =
+                    record.fields.iter().filter(|field| field.name != *key && field.name != revision).collect();
+                if given_fields.len() != args.len() {
+                    return Err(fail(format!("`{}.add` takes {} values and was given {}", table.name, given_fields.len(), args.len())));
+                }
+                let mut values = Vec::with_capacity(args.len());
+                for (field, value) in given_fields.iter().zip(&args) {
+                    // Every value of a refined field holds its rule, however
+                    // the row is made.
+                    self.hold_field(&record.name, field, value, span).await?;
+                    values.push(self.to_column(value, &field.ty).map_err(fail)?);
+                }
+                // Holding a field's rule may run the program, so the
+                // table is addressed again once that is done.
+                let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+                let outcome = self.runtime.table_add(&target, values).await.map_err(runtime_error)?;
+                let log = self.runtime.change_log().cloned();
+                match outcome {
+                    Ok(stored) => {
+                        let stored = self.row_value(record, table, stored).map_err(fail)?;
+                        if let Some(log) = &log {
+                            self.record_change(log, record, table, corvid_runtime::change_log::ChangeKind::Inserted, None, &stored).map_err(fail)?;
+                        }
+                        // Nothing can refuse a new row unless the table
+                        // declares values no two rows may share.
+                        if table.unique.is_empty() { stored } else { Value::ResultOk(BoxedValue::new(stored)) }
+                    }
+                    Err(conflict) if !table.unique.is_empty() => {
+                        let case = conflict.case();
+                        let row = conflict.into_row().map(|row| self.row_value(record, table, row)).transpose().map_err(fail)?;
+                        Value::ResultErr(BoxedValue::new(Value::conflict(case, row)))
+                    }
+                    Err(_) => return Err(fail(format!("`{}.add` was refused, and the table declares nothing that could refuse it", table.name))),
+                }
+            }
             TableOp::Insert | TableOp::Save | TableOp::Delete => {
                 // A write takes a grounded row where it takes a row: the
                 // row's source is that very row, so nothing is laundered

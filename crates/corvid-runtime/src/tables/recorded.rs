@@ -80,6 +80,29 @@ impl Runtime {
         Ok(outcome)
     }
 
+    /// `Card.add(...)` on a numbered table: `values` are the row's columns
+    /// without its key and without `revision`. `Ok` with the stored row,
+    /// number included, or `Taken`. Recorded as `table:<Table>.add` with
+    /// the values given and the row stored, so a replay returns the same
+    /// number and opens no database.
+    pub async fn table_add(&self, table: &TableRef<'_>, values: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
+        let args = vec![row_json(&values)];
+        let outcome = self
+            .recorded_table_call(&call_name(table, "add"), args, || async {
+                let outcome = self.table_add_live(table, values).await?;
+                if let Ok(row) = &outcome {
+                    self.notify_other_processes(table, stored_revision(table, row)).await?;
+                }
+                Ok(checked_write_json(outcome))
+            })
+            .await?;
+        let outcome = checked_write_outcome(table.name, "add", &outcome)?;
+        if let Ok(row) = &outcome {
+            self.wrote(table, stored_revision(table, row));
+        }
+        Ok(outcome)
+    }
+
     /// `Shelf.save(row)`: `Ok` with the stored row and its new revision,
     /// or the conflict that stopped it.
     pub async fn table_save(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {

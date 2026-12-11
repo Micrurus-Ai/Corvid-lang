@@ -495,6 +495,7 @@ impl RuntimeBuilder {
             speech_models: Default::default(),
             image_models: Default::default(),
             checked_embedding_tables: Default::default(),
+            checked_numbered_tables: Default::default(),
             tools: self.tools,
             llms,
             approver: self
