@@ -29,8 +29,10 @@ SNIPPET_TEST = "crates/corvid-driver/tests/book_snippets_compile.rs"
 # internals, archives) is not held to this.
 READER_PAGES = ["README.md", "docs/book", "docs/guides", "docs/recipes", "docs/reference", "docs/migration"]
 
-# A block the snippet test compiles: a whole program.
-COMPILED_FENCE = re.compile(r"^```corvid( interp)?\s*$")
+# A block that claims to compile: a whole program (`corvid`, `corvid
+# interp`), or an excerpt compiled after its page's hidden context
+# (`corvid in NAME`). A `corvid-fragment` makes no such claim.
+COMPILED_FENCE = re.compile(r"^```corvid( interp| in \S+)?\s*$")
 
 
 @dataclass

@@ -61,15 +61,17 @@ class PagesInTheTest(unittest.TestCase):
             {
                 "README.md": PROGRAM,
                 "docs/book/04-syntax.md": PROGRAM,
-                "docs/book/21-new-chapter.md": PROGRAM + PROGRAM.replace("corvid\n", "corvid interp\n", 1),
+                "docs/book/21-new-chapter.md": PROGRAM + PROGRAM.replace("corvid\n", "corvid interp\n", 1) + PROGRAM.replace("corvid\n", "corvid in library\n", 1),
                 "docs/reference/tables.md": PROGRAM,
             },
             CLEAN_LIST,
         )
         gate = launch_check.gate_pages_in_the_test(root)
         self.assertFalse(gate.passed)
-        self.assertIn("2 pages with 3 examples", gate.detail)
-        self.assertIn("docs/book/21-new-chapter.md (2)", gate.detail)
+        # A whole program, an interpreter example and an excerpt compiled
+        # after a hidden context are each a claim that the block compiles.
+        self.assertIn("2 pages with 4 examples", gate.detail)
+        self.assertIn("docs/book/21-new-chapter.md (3)", gate.detail)
         self.assertIn("docs/reference/tables.md (1)", gate.detail)
         self.assertNotIn("04-syntax", gate.detail)
 
