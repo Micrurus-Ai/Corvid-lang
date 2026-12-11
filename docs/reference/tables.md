@@ -467,7 +467,12 @@ The value on the other side of a comparison is computed by the agent
 before the query runs, so it may use the agent's variables and calls but
 not the row. Anything else is a compile error that says which part the
 database cannot run: comparing two columns, calling a function on a
-column, or comparing a column stored as JSON. `order_by` reads exactly
+column, or comparing a column stored as JSON. A choice of plain options
+(`Food`, `Travel`) is the exception: it is stored as JSON, but each option
+has exactly one stored text, so `==`, `!=` and `contains` on it are exact
+and run in the database. A type with an option that carries a value
+(`Card(number: String)`) is refused, and so is an `Option` of a choice for now
+(planned). `order_by` reads exactly
 one column whose type has an order and that is not stored as JSON, and `take` takes an `Int`; a negative count stops the run
 with its reason.
 
@@ -496,8 +501,9 @@ the database instead of reading every row:
 `count_by` and `sum_by` group the rows by a column and give one entry per
 value that has rows, in the column's order, so `m[k]` is `None` for a key
 with none. A group's total follows the rules of `sum`. The key column
-must be one the database compares as Corvid does: not one stored as JSON,
-and not a `Float`, whose values do not compare exactly. `Decimal` keys
+must be one the database compares as Corvid does: not one stored as JSON
+(except a choice of plain options, which groups one entry per option that
+has rows), and not a `Float`, whose values do not compare exactly. `Decimal` keys
 group by value, so `1.0` and `1.00` are one key.
 
 ```corvid in library
@@ -706,7 +712,8 @@ columns. Adding a `unique` line to a table whose rows already repeat the
 value makes `corvid migrate up` fail and name the index, rather than
 choose which row to keep: change or remove the repeated rows first. The
 key's columns are unique already, so a line that restates them is a
-compile error, as is one naming a JSON-stored column.
+compile error, as is one naming a JSON-stored column other than a choice
+of plain options.
 
 ## Indexes
 
