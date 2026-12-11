@@ -280,19 +280,16 @@ impl<'a> Checker<'a> {
             let shape = crate::text_parameters::query_field_shape(&ty, &plain);
             match shape {
                 Some(QueryFieldShape::One(TextShape::Int | TextShape::Float | TextShape::Bool | TextShape::String | TextShape::PlainVariant)) => {}
+                // Written as its exact text, which the type's own parser
+                // reads back: `12.50`, `2026-01-31T09:30:00Z`.
+                Some(QueryFieldShape::One(TextShape::Exact)) if matches!(ty, Type::Decimal | Type::Instant) => {}
                 // The server reads these, but a form does not draw a
                 // control for them yet; refused by name, never degraded.
                 Some(_) => self.form_error(
                     span,
-                    format!(
-                        "field `{name}` is a {}, which a form cannot show yet; form fields are String, Int, Float, Bool or a type of plain variants",
-                        self.type_name(&ty)
-                    ),
+                    format!("field `{name}` is `{}`, which a form cannot show yet; {FORM_FIELD_TYPES}", self.type_name(&ty)),
                 ),
-                None => self.form_error(
-                    span,
-                    format!("field `{name}` must be String, Int, Float, Bool or a type of plain variants"),
-                ),
+                None => self.form_error(span, format!("field `{name}` cannot be a form field; {FORM_FIELD_TYPES}")),
             }
         }
     }
@@ -538,6 +535,9 @@ impl<'a> Checker<'a> {
         Type::String
     }
 }
+
+/// The types a form draws a control for, as every refusal lists them.
+const FORM_FIELD_TYPES: &str = "form fields are String, Int, Float, Bool, Decimal, Instant or a choice of plain options";
 
 /// A type a form field can hold.
 fn is_form_scalar(ty: &Type) -> bool {

@@ -96,6 +96,9 @@ fn field_text(value: &Value, span: Span) -> Result<String, InterpError> {
         Value::Float(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Enum(e) => e.variant_name().to_string(),
+        // The exact text the type's own parser reads back.
+        Value::Decimal(d) => d.to_string(),
+        Value::Instant(i) => i.to_string(),
         _ => return Err(invalid_form(span)),
     })
 }
@@ -169,6 +172,15 @@ fn control(
         (Some(Value::Bool(b)), _) => choice(html, &name, &truth, Some(&b.to_string())),
         // A type of plain variants: one option per variant, by name.
         (Some(Value::Enum(e)), _) => choice(html, &name, &variants(&e.type_id())?, Some(e.variant_name())),
+        // Exact text. A `Decimal` is not a `type="number"` control, which
+        // may rewrite what was typed; the pattern only saves a round trip,
+        // and the server reads the text with the `Decimal` parser.
+        (Some(Value::Decimal(d)), _) => write!(html, "<input required {DECIMAL_CONTROL} name=\"{name}\" value=\"{d}\">").unwrap(),
+        (None, Type::Decimal) => write!(html, "<input required {DECIMAL_CONTROL} name=\"{name}\">").unwrap(),
+        // An `Instant` is written with its offset, so the form never
+        // guesses a time zone for the person.
+        (Some(Value::Instant(i)), _) => write!(html, "<input required {INSTANT_CONTROL} name=\"{name}\" value=\"{}\">", escape(&i.to_string())).unwrap(),
+        (None, Type::Instant) => write!(html, "<input required {INSTANT_CONTROL} name=\"{name}\">").unwrap(),
         // Blank: the field's declared type says what it is.
         (None, Type::String) => write!(html, "<input name=\"{name}\">").unwrap(),
         (None, Type::Int) => write!(html, "<input required type=\"number\" step=\"1\" name=\"{name}\">").unwrap(),
@@ -180,6 +192,13 @@ fn control(
     html.push_str("</label>");
     Ok(())
 }
+
+/// A `Decimal` control: a numeric keypad on a phone, and digits with an
+/// optional point.
+const DECIMAL_CONTROL: &str = r#"inputmode="decimal" pattern="-?[0-9]+(\.[0-9]+)?""#;
+
+/// An `Instant` control: text, showing the form the time is written in.
+const INSTANT_CONTROL: &str = "placeholder=\"2026-01-31T09:30:00Z\"";
 
 /// A choice among `options`, opened on `chosen`, or on nothing: an empty
 /// first option that cannot be chosen, in a control that must be.
