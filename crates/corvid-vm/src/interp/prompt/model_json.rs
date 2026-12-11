@@ -11,8 +11,11 @@
 //!
 //! Two prompt-specific rules sit on top of the mapping:
 //!
-//! - A `Grounded<T>` argument is shown as its `T`. Its provenance stays
-//!   with the runtime; the model has no use for the source list.
+//! - A `Grounded<T>` argument is shown as its `T`, and so is each
+//!   grounded value inside it (the rows of a `List<Grounded<Row>>`). Its
+//!   provenance stays with the runtime; the model has no use for the
+//!   source list, and a time of reading in the question would make it a
+//!   different question on every run.
 //! - A `Partial<T>` reply is a record of per-field envelopes:
 //!   `{"tag": "complete", "value": …}` for a finished field and
 //!   `{"tag": "streaming"}` (or an absent field) for one still arriving.
@@ -39,7 +42,30 @@ pub(crate) fn to_model_json(value: &Value, ty: &Type, types: &HashMap<DefId, &Ir
         (Value::Grounded(grounded), _) => to_model_json(&grounded.inner.get(), ty, types),
         (_, Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner)) => to_model_json(value, inner, types),
         (Value::Partial(partial), Type::Partial(inner)) => partial_to_model_json(partial, inner, types),
-        _ => encode_public_json(value, ty, types),
+        // The rule holds at every depth: a list of grounded rows is shown
+        // as a list of rows. Encoding by the type with its wrappers left
+        // in wrote each row as `{"value": …, "sources": [{…,
+        // "timestamp_ms": …}]}`, so the model was sent bookkeeping, and
+        // the question differed on every run by the millisecond each row
+        // was read, which no recorded answer could ever match.
+        _ => encode_public_json(value, &shown_to_a_model(ty), types),
+    }
+}
+
+/// `ty` as a model is shown a value of it: without `Grounded`, `Tainted`
+/// or `Uncertain` around it or around what its lists, options, results,
+/// maps and search results hold. The encoder reads the value inside a
+/// wrapper wherever the type it is given is plain.
+fn shown_to_a_model(ty: &Type) -> Type {
+    let inner = |ty: &Type| Box::new(shown_to_a_model(ty));
+    match ty {
+        Type::Grounded(of) | Type::Tainted(of) | Type::Uncertain(of) => shown_to_a_model(of),
+        Type::List(of) => Type::List(inner(of)),
+        Type::Option(of) => Type::Option(inner(of)),
+        Type::Ranked(of) => Type::Ranked(inner(of)),
+        Type::Result(ok, err) => Type::Result(inner(ok), inner(err)),
+        Type::Map(key, held) => Type::Map(inner(key), inner(held)),
+        other => other.clone(),
     }
 }
 
