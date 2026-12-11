@@ -73,3 +73,30 @@ fn a_failed_comparison_shows_both_sides() {
     // An assertion that is not a comparison has no sides to show.
     assert_eq!(shown.matches("left:").count(), 5, "{shown}");
 }
+
+/// An assertion that stops with an error says what went wrong and not
+/// where in bytes. It used to begin "[2321..2366] prompt `triage` has no
+/// recorded answer": two offsets a reader cannot turn into a place.
+#[test]
+fn an_assertion_that_errors_is_reported_without_byte_positions() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("main.cor"),
+        "agent half(n: Int) -> Int:\n    return 10 / n\n\ntest a_division_by_zero:\n    assert half(0) == 5\n\ntest setup_that_fails:\n    part = half(0)\n    assert part == 5\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["test", "main.cor"]).current_dir(dir.path()).output().unwrap();
+    let shown = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success(), "{shown}");
+    assert!(shown.contains("division by zero"), "{shown}");
+    // No `[12..34]` anywhere in the report.
+    let positions = shown
+        .match_indices('[')
+        .filter(|(at, _)| {
+            let rest = &shown[at + 1..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            digits > 0 && rest[digits..].starts_with("..")
+        })
+        .count();
+    assert_eq!(positions, 0, "{shown}");
+}
