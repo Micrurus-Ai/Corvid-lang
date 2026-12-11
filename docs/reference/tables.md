@@ -17,6 +17,52 @@ table Shelf:
     note: Option<String>
 ```
 
+<!-- corvid-context database
+database library:
+    engine: sqlite
+    location: "library.sqlite"
+-->
+
+<!-- corvid-context library
+database library:
+    engine: sqlite
+    location: "library.sqlite"
+
+table Shelf:
+    key shelf: Int
+    owner: String
+    title: String
+    note: Option<String>
+
+table Member:
+    key id: Int
+    email: String
+
+table Board:
+    key id: Int
+    owner: String
+    title: String
+
+table Card:
+    key id: Int
+    board: Int
+    title: String
+
+table Job:
+    key job: Int
+    owner: String
+    paused: Bool
+
+table Invoice:
+    key id: Int
+    issued: Instant
+    total: Decimal
+
+table ApiKey:
+    key id: Int
+    token_hash: Bytes
+-->
+
 ## Declaring a table
 
 A table declares fields with the same grammar as a `type`. The field
@@ -27,7 +73,7 @@ revision check.
 When no single field identifies a row, mark several; together they are
 the key, in the order declared:
 
-```corvid
+```corvid in database
 table Edit:
     key proposal: String
     key shelf: Int
@@ -96,7 +142,7 @@ error that names them, and so is a table in a module with none.
 An application has one database and many modules. Declare the database
 once as `public database` and import it where tables live:
 
-```corvid
+```corvid-fragment
 # storage.cor
 public database library:
     engine: postgres
@@ -187,7 +233,7 @@ its revision, and editing it with `Shelf { title: t, ..shelf }` keeps
 that revision. To check the revision a person saw instead, write it:
 `Shelf { title: t, revision: seen, ..shelf }`.
 
-```corvid
+```corvid in library
 agent rename(shelf_id: Int, title: String) -> String:
     return match Shelf.get(shelf_id):
         None -> "there is no such shelf"
@@ -210,7 +256,7 @@ agent store(renamed: Shelf) -> String:
 | `Deleted` | The row is gone. |
 | `Taken(holder)` | Another row holds its key or one of its unique values. |
 
-```corvid
+```corvid in library
 agent explain(conflict: Conflict<Member>) -> String:
     return match conflict:
         Changed(current) -> "someone else edited this member first"
@@ -223,7 +269,7 @@ only the conflicts it can produce, so a match on an `insert` is complete
 with `Taken` alone, and one on a `save` needs `Taken` only when the table
 has `unique` values:
 
-```corvid
+```corvid in library
 agent join(member: Member) -> String:
     return match Member.insert(member):
         Ok(stored) -> "welcome"
@@ -253,7 +299,7 @@ its end. If the block is left through an error, every write in it is
 undone: a `?` that passes an error out of it, or a runtime failure such
 as a division by zero.
 
-```corvid
+```corvid in library
 agent move_title(from: Shelf, to: Shelf) -> Result<String, Conflict<Shelf>>:
     atomic:
         cleared = Shelf.save(Shelf { title: "", ..from })?
@@ -266,7 +312,7 @@ the conflict out, and `from` keeps its title. A conflict is still an
 ordinary value, so a block can also record it and carry on, keeping the
 other writes:
 
-```corvid
+```corvid-fragment
 atomic:
     outcome = Shelf.save(edited)
     Review.save(Review { outcome: describe(outcome), ..review })
@@ -303,7 +349,7 @@ then may add `.order_by(s -> s.column)`, `.descending()` and
 `List<Shelf>`, and it runs as one database query: the rows are filtered,
 sorted and limited in the database, not in the program.
 
-```corvid
+```corvid in library
 agent recent(owner: String, count: Int) -> List<Shelf>:
     return Shelf.where(s -> s.owner == owner and s.note != None).order_by(s -> s.title).descending().take(count)
 ```
@@ -328,7 +374,7 @@ with its reason.
 
 To filter by another table, use its query's keys directly:
 
-```corvid
+```corvid in library
 agent my_cards(owner: String) -> List<Card>:
     return Card.where(c -> Board.where(b -> b.owner == owner).keys().contains(c.board))
 ```
@@ -345,7 +391,7 @@ the outer row.
 row, in key order, for a table keyed by one column. A program that shows
 each card with its board reads two queries instead of one per card:
 
-```corvid
+```corvid in library
 agent card_titles() -> String:
     boards = Board.all().by_key()
     out = ""
@@ -403,7 +449,7 @@ must be one the database compares as Corvid does: not one stored as JSON,
 and not a `Float`, whose values do not compare exactly. `Decimal` keys
 group by value, so `1.0` and `1.00` are one key.
 
-```corvid
+```corvid in library
 agent shelf_summary(owner: String) -> String:
     count = Shelf.where(s -> s.owner == owner).count()
     return match Shelf.where(s -> s.owner == owner).max(s -> s.shelf):
@@ -437,7 +483,7 @@ A table with an [embedding](../proposals/embedding-types.md) column is
 searched by closeness with `nearest`: give it the function that reads
 the column and an embedding of the same model.
 
-```corvid
+```corvid-fragment
 table Passage:
     key id: String
     topic: String
@@ -483,7 +529,7 @@ keeps the rows that mention the word, and `nearest` ranks those by
 closeness, both run by the database. A reranker can then reorder the best
 of them by how well each answers the question:
 
-```corvid
+```corvid-fragment
 agent search(word: String, question: String) -> List<Ranked<Passage>>:
     found = Passage.where(p -> p.text.contains(word)).nearest(p -> p.meaning, text_small.embed(question)).take(20)
     return ranker.rerank(question, found, p -> p.text)
@@ -496,7 +542,7 @@ every row read from it is `Grounded`, with the row itself as the source:
 a `nearest` search, a `where` or `all` query, a `get`, and the rows of a
 `by_key` map:
 
-```corvid
+```corvid-fragment
 table Chunk grounded:
     key id: String
     source: String
@@ -585,7 +631,7 @@ one column, `unique tenant, slug` for columns that must not repeat
 together, so two tenants can each have a page called `home`. Each line
 is its own rule.
 
-```corvid
+```corvid in database
 table Member:
     key id: Int
     email: String
@@ -620,7 +666,7 @@ to be equal (joined by `and` at the top of the condition), in
 declaration order, then the column it orders by, or else the column it
 compares with `<`, `<=`, `>` or `>=`.
 
-```corvid
+```corvid in library
 agent latest(owner: String) -> List<Job>:
     return Job.where(j -> j.owner == owner and not j.paused).order_by(j -> j.job).descending().take(1)
 ```
@@ -703,7 +749,7 @@ or `Locale` field is a column the database compares exactly as Corvid
 does, so a query on it means what the same comparison means in the
 agent:
 
-```corvid
+```corvid in library
 agent large_recent(since: Instant) -> List<Invoice>:
     return Invoice.where(i -> i.issued >= since and i.total > 1000.00).order_by(i -> i.total).descending()
 ```
@@ -740,7 +786,7 @@ A `Bytes` field is stored as the bytes themselves, on both engines, and
 reads back exactly. A query can find a row by one, which is how a
 program looks up an API key by its token's hash:
 
-```corvid
+```corvid in library
 agent owner_of(token: String) -> List<ApiKey>:
     digest = token.utf8().sha256()
     return ApiKey.where(k -> k.token_hash == digest)
@@ -787,7 +833,7 @@ key too.
 **Rotating the key.** Name the new key as the current one and the old
 one as `previous:`:
 
-```corvid
+```corvid-fragment
     encryption: key(secret("BILLING_DATA_KEY_2027"), previous: secret("BILLING_DATA_KEY"))
 ```
 
@@ -868,7 +914,7 @@ program whose tables live in more than one database is planned work.
 The planner never guesses about data. A rename and a drop are declared
 in the table:
 
-```corvid
+```corvid in database
 table Shelf:
     key shelf: Int
     name: String renamed from title

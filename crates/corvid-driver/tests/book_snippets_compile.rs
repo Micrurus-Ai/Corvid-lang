@@ -18,6 +18,16 @@
 //!                         the program breaks CI.
 //! - ```corvid-fragment  — illustrative fragment, not a standalone
 //!                         program; skipped.
+//! - ```corvid in NAME   — an excerpt that needs declarations made
+//!                         elsewhere on the page. It MUST compile when
+//!                         placed after the page's hidden context NAME:
+//!                         an HTML comment that opens with
+//!                         `<!-- corvid-context NAME` on its own line
+//!                         and closes with `-->`. A reference page
+//!                         declares its tables once and shows queries
+//!                         against them; this keeps every such excerpt
+//!                         compiled without repeating the declarations
+//!                         in front of the reader.
 //!
 //! When a Phase 45/46 slice ships its feature, the chapter's
 //! `corvid-planned` block flips to `corvid` and this guard starts
@@ -65,6 +75,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/guides/observability.md",
     "docs/guides/persistence.md",
     "docs/recipes/README.md",
+    "docs/reference/tables.md",
 ];
 
 /// How far above a `corvid-planned` fence the word "Planned" must
@@ -124,6 +135,41 @@ fn corvid_fences(markdown: &str) -> Vec<Fence> {
     fences
 }
 
+/// The hidden contexts of a page, by name: each `<!-- corvid-context
+/// NAME` comment's lines up to its closing `-->`.
+fn contexts(markdown: &str) -> std::collections::HashMap<String, String> {
+    let mut found = std::collections::HashMap::new();
+    let mut open: Option<(String, Vec<&str>)> = None;
+    for line in markdown.lines() {
+        match open.as_mut() {
+            Some((name, body)) => {
+                if line.trim() == "-->" {
+                    found.insert(name.clone(), body.join("
+"));
+                    open = None;
+                } else {
+                    body.push(line);
+                }
+            }
+            None => {
+                if let Some(name) = line.trim().strip_prefix("<!-- corvid-context ") {
+                    open = Some((name.trim().to_string(), Vec::new()));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Compile `source` as a saved file, the way `corvid check` compiles what
+/// a reader saves, so its imports resolve.
+fn compile_as_a_file(source: &str) -> Result<(), Vec<corvid_driver::Diagnostic>> {
+    let saved = tempfile::tempdir().expect("a directory for the example");
+    let path = saved.path().join("main.cor");
+    std::fs::write(&path, source).expect("write the example");
+    corvid_driver::compile_to_ir_with_config_at_path(source, &path, None).map(|_| ())
+}
+
 #[test]
 fn every_corvid_block_in_guarded_chapters_compiles() {
     let root = repo_root();
@@ -132,8 +178,30 @@ fn every_corvid_block_in_guarded_chapters_compiles() {
         let path = root.join(chapter);
         let text = fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("cannot read {chapter}: {e}"));
+        let contexts = contexts(&text);
         for fence in corvid_fences(&text) {
             match fence.tag.as_str() {
+                excerpt if excerpt.starts_with("corvid in ") => {
+                    let name = excerpt["corvid in ".len()..].trim();
+                    match contexts.get(name) {
+                        None => failures.push(format!(
+                            "{chapter}:{} names the context `{name}`, and the page has no `<!-- corvid-context {name}` comment",
+                            fence.start_line
+                        )),
+                        Some(context) => {
+                            if let Err(diagnostics) = compile_as_a_file(&format!("{context}
+
+{}
+", fence.body)) {
+                                failures.push(format!(
+                                    "{chapter}:{} excerpt does not compile after its context `{name}`:
+{diagnostics:#?}",
+                                    fence.start_line
+                                ));
+                            }
+                        }
+                    }
+                }
                 "corvid" => {
                     let compiled = corvid_driver::compile(&fence.body);
                     if !compiled.ok() {
@@ -148,10 +216,7 @@ fn every_corvid_block_in_guarded_chapters_compiles() {
                     // what a reader saves: an example that imports the
                     // standard library (`import "std:ui" as ui`) resolves
                     // only when it has a path to resolve from.
-                    let saved = tempfile::tempdir().expect("a directory for the example");
-                    let path = saved.path().join("main.cor");
-                    std::fs::write(&path, &fence.body).expect("write the example");
-                    if let Err(diagnostics) = corvid_driver::compile_to_ir_with_config_at_path(&fence.body, &path, None) {
+                    if let Err(diagnostics) = compile_as_a_file(&fence.body) {
                         failures.push(format!(
                             "{chapter}:{} interpreter example failed to lower:\n{diagnostics:#?}",
                             fence.start_line
