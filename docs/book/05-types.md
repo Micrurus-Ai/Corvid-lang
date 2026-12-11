@@ -464,7 +464,7 @@ naming the field and the refinement. For prompt output the message
 names the value too:
 
 ```text
-field `age` on `Person`: value 969 violates the declared refinement `between(0, 150)`
+field `age` on `Person` must be a number between 0 and 150, and 969 is not
 ```
 
 That exact message is what `with repair N` (see the prompts chapter)
