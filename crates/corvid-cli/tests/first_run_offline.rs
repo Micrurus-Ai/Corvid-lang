@@ -126,6 +126,39 @@ fn asking_a_live_model_with_none_named_says_what_to_set() {
     }
 }
 
+/// Outsider dry run, 2026-12-10: a program in one file has no
+/// `corvid.toml`, so nothing says its prompts are answered from recorded
+/// answers. `corvid test` answers from them anyway, so a newcomer who
+/// pasted the line the test gave them then ran the program and was told
+/// only to name a model. The refusal names the recorded answers too, and
+/// following it runs the program with no key.
+#[test]
+fn a_program_with_no_model_is_told_how_to_use_its_recorded_answers() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("main.cor"),
+        "prompt label(message: String) -> String:
+    \"Label this message. Message: {message}\"
+
+agent main() -> String:
+    return label(\"down\")
+",
+    )
+    .unwrap();
+    std::fs::create_dir(tmp.path().join("answers")).unwrap();
+    std::fs::write(tmp.path().join("answers/label.jsonl"), "{\"asked\":\"Label this message. Message: \\\"down\\\"\",\"answer\":\"Urgent\"}
+").unwrap();
+
+    let refused = corvid(tmp.path(), &["run", "main.cor", "--target", "interp"], &[]);
+    let out = text(&refused);
+    assert!(!refused.status.success(), "{out}");
+    assert!(out.contains("CORVID_ANSWERS=recorded") && out.contains("answers = \"recorded\""), "{out}");
+
+    let answered = corvid(tmp.path(), &["run", "main.cor", "--target", "interp"], &[("CORVID_ANSWERS", "recorded")]);
+    let out = text(&answered);
+    assert!(answered.status.success() && out.contains("Urgent"), "{out}");
+}
+
 /// First-hour audit: `corvid test` in a new project tests its entry file,
 /// as `corvid run` and `corvid check` do, with no key; outside a project it
 /// says what to pass.
