@@ -147,7 +147,8 @@ fn the_booking_page_refuses_a_clash_however_the_time_is_written() {
     assert!(first.1.contains("Booked Blue room for 2030-03-30 08:00 in Berlin"), "{first:?}");
     assert!(clash.1.contains("Blue room is already booked then by Ana"), "{clash:?}");
     assert!(later.1.contains("Booked Blue room for 2030-03-30 09:00 in Berlin"), "{later:?}");
-    assert!(nonsense.1.contains("That is not a time: tomorrow at nine"), "{nonsense:?}");
+    // The form's field is an `Instant`: text that is not one never reaches the route.
+    assert!(nonsense.0 == 400 && nonsense.1.contains("starts"), "{nonsense:?}");
     assert!(past.0 == 200, "{past:?}");
     // What is coming up, in order, without the booking in the past.
     let ana = page.find("<td>Ana</td>").expect("Ana's booking is listed");

@@ -15,7 +15,7 @@ table Booking in rooms:
 
 type NewBooking:
     room: String where len_between(1, 40)
-    starts: String
+    starts: Instant
     who: String where len_between(1, 60)
 
 calc two(n: Int) -> String:
@@ -53,6 +53,4 @@ server booking:
         return page("")
 
     route POST "/book" form NewBooking -> html:
-        return match body.starts.parse_instant():
-            Err(reason) -> page("That is not a time: " + body.starts)
-            Ok(starts) -> booked(Booking.add(body.room, starts, body.who))
+        return booked(Booking.add(body.room, body.starts, body.who))
