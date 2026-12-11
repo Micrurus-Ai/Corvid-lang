@@ -96,3 +96,31 @@ fn the_expense_tracker_numbers_its_rows_and_adds_money_exactly() {
     assert!(page.contains("<td>Food</td><td>$12.50</td>") && page.contains("<td>Travel</td><td>$48.00</td>") && page.contains("<td>Office</td><td>$0.00</td>"), "{page}");
     assert!(page.contains("<td>1</td><td>Lunch</td><td>12.50</td><td>Food</td>"), "{page}");
 }
+
+#[test]
+fn the_reading_list_summarises_a_recorded_book_and_keeps_one_it_cannot() {
+    let dir = project("reading_summaries");
+    let mut command = corvid(dir.path());
+    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+
+    let recorded = post_form(port, "/books", "title=Dune&author=Frank+Herbert");
+    let unseen = post_form(port, "/books", "title=Middlemarch&author=George+Eliot");
+    let finished = post_form(port, "/finish", "id=2");
+    let missing = post_form(port, "/finish", "id=9");
+    let page = get(port, "/");
+    let found = get(port, "/search?term=Dune");
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(recorded.0 == 200 && recorded.1.contains("Added Dune"), "{recorded:?}");
+    assert!(unseen.0 == 200 && unseen.1.contains("Added Middlemarch"), "a book no answer is recorded for is still kept: {unseen:?}");
+    assert!(finished.1.contains("Finished Middlemarch"), "{finished:?}");
+    assert!(missing.1.contains("There is no book 9"), "{missing:?}");
+    // The model's answer is a typed record: its sentence and its verdict
+    // are two fields, each shown in its own column.
+    assert!(page.contains("<td>A young noble is thrown into a desert planet's war over the spice that runs an empire.</td><td>worth reading</td><td>to read</td>"), "{page}");
+    assert!(page.contains("<td>Middlemarch</td><td>George Eliot</td><td></td><td>not summarised yet</td><td>finished</td>"), "{page}");
+    assert!(page.contains("1 still to read"), "{page}");
+    assert!(found.contains("<td>Dune</td>") && !found.contains("Middlemarch"), "{found}");
+}

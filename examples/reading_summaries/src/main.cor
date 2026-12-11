@@ -1,0 +1,85 @@
+import "std:ui" as ui
+import "std:ui" use View
+
+database library:
+    engine: sqlite
+    location: "reading.sqlite"
+
+type Summary:
+    gist: String
+    worth_reading: Bool
+
+table Book in library:
+    key id: Int numbered
+    title: String where len_between(1, 120)
+    author: String where len_between(1, 80)
+    gist: Option<String>
+    worth_reading: Option<Bool>
+    finished: Bool
+
+type NewBook:
+    title: String where len_between(1, 120)
+    author: String where len_between(1, 80)
+
+type Search:
+    term: String
+
+type Finish:
+    id: Int
+
+prompt summarize(title: String, author: String) -> Summary:
+    """
+    In one sentence, what is {title} by {author} about, and is it worth reading in full?
+    """
+
+agent add_book(input: NewBook) -> Book:
+    summary = try Some(summarize(input.title, input.author)) else None
+    return match summary:
+        Some(s) -> Book.add(input.title, input.author, Some(s.gist), Some(s.worth_reading), false)
+        None -> Book.add(input.title, input.author, None, None, false)
+
+calc verdict(book: Book) -> String:
+    return match book.worth_reading:
+        Some(true) -> "worth reading"
+        Some(false) -> "skim it"
+        None -> "not summarised yet"
+
+agent row(book: Book) -> List<View>:
+    gist = match book.gist:
+        Some(text) -> text
+        None -> ""
+    state = match book.finished:
+        true -> "finished"
+        false -> "to read"
+    return [ui.inline_text(book.id.to_string()), ui.inline_text(book.title), ui.inline_text(book.author), ui.inline_text(gist), ui.inline_text(verdict(book)), ui.inline_text(state)]
+
+agent page(notice: String, books: List<Book>) -> String:
+    rows: List<List<View>> = []
+    for book in books:
+        rows = rows + [row(book)]
+    listing = ui.table("Books", ["No.", "Title", "Author", "About", "Verdict", "State"], rows)
+    search = View(form_for("GET /search", "Search"))
+    add = View(form_for("POST /books", "Add book"))
+    finish = View(form_for("POST /finish", "Mark finished"))
+    unread = Book.where(b -> not b.finished).count()
+    return ui.page("Reading list", [ui.h1("Reading list"), ui.text(notice), search, listing, ui.text(unread.to_string() + " still to read"), add, finish])
+
+traces: none
+
+server reading:
+    route GET "/" -> html:
+        return page("", Book.all().order_by(b -> b.title).take(200))
+
+    route GET "/search" query Search -> html:
+        return page("Books matching " + query.term, Book.where(b -> b.title.contains(query.term) or b.author.contains(query.term)).order_by(b -> b.title).take(200))
+
+    route POST "/books" form NewBook -> html:
+        book = add_book(body)
+        return page("Added " + book.title, Book.all().order_by(b -> b.title).take(200))
+
+    route POST "/finish" form Finish -> html:
+        return match Book.get(body.id):
+            None -> page("There is no book " + body.id.to_string(), Book.all().order_by(b -> b.title).take(200))
+            Some(book) -> match Book.save(Book { finished: true, ..book }):
+                Ok(saved) -> page("Finished " + saved.title, Book.all().order_by(b -> b.title).take(200))
+                Err(_) -> page("Someone changed that book first", Book.all().order_by(b -> b.title).take(200))
