@@ -6,6 +6,14 @@ use std::path::{Path, PathBuf};
 
 mod old_spellings;
 
+/// `source` with every deprecated spelling rewritten to the new one, proved
+/// to be the same program; `None` when it has none. The one rewriter:
+/// `corvid fmt` and `corvid upgrade apply` both reach it here.
+pub(crate) fn respelled(source: &str) -> Result<Option<String>, String> {
+    let tokens = lex(source).map_err(|_| "the file does not lex; fix its errors first".to_string())?;
+    old_spellings::rewrite(source, &tokens)
+}
+
 pub(crate) fn run(mut files: Vec<PathBuf>, check: bool) -> Result<u8> {
     if files.is_empty() {
         crate::project_source::resolve_project_source(None)?;

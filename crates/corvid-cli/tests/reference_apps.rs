@@ -1097,7 +1097,11 @@ fn upgrade_command_reports_and_applies_source_stdlib_migrations() {
     let findings: Value =
         serde_json::from_slice(&check.stdout).expect("parse upgrade check findings");
     let findings = findings.as_array().expect("findings array");
-    assert_eq!(findings.len(), 2);
+    // The two migrations, and a third finding: the file does not compile
+    // as it stands (the split export, the legacy call), so what will stop
+    // compiling in it cannot be listed in full, and the check says so.
+    assert_eq!(findings.len(), 3);
+    assert!(findings.iter().any(|finding| finding["rule_id"].as_str() == Some("unchecked.errors")));
     assert!(findings.iter().any(|finding| {
         finding["rule_id"].as_str() == Some("syntax.pub_extern_agent_single_line")
     }));

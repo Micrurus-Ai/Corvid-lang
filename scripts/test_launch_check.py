@@ -91,6 +91,90 @@ class PagesInTheTest(unittest.TestCase):
         self.assertTrue(gate.passed, gate.detail)
 
 
+FRONT_PAGE = """# Corvid
+
+## Why developers choose Corvid
+
+**AI is part of the language.** A prompt is a typed function. Ask for a `Priority` and you get one.
+
+**Replay.** `corvid replay` runs it again. "Cannot reproduce" stops being an answer.
+
+## The same feature, two ways
+
+| | Typical stack | Corvid |
+| --- | --- | --- |
+| AI output | A string you parse | A typed value |
+
+## Status
+
+Not a claim. Nor is this.
+"""
+
+A_TEST = "crates/x/tests/prompts.rs"
+INVENTORY = f"""# Claims
+
+| Claim | Evidence |
+| --- | --- |
+| A prompt is a typed function. | `{A_TEST}::a_prompt_returns_its_type` |
+| Ask for a `Priority` and you get one. | `{A_TEST}::a_prompt_returns_its_type`; `{A_TEST}::an_enum_is_decoded` |
+| `corvid replay` runs it again. | `{A_TEST}::replay_runs_again` |
+| "Cannot reproduce" stops being an answer. | rhetoric: follows from the row above |
+| AI output: A typed value | `{A_TEST}::a_prompt_returns_its_type` |
+"""
+TESTS = "#[test]\nfn a_prompt_returns_its_type() {}\n#[test]\nfn an_enum_is_decoded() {}\nfn replay_runs_again() {}\n"
+
+
+def front_page(inventory: str = INVENTORY, tests: str = TESTS, readme: str = FRONT_PAGE) -> Path:
+    return repository({"README.md": readme, launch_check.CLAIMS: inventory, A_TEST: tests}, CLEAN_LIST)
+
+
+class FrontPageClaims(unittest.TestCase):
+    def test_the_claims_are_each_sentence_after_a_lead_and_each_row_of_the_table(self):
+        self.assertEqual(
+            launch_check.front_page_claims(FRONT_PAGE),
+            [
+                "A prompt is a typed function.",
+                "Ask for a `Priority` and you get one.",
+                "`corvid replay` runs it again.",
+                '"Cannot reproduce" stops being an answer.',
+                "AI output: A typed value",
+            ],
+        )
+
+    def test_claims_that_each_name_a_test_that_exists_pass(self):
+        gate = launch_check.gate_front_page_claims(front_page())
+        self.assertTrue(gate.passed, gate.detail)
+        self.assertIn("4 claims name tests that exist; marked as rhetoric: 1", gate.detail)
+
+    def test_a_claim_with_no_row_fails(self):
+        gate = launch_check.gate_front_page_claims(front_page(readme=FRONT_PAGE.replace("**Replay.**", "**Replay.** Every run is kept forever.")))
+        self.assertFalse(gate.passed)
+        self.assertIn("no row in docs/launch/front-page-claims.md for: Every run is kept forever.", gate.detail)
+
+    def test_a_row_the_readme_no_longer_says_fails(self):
+        gate = launch_check.gate_front_page_claims(front_page(readme=FRONT_PAGE.replace(" A prompt is a typed function.", "")))
+        self.assertFalse(gate.passed)
+        self.assertIn("has a row the README no longer says: A prompt is a typed function.", gate.detail)
+
+    def test_evidence_that_names_a_test_that_is_not_there_fails(self):
+        gate = launch_check.gate_front_page_claims(front_page(tests=TESTS.replace("fn an_enum_is_decoded", "fn an_enum_decodes")))
+        self.assertFalse(gate.passed)
+        self.assertIn("has no test `an_enum_is_decoded`, for: Ask for a `Priority` and you get one.", gate.detail)
+        gate = launch_check.gate_front_page_claims(front_page(inventory=INVENTORY.replace(A_TEST + "::replay", "crates/gone.rs::replay")))
+        self.assertIn("`crates/gone.rs` does not exist", gate.detail)
+
+    def test_a_row_with_no_evidence_or_an_unexplained_rhetoric_mark_fails(self):
+        gate = launch_check.gate_front_page_claims(front_page(inventory=INVENTORY.replace("rhetoric: follows from the row above", "rhetoric:")))
+        self.assertIn("marked rhetoric with no reason", gate.detail)
+        gate = launch_check.gate_front_page_claims(front_page(inventory=INVENTORY.replace(f"`{A_TEST}::replay_runs_again`", "see the docs")))
+        self.assertIn("`see the docs` does not name a test", gate.detail)
+
+    def test_a_front_page_with_no_claims_fails_and_says_nothing_was_checked(self):
+        gate = launch_check.gate_front_page_claims(front_page(readme="# Corvid\n\n## Renamed\n\n**Lead.** A claim.\n"))
+        self.assertFalse(gate.passed)
+        self.assertIn("nothing was checked", gate.detail)
+
+
 class Report(unittest.TestCase):
     def test_a_gate_that_did_not_run_is_not_a_pass(self):
         gate = launch_check.gate_cargo_test("every example compiles", ["-p", "x"], skip=True)

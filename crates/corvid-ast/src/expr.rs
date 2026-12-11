@@ -103,7 +103,7 @@ pub enum Expr {
         params: Vec<LambdaParam>,
         body: Box<Expr>,
         /// Where the lambda says `fn`, the spelling before `x -> ...`:
-        /// accepted for one release with a warning. `None` otherwise.
+        /// accepted with a warning for the period `docs/stability.md` gives. `None` otherwise.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deprecated_fn: Option<Span>,
         span: Span,

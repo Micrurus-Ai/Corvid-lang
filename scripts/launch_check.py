@@ -111,6 +111,95 @@ def gate_cargo_test(name: str, arguments: list[str], skip: bool) -> Gate:
     return Gate(name, True)
 
 
+CLAIMS = "docs/launch/front-page-claims.md"
+WHY_HEADING = "## Why developers choose Corvid"
+TABLE_HEADING = "## The same feature, two ways"
+
+# Where one sentence ends and the next begins: after a full stop, before a
+# capital, a quotation mark or a code span.
+SENTENCE_BREAK = re.compile(r'(?<=[.!?])\s+(?=[A-Z"`])')
+
+
+def section(text: str, heading: str) -> list[str]:
+    """The lines under `heading`, up to the next heading of the same level."""
+    lines = text.splitlines()
+    if heading not in lines:
+        return []
+    start = lines.index(heading) + 1
+    level = heading.split(" ")[0]
+    end = next((at for at in range(start, len(lines)) if lines[at].startswith(level + " ")), len(lines))
+    return lines[start:end]
+
+
+def table_rows(lines: list[str]) -> list[list[str]]:
+    """The cells of each row of a Markdown table, without its header."""
+    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines if line.strip().startswith("|")]
+    return [row for row in rows[1:] if not all(set(cell) <= set("-: ") for cell in row)]
+
+
+def front_page_claims(readme: str) -> list[str]:
+    """What the front page claims: each sentence under "Why developers
+    choose Corvid" after its paragraph's bold lead, and each row of the
+    comparison table as `Label: what Corvid does`."""
+    claims: list[str] = []
+    for line in section(readme, WHY_HEADING):
+        lead = re.match(r"\*\*[^*]+\*\*\s+", line)
+        if lead:
+            claims.extend(sentence.strip() for sentence in SENTENCE_BREAK.split(line[lead.end() :].strip()) if sentence.strip())
+    for row in table_rows(section(readme, TABLE_HEADING)):
+        if len(row) >= 3:
+            claims.append(f"{row[0]}: {row[-1]}")
+    return claims
+
+
+def claim_inventory(text: str) -> dict[str, str]:
+    """Each claim in the inventory and what is offered as its evidence."""
+    return {row[0]: row[1] for row in table_rows(text.splitlines()) if len(row) == 2}
+
+
+def evidence_problem(root: Path, evidence: str) -> str | None:
+    """Why `evidence` does not stand, or None. Evidence is one or more
+    tests, `path::test_name` separated by `;`, each of which must exist.
+    A sentence that states no fact is marked `rhetoric:` with the claims
+    it rests on."""
+    if evidence.startswith("rhetoric:"):
+        return None if evidence[len("rhetoric:") :].strip() else "marked rhetoric with no reason"
+    tests = [entry.strip().strip("`") for entry in evidence.split(";") if entry.strip()]
+    if not tests:
+        return "no evidence"
+    for entry in tests:
+        path, _, name = entry.partition("::")
+        if not name:
+            return f"`{entry}` does not name a test (`path::test_name`)"
+        if not (root / path).is_file():
+            return f"`{path}` does not exist"
+        if not re.search(rf"\bfn\s+{re.escape(name)}\b", (root / path).read_text(encoding="utf-8")):
+            return f"`{path}` has no test `{name}`"
+    return None
+
+
+def gate_front_page_claims(root: Path) -> Gate:
+    name = "every claim on the front page has evidence"
+    claims = front_page_claims((root / "README.md").read_text(encoding="utf-8"))
+    if not claims:
+        return Gate(name, False, f'README.md has no claims under "{WHY_HEADING[3:]}" or "{TABLE_HEADING[3:]}", so nothing was checked')
+    inventory_path = root / CLAIMS
+    inventory = claim_inventory(inventory_path.read_text(encoding="utf-8")) if inventory_path.is_file() else {}
+    problems = []
+    for claim in claims:
+        if claim not in inventory:
+            problems.append(f"no row in {CLAIMS} for: {claim}")
+        else:
+            problem = evidence_problem(root, inventory[claim])
+            if problem:
+                problems.append(f"{problem}, for: {claim}")
+    problems.extend(f"{CLAIMS} has a row the README no longer says: {claim}" for claim in inventory if claim not in claims)
+    if problems:
+        return Gate(name, False, f"{len(problems)} of {len(claims)} claims:\n" + "\n".join(problems))
+    rhetoric = sum(1 for claim in claims if inventory[claim].startswith("rhetoric:"))
+    return Gate(name, True, f"{len(claims) - rhetoric} claims name tests that exist; marked as rhetoric: {rhetoric}")
+
+
 def not_built(name: str, why: str) -> Gate:
     return Gate(name, False, why)
 
@@ -131,10 +220,7 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
             ["-p", "corvid-cli", "--test", "readme_example_runs", "--test", "first_run_offline"],
             skip_tests,
         ),
-        not_built(
-            "every claim on the front page has evidence",
-            "docs/meta/launch-claim-audit.md was written for the old front page; this gate is not built yet (launch check, slice 4)",
-        ),
+        gate_front_page_claims(root),
         not_built("the playground loads its examples", "the playground is not built (market readiness, item 48)"),
     ]
 

@@ -766,8 +766,9 @@ impl<'a> Parser<'a> {
         Ok(Expr::Lambda { params, body: Box::new(body), deprecated_fn: None, span })
     }
 
-    /// `fn (x) -> expr`, the spelling before `x -> expr`: accepted for
-    /// one release with a warning that points at the keyword.
+    /// `fn (x) -> expr`, the spelling before `x -> expr`: accepted with a
+    /// warning that points at the keyword, for the period
+    /// `docs/stability.md` gives.
     fn parse_lambda_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.peek_span();
         self.bump(); // `fn`

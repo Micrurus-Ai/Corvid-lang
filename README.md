@@ -71,15 +71,15 @@ No API key needed. New projects run on recorded AI answers until you plug in a r
 
 **Every AI run can be replayed exactly.** Corvid records model calls, tool calls, time and randomness. `corvid replay` runs a production bug again, step for step, without calling the model. "Cannot reproduce" stops being an answer.
 
-**Know the cost before you run it.** The compiler calculates the worst-case AI spend of every function. Set a budget, and code that could break it does not compile.
+**Know the cost before you run it.** The compiler works out the worst-case AI spend of a function from your models' prices and token limits. Set a budget, and code that would exceed it does not compile. Where no limit is declared, the budget is enforced as the program runs.
 
-**Clients for free.** Corvid generates a typed TypeScript client and Python, Swift and Kotlin SDKs from your code, one command each. They cannot drift from the server.
+**Clients for free.** Corvid generates a typed TypeScript client, and typed models for Python, Swift and Kotlin, from your code, one command each. Change the server and Corvid lists every caller the change breaks.
 
 **Testing built in.** Tests, mocks, fixtures and AI evaluations are language features. A recorded production run can become a test.
 
-**Errors that teach.** When something is wrong, Corvid shows the line, explains why, and suggests the exact fix.
+**Errors that teach.** When something is wrong, Corvid shows the line and explains why. Where it knows the fix, it gives you the line to paste.
 
-**Safe to hand to AI agents.** People and agents use the same typed actions. An irreversible operation needs an explicit `approve`, and untrusted text cannot reach it. Both are checked when you compile, not discovered in production.
+**Safe to hand to AI agents.** People and agents use the same typed actions. An operation you mark `dangerous` needs an explicit `approve`, and untrusted text cannot reach it. Both are checked when you compile, not discovered in production.
 
 ## The same feature, two ways
 

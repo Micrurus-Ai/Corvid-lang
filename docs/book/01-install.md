@@ -59,7 +59,7 @@ Set `CORVID_VERSION` to the release tag you want and rerun the same installer.
 Use an earlier tag to roll back. Both the download and the source fallback
 for a pinned version use the requested tag. Run `corvid --version` afterward.
 
-From the project directory, run `corvid upgrade check .` with the newly installed CLI to scan for known migrations, then run the application's tests. For a project that embeds Corvid libraries, the migration guide also shows how to compare the guarantees in two versions. [Upgrade and migration guide](../meta/upgrade-migrations.md)
+From the project directory, run `corvid upgrade check .` with the newly installed CLI. It lists every line that a later release will stop compiling, by file and line, and says which ones `corvid upgrade apply` rewrites for you; a project with nothing listed is ready for the next release. Then run the application's tests. For a project that embeds Corvid libraries, the migration guide also shows how to compare the guarantees in two versions. [Upgrade and migration guide](../meta/upgrade-migrations.md)
 
 The installer stages a candidate under `CORVID_HOME` and runs its version
 command before replacing package files. A failed download and source build
