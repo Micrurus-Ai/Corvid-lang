@@ -57,7 +57,7 @@ agent finish_recommendation(shelf: Shelf, number: Int) -> Result<Recommendation,
         Suggest(title) -> suggestion_result(shelf, title, number, context)
         Lookup(_) -> Err("The model reached its lookup limit.")
 
-fn suggestion_result(shelf: Shelf, title: String, number: Int, context: String) -> Result<Recommendation, String>:
+calc suggestion_result(shelf: Shelf, title: String, number: Int, context: String) -> Result<Recommendation, String>:
     if title.trim() == "":
         return Err("The suggested title was empty.")
     return Ok(Recommendation(BookSuggestion(shelf, title), number, context))
