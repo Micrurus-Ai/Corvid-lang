@@ -155,3 +155,36 @@ fn the_booking_page_refuses_a_clash_however_the_time_is_written() {
     assert!(ana < ben, "{page}");
     assert!(!page.contains("<td>Old</td>"), "{page}");
 }
+
+#[test]
+fn the_notes_answer_with_the_note_they_came_from() {
+    let dir = project("notes_with_answers");
+    // A stand-in for a live model that answers by quoting the note. An
+    // answer cannot be recorded for this prompt yet (the breadth test's
+    // finding 20), so the example needs a model.
+    let mut command = corvid(dir.path());
+    command
+        .args(["serve", "--listen", "127.0.0.1:0"])
+        .env("CORVID_ANSWERS", "live")
+        .env("CORVID_MODEL", "stand-in-model")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": "The dentist appointment is on Tuesday at 3pm."}"#)
+        .stderr(Stdio::null());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+
+    let kept = post_form(port, "/notes", "text=The+dentist+appointment+is+on+Tuesday+at+3pm.");
+    let other = post_form(port, "/notes", "text=The+car+insurance+renews+in+March.");
+    let ask = |about: &str| serve_support::request(port, "GET", &format!("/ask?about={about}&question=When+is+my+appointment%3F"), "", &[]).expect("the request completes");
+    let (status, _, answered) = ask("dentist");
+    let (_, _, nothing) = ask("holiday");
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(kept.1.contains("Kept note 1") && other.1.contains("Kept note 2"), "{kept:?} {other:?}");
+    assert_eq!(status, 200, "{answered}");
+    assert_eq!(answered["ok"]["value"], "The dentist appointment is on Tuesday at 3pm.", "{answered}");
+    // The answer names the note it came from, and only that one.
+    let sources: Vec<&str> = answered["ok"]["sources"].as_array().expect("sources").iter().filter_map(|source| source["name"].as_str()).collect();
+    assert!(sources.contains(&"Note[1]") && !sources.contains(&"Note[2]"), "{sources:?}");
+    assert_eq!(nothing["err"], "No note mentions holiday", "{nothing}");
+}

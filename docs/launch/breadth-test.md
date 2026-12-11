@@ -12,7 +12,7 @@ Built with Corvid 0.2.2 at `main`.
 | Task board with an assistant | Works as `corvid new board` makes it; cannot add a card | 6 |
 | Reading list with summaries | Works | 4 |
 | Room bookings | Works, with one workaround | 4 |
-| Notes with questions answered from them | Not started | |
+| Notes with questions answered from them | Works with a model; cannot run without one | 5 |
 | A small API with background work | Not started | |
 
 ## 1. Expense tracker
@@ -108,3 +108,25 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 19. **Two spellings for a set of options.** The types chapter opens with `choice`; other pages and my first three applications use the older `type` with `|`. Both work. I used the old one for three applications before the board showed me the new one.
 
 **Not tried.** Dragging a card, which needs a browser. A second person signed in at once. A real assistant; I sent its requests by hand.
+
+## 5. Notes with answers
+
+[`examples/notes_with_answers`](../../examples/notes_with_answers/src/main.cor), 49 lines: a `grounded` table of notes, a prompt that answers a question from the notes that mention a word and `cites` them strictly, a page to keep notes, and a route that returns the answer with its sources.
+
+**What worked, first time.** The whole program compiled on the first try. With a model, the answer comes back as `{"value": ..., "sources": [...]}` naming `Note[1]`, the note it quoted, and not the note it did not use. A question about a word no note has is answered by the program. A row read from a `grounded` table was grounded with no further work.
+
+**What stopped me.**
+
+20. **An answer cannot be recorded for a prompt that reads a grounded table, so this application cannot run without a key.** The question the prompt asks includes each note's provenance, with the millisecond it was read: `{"sources":[{"kind":"retrieval","name":"Note[1]","timestamp_ms":1797014495197}],"value":{...}}`. That number is different on every request. I pasted the exact line the missing-answer message told me to paste, asked again, and was told again that no answer was recorded. *This is a bug, not a gap: the message tells the author to do something that cannot work.*
+21. **The model is sent that provenance.** The source names and timestamps are part of the prompt's text, so the model reads, and is billed for, bookkeeping it has no use for.
+22. **An answer that quotes nothing cannot be handled.** When the model's reply does not use the notes, the request ends in HTTP 500: "citation verification failed". `try ... else` around the call does not catch it, though it catches a model that is down. An application that asks questions of documents will meet this on ordinary days.
+
+**What was missing.**
+
+23. **The program cannot read an answer's sources.** They reach a caller as JSON. I found no way to write "from note 1" on a page: the grounded chapter lists the methods that would do it under "Planned", and in the same chapter says one of them (`unwrap_discarding_sources()`) exists.
+
+**What was rough.**
+
+24. **The answer is JSON and the rest is pages.** Because of 23, asking is a link that returns JSON while keeping a note is a form that returns a page.
+
+**Not tried.** A real model. Search by meaning, which needs an embedding model. Streaming the answer.
