@@ -123,7 +123,7 @@ fields carries the bound value. Use the typed constructors —
 NEVER construct `DbParam` positionally with an arbitrary
 `value_kind`:
 
-```corvid
+```corvid-fragment
 db_param_int(42)            # value_kind = "Int",    int_value    = 42
 db_param_float(3.14)        # value_kind = "Float",  float_value  = 3.14
 db_param_text("hello")      # value_kind = "String", string_value = "hello"
@@ -144,7 +144,7 @@ The load-bearing structural property: SQL injection is
 prevented by the language's type system + the runtime's
 binding path, not by escaping or sanitisation.
 
-```corvid
+```corvid-fragment
 # This is SAFE — the attack string is bound as TEXT data:
 db_execute(handle, "INSERT INTO users(email) VALUES (?)",
     [db_param_text("'; DROP TABLE users; --")])

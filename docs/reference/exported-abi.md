@@ -16,7 +16,7 @@ locate and call it directly.
 Without at least one `pub extern "c"` agent in your source, the build
 refuses:
 
-```
+```text
 error: library targets (cdylib / staticlib) need at least one
        `pub extern "c"` agent — the C-ABI entry point the linker
        exports.
@@ -107,7 +107,12 @@ When a struct parameter or return uses the JSON wire:
 
 ## Worked example — scalar boundary
 
-```corvid
+<!-- corvid-context classify-score
+agent classify_score(applicant_id: String, balance: Float) -> Float:
+    return balance
+-->
+
+```corvid in classify-score
 @budget($0.50)
 @trust(human_required)
 pub extern "c"
