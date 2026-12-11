@@ -35,6 +35,7 @@ pub(crate) fn approval_summary_value(s: &approvals_cmd::ApprovalSummary) -> serd
         "id": s.id,
         "status": s.status,
         "action": s.action,
+        "arguments": s.arguments,
         "target_kind": s.target_kind,
         "target_id": s.target_id,
         "required_role": s.required_role,

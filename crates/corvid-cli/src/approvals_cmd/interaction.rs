@@ -75,7 +75,7 @@ pub fn run_approvals_delegate(args: ApprovalsDelegateArgs) -> Result<ApprovalSum
             args.reason.as_deref(),
         )
         .map_err(|e| anyhow!("delegate: {e}"))?;
-    Ok(summarise(record))
+    summarise(&approvals, record)
 }
 
 #[derive(Debug, Clone)]
@@ -180,7 +180,7 @@ pub fn run_approvals_batch(args: ApprovalsBatchArgs) -> Result<ApprovalsBatchOut
             }
         }
         match approvals.approve(id, &args.tenant_id, &actor, args.reason.as_deref()) {
-            Ok(record) => approved.push(summarise(record)),
+            Ok(record) => approved.push(summarise(&approvals, record)?),
             Err(e) => failed.push(BatchFailure {
                 approval_id: id.clone(),
                 reason: format!("{e}"),
