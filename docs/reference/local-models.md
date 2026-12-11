@@ -2,7 +2,7 @@
 
 A Corvid program runs a model file in-process, with no Python and no network. The model's inputs and outputs are typed from the file, so a tensor of the wrong shape is a compile error. Every call is traced with the file's identity, so a replay answers it without loading the model.
 
-```corvid
+```corvid-fragment
 import model "models/scorer.onnx" hash:sha256:"9f2c…" as scorer effects: local_inference
 
 effect local_inference:
@@ -61,7 +61,7 @@ A call takes one tensor per input the file declares, in the file's order, and re
 
 **A model with several outputs** returns one record, `scorer.Outputs`, with a field per output, named and typed as the file declares them. The model runs once:
 
-```corvid
+```corvid-fragment
 import model "models/detector.onnx" as detector effects: local_inference
 
 agent boxes(image: Tensor<Float32, [1, 3, 640, 640]>) -> Tensor<Float32, [n, 4]>:
@@ -73,7 +73,7 @@ agent boxes(image: Tensor<Float32, [1, 3, 640, 640]>) -> Tensor<Float32, [n, 4]>
 - `to_json()` writes it as an object with a field per output, each in a tensor's JSON form.
 - An output whose name in the file is not a plain Corvid name, such as `onnx::Gemm_12`, `output.1` or a keyword, is named on the import, one line per output:
 
-  ```corvid
+```corvid-fragment
   import model "models/detector.onnx" as detector effects: local_inference:
       output "onnx::Gemm_12" as boxes
       output "output.1" as scores
@@ -104,7 +104,7 @@ A native build (`corvid build`, or `corvid run` choosing the native tier) calls 
 
 ## Using a tokenizer
 
-```corvid
+```corvid-fragment
 import model "models/tokenizer.json" as tok
 
 agent fits(question: String) -> Bool:
@@ -124,7 +124,7 @@ agent fits(question: String) -> Bool:
 
 ## Answering prompts with a local language model
 
-```corvid
+```corvid-fragment
 import model "models/qwen2.5-0.5b-instruct-q4_k_m.gguf" as local_chat effects: local_inference
 
 effect local_inference:
@@ -163,7 +163,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
 
 ## Transcribing speech
 
-```corvid
+```corvid-fragment
 import model "models/whisper-base" hash:sha256:"…" as listen effects: local_inference
 
 type VoiceNote:
@@ -190,7 +190,7 @@ A Whisper model is a Hugging Face model folder: `config.json` (with `"model_type
 
 The same program can send the recording to a provider instead, by declaring the model it uses:
 
-```corvid
+```corvid-fragment
 effect transcription_call:
     cost: $0.006
 
@@ -241,7 +241,7 @@ agent read_aloud(text: String) -> Bytes:
 
 **Serving it to a page.** A route that answers `-> audio <format>` sends the raw bytes with the format's media type, so an `<audio>` element can play a GET route directly, or a page can keep the `Blob` a POST returns:
 
-```corvid
+```corvid-fragment
 route post "/notes/read" body Note -> audio mp3 requires authenticated:
     return narrator.speak(body.text)
 ```
@@ -279,7 +279,7 @@ Narrowed for now: OpenAI is the one provider and one image per call. Native buil
 
 ## Embedding with a local model
 
-```corvid
+```corvid-fragment
 import model "models/all-MiniLM-L6-v2" hash:sha256:"…" as minilm effects: local_inference
 
 table Passage:
@@ -305,7 +305,7 @@ Narrowed for now: CPU only, through tract. Native builds embed too, with the mod
 
 ## Reranking search results
 
-```corvid
+```corvid-fragment
 import model "models/ms-marco-MiniLM-L-6-v2" hash:sha256:"…" as ranker effects: local_inference
 
 agent best(question: String) -> List<Grounded<Ranked<Chunk>>>:

@@ -40,14 +40,14 @@ lines into one logical line. This works in two contexts:
 **Outside any string**, e.g. between adjacent tokens or
 expressions:
 
-```corvid
+```corvid-fragment
 agent main() -> Bool: \
     return true
 ```
 
 is lexically equivalent to
 
-```corvid
+```corvid-fragment
 agent main() -> Bool: return true
 ```
 
@@ -57,7 +57,7 @@ No structural `Newline` or `Indent` is emitted at the join.
 plus newline plus leading whitespace is consumed, joining the two
 physical lines into one logical string:
 
-```corvid
+```corvid-fragment
 return "first part \
         second part"
 ```

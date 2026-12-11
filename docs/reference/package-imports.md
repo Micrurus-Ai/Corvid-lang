@@ -3,13 +3,13 @@
 Corvid package imports are designed as content-addressed trust boundaries.
 The source program names a semantic package URI:
 
-```corvid
+```corvid-fragment
 import "corvid://@anthropic/safety-baseline/v2.3" as safety
 ```
 
 In a project with `corvid.toml`, a development run can resolve an exact-version import on first use. For example:
 
-```corvid
+```corvid-fragment
 import "corvid://@corvid/ui/v0.0.1" as ui
 
 agent main() -> String:

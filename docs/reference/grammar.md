@@ -26,7 +26,7 @@ continuation rules described in
 
 ## Notation
 
-```
+```text
 A ::= B C       — sequence
 A ::= B | C     — alternative
 A*              — zero or more
@@ -1038,7 +1038,9 @@ An integer callback has a pure function body and returns the next state. A lifec
 
 ### Browser state bindings
 
-```corvid
+```corvid interp
+import "std:ui" as ui
+
 public type Dimensions:
     width: Int where between(1, 800)
     height: Int where between(1, 600)
@@ -1079,7 +1081,7 @@ Inside an indented child list, `if state.field == Variant:` takes one or more in
 
 At a line boundary, a function name followed by a colon takes an indented block of one or more child expressions. Corvid evaluates the children in source order and passes them as a single list argument. Each child occupies its own logical line. A child can itself be a block call. The ordinary function signature determines the element and result types.
 
-```corvid
+```corvid-fragment
 controls = ui.grid:
     ui.field("Agent name", bind settings.name)
     ui.checkbox("Enabled", bind settings.enabled)

@@ -692,16 +692,28 @@ Non-scope: nested schema shapes fall back to one `args_json` parameter, stated i
 
 OWASP's #1 LLM risk, caught by the type system instead of runtime hope. An effect declared `data: untrusted` marks its results — retrieved documents, user messages, untrusted MCP output — as `Tainted<T>`. Taint is contagious: concatenation preserves it, and a prompt that reads tainted content produces tainted output (the LLM read attacker-controlled text). `Tainted<T>` is never assignable to `T`, and passing it to an approval-requiring call (a `dangerous` tool, or one at supervisor/human trust) is a **compile error**.
 
-```corvid-error
+```corvid-error E0115
 effect web_content:
     data: untrusted
 
 tool fetch_page(url: String) -> String uses web_content
+
+effect llm_call:
+    cost: $0.01
+
+prompt extract_recipient(page: String) -> String uses llm_call:
+    "Who should be paid, according to {page}?"
+
+effect send_money:
+    trust: human_required
+    reversible: false
+
 tool pay(recipient: String, amount: Float) -> String dangerous uses send_money
 
 agent assistant(url: String) -> String:
     page = fetch_page(url)
-    recipient = extract_recipient(page)   # Tainted<String>
+    recipient = extract_recipient(page)   # tainted: the model read the page
+    approve Pay(recipient, 100.0)
     return pay(recipient, 100.0)          # error: untrusted content
                                           # cannot parameterize pay
 ```

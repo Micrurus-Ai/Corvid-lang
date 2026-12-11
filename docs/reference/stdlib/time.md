@@ -58,7 +58,7 @@ B06 adds two exact types. `Instant` is a point on the UTC timeline,
 to the nanosecond, from 0001-01-01 to 9999-12-31. `Duration` is an
 exact length of elapsed time. Read the clock with `time_now()`:
 
-```corvid
+```corvid interp
 import "std:time" use time_now
 
 agent wait_report(started: Instant) -> String:

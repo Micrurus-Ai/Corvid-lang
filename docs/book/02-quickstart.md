@@ -148,7 +148,7 @@ declaration is the compile-time approve gate; the effect's `trust:`
 dimension records the trust tier the call carries (it feeds
 `@trust(...)` constraints and runtime approval routing):
 
-```corvid-error
+```corvid-error E0101
 effect llm_call:
     cost: $0.005
     latency: medium
