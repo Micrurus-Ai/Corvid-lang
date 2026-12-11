@@ -94,7 +94,7 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 
 **What stopped me, or would stop a visitor.**
 
-14. **The steps `corvid new board` prints end in a command that fails.** Its last line is `corvid serve src/main.cor`, which stops: "missing OAuth client id for provider `google`". The error does say to add `--dev-sign-in`, and the project's README has the right command; the printed steps do not.
+14. **The steps `corvid new board` prints end in a command that fails.** Its last line is `corvid serve src/main.cor`, which stops: "missing OAuth client id for provider `google`". The error does say to add `--dev-sign-in`, and the project's README has the right command; the printed steps do not. **Fixed 2026-12-11:** the printed steps end in `corvid serve --dev-sign-in` and the address to sign in at, and a test runs every printed step.
 15. **Signed out, the page is a dead end.** A browser is shown "Unauthorized, authentication required" and a link "Back" that leads to the same page. Nothing says where to sign in. (Market readiness, item 109.)
 16. **The board cannot add a card.** It is seeded with two by running the program once, with their numbers written in the source. A task board a person cannot add a task to is not one they will keep open. The demo's first beat (a goal becomes cards) needs this, and the numbered key now makes it one line. **Fixed 2026-12-11:** the starter has an `add_card` action and an editor's form for it, and the table numbers the cards.
 

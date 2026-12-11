@@ -5,9 +5,9 @@ Create this project with `corvid new board`. Drag a card onto a column, or press
 From this directory, initialize the example and serve it. To try it on your own computer with no identity provider, use the development sign-in:
 
 ```sh
-corvid migrate up --database board.sqlite
+corvid migrate up
 corvid run src/main.cor --target interp
-corvid serve src/main.cor --dev-sign-in
+corvid serve --dev-sign-in
 ```
 
 Open `http://127.0.0.1:8080/auth/dev`, type a name and tick `editor`. The flag works only on this computer and stores no users; see [trying an app locally](https://github.com/Micrurus-Ai/Corvid-lang/blob/main/docs/guides/auth.md#trying-an-app-locally-corvid-serve---dev-sign-in). To serve it for other people, set `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`, run `corvid serve src/main.cor`, and invite each person.
