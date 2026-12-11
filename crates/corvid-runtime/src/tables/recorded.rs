@@ -98,7 +98,14 @@ impl Runtime {
             .await?;
         let outcome = checked_write_outcome(table.name, "add", &outcome)?;
         if let Ok(row) = &outcome {
-            self.wrote(table, stored_revision(table, row));
+            // The row's key as live subscriptions name it: the key
+            // fields' public JSON as a compact array, here one number.
+            let key = table.columns.iter().position(|column| table.keys.first() == Some(column)).and_then(|at| match row.get(at) {
+                Some(DbValue::Integer(number)) => Some(format!("[{number}]")),
+                _ => None,
+            });
+            let named = TableRef { row_key: key.as_deref(), ..*table };
+            self.wrote(&named, stored_revision(table, row));
         }
         Ok(outcome)
     }

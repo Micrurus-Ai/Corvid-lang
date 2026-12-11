@@ -96,6 +96,13 @@ impl<'a> Checker<'a> {
                 "the key has several fields, and a numbered key stands alone"
             } else if !is_int {
                 "a numbered key is an `Int`"
+            } else if self.table_has_sealed_column(table) {
+                // Narrowing: a `Secret` column is sealed to its row's key,
+                // which a numbered row does not have until it is stored.
+                "a table with `Secret` columns cannot number its rows yet"
+            } else if self.table_is_on_postgres(table) {
+                // Narrowing: built for SQLite first.
+                "a numbered key is not built for PostgreSQL yet; it works on SQLite"
             } else {
                 continue;
             };
@@ -103,6 +110,22 @@ impl<'a> Checker<'a> {
                 TypeErrorKind::TableNumberedMisplaced { table: table.name().name.clone(), field: field.name.clone(), why: why.into() },
                 field.span,
             ));
+        }
+    }
+
+    fn table_has_sealed_column(&mut self, table: &TableDecl) -> bool {
+        table
+            .declared_fields()
+            .iter()
+            .any(|field| crate::table_columns::is_sealed_column(&self.type_ref_to_type(&field.ty)))
+    }
+
+    fn table_is_on_postgres(&self, table: &TableDecl) -> bool {
+        let modules = self.module_resolution;
+        let imported = |database: &str| modules.and_then(|m| crate::table_ops::imported_database(m, None, database));
+        match crate::table_ops::table_placement_with(self.file, &table.name().name, &imported) {
+            crate::table_ops::TablePlacement::In(database) => database.engine.as_ref().is_some_and(|engine| engine.name == "postgres"),
+            _ => false,
         }
     }
 
