@@ -6,7 +6,7 @@ Run from the repository:
 
 It prints each gate with `ok` or `FAIL` and why, and exits non-zero if any
 gate does not pass. A gate that cannot pass yet fails by name; none is
-skipped quietly. `--skip-tests` leaves out the two gates that run cargo,
+skipped quietly. `--skip-tests` leaves out the gates that run cargo,
 and says so: a gate that did not run is not a pass.
 """
 
@@ -121,7 +121,16 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
         gate_pages_in_the_test(root),
         gate_cargo_test("every example in the checked pages compiles", ["-p", "corvid-driver", "--test", "book_snippets_compile"], skip_tests),
         gate_cargo_test("every tour topic plays to the end", ["-p", "corvid-cli", "--test", "tour_plays"], skip_tests),
-        not_built("the README's first example runs with one command and no credentials", "this gate is not built yet (launch check, slice 3)"),
+        # Two claims on the front page. The lead example is run with the
+        # README's own commands and its replies compared with the ones the
+        # README prints, a stand-in answering for the model the README says
+        # it needs. The one-minute start (`corvid new`, `corvid run`) is
+        # run with every provider key removed.
+        gate_cargo_test(
+            "the README's example runs as written, and a new project runs with no key",
+            ["-p", "corvid-cli", "--test", "readme_example_runs", "--test", "first_run_offline"],
+            skip_tests,
+        ),
         not_built(
             "every claim on the front page has evidence",
             "docs/meta/launch-claim-audit.md was written for the old front page; this gate is not built yet (launch check, slice 4)",
