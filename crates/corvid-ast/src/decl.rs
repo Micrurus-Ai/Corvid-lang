@@ -1743,6 +1743,12 @@ pub struct TableDecl {
     /// the row's table and key as its source. Declared, never inferred.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grounded: bool,
+    /// `key id: Int numbered`: the fields marked `numbered`, which the
+    /// table gives each new row the next number for (a key the table
+    /// numbers; `docs/proposals/a-key-the-table-numbers.md`). The checker
+    /// holds this to one field, the table's only key, of type `Int`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbered: Vec<Ident>,
 }
 
 /// One `renamed from` clause: the declared field and the name its
@@ -1765,6 +1771,22 @@ impl TableDecl {
     pub fn declared_fields(&self) -> &[Field] {
         let fields = &self.record.fields;
         &fields[..fields.len().saturating_sub(1)]
+    }
+
+    /// The key the table numbers, when it has one and the declaration is
+    /// one the checker accepts: a single `Int` key marked `numbered`.
+    pub fn numbered_key(&self) -> Option<&Ident> {
+        match (self.keys.as_slice(), self.numbered.as_slice()) {
+            ([key], [numbered]) if key.name == numbered.name => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The fields `Table.add(...)` takes, in the order declared: every
+    /// declared field but the numbered key.
+    pub fn added_fields(&self) -> Vec<&Field> {
+        let numbered = self.numbered_key().map(|key| key.name.as_str());
+        self.declared_fields().iter().filter(|field| Some(field.name.name.as_str()) != numbered).collect()
     }
 }
 
