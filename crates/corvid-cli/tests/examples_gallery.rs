@@ -188,3 +188,29 @@ fn the_notes_answer_with_the_note_they_came_from() {
     assert!(sources.contains(&"Note[1]") && !sources.contains(&"Note[2]"), "{sources:?}");
     assert_eq!(nothing["err"], "No note mentions holiday", "{nothing}");
 }
+
+#[test]
+fn the_text_api_computes_its_statistics_through_a_python_library() {
+    let dir = project("text_statistics");
+    let mut command = corvid(dir.path());
+    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+
+    let empty = serve_support::request(port, "GET", "/stats", "", &[]).expect("answers").2;
+    let posted: Vec<_> = ["one two three", "a b c d e", "hello"]
+        .iter()
+        .map(|body| serve_support::request(port, "POST", "/texts", &serde_json::json!({ "body": body }).to_string(), &[]).expect("answers"))
+        .collect();
+    let refused = serve_support::request(port, "POST", "/texts", r#"{"body":""}"#, &[]).expect("answers");
+    let stats = serve_support::request(port, "GET", "/stats", "", &[]).expect("answers").2;
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(empty, serde_json::json!({"texts": 0, "mean_words": 0.0, "median_words": 0.0}));
+    // Each text is numbered by the table and stored with its word count.
+    assert_eq!(posted[1].2["id"], 2, "{:?}", posted[1]);
+    assert_eq!(posted[1].2["words"], 5, "{:?}", posted[1]);
+    assert_eq!(refused.0, 400, "an empty body breaks the field's rule: {refused:?}");
+    // 3, 5 and 1 words: Python's `statistics.mean` and `statistics.median`.
+    assert_eq!(stats, serde_json::json!({"texts": 3, "mean_words": 3.0, "median_words": 3.0}));
+}

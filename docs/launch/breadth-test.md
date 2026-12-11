@@ -13,7 +13,7 @@ Built with Corvid 0.2.2 at `main`.
 | Reading list with summaries | Works | 4 |
 | Room bookings | Works, with one workaround | 4 |
 | Notes with questions answered from them | Works with a model; cannot run without one | 5 |
-| A small API with background work | Not started | |
+| A small API with background work | Works; found a schedule that never runs | 3 |
 
 ## 1. Expense tracker
 
@@ -130,3 +130,20 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 24. **The answer is JSON and the rest is pages.** Because of 23, asking is a link that returns JSON while keeping a note is a form that returns a page.
 
 **Not tried.** A real model. Search by meaning, which needs an embedding model. Streaming the answer.
+
+## 6. Text statistics: an API, a Python library, a scheduled job
+
+[`examples/text_statistics`](../../examples/text_statistics/src/main.cor), 58 lines: a JSON API over two numbered tables, statistics computed by Python's `statistics` module through a typed import, and a job scheduled every minute that stores a rollup.
+
+**What worked, first time.** The Python import: `stats.mean(counts)` and `stats.median(counts)` returned typed `Float`s on the first run, with nothing installed beyond Python. JSON in and out with the row's own type as the response. An empty body refused by the field's rule. The compiler warned, unasked, that a schedule runs only under the scheduler and named the command.
+
+**What stopped me.**
+
+25. **A schedule declared `missed: skip` never runs. This is a wrong result.** With `schedule "* * * * *" ... missed: skip`, I ran `corvid schedule run` across two minute boundaries: the schedule's last-fire time advanced, no job was queued, nothing ran, and nothing was printed. The same schedule with `missed: run once` queued a job on the minute, which ran and stored its rollup. It looks as though the run that is due is itself counted as missed, since the scheduler notices it some milliseconds after the minute. The jobs guide's own example, a daily brief, is declared `missed: skip`. *Seen in two runs with `skip` and one with `run once`; I have not read the scheduler's code.*
+26. **A program cannot start background work itself.** A route cannot say "do this later" and answer at once. Jobs start from a `schedule` or from the command line (`corvid jobs enqueue`); the guide says source-level forms come later. "Accept the upload, process it in the background" is the commonest reason an API has jobs at all.
+
+**What was rough.**
+
+27. **The scheduler says nothing when it decides not to run something.** With finding 25, a minute passed in silence. A line per tick that skipped a fire, and why, would have shown the fault at once.
+
+**Not tried.** A job that fails and is retried. The job runner with several workers. A Python library that is not in the standard library.
