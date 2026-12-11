@@ -112,10 +112,28 @@ to `T`, and passing it to an approval-requiring call (a `dangerous`
 tool, or one whose trust tier is `supervisor_required` /
 `human_required`) is a **compile error**:
 
-```corvid-error
+```corvid-error E0115
+effect web_content:
+    data: untrusted
+
+tool fetch_page(url: String) -> String uses web_content
+
+effect llm_call:
+    cost: $0.01
+
+prompt extract_recipient(page: String) -> String uses llm_call:
+    "Who should be paid, according to {page}?"
+
+effect send_money:
+    trust: human_required
+    reversible: false
+
+tool pay(recipient: String, amount: Float) -> String dangerous uses send_money
+
 agent assistant(url: String) -> String:
     page = fetch_page(url)
-    recipient = extract_recipient(page)   # Tainted<String>
+    recipient = extract_recipient(page)   # tainted: the model read the page
+    approve Pay(recipient, 100.0)
     return pay(recipient, 100.0)          # error: untrusted content
                                           # cannot parameterize pay
 ```
@@ -160,7 +178,7 @@ What untrusted content may not do is decide **whether** a dangerous
 call runs. Every argument below is trusted, yet whoever writes the page
 chooses whether the payment happens, so the compiler refuses it:
 
-```corvid-error
+```corvid-error E0119
 effect web_content:
     data: untrusted
 
