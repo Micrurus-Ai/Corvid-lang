@@ -1,6 +1,6 @@
 # The launch check
 
-Market readiness, item 42. Status: proposed; the first slice is built, the rest are below.
+Market readiness, item 42. Status: decided, being built; slices 1, 2 and 5 are done.
 
 ## The problem
 
@@ -44,9 +44,11 @@ A gate that cannot pass yet fails, by name. The check never skips one quietly.
 - **The second gate is the one that would have caught today's findings.** A page with examples that is not compiled is a failure, so a new page cannot be added outside the test.
 - **It does not block merges.** It is run on release branches and by the release workflow.
 
-## To decide (owner)
+## Decided by the owner
 
-**Whether a failing gate stops the release workflow, or only reports.** Stopping is the point of a gate. But two gates fail today for reasons that are plans, not bugs (the claim inventory, the playground), so a hard stop means no release until both are done or the owner removes a gate from the list in source, with the reason beside it.
+**A failing gate stops a release** (2026-12-10). The release workflow runs the check, and a stable or beta tag is published only when every gate passes. To release before a gate can pass, the gate is removed in `scripts/launch_check.py` with the reason beside it, in a change a reviewer sees.
+
+Nightlies are built from `main` every day as prereleases and are not held to the check; holding them would stop nightlies until the last gate is built.
 
 ## Slices
 
@@ -54,7 +56,7 @@ A gate that cannot pass yet fails, by name. The check never skips one quietly.
 2. The command with the first four gates, and a test that the "pages outside the test" gate fails when a page is left out.
 3. The README's first example run from a clean directory.
 4. The claim inventory rewritten for the current front page, and its gate.
-5. Wiring into the release workflow, as the owner decides.
+5. Wiring into the release workflow: a `launch-check` job that `publish` needs.
 
 ## Not in this proposal
 
