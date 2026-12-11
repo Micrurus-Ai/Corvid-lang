@@ -81,6 +81,12 @@ impl<'ir> Interpreter<'ir> {
                     None => Value::OptionNone,
                 }
             }
+            // Work in progress (a key the table numbers): the checker types
+            // `add`; running it needs the database layer to store a row
+            // without its key and hand back the number it was given, in
+            // one statement. Until that is built this refuses by name, and
+            // the branch is not merged.
+            TableOp::Add => return Err(fail(format!("`{}.add` is not built yet: the table cannot number a row until the database layer returns the number it assigned", table.name))),
             TableOp::Insert | TableOp::Save | TableOp::Delete => {
                 // A write takes a grounded row where it takes a row: the
                 // row's source is that very row, so nothing is laundered
