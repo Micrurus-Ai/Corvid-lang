@@ -13,4 +13,4 @@
 
 **Proof.** `closed_pipe` runs the real `corvid` with the reading end of its output closed before it prints: `--help`, `migrate status` and `tour --list` end with no panic; `migrate up` ends with no panic and the migration is applied. Run with the hook switched off, both tests fail with the panic; with it on, both pass. `is_closed_pipe` has a unit test for what is and is not matched.
 
-**Not tested here.** Windows: the two error numbers are matched from the documented messages and run only in CI's Windows job, through the same test. A server whose log reader leaves is unchanged and not tested.
+**Not tested, here or in CI.** Windows. The two Windows error numbers are matched from the documented messages, and no CI job runs the command line's tests on Windows, so on Windows this is unproven: if the messages differ, the old panic is what remains. A server whose log reader leaves is unchanged and not tested.
