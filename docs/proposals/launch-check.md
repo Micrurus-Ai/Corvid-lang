@@ -8,10 +8,10 @@ Before a release is announced, someone has to answer "is everything we say true,
 
 ## The design
 
-One command, `corvid launch-check`, run from the repository. It prints each gate with a tick or a cross and why, and exits non-zero if any gate fails.
+One command, `python scripts/launch_check.py`, run from the repository. It prints each gate with a tick or a cross and why, and exits non-zero if any gate fails.
 
 ```text
-corvid launch-check
+python scripts/launch_check.py
 
   ok    no open item under "Wrong results"
   ok    every example in the README, the book, the guides and the recipes compiles (9 pages listed as checked; 0 pages with examples are outside the test)
@@ -39,6 +39,7 @@ A gate that cannot pass yet fails, by name. The check never skips one quietly.
 ## Decisions
 
 - **A command, not only a CI job.** The person deciding to launch runs it and reads it. CI runs the same command.
+- **A script in the repository, not a `corvid` subcommand.** It checks this repository, not a user's program, so it should not ship to every user. The item's `corvid launch-check` was considered for that reason and set aside. The repository's other release checks are Python scripts in `scripts/` too.
 - **It reads the list.** The market-readiness list is where "wrong results" are tracked, so the gate reads that section. No second copy.
 - **The second gate is the one that would have caught today's findings.** A page with examples that is not compiled is a failure, so a new page cannot be added outside the test.
 - **It does not block merges.** It is run on release branches and by the release workflow.
