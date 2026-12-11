@@ -51,8 +51,9 @@ Read top to bottom to learn the language.
 
 ## [Recipes](recipes/) — small focused patterns
 
-RAG, approval-gated tool, multi-step agent with checkpoints,
-provider routing, local model fallback, audit log per decision.
+Answers with citations, a typed decision from a model, a dangerous
+tool behind approval, a rule of your own on a field, and rows stored
+without losing someone else's change. Each one is compiled by a test.
 
 ## [Reference](reference/) — lookup material
 
