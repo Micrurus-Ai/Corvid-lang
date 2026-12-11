@@ -187,7 +187,7 @@ impl DurableQueueRuntime {
             };
             let (missed, on_time) = due.split_at(on_time_from);
             let mut last_fire = schedule.last_fire_ms;
-            let mut skip = |report: &mut SchedulerRecoveryReport, fire_ms: u64| {
+            let skip = |report: &mut SchedulerRecoveryReport, fire_ms: u64| {
                 report.skipped = report.skipped.saturating_add(1);
                 report.recoveries.push(ScheduleRecovery {
                     schedule_id: schedule.id.clone(),
