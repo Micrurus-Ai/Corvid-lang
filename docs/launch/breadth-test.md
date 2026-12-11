@@ -9,7 +9,7 @@ Built with Corvid 0.2.2 at `main`.
 | Application | State | Findings |
 |---|---|---|
 | Expense tracker | Works, with two workarounds | 5 |
-| Task board with an assistant | Not started | |
+| Task board with an assistant | Works as `corvid new board` makes it; cannot add a card | 6 |
 | Reading list with summaries | Works | 4 |
 | Room bookings | Works, with one workaround | 4 |
 | Notes with questions answered from them | Not started | |
@@ -78,3 +78,33 @@ Built with Corvid 0.2.2 at `main`.
 13. **The time reference says table columns of these types are still to come** ("wait for B09 to map their storage"). An `Instant` column works, and the tables reference documents it.
 
 **Not tried.** Sign-in, so that a booking belongs to the person who made it. Cancelling. Time zones chosen by the person. Two requests at the same instant.
+
+## 4. Task board with an assistant
+
+Not written by me: this is the project `corvid new board` creates (100 lines), which is what a visitor is given and what the launch demo is to be built on. I ran it as a visitor would and then acted as its assistant.
+
+**What worked.** Signed in on this computer with `--dev-sign-in`, the page shows the cards in their columns with a button for each move. Pressing one moves the card and returns to the board. Then, as an assistant on the same session:
+
+- `tools/list` on `/mcp` offers `move_card` and `list_cards`, each with the description the source gives it and its typed input.
+- `list_cards` returns the cards as typed data.
+- `move_card` does not run: it answers that it waits for the person, with where to confirm.
+- The person confirms, and the card is in its new column on the page.
+
+Nothing was written for the assistant beyond one line on each action (`assistants: confirm "..."`, `assistants: allow "..."`). This is the claim the front page makes, and it holds.
+
+**What stopped me, or would stop a visitor.**
+
+14. **The steps `corvid new board` prints end in a command that fails.** Its last line is `corvid serve src/main.cor`, which stops: "missing OAuth client id for provider `google`". The error does say to add `--dev-sign-in`, and the project's README has the right command; the printed steps do not.
+15. **Signed out, the page is a dead end.** A browser is shown "Unauthorized, authentication required" and a link "Back" that leads to the same page. Nothing says where to sign in. (Market readiness, item 109.)
+16. **The board cannot add a card.** It is seeded with two by running the program once, with their numbers written in the source. A task board a person cannot add a task to is not one they will keep open. The demo's first beat (a goal becomes cards) needs this, and the numbered key now makes it one line.
+
+**What was rough.**
+
+17. **A plain choice is long in JSON.** To say "Done", an assistant or any program calling the action sends `{"tag": "variant", "type": "Column", "variant": "Done", "fields": []}`. A form sends `Done`.
+18. **The activity list under the board was empty in the page I fetched** after a move and after an assistant's request. It may be filled by the page's script, which I did not run; I could not tell from the HTML whether it works.
+
+**What the documentation does.**
+
+19. **Two spellings for a set of options.** The types chapter opens with `choice`; other pages and my first three applications use the older `type` with `|`. Both work. I used the old one for three applications before the board showed me the new one.
+
+**Not tried.** Dragging a card, which needs a browser. A second person signed in at once. A real assistant; I sent its requests by hand.
