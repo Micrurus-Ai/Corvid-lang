@@ -54,6 +54,7 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
+        self.check_numbered_key(table);
         self.check_field_refinements(&table.record);
         self.check_column_history(table);
         self.check_unique_rules(table);
@@ -76,6 +77,32 @@ impl<'a> Checker<'a> {
                 TypeErrorKind::TableDatabaseUnknown { table: name, database: named.name.clone() },
                 named.span,
             )),
+        }
+    }
+
+    /// `numbered` belongs on the table's one key, an `Int`. Anywhere else
+    /// it is refused with where it belongs.
+    fn check_numbered_key(&mut self, table: &TableDecl) {
+        for field in &table.numbered {
+            let is_key = table.keys.iter().any(|key| key.name == field.name);
+            let is_int = table
+                .declared_fields()
+                .iter()
+                .find(|declared| declared.name.name == field.name)
+                .is_some_and(|declared| matches!(&declared.ty, TypeRef::Named { name, .. } if name.name == "Int"));
+            let why = if !is_key {
+                "it is not the table's key, and a table numbers its rows through its key"
+            } else if table.keys.len() > 1 {
+                "the key has several fields, and a numbered key stands alone"
+            } else if !is_int {
+                "a numbered key is an `Int`"
+            } else {
+                continue;
+            };
+            self.errors.push(TypeError::new(
+                TypeErrorKind::TableNumberedMisplaced { table: table.name().name.clone(), field: field.name.clone(), why: why.into() },
+                field.span,
+            ));
         }
     }
 
@@ -399,6 +426,23 @@ impl<'a> Checker<'a> {
         let (table, op) = table_method_target(receiver, &method.name, self.file, self.symbols, self.bindings)?;
         let row_id = self.symbols.lookup_def(&table.name().name)?;
         let row = Type::Struct(row_id);
+        // One way to make a row: a numbered table adds, any other inserts.
+        let name = &table.name().name;
+        let other_way = match (op, table.numbered_key().is_some()) {
+            (TableOp::Insert, true) => Some(("numbers its own rows, so a row is added without one:", format!("{name}.add(...)"))),
+            (TableOp::Add, false) => Some(("is for a table that numbers its rows, and this one does not:", format!("{name}.insert(row)` or declare the key `numbered"))),
+            _ => None,
+        };
+        if let Some((why, write)) = other_way {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::TableRowMadeTheOtherWay { table: name.clone(), written: format!("{name}.{}", op.name()), why: why.into(), write },
+                span,
+            ));
+            for arg in args {
+                let _ = self.check_expr(arg);
+            }
+            return Some(Type::Unknown);
+        }
         // `get` takes the key's values in declaration order; the other
         // operations take one row.
         let (params, ret) = match op {
@@ -418,6 +462,17 @@ impl<'a> Checker<'a> {
                 // A read of a `grounded` table is grounded by its row (GR-2).
                 let read = if op.yields_grounded(table) { Type::Grounded(Box::new(row.clone())) } else { row.clone() };
                 (key_types, Type::Option(Box::new(read)))
+            }
+            TableOp::Add => {
+                let fields = table.added_fields().into_iter().map(|field| self.type_ref_to_type(&field.ty)).collect::<Vec<_>>();
+                // Nothing can refuse a new row unless the table declares
+                // values no two rows may share.
+                let stored = if table.unique.is_empty() {
+                    row.clone()
+                } else {
+                    Type::Result(Box::new(row.clone()), Box::new(Type::Conflict(Box::new(row.clone()), op.conflicts(true))))
+                };
+                (fields, stored)
             }
             TableOp::Insert | TableOp::Save | TableOp::Delete => (
                 vec![row.clone()],

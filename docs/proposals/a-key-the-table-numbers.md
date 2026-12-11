@@ -20,25 +20,24 @@ That is the README. `count() + 1` gives a number already in use as soon as one r
 The key says the table numbers it, and a new row is added without one.
 
 ```corvid
-table Ticket in desk:
+table Card in board:
     key id: Int numbered
-    customer: String
-    message: String
-    priority: String
+    title: String
+    column: String
 
-agent open_ticket(input: NewTicket) -> String:
-    saved = Ticket.add(input.customer, input.message, triage(input.message))
-    return "Ticket " + saved.id.to_string() + " is " + saved.priority
+agent add_card(title: String) -> String:
+    card = Card.add(title, "To do")
+    return "Card " + card.id.to_string() + " added"
 ```
 
 - **`key id: Int numbered`.** One word after the type. The table gives each new row the next number.
-- **`Ticket.add(...)`** takes the row's other fields, in the order declared, and returns the stored row with its number and revision 1.
+- **`Card.add(...)`** takes the row's other fields, in the order declared, and returns the stored row with its number and revision 1.
 - **A number is never given twice,** not after a delete and not to two requests at once. The database assigns it in the same statement that stores the row.
 
 ### What `add` returns
 
 - A table with no `unique` rule: the row. Nothing can refuse it, so there is no `Result` to unwrap and no arm for a case that cannot happen.
-- A table with a `unique` rule: `Result<Ticket, Conflict<Ticket>>`, whose conflict is only `Taken(holder)`, as `insert` has today.
+- A table with a `unique` rule: `Result<Card, Conflict<Card>>`, whose conflict is only `Taken(holder)`, as `insert` has today.
 
 Adding a `unique` line to a table therefore changes what `add` returns, and the compiler points at every call that must now say what happens when the value is taken. That is the rule the rest of Corvid follows: the program is told where a new failure can reach.
 
@@ -46,9 +45,9 @@ Adding a `unique` line to a table therefore changes what `add` returns, and the 
 
 - `numbered` is for a key of type `Int`. On a `String` key or a field that is not the key, the error says so.
 - A table has one key when it is numbered. With a key of several fields, the error says a numbered key stands alone.
-- `Ticket.insert(row)` on a numbered table is refused: "`Ticket` numbers its own rows; write `Ticket.add(...)`". One way to make a row, so a hand-picked number can never run into the table's own. (Bringing rows in with their old numbers is a narrowing; see below.)
-- `Ticket.add(...)` on a table that is not numbered is refused: "write `Ticket.insert(row)`, or declare the key `numbered`".
-- `Ticket(...)`, the row written out in full, still takes every field including `id`. It is how a row already read is rebuilt (`Ticket { status: "closed", ..ticket }` is unchanged). Only `add` leaves the number out.
+- `Card.insert(row)` on a numbered table is refused: "`Card` numbers its own rows; write `Card.add(...)`". One way to make a row, so a hand-picked number can never run into the table's own. (Bringing rows in with their old numbers is a narrowing; see below.)
+- `Card.add(...)` on a table that is not numbered is refused: "write `Card.insert(row)`, or declare the key `numbered`".
+- `Card(...)`, the row written out in full, still takes every field including `id`. It is how a row already read is rebuilt (`Card { column: "Done", ..card }` is unchanged). Only `add` leaves the number out.
 
 ### In the database
 
@@ -58,7 +57,7 @@ Adding a `unique` line to a table therefore changes what `add` returns, and the 
 
 ### Replay, effects, budgets
 
-- `add` is recorded as `table:Ticket.add` with its arguments and the stored row, number included. A replay returns the recorded row and opens no database, so a replayed run sees the same number.
+- `add` is recorded as `table:Card.add` with its arguments and the stored row, number included. A replay returns the recorded row and opens no database, so a replayed run sees the same number.
 - `add` uses `db_egress_write`, as `insert` does. A calc and a `@deterministic` agent cannot call it.
 - Nothing is charged to a budget beyond what `insert` is.
 
@@ -70,12 +69,12 @@ Adding a `unique` line to a table therefore changes what `add` returns, and the 
 
 ## Alternatives considered
 
-- **`Ticket.insert(Ticket(0, ...))`, with `0` meaning "you choose".** A magic value: `0` is a real number somewhere, and the type cannot tell a chosen key from an unchosen one.
-- **Leave `id` out of the row's constructor.** Then `Ticket(...)` builds a value with no `id`, and reading `row.id` before it is stored has no answer.
+- **`Card.insert(Card(0, ...))`, with `0` meaning "you choose".** A magic value: `0` is a real number somewhere, and the type cannot tell a chosen key from an unchosen one.
+- **Leave `id` out of the row's constructor.** Then `Card(...)` builds a value with no `id`, and reading `row.id` before it is stored has no answer.
 - **`key id: Int = next`** or `auto`. `numbered` says what the reader sees happen; `auto` says how. `= next` looks like a default value, which a later feature should be free to mean.
-- **`Ticket.new(...)`.** Reads as a constructor, which `Ticket(...)` already is. `add` says the row goes into the table.
+- **`Card.new(...)`.** Reads as a constructor, which `Card(...)` already is. `add` says the row goes into the table.
 - **`add` always returning a `Result`.** Consistent with `insert`, and it makes every program with a plain table write an arm for a refusal that cannot happen. The README's `Err(_) -> "Could not save the ticket"` is that arm.
-- **A UUID key instead.** Useful, and a different thing: people ask for "ticket 12". It can follow as `key id: String` with a generated value.
+- **A UUID key instead.** Useful, and a different thing: people ask for "card 12". It can follow as `key id: String` with a generated value.
 
 ## Narrowings, each temporary and refused by name
 
