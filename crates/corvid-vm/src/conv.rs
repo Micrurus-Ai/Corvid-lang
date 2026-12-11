@@ -841,7 +841,22 @@ pub fn check_field_refinement(
         return Err(ConvError::RefinementViolated {
             struct_name: struct_name.to_string(),
             field: field.name.clone(),
-            refinement: field.refinement.as_ref().map(|r| r.describe()).unwrap_or_default(),
+            // In words: this message is what `with repair N` sends back
+            // to the model, and what a tool's author reads, and neither
+            // reads the program's source. It is the wording a refused
+            // request gets (`corvid_public_json::refinement_violation`).
+            refinement: field
+                .refinement
+                .as_ref()
+                .map(|r| {
+                    let measured = match value {
+                        Value::List(_) => corvid_ast::Measured::Items,
+                        Value::String(_) => corvid_ast::Measured::Characters,
+                        _ => corvid_ast::Measured::Number,
+                    };
+                    r.in_words(measured).unwrap_or_else(|| format!("a value {}", r.describe()))
+                })
+                .unwrap_or_default(),
             got,
         });
     }
@@ -882,7 +897,7 @@ impl std::fmt::Display for ConvError {
             } => {
                 write!(
                     f,
-                    "field `{field}` on `{struct_name}`: value {got} violates the declared refinement `{refinement}`"
+                    "field `{field}` on `{struct_name}` must be {refinement}, and {got} is not"
                 )
             }
             Self::UnknownStructType(id) => {
@@ -933,7 +948,7 @@ mod tests {
         .expect_err("out-of-range value must refuse decode");
         let message = err.to_string();
         assert!(
-            message.contains("age") && message.contains("between(0, 150)") && message.contains("200"),
+            message == "field `age` on `Person` must be a number between 0 and 150, and 200 is not",
             "the violation must name field, refinement, and value (it feeds the repair loop): {message}"
         );
     }
