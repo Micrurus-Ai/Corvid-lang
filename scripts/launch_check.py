@@ -237,6 +237,16 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
     ]
 
 
+def run_on_a_pull_request(root: Path) -> list[Gate]:
+    """The gates a single change can break without any test failing: a
+    page with examples left out of the test that compiles them, and a
+    front-page claim with no evidence. They read files only. The gates
+    that run tests are CI jobs already, and the ones about the state of
+    the release (open wrong results, the playground) are not a pull
+    request's to pass."""
+    return [gate_pages_in_the_test(root), gate_front_page_claims(root)]
+
+
 def report(gates: list[Gate]) -> str:
     lines = []
     for gate in gates:
@@ -254,8 +264,9 @@ def report(gates: list[Gate]) -> str:
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description="The launch check: is everything we say true, and does everything we show work?")
     parser.add_argument("--skip-tests", action="store_true", help="do not run the gates that run cargo; they are then reported as not passing")
+    parser.add_argument("--on-a-pull-request", action="store_true", help="run only the gates one change can break without failing a test: pages outside the docs test, and front-page claims without evidence")
     options = parser.parse_args(arguments)
-    gates = run(REPO, options.skip_tests)
+    gates = run_on_a_pull_request(REPO) if options.on_a_pull_request else run(REPO, options.skip_tests)
     print(report(gates))
     return 0 if all(gate.passed for gate in gates) else 1
 
