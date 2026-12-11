@@ -1,0 +1,94 @@
+# The launch plan
+
+Agreed with the owner on 2026-12-11. This page is what every session works from until launch. The [market-readiness list](market-readiness.md) stays the record of every item; this page says which of them the launch needs, in what order, and what "done" means.
+
+## The rule
+
+**A developer who arrives and cannot build what they came to build does not come back.** So the launch is not a date. It is a gate: outside developers build applications of their own choosing with Corvid and succeed. Everything below serves that.
+
+## Two things the launch needs
+
+**The floor: everything a visitor can reach works.** Any feature in the README, the book or the reference works as written or is plainly marked as not built. Anything unfinished refuses by name. A new language cannot do everything; it can be honest about what it does, and everything it claims must hold.
+
+**The spotlight: eight features, built end to end.** These are what the launch shows.
+
+## What Corvid is launched as
+
+"One language for building AI applications end to end: pages, API, database and model calls", growing toward general-purpose. It is not launched as a general-purpose language: generics a program defines, comfortable multi-file modules, and tables in compiled builds are not finished, and the launch does not wait for them.
+
+It is not shown through safety. No demo, claim or pitch turns on `approve`, `dangerous` or untrusted text (owner, 2026-12-11).
+
+## How work proceeds
+
+1. **One main task at a time,** finished before the next starts.
+2. **Finished** means: written down first where there are design choices; built; automated tests; a documentation page whose example a test compiles; used in the demo application where it belongs there; merged.
+3. **While waiting on CI,** more of the same task, or nothing. No new threads.
+4. **A new idea goes on the list,** placed after the current task, unless the owner moves it.
+5. **The scope below is frozen.** Something joins only by replacing something, with the owner's word.
+
+## The order
+
+### 1. Release 0.2.2
+
+So the installed tool matches the documentation. Tagged with the owner's word, after the whole launch check passes on the commit.
+
+### 2. A key the table numbers (spotlight 2)
+
+`key id: Int numbered` and `Card.add(...)`. [Proposal](../proposals/a-key-the-table-numbers.md).
+
+### 3. The breadth test: the floor, checked
+
+Build six small applications from the public documentation alone, each using different parts of the language:
+
+| Application | What it exercises |
+|---|---|
+| Task board with an assistant | Tables, pages, shared actions, a typed model answer |
+| Reading list with summaries | Tables, model calls, search |
+| Expense tracker | Money, dates, totals, forms, rules on fields |
+| Booking page | Time zones, conflicts between two writers, sign-in |
+| Notes with questions answered from them | Retrieval, answers with sources, streaming |
+| A small API with background work | Routes, jobs, schedules, a Python library through interop |
+
+For each: what stopped me, what was missing, what the documentation got wrong. Each finding is fixed, or the documentation says plainly that the thing is not built. The six then live in `examples/`, run by a test on every change, and are the examples gallery.
+
+This is done before any outside person tries Corvid, so the holes a session can find are not left for a visitor.
+
+### 4. The spotlight, on the task board
+
+| # | Feature | State on 2026-12-11 |
+|---|---|---|
+| 1 | A whole application in one file: page, API, database, model call | Works |
+| 2 | A key the table numbers | Works by hand; tests and docs to do |
+| 3 | A model's answer as typed data that becomes rows on the page: "plan a goal into cards" | Pieces exist; not in the board |
+| 4 | One action used by a button, the API and an assistant | Works, tested; the demo needs a way to talk to the assistant |
+| 5 | An assistant is given the screen as typed state, not screenshots | Not built (list items 53, 107) |
+| 6 | Rename a field and every layer is pointed at | Works, tested |
+| 7 | The first run: a way to sign in where there was an error, form labels a person can read | Not built (items 109, 96) |
+| 8 | Try it without installing: the playground | Not built (item 48) |
+
+### 5. The demo and the measure
+
+- The task board as one program and a short recording, using a model in both directions: the application calls the model (a goal becomes cards), and the model calls the application (an assistant moves a card through the same action as the button). Then a field is renamed.
+- A measured comparison of an assistant using declared actions against one using screenshots, on the same task (item 108). It calls a billed model; the owner says which and with what limit.
+
+### 6. Private testing: the gate
+
+- The AI tester again, on the release that has all of the above.
+- Five developers who have never seen Corvid. **Each builds a small application of their own choosing** within what Corvid is launched as, from the public documentation, with no help. The owner finds them.
+- **The gate: at least four of five finish.** If not, what stopped them is fixed and the round is run again with new people. The launch waits.
+
+### 7. A quiet public preview
+
+The repository and documentation say "early preview". No announcement. About twenty invited developers. The gate here is that people finish their own projects and come back.
+
+### 8. The announcement
+
+The launch post, the recording, the gallery, the comparison. Only after the preview holds.
+
+## Not in the launch
+
+Tables in compiled builds; generics and modules; full clients for Python, Swift and Kotlin; speed benchmarks; further approval features; PostgreSQL for the numbered key; the report of what a new model changed; the code-health items. Each stays on the list for after.
+
+## What the owner decides
+
+The word to publish each release. Finding the testers. The model and spending limit for the measure. Hosting for the playground. Moving anything in or out of the scope above.
