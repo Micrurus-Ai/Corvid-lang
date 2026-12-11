@@ -17,6 +17,8 @@ Marking them as fragments would have been truthful and would have left them unch
 
 **Proof.** `book_snippets_compile` with `docs/reference/tables.md` in its list passes. Before the labels, the same 20 examples failed `corvid check` one by one, each for a table declared elsewhere on the page.
 
-**Not tested here.** The examples are compiled, not run against a database. The test has no case of its own for a missing context or a broken excerpt; the mechanism is exercised only by this page passing.
+The mechanism has a test of its own, `an_excerpt_is_compiled_after_its_named_context`: a context is read by its name; an excerpt fails alone, compiles after its context, fails after the wrong one, and a wrong excerpt fails even with the right one.
+
+**Not tested here.** The examples are compiled, not run against a database. That a block naming a context the page lacks is reported is read from the code, not tested.
 
 **To do next.** The launch check's "pages outside the test" gate counts a block by its opening line and must count `corvid in NAME` once its pull request has merged. The embedding context for this page. Then the other reference pages, and the browser chapter's fragments.

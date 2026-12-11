@@ -304,3 +304,42 @@ fn no_bare_fences_hide_corvid_code() {
     }
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
+
+/// The hidden-context mechanism itself: a context is read by its name,
+/// an excerpt compiles only with the declarations it depends on, and an
+/// excerpt that is wrong fails even with them.
+#[test]
+fn an_excerpt_is_compiled_after_its_named_context() {
+    let page = "\
+# A page
+
+<!-- corvid-context library
+database library:
+    engine: sqlite
+    location: \"library.sqlite\"
+
+table Shelf:
+    key shelf: Int
+    title: String
+-->
+
+<!-- corvid-context other
+type Unused:
+    n: Int
+-->
+";
+    let found = contexts(page);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(found["library"].starts_with("database library:") && found["library"].ends_with("title: String"), "{}", found["library"]);
+    assert!(!found.contains_key("missing"));
+
+    let excerpt = "agent titles() -> Int:\n    return Shelf.all().count()\n";
+    // Alone it does not compile: `Shelf` is declared elsewhere.
+    assert!(compile_as_a_file(excerpt).is_err());
+    // After its context it does.
+    compile_as_a_file(&format!("{}\n\n{excerpt}", found["library"])).unwrap_or_else(|e| panic!("{e:#?}"));
+    // The wrong context does not help, and a wrong excerpt still fails.
+    assert!(compile_as_a_file(&format!("{}\n\n{excerpt}", found["other"])).is_err());
+    let wrong = "agent titles() -> Int:\n    return Shelf.all().no_such_method()\n";
+    assert!(compile_as_a_file(&format!("{}\n\n{wrong}", found["library"])).is_err());
+}
