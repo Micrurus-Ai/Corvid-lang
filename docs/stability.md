@@ -1,6 +1,6 @@
 # What may change, and how you will be told
 
-**Decided by the owner, 2026-12-11.** The rule: do as the most established languages do. Each section names the practice it follows. One part is a promise only once it can be held: stored data and traces, from release 0.2.0, as that section says.
+**Decided by the owner, 2026-12-11.** The rule: do as the most established languages do. Each section names the practice it follows. One part is a promise only once it can be held: stored data and traces, from the release after 0.2.1, as that section says.
 
 Corvid is before 1.0. Things will change. This page says which things, how much warning you get, and what moves your code for you.
 
@@ -9,7 +9,7 @@ Corvid is before 1.0. Things will change. This page says which things, how much 
 - A program that compiles without warnings on one release compiles on the next.
 - Anything that will stop compiling is first a warning for at least two releases and at least six months, and `corvid fmt` rewrites it for you.
 - A change to what a correct program does is never silent. It is in the release notes under its own heading, with the reason.
-- Stored data and recorded traces written by any release from 0.2.0 on are read by every later one.
+- Stored data and recorded traces written by any release from the release after 0.2.1 on are read by every later one.
 
 ## Language
 
@@ -29,13 +29,13 @@ This is how `fn` became `calc` and `fn (x) -> ...` became `x -> ...`: both compi
 
 ## Your data
 
-**Databases.** A release reads the databases every earlier release wrote, from 0.2.0 on, as PostgreSQL's upgrade tool accepts versions from years back. When a table Corvid itself keeps (approvals, sessions, migration history) changes shape, the new release brings it forward when it opens it. Your own tables change only through migrations you review.
+**Databases.** A release reads the databases every earlier release wrote, from the release after 0.2.1 on, as PostgreSQL's upgrade tool accepts versions from years back. When a table Corvid itself keeps (approvals, sessions, migration history) changes shape, the new release brings it forward when it opens it. Your own tables change only through migrations you review.
 
-**Traces and recorded answers.** A trace recorded by any release from 0.2.0 on replays on every later one. A recording of what happened is only worth keeping if it can be read later; SQLite and Protocol Buffers make the same promise for their formats. A release that cannot replay an older trace says so by name and does not replay it wrongly.
+**Traces and recorded answers.** A trace recorded by any release from the release after 0.2.1 on replays on every later one. A recording of what happened is only worth keeping if it can be read later; SQLite and Protocol Buffers make the same promise for their formats. A release that cannot replay an older trace says so by name and does not replay it wrongly.
 
 **The application contract and generated clients.** `corvid contract` compares two releases of your app and lists what changed for its callers.
 
-**How this is held.** Each release adds a database and a set of traces it wrote to a collection in this repository, and every later release must open and replay all of them in CI. That collection does not exist yet; it starts with 0.2.0, and this section is a promise only from then.
+**How this is held.** Each release adds a database and a set of traces it wrote to a collection in this repository, and every later release must open and replay all of them in CI. That collection does not exist yet; it starts with the release after 0.2.1, and this section is a promise only from then. Releases 0.2.0 and 0.2.1 came before it; they join the collection if files written by them are captured and read correctly, and until then nothing is promised for them.
 
 ## What is not covered
 
