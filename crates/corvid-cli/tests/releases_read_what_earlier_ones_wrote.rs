@@ -82,7 +82,7 @@ fn name(release: &Path) -> String {
 #[test]
 fn the_collection_holds_every_release_so_far() {
     let held: Vec<String> = releases().iter().map(|release| name(release)).collect();
-    for release in ["v0.2.0", "v0.2.1"] {
+    for release in ["v0.2.0", "v0.2.1", "v0.2.2"] {
         assert!(held.iter().any(|held| held == release), "{release} is not in tests/compatibility/releases: {held:?}");
     }
 }
