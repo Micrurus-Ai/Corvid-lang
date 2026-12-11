@@ -105,7 +105,12 @@ Dangerous tools are not hidden behind decorators. The compiler requires an expli
 
 This makes "approval happened before action" a type/effect property instead of a runtime best effort.
 
-```corvid
+<!-- corvid-context receipt
+type Receipt:
+    id: String
+-->
+
+```corvid in receipt
 tool issue_refund(id: String) -> Receipt dangerous
 
 agent refund(id: String) -> Receipt:
@@ -121,7 +126,27 @@ Non-scope: Corvid proves the approval boundary exists; it does not decide whethe
 
 For served applications, an approval boundary also requires a verified requester and a complete route policy. If a route can reach `approve`—directly or through called agents—but omits `requires authenticated` or any `@approval(...)` field, the compiler rejects it. Reviewer role, risk, data class, expiry, cost ceiling, and reversibility come from source and travel through the Application Contract into the queue; `serve` invents none of them. At decision time Corvid verifies that the reviewer holds the exact declared role plus `approvals.decide`, in the same tenant, with valid CSRF, and is not the requester.
 
-```corvid
+<!-- corvid-context payments
+type Payment:
+    amount: Int
+
+type Receipt:
+    id: String
+
+agent submit_payment(payment: Payment) -> Receipt:
+    approve SubmitPayment(payment.amount)
+    return Receipt("r1")
+
+identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("main")
+    roles:
+        finance_reviewer: "approvals.decide"
+-->
+
+```corvid in payments
 traces: none
 
 server payments:
@@ -257,7 +282,11 @@ Low-confidence paths can route into approval instead of silently pretending ever
 
 The compiler knows which values came from a model: a prompt's answer is `Uncertain<T>`, what is computed from it stays uncertain, and a program reads the number with `value.confidence()`. On the interpreter today; native code is [planned](../proposals/confidence-on-values.md).
 
-```corvid
+<!-- corvid-context search
+tool search(query: String) -> String uses llm_decision
+-->
+
+```corvid in search
 effect llm_decision:
     confidence: 0.95
 
@@ -281,8 +310,8 @@ Every other way the text could leave the program is a compile error that says wh
 A key the program issues is a `Secret` from the moment it exists: `random_token(32)` from `std/crypto` records `<redacted>`, the owner receives it through a tool that takes a `Secret`, and the program keeps only `hash_password(key, owasp_2023())`, an Argon2id hash at a declared cost. `presented.verify_password(hash)` checks one in constant time and is pure. Replay has no token to substitute, so it draws a fresh one and warns.
 
 ```corvid
-import "./std/secrets" use secret
-import "./std/crypto" use random_token, hash_password, owasp_2023
+import "std:secrets" use secret
+import "std:crypto" use random_token, hash_password, owasp_2023
 
 tool sign_webhook(key: Secret, body: String) -> String
 tool deliver_key(owner: String, key: Secret) -> Bool
@@ -355,7 +384,7 @@ Non-scope: evals run on the interpreter, not natively; a live run (`--live`) is 
 
 A model file runs in-process, with no Python and no network, and its inputs and outputs are typed from the file. A tensor of the wrong shape is a compile error, a changed file is refused against its `hash:` pin, `@budget` charges the call, and a replay answers it without loading the model. An imported `tokenizer.json` gives `tok.encode`, `tok.decode` and `tok.count`, traced and replayed the same way, so a prompt's token count is known before a call. A `.gguf` language model is a model prompts route to, with its tokenizer and chat template read from the file and a prompt too long for its context refused when the program is checked.
 
-```corvid
+```corvid-fragment
 import model "models/scorer.onnx" hash:sha256:"9f2c…" as scorer effects: local_inference
 
 agent score(values: List<Float>) -> List<Float>:
@@ -373,7 +402,7 @@ Non-scope: Two files giving a language model one name, native and WebAssembly ca
 
 A typed prompt routed to a local model can only answer a value of its type. At every step the model may only choose tokens that keep the answer a valid start of the type's JSON, and the answer ends when the value is complete, so it parses and fits every time, with no repair attempt. The constraint is the reply schema hosted providers are sent, built once from the declared type. A type it cannot hold exactly is refused when the program is checked, never run unconstrained.
 
-```corvid
+```corvid-fragment
 import model "models/qwen2.5-0.5b-instruct-q4_k_m.gguf" as local_chat effects: local_inference
 
 type Tone:
@@ -456,7 +485,7 @@ Non-scope: The interpreter only, for now: native builds refuse embedding tables 
 
 Speech becomes text inside the program, with no Python, no network and no key. A hosted model gives the same transcript: declare `model scribe:` with `transcribes: true`, and `scribe.transcribe(audio)` is the same `Stream<Segment>`, so switching changes the declaration, not the loop. `listen.transcribe(audio)` streams each `Segment` as its window is decoded. A segment's words are `Tainted`: what someone said cannot steer a prompt, a tool or an action until the source writes `trusted(segment.text)`. Each transcript is traced by the audio's hash, never the audio, and replays without the model, and the contract lists `Segment`, so every client and an assistant see one shape.
 
-```corvid
+```corvid-fragment
 import model "models/whisper-base" as listen effects: local_inference
 
 type VoiceNote:
@@ -479,7 +508,12 @@ Non-scope: translation, word-level timestamps and live microphone input are late
 
 An AI app usually runs one step over a list known only at run time: summarize every uploaded document, score every lead. `Promise.all` and `asyncio.gather` start every call at once, with no limit, no budget and no record of order, so 5,000 items become 5,000 simultaneous model calls. Corvid writes the limit where the work is:
 
-```corvid
+<!-- corvid-context score
+agent score(lead: String) -> Int:
+    return lead.length()
+-->
+
+```corvid in score
 agent score_all(leads: List<String>) -> List<Int>:
     return parallel for lead in leads, at most 8:
         score(lead)
@@ -658,16 +692,28 @@ Non-scope: nested schema shapes fall back to one `args_json` parameter, stated i
 
 OWASP's #1 LLM risk, caught by the type system instead of runtime hope. An effect declared `data: untrusted` marks its results — retrieved documents, user messages, untrusted MCP output — as `Tainted<T>`. Taint is contagious: concatenation preserves it, and a prompt that reads tainted content produces tainted output (the LLM read attacker-controlled text). `Tainted<T>` is never assignable to `T`, and passing it to an approval-requiring call (a `dangerous` tool, or one at supervisor/human trust) is a **compile error**.
 
-```corvid
+```corvid-error E0115
 effect web_content:
     data: untrusted
 
 tool fetch_page(url: String) -> String uses web_content
+
+effect llm_call:
+    cost: $0.01
+
+prompt extract_recipient(page: String) -> String uses llm_call:
+    "Who should be paid, according to {page}?"
+
+effect send_money:
+    trust: human_required
+    reversible: false
+
 tool pay(recipient: String, amount: Float) -> String dangerous uses send_money
 
 agent assistant(url: String) -> String:
     page = fetch_page(url)
-    recipient = extract_recipient(page)   # Tainted<String>
+    recipient = extract_recipient(page)   # tainted: the model read the page
+    approve Pay(recipient, 100.0)
     return pay(recipient, 100.0)          # error: untrusted content
                                           # cannot parameterize pay
 ```
@@ -771,7 +817,18 @@ A prompt can try cheap models first and escalate only when confidence falls belo
 
 That makes cost-quality tradeoffs explicit and reviewable rather than hidden in orchestration glue.
 
-```corvid
+<!-- corvid-context three-models
+model cheap:
+    capability: basic
+
+model medium:
+    capability: standard
+
+model expensive:
+    capability: expert
+-->
+
+```corvid in three-models
 prompt classify(q: String) -> String:
     progressive:
         cheap below 0.80
@@ -792,7 +849,18 @@ One prompt can dispatch to several models concurrently and fold answers through 
 
 The strategy is source-level, so reviewers can see when consensus is required instead of guessing from runtime code.
 
-```corvid
+<!-- corvid-context claude-models
+model opus:
+    capability: expert
+
+model sonnet:
+    capability: standard
+
+model haiku:
+    capability: basic
+-->
+
+```corvid in claude-models
 prompt classify(q: String) -> String:
     ensemble [opus, sonnet, haiku] vote majority
     "Classify {q}"
@@ -892,7 +960,12 @@ Non-scope: Full native parity for every partial-stream path remains backend work
 
 This gives interrupted streams a language-level recovery boundary instead of an ad hoc provider session string.
 
-```corvid
+<!-- corvid-context draft
+prompt draft(topic: String) -> Stream<String>:
+    "Write about {topic}"
+-->
+
+```corvid in draft
 agent capture(topic: String) -> ResumeToken<String>:
     stream = draft(topic)
     return resume_token(stream)
@@ -910,7 +983,15 @@ Streams can split by structured fields and merge back with deterministic orderin
 
 The stream topology is visible in the program, so effects and ordering can be preserved through orchestration.
 
-```corvid
+<!-- corvid-context events
+type Event:
+    kind: String
+
+agent source() -> Stream<Event>:
+    yield Event("created")
+-->
+
+```corvid in events
 agent fanout() -> Stream<Event>:
     groups = source().split_by("kind")
     return merge(groups).ordered_by("fair_round_robin")
@@ -950,7 +1031,12 @@ The compiler ships with a bypass-attempt taxonomy so AI can attack Corvid's own 
 
 That turns "AI safety" into a regression target instead of a slogan.
 
-```corvid
+<!-- corvid-context transfer
+effect transfer_money:
+    trust: human_required
+-->
+
+```corvid in transfer
 tool refund(id: String) -> String dangerous uses transfer_money
 
 @trust(human_required)
@@ -993,7 +1079,12 @@ A program calls another service through a `connector`, and every consequential c
 
 Under every connector sits a **two-layer security boundary**: an always-on structural SSRF block that refuses RFC1918, loopback and link-local hosts regardless of allowlist, and the project's `[http] allow` list, which fails closed when unconfigured. A redirect never carries the credential to another host, and a `POST` is never silently re-sent as a `GET`. A signed cdylib carries `io_source.http_ssrf_structural_block`, `io_source.http_allowlist_enforcement` and `io_source.http_quarantine_on_replay` in its claim manifest.
 
-```corvid
+<!-- corvid-context http-read
+effect http_read:
+    data: external
+-->
+
+```corvid in http-read
 type FetchError:
     | Unreachable(reason: String)
 
@@ -1253,7 +1344,12 @@ A Corvid backend describes its whole public interface as a machine-readable Appl
 
 Typed error enums carry `@status`/`@ui` per variant (exhaustive frontend handling); uploads and cursor pagination are first-class HTTP-boundary types. `identity` declares sign-in providers where every OAuth safe-default is mandatory — an insecure session is a compile error absent a loud opt-out, account-linking never silently merges by email, and a per-user connector token is a distinct credential from the login session.
 
-```corvid
+<!-- corvid-context echo
+agent echo_stream(message: String) -> Stream<String>:
+    yield message
+-->
+
+```corvid in echo
 public type Answer:
     text: String
     score: Int where between(0, 100)
@@ -1293,7 +1389,15 @@ Non-scope: Corvid owns the AI-backend↔frontend boundary — it describes the s
 
 Phase 51 makes a Corvid backend describe its interface; Phase 52 makes the runtime prove it implements it. Every declared route shape executes through the interpreter — a path parameter (`path.id`), a typed query struct (`query.status`), and a typed JSON body (`body.item`) each run their handler body through the ordinary agent machinery, so effects, approval, provenance, and replay apply to route execution automatically. Malformed boundary input is a structured `400`, never a `500`. And the HTTP-boundary types execute: a `Stream<T>` route streams as Server-Sent Events (a `chunk` event per item, `completed` to close, `failed` with a sanitized `{error, detail}` on a server failure); an `Upload<Format>` body is parsed from multipart under its required source-declared `@upload(max_mb: N, mime: "...")` policy and read via `body.text()`/`bytes()`/`filename()`; a `Page<Item>` response built with `Page(items, next_cursor)` serves the `{items, next_cursor, has_more}` cursor envelope. Omitting an upload maximum is a compile error—there is no hidden runtime limit.
 
-```corvid
+<!-- corvid-context imports
+type ImportReceipt:
+    rows: Int
+
+agent import_rows(file: Upload<Csv>) -> ImportReceipt:
+    return ImportReceipt(0)
+-->
+
+```corvid in imports
 traces: none
 
 server imports:
@@ -1349,7 +1453,19 @@ Non-scope: The login/session and route-authorization runtime is complete; durabl
 
 Declare an external API in source as a `connector` — base URL, `secret(...)` credentials (a bare-string credential is a parse error), and a reliability posture — and each `operation` is a callable tool with a declarative HTTP body. The mode is chosen at the boundary with **no default**: a connector declares the `modes` it may run in, the deployment picks one with `corvid run --mode`, and omitting `modes` (or selecting one the connector doesn't allow) is a compile error / startup refusal — a program can never reach a real provider by silence. How long a request may take and where a redirect may send it are declared the same way: `timeout:` and `redirects:` are required, and a redirect never carries the credential to another origin. The **same unchanged file** runs three ways: `mock` evaluates the compiled `mock:` payload, `real` makes the HTTP request (the credential resolves at dispatch into a header and never enters the IR, a trace, or an error), and `replay` serves a recorded interaction and never falls through to a real call. Because an operation IS a tool, the moat composes: a `dangerous` operation still needs `approve`, and `on status <code> -> Variant` turns an HTTP status into a typed `Result` error the compiler makes you handle.
 
-```corvid
+<!-- corvid-context github
+type Repo:
+    name: String
+
+type GithubError:
+    | NotFound
+    | Other(reason: String)
+
+effect http_read:
+    data: external
+-->
+
+```corvid in github
 connector github:
     base_url: "https://api.github.com"
     auth: bearer(secret("GITHUB_TOKEN"))
@@ -1378,7 +1494,7 @@ Cancelling is honest: exact before submit, compensated through a declared `cance
 
 Exactly-once needs the provider's help, so Corvid makes you declare how to ask for it: `idempotency: intent via header "Idempotency-Key"` sends the intent key on the submit, and omitting it is a compile error. Durability alone cannot cover the window where the provider accepted a submit but the process died before recording it — only the provider can recognise the repeat, and only if it was given something to recognise.
 
-```corvid
+```corvid-fragment
 operation submit_shipment(order: String) -> Job dangerous uses http_write:
     POST "/shipments" body order
     async:
@@ -1400,7 +1516,7 @@ operation submit_shipment(order: String) -> Job dangerous uses http_write:
 
 `corvid connectors simulate <file>` explores what a provider could do to you *before* you deploy — including the behaviours that never terminate on their own:
 
-```
+```text
 [non_terminating] reporting `processing` forever holds the intent in `processing`;
   after 600s (20 observations) the declared deadline forces `failed`
 [deadline_reachable] `failed` is reachable without the provider ever failing —
@@ -1477,7 +1593,25 @@ definition, so there is no separate agent API:
   stops it at once, ending any request it made that still waits for the
   person.
 
-```corvid
+<!-- corvid-context board
+type MoveCard:
+    card: Int
+    position: Int
+
+type Moved:
+    card: Int
+    position: Int
+
+identity people:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("main")
+    roles:
+        editor: "board.edit"
+-->
+
+```corvid in board
 action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):
     assistants: allow "Move a card to another column."
     return Moved(move.card, move.position)

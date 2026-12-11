@@ -395,6 +395,17 @@ jobs:
       - name: cargo test -p corvid-runtime --lib held_upload
         run: cargo test -p corvid-runtime --lib held_upload
 
+      # Windows on Arm is a platform the release ships, and only the release
+      # workflow builds it. Code that is left out there (the coroutine
+      # library has no backend for it) once failed two nightlies before
+      # anyone saw. This compiles the runtime and the command line for that
+      # target without linking, which needs no Arm machine.
+      - name: Add the Windows Arm target
+        run: rustup target add aarch64-pc-windows-msvc
+
+      - name: cargo check for Windows on Arm (the runtime and the command line)
+        run: cargo check --locked --target aarch64-pc-windows-msvc -p corvid-native-runtime -p corvid-cli
+
   platform-parity:
     # Phase 33I: the installer, doctor, and cross-platform parity
     # harness must stay green on every supported desktop OS. The
@@ -563,6 +574,13 @@ jobs:
 
       - name: Check the learner function reference
         run: python3 scripts/update_function_reference.py --check
+      # The reading list's suggestion agent is generated from
+      # `suggest_title.cor.in`. The release workflow compares the two on
+      # Windows only, so a change to one and not the other was found a day
+      # late, by a nightly that did not publish. This holds them together
+      # on every pull request.
+      - name: The reading list's generated agent matches its template
+        run: python3 scripts/prototype_reading_list_ask.py
 
       # What an assistant may read and call on the review desk, over HTTP
       # with no browser: only the declared fields, only the offered

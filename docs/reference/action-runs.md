@@ -31,7 +31,23 @@ From the command line, `corvid act --server <url> --token-file <file> <action> .
 
 A server declares how many durable runs may be busy at once (`runs at once: 4` in its `server` block). One durable action can also be held to fewer, so it cannot take every slot, with the same line among its first lines:
 
-```corvid
+<!-- corvid-context archive
+type ArchiveReport:
+    documents: Int
+
+agent summarize_all(folder: String) -> ArchiveReport:
+    return ArchiveReport(0)
+
+identity people:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("main")
+    roles:
+        staff: "archive.read"
+-->
+
+```corvid in archive
 action summarize_archive(folder: String) -> ArchiveReport requires role("staff"):
     runs at once: 1
     assistants: confirm "Summarize every document in the folder"

@@ -52,7 +52,7 @@ Text that arrives at run time goes through `text.parse_decimal()`, which trims w
 
 Dividing decimals rarely has an exact answer, so `/` on decimals is written together with its rounding:
 
-```corvid
+```corvid-fragment
 share = (total / people).round_half_even(2)
 ```
 

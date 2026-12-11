@@ -47,7 +47,12 @@ or effect is needed. The next section describes the methods.
 Every type has `to_json`, and `from_json` is called on a type name.
 Neither needs an import:
 
-```corvid
+<!-- corvid-context order
+type Order:
+    id: Int
+-->
+
+```corvid in order
 agent read_order(text: String) -> String:
     return match Order.from_json(text):
         Ok(order) -> order.to_json()
@@ -218,7 +223,7 @@ malformed input — never panics.
 
 #### Typed accessors
 
-```
+```text
 json_get_int(value: JsonValue, field: String) -> Result<Int, String>
 json_get_float(value: JsonValue, field: String) -> Result<Float, String>
 json_get_string(value: JsonValue, field: String) -> Result<String, String>
@@ -238,7 +243,7 @@ route a useful diagnostic up to its callers.
 
 #### Builder path
 
-```
+```text
 json_object_new() -> JsonBuilder
 json_object_set_int(builder: JsonBuilder, key: String, value: Int) -> JsonBuilder
 json_object_set_float(builder: JsonBuilder, key: String, value: Float) -> JsonBuilder
@@ -265,7 +270,7 @@ replacement. A tool with such a name but another return type was never
 decoded by the runtime and is unaffected. To migrate, delete the tool
 and its effect, then change each call:
 
-```corvid
+```corvid-fragment
 # before
 user = decode_user_from_json(text)?
 

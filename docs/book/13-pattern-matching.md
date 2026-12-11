@@ -69,7 +69,7 @@ Guarded arms never count toward exhaustiveness — a guard can fail.
 
 This block is compiled in CI and pinned to KEEP failing:
 
-```corvid-error
+```corvid-error E0401
 type Status:
     | Pending
     | Approved(approver: String)

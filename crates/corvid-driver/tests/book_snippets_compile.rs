@@ -10,14 +10,27 @@
 //!                         sit under a nearby "Planned" marker that
 //!                         names its roadmap slice, and MUST NOT
 //!                         compile-check (it wouldn't).
-//! - ```corvid-error     — deliberately-failing example (e.g. the
+//! - ```corvid-error E0101 — deliberately-failing example (e.g. the
 //!                         quickstart's dangerous-call-without-approve
-//!                         program); MUST FAIL to compile. Pins the
-//!                         book's "does not compile" claims so a
-//!                         checker regression that silently ACCEPTS
-//!                         the program breaks CI.
+//!                         program); MUST FAIL to compile, with the
+//!                         error code the fence names among its errors.
+//!                         Pins the book's "does not compile" claims so
+//!                         a checker regression that silently ACCEPTS
+//!                         the program breaks CI, and so does an example
+//!                         that fails for a reason the page is not
+//!                         talking about (a typo, a renamed function).
 //! - ```corvid-fragment  — illustrative fragment, not a standalone
 //!                         program; skipped.
+//! - ```corvid in NAME   — an excerpt that needs declarations made
+//!                         elsewhere on the page. It MUST compile when
+//!                         placed after the page's hidden context NAME:
+//!                         an HTML comment that opens with
+//!                         `<!-- corvid-context NAME` on its own line
+//!                         and closes with `-->`. A reference page
+//!                         declares its tables once and shows queries
+//!                         against them; this keeps every such excerpt
+//!                         compiled without repeating the declarations
+//!                         in front of the reader.
 //!
 //! When a Phase 45/46 slice ships its feature, the chapter's
 //! `corvid-planned` block flips to `corvid` and this guard starts
@@ -52,6 +65,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/book/16-building.md",
     "docs/book/17-replay.md",
     "docs/book/18-talking-to-the-outside-world.md",
+    "docs/book/19-browser-views.md",
     "docs/book/20-tables.md",
     "docs/guides/auth.md",
     "docs/guides/backend.md",
@@ -63,7 +77,30 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/guides/jobs.md",
     "docs/guides/observability.md",
     "docs/guides/persistence.md",
+    "docs/migration/from-python.md",
     "docs/recipes/README.md",
+    "docs/reference/action-runs.md",
+    "docs/reference/cryptography.md",
+    "docs/reference/decimal.md",
+    "docs/reference/exported-abi.md",
+    "docs/reference/grammar.md",
+    "docs/reference/invention-catalog.md",
+    "docs/reference/inventions.md",
+    "docs/reference/lexer-rules.md",
+    "docs/reference/local-models.md",
+    "docs/reference/package-imports.md",
+    "docs/reference/stdlib/README.md",
+    "docs/reference/stdlib/cache.md",
+    "docs/reference/stdlib/db.md",
+    "docs/reference/stdlib/http.md",
+    "docs/reference/stdlib/io.md",
+    "docs/reference/stdlib/json.md",
+    "docs/reference/stdlib/rag.md",
+    "docs/reference/stdlib/random.md",
+    "docs/reference/stdlib/secrets.md",
+    "docs/reference/stdlib/time.md",
+    "docs/reference/tables.md",
+    "docs/reference/text-and-encoding.md",
 ];
 
 /// How far above a `corvid-planned` fence the word "Planned" must
@@ -123,6 +160,58 @@ fn corvid_fences(markdown: &str) -> Vec<Fence> {
     fences
 }
 
+/// The hidden contexts of a page, by name: each `<!-- corvid-context
+/// NAME` comment's lines up to its closing `-->`.
+fn contexts(markdown: &str) -> std::collections::HashMap<String, String> {
+    let mut found = std::collections::HashMap::new();
+    let mut open: Option<(String, Vec<&str>)> = None;
+    for line in markdown.lines() {
+        match open.as_mut() {
+            Some((name, body)) => {
+                if line.trim() == "-->" {
+                    found.insert(name.clone(), body.join("
+"));
+                    open = None;
+                } else {
+                    body.push(line);
+                }
+            }
+            None => {
+                if let Some(name) = line.trim().strip_prefix("<!-- corvid-context ") {
+                    open = Some((name.trim().to_string(), Vec::new()));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Compile `source` as a saved file, the way `corvid check` compiles what
+/// a reader saves, so its imports resolve.
+fn compile_as_a_file(source: &str) -> Result<(), Vec<corvid_driver::Diagnostic>> {
+    let saved = tempfile::tempdir().expect("a directory for the example");
+    let path = saved.path().join("main.cor");
+    std::fs::write(&path, source).expect("write the example");
+    corvid_driver::compile_to_ir_with_config_at_path(source, &path, None).map(|_| ())
+}
+
+/// Hold a deliberately failing example to the error its fence names.
+/// `expected` is what follows `corvid-error` in the fence: an error code.
+fn fails_with(expected: &str, source: &str) -> Result<(), String> {
+    let compiled = corvid_driver::compile(source);
+    if compiled.ok() {
+        return Err("`corvid-error` block COMPILED CLEAN. The page claims this program does not compile; either a checker regression now accepts it (fix the checker) or the example is stale (fix the page).".to_string());
+    }
+    let said: Vec<String> = compiled.diagnostics.iter().map(|d| format!("{} {}", d.code, d.message)).collect();
+    if expected.is_empty() {
+        return Err(format!("`corvid-error` block does not name the error it shows. Write the code after the tag (`corvid-error E0101`). It fails with:\n  {}", said.join("\n  ")));
+    }
+    if compiled.diagnostics.iter().any(|d| d.code == expected) {
+        return Ok(());
+    }
+    Err(format!("`corvid-error {expected}` block fails, and not with {expected}. It fails with:\n  {}", said.join("\n  ")))
+}
+
 #[test]
 fn every_corvid_block_in_guarded_chapters_compiles() {
     let root = repo_root();
@@ -131,8 +220,30 @@ fn every_corvid_block_in_guarded_chapters_compiles() {
         let path = root.join(chapter);
         let text = fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("cannot read {chapter}: {e}"));
+        let contexts = contexts(&text);
         for fence in corvid_fences(&text) {
             match fence.tag.as_str() {
+                excerpt if excerpt.starts_with("corvid in ") => {
+                    let name = excerpt["corvid in ".len()..].trim();
+                    match contexts.get(name) {
+                        None => failures.push(format!(
+                            "{chapter}:{} names the context `{name}`, and the page has no `<!-- corvid-context {name}` comment",
+                            fence.start_line
+                        )),
+                        Some(context) => {
+                            if let Err(diagnostics) = compile_as_a_file(&format!("{context}
+
+{}
+", fence.body)) {
+                                failures.push(format!(
+                                    "{chapter}:{} excerpt does not compile after its context `{name}`:
+{diagnostics:#?}",
+                                    fence.start_line
+                                ));
+                            }
+                        }
+                    }
+                }
                 "corvid" => {
                     let compiled = corvid_driver::compile(&fence.body);
                     if !compiled.ok() {
@@ -143,23 +254,21 @@ fn every_corvid_block_in_guarded_chapters_compiles() {
                     }
                 }
                 "corvid interp" => {
-                    if let Err(diagnostics) = corvid_driver::compile_to_ir(&fence.body) {
+                    // Compiled as a file, the way `corvid check` compiles
+                    // what a reader saves: an example that imports the
+                    // standard library (`import "std:ui" as ui`) resolves
+                    // only when it has a path to resolve from.
+                    if let Err(diagnostics) = compile_as_a_file(&fence.body) {
                         failures.push(format!(
                             "{chapter}:{} interpreter example failed to lower:\n{diagnostics:#?}",
                             fence.start_line
                         ));
                     }
                 }
-                "corvid-error" => {
-                    let compiled = corvid_driver::compile(&fence.body);
-                    if compiled.ok() {
-                        failures.push(format!(
-                            "{chapter}:{} — `corvid-error` block COMPILED CLEAN. \
-                             The book claims this program does not compile; either \
-                             a checker regression now accepts it (fix the checker) \
-                             or the example is stale (fix the book).",
-                            fence.start_line
-                        ));
+                failing if failing.starts_with("corvid-error") => {
+                    let expected = failing["corvid-error".len()..].trim();
+                    if let Err(why) = fails_with(expected, &fence.body) {
+                        failures.push(format!("{chapter}:{} {why}", fence.start_line));
                     }
                 }
                 _ => {}
@@ -230,4 +339,67 @@ fn no_bare_fences_hide_corvid_code() {
         }
     }
     assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+/// The hidden-context mechanism itself: a context is read by its name,
+/// an excerpt compiles only with the declarations it depends on, and an
+/// excerpt that is wrong fails even with them.
+#[test]
+fn an_excerpt_is_compiled_after_its_named_context() {
+    let page = "\
+# A page
+
+<!-- corvid-context library
+database library:
+    engine: sqlite
+    location: \"library.sqlite\"
+
+table Shelf:
+    key shelf: Int
+    title: String
+-->
+
+<!-- corvid-context other
+type Unused:
+    n: Int
+-->
+";
+    let found = contexts(page);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(found["library"].starts_with("database library:") && found["library"].ends_with("title: String"), "{}", found["library"]);
+    assert!(!found.contains_key("missing"));
+
+    let excerpt = "agent titles() -> Int:\n    return Shelf.all().count()\n";
+    // Alone it does not compile: `Shelf` is declared elsewhere.
+    assert!(compile_as_a_file(excerpt).is_err());
+    // After its context it does.
+    compile_as_a_file(&format!("{}\n\n{excerpt}", found["library"])).unwrap_or_else(|e| panic!("{e:#?}"));
+    // The wrong context does not help, and a wrong excerpt still fails.
+    assert!(compile_as_a_file(&format!("{}\n\n{excerpt}", found["other"])).is_err());
+    let wrong = "agent titles() -> Int:\n    return Shelf.all().no_such_method()\n";
+    assert!(compile_as_a_file(&format!("{}\n\n{wrong}", found["library"])).is_err());
+}
+
+/// A failing example is held to why it fails: the code its fence names
+/// must be among its errors. One that fails for another reason, names no
+/// code, or compiles, is refused.
+#[test]
+fn a_failing_example_is_held_to_the_error_it_names() {
+    let unapproved = "tool wire(amount: Int) -> Int dangerous\n\nagent pay(amount: Int) -> Int:\n    return wire(amount)\n";
+    let code = match fails_with("", unapproved) {
+        Err(why) => {
+            assert!(why.contains("does not name the error"), "{why}");
+            let listed = why.split("fails with:").nth(1).expect("the errors are listed");
+            listed.split_whitespace().next().expect("a code").to_string()
+        }
+        Ok(()) => panic!("an example that names no error passed"),
+    };
+    assert_eq!(fails_with(&code, unapproved), Ok(()));
+    // The same example with a typo fails too, but for another reason.
+    let typo = unapproved.replace("return wire(amount)", "return wire(amount");
+    let why = fails_with(&code, &typo).expect_err("a typo is not the error the page shows");
+    assert!(why.contains(&format!("not with {code}")), "{why}");
+    // And one that compiles is refused whatever it names.
+    let fine = "agent main() -> Int:\n    return 1\n";
+    assert!(fails_with(&code, fine).expect_err("it compiles").contains("COMPILED CLEAN"));
 }

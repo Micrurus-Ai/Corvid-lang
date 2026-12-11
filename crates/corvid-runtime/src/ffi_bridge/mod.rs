@@ -49,7 +49,30 @@ mod number_text;
 pub(crate) mod outage;
 mod durable_job;
 mod job_runner_exports;
+// A streaming agent's body runs as a coroutine, which needs corosensei.
+#[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 mod generator_stream;
+/// Where corosensei has no backend (Windows on Arm, WebAssembly), native
+/// code is refused by name, so no streaming agent is ever compiled and
+/// none of this is reached. The stream object still names these types, so
+/// they exist, and no value of the stream can be made.
+#[cfg(any(all(windows, target_arch = "aarch64"), target_family = "wasm"))]
+mod generator_stream {
+    pub(crate) enum Step {
+        Item(i64),
+        Ended,
+        Failed,
+    }
+
+    /// A streaming agent's stream, of which there are none on this target.
+    pub(crate) enum GeneratorStream {}
+
+    impl GeneratorStream {
+        pub(crate) fn next(&mut self) -> Step {
+            match *self {}
+        }
+    }
+}
 mod route_runner_exports;
 pub use route_runner_exports::{ANSWER_LINE, BAD_REQUEST_EXIT, FORBIDDEN_EXIT, RUN_LINE, SIGN_IN_EXIT, UNAUTHENTICATED_EXIT};
 pub(crate) mod last_failure;

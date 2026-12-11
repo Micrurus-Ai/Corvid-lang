@@ -540,6 +540,7 @@ pub unsafe extern "C" fn corvid_stream_next(stream: *mut c_void, item: *mut i64)
 
 /// A streaming agent's compiled entry: runs the agent's body with the
 /// arguments in `args`, which it takes ownership of.
+#[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub type StreamingAgentEntry = unsafe extern "C" fn(args: *const i64);
 
 /// Opens a streaming agent's stream (native streamed prompts NS-6b): a new
@@ -551,6 +552,9 @@ pub type StreamingAgentEntry = unsafe extern "C" fn(args: *const i64);
 /// # Safety
 /// `args` holds `argc` argument slots, whose owned references pass to the
 /// stream; `entry` is the agent's compiled entry.
+// Not built where the coroutine it starts has no backend; native code is
+// refused by name there, so nothing calls it.
+#[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 #[no_mangle]
 pub unsafe extern "C" fn corvid_stream_generate(entry: StreamingAgentEntry, args: *const i64, argc: i64, counted: i64) -> *mut c_void {
     let args: Vec<i64> = if argc > 0 { unsafe { std::slice::from_raw_parts(args, argc as usize) }.to_vec() } else { Vec::new() };

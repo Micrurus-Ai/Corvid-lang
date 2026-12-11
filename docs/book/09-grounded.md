@@ -247,7 +247,7 @@ agent number_in_title(id: String) -> Grounded<Int>:
 
 Passing an ungrounded value into a grounded slot:
 
-```corvid-error
+```corvid-error E0208
 effect retrieval:
     data: grounded
 
@@ -315,7 +315,7 @@ By default, passing a `Grounded<String>` into a plain `String` slot
 coerces silently (the legacy rule). Mark the agent `@grounded_pure`
 and the compiler refuses every laundering shape:
 
-```corvid-error
+```corvid-error E0114
 effect retrieval:
     data: grounded
 

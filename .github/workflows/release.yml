@@ -416,6 +416,26 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python verify_packaged_catalog.py corvid-x86_64-pc-windows-msvc.zip $editor
 
+  # The launch check (docs/proposals/launch-check.md): is everything we
+  # say true, and does everything we show work? A stable or beta release
+  # is not published unless every gate passes (the owner's decision,
+  # 2026-12-10). A gate that cannot pass yet fails by name; to release
+  # without it, remove it in `scripts/launch_check.py` with the reason
+  # beside it, where a reviewer sees it. Nightlies are built in public
+  # from `main` every day and are not held to it.
+  launch-check:
+    needs: prepare
+    if: needs.prepare.outputs.fresh == 'true' && needs.prepare.outputs.channel != 'nightly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The launch check's own tests
+        run: python3 scripts/test_launch_check.py
+      - name: Every gate passes
+        run: python3 scripts/launch_check.py
+
   checksums:
     needs: build
     runs-on: ubuntu-latest
@@ -464,8 +484,16 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [prepare, checksums]
-    if: github.event_name == 'push' || github.event_name == 'schedule' || inputs.publish_release
+    needs: [prepare, checksums, launch-check]
+    # Published only when the archives were built and hashed, and the
+    # launch check passed. The check is skipped for a nightly, and a
+    # skipped job would otherwise skip this one too, so each result is
+    # named here.
+    if: >-
+      ${{ !cancelled()
+          && needs.checksums.result == 'success'
+          && (needs.launch-check.result == 'success' || needs.launch-check.result == 'skipped')
+          && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.publish_release) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

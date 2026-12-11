@@ -11,6 +11,8 @@
 ## Quick reference
 
 ```corvid
+import "std:http" use http_egress_post
+
 effect http_read:
     cost: $0.0
 
@@ -169,6 +171,8 @@ to all tool calls regardless of effect.
 ## Worked example — webhook fan-out with allowlist scoping
 
 ```corvid
+import "std:http" use http_egress_post
+
 type Event:
     kind: String
 
