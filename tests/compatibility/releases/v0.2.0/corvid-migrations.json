@@ -1,0 +1,9 @@
+{
+  "migrations": [
+    {
+      "name": "001_create_note.sql",
+      "sha256": "001b973a84859d8a48240f3039302e23b281154750f0330d88156cb9b1c0c87e",
+      "applied_at": 1796988252
+    }
+  ]
+}
