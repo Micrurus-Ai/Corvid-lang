@@ -44,7 +44,7 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 "Ticket 1 is Urgent"
 
 $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"customer":"","message":"hi"}'
-{"detail":"at `customer`: expected a value len_between(1, 80), found \"\"","error":"invalid_body","expected":"a value len_between(1, 80)","found":"\"\"","path":"customer"}
+{"detail":"at `customer`: expected text of 1 to 80 characters, found \"\"","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","path":"customer"}
 ```
 
 [How to run it](#run-the-example-above) is three commands.
