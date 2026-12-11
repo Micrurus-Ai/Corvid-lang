@@ -1,0 +1,17 @@
+{"kind":"schema_header","version":3,"writer":"corvid-vm","commit_sha":null,"source_path":"../../src/main.cor","tzdb_version":"2025b","ts_ms":1797009492755,"run_id":"run-1797009492728-0-397c4cc7"}
+{"kind":"seed_read","ts_ms":1797009492755,"run_id":"run-1797009492728-0-397c4cc7","purpose":"rollout_default_seed","value":1797009492755}
+{"kind":"run_started","ts_ms":1797009492755,"run_id":"run-1797009492728-0-397c4cc7","agent":"main","args":[]}
+{"kind":"tool_call","ts_ms":1797009492755,"run_id":"run-1797009492728-0-397c4cc7","tool":"time_now_utc","args":[]}
+{"kind":"tool_result","ts_ms":1797009492755,"run_id":"run-1797009492728-0-397c4cc7","tool":"time_now_utc","result":{"effect_meta":{"approval_label":"","cache_key":"","effect_name":"std.time.now","provenance_key":"","replay_key":"std.time.now"},"epoch_ms":1797009492755,"iso":"2026-12-11T17:18:12.755Z"}}
+{"kind":"llm_call","ts_ms":1797009492758,"run_id":"run-1797009492728-0-397c4cc7","prompt":"summarize","model":"recorded-answers","model_version":null,"rendered":"\n    Summarize these notes in one sentence and say whether anything is urgent: \"Report due Friday. Call the bank. Buy milk.\"\n    ","args":["Report due Friday. Call the bank. Buy milk."]}
+{"kind":"host_event","ts_ms":1797009492758,"run_id":"run-1797009492728-0-397c4cc7","name":"llm.usage","payload":{"adapter":"recorded-answers","batch":false,"cache_read_tokens":0,"cache_write_tokens":0,"completion_tokens":50,"cost_bounded":false,"cost_known":true,"cost_usd":0.0,"currency":"USD","journal_cost_usd":null,"journaled":false,"local":false,"model":"recorded-answers","prices":null,"privacy_tier":null,"prompt":"summarize","prompt_tokens":129,"provider":null,"total_tokens":179,"unit":"token"}}
+{"kind":"llm_result","ts_ms":1797009492758,"run_id":"run-1797009492728-0-397c4cc7","prompt":"summarize","model":"recorded-answers","model_version":null,"result":{"text":"The report is due Friday.","urgent":true}}
+{"kind":"agent_started","ts_ms":1797009492758,"run_id":"run-1797009492728-0-397c4cc7","agent":"keep"}
+{"kind":"tool_call","ts_ms":1797009492758,"run_id":"run-1797009492728-0-397c4cc7","tool":"table:Note.insert","args":[[1,"The report is due Friday.",true,0]]}
+{"kind":"db_timing","ts_ms":1797009492769,"run_id":"run-1797009492728-0-397c4cc7","tool":"table:Note.insert","wait_us":2,"statement_us":10297,"statements":1}
+{"kind":"tool_result","ts_ms":1797009492769,"run_id":"run-1797009492728-0-397c4cc7","tool":"table:Note.insert","result":{"ok":[1,"The report is due Friday.",true,1]}}
+{"kind":"agent_finished","ts_ms":1797009492769,"run_id":"run-1797009492728-0-397c4cc7","agent":"keep","ok":true}
+{"kind":"tool_call","ts_ms":1797009492769,"run_id":"run-1797009492728-0-397c4cc7","tool":"table:Note.aggregate","args":["SELECT count(*) AS \"corvid_aggregate\" FROM \"Note\"",[]]}
+{"kind":"db_timing","ts_ms":1797009492769,"run_id":"run-1797009492728-0-397c4cc7","tool":"table:Note.aggregate","wait_us":0,"statement_us":58,"statements":1}
+{"kind":"tool_result","ts_ms":1797009492769,"run_id":"run-1797009492728-0-397c4cc7","tool":"table:Note.aggregate","result":[[1]]}
+{"kind":"run_completed","ts_ms":1797009492769,"run_id":"run-1797009492728-0-397c4cc7","ok":true,"result":"kept note 1 at 2026-12-11T17:18:12.755Z; 1 in all","error":null}
