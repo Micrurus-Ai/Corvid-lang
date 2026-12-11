@@ -134,14 +134,14 @@ Give the destination a unique HTML ID and render it in the same document or shad
 
 The packing list also gives each item its own spare count. The caller chooses how a click changes that count. Declare the update in `src/events.cor`:
 
-```corvid
+```corvid interp
 browser callback add_pair(current: Int) -> Int:
     return current + 2
 ```
 
 Import the callback in the page module and pass its binding through an ordinary typed parameter. Calling `add_pair()` creates the binding during rendering. Clicking the button runs the compiled function in the browser with that item's current count.
 
-```corvid
+```corvid-fragment
 import "./events" use add_pair
 import "std:ui" as ui
 
@@ -156,7 +156,7 @@ Use `corvid build src/main.cor --target web` and serve the extracted package. To
 
 To own a resource exposed by an element, define its setup and cleanup in the same events module. A tool called from a lifecycle callback invokes the matching synchronous method on that instance. The packing page uses the native dialog methods:
 
-```corvid
+```corvid interp
 tool show() -> Nothing
 tool close() -> Nothing
 
@@ -214,7 +214,9 @@ Pass the document's primary language to `ui.page_in_language`. For example, `"en
 
 For an interactive translated screen, choose the labels in Corvid and pass the language and reading direction to `ui.localized_page`. Use logical CSS properties such as `padding-inline` to follow that direction. The event module formats units and calendar dates using the surrounding language. Supply readable fallback text for the initial HTML.
 
-```corvid
+```corvid interp
+import "std:ui" as ui
+
 calc departure_summary() -> String:
     departure = ui.localized_date("2028-06-14", "١٤ يونيو ٢٠٢٨")
     stay = ui.localized_quantity(2, "day", "يومان")
@@ -430,7 +432,7 @@ Run `corvid build src/main.cor --target web`. Extract `target/web.tar` into an e
 
 For a browser-local reading counter, place this control inside `ui.int_state` on an interactive page:
 
-```corvid
+```corvid-fragment
 record = ui.assistant_action("Read one page", "read_page", "record_page_read", "Add one page to this session's reading count.")
 ```
 
@@ -810,7 +812,7 @@ The exporter renders trusted component markup at build time. The generated event
 
 Return a file importer as the root view of an exported component. The module path is relative to the generated `events.js`. Pass the JavaScript export name and a typed Corvid callback.
 
-```corvid
+```corvid-fragment
 import "std:ui" as ui
 import "std:ui" use View
 import "./events" use imported_text
@@ -827,7 +829,7 @@ The note reader imports `Gunzip` and the `FlateStreamHandler` type from `fflate`
 
 Register the default export from `target/wasm/index.js` as `compressed-note`. Pass a hint as light DOM and bind the element to an editable field:
 
-```corvid
+```corvid-fragment
 field = ui.text_area("Note", "note", "Draft")
 importer = View("<compressed-note><span slot='hint'>Choose a gzip file.</span></compressed-note>")
 return ui.interactive_page("Import a note", [modules, ui.bind_field(field, importer)])
@@ -944,7 +946,7 @@ The standard keyed list keeps keyboard focus on the moved row and announces its 
 
 A drag handler receives two points measured in local pixels. Read their integer coordinates as `stroke.start.x`, `stroke.start.y`, `stroke.end.x`, and `stroke.end.y`. Each mounted component owns its integer state. Reloading the page restores the initial value.
 
-```corvid
+```corvid interp
 component Sketch:
     state marks = 0
     text("Brush marks: {marks}")
@@ -956,7 +958,7 @@ component Sketch:
 
 On a canvas, pressing the pointer makes a dot. Moving it emits a segment from the previous sample. Arrow keys move the drawing cursor one pixel, or ten with Shift. The optional `line` statement paints the segment. The state assignment runs once per segment.
 
-```corvid
+```corvid interp
 import "std:ui" as ui
 
 component Sidebar:
@@ -975,7 +977,7 @@ To expose a mounted instance to a compatible assistant, wrap it in `ui.assistant
 
 The [RGB picker](../../examples/rgb_picker/src/color_picker.cor) is an ordinary function returning a view. Its author chooses the record, layout, controls, and preview. Each slider name matches a field of the record.
 
-```corvid
+```corvid-fragment
 public type Color:
     red: Int where between(0, 255)
     green: Int where between(0, 255)
@@ -990,7 +992,7 @@ public calc ColorPicker(color: Color, path: String) -> ui.View:
 
 The page mounts the picker inside `ui.interactive_page`. A pointer or keyboard change sends the three current values to the same-origin form route. Corvid decodes and validates the record, then calls the application's renderer.
 
-```corvid
+```corvid-fragment
 route POST "/color" form Color -> html:
     return selected_color(body).html
 ```
@@ -1003,7 +1005,9 @@ Use `ui.assistant_selection(picker, "select_color", "Choose an RGB color.")` to 
 
 The [RGB picker](../../examples/rgb_picker/src/color_picker.cor) opens with a local editor at `/`. Declare the record once, including each field's valid range. Inside the component, `browser state selected = color` takes the initial value and its declared bounds from the record. Backend code can use the same `Color` type.
 
-```corvid
+```corvid interp
+import "std:ui" as ui
+
 public type Color:
     red: Int where between(0, 255)
     green: Int where between(0, 255)
@@ -1051,7 +1055,7 @@ type AgentSettings:
 
 Declare the state in the component and bind each control to a field. Editing `profile.name` preserves the other settings. Preview text can read the same path with `{profile.name}`.
 
-```corvid
+```corvid-fragment
 browser state settings = initial
 controls = ui.grid:
     ui.field("Agent name", bind settings.profile.name)
@@ -1074,7 +1078,7 @@ An opted-in assistant supplies a complete record in one call. For example, `{"pr
 
 The reading plan editor shows a time estimate and a list of page notes. Both read the same `ReadingPlan` record. Change the page count to add or remove pages, select **Review even pages only** to filter them, or select **Newest first** to reverse their order. A note on a page that stays in the list keeps its input element. Removing that page discards its note. [Reading plan](../../examples/reading_plan/src/main.cor)
 
-```corvid
+```corvid-fragment
 minutes = ui.derived_value("reading_minutes", [bind plan.pages])
 reminder = ui.conditional_view("needs_break", [bind plan.pages, bind plan.even_only], [ui.text("Schedule a break")])
 fields = [bind plan.pages, bind plan.even_only, bind plan.newest_first]
@@ -1091,7 +1095,7 @@ Synchronous edits update the record immediately. The projections render the late
 
 Open `/agents` in the packaged agent settings example. Each row starts with a record from the application's typed list. The browser keeps its editable values and position until reload.
 
-```corvid
+```corvid-fragment
 calc agent_rows(initial: List<WorkspaceAgent>) -> ui.View:
     browser state members = initial
     return ui.stack:
@@ -1115,7 +1119,7 @@ The context contains only string IDs. Names and enabled settings stay in the edi
 
 Use `ui.value` to place an editable field's current value inside a view you design. For example, a nameplate can accept a view and place it beside a label.
 
-```corvid
+```corvid-fragment
 calc nameplate(name: ui.View) -> ui.View:
     return ui.row:
         ui.text("Agent name")
@@ -1134,7 +1138,9 @@ The nameplate updates as the user types or an opted-in assistant submits a valid
 
 A child block passes one list to the function named before the colon. Each line adds one child. A nested block adds the view returned by its container.
 
-```corvid
+```corvid interp
+import "std:ui" as ui
+
 calc settings_panel(children: List<ui.View>) -> ui.View:
     return ui.stack(children)
 
@@ -1152,7 +1158,7 @@ Use `settings_panel(children)` or `ui.grid(children)` when you already have a li
 
 The file preview reads a selected UTF-8 file, decodes its bytes in a worker, and lets the reader copy the preview. The Corvid page supplies the controls and owns the element that uses the browser APIs. Its events module declares two synchronous element methods and calls them from lifecycle handlers. [Page](../../examples/file_preview/src/main.cor) · [Lifecycle handlers](../../examples/file_preview/src/events.cor)
 
-```corvid
+```corvid interp
 tool start_preview() -> Nothing
 tool stop_preview() -> Nothing
 
@@ -1199,7 +1205,7 @@ The loop yields one order update per `chunk` and ends on `completed`. Catch a re
 Use the subscription declared by the server as the source of a child loop.
 The table supplies the key, including every column of a composite key.
 
-```corvid
+```corvid-fragment
 calc card_list(board: Int) -> ui.View:
     return ui.stack:
         for card in ui.live(board_app.cards, board):
@@ -1270,7 +1276,7 @@ Create the example with `corvid new board` and follow its README to start the se
 
 On the review desk, the reviewer sees a document, its review status and a personal note. Choose what an assistant may read by returning a smaller record from a protected action.
 
-```corvid
+```corvid-fragment
 type ReviewState:
     document: String
     reviewed: Bool
