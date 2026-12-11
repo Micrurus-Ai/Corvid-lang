@@ -40,6 +40,9 @@ class Gate:
     name: str
     passed: bool
     detail: str = ""
+    # Not held for this release, by a decision recorded in `detail`. It
+    # does not stop the release and is never shown as passing.
+    waived: bool = False
 
 
 def open_wrong_results(list_text: str) -> list[str]:
@@ -221,19 +224,30 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
             skip_tests,
         ),
         gate_front_page_claims(root),
-        not_built("the playground loads its examples", "the playground is not built (market readiness, item 48)"),
+        # Waived by the owner on 2026-12-11 for 0.2.2: that release carries
+        # fixes a visitor's first hour needs, and the playground is a new
+        # feature being built straight after. Remove the waiver, back to
+        # `not_built` or to the real gate, for the release after 0.2.2.
+        Gate(
+            "the playground loads its examples",
+            True,
+            "waived for 0.2.2 by the owner (2026-12-11): the playground is not built (market readiness, item 48)",
+            waived=True,
+        ),
     ]
 
 
 def report(gates: list[Gate]) -> str:
     lines = []
     for gate in gates:
-        lines.append(f"  {'ok  ' if gate.passed else 'FAIL'}  {gate.name}")
+        lines.append(f"  {'WAIVED' if gate.waived else 'ok  ' if gate.passed else 'FAIL'}  {gate.name}")
         for line in gate.detail.splitlines():
             lines.append(f"        {line}")
     failed = sum(1 for gate in gates if not gate.passed)
     lines.append("")
-    lines.append("every gate passes" if failed == 0 else f"{failed} of {len(gates)} gates do not pass")
+    waived = sum(1 for gate in gates if gate.waived)
+    held = "every gate passes" if waived == 0 else f"every gate that is held passes; {waived} waived"
+    lines.append(held if failed == 0 else f"{failed} of {len(gates)} gates do not pass")
     return "\n".join(lines)
 
 
