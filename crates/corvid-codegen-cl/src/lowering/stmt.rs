@@ -455,7 +455,7 @@ fn lower_stmt(
             Ok(BlockOutcome::Normal)
         }
         IrStmt::Atomic { span, .. } => Err(CodegenError::not_supported(
-            "atomic blocks run on the interpreter until native tables land (B09 P6); use `corvid run --tier interp`",
+            "atomic blocks run on the interpreter for now; native tables are planned. Use `corvid run --target interp`",
             *span,
         )),
         IrStmt::While { cond, body, span } => lower_while(

@@ -239,9 +239,9 @@ pub enum Command {
     },
     /// Serve a Corvid app's `server` block over HTTP. Loads the app,
     /// builds the same interpreter runtime `corvid run` uses, and
-    /// dispatches each route to its handler agent. GET routes whose
-    /// handler is a direct agent call with literal arguments are
-    /// served; other shapes return 501 until later serve slices.
+    /// dispatches each route to its handler: pages, forms, JSON and
+    /// streaming routes, with the sign-in, approval and upload routes
+    /// the program declares. The routes served are listed at startup.
     Serve {
         /// Write one JSON access record per request to stderr.
         #[arg(long)]

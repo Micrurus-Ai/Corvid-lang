@@ -203,7 +203,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::TableOperation { table } => write!(
                 f,
-                "program reads or writes table `{table}` - table operations run on the interpreter until native tables land (B09 P6)"
+                "program reads or writes table `{table}` - table operations run on the interpreter for now; native tables are planned"
             ),
             Self::CalcRefinement { slot, calc } => write!(
                 f,
@@ -235,7 +235,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::AtomicBlock => write!(
                 f,
-                "program uses an `atomic:` block - atomic table writes run on the interpreter until native tables land (B09 P6)"
+                "program uses an `atomic:` block - atomic table writes run on the interpreter for now; native tables are planned"
             ),
             Self::StreamLoweringNotImplemented => {
                 write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and the stream operators run on the interpreter for now (native streamed prompts NS-6)")
