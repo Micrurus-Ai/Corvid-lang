@@ -21,9 +21,14 @@ def refund(amount, customer_id):
 In Corvid the tag is a typed effect row that the compiler reads:
 
 ```corvid
-tool refund(amount: Float, customer_id: String) -> String uses refund_effect:
-    @host.payment.refund(customer_id, amount)
+effect refund_effect:
+    cost: $0.0
+    trust: human_required
+
+tool refund(amount: Float, customer_id: String) -> String dangerous uses refund_effect
 ```
+
+The tool is declared in Corvid and implemented by the host program. `dangerous` and the effect's `trust: human_required` are what the compiler reads.
 
 The decorator pattern works at runtime, after the call. The effect
 row works at compile time, before the binary exists.
@@ -41,8 +46,16 @@ def main():
 
 Corvid pattern:
 
-```corvid
-agent main():
+<!-- corvid-context refund
+effect refund_effect:
+    cost: $0.0
+    trust: human_required
+
+tool refund(amount: Float, customer_id: String) -> String dangerous uses refund_effect
+-->
+
+```corvid in refund
+agent main(customer_id: String) -> String:
     approve Refund(50.0, customer_id)
     return refund(50.0, customer_id)
 ```
@@ -65,9 +78,24 @@ decide(policy_text, model_summary)
 Corvid pattern:
 
 ```corvid
-policy = fetch_policy()                     # Grounded<String>
-summary = summarize(article)                # String
-decide(policy, summary)                     # decide takes (Grounded<String>, String)
+effect retrieval:
+    data: grounded
+
+effect llm_call:
+    cost: $0.02
+
+tool fetch_policy() -> Grounded<String> uses retrieval
+
+prompt summarize(article: String) -> String uses llm_call:
+    "Summarize: {article}"
+
+agent decide(policy: Grounded<String>, summary: String) -> String:
+    return summary
+
+agent review(article: String) -> String:
+    policy = fetch_policy()                     # Grounded<String>
+    summary = summarize(article)                # String
+    return decide(policy, summary)              # decide takes (Grounded<String>, String)
 ```
 
 A function that should take a grounded value cannot be called with a

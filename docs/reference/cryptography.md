@@ -70,7 +70,7 @@ Like every `Bytes` method, HMAC is pure: allowed in `@deterministic` agents and 
 
 Some providers write the signing key in base64 after a prefix: a Standard Webhooks secret (used by Svix and others) is `whsec_` followed by the base64 of the key's bytes, and the HMAC is keyed with the decoded bytes, not the text. `decode_base64_after` turns such a secret into the key, which is still a `Secret`:
 
-```corvid
+```corvid-fragment
 key = secret("STANDARD_WEBHOOK_SECRET")?.decode_base64_after("whsec_")?
 ```
 
@@ -83,7 +83,7 @@ A decoded key is bytes, not text, so it has no form a tool could receive: passin
 A payment provider signs each webhook request with an HMAC of its raw body under a key it shares with the receiver. Stripe sends `Stripe-Signature: t=<timestamp>,v1=<hex>`, where the signed payload is the timestamp, a `.` and the raw body, and the key is the signing secret's text (`whsec_...`, used as written):
 
 ```corvid
-import "./std/secrets" use secret
+import "std:secrets" use secret
 
 agent verify_stripe(signature_header: String, body: String) -> Result<Bool, String>:
     key = secret("STRIPE_WEBHOOK_SECRET")?
@@ -106,7 +106,9 @@ agent verify_stripe(signature_header: String, body: String) -> Result<Bool, Stri
 
 A Standard Webhooks request sends `webhook-id`, `webhook-timestamp` and `webhook-signature: v1,<base64>` (space-separated when there are several); the signed payload is the id, the timestamp and the body joined by `.`, keyed by the decoded key:
 
-```corvid
+```corvid interp
+import "std:secrets" use secret
+
 agent verify_standard_webhook(message_id: String, timestamp: String, signature_header: String, body: String) -> Result<Bool, String>:
     encoded = secret("STANDARD_WEBHOOK_SECRET")?
     key = encoded.decode_base64_after("whsec_")?
@@ -203,7 +205,7 @@ These run on the interpreter, chosen automatically by `corvid run` and refused b
 A `Secret` is text the program needs but must never expose: a webhook signing key, a password, an API token. `secret(name)` from `std/secrets` reads one from the environment:
 
 ```corvid
-import "./std/secrets" use secret
+import "std:secrets" use secret
 
 tool sign_webhook(key: Secret, body: String) -> String
 
@@ -300,7 +302,7 @@ A tool that takes a secret as a `String` holds a plain copy, which is its own; d
 `random_token(bytes)` from `std/crypto` draws `bytes` random bytes from the operating system's secure generator and returns them as a `Secret` holding their URL-safe base64 text without padding, so the token travels in a URL, a header or a cookie unchanged:
 
 ```corvid
-import "./std/crypto" use random_token
+import "std:crypto" use random_token
 
 agent new_session_key() -> Secret:
     return random_token(32)
@@ -332,7 +334,7 @@ The warning is kept for `Runtime::replay_redrawn_token_warnings()`. A token only
 A key the program issues must reach its owner exactly once, and never a trace. Deliver it through a tool that takes a `Secret`: the tool receives the text, every record of the call holds `<redacted>`, and the program keeps only the hash.
 
 ```corvid
-import "./std/crypto" use random_token, hash_password, owasp_2023
+import "std:crypto" use random_token, hash_password, owasp_2023
 
 tool email_api_key(owner: String, key: Secret) -> Bool
 
@@ -358,7 +360,7 @@ $argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>
 
 Argon2id's memory, iterations and lanes trade login latency against the cost of guessing passwords from a stolen database, and there is more than one reasonable setting, so the program states which one it uses. `owasp_2023()` is the OWASP Password Storage Cheat Sheet's 2023 minimum for Argon2id: 19 MiB (19456 KiB) of memory, 2 iterations and 1 lane.
 
-```corvid
+```corvid-fragment
 hash = hash_password(password, owasp_2023())
 stronger = hash_password(password, PasswordCost(65536, 3, 1))
 ```
@@ -389,7 +391,7 @@ The runtime's API-key store (`corvid auth keys`) hashes with the same function a
 A sign-up stores the hash and a log-in checks a password against it:
 
 ```corvid
-import "./std/crypto" use hash_password, owasp_2023
+import "std:crypto" use hash_password, owasp_2023
 
 tool save_password_hash(user: String, hash: String) -> Bool
 tool stored_password_hash(user: String) -> Option<String>
