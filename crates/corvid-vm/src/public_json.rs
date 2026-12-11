@@ -241,6 +241,16 @@ pub fn encode_public_json(
     corvid_public_json::encode(value, ty, types_by_id, &mut InterpreterValues::default())
 }
 
+/// `value` as a prompt shows it to a model
+/// (`corvid_public_json::encode_shown_to_a_model`).
+pub fn encode_shown_to_a_model(
+    value: &Value,
+    ty: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+) -> Result<J, String> {
+    corvid_public_json::encode_shown_to_a_model(value, ty, types_by_id, &mut InterpreterValues::default())
+}
+
 fn mismatch(expected: &str, value: &Value) -> String {
     format!("the value is {} where its type says {expected}", value.type_name())
 }

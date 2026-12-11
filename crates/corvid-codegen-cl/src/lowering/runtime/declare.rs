@@ -269,6 +269,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let json_encode_typed_id = module
         .declare_function("corvid_json_encode_typed", Linkage::Import, &json_encode_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare json_encode_typed: {e}"), Span::new(0, 0)))?;
+    // corvid_json_encode_shown_to_a_model: the same shape, for a prompt's
+    // arguments.
+    let json_encode_shown_to_a_model = module
+        .declare_function("corvid_json_encode_shown_to_a_model", Linkage::Import, &json_encode_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_encode_shown_to_a_model: {e}"), Span::new(0, 0)))?;
     let string_char_at_id = module
         .declare_function(STRING_CHAR_AT_SYMBOL, Linkage::Import, &char_at_sig)
         .map_err(|e| {
@@ -1143,6 +1148,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
         json_encode_typed: json_encode_typed_id,
+        json_encode_shown_to_a_model,
         json_encode_tool_argument,
         json_encode_recorded,
         string_char_len: string_char_len_id,

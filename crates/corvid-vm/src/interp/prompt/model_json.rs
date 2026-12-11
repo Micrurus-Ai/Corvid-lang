@@ -11,8 +11,11 @@
 //!
 //! Two prompt-specific rules sit on top of the mapping:
 //!
-//! - A `Grounded<T>` argument is shown as its `T`. Its provenance stays
-//!   with the runtime; the model has no use for the source list.
+//! - A `Grounded<T>` argument is shown as its `T`, and so is each
+//!   grounded value inside it (the rows of a `List<Grounded<Row>>`). Its
+//!   provenance stays with the runtime; the model has no use for the
+//!   source list, and a time of reading in the question would make it a
+//!   different question on every run.
 //! - A `Partial<T>` reply is a record of per-field envelopes:
 //!   `{"tag": "complete", "value": …}` for a finished field and
 //!   `{"tag": "streaming"}` (or an absent field) for one still arriving.
@@ -39,7 +42,9 @@ pub(crate) fn to_model_json(value: &Value, ty: &Type, types: &HashMap<DefId, &Ir
         (Value::Grounded(grounded), _) => to_model_json(&grounded.inner.get(), ty, types),
         (_, Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner)) => to_model_json(value, inner, types),
         (Value::Partial(partial), Type::Partial(inner)) => partial_to_model_json(partial, inner, types),
-        _ => encode_public_json(value, ty, types),
+        // The rule holds at every depth, and compiled code shows the
+        // same: one encoder writes a grounded value as the value it holds.
+        _ => crate::public_json::encode_shown_to_a_model(value, ty, types),
     }
 }
 
