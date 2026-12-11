@@ -14,7 +14,7 @@
 | Every claim on the front page has evidence | FAIL: not built |
 | The playground loads its examples | FAIL: not built |
 
-**What the second gate found.** The reference (`docs/reference/`, 22 pages, 167 examples) and `docs/migration/from-python.md` are compiled by no test. Checking each reference example with `corvid check` by hand, 91 of the 168 do not compile on their own. Most will be excerpts that need the lines around them; nobody has sorted which are excerpts and which are wrong. That is the largest unverified claim in the documentation, and it is filed.
+**What the second gate found.** The reference (`docs/reference/`, 22 pages, 167 examples) and `docs/migration/from-python.md` are compiled by no test. Checking each reference example with `corvid check` by hand, 91 of 168 do not compile on their own. (That hand check counted one block more than the gate's 167; the two match a block's opening line slightly differently.) Most will be excerpts that need the lines around them; nobody has sorted which are excerpts and which are wrong. That is the largest unverified claim in the documentation, and it is filed.
 
 **Decisions.**
 - *A gate that cannot pass yet fails, by name.* Three gates are not built; they print why and count as failing. `--skip-tests` leaves out the two gates that run cargo, and reports them as not passing: a gate that did not run is not a pass.
