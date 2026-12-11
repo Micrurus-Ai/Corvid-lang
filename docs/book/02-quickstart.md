@@ -69,6 +69,8 @@ The run stops and shows the question it has no recorded answer for, with a line 
 - paste that line into `answers/summarize.jsonl` and write the answer you want in it (the [recorded answers reference](../reference/recorded-answers.md) has the format for every type); or
 - record a real model's answer, as in Step 3.
 
+A running application will meet questions nobody recorded. To keep going instead of stopping, give the call a fallback with `try ... else`: see [handling a question nobody recorded](../reference/recorded-answers.md#handling-a-question-nobody-recorded).
+
 ## Step 3 — Connect a model
 
 Set a provider's key and name one of its models, then record the model's answer. With an Anthropic key:

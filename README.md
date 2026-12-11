@@ -67,6 +67,8 @@ No API key needed. New projects run on recorded AI answers until you plug in a r
 
 **One source of truth.** Your types, tables and actions are declared once and used by the database, the API, the interface and the AI. Rename a field and the compiler shows you every place it touches, across every layer, before anything ships.
 
+**One action, every caller.** Declare an action once, with its inputs and who may use it. Corvid serves it to your page's form and as a JSON endpoint, and an AI assistant you allow calls that same action. There is no separate agent API to build and keep in sync.
+
 **AI is part of the language, not a library.** A prompt is a typed function. Ask for a `Priority` and you get a `Priority`, not a string to parse and hope. Add `with repair` to a prompt, and if the model answers in the wrong shape, Corvid tells it exactly what was wrong and asks again.
 
 **Every AI run can be replayed exactly.** Corvid records model calls, tool calls, time and randomness. `corvid replay` runs a production bug again, step for step, without calling the model. "Cannot reproduce" stops being an answer.
@@ -78,8 +80,6 @@ No API key needed. New projects run on recorded AI answers until you plug in a r
 **Testing built in.** Tests, mocks, fixtures and AI evaluations are language features. A recorded production run can become a test.
 
 **Errors that teach.** When something is wrong, Corvid shows the line and explains why. Where it knows the fix, it gives you the line to paste.
-
-**Safe to hand to AI agents.** People and agents use the same typed actions. An operation you mark `dangerous` needs an explicit `approve`, and untrusted text cannot reach it. Both are checked when you compile, not discovered in production.
 
 ## The same feature, two ways
 

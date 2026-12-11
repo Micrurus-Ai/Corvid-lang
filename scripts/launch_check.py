@@ -40,6 +40,9 @@ class Gate:
     name: str
     passed: bool
     detail: str = ""
+    # Not held for this release, by a decision recorded in `detail`. It
+    # does not stop the release and is never shown as passing.
+    waived: bool = False
 
 
 def open_wrong_results(list_text: str) -> list[str]:
@@ -221,27 +224,49 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
             skip_tests,
         ),
         gate_front_page_claims(root),
-        not_built("the playground loads its examples", "the playground is not built (market readiness, item 48)"),
+        # Waived by the owner on 2026-12-11 for 0.2.2: that release carries
+        # fixes a visitor's first hour needs, and the playground is a new
+        # feature being built straight after. Remove the waiver, back to
+        # `not_built` or to the real gate, for the release after 0.2.2.
+        Gate(
+            "the playground loads its examples",
+            True,
+            "waived for 0.2.2 by the owner (2026-12-11): the playground is not built (market readiness, item 48)",
+            waived=True,
+        ),
     ]
+
+
+def run_on_a_pull_request(root: Path) -> list[Gate]:
+    """The gates a single change can break without any test failing: a
+    page with examples left out of the test that compiles them, and a
+    front-page claim with no evidence. They read files only. The gates
+    that run tests are CI jobs already, and the ones about the state of
+    the release (open wrong results, the playground) are not a pull
+    request's to pass."""
+    return [gate_pages_in_the_test(root), gate_front_page_claims(root)]
 
 
 def report(gates: list[Gate]) -> str:
     lines = []
     for gate in gates:
-        lines.append(f"  {'ok  ' if gate.passed else 'FAIL'}  {gate.name}")
+        lines.append(f"  {'WAIVED' if gate.waived else 'ok  ' if gate.passed else 'FAIL'}  {gate.name}")
         for line in gate.detail.splitlines():
             lines.append(f"        {line}")
     failed = sum(1 for gate in gates if not gate.passed)
     lines.append("")
-    lines.append("every gate passes" if failed == 0 else f"{failed} of {len(gates)} gates do not pass")
+    waived = sum(1 for gate in gates if gate.waived)
+    held = "every gate passes" if waived == 0 else f"every gate that is held passes; {waived} waived"
+    lines.append(held if failed == 0 else f"{failed} of {len(gates)} gates do not pass")
     return "\n".join(lines)
 
 
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description="The launch check: is everything we say true, and does everything we show work?")
     parser.add_argument("--skip-tests", action="store_true", help="do not run the gates that run cargo; they are then reported as not passing")
+    parser.add_argument("--on-a-pull-request", action="store_true", help="run only the gates one change can break without failing a test: pages outside the docs test, and front-page claims without evidence")
     options = parser.parse_args(arguments)
-    gates = run(REPO, options.skip_tests)
+    gates = run_on_a_pull_request(REPO) if options.on_a_pull_request else run(REPO, options.skip_tests)
     print(report(gates))
     return 0 if all(gate.passed for gate in gates) else 1
 

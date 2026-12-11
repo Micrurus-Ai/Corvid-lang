@@ -175,6 +175,17 @@ class FrontPageClaims(unittest.TestCase):
         self.assertIn("nothing was checked", gate.detail)
 
 
+class OnAPullRequest(unittest.TestCase):
+    def test_a_page_added_outside_the_test_fails_the_pull_request_gates(self):
+        root = front_page()
+        self.assertTrue(all(gate.passed for gate in launch_check.run_on_a_pull_request(root)))
+        (root / "docs/reference").mkdir(parents=True)
+        (root / "docs/reference/new-page.md").write_text(PROGRAM, encoding="utf-8")
+        gates = launch_check.run_on_a_pull_request(root)
+        self.assertEqual([gate.passed for gate in gates], [False, True])
+        self.assertIn("docs/reference/new-page.md (1)", gates[0].detail)
+
+
 class Report(unittest.TestCase):
     def test_a_gate_that_did_not_run_is_not_a_pass(self):
         gate = launch_check.gate_cargo_test("every example compiles", ["-p", "x"], skip=True)
@@ -188,6 +199,12 @@ class Report(unittest.TestCase):
         self.assertIn("        why", said)
         self.assertTrue(said.endswith("1 of 2 gates do not pass"))
         self.assertTrue(launch_check.report([launch_check.Gate("one", True)]).endswith("every gate passes"))
+
+    def test_a_waived_gate_is_shown_as_waived_and_never_as_passing(self):
+        said = launch_check.report([launch_check.Gate("one", True), launch_check.Gate("two", True, "by the owner", waived=True)])
+        self.assertIn("  WAIVED  two", said)
+        self.assertNotIn("ok    two", said)
+        self.assertTrue(said.endswith("every gate that is held passes; 1 waived"))
 
 
 if __name__ == "__main__":

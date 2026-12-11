@@ -162,7 +162,7 @@ impl LlmAdapter for RecordedAnswers {
                     engine: None,
                     device: None,
                 }),
-                None => Err(RuntimeError::Other(missing_answer(req, &asked, &Self::file_for(&self.dir, req.prompt)))),
+                None => Err(RuntimeError::NoRecordedAnswer { prompt: req.prompt.to_string(), message: missing_answer(req, &asked, &Self::file_for(&self.dir, req.prompt)) }),
             }
         })
     }

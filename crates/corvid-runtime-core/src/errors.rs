@@ -222,6 +222,14 @@ pub enum RuntimeError {
     /// recorded run, and a fallback reads the same `Failure`.
     Recorded { message: String, kind: Option<FailureKind>, call: Option<String> },
 
+    /// A project that answers from recorded answers was asked something
+    /// nobody recorded. For that project the recordings are the model, so
+    /// this is a model that could not answer: an outage `try ... else`
+    /// catches (`docs/proposals/unrecorded-answer-is-a-model-failure.md`).
+    /// `message` is what the author reads: the question and the line to
+    /// paste.
+    NoRecordedAnswer { prompt: String, message: String },
+
     /// Catch-all. Prefer adding a dedicated variant.
     Other(String),
 }
@@ -256,7 +264,7 @@ impl RuntimeError {
         match self {
             Self::ToolFailed { .. } | Self::PythonFailed { .. } => Some(FailureKind::Tool),
             Self::TimedOut { .. } => Some(FailureKind::Timeout),
-            Self::AdapterFailed { .. } => Some(FailureKind::Model),
+            Self::AdapterFailed { .. } | Self::NoRecordedAnswer { .. } => Some(FailureKind::Model),
             Self::DatabaseFailed { .. } => Some(FailureKind::Database),
             Self::Recorded { kind, .. } => *kind,
             Self::UnknownTool(_)
@@ -460,6 +468,7 @@ impl fmt::Display for RuntimeError {
             Self::DatabaseFailed { database, message } => write!(f, "database `{database}`: {message}"),
             Self::LocalModelFailed { model, message } => write!(f, "model `{model}`: {message}"),
             Self::Recorded { message, .. } => f.write_str(message),
+            Self::NoRecordedAnswer { message, .. } => f.write_str(message),
             Self::Other(msg) => f.write_str(msg),
         }
     }

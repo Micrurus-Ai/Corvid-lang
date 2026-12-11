@@ -574,6 +574,17 @@ jobs:
 
       - name: Check the learner function reference
         run: python3 scripts/update_function_reference.py --check
+      # Two of the launch check's gates can be broken by one change with
+      # no test failing: a page given a compiled example while it is
+      # outside the docs test, and a front-page sentence with no evidence.
+      # Found on the 0.2.2 release commit, 2026-12-11; held here on every
+      # pull request since.
+      - name: The launch check's own tests
+        run: python3 scripts/test_launch_check.py
+
+      - name: Every page with examples is compiled, and every front-page claim names a test
+        run: python3 scripts/launch_check.py --on-a-pull-request
+
       # The reading list's suggestion agent is generated from
       # `suggest_title.cor.in`. The release workflow compares the two on
       # Windows only, so a change to one and not the other was found a day

@@ -1824,6 +1824,12 @@ impl<'ir> Interpreter<'ir> {
                     // fallback.
                     match fallback {
                         Some(fallback) => {
+                            // A fallback that answers for a question nobody
+                            // recorded says so, with the line to paste: the
+                            // author may have meant to record it.
+                            if let InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { message, .. }) = &err.kind {
+                                eprintln!("corvid: answered by a `try ... else` fallback: {message}");
+                            }
                             if let Some(local) = failure {
                                 let caught = self.failure_value(&err);
                                 self.env.bind(*local, caught);
