@@ -10,7 +10,7 @@ Built with Corvid 0.2.2 at `main`.
 |---|---|---|
 | Expense tracker | Works, with two workarounds | 5 |
 | Task board with an assistant | Not started | |
-| Reading list with summaries | Not started | |
+| Reading list with summaries | Works | 4 |
 | Booking page | Not started | |
 | Notes with questions answered from them | Not started | |
 | A small API with background work | Not started | |
@@ -36,3 +36,24 @@ Built with Corvid 0.2.2 at `main`.
 5. **A refused form loses what the person typed.** The browser is shown a page that says "Bad Request", the reason, and a link back. The reason is clear; the form is gone and so are the other fields. (Known already, and still true here: the form's labels are the raw field names, and a text field whose rule refuses an empty value is not marked as required: market readiness, item 96.)
 
 **Not tried.** Editing or deleting an expense. More than one user. Anything in a compiled build: tables run on the interpreter.
+
+## 2. Reading list with summaries
+
+[`examples/reading_summaries`](../../examples/reading_summaries/src/main.cor), 85 lines: a table of books with a numbered key, a prompt that returns a typed record (a sentence and a verdict), a page that lists and searches the books and counts what is still to read, a form that adds a book and one that marks it finished.
+
+**What worked, first time.** The prompt's typed answer stored as two columns; a book with no recorded answer kept as "not summarised yet" through `try ... else`, with the missing question and the line to paste printed on the server's log; `contains` on a column as a search; `not b.finished` as a query; `count()`; rebuilding a row with one field changed and saving it; a `Bool` column and an `Option` column.
+
+**What stopped me.**
+
+6. **There is no conditional expression.** `state = if book.finished: "finished" else: "to read"` does not parse ("found the keyword `if`, expected an expression"). The syntax chapter shows `if` as a statement and does not say that a value chosen by a condition is written with `match`, which works on `true` and `false`. A Python or TypeScript developer reaches for this in the first hour.
+7. **Text put into a prompt is quoted for you, and my own quotes doubled.** I wrote `what is "{title}" by {author} about`; the model was asked `what is ""Dune"" by "Frank Herbert" about`. Nothing warned me, and the recorded answer I had written for the question I thought I was asking never matched. The missing-answer message showed the real question, which is how I found it. *A placeholder already inside quotes could be a warning.*
+
+**What was missing.**
+
+8. **Search is case-sensitive, and I found no way to ignore case.** Searching for "eliot" does not find George Eliot. The tables reference says a function on a column is refused inside a query, which rules out lowering the column first (I did not try it), and it does not mention case.
+
+**What was rough.**
+
+9. **The page is rebuilt by hand in every route.** Four routes each end by listing the books again, with the same query written four times. A helper is possible; the chapter's own example has the same shape, so a newcomer will copy it.
+
+**Not tried.** A live model. Deleting a book. More books than one page.
