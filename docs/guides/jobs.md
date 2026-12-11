@@ -78,7 +78,11 @@ schedule "0 8 * * *" zone "America/New_York" -> daily_brief("user_123") uses ema
 ```
 
 A schedule says what happens to the runs it missed and to a run that
-fails, because both have more than one right answer:
+fails, because both have more than one right answer. A run is missed
+when it came due while no scheduler was running: the server was down,
+or `corvid schedule run` had not been started. A run that comes due
+while the scheduler is running is on time and always runs, whatever
+`missed:` says.
 
 - `missed:` is `skip` (the missed runs never happen), `run once` (one run
   stands for all that were missed) or `run each, up to N` (each missed run

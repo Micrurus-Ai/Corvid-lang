@@ -121,14 +121,19 @@ pub(crate) fn cmd_schedule_run(
     let drain_for_ticker = drain.clone();
 
     // Scheduler tick loop on its own OS thread (the queue is a
-    // blocking SQLite surface). Each tick enqueues due fires through
-    // the same recovery primitive `corvid jobs schedule recover`
-    // uses — idempotent per (schedule, fire-time), missed-fire
-    // policies honored.
+    // blocking SQLite surface). Each tick enqueues the fires that came
+    // due since the tick before, and its first tick applies each
+    // schedule's `missed:` policy to what came due while no scheduler
+    // ran. Idempotent per (schedule, fire-time).
     let ticker_queue = queue.clone();
     let ticker = std::thread::spawn(move || {
+        // When the previous tick looked. A fire that comes due after it
+        // came due while this scheduler was running, so it is on time and
+        // runs; the first tick has none, and what it finds was missed.
+        let mut running_since: Option<u64> = None;
         while !drain_for_ticker.load(Ordering::SeqCst) {
-            match ticker_queue.recover_schedules(max_missed_per_schedule) {
+            let looked = corvid_runtime::now_ms();
+            match ticker_queue.tick_schedules(running_since, max_missed_per_schedule) {
                 Ok(report) => {
                     if report.enqueued > 0 {
                         println!(
@@ -136,9 +141,18 @@ pub(crate) fn cmd_schedule_run(
                             report.enqueued, report.scanned
                         );
                     }
+                    // A fire the scheduler decides not to run is said, with
+                    // why: silence here hid a schedule that never ran.
+                    if report.skipped > 0 {
+                        println!(
+                            "tick: skipped {} fire(s) that came due while the scheduler was not running (their schedules' `missed:` policy)",
+                            report.skipped
+                        );
+                    }
                 }
                 Err(err) => eprintln!("scheduler tick failed: {err}"),
             }
+            running_since = Some(looked);
             std::thread::sleep(std::time::Duration::from_millis(poll_ms));
         }
     });

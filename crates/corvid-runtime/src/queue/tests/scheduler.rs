@@ -450,3 +450,103 @@ fn personal_executive_agent_jobs_survive_restart_without_duplicate_ai_spend() {
         .iter()
         .any(|event| event.event_kind == "approval_approve"));
 }
+
+/// A schedule with every-minute cron and the given missed policy, last
+/// checked at `start`.
+fn every_minute(queue: &DurableQueueRuntime, policy: ScheduleMissedPolicy, start: u64) {
+    queue
+        .upsert_schedule(QueueScheduleManifest {
+            id: "rollup".to_string(),
+            cron: "* * * * *".to_string(),
+            zone: "UTC".to_string(),
+            task: "rollup".to_string(),
+            payload: serde_json::json!([]),
+            max_retries: 0,
+            budget_usd: 0.0,
+            effect_summary: None,
+            replay_key_prefix: Some("schedule:rollup".to_string()),
+            missed_policy: policy,
+            max_missed: None,
+            last_checked_ms: start,
+            last_fire_ms: None,
+            created_ms: start,
+            updated_ms: start,
+        })
+        .unwrap();
+}
+
+fn at(hour: u32, minute: u32, second: u32) -> u64 {
+    Utc.with_ymd_and_hms(2026, 4, 29, hour, minute, second).single().unwrap().timestamp_millis() as u64
+}
+
+/// Market readiness, item 110. A fire that comes due while the scheduler
+/// is running is on time and runs, whatever `missed:` says. It used to be
+/// handed to the missed policy with the rest, so a `missed: skip`
+/// schedule skipped its on-time runs and never ran.
+#[test]
+fn a_skip_schedule_runs_the_fires_that_come_due_while_the_scheduler_is_running() {
+    let queue = DurableQueueRuntime::open_in_memory().unwrap();
+    every_minute(&queue, ScheduleMissedPolicy::SkipMissed, at(8, 0, 30));
+
+    // The scheduler starts at 08:00:30 and ticks: nothing is due yet.
+    let first = queue.tick_schedules_at(at(8, 0, 30) + 500, None, 100).unwrap();
+    assert_eq!((first.enqueued, first.skipped), (0, 0));
+
+    // A tick just after 08:01:00, half a second after the last one: the
+    // 08:01 fire came due while the scheduler was running.
+    let on_the_minute = queue.tick_schedules_at(at(8, 1, 0) + 200, Some(at(8, 0, 59) + 700), 100).unwrap();
+    assert_eq!((on_the_minute.enqueued, on_the_minute.skipped), (1, 0), "{:?}", on_the_minute.recoveries);
+    assert_eq!(on_the_minute.recoveries[0].fire_ms, at(8, 1, 0));
+    assert_eq!(queue.list().unwrap().len(), 1);
+
+    // The same tick again queues nothing twice.
+    let again = queue.tick_schedules_at(at(8, 1, 0) + 700, Some(at(8, 1, 0) + 200), 100).unwrap();
+    assert_eq!((again.enqueued, again.skipped), (0, 0));
+    assert_eq!(queue.list().unwrap().len(), 1);
+}
+
+/// What `missed: skip` is for: the fires that came due while no scheduler
+/// ran are skipped when one starts, and it then runs on time.
+#[test]
+fn a_skip_schedule_skips_what_came_due_while_no_scheduler_ran() {
+    let queue = DurableQueueRuntime::open_in_memory().unwrap();
+    every_minute(&queue, ScheduleMissedPolicy::SkipMissed, at(8, 0, 30));
+
+    // Nothing ran from 08:00:30 to 08:05:10. A scheduler starts: its first
+    // tick has no earlier tick, so the five fires in between were missed.
+    let started = queue.tick_schedules_at(at(8, 5, 10), None, 100).unwrap();
+    assert_eq!((started.enqueued, started.skipped), (0, 5), "{:?}", started.recoveries);
+    assert!(queue.list().unwrap().is_empty());
+
+    // It keeps running, and 08:06 is on time.
+    let next = queue.tick_schedules_at(at(8, 6, 0) + 100, Some(at(8, 5, 59) + 600), 100).unwrap();
+    assert_eq!((next.enqueued, next.skipped), (1, 0), "{:?}", next.recoveries);
+    assert_eq!(next.recoveries[0].fire_ms, at(8, 6, 0));
+}
+
+/// A tick held up past several fires, with the scheduler running all the
+/// while, missed none of them: each runs.
+#[test]
+fn a_late_tick_of_a_running_scheduler_runs_every_fire_since_the_tick_before() {
+    let queue = DurableQueueRuntime::open_in_memory().unwrap();
+    every_minute(&queue, ScheduleMissedPolicy::SkipMissed, at(8, 0, 30));
+    let first = queue.tick_schedules_at(at(8, 0, 40), None, 100).unwrap();
+    assert_eq!((first.enqueued, first.skipped), (0, 0));
+    let late = queue.tick_schedules_at(at(8, 3, 5), Some(at(8, 0, 40)), 100).unwrap();
+    assert_eq!((late.enqueued, late.skipped), (3, 0), "{:?}", late.recoveries);
+}
+
+/// A scheduler that starts after an outage, with `run once`: one run
+/// stands for the missed ones, and the next fire is its own run.
+#[test]
+fn run_once_runs_one_for_the_missed_and_then_each_on_time() {
+    let queue = DurableQueueRuntime::open_in_memory().unwrap();
+    every_minute(&queue, ScheduleMissedPolicy::FireOnceOnRecovery, at(8, 0, 30));
+    let started = queue.tick_schedules_at(at(8, 5, 10), None, 100).unwrap();
+    assert_eq!((started.enqueued, started.skipped), (1, 0));
+    assert_eq!(started.recoveries[0].fire_ms, at(8, 5, 0));
+    let next = queue.tick_schedules_at(at(8, 6, 0) + 100, Some(at(8, 5, 59) + 600), 100).unwrap();
+    assert_eq!(next.enqueued, 1);
+    assert_eq!(next.recoveries[0].fire_ms, at(8, 6, 0));
+    assert_eq!(queue.list().unwrap().len(), 2);
+}

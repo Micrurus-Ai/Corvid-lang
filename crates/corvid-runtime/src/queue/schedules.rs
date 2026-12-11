@@ -132,9 +132,42 @@ impl DurableQueueRuntime {
         self.recover_schedules_at(now_ms(), max_missed_per_schedule)
     }
 
+    /// What a scheduler that was not running missed, up to `now`: every
+    /// fire that came due since the schedule was last checked is a missed
+    /// one, and each schedule's `missed:` policy decides it. This is
+    /// `corvid jobs schedule recover`, and a scheduler's first tick.
     pub fn recover_schedules_at(
         &self,
         now: u64,
+        max_missed_per_schedule: usize,
+    ) -> Result<SchedulerRecoveryReport, RuntimeError> {
+        self.tick_schedules_at(now, None, max_missed_per_schedule)
+    }
+
+    /// One tick of a running scheduler. `running_since` is when its
+    /// previous tick looked, or `None` on its first.
+    pub fn tick_schedules(
+        &self,
+        running_since: Option<u64>,
+        max_missed_per_schedule: usize,
+    ) -> Result<SchedulerRecoveryReport, RuntimeError> {
+        self.tick_schedules_at(now_ms(), running_since, max_missed_per_schedule)
+    }
+
+    /// [`Self::tick_schedules`] at a given time.
+    ///
+    /// A fire that came due after `running_since` came due while the
+    /// scheduler was running: it is **on time**, and it runs, whatever the
+    /// schedule's `missed:` policy. Only a fire from before then was
+    /// missed, and only those are skipped, collapsed or bounded.
+    ///
+    /// The two were once one: every due fire was handed to the missed
+    /// policy, so a schedule declared `missed: skip` skipped its on-time
+    /// runs too and never ran (market readiness, item 110).
+    pub fn tick_schedules_at(
+        &self,
+        now: u64,
+        running_since: Option<u64>,
         max_missed_per_schedule: usize,
     ) -> Result<SchedulerRecoveryReport, RuntimeError> {
         let schedules = self.list_schedules()?;
@@ -148,73 +181,64 @@ impl DurableQueueRuntime {
                 self.mark_schedule_checked(&schedule.id, now, schedule.last_fire_ms)?;
                 continue;
             }
+            let on_time_from = match running_since {
+                Some(since) => due.iter().position(|fire_ms| *fire_ms > since).unwrap_or(due.len()),
+                None => due.len(),
+            };
+            let (missed, on_time) = due.split_at(on_time_from);
+            let mut last_fire = schedule.last_fire_ms;
+            let mut skip = |report: &mut SchedulerRecoveryReport, fire_ms: u64| {
+                report.skipped = report.skipped.saturating_add(1);
+                report.recoveries.push(ScheduleRecovery {
+                    schedule_id: schedule.id.clone(),
+                    task: schedule.task.clone(),
+                    fire_ms,
+                    job_id: None,
+                    policy: schedule.missed_policy,
+                    action: "skipped".to_string(),
+                });
+            };
+            // The missed fires, by the schedule's policy.
+            let mut run: Vec<u64> = Vec::new();
             match schedule.missed_policy {
                 ScheduleMissedPolicy::SkipMissed => {
-                    report.skipped = report.skipped.saturating_add(due.len());
-                    for fire_ms in &due {
-                        report.recoveries.push(ScheduleRecovery {
-                            schedule_id: schedule.id.clone(),
-                            task: schedule.task.clone(),
-                            fire_ms: *fire_ms,
-                            job_id: None,
-                            policy: schedule.missed_policy,
-                            action: "skipped".to_string(),
-                        });
+                    for fire_ms in missed {
+                        skip(&mut report, *fire_ms);
                     }
-                    self.mark_schedule_checked(&schedule.id, now, due.last().copied())?;
                 }
-                ScheduleMissedPolicy::FireOnceOnRecovery => {
-                    let Some(&fire_ms) = due.last() else { continue };
-                    if let Some(job) = self.enqueue_schedule_fire(&schedule, fire_ms)? {
-                        report.enqueued = report.enqueued.saturating_add(1);
-                        report.recoveries.push(ScheduleRecovery {
-                            schedule_id: schedule.id.clone(),
-                            task: schedule.task.clone(),
-                            fire_ms,
-                            job_id: Some(job.id),
-                            policy: schedule.missed_policy,
-                            action: "enqueued".to_string(),
-                        });
-                    }
-                    self.mark_schedule_checked(&schedule.id, now, Some(fire_ms))?;
-                }
+                ScheduleMissedPolicy::FireOnceOnRecovery => run.extend(missed.last()),
                 ScheduleMissedPolicy::EnqueueAllBounded => {
-                    let mut last_fire = schedule.last_fire_ms;
                     // `run each, up to N`: the most recent N fire, and the
                     // older ones are skipped, so a long outage never floods
                     // the queue on this recovery or a later one.
-                    let keep = schedule.max_missed.map_or(due.len(), |n| (n as usize).min(due.len()));
-                    let (older, due) = due.split_at(due.len() - keep);
+                    let keep = schedule.max_missed.map_or(missed.len(), |n| (n as usize).min(missed.len()));
+                    let (older, kept) = missed.split_at(missed.len() - keep);
                     for fire_ms in older {
-                        last_fire = Some(*fire_ms);
-                        report.skipped = report.skipped.saturating_add(1);
-                        report.recoveries.push(ScheduleRecovery {
-                            schedule_id: schedule.id.clone(),
-                            task: schedule.task.clone(),
-                            fire_ms: *fire_ms,
-                            job_id: None,
-                            policy: schedule.missed_policy,
-                            action: "skipped".to_string(),
-                        });
+                        skip(&mut report, *fire_ms);
                     }
-                    let due = due.to_vec();
-                    for fire_ms in due {
-                        last_fire = Some(fire_ms);
-                        if let Some(job) = self.enqueue_schedule_fire(&schedule, fire_ms)? {
-                            report.enqueued = report.enqueued.saturating_add(1);
-                            report.recoveries.push(ScheduleRecovery {
-                                schedule_id: schedule.id.clone(),
-                                task: schedule.task.clone(),
-                                fire_ms,
-                                job_id: Some(job.id),
-                                policy: schedule.missed_policy,
-                                action: "enqueued".to_string(),
-                            });
-                        }
-                    }
-                    self.mark_schedule_checked(&schedule.id, now, last_fire)?;
+                    run.extend(kept);
                 }
             }
+            if let Some(fire_ms) = missed.last() {
+                last_fire = Some(*fire_ms);
+            }
+            // Then every fire that came due while the scheduler ran.
+            run.extend(on_time);
+            for fire_ms in run {
+                last_fire = Some(last_fire.map_or(fire_ms, |seen| seen.max(fire_ms)));
+                if let Some(job) = self.enqueue_schedule_fire(&schedule, fire_ms)? {
+                    report.enqueued = report.enqueued.saturating_add(1);
+                    report.recoveries.push(ScheduleRecovery {
+                        schedule_id: schedule.id.clone(),
+                        task: schedule.task.clone(),
+                        fire_ms,
+                        job_id: Some(job.id),
+                        policy: schedule.missed_policy,
+                        action: "enqueued".to_string(),
+                    });
+                }
+            }
+            self.mark_schedule_checked(&schedule.id, now, last_fire)?;
         }
         Ok(report)
     }
