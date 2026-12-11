@@ -11,7 +11,7 @@ Built with Corvid 0.2.2 at `main`.
 | Expense tracker | Works, with two workarounds | 5 |
 | Task board with an assistant | Not started | |
 | Reading list with summaries | Works | 4 |
-| Booking page | Not started | |
+| Room bookings | Works, with one workaround | 4 |
 | Notes with questions answered from them | Not started | |
 | A small API with background work | Not started | |
 
@@ -57,3 +57,24 @@ Built with Corvid 0.2.2 at `main`.
 9. **The page is rebuilt by hand in every route.** Four routes each end by listing the books again, with the same query written four times. A helper is possible; the chapter's own example has the same shape, so a newcomer will copy it.
 
 **Not tried.** A live model. Deleting a book. More books than one page.
+
+## 3. Room bookings
+
+[`examples/room_bookings`](../../examples/room_bookings/src/main.cor), 58 lines: bookings in a numbered table with an `Instant` column and a rule that no two rows share a room and a moment; a page listing what is coming up, in Berlin time; a form that books.
+
+**What worked, first time.** An `Instant` column, compared with the clock in a query; `unique room, starts`, with `add` returning the booking that holds the slot; a clash refused when the two times were written with different offsets (`09:00+02:00` and `07:00Z`); `in_zone` giving the right local hour on the day before the clocks change; the planner adding an index for the query and a unique index for the rule, unasked; a past booking left out of the list.
+
+**What stopped me.**
+
+10. **A form cannot have an `Instant` field,** for the same reason it cannot have a `Decimal` (finding 1): the time arrives as text and is read with `parse_instant()`. The person must type `2030-03-30T09:00:00+02:00`. The browser has a date-and-time control; nothing here reaches it. (The message says "a Instant".)
+11. **A write's result forgets what can refuse it when it is passed on.** `match Booking.add(...)` in place needs only `Ok` and `Err(Taken(holder))`. Handed to another agent as `Result<Booking, Conflict<Booking>>`, the same `match` is "non-exhaustive: missing `Err(_)`", so the program carries an arm for a refusal that cannot happen.
+
+**What was missing.**
+
+12. **No way to write a time for a person.** Money has `format_currency`; a time has `to_string()` in RFC 3339 and the separate fields. I padded the month, day, hour and minute by hand.
+
+**What the documentation got wrong.**
+
+13. **The time reference says table columns of these types are still to come** ("wait for B09 to map their storage"). An `Instant` column works, and the tables reference documents it.
+
+**Not tried.** Sign-in, so that a booking belongs to the person who made it. Cancelling. Time zones chosen by the person. Two requests at the same instant.

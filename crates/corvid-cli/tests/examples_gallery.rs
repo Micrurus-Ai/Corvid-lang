@@ -124,3 +124,34 @@ fn the_reading_list_summarises_a_recorded_book_and_keeps_one_it_cannot() {
     assert!(page.contains("1 still to read"), "{page}");
     assert!(found.contains("<td>Dune</td>") && !found.contains("Middlemarch"), "{found}");
 }
+
+#[test]
+fn the_booking_page_refuses_a_clash_however_the_time_is_written() {
+    let dir = project("room_bookings");
+    let mut command = corvid(dir.path());
+    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+
+    let book = |starts: &str, who: &str| post_form(port, "/book", &format!("room=Blue+room&starts={}&who={who}", starts.replace('+', "%2B").replace(':', "%3A")));
+    let first = book("2030-03-30T09:00:00+02:00", "Ana");
+    // The same moment, written in UTC.
+    let clash = book("2030-03-30T07:00:00Z", "Ben");
+    let later = book("2030-03-30T10:00:00+02:00", "Ben");
+    let past = book("2020-01-01T10:00:00Z", "Old");
+    let nonsense = book("tomorrow at nine", "Cy");
+    let page = get(port, "/");
+    let _ = child.kill();
+    let _ = child.wait();
+
+    // The day before the clocks change in Berlin, so 07:00 UTC is 08:00 there.
+    assert!(first.1.contains("Booked Blue room for 2030-03-30 08:00 in Berlin"), "{first:?}");
+    assert!(clash.1.contains("Blue room is already booked then by Ana"), "{clash:?}");
+    assert!(later.1.contains("Booked Blue room for 2030-03-30 09:00 in Berlin"), "{later:?}");
+    assert!(nonsense.1.contains("That is not a time: tomorrow at nine"), "{nonsense:?}");
+    assert!(past.0 == 200, "{past:?}");
+    // What is coming up, in order, without the booking in the past.
+    let ana = page.find("<td>Ana</td>").expect("Ana's booking is listed");
+    let ben = page.find("<td>Ben</td>").expect("Ben's booking is listed");
+    assert!(ana < ben, "{page}");
+    assert!(!page.contains("<td>Old</td>"), "{page}");
+}
