@@ -595,6 +595,36 @@ pub unsafe extern "C" fn corvid_json_encode_typed(
     }
 }
 
+/// Encode one argument of a prompt as the model is shown it: the public
+/// form with every grounded or uncertain value written as the value it
+/// holds (`corvid_public_json::encode_shown_to_a_model`, the function the
+/// interpreter shows a prompt's arguments through). Failures are handled
+/// as [`corvid_json_encode_typed`] handles them.
+///
+/// # Safety
+/// As for [`corvid_json_encode_typed`].
+#[no_mangle]
+pub unsafe extern "C" fn corvid_json_encode_shown_to_a_model(
+    value: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> CorvidString {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    match corvid_public_json::encode_shown_to_a_model(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
+        Ok(json) => crate::ffi_bridge::string_from_rust(json.to_string()),
+        Err(reason) if super::outage::hold_runtime_error(&format_args!("to_json: {reason}")) => {
+            crate::ffi_bridge::string_from_rust(String::new())
+        }
+        Err(reason) => {
+            eprintln!("corvid: to_json: {reason}");
+            std::process::exit(1);
+        }
+    }
+}
+
 /// A value a trace records (a run's arguments and result, an `approve`'s
 /// arguments), as public JSON with `<redacted>` at every `Secret`. A
 /// record is an observation and never stops the run: a value the public

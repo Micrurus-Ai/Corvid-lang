@@ -537,9 +537,19 @@ agent main() -> String:
 }
 
 /// A prompt argument that holds a grounded value inside a list or a record
-/// is shown to the model with its sources, the same on both tiers. Native
-/// code once refused such an argument, because the one question it asked
-/// was whether the type can be decoded, and a grounded value never is.
+/// is shown to the model as the value it holds, the same on both tiers.
+/// Where a value came from stays with the runtime: the answer is still
+/// grounded by its arguments.
+///
+/// Until 2026-12-11 the value inside was shown with its sources, each with
+/// the millisecond it was read. The model was sent bookkeeping, and the
+/// question was a different question on every run, so no recorded answer
+/// could match (breadth test, finding 20). Both tiers now show a prompt's
+/// arguments through `corvid_public_json::encode_shown_to_a_model`.
+///
+/// Native code once refused such an argument, because the one question it
+/// asked was whether the type can be decoded, and a grounded value never
+/// is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_prompt_is_shown_grounded_values_inside_its_arguments_on_both_tiers() {
     let program = r#"
@@ -635,10 +645,13 @@ agent main() -> String:
 
     let native_args = shown(&native_trace);
     assert_eq!(native_args, interpreted_args, "both tiers show the model the same arguments");
-    let summary = serde_json::json!({ "value": "S", "sources": [{ "kind": "retrieval", "name": "summarise" }] });
-    assert_eq!(native_args[1], serde_json::json!([summary, summary]));
-    assert_eq!(native_args[2]["body"], summary);
-    assert_eq!(native_args[2]["weight"], serde_json::json!({ "value": 3, "sources": [{ "kind": "retrieval", "name": "weigh" }] }));
+    assert_eq!(native_args[1], serde_json::json!(["S", "S"]), "a list of grounded values is a list of values");
+    assert_eq!(native_args[2], serde_json::json!({ "title": "n", "body": "S", "weight": 3 }), "a record's grounded fields are its fields");
+    // Nothing of where a value came from is in what the model is shown.
+    let shown_text = serde_json::Value::Array(native_args.clone()).to_string();
+    for bookkeeping in ["sources", "retrieval", "summarise", "timestamp_ms"] {
+        assert!(!shown_text.contains(bookkeeping), "the arguments carry `{bookkeeping}`: {shown_text}");
+    }
 }
 
 /// A `cacheable: true` prompt answers a repeated call from the

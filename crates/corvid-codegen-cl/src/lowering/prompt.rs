@@ -392,7 +392,7 @@ pub(super) fn lower_prompt_call(
         if holds {
             super::expr::set_runtime_may_hold(builder, module, runtime, true);
         }
-        arg_json.push(super::public_json::lower_json_encode(builder, module, runtime, shown, *value, arg.span)?);
+        arg_json.push(super::public_json::lower_shown_to_a_model_encode(builder, module, runtime, shown, *value, arg.span)?);
         if holds {
             super::expr::set_runtime_may_hold(builder, module, runtime, false);
         }

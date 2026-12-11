@@ -117,8 +117,8 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 
 **What stopped me.**
 
-20. **An answer cannot be recorded for a prompt that reads a grounded table, so this application cannot run without a key.** The question the prompt asks includes each note's provenance, with the millisecond it was read: `{"sources":[{"kind":"retrieval","name":"Note[1]","timestamp_ms":1797014495197}],"value":{...}}`. That number is different on every request. I pasted the exact line the missing-answer message told me to paste, asked again, and was told again that no answer was recorded. *This is a bug, not a gap: the message tells the author to do something that cannot work.*
-21. **The model is sent that provenance.** The source names and timestamps are part of the prompt's text, so the model reads, and is billed for, bookkeeping it has no use for.
+20. *Fixed 2026-12-11: a grounded value inside a prompt's argument is shown to the model as the value it holds, on both tiers, so the question no longer changes from run to run. The example now ships one recorded answer.* **An answer cannot be recorded for a prompt that reads a grounded table, so this application cannot run without a key.** The question the prompt asks includes each note's provenance, with the millisecond it was read: `{"sources":[{"kind":"retrieval","name":"Note[1]","timestamp_ms":1797014495197}],"value":{...}}`. That number is different on every request. I pasted the exact line the missing-answer message told me to paste, asked again, and was told again that no answer was recorded. *This is a bug, not a gap: the message tells the author to do something that cannot work.*
+21. *Fixed 2026-12-11, with 20.* **The model is sent that provenance.** The source names and timestamps are part of the prompt's text, so the model reads, and is billed for, bookkeeping it has no use for.
 22. **An answer that quotes nothing cannot be handled.** When the model's reply does not use the notes, the request ends in HTTP 500: "citation verification failed". `try ... else` around the call does not catch it, though it catches a model that is down. An application that asks questions of documents will meet this on ordinary days.
 
 **What was missing.**
@@ -139,11 +139,11 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 
 **What stopped me.**
 
-25. **A schedule declared `missed: skip` never runs. This is a wrong result.** With `schedule "* * * * *" ... missed: skip`, I ran `corvid schedule run` across two minute boundaries: the schedule's last-fire time advanced, no job was queued, nothing ran, and nothing was printed. The same schedule with `missed: run once` queued a job on the minute, which ran and stored its rollup. It looks as though the run that is due is itself counted as missed, since the scheduler notices it some milliseconds after the minute. The jobs guide's own example, a daily brief, is declared `missed: skip`. *Seen in two runs with `skip` and one with `run once`; I have not read the scheduler's code.*
+25. *Fixed 2026-12-11: a run that comes due while the scheduler is running is on time and always runs.* **A schedule declared `missed: skip` never runs. This is a wrong result.** With `schedule "* * * * *" ... missed: skip`, I ran `corvid schedule run` across two minute boundaries: the schedule's last-fire time advanced, no job was queued, nothing ran, and nothing was printed. The same schedule with `missed: run once` queued a job on the minute, which ran and stored its rollup. It looks as though the run that is due is itself counted as missed, since the scheduler notices it some milliseconds after the minute. The jobs guide's own example, a daily brief, is declared `missed: skip`. *Seen in two runs with `skip` and one with `run once`; I have not read the scheduler's code.*
 26. **A program cannot start background work itself.** A route cannot say "do this later" and answer at once. Jobs start from a `schedule` or from the command line (`corvid jobs enqueue`); the guide says source-level forms come later. "Accept the upload, process it in the background" is the commonest reason an API has jobs at all.
 
 **What was rough.**
 
-27. **The scheduler says nothing when it decides not to run something.** With finding 25, a minute passed in silence. A line per tick that skipped a fire, and why, would have shown the fault at once.
+27. *Fixed 2026-12-11, with 25: it prints a line when it skips runs.* **The scheduler says nothing when it decides not to run something.** With finding 25, a minute passed in silence. A line per tick that skipped a fire, and why, would have shown the fault at once.
 
 **Not tried.** A job that fails and is retried. The job runner with several workers. A Python library that is not in the standard library.

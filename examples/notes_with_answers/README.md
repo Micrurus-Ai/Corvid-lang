@@ -10,4 +10,4 @@ corvid serve
 
 Open `http://127.0.0.1:8080/` to keep notes. Ask at `/ask?about=dentist&question=When+is+my+appointment%3F`.
 
-**This one needs a model.** Set a provider's key, `CORVID_MODEL`, and `CORVID_ANSWERS=live`. With no key it answers every question "the notes do not answer that": an answer cannot be recorded for a prompt that reads a grounded table today, which the [breadth test](../../docs/launch/breadth-test.md) records as finding 20.
+It runs with no API key for one question: keep the note "The dentist appointment is on Tuesday at 3pm." as the first note, and ask the address above; `answers/answer.jsonl` holds that answer. Any other question is answered "the notes do not answer that" until you record an answer or set a provider's key, `CORVID_MODEL` and `CORVID_ANSWERS=live`. It is one of the applications of the [breadth test](../../docs/launch/breadth-test.md).

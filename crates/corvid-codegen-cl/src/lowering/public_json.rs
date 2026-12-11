@@ -253,6 +253,33 @@ pub(super) fn lower_json_encode(
     Ok(builder.inst_results(call)[0])
 }
 
+/// Lower one argument of a prompt as the model is shown it: the public
+/// form with each grounded or uncertain value written as the value it
+/// holds, by the encoder the interpreter uses.
+pub(super) fn lower_shown_to_a_model_encode(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    ty: &Type,
+    value: ClValue,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let slot = match builder.func.dfg.value_type(value) {
+        I8 => builder.ins().uextend(I64, value),
+        F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
+        _ => value,
+    };
+    let (plan, plan_len, table) = json_plan(module, runtime, ty, span)?;
+    let plan = module.declare_data_in_func(plan, builder.func);
+    let plan = builder.ins().symbol_value(I64, plan);
+    let plan_len = builder.ins().iconst(I64, plan_len);
+    let table = module.declare_data_in_func(table, builder.func);
+    let table = builder.ins().symbol_value(I64, table);
+    let encode = module.declare_func_in_func(runtime.json_encode_shown_to_a_model, builder.func);
+    let call = builder.ins().call(encode, &[slot, plan, plan_len, table]);
+    Ok(builder.inst_results(call)[0])
+}
+
 /// Lower one argument of a runtime call whose tool takes a secret: its
 /// recorded form (`<redacted>` at every secret position) or its revealed
 /// form, as public JSON text (native dispatch N3c).

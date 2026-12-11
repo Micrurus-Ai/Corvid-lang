@@ -159,9 +159,7 @@ fn the_booking_page_refuses_a_clash_however_the_time_is_written() {
 #[test]
 fn the_notes_answer_with_the_note_they_came_from() {
     let dir = project("notes_with_answers");
-    // A stand-in for a live model that answers by quoting the note. An
-    // answer cannot be recorded for this prompt yet (the breadth test's
-    // finding 20), so the example needs a model.
+    // A stand-in for a live model that answers by quoting the note.
     let mut command = corvid(dir.path());
     command
         .args(["serve", "--listen", "127.0.0.1:0"])
@@ -213,4 +211,30 @@ fn the_text_api_computes_its_statistics_through_a_python_library() {
     assert_eq!(refused.0, 400, "an empty body breaks the field's rule: {refused:?}");
     // 3, 5 and 1 words: Python's `statistics.mean` and `statistics.median`.
     assert_eq!(stats, serde_json::json!({"texts": 3, "mean_words": 3.0, "median_words": 3.0}));
+}
+
+/// With no key, the notes example answers the one question it has a
+/// recorded answer for, with the note it came from. A prompt that reads a
+/// grounded table could not be answered from a recording until the model
+/// was shown the rows without the moment each was read (the breadth
+/// test's finding 20).
+#[test]
+fn the_notes_answer_from_a_recorded_answer_with_no_key() {
+    let dir = project("notes_with_answers");
+    let mut command = corvid(dir.path());
+    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+
+    let kept = post_form(port, "/notes", "text=The+dentist+appointment+is+on+Tuesday+at+3pm.");
+    let ask = || serve_support::request(port, "GET", "/ask?about=dentist&question=When+is+my+appointment%3F", "", &[]).expect("the request completes").2;
+    // Asked twice: the rows are read at two different moments.
+    let (first, second) = (ask(), ask());
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(kept.1.contains("Kept note 1"), "{kept:?}");
+    for answered in [&first, &second] {
+        assert_eq!(answered["ok"]["value"], "The dentist appointment is on Tuesday at 3pm.", "{answered}");
+        assert!(answered["ok"]["sources"].as_array().is_some_and(|sources| sources.iter().any(|source| source["name"] == "Note[1]")), "{answered}");
+    }
 }

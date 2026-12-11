@@ -67,7 +67,26 @@ pub fn encode<R: ValueReader>(
     types_by_id: &HashMap<DefId, &IrType>,
     reader: &mut R,
 ) -> Result<J, String> {
-    Encoder { types_by_id, reader }.encode(value, ty)
+    Encoder { types_by_id, reader, shown_to_a_model: false }.encode(value, ty)
+}
+
+/// Encode `value` as a prompt shows it to a model: the public form, with
+/// a `Grounded` or `Uncertain` value written as the value it holds, at
+/// every depth. Where a value came from and how sure it is stay with the
+/// runtime. A model has no use for a source list; it would be billed for
+/// reading one; and a source's time of reading inside the question would
+/// make it a different question on every run, which no recorded answer
+/// could match.
+///
+/// The interpreter and compiled code both show a prompt's arguments
+/// through this one function, so the two cannot differ.
+pub fn encode_shown_to_a_model<R: ValueReader>(
+    value: &R::Value,
+    ty: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+    reader: &mut R,
+) -> Result<J, String> {
+    Encoder { types_by_id, reader, shown_to_a_model: true }.encode(value, ty)
 }
 
 /// Encode `value` as compact public JSON text with sorted object keys:
@@ -84,6 +103,8 @@ pub fn encode_text<R: ValueReader>(
 struct Encoder<'a, R: ValueReader> {
     types_by_id: &'a HashMap<DefId, &'a IrType>,
     reader: &'a mut R,
+    /// See [`encode_shown_to_a_model`].
+    shown_to_a_model: bool,
 }
 
 impl<R: ValueReader> Encoder<'_, R> {
@@ -103,6 +124,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             Type::Tainted(inner) => self.encode(value, inner)?,
             // `{"value": T, "confidence": 0.62}`: the shape a grounded
             // value has, with the confidence in place of the sources.
+            Type::Uncertain(inner) if self.shown_to_a_model => self.encode(value, inner)?,
             Type::Uncertain(inner) => {
                 let confidence = self.reader.confidence(value);
                 json!({ "value": self.encode(value, inner)?, "confidence": confidence })
@@ -177,7 +199,12 @@ impl<R: ValueReader> Encoder<'_, R> {
             }
             Type::Grounded(inner) => {
                 let (payload, sources) = self.reader.grounded(ty, value)?;
-                json!({ "value": self.encode(&payload, inner)?, "sources": sources })
+                let held = self.encode(&payload, inner)?;
+                if self.shown_to_a_model {
+                    held
+                } else {
+                    json!({ "value": held, "sources": sources })
+                }
             }
             Type::JsonValue => self.reader.json(value)?,
             Type::Secret => self.reader.secret(value)?,

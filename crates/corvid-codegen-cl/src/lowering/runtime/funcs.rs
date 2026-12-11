@@ -108,6 +108,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub streaming_entries: std::collections::HashMap<DefId, FuncId>,
     /// `corvid_json_encode_typed`: `value.to_json()` through the same plan.
     pub json_encode_typed: FuncId,
+    /// `corvid_json_encode_shown_to_a_model`: one argument of a prompt, as
+    /// the model is shown it.
+    pub json_encode_shown_to_a_model: FuncId,
     /// `corvid_json_encode_tool_argument`: one argument of a runtime call
     /// whose tool takes a secret, recorded (`<redacted>`) or revealed.
     pub json_encode_tool_argument: FuncId,
