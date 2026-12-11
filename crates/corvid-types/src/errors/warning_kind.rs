@@ -50,10 +50,11 @@ pub enum TypeWarningKind {
     /// learns where to change and to what.
     RetiredCall { name: String, reason: String },
     /// A function declared with `fn`, the spelling before `calc` (pure
-    /// functions as a headline, Phase 1). It compiles for one release.
+    /// functions as a headline, Phase 1). It compiles for the warning
+    /// period `docs/stability.md` gives: two releases and six months.
     FnKeywordDeprecated { name: String },
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
-    /// It compiles for one release.
+    /// It compiles for the same period.
     LambdaKeywordDeprecated,
 }
 
@@ -78,7 +79,19 @@ impl TypeWarningKind {
     }
 }
 
+/// The codes of the warnings for something that will stop compiling in a
+/// later release: old syntax the language has replaced. `corvid upgrade
+/// check` lists exactly these, so a project with none of them is ready
+/// for the next release (`docs/stability.md`: anything that will stop
+/// compiling is a warning first). A new deprecation adds its code here.
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212"];
+
 impl TypeWarningKind {
+    /// Whether this warns of something that will stop compiling.
+    pub fn stops_compiling(&self) -> bool {
+        STOPS_COMPILING.contains(&self.code())
+    }
+
     pub fn message(&self) -> String {
         match self {
             Self::UnboundedCostAnalysis { agent, message } => {
@@ -159,10 +172,10 @@ impl TypeWarningKind {
                 "`{name}` still works; change the call as the reason says before it is removed"
             )),
             Self::LambdaKeywordDeprecated => Some(
-                "`fn (x) -> ...` still compiles in this release and stops compiling in the next".into(),
+                "`fn (x) -> ...` still compiles for now and will stop compiling in a later release; `corvid upgrade apply` rewrites it".into(),
             ),
             Self::FnKeywordDeprecated { .. } => Some(
-                "`fn` still compiles in this release and stops compiling in the next; a calc is a function that only computes".into(),
+                "`fn` still compiles for now and will stop compiling in a later release; `corvid upgrade apply` rewrites it. A calc is a function that only computes".into(),
             ),
         }
     }

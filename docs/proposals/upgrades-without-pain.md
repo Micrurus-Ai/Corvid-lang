@@ -24,20 +24,24 @@ So a project with `fn` in it gets a clean report from `corvid upgrade check`, an
 
 ```console
 $ corvid upgrade check .
-src/main.cor:12  W0211  `fn` is now `calc`: write `calc total`           fixed by: corvid upgrade apply
-src/main.cor:30  W0212  a lambda is written without `fn` now              fixed by: corvid upgrade apply
-src/jobs.cor:4   W0210  `queue.push` is retired; call `queue.send`        change by hand
-schedule `nightly` has no policy                                         fixed by: corvid upgrade apply
-
-4 things to change before the next release; 3 are fixed by `corvid upgrade apply`.
+corvid upgrade report
+finding_count: 2
+src/main.cor:12 [deprecation] W0211 occurrences=1 replacement=corvid upgrade apply
+  `fn` is now `calc`: write `calc total`
+src/main.cor:30 [deprecation] W0212 occurrences=1 replacement=corvid upgrade apply
+  a lambda is written without `fn` now: `x -> ...` or `(a, b) -> ...`
 ```
 
-- It compiles the project and reports every warning the compiler marks as a deprecation, with file and line, beside the substitutions it reports today.
-- Each line says whether `corvid upgrade apply` fixes it or it is changed by hand.
+- It compiles each source file and reports every warning the compiler marks as a deprecation, with file and line, beside the substitutions it reports today.
+- Each finding says whether `corvid upgrade apply` fixes it (`replacement=`) or it is changed by hand (`manual review`).
 - It exits non-zero when anything is listed, so CI can hold a project to "ready for the next release".
 - `corvid upgrade apply` also makes the rewrite `corvid fmt` makes, by calling the same function. One rewriter; two commands that reach it.
 
-**What marks a warning as a deprecation.** A method on the warning kind, `stops_compiling()`, true for `W0210`, `W0211`, `W0212`. A new deprecation is one line there. A test holds that every warning whose code the stability page's rule covers is marked, so one cannot be added and forgotten.
+**What marks a warning as a deprecation.** One list of codes beside the warning kinds, `STOPS_COMPILING` (`W0211`, `W0212`), and `stops_compiling()` on a warning. A new deprecation adds its code there. A call to something the program itself marked `@retired` (`W0210`) is not on it: that is the program's own interface, not something a Corvid release will refuse.
+
+**A file with errors** cannot be listed in full. It is reported as not checked, and fails the check, never passed over.
+
+**As built, the report keeps the format `upgrade check` already had** (shown above), with the line added. A summary line counting what `apply` fixes is left for a later change, with the rest of the report's wording.
 
 **Alternatives considered.**
 - *A new command, `corvid upgrade preview`.* A second command beside `check` for the same question; the simplicity rule says one obvious way. `check` already promises "report migrations without modifying files".

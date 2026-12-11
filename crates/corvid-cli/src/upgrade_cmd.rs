@@ -10,10 +10,17 @@ struct UpgradeFinding {
     path: String,
     rule_id: &'static str,
     kind: &'static str,
-    message: &'static str,
+    message: String,
     replacement: Option<&'static str>,
     occurrences: usize,
+    /// The line of a finding the compiler reported; absent for a
+    /// substitution counted over a whole file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
 }
+
+/// What `replacement` says for something `corvid upgrade apply` rewrites.
+const FIXED_BY_APPLY: &str = "corvid upgrade apply";
 
 struct RewriteRule {
     id: &'static str,
@@ -104,7 +111,8 @@ pub fn run_check(
     claims_current: Option<&Path>,
     claims_target: Option<&Path>,
 ) -> Result<u8> {
-    let findings = migrate_files(root, false)?;
+    let mut findings = migrate_files(root, false)?;
+    findings.extend(deprecations(root)?);
 
     // 43Q: claim-regression check. When both `--claims-current`
     // and `--claims-target` are provided, compare the two claim
@@ -300,7 +308,8 @@ pub fn run_refresh_std(root: &Path) -> Result<u8> {
 }
 
 pub fn run_apply(root: &Path, json: bool) -> Result<u8> {
-    let findings = migrate_files(root, true)?;
+    let mut findings = migrate_files(root, true)?;
+    findings.extend(respell_files(root)?);
     if json {
         println!(
             "{}",
@@ -475,10 +484,96 @@ fn finding_for(path: &Path, rule: &RewriteRule, occurrences: usize) -> UpgradeFi
         path: path.display().to_string(),
         rule_id: rule.id,
         kind: rule.kind,
-        message: rule.message,
+        message: rule.message.to_string(),
         replacement: rule.to,
         occurrences,
+        line: None,
     }
+}
+
+/// Everything in the project that will stop compiling in a later release:
+/// each warning the compiler marks so (`corvid_types::STOPS_COMPILING`), by
+/// file and line. The stability rule makes this list complete: what a
+/// later release refuses is a warning in this one first.
+///
+/// A file with errors cannot be listed in full, and is reported as that,
+/// never passed over.
+fn deprecations(root: &Path) -> Result<Vec<UpgradeFinding>> {
+    let mut findings = Vec::new();
+    for path in corvid_sources(root)? {
+        if !path.extension().is_some_and(|ext| ext == "cor") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).with_context(|| format!("read `{}`", path.display()))?;
+        let config = corvid_driver::load_corvid_config_for(&path);
+        let result = corvid_driver::analyze_with_config_at_path(&source, &path, config.as_ref());
+        for warning in &result.warnings {
+            // A warning that belongs to an imported file is listed when
+            // that file is checked itself.
+            if warning.origin.is_some() || !corvid_types::STOPS_COMPILING.contains(&warning.code) {
+                continue;
+            }
+            let rewritten = crate::fmt_cmd::respelled(&source).is_ok_and(|text| text.is_some());
+            findings.push(UpgradeFinding {
+                path: path.display().to_string(),
+                rule_id: warning.code,
+                kind: "deprecation",
+                message: warning.message.clone(),
+                replacement: rewritten.then_some(FIXED_BY_APPLY),
+                occurrences: 1,
+                line: Some(source[..warning.span.start.min(source.len())].matches('\n').count() + 1),
+            });
+        }
+        if !result.ok() {
+            findings.push(UpgradeFinding {
+                path: path.display().to_string(),
+                rule_id: "unchecked.errors",
+                kind: "unchecked",
+                message: "this file has errors, so what will stop compiling in it could not all be listed; run `corvid check` on it, fix them, and check again".to_string(),
+                replacement: None,
+                occurrences: 1,
+                line: None,
+            });
+        }
+    }
+    Ok(findings)
+}
+
+/// Rewrite every deprecated spelling under `root` with the rewriter
+/// `corvid fmt` uses, and say which files changed.
+fn respell_files(root: &Path) -> Result<Vec<UpgradeFinding>> {
+    let mut findings = Vec::new();
+    for path in corvid_sources(root)? {
+        if !path.extension().is_some_and(|ext| ext == "cor") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).with_context(|| format!("read `{}`", path.display()))?;
+        match crate::fmt_cmd::respelled(&source) {
+            Ok(None) => {}
+            Ok(Some(text)) => {
+                fs::write(&path, text).with_context(|| format!("write `{}`", path.display()))?;
+                findings.push(UpgradeFinding {
+                    path: path.display().to_string(),
+                    rule_id: "syntax.old_spellings",
+                    kind: "deprecation",
+                    message: "rewrote `fn` declarations to `calc` and `fn (x) -> ...` lambdas to `x -> ...`".to_string(),
+                    replacement: Some(FIXED_BY_APPLY),
+                    occurrences: 1,
+                    line: None,
+                });
+            }
+            Err(reason) => findings.push(UpgradeFinding {
+                path: path.display().to_string(),
+                rule_id: "syntax.old_spellings",
+                kind: "deprecation",
+                message: reason,
+                replacement: None,
+                occurrences: 1,
+                line: None,
+            }),
+        }
+    }
+    Ok(findings)
 }
 
 fn render_findings(findings: &[UpgradeFinding]) {
@@ -486,8 +581,9 @@ fn render_findings(findings: &[UpgradeFinding]) {
     println!("finding_count: {}", findings.len());
     for finding in findings {
         println!(
-            "{} [{}] {} occurrences={} replacement={}",
+            "{}{} [{}] {} occurrences={} replacement={}",
             finding.path,
+            finding.line.map(|line| format!(":{line}")).unwrap_or_default(),
             finding.kind,
             finding.rule_id,
             finding.occurrences,
