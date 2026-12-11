@@ -700,8 +700,8 @@ impl<'a> Parser<'a> {
         visibility: corvid_ast::Visibility,
     ) -> Result<corvid_ast::FnDecl, ParseError> {
         let start = self.peek_span();
-        // `fn` is the spelling before `calc`, accepted for one release
-        // with a warning that points here.
+        // `fn` is the spelling before `calc`, accepted with a warning
+        // that points here, for the period `docs/stability.md` gives.
         let deprecated_fn = matches!(self.peek(), TokKind::KwFn).then_some(start);
         self.bump(); // calc, or fn
         let (name, name_span) = self.expect_ident()?;

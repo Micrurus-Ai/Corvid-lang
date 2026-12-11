@@ -1,7 +1,7 @@
 //! A lambda is written without a keyword: `x -> x + 1`, `(a, b) -> a + b`
 //! (pure functions as a headline, Phase 1; proposal "`calc` in place of
 //! `fn`, and lambdas without a keyword"). `fn (x) -> ...`, the spelling
-//! before it, compiles for one release with the warning `W0212`.
+//! before it, compiles with the warning `W0212` for the period `docs/stability.md` gives.
 
 use corvid_driver::{analyze_with_config_at_path, compile_to_ir, run_ir_with_runtime};
 use corvid_runtime::Runtime;

@@ -51,7 +51,7 @@ pub use effects::{
     CostNodeKind, CostTreeNode, CostWarning, CostWarningKind, EffectProfile, EffectRegistry,
     ProvenanceViolation,
 };
-pub use errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
+pub use errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind, STOPS_COMPILING};
 pub use model_table::{LoadedModel, ModelTable};
 pub use law_check::{
     check_dimension, laws_for_rule, DimensionUnderTest, Law, LawCheckResult, Verdict,
