@@ -172,6 +172,33 @@ fn a_route_form_takes_every_field_one_form_value_carries() {
     };
     let column = errors(&route("column: Column"));
     assert!(column.is_empty(), "{column:#?}");
-    let decimal = errors(&route("amount: Decimal"));
-    assert!(decimal.iter().any(|e| e.contains("`amount`") && e.contains("cannot show yet")), "{decimal:#?}");
+    let duration = errors(&route("wait: Duration"));
+    assert!(
+        duration.iter().any(|e| e.contains("field `wait` is `Duration`, which a form cannot show yet")
+            && e.contains("form fields are String, Int, Float, Bool, Decimal, Instant or a choice of plain options")),
+        "{duration:#?}"
+    );
+}
+
+/// Money and a moment are form fields: each is written as its exact
+/// text, which the server reads with the type's own parser.
+#[test]
+fn a_form_takes_a_decimal_and_an_instant() {
+    let found = errors(
+        "type Payment:
+    what: String
+    amount: Decimal
+    due: Instant
+
+traces: none
+
+server pay:
+    route POST \"/pay\" form Payment -> html:
+        return \"paid\"
+
+agent page() -> String:
+    return form_for(\"POST /pay\", \"Pay\")
+",
+    );
+    assert!(found.is_empty(), "{found:#?}");
 }
