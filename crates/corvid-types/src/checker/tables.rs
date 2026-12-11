@@ -160,19 +160,16 @@ impl<'a> Checker<'a> {
     /// Each `unique` line names columns of the table that the database can
     /// compare, once each, and says something the key does not already.
     fn check_unique_rules(&mut self, table: &TableDecl) {
-        use crate::table_columns::column_kind;
         let mut seen: Vec<Vec<&str>> = Vec::new();
         for rule in &table.unique {
             let mut columns: Vec<&str> = Vec::new();
             for column in rule {
-                let problem = match table.declared_fields().iter().find(|f| f.name.name == column.name) {
+                let ty = table.declared_fields().iter().find(|f| f.name.name == column.name).map(|field| self.type_ref_to_type(&field.ty));
+                let problem = match ty.as_ref().map(|ty| self.why_not_comparable(ty)) {
                     None => Some(format!("`{}` is not a column of the table", column.name)),
-                    Some(field) if column_kind(&self.type_ref_to_type(&field.ty)).0.not_comparable().is_some() => {
-                        let why = column_kind(&self.type_ref_to_type(&field.ty)).0.not_comparable().unwrap_or_default();
-                        Some(format!("`{}` {why}, so the database cannot compare it", column.name))
-                    }
-                    Some(_) if columns.contains(&column.name.as_str()) => Some(format!("`{}` is named twice", column.name)),
-                    Some(_) => None,
+                    Some(Some(why)) => Some(format!("`{}` {why}, so the database cannot compare it", column.name)),
+                    Some(None) if columns.contains(&column.name.as_str()) => Some(format!("`{}` is named twice", column.name)),
+                    Some(None) => None,
                 };
                 match problem {
                     Some(message) => self.errors.push(TypeError::new(
@@ -783,7 +780,7 @@ impl<'a> Checker<'a> {
     fn check_grouping_column(&mut self, name: &str, column: &str, ty: &Type, at: Span) {
         use crate::table_columns::{column_kind, ColumnKind};
         let kind = column_kind(ty).0;
-        if let Some(why) = kind.not_comparable() {
+        if let Some(why) = self.why_not_comparable(ty) {
             return self.query_error(at, &format!("`{name}` groups by a column the database compares; `{column}` {why}"));
         }
         match kind {
@@ -851,8 +848,28 @@ impl<'a> Checker<'a> {
     fn check_column_is_queryable(&mut self, table: &TableDecl, column: &str, span: Span) {
         let Some(field) = table.record.fields.iter().find(|f| f.name.name == column) else { return };
         let ty = self.type_ref_to_type(&field.ty);
-        if let Some(why) = crate::table_columns::column_kind(&ty).0.not_comparable() {
+        if let Some(why) = self.why_not_comparable(&ty) {
             self.query_error(span, &format!("column `{column}` {why}, so the database cannot compare it"));
+        }
+    }
+
+    /// Why the database cannot compare a column of type `ty`, or `None`
+    /// when it can. A `where`, a `unique` rule and a grouping all read
+    /// this one rule.
+    ///
+    /// A choice whose options carry no values is the exception among the
+    /// types stored as JSON: each option has exactly one stored text
+    /// (public JSON has sorted keys and no spacing), so two values are
+    /// equal exactly when their stored texts are. A type whose variants
+    /// carry values stays refused, since a `Float` or a `Map` inside one
+    /// has more than one text for the same value.
+    fn why_not_comparable(&self, ty: &Type) -> Option<&'static str> {
+        let why = crate::table_columns::column_kind(ty).0.not_comparable()?;
+        let carries_values = self.declared_type(ty).is_some_and(|(decl, _)| !decl.variants.is_empty());
+        match self.has_plain_variants(ty) {
+            true => None,
+            false if carries_values => Some("is stored as JSON, and its type has an option that carries values"),
+            false => Some(why),
         }
     }
 

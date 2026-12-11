@@ -61,7 +61,7 @@ impl<'a> Checker<'a> {
 
     /// The declaration of a record or sum type, and its module when it
     /// was imported.
-    fn declared_type(&self, ty: &Type) -> Option<(&'a TypeDecl, Option<&'a corvid_resolve::ResolvedModule>)> {
+    pub(super) fn declared_type(&self, ty: &Type) -> Option<(&'a TypeDecl, Option<&'a corvid_resolve::ResolvedModule>)> {
         match ty {
             Type::Struct(id) => self.types_by_id.get(id).copied().map(|decl| (decl, None)),
             Type::ImportedStruct(imported) => {

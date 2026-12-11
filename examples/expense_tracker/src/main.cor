@@ -32,12 +32,11 @@ calc name_of(category: Category) -> String:
 calc spent(amount: Decimal) -> String:
     return amount.format_currency("USD", "en-US")
 
-agent spent_on(category: Category) -> Decimal:
-    total: Decimal = 0
-    for e in Expense.all().take(1000):
-        if e.category == category:
-            total = total + e.amount
-    return total
+calc or_nothing(amount: Option<Decimal>) -> Decimal:
+    zero: Decimal = 0
+    return match amount:
+        Some(spent) -> spent
+        None -> zero
 
 agent row(e: Expense) -> List<View>:
     return [ui.inline_text(e.id.to_string()), ui.inline_text(e.what), ui.inline_text(e.amount.to_string()), ui.inline_text(name_of(e.category))]
@@ -49,8 +48,9 @@ agent page(notice: String) -> String:
     total = Expense.all().sum(e -> e.amount)
     listing = ui.table("Expenses", ["No.", "What", "Amount", "Category"], rows)
     shares: List<List<View>> = []
+    by_category = Expense.all().sum_by(e -> e.category, e -> e.amount)
     for category in [Food, Travel, Office, Other]:
-        shares = shares + [[ui.inline_text(name_of(category)), ui.inline_text(spent(spent_on(category)))]]
+        shares = shares + [[ui.inline_text(name_of(category)), ui.inline_text(spent(or_nothing(by_category[category])))]]
     summary = ui.table("By category", ["Category", "Spent"], shares)
     form = View(form_for("POST /expenses", "Add expense"))
     return ui.page("Expenses", [ui.h1("Expenses"), ui.text(notice), listing, ui.text("Total: " + total.to_string()), summary, form])
