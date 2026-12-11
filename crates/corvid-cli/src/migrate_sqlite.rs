@@ -83,8 +83,37 @@ pub(crate) fn read_history(
             )?;
             return Ok((serde_json::from_str(&json)?, pending));
         }
+        // The database is the record of what was applied to it. One that
+        // holds no table at all has had nothing applied, whatever the
+        // state file says: the file is a copy, and outlives a database
+        // that was deleted to start over. Trusting it reported every
+        // migration as applied to an empty database, so `up` did nothing
+        // and the tables never came back.
+        let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'", [], |row| row.get(0))?;
+        if tables == 0 {
+            return Ok((history_of_an_empty_database(path), None));
+        }
+        // It holds tables and no history: a database migrated before the
+        // history was kept in it. The state file is its history.
+        return Ok((load_migration_state(path)?, None));
     }
-    Ok((load_migration_state(path)?, None))
+    // No database file yet: nothing has been applied to it.
+    Ok((history_of_an_empty_database(path), None))
+}
+
+/// The history of a database that holds nothing: empty. When the state
+/// file lists migrations as applied, say that it is not being used, so
+/// the migrations run again without surprise.
+pub(crate) fn history_of_an_empty_database(state_file: &Path) -> MigrationState {
+    let listed = load_migration_state(state_file).map(|state| state.migrations.len()).unwrap_or(0);
+    if listed > 0 {
+        eprintln!(
+            "note: `{}` lists {listed} migration{} as applied, but the database holds no tables, so nothing has been applied to it; the file is not used",
+            state_file.display(),
+            if listed == 1 { "" } else { "s" }
+        );
+    }
+    MigrationState::default()
 }
 
 pub(crate) fn commit_history(tx: Transaction<'_>, state: &MigrationState, action: &str) -> Result<()> {

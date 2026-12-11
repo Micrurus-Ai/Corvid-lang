@@ -108,6 +108,12 @@ fn read_history(tx: &mut Transaction<'_>, state: &Path) -> Result<(MigrationStat
         let history: String = row.get(0);
         return Ok((serde_json::from_str(&history)?, row.get(1)));
     }
+    // As on SQLite: a schema that holds no table has had nothing applied,
+    // whatever the state file says.
+    let tables: i64 = tx.query_one("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()", &[])?.get(0);
+    if tables == 0 {
+        return Ok((crate::migrate_sqlite::history_of_an_empty_database(state), None));
+    }
     Ok((load_migration_state(state)?, None))
 }
 

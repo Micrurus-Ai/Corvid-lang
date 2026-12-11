@@ -343,6 +343,12 @@ fn migrate_status_reports_changed_missing_duplicate_and_out_of_order_drift() {
 }"#,
     )
     .expect("write state");
+    // A database migrated before its history was kept in it: it holds
+    // tables and no history, so the state file is its history. (A
+    // database with no tables has had nothing applied, and the file is
+    // not used for it.)
+    let database = dir.path().join("app.sqlite");
+    rusqlite::Connection::open(&database).expect("open").execute_batch("CREATE TABLE users(id TEXT);").expect("an older table");
 
     let out = Command::new(corvid_bin())
         .args([
@@ -352,6 +358,8 @@ fn migrate_status_reports_changed_missing_duplicate_and_out_of_order_drift() {
             migrations.to_str().unwrap(),
             "--state",
             state.to_str().unwrap(),
+            "--database",
+            database.to_str().unwrap(),
         ])
         .output()
         .expect("run migrate status");
