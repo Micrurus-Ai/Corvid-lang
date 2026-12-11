@@ -1,0 +1,70 @@
+import "std:ui" as ui
+import "std:ui" use View
+
+database money:
+    engine: sqlite
+    location: "expenses.sqlite"
+
+type Category:
+    | Food
+    | Travel
+    | Office
+    | Other
+
+table Expense in money:
+    key id: Int numbered
+    what: String where len_between(1, 80)
+    amount: Decimal
+    category: Category
+
+type NewExpense:
+    what: String where len_between(1, 80)
+    amount: String
+    category: Category
+
+calc name_of(category: Category) -> String:
+    return match category:
+        Food -> "Food"
+        Travel -> "Travel"
+        Office -> "Office"
+        Other -> "Other"
+
+calc spent(amount: Decimal) -> String:
+    return amount.format_currency("USD", "en-US")
+
+agent spent_on(category: Category) -> Decimal:
+    total: Decimal = 0
+    for e in Expense.all().take(1000):
+        if e.category == category:
+            total = total + e.amount
+    return total
+
+agent row(e: Expense) -> List<View>:
+    return [ui.inline_text(e.id.to_string()), ui.inline_text(e.what), ui.inline_text(e.amount.to_string()), ui.inline_text(name_of(e.category))]
+
+agent page(notice: String) -> String:
+    rows: List<List<View>> = []
+    for e in Expense.all().take(200):
+        rows = rows + [row(e)]
+    total = Expense.all().sum(e -> e.amount)
+    listing = ui.table("Expenses", ["No.", "What", "Amount", "Category"], rows)
+    shares: List<List<View>> = []
+    for category in [Food, Travel, Office, Other]:
+        shares = shares + [[ui.inline_text(name_of(category)), ui.inline_text(spent(spent_on(category)))]]
+    summary = ui.table("By category", ["Category", "Spent"], shares)
+    form = View(form_for("POST /expenses", "Add expense"))
+    return ui.page("Expenses", [ui.h1("Expenses"), ui.text(notice), listing, ui.text("Total: " + total.to_string()), summary, form])
+
+agent added(saved: Expense) -> String:
+    return page("Added expense " + saved.id.to_string())
+
+traces: none
+
+server expenses:
+    route GET "/" -> html:
+        return page("")
+
+    route POST "/expenses" form NewExpense -> html:
+        return match body.amount.parse_decimal():
+            Err(reason) -> page("That amount is not a number: " + body.amount)
+            Ok(amount) -> added(Expense.add(body.what, amount, body.category))
