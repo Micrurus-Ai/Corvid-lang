@@ -97,6 +97,7 @@ mod test_from_traces;
 mod tour;
 mod trace_cmd;
 mod trace_dag;
+mod closed_pipe;
 mod trace_diff;
 mod upgrade_cmd;
 mod verify_cmd;
@@ -108,9 +109,13 @@ use cli::root::Cli;
 
 const CLI_STACK_BYTES: usize = 16 * 1024 * 1024;
 
+/// The name of the thread a command runs on.
+const COMMAND_THREAD: &str = "corvid-cli";
+
 fn main() -> ExitCode {
+    closed_pipe::end_quietly_when_the_reader_leaves(COMMAND_THREAD);
     match std::thread::Builder::new()
-        .name("corvid-cli".to_string())
+        .name(COMMAND_THREAD.to_string())
         .stack_size(CLI_STACK_BYTES)
         .spawn(main_impl)
     {
