@@ -34,6 +34,6 @@ Task-focused how-to material. Each page answers a specific
 
 - [Operations](../operations/) — production checklist, receipts,
   runbooks.
-- [Recipes](../recipes/) — small focused patterns (RAG,
-  approval-gated, multi-step, …).
+- [Recipes](../recipes/) — small patterns that compile: cited
+  answers, typed decisions, approval, field rules, tables.
 - [Reference](../reference/) — lookup material.

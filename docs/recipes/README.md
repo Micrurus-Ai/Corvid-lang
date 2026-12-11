@@ -1,153 +1,133 @@
 # Recipes
 
-## RAG pattern
+Small patterns you can paste and change. Every `corvid` block on this page is compiled by the test that guards the book, so each one works as written.
 
-A retrieval-grounded Q&A agent:
+For a longer worked example, see the [personal executive agent](personal-executive-agent.md).
+
+## Answer a question from sources, with citations
+
+A value that came from a source is `Grounded<T>`. A prompt that `cites` its inputs strictly returns a grounded answer, and the compiler refuses a path that would lose where the answer came from.
 
 ```corvid
-import "@stdlib/retrieval" as rag
-
-effect retrieval_effect:
-    cost: $0.001
-    latency: fast
-    confidence: 0.95
+effect retrieval:
     data: grounded
 
-effect llm_decision:
+effect llm_call:
     cost: $0.02
+
+tool retrieve(query: String) -> List<Grounded<String>> uses retrieval
+
+prompt summarise(doc: Grounded<String>) -> Grounded<String> uses llm_call:
+    cites doc strictly
+    "Summarise: {doc}"
+
+prompt answer(question: String, notes: List<Grounded<String>>) -> Grounded<String> uses llm_call:
+    cites notes strictly
+    "Answer {question} from these notes: {notes}"
+
+agent ask(question: String) -> Grounded<String>:
+    docs = retrieve(question)
+    notes: List<Grounded<String>> = []
+    for doc in docs:
+        notes = notes + [summarise(doc)]
+    return answer(question, notes)
+```
+
+`retrieve` is a tool: you supply how documents are found. More in [Grounded](../book/09-grounded.md).
+
+## Get a typed decision from a model
+
+Ask for a record and you get a record. A reply that is not one is refused, never passed on as text to parse.
+
+```corvid
+effect llm_call:
+    cost: $0.005
     latency: medium
+    confidence: 0.9
 
-prompt fetch_passage(question: String) -> Grounded<String> uses retrieval_effect:
-    @retrieve_top_k(question, k: 3)
+type Decision:
+    refund: Bool
+    reason: String
 
-prompt answer(question: String, context: Grounded<String>) -> String uses llm_decision:
-    "Question: " + question +
-    "\n\nContext: " + context.unwrap_with_citation() +
-    "\n\nAnswer concisely with [citation]."
+prompt decide(ticket: String) -> Decision uses llm_call:
+    "Given this support ticket: {ticket} — decide whether to refund. Reply as JSON with fields refund and reason."
 
-@budget($0.05)
-agent rag_qa(question: String) -> String:
-    let context = fetch_passage(question)
-    return answer(question, context)
+agent triage(ticket: String) -> String:
+    decision = decide(ticket)
+    if decision.refund:
+        return "Refund: " + decision.reason
+    return "No refund: " + decision.reason
 ```
 
-Properties:
-- The answer always includes a citation (the `Grounded<T>` flow forces it).
-- The audit log shows which passage backed each answer.
-- A model upgrade is `corvid eval --swap-model gpt-5` away.
+More in [Prompts](../book/11-prompts.md).
 
-## Approval-gated tool pattern
+## Put a dangerous tool behind approval
+
+A tool marked `dangerous` cannot be called without an `approve` of the same arguments before it. Remove the `approve` line and the program does not compile.
 
 ```corvid
-effect refund_effect:
-    cost: $100.00
-    trust: supervisor_required
-    reversible: false
+type SendRequest:
+    to: String
+    body: String
 
-tool refund(amount: Float, id: String) -> String uses refund_effect:
-    @host.payment.refund(id, amount)
+type SendReceipt:
+    delivered: Bool
 
-@budget($0.10)
-agent process_refund(ticket: Ticket) -> Result<String, String>:
-    if not ticket.eligible_for_refund():
-        return Err("not eligible per policy")
-    approve Refund(ticket.amount, ticket.customer_id)
-    return Ok(refund(ticket.amount, ticket.customer_id))
+effect send_external:
+    cost: $0.0
+    trust: human_required
+    data: external
+
+tool send_message(request: SendRequest) -> SendReceipt dangerous uses send_external
+
+agent send(request: SendRequest) -> SendReceipt uses send_external:
+    approve SendMessage(request)
+    return send_message(request)
 ```
 
-If you remove the `approve`, it doesn't compile. If you add
-`await_approval`, an operator approves through the approval product
-surface before the call goes out.
+To make a served route wait for a person to approve, with a page for the approver, follow [A person approves it](../book/08-approve.md#a-person-approves-it-approval-on-a-route).
 
-## Multi-step agent with checkpoints
+## Hold a value to a rule of your own
+
+A `calc` that returns `Bool` can be a field's rule. Every value of the field satisfies it, whether it was built in code or arrived in a request, and a refused value gets your message.
 
 ```corvid
-@replayable
-@max_steps(10)
-@max_wall_time(5m)
-agent draft_and_send(brief: String) -> SendResult uses email_effect, llm_effect:
-    let outline = generate_outline(brief)
-    checkpoint outline                     # durable checkpoint
-    let draft = expand_outline(outline)
-    checkpoint draft
-    await_approval EmailDraft(hash: hash(draft))
-    approve EmailSend("review@example.com")
-    return email_send("review@example.com", draft)
+calc valid_sku(s: String) -> Bool:
+    return s.starts_with("SKU-") and s.length() == 10
+
+type Order:
+    sku: String where valid_sku else "Use the format SKU-123456"
+    pairs: Int where between(1, 99)
+
+agent label(sku: String, pairs: Int) -> String:
+    order = Order(sku, pairs)
+    return order.sku + " x " + order.pairs.to_string()
 ```
 
-`checkpoint` writes the named value to durable state. After a crash,
-the agent resumes from the last checkpoint with the recorded value.
+## Store rows without losing someone else's change
 
-## Provider routing
+A write that cannot happen is a value. `save` writes only if the row is still as you read it, and tells you when it is not.
 
 ```corvid
-import "@stdlib/model" as model
+database library:
+    engine: sqlite
+    location: "library.sqlite"
 
-effect cheap_classification:
-    cost: $0.001
-    latency: fast
-    confidence: 0.85
+table Shelf:
+    key shelf: Int
+    owner: String
+    title: String where len_between(1, 80)
 
-effect quality_summarization:
-    cost: $0.05
-    latency: medium
-    confidence: 0.95
+agent rename(shelf: Int, title: String) -> String:
+    return match Shelf.get(shelf):
+        None -> "there is no such shelf"
+        Some(found) -> store(Shelf { title: title, ..found })
 
-prompt classify(text: String) -> Category uses cheap_classification:
-    requires model.cost <= $0.005
-    "Classify: " + text
-
-prompt summarize(text: String) -> String uses quality_summarization:
-    requires model.confidence >= 0.9
-    "Summarize: " + text
+agent store(renamed: Shelf) -> String:
+    return match Shelf.save(renamed):
+        Ok(saved) -> "saved revision " + saved.revision.to_string()
+        Err(Changed(current)) -> "someone else changed the shelf first"
+        Err(Deleted) -> "the shelf was removed"
 ```
 
-The `requires` clauses constrain which models the substrate can pick
-at deploy time. A configuration that violates the constraint is
-rejected before the binary ships.
-
-## Local model fallback
-
-```corvid
-prompt local_summarize(text: String) -> String uses cheap_summarization:
-    requires model.local
-    "Summarize: " + text
-
-prompt cloud_summarize(text: String) -> String uses quality_summarization:
-    requires model.provider in ["openai", "anthropic"]
-    "Summarize: " + text
-
-agent summarize_with_fallback(text: String) -> String:
-    let result = try local_summarize(text) on error retry 1 times
-    if result.is_err():
-        return cloud_summarize(text)
-    return result.unwrap()
-```
-
-## Audit log per-decision
-
-```corvid
-import "@stdlib/db" as db
-import "@stdlib/observability" as obs
-
-agent process_refund_audited(ticket: Ticket) -> Result<String, String>:
-    let trace_id = obs.current_trace_id()
-    if not eligible(ticket):
-        db.audit_log.write({
-            actor: "system",
-            action: "refund_denied",
-            metadata: { customer_id: ticket.customer_id, reason: "ineligible" },
-            trace_id,
-        })
-        return Err("ineligible")
-    approve Refund(ticket.amount, ticket.customer_id)
-    let receipt_id = refund(ticket.amount, ticket.customer_id)
-    db.audit_log.write({
-        actor: "system",
-        action: "refund_issued",
-        cost_cents: (ticket.amount * 100.0).to_int(),
-        metadata: { customer_id: ticket.customer_id, receipt_id },
-        trace_id,
-    })
-    return Ok(receipt_id)
-```
+Create the table with `corvid migrate plan` and `corvid migrate up`. More in [Tables](../book/20-tables.md).

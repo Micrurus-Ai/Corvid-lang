@@ -63,6 +63,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/guides/jobs.md",
     "docs/guides/observability.md",
     "docs/guides/persistence.md",
+    "docs/recipes/README.md",
 ];
 
 /// How far above a `corvid-planned` fence the word "Planned" must
