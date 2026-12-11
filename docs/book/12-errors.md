@@ -79,8 +79,10 @@ agent cover(isbn: String) -> String:
 
 The body may be any type, and the fallback must be the same type. Only
 an outage is caught: a tool, a model, a database or a provider that
-failed, an answer that does not fit its declared type, or an expired
-`timeout`. A bug (an overflow, an index out of range) and a decision (a
+failed, an answer that does not fit its declared type, an expired
+`timeout`, or a question with no
+[recorded answer](../reference/recorded-answers.md#handling-a-question-nobody-recorded)
+in a project that answers from recordings. A bug (an overflow, an index out of range) and a decision (a
 denied approval, an exceeded budget) still stop the run, so a fallback
 can never hide one. The failure may happen any number of calls inside
 the body; with `retry`, the body runs again before the fallback is used.
