@@ -1,0 +1,29 @@
+import "std:time" use time_now_utc
+
+database ledger:
+    engine: sqlite
+    location: "ledger.sqlite"
+
+table Note in ledger:
+    key id: Int
+    text: String where len_between(1, 200)
+    urgent: Bool
+
+type Summary:
+    text: String
+    urgent: Bool
+
+prompt summarize(notes: String) -> Summary:
+    """
+    Summarize these notes in one sentence and say whether anything is urgent: {notes}
+    """
+
+agent keep(id: Int, summary: Summary) -> String:
+    return match Note.insert(Note(id, summary.text, summary.urgent)):
+        Ok(saved) -> "kept note " + saved.id.to_string()
+        Err(_) -> "note " + id.to_string() + " was already kept"
+
+agent main() -> String:
+    now = time_now_utc()
+    summary = summarize("Report due Friday. Call the bank. Buy milk.")
+    return keep(1, summary) + " at " + now.iso + "; " + Note.all().count().to_string() + " in all"

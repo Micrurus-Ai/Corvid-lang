@@ -98,7 +98,7 @@ impl TypeWarningKind {
                 format!("cost analysis warning in agent `{agent}`: {message}")
             }
             Self::StreamReturnWithoutYield { agent } => {
-                format!("W0270: agent `{agent}` declares `Stream<T>` return but never yields a value or returns a stream")
+                format!("agent `{agent}` declares `Stream<T>` return but never yields a value or returns a stream")
             }
             Self::ReplayUnreachableArm {
                 pattern,
@@ -118,19 +118,19 @@ impl TypeWarningKind {
                 hint,
             } => {
                 format!(
-                    "W0290: `{binding}` is bound to {construct}, so its full type is unknown and later checks weaken — annotate it (`{hint}`) to keep full type checking"
+                    "`{binding}` is bound to {construct}, so its full type is unknown and later checks weaken — annotate it (`{hint}`) to keep full type checking"
                 )
             }
             Self::ScheduleNotExecutable { agent, cron } => {
                 format!(
-                    "W0280: `schedule \"{cron}\" -> {agent}(...)` fires only under the \
+                    "`schedule \"{cron}\" -> {agent}(...)` fires only under the \
                      scheduler runner (`corvid schedule run --source <this file>`) — a plain \
                      `corvid run` executes `main` once and does not start the cron"
                 )
             }
             Self::IdentityInsecureSession { identity, reasons } => {
                 format!(
-                    "W0300: `identity {identity}` weakens a session safe-default ({reasons}) via `insecure_opt_out: true` — allowed, but ship this only for local development"
+                    "`identity {identity}` weakens a session safe-default ({reasons}) via `insecure_opt_out: true` — allowed, but ship this only for local development"
                 )
             }
             Self::BuiltinTypeHidden { name } => {

@@ -355,7 +355,7 @@ pub(super) fn lower_expr(
             expr.span,
         )),
         IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => Err(CodegenError::not_supported(
-            "table operations run on the interpreter until native tables land (B09 P6); use `corvid run --tier interp`",
+            "table operations run on the interpreter for now; native tables are planned. Use `corvid run --target interp`",
             expr.span,
         )),
         IrExprKind::MapLiteral { keys, values } if crate::native_string_map(&expr.ty) => {
