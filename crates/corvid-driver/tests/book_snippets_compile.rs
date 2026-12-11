@@ -75,6 +75,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/guides/observability.md",
     "docs/guides/persistence.md",
     "docs/recipes/README.md",
+    "docs/reference/inventions.md",
     "docs/reference/tables.md",
 ];
 
