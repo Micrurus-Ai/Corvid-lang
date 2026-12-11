@@ -64,6 +64,29 @@ Paste the line, edit the values, and run again. The template uses empty text, ze
 
 The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
 
+### Handling a question nobody recorded
+
+A running application meets questions you did not record: a help desk gets a ticket nobody has seen. For a project that answers from recorded answers, the recordings are its model, so a question outside them is a model that could not answer, and [`try ... else`](../book/12-errors.md#falling-back-when-the-outside-world-fails) catches it:
+
+```corvid
+type Priority:
+    | Low
+    | Normal
+    | Urgent
+
+prompt triage(message: String) -> Priority:
+    "Label this ticket Low, Normal or Urgent: {message}"
+
+agent label(message: String) -> Option<Priority>:
+    return try Some(triage(message)) else None
+```
+
+`label` gives `None` for a ticket with no recorded answer, and the application stores it as not triaged yet instead of failing. The same line handles a live model that is down. With `else failure -> ...`, `failure.kind` is `Model` and `failure.message` is the message above.
+
+Nothing is hidden: when a fallback answers for a missing recording, Corvid prints the message on standard error, headed "answered by a `try ... else` fallback", so you still see the question and the line to paste.
+
+Without a `try`, an unrecorded question stops the run, and under `corvid serve` the request fails with HTTP 500.
+
 ## Changing answers while a server runs
 
 A prompt's file is read again whenever it has changed, so an answer you add or edit while `corvid serve` is running is used by the next call, with no restart. A change is seen by the file's write time and length.
