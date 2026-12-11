@@ -563,6 +563,13 @@ jobs:
 
       - name: Check the learner function reference
         run: python3 scripts/update_function_reference.py --check
+      # The reading list's suggestion agent is generated from
+      # `suggest_title.cor.in`. The release workflow compares the two on
+      # Windows only, so a change to one and not the other was found a day
+      # late, by a nightly that did not publish. This holds them together
+      # on every pull request.
+      - name: The reading list's generated agent matches its template
+        run: python3 scripts/prototype_reading_list_ask.py
 
       # What an assistant may read and call on the review desk, over HTTP
       # with no browser: only the declared fields, only the offered
