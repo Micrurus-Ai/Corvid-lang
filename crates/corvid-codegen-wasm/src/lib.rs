@@ -500,7 +500,7 @@ fn collect_block_imports(
             }
             IrStmt::Atomic { .. } => {
                 return Err(WasmCodegenError::unsupported(
-                    "atomic blocks run on the interpreter (B09)".to_string(),
+                    "atomic blocks run on the interpreter for now; they are not yet built for WebAssembly".to_string(),
                 ));
             }
             IrStmt::Approve { label, args, .. } => {
@@ -569,7 +569,7 @@ fn collect_expr_imports(
             Ok(())
         }
         IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => Err(WasmCodegenError::unsupported(
-            "table operations run on the interpreter (B09)".to_string(),
+            "table operations run on the interpreter for now; they are not yet built for WebAssembly".to_string(),
         )),
         IrExprKind::BuiltinMethod { receiver, args, .. } => {
             collect_expr_imports(receiver, tools, prompts, plan, agent_name)?;
@@ -1151,7 +1151,7 @@ fn emit_expr(
         }
         IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => {
             return Err(WasmCodegenError::unsupported(
-                "table operations run on the interpreter (B09)".to_string(),
+                "table operations run on the interpreter for now; they are not yet built for WebAssembly".to_string(),
             ));
         }
         IrExprKind::MapLiteral { .. } => {

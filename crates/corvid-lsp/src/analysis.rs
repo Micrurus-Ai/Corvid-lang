@@ -57,7 +57,9 @@ fn to_lsp_diagnostic(source: &str, diagnostic: &corvid_driver::Diagnostic, sever
     Diagnostic {
         range: byte_span_to_lsp_range(source, diagnostic.span.start, diagnostic.span.end),
         severity: Some(severity),
-        code: stable_code(&diagnostic.message).map(NumberOrString::String),
+        // The code the compiler declares for this diagnostic, the same one
+        // `corvid check` prints; never read out of the message.
+        code: Some(NumberOrString::String(diagnostic.code.to_string())),
         code_description: None,
         source: Some("corvid".to_string()),
         message: match &diagnostic.hint {
@@ -68,14 +70,6 @@ fn to_lsp_diagnostic(source: &str, diagnostic: &corvid_driver::Diagnostic, sever
         tags: Some(Vec::<DiagnosticTag>::new()),
         data: None,
     }
-}
-
-fn stable_code(message: &str) -> Option<String> {
-    message
-        .split_whitespace()
-        .map(|part| part.trim_matches([':', ',']))
-        .find(|part| part.len() == 5 && part.starts_with(['E', 'W']) && part[1..].bytes().all(|ch| ch.is_ascii_digit()))
-        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -107,7 +101,7 @@ mod tests {
         assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
         let warning = &result.diagnostics[0];
         assert_eq!(warning.severity, Some(DiagnosticSeverity::WARNING));
-        assert_eq!(warning.code, Some(NumberOrString::String("W0280".into())));
+        assert_eq!(warning.code, Some(NumberOrString::String("W0902".into())));
     }
 
     /// The editor checks a file as `corvid check` does: a sum type

@@ -26,8 +26,9 @@ Look up argument and return types in the [function reference](../reference/funct
 16. [Testing](15-testing.md) — `test`, `eval`, `fixture`, `mock`.
 17. [Building and targets](16-building.md) — native, wasm, server, cdylib.
 18. [Replay](17-replay.md) — deterministic re-execution.
-19. [Browser views](19-browser-views.md)
-20. [Tables](20-tables.md) — keep data: declare a table, create it, read and write rows.
+19. [Talking to the outside world](18-talking-to-the-outside-world.md) — call an HTTP service, read its JSON and store it in SQLite.
+20. [Browser views](19-browser-views.md) — pages, forms and tables served to a browser.
+21. [Tables](20-tables.md) — keep data: declare a table, create it, read and write rows.
 
 ## After the book
 

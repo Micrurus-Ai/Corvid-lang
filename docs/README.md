@@ -33,6 +33,9 @@ Read top to bottom to learn the language.
 16. [Testing](book/15-testing.md)
 17. [Building and targets](book/16-building.md)
 18. [Replay](book/17-replay.md)
+19. [Talking to the outside world](book/18-talking-to-the-outside-world.md)
+20. [Browser views](book/19-browser-views.md)
+21. [Tables](book/20-tables.md)
 
 ## [Guides](guides/) — task-focused how-to
 

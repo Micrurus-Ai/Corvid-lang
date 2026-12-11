@@ -66,9 +66,9 @@ corvid auth migrate
 API keys for service actors:
 
 ```sh
-corvid auth keys issue --tenant-id <tenant> --service-actor-id <actor> --raw-key <key>
-corvid auth keys rotate --tenant-id <tenant> --service-actor-id <actor> --old-key <hash> --raw-key <new>
-corvid auth keys revoke --tenant-id <tenant> --service-actor-id <actor> --key-hash <hash>
+corvid auth keys issue --key-id <id> --tenant <tenant> --service-actor <actor> --raw-key <key>
+corvid auth keys rotate --key-id <id> --tenant <tenant> --service-actor <actor> --new-key-id <new-id> --new-raw-key <new-key>
+corvid auth keys revoke --key-id <id>
 ```
 
 Approval queue management:
