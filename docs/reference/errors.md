@@ -216,6 +216,8 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0615` | `TypeErrorKind::DatabaseSettingRequired` | B09 — a `database` block omits a setting that has no default. |
 | `E0616` | `TypeErrorKind::DatabaseSettingInvalid` | B09 P4 — a database setting whose value this engine does not allow. |
 | `E0617` | `TypeErrorKind::DatabaseEngineUnavailable` | B09 — an engine the runtime cannot run yet, or does not know. |
+| `E0618` | `TypeErrorKind::TableNumberedMisplaced` | A key the table numbers: `numbered` somewhere it cannot be. `why` finishes the sentence "`numbered` on `field` of table `T`: ...". |
+| `E0619` | `TypeErrorKind::TableRowMadeTheOtherWay` | A key the table numbers: `insert` on a numbered table, or `add` on one that is not. `written` is what the program wrote and `write` what it should write. |
 | `E0650` | `table schema` | Two modules of the program declare a table with the same name. |
 | `E0651` | `table schema` | A table's indexes cannot be derived from its keys, unique rules and queries. |
 | `E0652` | `table schema` | A `searched approximately` column's approximate index cannot be named within Postgres's identifier limit. |

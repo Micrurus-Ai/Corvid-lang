@@ -32,7 +32,7 @@ agent add_card(title: String) -> String:
 
 - **`key id: Int numbered`.** One word after the type. The table gives each new row the next number.
 - **`Card.add(...)`** takes the row's other fields, in the order declared, and returns the stored row with its number and revision 1.
-- **A number is never given twice,** not after a delete and not to two requests at once. The database assigns it in the same statement that stores the row.
+- **A number is never given twice,** not after a delete and not to two requests at once. The database assigns it in the same statement that stores the row. Numbers may skip: a row refused for a `unique` value uses one up, as a sequence does in any database.
 
 ### What `add` returns
 
@@ -52,7 +52,7 @@ Adding a `unique` line to a table therefore changes what `add` returns, and the 
 ### In the database
 
 - SQLite: `"id" INTEGER PRIMARY KEY AUTOINCREMENT`. `AUTOINCREMENT` is what keeps a deleted row's number from being used again.
-- PostgreSQL: `"id" BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`.
+- PostgreSQL: `"id" BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`. *Slice 2; until then a numbered key on a PostgreSQL database is a compile error.*
 - `corvid migrate plan` writes this for a new table.
 
 ### Replay, effects, budgets
@@ -78,7 +78,8 @@ Adding a `unique` line to a table therefore changes what `add` returns, and the 
 
 ## Narrowings, each temporary and refused by name
 
-1. **A table that already exists cannot become numbered yet.** SQLite cannot add `AUTOINCREMENT` without rebuilding the table. `corvid migrate plan` refuses the change and says so. Widening: the planner writes the rebuild.
+1. **A table that already exists cannot become numbered yet.** SQLite cannot add `AUTOINCREMENT` without rebuilding the table. *As built:* the first `add` of a run reads how the table was created and refuses, by name, a table made without it; `corvid migrate plan` does not yet see the difference. Widening: the planner writes the rebuild and refuses until it has.
+1. **A table with `Secret` columns cannot be numbered yet** (found while building): a sealed column is sealed to its row's key, which a numbered row does not have until it is stored. A compile error. Widening: seal after the number is known, in the same transaction.
 2. **Rows cannot be brought in with their old numbers,** since `insert` is refused on a numbered table. Widening: an import that sets the numbers and moves the table's counter past them.
 3. **Interpreter only,** as all tables are today.
 

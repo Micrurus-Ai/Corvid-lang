@@ -33,6 +33,8 @@ table Shelf:
 - `Option<String>` is a column that may be empty.
 - Every row also has a `revision: Int`, which the database advances on each write. You do not declare it.
 
+Here the program chooses each shelf's number. When you would rather the table did, write `key id: Int numbered` and add rows with `Shelf.add(...)`, leaving the number out: see [a key the table numbers](../reference/tables.md#a-key-the-table-numbers).
+
 ## Read and write rows
 
 Each table has four operations on one row:
