@@ -80,7 +80,7 @@ def trial(cli, browser, root, renamed):
             return reply["result"]["tools"]
 
         offered = {tool["name"]: tool for tool in tools(editor)}
-        assert set(offered) == {name, "list_cards"}
+        assert set(offered) == {name, "list_cards", "add_card"}
         discovered = offered[name]
         assert [tool["name"] for tool in tools(viewer)] == ["list_cards"]
         schema = discovered["inputSchema"]
