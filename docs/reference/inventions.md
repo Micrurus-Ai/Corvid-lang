@@ -12,7 +12,12 @@ express as runtime glue?
 
 ### Approve Before Dangerous
 
-```corvid
+<!-- corvid-context receipt
+type Receipt:
+    id: String
+-->
+
+```corvid in receipt
 tool issue_refund(id: String) -> Receipt dangerous
 
 agent refund(id: String) -> Receipt:
@@ -81,7 +86,12 @@ It is a contract the compiler and runtime both understand.
 
 ### Compile-Time Budgets
 
-```corvid
+<!-- corvid-context classify
+prompt classify(text: String) -> String uses cheap_call:
+    "Classify {text}"
+-->
+
+```corvid in classify
 effect cheap_call:
     cost: $0.05
 
@@ -99,7 +109,11 @@ make cost a static bound.
 
 ### Confidence Gates
 
-```corvid
+<!-- corvid-context search
+tool search(query: String) -> String uses llm_decision
+-->
+
+```corvid in search
 effect llm_decision:
     confidence: 0.95
 
@@ -138,7 +152,7 @@ the AI boundaries directly in source.
 
 ### Trace-Aware Evals
 
-```corvid
+```corvid-fragment
 eval refund_accuracy:
     result = refund_bot(ticket)
     assert result.should_refund == true
@@ -301,8 +315,8 @@ concurrent LLM calls deterministically.
 ### Deterministic Time And Randomness
 
 ```corvid
-import "./std/time" use time_now_utc, time_format_iso
-import "./std/random" use random_int
+import "std:time" use time_now_utc, time_format_iso
+import "std:random" use random_int
 
 agent schedule_followup(days: Int) -> String:
     now = time_now_utc()
@@ -353,7 +367,18 @@ string hidden in runtime glue.
 
 ### Progressive Refinement
 
-```corvid
+<!-- corvid-context three-models
+model cheap:
+    capability: basic
+
+model medium:
+    capability: standard
+
+model expensive:
+    capability: expert
+-->
+
+```corvid in three-models
 prompt classify(q: String) -> String:
     progressive:
         cheap below 0.80
@@ -370,7 +395,18 @@ reviewed with the rest of the program.
 
 ### Ensemble Voting
 
-```corvid
+<!-- corvid-context claude-models
+model opus:
+    capability: expert
+
+model sonnet:
+    capability: standard
+
+model haiku:
+    capability: basic
+-->
+
+```corvid in claude-models
 prompt classify(q: String) -> String:
     ensemble [opus, sonnet, haiku] vote majority
     "Classify {q}"
@@ -432,7 +468,12 @@ of parsing incomplete JSON.
 
 ### Typed Stream Resumption
 
-```corvid
+<!-- corvid-context draft
+prompt draft(topic: String) -> Stream<String>:
+    "Write about {topic}"
+-->
+
+```corvid in draft
 agent capture(topic: String) -> ResumeToken<String>:
     stream = draft(topic)
     return resume_token(stream)
@@ -446,7 +487,15 @@ used as another.
 
 ### Declarative Fan-Out / Fan-In
 
-```corvid
+<!-- corvid-context events
+type Event:
+    kind: String
+
+agent source() -> Stream<Event>:
+    yield Event("created")
+-->
+
+```corvid in events
 agent fanout() -> Stream<Event>:
     groups = source().split_by("kind")
     return merge(groups).ordered_by("fair_round_robin")
@@ -478,7 +527,12 @@ arbitrary executable packages.
 
 ### Adversarial Bypass Testing
 
-```corvid
+<!-- corvid-context transfer
+effect transfer_money:
+    trust: human_required
+-->
+
+```corvid in transfer
 tool refund(id: String) -> String dangerous uses transfer_money
 
 @trust(human_required)
@@ -502,7 +556,12 @@ A Corvid backend describes its whole public interface as a machine-readable
 OpenAPI 3.1 document, an AI-native `corvid-ai.json`, a universal console, and
 typed client SDKs — no hand-written glue.
 
-```corvid
+<!-- corvid-context echo
+agent echo_stream(message: String) -> Stream<String>:
+    yield message
+-->
+
+```corvid in echo
 public type Answer:
     text: String
     score: Int where between(0, 100)
@@ -611,8 +670,8 @@ identity users:
 traces: none
 
 server secure_api:
-    route GET "/secret" -> json Secret requires authenticated:
-        return Secret("classified")
+    route GET "/secret" -> json String requires authenticated:
+        return "classified"
 ```
 
 ```bash
@@ -648,7 +707,15 @@ have done nothing irreversible are cancelled, and they stop at a tool-dispatch
 boundary *before* their next effect, so a cancelled arm never leaves a
 half-finished irreversible action behind.
 
-```corvid
+<!-- corvid-context arms
+agent read_arm() -> Bool:
+    return true
+
+agent commit_arm() -> Bool:
+    return true
+-->
+
+```corvid in arms
 agent worker() -> Bool:
     parallel:
         a = read_arm()      # reversible — cancelled cleanly if a sibling fails
@@ -682,7 +749,7 @@ verified user becomes an account.** There is no silent default. An identity bloc
 that declares OAuth providers but does not state its first-login policy is a
 compile error:
 
-```
+```text
 E5210 First-login policy required: identity `users` declares OAuth providers but
 does not state how an unknown verified subject is provisioned.
 Add: provisioning: first_login: open | invited
@@ -722,7 +789,27 @@ must state to compile at all.
 
 ### Complete Approval Policies Are Source, Not Middleware {#complete-approval-policies}
 
-```corvid
+<!-- corvid-context payments
+type Payment:
+    amount: Int
+
+type Receipt:
+    id: String
+
+agent submit_payment(payment: Payment) -> Receipt:
+    approve SubmitPayment(payment.amount)
+    return Receipt("r1")
+
+identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("main")
+    roles:
+        finance_reviewer: "approvals.decide"
+-->
+
+```corvid in payments
 traces: none
 
 server payments:
@@ -752,7 +839,19 @@ path.
 
 ### Protocol-Typed Connectors {#protocol-typed-connectors}
 
-```corvid
+<!-- corvid-context github
+type Repo:
+    name: String
+
+type GithubError:
+    | NotFound
+    | Other(reason: String)
+
+effect http_read:
+    data: external
+-->
+
+```corvid in github
 connector github:
     base_url: "https://api.github.com"
     auth: bearer(secret("GITHUB_TOKEN"))
@@ -810,7 +909,7 @@ field read before anyone checked it was there.
 
 An `async:` block declares the temporal contract as part of the operation:
 
-```corvid
+```corvid-fragment
 operation submit_shipment(order: String) -> Job dangerous uses http_write:
     POST "/shipments" body order
     async:
@@ -855,7 +954,7 @@ accepted the request and the process died before the acknowledgement was
 checkpointed. Corvid believes nothing was sent. Only the provider can break that
 tie, and only if it was given something to recognise.
 
-```corvid
+```corvid-fragment
 idempotency: intent via header "Idempotency-Key"
 ```
 
