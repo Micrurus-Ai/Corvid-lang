@@ -19,7 +19,7 @@ table Expense in money:
 
 type NewExpense:
     what: String where len_between(1, 80)
-    amount: String
+    amount: Decimal
     category: Category
 
 calc name_of(category: Category) -> String:
@@ -65,6 +65,4 @@ server expenses:
         return page("")
 
     route POST "/expenses" form NewExpense -> html:
-        return match body.amount.parse_decimal():
-            Err(reason) -> page("That amount is not a number: " + body.amount)
-            Ok(amount) -> added(Expense.add(body.what, amount, body.category))
+        return added(Expense.add(body.what, body.amount, body.category))

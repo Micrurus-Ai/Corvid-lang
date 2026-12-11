@@ -88,7 +88,7 @@ fn the_expense_tracker_numbers_its_rows_and_adds_money_exactly() {
     assert!(second.0 == 200 && second.1.contains("Added expense 2"), "{second:?}");
     // An amount that is not a number is the program's own message, and an
     // empty name is refused by the field's rule, with the field named.
-    assert!(not_a_number.1.contains("That amount is not a number: abc"), "{not_a_number:?}");
+    assert!(not_a_number.0 == 400 && not_a_number.1.contains("amount"), "{not_a_number:?}");
     assert_eq!(no_name.0, 400, "{no_name:?}");
     assert!(no_name.1.contains("what") && no_name.1.contains("1 to 80 characters"), "{no_name:?}");
     // Cents stay exact, and each category has its own total.

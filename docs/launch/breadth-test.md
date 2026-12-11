@@ -23,7 +23,7 @@ Built with Corvid 0.2.2 at `main`.
 
 **What stopped me.**
 
-1. **A form cannot have a `Decimal` field.** `form_for` refuses a record with one: "a form cannot show yet; form fields are String, Int, Float, Bool or a type of plain variants". An expense form has an amount. The way round is a `String` field and `parse_decimal()` in the route, which works and loses the form's own checking of the field. *A money field in a form is the first thing a business application needs.*
+1. **A form cannot have a `Decimal` field.** `form_for` refuses a record with one: "a form cannot show yet; form fields are String, Int, Float, Bool or a type of plain variants". An expense form has an amount. The way round is a `String` field and `parse_decimal()` in the route, which works and loses the form's own checking of the field. *A money field in a form is the first thing a business application needs.* **Fixed 2026-12-11:** a form draws a control for a `Decimal` and for an `Instant`, and both examples now declare the field with its real type. An `Instant` is still typed with its offset; a date and time picker is on the list (item 112).
 2. **A column whose type is a set of variants cannot be filtered or grouped.** `Expense.where(e -> e.category == Food)` and `sum_by(e -> e.category, ...)` are both refused: "column `category` is stored as JSON, so the database cannot compare it". A status, a category or a priority is the most natural column to filter by. The way round is to read the rows and add them up in the program, which reads the whole table for each category. *This is the finding that matters most: nearly every application has such a column.* **Fixed 2026-12-11:** a choice of plain options can be filtered (`==`, `!=`, `contains`), grouped (`count_by`, `sum_by`) and named in a `unique` rule, with the stored form unchanged; the example now totals each category in one query. See [the proposal](../proposals/filter-and-group-by-a-choice-column.md).
 
 **What was missing from the documentation.**
@@ -66,7 +66,7 @@ Built with Corvid 0.2.2 at `main`.
 
 **What stopped me.**
 
-10. **A form cannot have an `Instant` field,** for the same reason it cannot have a `Decimal` (finding 1): the time arrives as text and is read with `parse_instant()`. The person must type `2030-03-30T09:00:00+02:00`. The browser has a date-and-time control; nothing here reaches it. (The message says "a Instant".)
+10. **A form cannot have an `Instant` field,** for the same reason it cannot have a `Decimal` (finding 1): the time arrives as text and is read with `parse_instant()`. The person must type `2030-03-30T09:00:00+02:00`. The browser has a date-and-time control; nothing here reaches it. (The message says "a Instant".) **Fixed 2026-12-11:** a form draws a control for a `Decimal` and for an `Instant`, and both examples now declare the field with its real type. An `Instant` is still typed with its offset; a date and time picker is on the list (item 112).
 11. **A write's result forgets what can refuse it when it is passed on.** `match Booking.add(...)` in place needs only `Ok` and `Err(Taken(holder))`. Handed to another agent as `Result<Booking, Conflict<Booking>>`, the same `match` is "non-exhaustive: missing `Err(_)`", so the program carries an arm for a refusal that cannot happen.
 
 **What was missing.**
