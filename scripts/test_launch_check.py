@@ -175,6 +175,17 @@ class FrontPageClaims(unittest.TestCase):
         self.assertIn("nothing was checked", gate.detail)
 
 
+class OnAPullRequest(unittest.TestCase):
+    def test_a_page_added_outside_the_test_fails_the_pull_request_gates(self):
+        root = front_page()
+        self.assertTrue(all(gate.passed for gate in launch_check.run_on_a_pull_request(root)))
+        (root / "docs/reference").mkdir(parents=True)
+        (root / "docs/reference/new-page.md").write_text(PROGRAM, encoding="utf-8")
+        gates = launch_check.run_on_a_pull_request(root)
+        self.assertEqual([gate.passed for gate in gates], [False, True])
+        self.assertIn("docs/reference/new-page.md (1)", gates[0].detail)
+
+
 class Report(unittest.TestCase):
     def test_a_gate_that_did_not_run_is_not_a_pass(self):
         gate = launch_check.gate_cargo_test("every example compiles", ["-p", "x"], skip=True)

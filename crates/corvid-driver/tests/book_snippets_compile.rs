@@ -89,6 +89,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/reference/lexer-rules.md",
     "docs/reference/local-models.md",
     "docs/reference/package-imports.md",
+    "docs/reference/recorded-answers.md",
     "docs/reference/stdlib/README.md",
     "docs/reference/stdlib/cache.md",
     "docs/reference/stdlib/db.md",
