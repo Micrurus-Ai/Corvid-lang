@@ -124,3 +124,93 @@ fn the_reading_list_summarises_a_recorded_book_and_keeps_one_it_cannot() {
     assert!(page.contains("1 still to read"), "{page}");
     assert!(found.contains("<td>Dune</td>") && !found.contains("Middlemarch"), "{found}");
 }
+
+#[test]
+fn the_booking_page_refuses_a_clash_however_the_time_is_written() {
+    let dir = project("room_bookings");
+    let mut command = corvid(dir.path());
+    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+
+    let book = |starts: &str, who: &str| post_form(port, "/book", &format!("room=Blue+room&starts={}&who={who}", starts.replace('+', "%2B").replace(':', "%3A")));
+    let first = book("2030-03-30T09:00:00+02:00", "Ana");
+    // The same moment, written in UTC.
+    let clash = book("2030-03-30T07:00:00Z", "Ben");
+    let later = book("2030-03-30T10:00:00+02:00", "Ben");
+    let past = book("2020-01-01T10:00:00Z", "Old");
+    let nonsense = book("tomorrow at nine", "Cy");
+    let page = get(port, "/");
+    let _ = child.kill();
+    let _ = child.wait();
+
+    // The day before the clocks change in Berlin, so 07:00 UTC is 08:00 there.
+    assert!(first.1.contains("Booked Blue room for 2030-03-30 08:00 in Berlin"), "{first:?}");
+    assert!(clash.1.contains("Blue room is already booked then by Ana"), "{clash:?}");
+    assert!(later.1.contains("Booked Blue room for 2030-03-30 09:00 in Berlin"), "{later:?}");
+    assert!(nonsense.1.contains("That is not a time: tomorrow at nine"), "{nonsense:?}");
+    assert!(past.0 == 200, "{past:?}");
+    // What is coming up, in order, without the booking in the past.
+    let ana = page.find("<td>Ana</td>").expect("Ana's booking is listed");
+    let ben = page.find("<td>Ben</td>").expect("Ben's booking is listed");
+    assert!(ana < ben, "{page}");
+    assert!(!page.contains("<td>Old</td>"), "{page}");
+}
+
+#[test]
+fn the_notes_answer_with_the_note_they_came_from() {
+    let dir = project("notes_with_answers");
+    // A stand-in for a live model that answers by quoting the note. An
+    // answer cannot be recorded for this prompt yet (the breadth test's
+    // finding 20), so the example needs a model.
+    let mut command = corvid(dir.path());
+    command
+        .args(["serve", "--listen", "127.0.0.1:0"])
+        .env("CORVID_ANSWERS", "live")
+        .env("CORVID_MODEL", "stand-in-model")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": "The dentist appointment is on Tuesday at 3pm."}"#)
+        .stderr(Stdio::null());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+
+    let kept = post_form(port, "/notes", "text=The+dentist+appointment+is+on+Tuesday+at+3pm.");
+    let other = post_form(port, "/notes", "text=The+car+insurance+renews+in+March.");
+    let ask = |about: &str| serve_support::request(port, "GET", &format!("/ask?about={about}&question=When+is+my+appointment%3F"), "", &[]).expect("the request completes");
+    let (status, _, answered) = ask("dentist");
+    let (_, _, nothing) = ask("holiday");
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(kept.1.contains("Kept note 1") && other.1.contains("Kept note 2"), "{kept:?} {other:?}");
+    assert_eq!(status, 200, "{answered}");
+    assert_eq!(answered["ok"]["value"], "The dentist appointment is on Tuesday at 3pm.", "{answered}");
+    // The answer names the note it came from, and only that one.
+    let sources: Vec<&str> = answered["ok"]["sources"].as_array().expect("sources").iter().filter_map(|source| source["name"].as_str()).collect();
+    assert!(sources.contains(&"Note[1]") && !sources.contains(&"Note[2]"), "{sources:?}");
+    assert_eq!(nothing["err"], "No note mentions holiday", "{nothing}");
+}
+
+#[test]
+fn the_text_api_computes_its_statistics_through_a_python_library() {
+    let dir = project("text_statistics");
+    let mut command = corvid(dir.path());
+    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+
+    let empty = serve_support::request(port, "GET", "/stats", "", &[]).expect("answers").2;
+    let posted: Vec<_> = ["one two three", "a b c d e", "hello"]
+        .iter()
+        .map(|body| serve_support::request(port, "POST", "/texts", &serde_json::json!({ "body": body }).to_string(), &[]).expect("answers"))
+        .collect();
+    let refused = serve_support::request(port, "POST", "/texts", r#"{"body":""}"#, &[]).expect("answers");
+    let stats = serve_support::request(port, "GET", "/stats", "", &[]).expect("answers").2;
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(empty, serde_json::json!({"texts": 0, "mean_words": 0.0, "median_words": 0.0}));
+    // Each text is numbered by the table and stored with its word count.
+    assert_eq!(posted[1].2["id"], 2, "{:?}", posted[1]);
+    assert_eq!(posted[1].2["words"], 5, "{:?}", posted[1]);
+    assert_eq!(refused.0, 400, "an empty body breaks the field's rule: {refused:?}");
+    // 3, 5 and 1 words: Python's `statistics.mean` and `statistics.median`.
+    assert_eq!(stats, serde_json::json!({"texts": 3, "mean_words": 3.0, "median_words": 3.0}));
+}

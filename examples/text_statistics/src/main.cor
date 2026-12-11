@@ -1,0 +1,58 @@
+import python "statistics" as stats effects: pure:
+    fn mean(values: List<Float>) -> Float
+    fn median(values: List<Float>) -> Float
+
+database store:
+    engine: sqlite
+    location: "texts.sqlite"
+
+table Text in store:
+    key id: Int numbered
+    body: String where len_between(1, 2000)
+    words: Int
+
+table Rollup in store:
+    key id: Int numbered
+    texts: Int
+    mean_words: Float
+
+type NewText:
+    body: String where len_between(1, 2000)
+
+type Stats:
+    texts: Int
+    mean_words: Float
+    median_words: Float
+
+agent word_counts() -> List<Float>:
+    counts: List<Float> = []
+    for text in Text.all().take(1000):
+        counts = counts + [text.words.to_float()]
+    return counts
+
+agent stats_now() -> Stats:
+    counts = word_counts()
+    if counts.length() == 0:
+        return Stats(0, 0.0, 0.0)
+    return Stats(counts.length(), stats.mean(counts), stats.median(counts))
+
+agent rollup() -> String:
+    now = stats_now()
+    saved = Rollup.add(now.texts, now.mean_words)
+    return "rollup " + saved.id.to_string() + ": " + now.texts.to_string() + " texts"
+
+schedule "* * * * *" zone "UTC" -> rollup():
+    missed: run once
+    retries: 0
+
+traces: none
+
+server textstats:
+    route POST "/texts" body NewText -> json Text:
+        return Text.add(body.body, body.body.split(" ").length())
+
+    route GET "/stats" -> json Stats:
+        return stats_now()
+
+    route GET "/rollups" -> json List<Rollup>:
+        return Rollup.all().order_by(r -> r.id).descending().take(10)

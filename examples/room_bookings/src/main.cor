@@ -1,0 +1,58 @@
+import "std:ui" as ui
+import "std:ui" use View
+import "std:time" use time_now
+
+database rooms:
+    engine: sqlite
+    location: "bookings.sqlite"
+
+table Booking in rooms:
+    key id: Int numbered
+    room: String where len_between(1, 40)
+    starts: Instant
+    who: String where len_between(1, 60)
+    unique room, starts
+
+type NewBooking:
+    room: String where len_between(1, 40)
+    starts: String
+    who: String where len_between(1, 60)
+
+calc two(n: Int) -> String:
+    text = n.to_string()
+    if n < 10:
+        return "0" + text
+    return text
+
+calc shown(at: Instant) -> String:
+    local = at.in_zone("Europe/Berlin")
+    return local.year().to_string() + "-" + two(local.month()) + "-" + two(local.day()) + " " + two(local.hour()) + ":" + two(local.minute()) + " in Berlin"
+
+agent row(b: Booking) -> List<View>:
+    return [ui.inline_text(b.id.to_string()), ui.inline_text(b.room), ui.inline_text(shown(b.starts)), ui.inline_text(b.who)]
+
+agent page(notice: String) -> String:
+    now = time_now()
+    rows: List<List<View>> = []
+    for b in Booking.where(b -> b.starts >= now).order_by(b -> b.starts).take(100):
+        rows = rows + [row(b)]
+    listing = ui.table("Coming up", ["No.", "Room", "Starts", "Booked by"], rows)
+    form = View(form_for("POST /book", "Book the room"))
+    return ui.page("Room bookings", [ui.h1("Room bookings"), ui.text(notice), listing, form])
+
+agent booked(outcome: Result<Booking, Conflict<Booking>>) -> String:
+    return match outcome:
+        Ok(saved) -> page("Booked " + saved.room + " for " + shown(saved.starts))
+        Err(Taken(holder)) -> page(holder.room + " is already booked then by " + holder.who)
+        Err(_) -> page("That booking could not be saved")
+
+traces: none
+
+server booking:
+    route GET "/" -> html:
+        return page("")
+
+    route POST "/book" form NewBooking -> html:
+        return match body.starts.parse_instant():
+            Err(reason) -> page("That is not a time: " + body.starts)
+            Ok(starts) -> booked(Booking.add(body.room, starts, body.who))

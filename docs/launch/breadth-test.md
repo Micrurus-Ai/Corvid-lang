@@ -9,11 +9,11 @@ Built with Corvid 0.2.2 at `main`.
 | Application | State | Findings |
 |---|---|---|
 | Expense tracker | Works, with two workarounds | 5 |
-| Task board with an assistant | Not started | |
+| Task board with an assistant | Works as `corvid new board` makes it; cannot add a card | 6 |
 | Reading list with summaries | Works | 4 |
-| Booking page | Not started | |
-| Notes with questions answered from them | Not started | |
-| A small API with background work | Not started | |
+| Room bookings | Works, with one workaround | 4 |
+| Notes with questions answered from them | Works with a model; cannot run without one | 5 |
+| A small API with background work | Works; found a schedule that never runs | 3 |
 
 ## 1. Expense tracker
 
@@ -57,3 +57,93 @@ Built with Corvid 0.2.2 at `main`.
 9. **The page is rebuilt by hand in every route.** Four routes each end by listing the books again, with the same query written four times. A helper is possible; the chapter's own example has the same shape, so a newcomer will copy it.
 
 **Not tried.** A live model. Deleting a book. More books than one page.
+
+## 3. Room bookings
+
+[`examples/room_bookings`](../../examples/room_bookings/src/main.cor), 58 lines: bookings in a numbered table with an `Instant` column and a rule that no two rows share a room and a moment; a page listing what is coming up, in Berlin time; a form that books.
+
+**What worked, first time.** An `Instant` column, compared with the clock in a query; `unique room, starts`, with `add` returning the booking that holds the slot; a clash refused when the two times were written with different offsets (`09:00+02:00` and `07:00Z`); `in_zone` giving the right local hour on the day before the clocks change; the planner adding an index for the query and a unique index for the rule, unasked; a past booking left out of the list.
+
+**What stopped me.**
+
+10. **A form cannot have an `Instant` field,** for the same reason it cannot have a `Decimal` (finding 1): the time arrives as text and is read with `parse_instant()`. The person must type `2030-03-30T09:00:00+02:00`. The browser has a date-and-time control; nothing here reaches it. (The message says "a Instant".)
+11. **A write's result forgets what can refuse it when it is passed on.** `match Booking.add(...)` in place needs only `Ok` and `Err(Taken(holder))`. Handed to another agent as `Result<Booking, Conflict<Booking>>`, the same `match` is "non-exhaustive: missing `Err(_)`", so the program carries an arm for a refusal that cannot happen.
+
+**What was missing.**
+
+12. **No way to write a time for a person.** Money has `format_currency`; a time has `to_string()` in RFC 3339 and the separate fields. I padded the month, day, hour and minute by hand.
+
+**What the documentation got wrong.**
+
+13. **The time reference says table columns of these types are still to come** ("wait for B09 to map their storage"). An `Instant` column works, and the tables reference documents it.
+
+**Not tried.** Sign-in, so that a booking belongs to the person who made it. Cancelling. Time zones chosen by the person. Two requests at the same instant.
+
+## 4. Task board with an assistant
+
+Not written by me: this is the project `corvid new board` creates (100 lines), which is what a visitor is given and what the launch demo is to be built on. I ran it as a visitor would and then acted as its assistant.
+
+**What worked.** Signed in on this computer with `--dev-sign-in`, the page shows the cards in their columns with a button for each move. Pressing one moves the card and returns to the board. Then, as an assistant on the same session:
+
+- `tools/list` on `/mcp` offers `move_card` and `list_cards`, each with the description the source gives it and its typed input.
+- `list_cards` returns the cards as typed data.
+- `move_card` does not run: it answers that it waits for the person, with where to confirm.
+- The person confirms, and the card is in its new column on the page.
+
+Nothing was written for the assistant beyond one line on each action (`assistants: confirm "..."`, `assistants: allow "..."`). This is the claim the front page makes, and it holds.
+
+**What stopped me, or would stop a visitor.**
+
+14. **The steps `corvid new board` prints end in a command that fails.** Its last line is `corvid serve src/main.cor`, which stops: "missing OAuth client id for provider `google`". The error does say to add `--dev-sign-in`, and the project's README has the right command; the printed steps do not.
+15. **Signed out, the page is a dead end.** A browser is shown "Unauthorized, authentication required" and a link "Back" that leads to the same page. Nothing says where to sign in. (Market readiness, item 109.)
+16. **The board cannot add a card.** It is seeded with two by running the program once, with their numbers written in the source. A task board a person cannot add a task to is not one they will keep open. The demo's first beat (a goal becomes cards) needs this, and the numbered key now makes it one line.
+
+**What was rough.**
+
+17. **A plain choice is long in JSON.** To say "Done", an assistant or any program calling the action sends `{"tag": "variant", "type": "Column", "variant": "Done", "fields": []}`. A form sends `Done`.
+18. **The activity list under the board was empty in the page I fetched** after a move and after an assistant's request. It may be filled by the page's script, which I did not run; I could not tell from the HTML whether it works.
+
+**What the documentation does.**
+
+19. **Two spellings for a set of options.** The types chapter opens with `choice`; other pages and my first three applications use the older `type` with `|`. Both work. I used the old one for three applications before the board showed me the new one.
+
+**Not tried.** Dragging a card, which needs a browser. A second person signed in at once. A real assistant; I sent its requests by hand.
+
+## 5. Notes with answers
+
+[`examples/notes_with_answers`](../../examples/notes_with_answers/src/main.cor), 49 lines: a `grounded` table of notes, a prompt that answers a question from the notes that mention a word and `cites` them strictly, a page to keep notes, and a route that returns the answer with its sources.
+
+**What worked, first time.** The whole program compiled on the first try. With a model, the answer comes back as `{"value": ..., "sources": [...]}` naming `Note[1]`, the note it quoted, and not the note it did not use. A question about a word no note has is answered by the program. A row read from a `grounded` table was grounded with no further work.
+
+**What stopped me.**
+
+20. **An answer cannot be recorded for a prompt that reads a grounded table, so this application cannot run without a key.** The question the prompt asks includes each note's provenance, with the millisecond it was read: `{"sources":[{"kind":"retrieval","name":"Note[1]","timestamp_ms":1797014495197}],"value":{...}}`. That number is different on every request. I pasted the exact line the missing-answer message told me to paste, asked again, and was told again that no answer was recorded. *This is a bug, not a gap: the message tells the author to do something that cannot work.*
+21. **The model is sent that provenance.** The source names and timestamps are part of the prompt's text, so the model reads, and is billed for, bookkeeping it has no use for.
+22. **An answer that quotes nothing cannot be handled.** When the model's reply does not use the notes, the request ends in HTTP 500: "citation verification failed". `try ... else` around the call does not catch it, though it catches a model that is down. An application that asks questions of documents will meet this on ordinary days.
+
+**What was missing.**
+
+23. **The program cannot read an answer's sources.** They reach a caller as JSON. I found no way to write "from note 1" on a page: the grounded chapter lists the methods that would do it under "Planned", and in the same chapter says one of them (`unwrap_discarding_sources()`) exists.
+
+**What was rough.**
+
+24. **The answer is JSON and the rest is pages.** Because of 23, asking is a link that returns JSON while keeping a note is a form that returns a page.
+
+**Not tried.** A real model. Search by meaning, which needs an embedding model. Streaming the answer.
+
+## 6. Text statistics: an API, a Python library, a scheduled job
+
+[`examples/text_statistics`](../../examples/text_statistics/src/main.cor), 58 lines: a JSON API over two numbered tables, statistics computed by Python's `statistics` module through a typed import, and a job scheduled every minute that stores a rollup.
+
+**What worked, first time.** The Python import: `stats.mean(counts)` and `stats.median(counts)` returned typed `Float`s on the first run, with nothing installed beyond Python. JSON in and out with the row's own type as the response. An empty body refused by the field's rule. The compiler warned, unasked, that a schedule runs only under the scheduler and named the command.
+
+**What stopped me.**
+
+25. **A schedule declared `missed: skip` never runs. This is a wrong result.** With `schedule "* * * * *" ... missed: skip`, I ran `corvid schedule run` across two minute boundaries: the schedule's last-fire time advanced, no job was queued, nothing ran, and nothing was printed. The same schedule with `missed: run once` queued a job on the minute, which ran and stored its rollup. It looks as though the run that is due is itself counted as missed, since the scheduler notices it some milliseconds after the minute. The jobs guide's own example, a daily brief, is declared `missed: skip`. *Seen in two runs with `skip` and one with `run once`; I have not read the scheduler's code.*
+26. **A program cannot start background work itself.** A route cannot say "do this later" and answer at once. Jobs start from a `schedule` or from the command line (`corvid jobs enqueue`); the guide says source-level forms come later. "Accept the upload, process it in the background" is the commonest reason an API has jobs at all.
+
+**What was rough.**
+
+27. **The scheduler says nothing when it decides not to run something.** With finding 25, a minute passed in silence. A line per tick that skipped a fire, and why, would have shown the fault at once.
+
+**Not tried.** A job that fails and is retried. The job runner with several workers. A Python library that is not in the standard library.

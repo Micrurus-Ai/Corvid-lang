@@ -1,0 +1,49 @@
+import "std:ui" as ui
+import "std:ui" use View
+
+database notebook:
+    engine: sqlite
+    location: "notes.sqlite"
+
+table Note grounded in notebook:
+    key id: Int numbered
+    text: String where len_between(1, 500)
+
+type NewNote:
+    text: String where len_between(1, 500)
+
+type Question:
+    about: String where len_between(1, 60)
+    question: String where len_between(1, 200)
+
+prompt answer(question: String, found: List<Grounded<Note>>) -> Grounded<String>:
+    cites found strictly
+    "Answer {question} using only these notes: {found}"
+
+agent asked(input: Question) -> Result<Grounded<String>, String>:
+    found = Note.where(n -> n.text.contains(input.about)).take(5)
+    if found.length() == 0:
+        return Err("No note mentions " + input.about)
+    return try Ok(answer(input.question, found)) else Err("The notes about " + input.about + " do not answer that")
+
+agent page(notice: String) -> String:
+    rows: List<List<View>> = []
+    for note in Note.all().take(200):
+        rows = rows + [[ui.inline_text(note.id.to_string()), ui.inline_text(note.text)]]
+    listing = ui.table("Notes", ["No.", "Note"], rows)
+    add = View(form_for("POST /notes", "Keep note"))
+    ask = View(form_for("GET /ask", "Ask"))
+    return ui.page("Notes", [ui.h1("Notes"), ui.text(notice), listing, add, ask])
+
+traces: none
+
+server notes:
+    route GET "/" -> html:
+        return page("")
+
+    route POST "/notes" form NewNote -> html:
+        note = Note.add(body.text)
+        return page("Kept note " + note.id.to_string())
+
+    route GET "/ask" query Question -> json Result<Grounded<String>, String>:
+        return asked(query)
