@@ -1033,6 +1033,7 @@ dependencies = [
  "corvid-ast",
  "corvid-guarantees",
  "corvid-resolve",
+ "corvid-std",
  "corvid-syntax",
  "corvid-tour-catalog",
  "corvid-types",
@@ -1270,6 +1271,7 @@ dependencies = [
  "corvid-prompt-format",
  "corvid-resolve",
  "corvid-runtime",
+ "corvid-std",
  "corvid-syntax",
  "corvid-test-paths",
  "corvid-time",
@@ -1572,6 +1574,10 @@ version = "0.2.2"
 dependencies = [
  "sha2 0.10.9",
 ]
+
+[[package]]
+name = "corvid-std"
+version = "0.2.2"
 
 [[package]]
 name = "corvid-syntax"

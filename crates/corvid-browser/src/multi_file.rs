@@ -60,6 +60,10 @@ pub(crate) struct LoadOutput {
     pub(crate) entry_path: Option<PathBuf>,
 }
 
+/// Where the standard library's modules sit in the file map. No tab a
+/// person names can collide with it.
+const STD_ROOT: &str = "<corvid:std>";
+
 /// Load + parse + resolve every file reachable from `entry` through
 /// the in-memory `files` map. The map's keys are path-like strings
 /// (e.g. `"src/main.cor"`); paths are interpreted relative to each
@@ -71,6 +75,17 @@ pub(crate) fn load_project(
     let mut modules: HashMap<PathBuf, LoadedModule> = HashMap::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let mut in_progress: HashSet<PathBuf> = HashSet::new();
+
+    // The standard library is part of every project: `import "std:io"`
+    // resolves to the same text the compiler embeds (`corvid-std`), so
+    // the browser and `corvid check` cannot read different modules.
+    let mut with_std = files.clone();
+    for (name, bytes) in corvid_std::BUNDLED_STD {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            with_std.insert(format!("{STD_ROOT}/{name}"), text.to_string());
+        }
+    }
+    let files = &with_std;
 
     let entry_key = normalize_web_path(entry);
     let entry_path = PathBuf::from(&entry_key);
@@ -443,6 +458,11 @@ fn normalize_web_path(raw: &str) -> String {
 /// canonical path. Returns the canonical key under which the
 /// imported file should be found in the file map.
 fn resolve_import_key(importing_path: &Path, module: &str) -> String {
+    // `std:io` is the standard module `io`, whoever imports it.
+    if let Some(standard) = module.strip_prefix("std:") {
+        let standard = standard.strip_suffix(".cor").unwrap_or(standard);
+        return format!("{STD_ROOT}/{standard}.cor");
+    }
     let base = importing_path
         .parent()
         .map(|p| p.to_string_lossy().to_string())

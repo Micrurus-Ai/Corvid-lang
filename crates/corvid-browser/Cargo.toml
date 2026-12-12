@@ -24,6 +24,7 @@ corvid-guarantees = { path = "../corvid-guarantees" }
 # Curated demo catalog — the playground examples picker renders it.
 # Wasm-clean by design; see docs/meta/playground-examples-contract.md.
 corvid-tour-catalog = { path = "../corvid-tour-catalog" }
+corvid-std = { path = "../corvid-std" }
 serde = { workspace = true, features = ["derive"] }
 
 # wasm-bindgen + serde-wasm-bindgen only on wasm32. Native builds

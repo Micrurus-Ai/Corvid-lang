@@ -74,23 +74,27 @@ agent send(address: String, body: String) -> Nothing:
     );
 }
 
-/// `import` declarations refuse with the documented browser-only
-/// message. Multi-file resolution is out of scope for v1 of the
-/// playground.
+/// A single file may import the standard library, which is resolved
+/// from the same source the compiler embeds. An import of another file
+/// says that file is not there: this entry has one file.
 #[test]
-fn import_is_refused_in_playground() {
-    let source = "import \"./other_module\"\n\nagent main() -> String:\n    return \"hi\"\n";
-    let result = check(source);
+fn a_single_file_imports_the_standard_library_and_no_other_file() {
+    let standard = "import \"std:time\" use time_now_utc\n\nagent main() -> String:\n    return time_now_utc().iso\n";
+    let result = check(standard);
+    assert!(result.ok, "{:#?}", result.diagnostics);
+
+    let missing_module = "import \"std:no_such_module\" use nothing_here\n\nagent main() -> String:\n    return \"hi\"\n";
+    let result = check(missing_module);
     assert!(!result.ok);
-    let import_diag = result
-        .diagnostics
-        .iter()
-        .find(|d| d.message.starts_with("imports are not supported"));
-    assert!(
-        import_diag.is_some(),
-        "expected import-refusal diagnostic. Got:\n{:#?}",
-        result.diagnostics
-    );
+    assert!(result.diagnostics.iter().any(|d| d.message.starts_with("module not found")), "{:#?}", result.diagnostics);
+
+    let other_file = "import \"./other_module\"\n\nagent main() -> String:\n    return \"hi\"\n";
+    let result = check(other_file);
+    assert!(!result.ok);
+    let refusal = result.diagnostics.iter().find(|d| d.message.starts_with("module not found: `other_module.cor`"));
+    assert!(refusal.is_some(), "{:#?}", result.diagnostics);
+    // The diagnostic is the single file's own: it names no path.
+    assert_eq!(refusal.unwrap().path, None);
 }
 
 /// Wire-format JSON shape: serialize and inspect. The website

@@ -17,6 +17,8 @@ llama-cpp = ["local-models", "corvid-runtime/llama-cpp", "corvid-codegen-cl/llam
 
 [dependencies]
 corvid-models = { workspace = true }
+# The standard library's source, shared with the browser checker.
+corvid-std = { workspace = true }
 corvid-hex = { workspace = true }
 # Ed25519 verification goes through corvid-crypto's strict check.
 corvid-crypto = { workspace = true }
