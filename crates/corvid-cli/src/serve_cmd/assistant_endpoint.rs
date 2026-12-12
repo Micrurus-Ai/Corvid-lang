@@ -40,6 +40,28 @@ pub(super) const MCP_PATH: &str = "/mcp";
 const CONFIRMATION_WINDOW_MS: u64 = 15 * 60 * 1000;
 
 
+/// A tool's input schema, from an action's.
+///
+/// The Model Context Protocol says a tool's input schema is an object
+/// schema at its top level, and a model's provider refuses a tool whose
+/// schema is only a reference (`input_schema.type: Field required`). An
+/// action that takes one record is described as a `$ref` to that record,
+/// so here the record's own schema takes the reference's place. Anything
+/// the schema refers to further down resolves against the components it
+/// carries.
+fn tool_input_schema(mut schema: Json_, components: &Json_) -> Json_ {
+    let named = schema
+        .get("$ref")
+        .and_then(|reference| reference.as_str())
+        .and_then(|reference| reference.strip_prefix("#/components/schemas/"))
+        .and_then(|name| components["schemas"].get(name));
+    if let Some(record) = named {
+        schema = record.clone();
+    }
+    schema["components"] = components.clone();
+    schema
+}
+
 /// An action offered to assistants, with what `tools/list` shows for it.
 struct Offered {
     endpoint: Arc<ActionEndpoint>,
@@ -59,9 +81,7 @@ pub(super) fn routes(
         .filter_map(|endpoint| {
             let line = endpoint.assistants.as_ref()?;
             let action = contract.actions.iter().find(|a| a.callable.name == endpoint.name)?;
-            // The schema's `$ref`s resolve against the components it carries.
-            let mut input_schema = corvid_abi::openapi::action_input_schema(action);
-            input_schema["components"] = components.clone();
+            let input_schema = tool_input_schema(corvid_abi::openapi::action_input_schema(action), &components);
             // A retired action tells the assistant why and what to prefer
             // (retired declarations RD-2).
             let description = match &action.retired {

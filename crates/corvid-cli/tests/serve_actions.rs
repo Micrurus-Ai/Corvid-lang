@@ -204,6 +204,82 @@ action audit(board: Int) -> Int requires permission("board.admin"):
     return board
 "#;
 
+/// Actions whose input is one record, one of them holding another record
+/// and a choice.
+const RECORDS: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+choice Column:
+    Planned
+    Done
+
+type Place:
+    column: Column
+    position: Int where between(0, 500)
+
+type MoveCard:
+    card: Int
+    place: Place
+
+type NewCard:
+    title: String where len_between(1, 80)
+
+action move_card(move: MoveCard) -> Int requires permission("board.edit"):
+    assistants: allow "Move a card."
+    return move.card
+
+action add_card(new: NewCard) -> String requires permission("board.edit"):
+    assistants: allow "Add a card."
+    return new.title
+
+action count_cards(by: Caller) -> Int requires permission("board.edit"):
+    assistants: allow "Count the cards."
+    return 0
+"#;
+
+/// The Model Context Protocol requires a tool's input schema to be an
+/// object schema at its top level, and a model's provider refuses a tool
+/// whose schema is only a reference. Found by the first run of the measure
+/// against a real model, which the provider answered with
+/// `tools.0.custom.input_schema.type: Field required`.
+#[test]
+fn every_offered_tool_has_an_object_schema_at_its_top_level() {
+    let mut editor = Vec::new();
+    let app = serve(RECORDS, |data| editor = seed_actor(data, "editor-1", Some("editor")));
+    let (_, listed) = mcp(&app, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), &editor);
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 3, "{listed}");
+    for tool in tools {
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["type"], "object", "`{}` has no object schema at its top level: {schema}", tool["name"]);
+        assert!(schema.get("$ref").is_none(), "`{}` is only a reference: {schema}", tool["name"]);
+        assert!(schema["properties"].is_object(), "`{}`: {schema}", tool["name"]);
+    }
+    let by_name = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"].clone();
+    // The record's own fields and rules are the tool's input.
+    let moved = by_name("move_card");
+    assert_eq!(moved["required"], json!(["card", "place"]), "{moved}");
+    assert_eq!(moved["properties"]["card"]["type"], "integer", "{moved}");
+    // A record inside it is still a reference, and what it refers to is carried along.
+    let place = moved["properties"]["place"]["$ref"].as_str().expect("a nested record is a reference").to_string();
+    let found = place.strip_prefix("#/").unwrap().split('/').fold(&moved, |at, key| &at[key]);
+    assert_eq!(found["type"], "object", "`{place}` does not resolve inside the schema: {moved}");
+    let added = by_name("add_card");
+    assert_eq!(added["properties"]["title"]["maxLength"], 80, "{added}");
+
+    // What the schema describes is what the action takes.
+    let call = |name: &str, arguments: Value| json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+    let (_, done) = mcp(&app, call("move_card", json!({"card": 7, "place": {"column": {"variant": "Done"}, "position": 2}})), &editor);
+    assert_eq!(done["result"]["structuredContent"], json!({"status": "done", "result": 7}), "{done}");
+    let (_, refused) = mcp(&app, call("add_card", json!({"title": ""})), &editor);
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+}
+
 fn mcp(app: &ServedApp, body: Value, headers: &[(String, String)]) -> (u16, Value) {
     post_json(app, "/mcp", &body, headers)
 }
