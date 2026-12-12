@@ -14,7 +14,7 @@ use super::{describe_token, Parser};
 use crate::errors::{ParseError, ParseErrorKind};
 use crate::token::TokKind;
 use corvid_ast::{
-    Backoff, BinaryOp, Expr, Ident, LambdaParam, Literal, Span, StructLiteralField, UnaryOp,
+    Backoff, BinaryOp, Expr, Ident, LambdaParam, Literal, MatchArm, Pattern, Span, StructLiteralField, UnaryOp,
 };
 
 impl<'a> Parser<'a> {
@@ -22,8 +22,46 @@ impl<'a> Parser<'a> {
     // Expression entry point.
     // ------------------------------------------------------------
 
+    // expr := or_expr ['if' or_expr 'else' expr]
     pub(super) fn parse_expr(&mut self) -> Result<Expr, ParseError> {
-        self.parse_or()
+        let value = self.parse_or()?;
+        // A block `match` ends with its arms: an `if` after it opens the
+        // next statement.
+        if self.block_expr_terminated || !matches!(self.peek(), TokKind::KwIf) {
+            return Ok(value);
+        }
+        self.parse_chosen_by_condition(value)
+    }
+
+    /// A value chosen by a condition: `then if condition else otherwise`
+    /// (`docs/proposals/a-value-chosen-by-a-condition.md`). It is a
+    /// `match` on the condition with a `true` arm and a `false` arm, so
+    /// only the chosen side runs and every later stage sees a form it
+    /// already knows. The `else` side may itself be chosen by a
+    /// condition, which chains without brackets.
+    fn parse_chosen_by_condition(&mut self, then: Expr) -> Result<Expr, ParseError> {
+        self.bump(); // if
+        let condition = self.parse_or()?;
+        if !matches!(self.peek(), TokKind::KwElse) {
+            return Err(ParseError {
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: describe_token(self.peek()),
+                    expected: "`else` and the value for when the condition is false: `a if condition else b`".into(),
+                },
+                span: self.peek_span(),
+            });
+        }
+        self.bump(); // else
+        let otherwise = self.parse_expr()?;
+        let span = then.span().merge(otherwise.span());
+        let arm = |holds: bool, body: Expr| MatchArm {
+            pattern: Pattern::Literal { value: Literal::Bool(holds), span: condition.span() },
+            guard: None,
+            span: body.span(),
+            body,
+        };
+        let arms = vec![arm(true, then), arm(false, otherwise)];
+        Ok(Expr::Match { scrutinee: Box::new(condition), arms, span })
     }
 
     /// At a value's line boundary, a named callee can take its list argument

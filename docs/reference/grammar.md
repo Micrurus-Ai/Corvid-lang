@@ -799,7 +799,12 @@ expr_stmt         ::= expr NEWLINE
 Pratt-style precedence climbing, lowest-to-highest:
 
 ```ebnf
-expr              ::= or_expr
+# A value chosen by a condition: `"finished" if done else "to read"`.
+# Only the chosen side is evaluated. The condition is a `Bool` and both
+# sides have one type. `else` is required, and its side may itself be
+# chosen by a condition, which chains without brackets. It is read as a
+# `match` on the condition with a `true` arm and a `false` arm.
+expr              ::= or_expr ('if' or_expr 'else' expr)?
 
 or_expr           ::= and_expr ('or' and_expr)*
 and_expr          ::= not_expr ('and' not_expr)*
