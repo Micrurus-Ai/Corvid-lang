@@ -31,8 +31,11 @@ use corvid_syntax::{lex, parse_file};
 use corvid_types::{typecheck_with_config, typecheck_with_config_and_modules, TypeError};
 use serde::Serialize;
 
+mod coloured_words;
 mod examples;
 mod multi_file;
+
+pub use coloured_words::{coloured_words, ColouredWords};
 
 pub use examples::{check_example, list_examples, ExampleCatalog, ExampleMeta};
 

@@ -2,9 +2,9 @@
 //
 // The checker runs in this page (WebAssembly). Nothing typed here is sent
 // anywhere. It checks a program; it does not run it.
-import init, { check, listExamples } from "./corvid_browser.js";
+import init, { check, colouredWords, listExamples } from "./corvid_browser.js";
 import { asked, describe, examplesByCategory, standing, withEdit, withNames } from "./core.mjs";
-import { matching, paint } from "./paint.mjs";
+import { matching, paint, wordsOf } from "./paint.mjs";
 
 const list = document.getElementById("example");
 const find = document.getElementById("find");
@@ -20,6 +20,7 @@ const where = document.getElementById("standing");
 const problems = document.getElementById("problems");
 
 let catalog = { examples: [] };
+let words = new Set();
 let current = null;
 let pending = 0;
 
@@ -99,7 +100,7 @@ function answer() {
   const said = describe(check(source.value));
   const wrong = new Set(said.problems.filter((problem) => problem.severity === "error").map((problem) => problem.line));
 
-  const lines = paint(source.value);
+  const lines = paint(source.value, words);
   painted.replaceChildren(
     ...lines.flatMap((parts, index) => {
       const line = element("span", wrong.has(index + 1) ? "wrong" : "");
@@ -144,6 +145,7 @@ function goTo(line, column) {
 async function start() {
   await init();
   catalog = listExamples();
+  words = wordsOf(colouredWords());
   find.addEventListener("input", listExamplesShown);
   // Check a moment after the last keystroke, not on every one.
   source.addEventListener("input", () => {

@@ -2,18 +2,42 @@
   "scopeName": "source.corvid",
   "name": "Corvid",
   "patterns": [
-    { "include": "#comments" },
-    { "include": "#strings" },
-    { "include": "#annotations" },
-    { "include": "#declarations" },
-    { "include": "#keywords" },
-    { "include": "#aiNative" },
-    { "include": "#constants" },
-    { "include": "#types" },
-    { "include": "#members" },
-    { "include": "#calls" },
-    { "include": "#operators" },
-    { "include": "#numbers" }
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#annotations"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#aiNative"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#members"
+    },
+    {
+      "include": "#calls"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#numbers"
+    }
   ],
   "repository": {
     "comments": {
@@ -124,7 +148,11 @@
       "patterns": [
         {
           "name": "keyword.declaration.corvid",
-          "match": "\\b(agent|tool|prompt|effect|type|model|eval|test|fixture|mock|extend|connector|operation|server|identity|memory|session|schedule|fn|pub|public|package)\\b"
+          "match": "\\b(agent|tool|prompt|effect|type|model|eval|test|fixture|mock|extend|connector|operation|server|identity|memory|session|schedule|fn|pub|public|package|action|calc|choice|database|table)\\b"
+        },
+        {
+          "name": "keyword.other.clause.corvid",
+          "match": "\\b(atomic|from|html|json|key|numbered|renamed|retired|traces|unique|use|where|linear|exponential)\\b"
         },
         {
           "name": "keyword.control.corvid",

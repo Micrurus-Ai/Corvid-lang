@@ -222,6 +222,9 @@ macro_rules! keywords {
                 _ => return None,
             })
         }
+
+        /// Every keyword, as written in source, in the table's order.
+        pub const KEYWORDS: &'static [&'static str] = &[$($text,)*];
     };
 }
 
