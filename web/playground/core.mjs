@@ -49,6 +49,22 @@ export function describe(result) {
   return { ok: result?.ok === true, summary, problems };
 }
 
+/**
+ * A description split into plain text and the names written in backticks,
+ * so the page can show a name as code without reading the text as markup.
+ */
+export function withNames(text) {
+  return String(text ?? "")
+    .split("`")
+    .map((part, index) => ({ text: part, name: index % 2 === 1 }))
+    .filter((part) => part.text.length > 0);
+}
+
+/** How many lines the box needs to show `text` whole, within reason. */
+export function linesToShow(text, most = 48) {
+  return Math.max(8, Math.min(most, String(text ?? "").split("\n").length + 1));
+}
+
 /** Whether the text in the box is still the example as it was written. */
 export function isUnchanged(example, text) {
   return example !== null && example !== undefined && text === example.source;

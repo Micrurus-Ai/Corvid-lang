@@ -28,8 +28,8 @@ const catalog = bindings.listExamples();
 const examples = catalog.examples ?? [];
 expect(examples.length > 0, "the catalog lists no examples");
 expect(
-  examples.slice(0, 4).map((example) => example.name).join(",") === "application-surface,tables,shared-actions,calc",
-  `the catalog opens on ${examples.slice(0, 4).map((example) => example.name).join(", ")}`,
+  examples.slice(0, 5).map((example) => example.name).join(",") === "a-small-application,application-surface,tables,shared-actions,calc",
+  `the catalog opens on ${examples.slice(0, 5).map((example) => example.name).join(", ")}`,
 );
 
 for (const example of examples) {
