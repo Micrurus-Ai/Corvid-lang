@@ -1,0 +1,64 @@
+// Check what the playground page knows, without a browser.
+//
+//   node scripts/check_playground_page.mjs OUT_DIR
+//
+// OUT_DIR is what `scripts/build_playground.sh` wrote. The page's own
+// logic (`core.mjs`) is given the real checker's answers, as the page
+// gives them: the examples are grouped in the catalog's order, each one's
+// answer reads "No errors", a wrong program's problem names its line, and
+// the page never says an edited program was run.
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const dir = process.argv[2];
+if (!dir) {
+  console.error("usage: node scripts/check_playground_page.mjs OUT_DIR");
+  process.exit(2);
+}
+const load = (file) => import(pathToFileURL(path.resolve(dir, file)).href);
+
+const bindings = await load("corvid_browser.js");
+bindings.initSync({ module: await readFile(path.resolve(dir, "corvid_browser_bg.wasm")) });
+const core = await load("core.mjs");
+
+const failures = [];
+const expect = (holds, what) => {
+  if (!holds) failures.push(what);
+};
+
+const catalog = bindings.listExamples();
+const groups = core.examplesByCategory(catalog);
+const listed = groups.flatMap((group) => group.examples.map((example) => example.name));
+expect(listed.length === catalog.examples.length, "grouping lost or repeated an example");
+expect(new Set(groups.map((group) => group.category)).size === groups.length, "a category is listed twice");
+
+const opening = core.openingExample(catalog);
+expect(opening && opening.name === "application-surface", `the page opens on ${opening?.name}`);
+
+for (const example of catalog.examples) {
+  const said = core.describe(bindings.check(example.source));
+  expect(said.ok && said.summary.startsWith("No errors"), `\`${example.name}\` reads "${said.summary}"`);
+  expect(core.standing(example, example.source).includes("as written"), `\`${example.name}\` is not described as written`);
+}
+
+const wrong = core.describe(bindings.check("agent main() -> String:\n    return 42\n"));
+expect(!wrong.ok && wrong.summary === "1 error", `a wrong program reads "${wrong.summary}"`);
+expect(wrong.problems[0]?.line === 2 && wrong.problems[0]?.message.length > 0, `the problem is not on line 2: ${JSON.stringify(wrong.problems[0])}`);
+
+const edited = core.standing(opening, opening.source + "\n# changed\n");
+expect(edited.includes("it is not run here") && !edited.includes("as written"), `an edited program is described as: ${edited}`);
+expect(core.standing(null, "agent main() -> Int:\n    return 1\n").includes("it is not run here"), "a typed program is not described as checked only");
+
+const index = await readFile(path.resolve(dir, "index.html"), "utf8");
+for (const id of ["example", "source", "pitch", "summary", "problems", "standing"]) {
+  expect(index.includes(`id="${id}"`), `the page has no element \`${id}\``);
+}
+expect(index.includes("It does not run it"), "the page does not say that it checks and does not run");
+
+if (failures.length > 0) {
+  console.error(`${failures.length} problems with the playground page:`);
+  for (const failure of failures) console.error(`  ${failure}`);
+  process.exit(1);
+}
+console.log(`the playground page groups ${listed.length} examples in ${groups.length} categories and reads each as "No errors"`);

@@ -37,11 +37,11 @@ This changes what item 48 and spotlight 8 promise ("runs" becomes "checks, and s
 1. **Every example checks clean in the browser checker**, with a test. Today no test holds this, and nine examples fail on imports. The browser checker resolves `std:` imports from the same embedded sources the compiler uses. *Done 2026-12-11.*
 2. **The browser checker says what `corvid check` says,** held by a test that gives both the same broken programs and every example. One difference cannot be closed yet and is held by name: the compiler also evaluates constant expressions that call calcs, which needs the interpreter, so its two diagnostics (`E0269`, `W0213`) do not appear in the browser. *Done 2026-12-11.*
 3. **The catalog opens on a whole small application,** not on approval (list item 106). *Done 2026-12-11.*
-4. **The bindings are built in CI** and kept as an artifact, so a page has something to load.
+4. **The bindings are built in CI** and kept as an artifact, so a page has something to load. *Done 2026-12-11.*
 
 ## Then, if A is accepted
 
-5. **The page**: one static HTML file and one script, in this repository, with no framework and no server. An example list, a text box, the checker's answer under it, the recorded output beside it. It works from a folder on disk.
+5. **The page**: static files in this repository (`web/playground/`), with no framework and no server of its own. An example list, a text box, the checker's answer under it, the recorded output beside it. *Built 2026-12-11 without the recorded output, because options A, B and D all need the rest: `scripts/build_playground.sh` puts it together and CI keeps it as an artifact. It has to be served, not opened from disk: a browser does not load modules from a `file:` address.*
 6. **Recorded output for each example**, written by the test that already runs every tour topic, and checked on every change so it cannot go stale.
 7. **A real launch-check gate**: load the page headless, pick every example, and require a clean check and a recorded output for each. The waiver is removed.
 8. **Hosting**, which is one more owner decision: the page is static files, so it can sit beside the installer on the existing Cloudflare Worker, or on any static host. The README links to it once it is live.

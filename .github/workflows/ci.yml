@@ -849,17 +849,21 @@ jobs:
       - name: Install the bindings tool at the pinned version
         run: cargo install wasm-bindgen-cli --version "$(bash scripts/build_playground_bindings.sh --pinned-version)" --locked
 
-      - name: Build the playground bindings
-        run: bash scripts/build_playground_bindings.sh playground-bindings
+      - name: Build the playground (its page and the checker it loads)
+        run: bash scripts/build_playground.sh playground
 
       - name: Load the bindings and check every example through them
-        run: node scripts/check_playground_bindings.mjs playground-bindings
+        run: node scripts/check_playground_bindings.mjs playground
 
-      - name: Keep the playground bindings
+      - name: Check what the page shows for every example
+        run: node scripts/check_playground_page.mjs playground
+
+      # The whole playground as static files: what a host serves.
+      - name: Keep the playground
         uses: actions/upload-artifact@v4
         with:
-          name: playground-bindings
-          path: playground-bindings
+          name: playground
+          path: playground
           if-no-files-found: error
 
   python-features:

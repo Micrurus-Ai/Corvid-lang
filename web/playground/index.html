@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Corvid: check it in your browser</title>
+<style>
+  body { font: 1rem/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1rem; }
+  h1 { font-size: 1.4rem; margin-block: 0 .25rem; }
+  label { display: block; font-weight: 600; margin-block: 1rem .25rem; }
+  select, textarea { box-sizing: border-box; font: inherit; width: 100%; }
+  textarea { font-family: ui-monospace, monospace; font-size: .9rem; min-height: 24rem; tab-size: 4; white-space: pre; }
+  #summary { font-weight: 600; margin-block: 1rem .25rem; }
+  #summary[data-ok="true"] { color: #116329; }
+  #summary[data-ok="false"] { color: #a40e26; }
+  #problems { padding-inline-start: 1.25rem; }
+  #problems li { margin-block: .5rem; }
+  #problems p { margin: .25rem 0 0; }
+  .quiet { color: #57606a; }
+</style>
+</head>
+<body>
+<h1>Corvid: check it in your browser</h1>
+<p class="quiet">Pick an example or type a program. Corvid's checker runs in this page and answers as you type; nothing you type is sent anywhere. It checks the program. It does not run it: to run one, <a href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">install Corvid</a>, which takes about a minute.</p>
+
+<label for="example">Example</label>
+<select id="example"></select>
+<p id="pitch" class="quiet"></p>
+
+<label for="source">Program</label>
+<textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+
+<p id="summary" role="status" aria-live="polite">Loading the checker…</p>
+<p id="standing" class="quiet"></p>
+<ol id="problems"></ol>
+
+<script type="module" src="./playground.mjs"></script>
+</body>
+</html>
