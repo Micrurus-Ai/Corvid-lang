@@ -95,8 +95,8 @@ fn the_blank_form_and_the_filled_one_draw_a_control_for_each() {
     let blank = get(app.port, "/");
     let filled = get(app.port, "/edit");
 
-    assert!(blank.contains(r#"<label>amount<input required inputmode="decimal" pattern="-?[0-9]+(\.[0-9]+)?" name="amount"></label>"#), "{blank}");
-    assert!(blank.contains(r#"<label>due<input required placeholder="2026-01-31T09:30:00Z" name="due"></label>"#), "{blank}");
+    assert!(blank.contains(r#"<label>Amount<input required inputmode="decimal" pattern="-?[0-9]+(\.[0-9]+)?" name="amount"></label>"#), "{blank}");
+    assert!(blank.contains(r#"<label>Due<input required placeholder="2026-01-31T09:30:00Z" name="due"></label>"#), "{blank}");
     // The filled form holds each value's exact text: the cents are kept.
     assert!(filled.contains(r#"name="amount" value="950.00">"#), "{filled}");
     assert!(filled.contains(r#"name="due" value="2026-02-01T08:00:00Z">"#), "{filled}");

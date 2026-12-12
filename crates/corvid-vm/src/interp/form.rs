@@ -109,7 +109,7 @@ fn edit_fields(html: &mut String, initial: &Value, types: &HashMap<DefId, &IrTyp
     let record = types.get(&values.type_id()).ok_or_else(|| invalid_form(span))?;
     for field in &record.fields {
         let value = values.get_field(&field.name).ok_or_else(|| invalid_form(span))?;
-        control(html, &field.name, Some(&value), &field.ty, types, span)?;
+        control(html, &field.name, Some(&value), &field.ty, field.refinement.as_ref(), types, span)?;
     }
     Ok(())
 }
@@ -135,7 +135,7 @@ pub(super) fn render_blank(
     };
     let record = types.get(&record).ok_or_else(|| invalid_form(span))?;
     for field in &record.fields {
-        control(&mut html, &field.name, None, &field.ty, types, span)?;
+        control(&mut html, &field.name, None, &field.ty, field.refinement.as_ref(), types, span)?;
     }
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(Value::String(html.into()))
@@ -148,17 +148,34 @@ pub(super) fn render_blank(
 /// control is `required`, and a blank choice opens on an empty option
 /// that cannot be chosen, so no value is picked on the person's behalf.
 /// Blank text is sent as written; the server checks it as any input.
+///
+/// The label is the field's name as a person reads it (`due_date` is
+/// "Due date"). A rule declared on the field reaches the control where
+/// the browser's check is exactly the server's: text that must not be
+/// empty is `required` with its least length, and a number's range is
+/// its `min` and `max`. The server checks every value again.
 fn control(
     html: &mut String,
     field: &str,
     value: Option<&Value>,
     ty: &corvid_types::Type,
+    rule: Option<&corvid_ast::Refinement>,
     types: &HashMap<DefId, &IrType>,
     span: Span,
 ) -> Result<(), InterpError> {
     use corvid_types::Type;
     let name = escape(field);
-    write!(html, "<label>{}", name.replace('_', " ")).unwrap();
+    write!(html, "<label>{}", escape(&readable_label(field))).unwrap();
+    // No `maxlength`: a browser counts UTF-16 units where Corvid counts
+    // characters, so it would refuse text the server accepts.
+    let text_rule = match rule {
+        Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => format!(" required minlength=\"{min}\""),
+        _ => String::new(),
+    };
+    let number_rule = match rule {
+        Some(corvid_ast::Refinement::Between { min, max }) => format!(" min=\"{min}\" max=\"{max}\""),
+        _ => String::new(),
+    };
     let truth = ["true".to_string(), "false".to_string()];
     let variants = |id: &DefId| -> Result<Vec<String>, InterpError> {
         let declared = types.get(id).filter(|declared| !declared.variants.is_empty()).ok_or_else(|| invalid_form(span))?;
@@ -166,8 +183,8 @@ fn control(
     };
     match (value, ty) {
         // Holding a value: the value says what it is.
-        (Some(Value::String(s)), _) => write!(html, "<input name=\"{name}\" value=\"{}\">", escape(s)).unwrap(),
-        (Some(Value::Int(n)), _) => write!(html, "<input required type=\"number\" step=\"1\" name=\"{name}\" value=\"{n}\">").unwrap(),
+        (Some(Value::String(s)), _) => write!(html, "<input{text_rule} name=\"{name}\" value=\"{}\">", escape(s)).unwrap(),
+        (Some(Value::Int(n)), _) => write!(html, "<input required type=\"number\" step=\"1\"{number_rule} name=\"{name}\" value=\"{n}\">").unwrap(),
         (Some(Value::Float(n)), _) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\" value=\"{n}\">").unwrap(),
         (Some(Value::Bool(b)), _) => choice(html, &name, &truth, Some(&b.to_string())),
         // A type of plain variants: one option per variant, by name.
@@ -182,8 +199,8 @@ fn control(
         (Some(Value::Instant(i)), _) => write!(html, "<input required {INSTANT_CONTROL} name=\"{name}\" value=\"{}\">", escape(&i.to_string())).unwrap(),
         (None, Type::Instant) => write!(html, "<input required {INSTANT_CONTROL} name=\"{name}\">").unwrap(),
         // Blank: the field's declared type says what it is.
-        (None, Type::String) => write!(html, "<input name=\"{name}\">").unwrap(),
-        (None, Type::Int) => write!(html, "<input required type=\"number\" step=\"1\" name=\"{name}\">").unwrap(),
+        (None, Type::String) => write!(html, "<input{text_rule} name=\"{name}\">").unwrap(),
+        (None, Type::Int) => write!(html, "<input required type=\"number\" step=\"1\"{number_rule} name=\"{name}\">").unwrap(),
         (None, Type::Float) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\">").unwrap(),
         (None, Type::Bool) => choice(html, &name, &truth, None),
         (None, Type::Struct(id)) => choice(html, &name, &variants(id)?, None),
@@ -191,6 +208,16 @@ fn control(
     }
     html.push_str("</label>");
     Ok(())
+}
+
+/// A field's name as a person reads it: `due_date` is "Due date".
+fn readable_label(field: &str) -> String {
+    let words = field.replace('_', " ");
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => words,
+    }
 }
 
 /// A `Decimal` control: a numeric keypad on a phone, and digits with an
