@@ -1,120 +1,174 @@
-// The playground page: an example list, a text box, and Corvid's checker.
+// The playground page: an example list, an editor, and Corvid's checker.
 //
 // The checker runs in this page (WebAssembly). Nothing typed here is sent
 // anywhere. It checks a program; it does not run it.
 import init, { check, listExamples } from "./corvid_browser.js";
-import { asked, describe, examplesByCategory, linesToShow, standing, withEdit, withNames } from "./core.mjs";
+import { asked, describe, examplesByCategory, standing, withEdit, withNames } from "./core.mjs";
+import { matching, paint } from "./paint.mjs";
 
-const picker = document.getElementById("example");
-const source = document.getElementById("source");
+const list = document.getElementById("example");
+const find = document.getElementById("find");
+const title = document.getElementById("title");
 const pitch = document.getElementById("pitch");
-const summary = document.getElementById("summary");
-const problems = document.getElementById("problems");
-const where = document.getElementById("standing");
 const edits = document.getElementById("edits");
+const file = document.getElementById("file");
+const gutter = document.getElementById("gutter");
+const painted = document.getElementById("paint");
+const source = document.getElementById("source");
+const summary = document.getElementById("summary");
+const where = document.getElementById("standing");
+const problems = document.getElementById("problems");
 
 let catalog = { examples: [] };
 let current = null;
 let pending = 0;
 
+/** An element with a class and text, for the few places that need one. */
+function element(tag, className, text) {
+  const made = document.createElement(tag);
+  if (className) made.className = className;
+  if (text !== undefined) made.textContent = text;
+  return made;
+}
+
+/** The example list, narrowed to what the search box asks for. */
+function listExamplesShown() {
+  const shown = matching(catalog.examples, find.value);
+  const groups = examplesByCategory({ examples: shown });
+  if (groups.length === 0) {
+    list.replaceChildren(element("p", "", "No example matches."));
+    return;
+  }
+  list.replaceChildren(
+    ...groups.flatMap((group) => [
+      element("h2", "", group.category),
+      ...group.examples.map((example) => {
+        const button = element("button", "", example.title);
+        button.type = "button";
+        button.setAttribute("aria-current", String(current?.name === example.name));
+        button.addEventListener("click", () => show(example));
+        return button;
+      }),
+    ]),
+  );
+}
+
+/** Open an example as it was written. */
 function show(example) {
   current = example;
-  picker.value = example.name;
+  title.textContent = example.title;
+  file.textContent = `${example.name}.cor`;
+  pitch.replaceChildren(...withNames(example.pitch).map((part) => (part.name ? element("code", "", part.text) : part.text)));
   source.value = example.source;
-  source.rows = linesToShow(example.source);
-  pitch.replaceChildren(
-    ...withNames(example.pitch).map((part) => {
-      if (!part.name) return part.text;
-      const name = document.createElement("code");
-      name.textContent = part.text;
-      return name;
-    }),
-  );
-  // One button per suggested edit, and one to put the example back.
-  const offered = (example.edits ?? []).map((edit) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = edit.says;
-    button.addEventListener("click", () => {
-      const changed = withEdit(example, edit);
-      if (changed === null) return;
-      source.value = changed;
-      answer();
-    });
-    return button;
-  });
-  if (offered.length > 0) {
-    const back = document.createElement("button");
-    back.type = "button";
-    back.textContent = "Put it back";
-    back.addEventListener("click", () => show(example));
-    edits.replaceChildren("Try this: ", ...offered, back);
-  } else {
-    edits.replaceChildren();
-  }
+  offerEdits(null);
+  listExamplesShown();
   answer();
 }
 
+/** One button per suggested edit, and one to put the example back. */
+function offerEdits(made) {
+  const offered = current?.edits ?? [];
+  if (offered.length === 0) {
+    edits.replaceChildren();
+    return;
+  }
+  const buttons = offered.map((edit) => {
+    const button = element("button", "", edit.says);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(edit === made));
+    button.addEventListener("click", () => make(edit));
+    return button;
+  });
+  const back = element("button", "back", "Put it back");
+  back.type = "button";
+  back.addEventListener("click", () => show(current));
+  edits.replaceChildren(element("span", "", "Try this"), ...buttons, back);
+}
+
+/** Make one suggested edit to the example as written. */
+function make(edit) {
+  const changed = withEdit(current, edit);
+  if (changed === null) return;
+  source.value = changed;
+  offerEdits(edit);
+  answer();
+}
+
+/** Ask the checker about what is in the editor, and show its answer. */
 function answer() {
   const said = describe(check(source.value));
+  const wrong = new Set(said.problems.filter((problem) => problem.severity === "error").map((problem) => problem.line));
+
+  const lines = paint(source.value);
+  painted.replaceChildren(
+    ...lines.flatMap((parts, index) => {
+      const line = element("span", wrong.has(index + 1) ? "wrong" : "");
+      line.append(...parts.map((part) => (part.kind === "plain" ? part.text : element("span", part.kind, part.text))));
+      return index + 1 < lines.length ? [line, "\n"] : [line];
+    }),
+  );
+  gutter.replaceChildren(
+    ...lines.flatMap((_, index) => {
+      const number = wrong.has(index + 1) ? element("b", "", String(index + 1)) : String(index + 1);
+      return index + 1 < lines.length ? [number, "\n"] : [number];
+    }),
+  );
+  source.rows = lines.length;
+
   summary.textContent = said.summary;
   summary.dataset.ok = String(said.ok);
   where.textContent = standing(current, source.value);
   problems.replaceChildren(
     ...said.problems.map((problem) => {
-      const item = document.createElement("li");
+      const item = element("li");
       item.dataset.severity = problem.severity;
-      const place = document.createElement("strong");
-      place.textContent = `Line ${problem.line}, column ${problem.column}: `;
+      const place = element("button", "", `${problem.line}:${problem.column}`);
+      place.type = "button";
+      place.title = `Go to line ${problem.line}`;
+      place.addEventListener("click", () => goTo(problem.line, problem.column));
       item.append(place, problem.message);
-      if (problem.help) {
-        const help = document.createElement("p");
-        help.textContent = problem.help;
-        item.append(help);
-      }
+      if (problem.help) item.append(element("p", "", problem.help));
       return item;
     }),
   );
 }
 
+/** Put the caret where a problem is. */
+function goTo(line, column) {
+  const before = source.value.split("\n").slice(0, line - 1);
+  const start = before.reduce((count, text) => count + text.length + 1, 0) + Math.max(0, column - 1);
+  source.focus();
+  source.setSelectionRange(start, start);
+}
+
 async function start() {
   await init();
   catalog = listExamples();
-  for (const group of examplesByCategory(catalog)) {
-    const section = document.createElement("optgroup");
-    section.label = group.category;
-    for (const example of group.examples) {
-      const option = document.createElement("option");
-      option.value = example.name;
-      option.textContent = example.title;
-      section.append(option);
-    }
-    picker.append(section);
-  }
-  picker.addEventListener("change", () => {
-    const chosen = catalog.examples.find((example) => example.name === picker.value);
-    if (chosen) show(chosen);
-  });
+  find.addEventListener("input", listExamplesShown);
   // Check a moment after the last keystroke, not on every one.
   source.addEventListener("input", () => {
     clearTimeout(pending);
-    pending = setTimeout(answer, 150);
+    pending = setTimeout(() => {
+      offerEdits(null);
+      answer();
+    }, 150);
+  });
+  // Tab types four spaces, as Corvid's blocks are indented.
+  source.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    source.setRangeText("    ", source.selectionStart, source.selectionEnd, "end");
+    source.dispatchEvent(new Event("input"));
   });
   // A link may name an example and one of its suggested edits.
   const { example, edit } = asked(catalog, window.location.search);
   if (example) show(example);
-  if (example && edit) {
-    const changed = withEdit(example, edit);
-    if (changed !== null) {
-      source.value = changed;
-      answer();
-    }
-  }
+  if (example && edit) make(edit);
   document.body.dataset.ready = "true";
 }
 
 start().catch((problem) => {
-  summary.textContent = "The checker could not be loaded.";
+  summary.textContent = "The checker could not be loaded";
   summary.dataset.ok = "false";
   where.textContent = String(problem);
 });
