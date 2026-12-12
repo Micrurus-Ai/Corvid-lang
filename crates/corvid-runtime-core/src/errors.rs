@@ -230,6 +230,13 @@ pub enum RuntimeError {
     /// paste.
     NoRecordedAnswer { prompt: String, message: String },
 
+    /// The model answered, and its answer quotes nothing from the
+    /// grounded input the prompt must cite (`cites ... strictly`). An
+    /// answer the program cannot use is a model that could not answer:
+    /// an outage `try ... else` catches and `try ... retry` asks again
+    /// (`docs/proposals/a-failed-citation-check-can-be-caught.md`).
+    AnswerNotCited { prompt: String },
+
     /// Catch-all. Prefer adding a dedicated variant.
     Other(String),
 }
@@ -264,7 +271,7 @@ impl RuntimeError {
         match self {
             Self::ToolFailed { .. } | Self::PythonFailed { .. } => Some(FailureKind::Tool),
             Self::TimedOut { .. } => Some(FailureKind::Timeout),
-            Self::AdapterFailed { .. } | Self::NoRecordedAnswer { .. } => Some(FailureKind::Model),
+            Self::AdapterFailed { .. } | Self::NoRecordedAnswer { .. } | Self::AnswerNotCited { .. } => Some(FailureKind::Model),
             Self::DatabaseFailed { .. } => Some(FailureKind::Database),
             Self::Recorded { kind, .. } => *kind,
             Self::UnknownTool(_)
@@ -469,6 +476,10 @@ impl fmt::Display for RuntimeError {
             Self::LocalModelFailed { model, message } => write!(f, "model `{model}`: {message}"),
             Self::Recorded { message, .. } => f.write_str(message),
             Self::NoRecordedAnswer { message, .. } => f.write_str(message),
+            Self::AnswerNotCited { prompt } => write!(
+                f,
+                "citation verification failed for prompt `{prompt}`: response does not reference content from the cited context parameter"
+            ),
             Self::Other(msg) => f.write_str(msg),
         }
     }

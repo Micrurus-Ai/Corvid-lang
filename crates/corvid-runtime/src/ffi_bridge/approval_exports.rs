@@ -13,9 +13,9 @@ pub unsafe extern "C" fn corvid_citation_verify_or_panic(
         return true;
     }
 
-    panic!(
-        "citation verification failed for prompt `{prompt_name_ref}`: response does not reference content from the cited context parameter"
-    );
+    // The one wording, shared with the interpreter. Compiled code still
+    // stops here: holding this outage for `try ... else` is planned.
+    panic!("{}", crate::RuntimeError::AnswerNotCited { prompt: prompt_name_ref.to_string() });
 }
 
 #[no_mangle]

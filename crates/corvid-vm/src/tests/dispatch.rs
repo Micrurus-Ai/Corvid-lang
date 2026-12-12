@@ -643,9 +643,12 @@ agent run(id: String) -> Grounded<String>:
     let err = run_agent(&ir, "run", vec![Value::String(Arc::from("doc-1"))], &rt)
         .await
         .unwrap_err();
+    // An outage of kind `Model`, so `try ... else` can answer it.
     match err.kind {
-        InterpErrorKind::Other(message) => {
-            assert!(message.contains("citation verification failed"), "{message}");
+        InterpErrorKind::Runtime(failure) => {
+            assert!(matches!(failure, corvid_runtime::RuntimeError::AnswerNotCited { .. }), "{failure:?}");
+            assert_eq!(failure.outage_kind(), Some(corvid_ast::FailureKind::Model));
+            assert!(failure.to_string().contains("citation verification failed for prompt"), "{failure}");
         }
         other => panic!("expected citation verification failure, got {other:?}"),
     }
