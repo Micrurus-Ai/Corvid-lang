@@ -20,8 +20,8 @@ choice Column:
     Done
 
 table Card:
-    key id: Int
-    title: String
+    key id: Int numbered
+    title: String where len_between(1, 80)
     column: Column
     position: Int where between(0, 500)
 
@@ -36,6 +36,13 @@ action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permis
     return match Card.get(move.card):
         Some(card) -> Card.save(Card {column: move.to, position: move.position, revision: move.revision, ..card})
         None -> Err(Deleted)
+
+type NewCard:
+    title: String where len_between(1, 80)
+
+action add_card(new: NewCard) -> Card requires permission("board.edit"):
+    assistants: confirm "Add a card to the Planned column."
+    return Card.add(new.title, Planned, 0)
 
 calc column_label(column: Column) -> String:
     return match column:
@@ -84,7 +91,12 @@ agent board_page(by: Caller) -> String:
 #board-columns [data-destination], #board-columns :focus-visible { outline: 3px solid Highlight; outline-offset: 2px }
 </style>""")
     activity = ui.activity_history("Activity")
-    return ui.page_in_language("en", "Project board", [layout, ui.text("Drag a card to a column or use its move buttons."), board, status, activity, behavior])
+    parts = [layout, ui.text("Drag a card to a column or use its move buttons."), board, status]
+    if by.permissions.contains("board.edit"):
+        parts.append(View(form_for(add_card, "Add card")))
+    parts.append(activity)
+    parts.append(behavior)
+    return ui.page_in_language("en", "Project board", parts)
 
 traces: none
 
@@ -95,6 +107,6 @@ server project_board:
 # Running the example once gives the board its first cards. Existing work is kept.
 agent main() -> String:
     atomic:
-        first = Card.insert(Card(1, "Plan the release", Planned, 0))
-        second = Card.insert(Card(2, "Review the changes", InProgress, 1))
+        first = Card.add("Plan the release", Planned, 0)
+        second = Card.add("Review the changes", InProgress, 1)
     return "Project board ready."

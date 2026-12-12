@@ -12,7 +12,7 @@ corvid serve --dev-sign-in
 
 Open `http://127.0.0.1:8080/auth/dev`, type a name and tick `editor`. The flag works only on this computer and stores no users; see [trying an app locally](https://github.com/Micrurus-Ai/Corvid-lang/blob/main/docs/guides/auth.md#trying-an-app-locally-corvid-serve---dev-sign-in). To serve it for other people, set `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`, run `corvid serve src/main.cor`, and invite each person.
 
-The seed command adds two cards. An invited viewer can read their titles, positions and revisions. Assign the editor role to enable moving. The assistant reads `list_cards`, proposes `move_card` and waits for the signed-in editor to confirm. The server checks permission again at confirmation.
+The seed command adds two cards, and an editor adds more with the form under the columns; the table numbers each one. An invited viewer can read their titles, positions and revisions. Assign the editor role to enable moving and adding. The assistant reads `list_cards`, proposes `move_card` or `add_card` and waits for the signed-in editor to confirm. The server checks permission again at confirmation.
 
 Under the columns, **Activity** lists what was done in your name, newest first: your own moves and your assistant's requests. Each entry shows your decision, any reviewer's approval and the result separately. Confirm or decline a waiting request there. Undo a move while nobody has changed the card since; if someone has, the undo is refused and their edit is kept.
 
