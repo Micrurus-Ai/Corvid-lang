@@ -18,6 +18,10 @@
 
 use serde::Serialize;
 
+mod recorded_session;
+
+pub use recorded_session::{recorded_session, RecordedAnswer, RecordedSession, RecordedStep, RECORDED_SESSIONS};
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TourTopic {
     pub name: &'static str,

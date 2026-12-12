@@ -97,6 +97,26 @@ export function isUnchanged(example, text) {
 }
 
 /**
+ * The session recorded for an example, to show beside it: what each
+ * request was and what the program replied. Only for the example as it
+ * was written. Once the text is edited there is nothing to show, because
+ * the recording is not a run of the edit.
+ */
+export function recordedRun(example, text) {
+  const session = example?.session;
+  if (!session || session.steps.length === 0 || !isUnchanged(example, text)) return null;
+  return {
+    label: "Recorded when Corvid's tests ran this example as written, with a recorded answer in place of a model. It is not a run of anything you type.",
+    steps: session.steps.map((step) => ({
+      says: step.says,
+      request: step.sends ? `${step.method} ${step.path}  ${step.sends}` : `${step.method} ${step.path}`,
+      reply: `${step.status}  ${step.replies}`,
+      refused: step.status >= 400,
+    })),
+  };
+}
+
+/**
  * What the page says about the text in the box. The checker reads the
  * program; it does not run it, and the page never says it did.
  */

@@ -3,7 +3,7 @@
 // The checker runs in this page (WebAssembly). Nothing typed here is sent
 // anywhere. It checks a program; it does not run it.
 import init, { check, colouredWords, listExamples } from "./corvid_browser.js";
-import { asked, describe, examplesByCategory, standing, withEdit, withNames } from "./core.mjs";
+import { asked, describe, examplesByCategory, recordedRun, standing, withEdit, withNames } from "./core.mjs";
 import { matching, paint, wordsOf } from "./paint.mjs";
 
 const list = document.getElementById("example");
@@ -18,6 +18,9 @@ const source = document.getElementById("source");
 const summary = document.getElementById("summary");
 const where = document.getElementById("standing");
 const problems = document.getElementById("problems");
+const run = document.getElementById("run");
+const recorded = document.getElementById("recorded");
+const steps = document.getElementById("steps");
 
 let catalog = { examples: [] };
 let words = new Set();
@@ -129,6 +132,27 @@ function answer() {
       place.addEventListener("click", () => goTo(problem.line, problem.column));
       item.append(place, problem.message);
       if (problem.help) item.append(element("p", "", problem.help));
+      return item;
+    }),
+  );
+  showRecordedRun();
+}
+
+/** The recorded session, beside the example as written and nothing else. */
+function showRecordedRun() {
+  const session = recordedRun(current, source.value);
+  run.hidden = session === null;
+  if (session === null) {
+    steps.replaceChildren();
+    return;
+  }
+  recorded.textContent = session.label;
+  steps.replaceChildren(
+    ...session.steps.map((step) => {
+      const item = element("li");
+      const reply = element("code", "reply", step.reply);
+      reply.dataset.refused = String(step.refused);
+      item.append(element("p", "", step.says), element("code", "", step.request), reply);
       return item;
     }),
   );

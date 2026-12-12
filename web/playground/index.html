@@ -178,6 +178,15 @@
   #problems button { align-self: start; background: none; border: 0; color: var(--accent); cursor: pointer; font: 500 13px/1.7 var(--mono); letter-spacing: 0; padding: 0; }
   #problems button:hover { text-decoration: underline; }
   #problems p { color: var(--soft); font-size: 14px; grid-column: 2; margin: 0; }
+  .run { margin-top: 40px; }
+  .run h3 { font: 600 17px/1.3 var(--display); letter-spacing: -.015em; margin: 0; }
+  #recorded { color: var(--faint); font-size: 14px; margin: 4px 0 0; max-width: 62ch; }
+  #steps { border-top: 1px solid var(--hair); list-style: none; margin: 18px 0 0; padding: 0; }
+  #steps li { border-bottom: 1px solid var(--hair); padding: 14px 0; }
+  #steps p { margin: 0 0 8px; }
+  #steps code { color: var(--soft); display: block; font: 13px/1.62 var(--mono); letter-spacing: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  #steps code.reply { color: var(--good); }
+  #steps code.reply[data-refused="true"] { color: var(--bad); }
   .note { color: var(--faint); font-size: 13px; line-height: 1.5; margin: 40px 0 0; max-width: 62ch; }
 
   @media (max-width: 900px) {
@@ -231,6 +240,14 @@
             <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Program"></textarea>
           </div>
         </div>
+      </section>
+
+      <!-- Shown only for an example as written: it is a recording, and
+           never the result of what a visitor typed. -->
+      <section class="run" id="run" aria-label="Recorded run" hidden>
+        <h3>When it runs</h3>
+        <p id="recorded"></p>
+        <ol id="steps"></ol>
       </section>
 
       <p class="note">Nothing you type is sent anywhere. Corvid checks the program. It does not run it: to run one, <a href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">install Corvid</a>, which takes about a minute.</p>
