@@ -65,6 +65,32 @@ export function linesToShow(text, most = 48) {
   return Math.max(8, Math.min(most, String(text ?? "").split("\n").length + 1));
 }
 
+/**
+ * The example's program with one suggested edit made to it, starting from
+ * the program as written. `null` when the text the edit replaces is not
+ * there, so the page never shows a change that did not happen.
+ */
+export function withEdit(example, edit) {
+  const source = example?.source ?? "";
+  const at = source.indexOf(edit.find);
+  if (at < 0) return null;
+  return source.slice(0, at) + edit.replace + source.slice(at + edit.find.length);
+}
+
+/**
+ * What a link to the page asks for: `?example=NAME` opens that example,
+ * and `&edit=N` makes its Nth suggested edit (counting from 1). A name or
+ * a number the catalog does not have is ignored, so an old link still
+ * opens the page.
+ */
+export function asked(catalog, search) {
+  const wanted = new URLSearchParams(search ?? "");
+  const example = (catalog?.examples ?? []).find((known) => known.name === wanted.get("example")) ?? openingExample(catalog);
+  const number = Number.parseInt(wanted.get("edit") ?? "", 10);
+  const edit = Number.isInteger(number) && number >= 1 ? (example?.edits ?? [])[number - 1] ?? null : null;
+  return { example, edit };
+}
+
 /** Whether the text in the box is still the example as it was written. */
 export function isUnchanged(example, text) {
   return example !== null && example !== undefined && text === example.source;

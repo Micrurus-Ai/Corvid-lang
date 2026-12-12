@@ -1542,6 +1542,51 @@ agent sort_overnight(tickets: List<String>) -> Int:
     },
 ];
 
+/// A change to a topic's program that the checker refuses, offered to a
+/// visitor as one press: what the change is, the text it replaces, the
+/// text it puts there, and words the checker's answer contains.
+#[derive(Debug, Clone, Serialize)]
+pub struct SuggestedEdit {
+    /// What the change is, as a short instruction.
+    pub says: &'static str,
+    /// Text that occurs exactly once in the topic's source.
+    pub find: &'static str,
+    /// What replaces it.
+    pub replace: &'static str,
+    /// Words the checker's answer to the changed program contains.
+    pub shows: &'static str,
+}
+
+/// The suggested edits, by topic name. A topic with none is not listed.
+pub const SUGGESTED_EDITS: &[(&str, &[SuggestedEdit])] = &[(
+    "a-small-application",
+    &[
+        SuggestedEdit {
+            says: "Add a card to a column that does not exist",
+            find: "Card.add(new.title, Planned)",
+            replace: "Card.add(new.title, Finished)",
+            shows: "Finished",
+        },
+        SuggestedEdit {
+            says: "Return text where the route promises a number",
+            find: "return plan_goal(body.goal)",
+            replace: "return \"planned\"",
+            shows: "Int",
+        },
+        SuggestedEdit {
+            says: "Rename a field that other code reads",
+            find: "type NewCard:\n    title: String where len_between(1, 80)",
+            replace: "type NewCard:\n    name: String where len_between(1, 80)",
+            shows: "title",
+        },
+    ],
+)];
+
+/// The edits suggested for the topic `name`; none when it has none.
+pub fn suggested_edits(name: &str) -> &'static [SuggestedEdit] {
+    SUGGESTED_EDITS.iter().find(|(topic, _)| *topic == name).map_or(&[], |(_, edits)| *edits)
+}
+
 /// Look up a topic by its stable kebab-case `name`.
 pub fn find_topic(name: &str) -> Option<&'static TourTopic> {
     TOPICS.iter().find(|topic| topic.name == name)
@@ -1564,6 +1609,21 @@ mod tests {
         // The first topic is one a newcomer can read top to bottom.
         assert!(TOPICS[0].source.lines().count() <= 45, "the opening program has grown past a screen");
         assert!(find_topic("approve-gates").is_some(), "the approval topic is still in the tour");
+    }
+
+    /// A suggested edit names text that is in its topic's program once,
+    /// so pressing it changes exactly one place, and it changes something.
+    #[test]
+    fn every_suggested_edit_names_one_place_in_its_topic() {
+        for (name, edits) in SUGGESTED_EDITS {
+            let topic = find_topic(name).unwrap_or_else(|| panic!("edits are listed for `{name}`, which is not a topic"));
+            assert!(!edits.is_empty(), "`{name}` is listed with no edits");
+            for edit in *edits {
+                assert_eq!(topic.source.matches(edit.find).count(), 1, "`{}` in `{name}`", edit.says);
+                assert_ne!(edit.find, edit.replace, "`{}` changes nothing", edit.says);
+            }
+        }
+        assert!(suggested_edits("no-such-topic").is_empty());
     }
 
     #[test]
