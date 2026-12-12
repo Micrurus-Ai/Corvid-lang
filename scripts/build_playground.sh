@@ -12,5 +12,5 @@ out="${1:?the directory to write the playground to}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
 bash "$root/scripts/build_playground_bindings.sh" "$out"
-cp "$root/web/playground/index.html" "$root/web/playground/playground.mjs" "$root/web/playground/core.mjs" "$out/"
+cp "$root/web/playground/index.html" "$root/web/playground/playground.mjs" "$root/web/playground/core.mjs" "$root/web/playground/paint.mjs" "$out/"
 echo "the playground is in $out"

@@ -21,6 +21,7 @@ const load = (file) => import(pathToFileURL(path.resolve(dir, file)).href);
 const bindings = await load("corvid_browser.js");
 bindings.initSync({ module: await readFile(path.resolve(dir, "corvid_browser_bg.wasm")) });
 const core = await load("core.mjs");
+const colours = await load("paint.mjs");
 
 const failures = [];
 const expect = (holds, what) => {
@@ -81,8 +82,28 @@ for (const search of ["", "?example=no-such-example", "?edit=99", "?edit=zero"])
   expect(plain.example?.name === opening.name && plain.edit === null, `\`${search}\` does not open the page as usual`);
 }
 
+// Colouring is for the eye only, and must never change the text: each
+// line's parts joined give the line back, for every example.
+for (const example of catalog.examples) {
+  const lines = colours.paint(example.source);
+  const back = lines.map((parts) => parts.map((part) => part.text).join("")).join("\n");
+  expect(back === example.source, `colouring changes the text of \`${example.name}\``);
+}
+const kinds = (text) => colours.paint(text)[0].map((part) => `${part.kind}:${part.text}`).join("|");
+expect(kinds('agent main() -> String:') === "keyword:agent|plain: main() -> |type:String|plain::", `a declaration is coloured as ${kinds('agent main() -> String:')}`);
+expect(kinds('    return "a # b" # note') === 'plain:    |keyword:return|plain: |string:"a # b"|plain: |comment:# note', `a string and a comment are coloured as ${kinds('    return "a # b" # note')}`);
+expect(kinds("    count = 42 if done else 0").includes("number:42") && kinds("    x = None").includes("constant:None"), "numbers and constants are not coloured");
+const block = colours.paint('    """\n    Summarise {notes}\n    """\nagent');
+expect(block[1][0].kind === "string" && block[2][0].kind === "string" && block[3][0].kind === "keyword", `a block of text is coloured as ${JSON.stringify(block)}`);
+expect(colours.paint("").length === 1 && colours.paint("\"unfinished").length === 1, "an empty or unfinished program is not coloured as one line");
+
+// The search box narrows the list by title, category or name, in any case.
+const found = colours.matching(catalog.examples, "TABLE");
+expect(found.length > 0 && found.length < catalog.examples.length && found.some((example) => example.name === "tables"), `searching "TABLE" finds ${found.map((example) => example.name).join(", ")}`);
+expect(colours.matching(catalog.examples, "  ").length === catalog.examples.length && colours.matching(catalog.examples, "zzzz").length === 0, "an empty search or one with no match is wrong");
+
 const index = await readFile(path.resolve(dir, "index.html"), "utf8");
-for (const id of ["example", "source", "pitch", "edits", "summary", "problems", "standing"]) {
+for (const id of ["example", "find", "title", "source", "paint", "gutter", "pitch", "edits", "summary", "problems", "standing"]) {
   expect(index.includes(`id="${id}"`), `the page has no element \`${id}\``);
 }
 expect(index.includes("It does not run it"), "the page does not say that it checks and does not run");

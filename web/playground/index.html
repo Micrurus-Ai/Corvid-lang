@@ -3,38 +3,238 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Corvid: check it in your browser</title>
+<meta name="color-scheme" content="light dark">
+<title>Corvid Playground</title>
 <style>
-  body { font: 1rem/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1rem; }
-  h1 { font-size: 1.4rem; margin-block: 0 .25rem; }
-  label { display: block; font-weight: 600; margin-block: 1rem .25rem; }
-  select, textarea { box-sizing: border-box; font: inherit; width: 100%; }
-  textarea { font-family: ui-monospace, monospace; font-size: .9rem; tab-size: 4; white-space: pre; }
-  #summary { font-weight: 600; margin-block: 1rem .25rem; }
-  #summary[data-ok="true"] { color: #116329; }
-  #summary[data-ok="false"] { color: #a40e26; }
-  #problems { padding-inline-start: 1.25rem; }
-  #problems li { margin-block: .5rem; }
-  #problems p { margin: .25rem 0 0; }
-  .quiet { color: #57606a; }
-  #edits button { font: inherit; margin: 0 .5rem .5rem 0; padding: .25rem .6rem; }
+  /* One accent, hairlines, and type that carries the page. */
+  :root {
+    --page: #ffffff;
+    --ink: #1d1d1f;
+    --soft: #6e6e73;
+    --faint: #86868b;
+    --hair: rgb(0 0 0 / 10%);
+    --wash: #f5f5f7;
+    --accent: #0066cc;
+    --good: #1a7f4b;
+    --bad: #d70015;
+    --bad-wash: rgb(215 0 21 / 7%);
+    --code: #fbfbfd;
+    --code-ink: #1d1d1f;
+    --k: #9b2393;
+    --t: #0b4f79;
+    --s: #c41a16;
+    --n: #1c00cf;
+    --c: #707f8c;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: "SF Mono", ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #000000;
+      --ink: #f5f5f7;
+      --soft: #a1a1a6;
+      --faint: #86868b;
+      --hair: rgb(255 255 255 / 14%);
+      --wash: #1d1d1f;
+      --accent: #2997ff;
+      --good: #30d158;
+      --bad: #ff453a;
+      --bad-wash: rgb(255 69 58 / 14%);
+      --code: #111113;
+      --code-ink: #f5f5f7;
+      --k: #fc5fa3;
+      --t: #5dd8ff;
+      --s: #fc6a5d;
+      --n: #d0bf69;
+      --c: #6c7986;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 400 17px/1.47 var(--sans);
+    letter-spacing: -.011em;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button, input, textarea { font: inherit; letter-spacing: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+  header {
+    align-items: center;
+    background: color-mix(in srgb, var(--page) 80%, transparent);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: 1px solid var(--hair);
+    display: flex;
+    font-size: 14px;
+    gap: 12px;
+    height: 48px;
+    padding: 0 max(22px, calc((100vw - 1180px) / 2));
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  .name { font: 600 17px/1 var(--display); letter-spacing: -.02em; }
+  .where { color: var(--faint); }
+  .grow { flex: 1; }
+  header a { color: var(--ink); }
+
+  .frame { margin: 0 auto; max-width: 1180px; padding: 0 22px; }
+
+  .hero { padding: 64px 0 48px; }
+  .hero h1 { font: 600 clamp(36px, 5vw, 56px)/1.07 var(--display); letter-spacing: -.035em; margin: 0; max-width: 20ch; text-wrap: balance; }
+  .hero p { color: var(--soft); font: 400 clamp(19px, 2vw, 21px)/1.38 var(--display); letter-spacing: -.015em; margin: 18px 0 0; max-width: 46ch; }
+
+  main { border-top: 1px solid var(--hair); display: grid; gap: 0 56px; grid-template-columns: 232px minmax(0, 1fr); padding-top: 40px; }
+
+  aside { align-self: start; font-size: 14px; max-height: calc(100vh - 88px); overflow-y: auto; padding-bottom: 40px; position: sticky; top: 72px; scrollbar-width: thin; }
+  #find {
+    background: var(--wash);
+    border: 0;
+    border-radius: 8px;
+    color: var(--ink);
+    font-size: 14px;
+    padding: 7px 11px;
+    width: 100%;
+  }
+  #find::placeholder { color: var(--faint); }
+  #example h2 { color: var(--faint); font: 600 11px/1.4 var(--sans); letter-spacing: .04em; margin: 26px 0 6px; padding: 0 9px; text-transform: uppercase; }
+  #example button {
+    background: none;
+    border: 0;
+    border-radius: 7px;
+    color: var(--soft);
+    cursor: pointer;
+    display: block;
+    line-height: 1.35;
+    margin: 0 0 1px;
+    padding: 6px 9px;
+    text-align: start;
+    transition: background .15s, color .15s;
+    width: 100%;
+  }
+  #example button:hover { background: var(--wash); color: var(--ink); }
+  #example button[aria-current="true"] { background: var(--wash); color: var(--ink); font-weight: 600; }
+  #example p { color: var(--faint); padding: 0 9px; }
+
+  article { min-width: 0; padding-bottom: 96px; }
+  #title { font: 600 32px/1.12 var(--display); letter-spacing: -.028em; margin: 0; }
+  #pitch { color: var(--soft); margin: 12px 0 0; max-width: 62ch; }
+  code { background: var(--wash); border-radius: 5px; color: var(--ink); font: 500 .84em var(--mono); letter-spacing: 0; padding: .12em .38em; }
+
+  #edits { align-items: center; display: flex; flex-wrap: wrap; font-size: 14px; gap: 8px; margin: 28px 0 0; }
+  #edits:empty { display: none; }
+  #edits span { color: var(--faint); margin-inline-end: 4px; }
+  #edits button {
+    background: var(--wash);
+    border: 0;
+    border-radius: 980px;
+    color: var(--ink);
+    cursor: pointer;
+    padding: 7px 15px;
+    transition: background .15s, color .15s;
+  }
+  #edits button:hover { background: color-mix(in srgb, var(--wash) 88%, var(--ink)); }
+  #edits button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
+  #edits button.back { background: none; color: var(--accent); padding-inline: 6px; }
+  #edits button.back:hover { text-decoration: underline; }
+
+  .editor { background: var(--code); border: 1px solid var(--hair); border-radius: 14px; color: var(--code-ink); margin-top: 28px; overflow: hidden; }
+  #file { border-bottom: 1px solid var(--hair); color: var(--faint); display: block; font: 12px/1 var(--mono); letter-spacing: 0; padding: 13px 18px; }
+  .panes { display: grid; grid-template-columns: auto minmax(0, 1fr); max-height: 68vh; overflow: auto; scrollbar-width: thin; }
+  #gutter, #paint, #source { font: 13px/1.62 var(--mono); letter-spacing: 0; margin: 0; padding: 16px 0; tab-size: 4; white-space: pre; }
+  #gutter { color: var(--faint); opacity: .7; padding-inline: 18px 16px; text-align: end; user-select: none; }
+  #gutter b { color: var(--bad); font-weight: 600; opacity: 1; }
+  .text { display: grid; }
+  #paint, #source { grid-area: 1 / 1; padding-inline: 0 24px; }
+  #paint { pointer-events: none; }
+  #paint .wrong { background: var(--bad-wash); box-shadow: -3px 0 0 var(--bad); display: inline-block; min-width: 100%; }
+  #source { background: none; border: 0; caret-color: var(--accent); color: transparent; outline: none; overflow: hidden; resize: none; width: 100%; }
+  #source::selection { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+  .keyword { color: var(--k); }
+  .type { color: var(--t); }
+  .constant, .number { color: var(--n); }
+  .string { color: var(--s); }
+  .comment { color: var(--c); }
+
+  .answer { margin-top: 28px; min-height: 52px; }
+  #summary { align-items: center; display: flex; font: 600 17px/1.3 var(--display); gap: 9px; letter-spacing: -.015em; margin: 0; }
+  #summary::before { background: currentColor; border-radius: 50%; content: ""; flex: none; height: 8px; width: 8px; }
+  #summary[data-ok="true"] { color: var(--good); }
+  #summary[data-ok="false"] { color: var(--bad); }
+  #standing { color: var(--faint); font-size: 14px; margin: 4px 0 0 17px; }
+  #problems { border-top: 1px solid var(--hair); list-style: none; margin: 18px 0 0; padding: 0; }
+  #problems:empty { display: none; }
+  #problems li { border-bottom: 1px solid var(--hair); display: grid; gap: 2px 14px; grid-template-columns: auto minmax(0, 1fr); padding: 13px 0; }
+  #problems button { align-self: start; background: none; border: 0; color: var(--accent); cursor: pointer; font: 500 13px/1.7 var(--mono); letter-spacing: 0; padding: 0; }
+  #problems button:hover { text-decoration: underline; }
+  #problems p { color: var(--soft); font-size: 14px; grid-column: 2; margin: 0; }
+  .note { color: var(--faint); font-size: 13px; line-height: 1.5; margin: 40px 0 0; max-width: 62ch; }
+
+  @media (max-width: 900px) {
+    .hero { padding: 48px 0 36px; }
+    main { grid-template-columns: minmax(0, 1fr); padding-top: 24px; }
+    aside { border-bottom: 1px solid var(--hair); margin-bottom: 32px; max-height: 232px; padding-bottom: 16px; position: static; }
+    #title { font-size: 28px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-<h1>Corvid: check it in your browser</h1>
-<p class="quiet">Pick an example or type a program. Corvid's checker runs in this page and answers as you type; nothing you type is sent anywhere. It checks the program. It does not run it: to run one, <a href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">install Corvid</a>, which takes about a minute.</p>
+<header>
+  <span class="name">Corvid</span>
+  <span class="where">Playground</span>
+  <span class="grow"></span>
+  <a href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">Install</a>
+</header>
 
-<label for="example">Example</label>
-<select id="example"></select>
-<p id="pitch" class="quiet"></p>
-<p id="edits"></p>
+<div class="frame">
+  <section class="hero">
+    <h1>Change a program. See what Corvid says.</h1>
+    <p>Corvid's checker runs here, in your browser, and answers as you type.</p>
+  </section>
 
-<label for="source">Program</label>
-<textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  <main>
+    <aside aria-label="Examples">
+      <input id="find" type="search" placeholder="Search examples" aria-label="Search examples" autocomplete="off">
+      <nav id="example"></nav>
+    </aside>
 
-<p id="summary" role="status" aria-live="polite">Loading the checker…</p>
-<p id="standing" class="quiet"></p>
-<ol id="problems"></ol>
+    <article>
+      <h2 id="title">Loading the checker…</h2>
+      <p id="pitch"></p>
+      <p id="edits"></p>
+
+      <!-- What Corvid says sits above the program, so the answer to an
+           edit is seen without scrolling past the program. -->
+      <section class="answer" aria-label="What Corvid says">
+        <p id="summary" role="status" aria-live="polite" data-ok="true">Loading</p>
+        <p id="standing"></p>
+        <ol id="problems"></ol>
+      </section>
+
+      <section class="editor" aria-label="Program">
+        <span id="file">main.cor</span>
+        <div class="panes">
+          <pre id="gutter" aria-hidden="true"></pre>
+          <div class="text">
+            <pre id="paint" aria-hidden="true"></pre>
+            <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Program"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <p class="note">Nothing you type is sent anywhere. Corvid checks the program. It does not run it: to run one, <a href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">install Corvid</a>, which takes about a minute.</p>
+    </article>
+  </main>
+</div>
 
 <script type="module" src="./playground.mjs"></script>
 </body>
