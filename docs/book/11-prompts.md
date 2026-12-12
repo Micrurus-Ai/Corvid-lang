@@ -22,7 +22,11 @@ prompt summarize(text: String) -> String uses llm_call:
 The body is one template string. Parameters interpolate with
 `{param}` — any declared parameter, not just strings. Non-string
 values render as their JSON form, so an `Int` parameter needs no
-conversion:
+conversion. A `String` is written as JSON text too, inside double
+quotes: `{title}` holding Dune reads `"Dune"` in what the model is
+asked. So put no quotes of your own round a placeholder: `"{title}"`
+would read `""Dune""`. When a recorded answer does not match, the
+message shows the exact text that was asked. A number in a template:
 
 ```corvid
 effect llm_call:

@@ -416,6 +416,11 @@ A `where` condition may use:
 | `and`, `or`, `not`, `true`, `false` | `not s.archived or s.shelf == 1` |
 | A column holding one of a list | `owners.contains(s.owner)`, `[1, 3].contains(s.shelf)` |
 
+The string tests compare letters exactly as written: a search for
+`eliot` does not find `Eliot`. A test that ignores case is not built yet.
+Until it is, store a second column holding the text in lower case
+(`title.to_lower()`) and search that.
+
 `values.contains(s.column)` runs as `column IN (...)` with each value
 bound, and keeps exactly the rows the same test keeps in Corvid: a `None`
 in the list matches a missing value, an empty list keeps nothing, and a

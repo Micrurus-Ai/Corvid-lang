@@ -211,6 +211,14 @@ gives the exact instant.
 
 ## Non-scope
 
-Plain dates and times without a zone (such as birthdays), and explicit
-earlier or later resolution of skipped and repeated local times, wait
-for an example that needs them.
+Not built yet, each planned:
+
+- **A date without a time.** There is no type for a calendar date such
+  as a birthday or the day of an expense. Use an `Instant`, or keep the
+  date as text.
+- **A time written for a person.** `to_string()` gives the exact text
+  (`2026-01-31T09:30:00Z`). There is no method that writes "31 January,
+  09:30": build the text from a zoned time's `year()`, `month()`,
+  `day()`, `hour()` and `minute()`.
+- **Choosing the earlier or later reading** of a local time that a clock
+  change skips or repeats.

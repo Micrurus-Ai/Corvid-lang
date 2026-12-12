@@ -29,7 +29,7 @@ Built with Corvid 0.2.2 at `main`.
 **What was missing from the documentation.**
 
 3. **`parse_decimal()` is not on the decimal reference page.** Its conversions table lists `to_decimal` on `Int` and `Float` and nothing that reads text. I found it by guessing the name. **Fixed 2026-12-11:** it is in the conversions table.
-4. **No date without a time.** An expense has a day. The time reference covers instants, durations and time zones; I found no type for a calendar date, and no page that says there is none.
+4. **No date without a time.** An expense has a day. The time reference covers instants, durations and time zones; I found no type for a calendar date, and no page that says there is none. *The time reference now says so, under "Not built yet".*
 
 **What was rough.**
 
@@ -46,11 +46,11 @@ Built with Corvid 0.2.2 at `main`.
 **What stopped me.**
 
 6. **There is no conditional expression.** `state = if book.finished: "finished" else: "to read"` does not parse ("found the keyword `if`, expected an expression"). The syntax chapter shows `if` as a statement and does not say that a value chosen by a condition is written with `match`, which works on `true` and `false`. A Python or TypeScript developer reaches for this in the first hour. **Fixed 2026-12-11:** `state = "finished" if book.finished else "to read"`. A chain is not compiled yet (market readiness, item 115).
-7. **Text put into a prompt is quoted for you, and my own quotes doubled.** I wrote `what is "{title}" by {author} about`; the model was asked `what is ""Dune"" by "Frank Herbert" about`. Nothing warned me, and the recorded answer I had written for the question I thought I was asking never matched. The missing-answer message showed the real question, which is how I found it. *A placeholder already inside quotes could be a warning.*
+7. **Text put into a prompt is quoted for you, and my own quotes doubled.** I wrote `what is "{title}" by {author} about`; the model was asked `what is ""Dune"" by "Frank Herbert" about`. Nothing warned me, and the recorded answer I had written for the question I thought I was asking never matched. The missing-answer message showed the real question, which is how I found it. *A placeholder already inside quotes could be a warning.* *The prompts chapter now says a `String` placeholder is written in quotes and to add none; the warning is not built.*
 
 **What was missing.**
 
-8. **Search is case-sensitive, and I found no way to ignore case.** Searching for "eliot" does not find George Eliot. The tables reference says a function on a column is refused inside a query, which rules out lowering the column first (I did not try it), and it does not mention case.
+8. **Search is case-sensitive, and I found no way to ignore case.** Searching for "eliot" does not find George Eliot. The tables reference says a function on a column is refused inside a query, which rules out lowering the column first (I did not try it), and it does not mention case. *The tables reference now says so, with the way round.*
 
 **What was rough.**
 
@@ -71,7 +71,7 @@ Built with Corvid 0.2.2 at `main`.
 
 **What was missing.**
 
-12. **No way to write a time for a person.** Money has `format_currency`; a time has `to_string()` in RFC 3339 and the separate fields. I padded the month, day, hour and minute by hand.
+12. **No way to write a time for a person.** Money has `format_currency`; a time has `to_string()` in RFC 3339 and the separate fields. I padded the month, day, hour and minute by hand. *The time reference now says so, under "Not built yet".*
 
 **What the documentation got wrong.**
 
