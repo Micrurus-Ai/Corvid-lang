@@ -29,6 +29,10 @@ table Selection:
     key person: String
     card: Int
 
+table Reply:
+    key person: String
+    text: String
+
 type BoardScreen:
     cards: List<Card>
     selected: Option<Card>
@@ -131,6 +135,50 @@ action read_board(by: Caller) -> BoardScreen requires permission("board.view"):
     assistants: allow "Read what is on my board: the cards, and the card I have selected."
     return BoardScreen(Card.all().order_by(row -> row.position), selected_card(by))
 
+choice Step:
+    Move(to: Column)
+    Say(text: String)
+
+type Ask:
+    request: String where len_between(1, 200)
+
+prompt next_step(request: String, card: Card) -> Step:
+    """
+    A person is looking at a task board and has selected this card: {card}
+    They ask: {request}
+    Answer with one step. Move the card to a column (Planned, InProgress or Done), or Say a short reply.
+    """
+
+agent moved(card: Card, to: Column) -> String:
+    return match move_card(MoveCard(card.id, to, card.position, card.revision)):
+        Ok(now) -> "Moved \"" + now.title + "\" to " + column_label(now.column) + "."
+        Err(conflict) -> "That card changed before it could be moved. Ask again."
+
+agent carried_out(card: Card, step: Option<Step>) -> String:
+    return match step:
+        Some(Move(to)) -> moved(card, to)
+        Some(Say(text)) -> text
+        None -> "The assistant could not answer that. Set a provider key and `answers = \"live\"` in corvid.toml to ask anything."
+
+agent answered(request: String, by: Caller) -> String:
+    return match selected_card(by):
+        Some(card) -> carried_out(card, try Some(next_step(request, card)) else None)
+        None -> "Select a card first, then ask about it."
+
+agent keep_reply(text: String, by: Caller) -> String:
+    kept = match Reply.get(by.id):
+        Some(earlier) -> Reply.save(Reply {text: text, ..earlier})
+        None -> Reply.insert(Reply(by.id, text))
+    return text
+
+action ask(new: Ask, by: Caller) -> String requires permission("board.edit"):
+    return keep_reply(answered(new.request, by), by)
+
+calc last_reply(reply: Option<Reply>) -> String:
+    return match reply:
+        Some(said) -> "Assistant: " + said.text
+        None -> ""
+
 agent board_page(by: Caller) -> String:
     screen = read_board(by)
     rows = screen.cards
@@ -157,6 +205,10 @@ agent board_page(by: Caller) -> String:
     if by.permissions.contains("board.edit"):
         parts.append(View(form_for(add_card, "Add card")))
         parts.append(View(form_for(plan_goal, Goal("Launch the newsletter"), "Plan into cards")))
+        parts.append(View(form_for(ask, Ask("Move this one to Done"), "Ask the assistant")))
+        said = last_reply(Reply.get(by.id))
+        if said != "":
+            parts.append(ui.text(said))
     parts.append(activity)
     parts.append(behavior)
     return ui.page_in_language("en", "Project board", parts)
