@@ -35,6 +35,16 @@ The runtime auth surface:
   — create / list / inspect / approve / deny / expire / comment /
   delegate / batch, with audit + trace events on every transition.
 
+## A browser with nobody signed in
+
+A page that needs a signed-in person needs no sign-in link of its own. When a browser asks for one with nobody signed in:
+
+- loading a page in an app with one provider goes straight to that provider's sign-in (`303` to `/auth/<provider>/login`);
+- with several providers, or after a posted form, the browser is shown a page with a sign-in link for each provider, and the person chooses;
+- a program calling the same route (no `text/html` in `Accept`) gets the `401` JSON it always did.
+
+After signing in the person lands on `/`. Returning to the page that was first asked for is planned.
+
 ## Trying an app locally: `corvid serve --dev-sign-in`
 
 A program with an `identity` block needs each provider's client id and secret to be served. To try it on your own computer without registering an application with a provider, start it with the flag:

@@ -18,7 +18,9 @@
 //! request that lists `text/html` in `Accept`, which a browser does when a
 //! person follows a link or submits a form and a script's `fetch` does
 //! not, gets a failure as that small page instead of the JSON body shown
-//! as raw text. The page says what the JSON said and no more.
+//! as raw text. The page says what the JSON said and no more, with one
+//! exception: when nobody is signed in, the answer is where to sign in
+//! ([`sign_in_answer`]).
 //!
 //! A plain form cannot set the `X-CSRF-Token` header, so it carries the
 //! token in the reserved `corvid_csrf` field; [`with_form_csrf`] moves it
@@ -58,6 +60,7 @@ pub(super) async fn failures_as_pages(
         return next.run(request).await;
     }
     let asked = request.headers().clone();
+    let loading_a_page = request.method() == axum::http::Method::GET;
     let answer = next.run(request).await;
     let status = answer.status();
     let is_json = answer
@@ -74,6 +77,12 @@ pub(super) async fn failures_as_pages(
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     let reason = status.canonical_reason().unwrap_or("The request failed");
     let base = state.auth_context.as_ref().and_then(|ctx| ctx.public_base_url.as_deref());
+    // Nobody is signed in: the answer is where to sign in, not a dead end.
+    if status == StatusCode::UNAUTHORIZED {
+        if let Some(answer) = state.auth_context.as_ref().and_then(|ctx| sign_in_answer(&sign_in_ways(ctx), loading_a_page)) {
+            return answer;
+        }
+    }
     let mut page = failure_page(status, reason, &refusal_detail(&json, status), &back_path(&asked, base));
     for (name, value) in &parts.headers {
         if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
@@ -91,6 +100,45 @@ fn refusal_detail(json: &serde_json::Value, status: StatusCode) -> String {
         ("", "") => status.canonical_reason().unwrap_or("refused").to_string(),
         (error, "") => error.to_string(),
         (_, detail) => detail.to_string(),
+    }
+}
+
+/// The app's sign-in links, by provider name in order: each is the
+/// `/auth/<provider>/login` route the identity block already serves, which
+/// under `--dev-sign-in` leads to the development sign-in page.
+fn sign_in_ways(ctx: &crate::serve_auth::context::AuthContext) -> Vec<String> {
+    let mut providers: Vec<&String> = ctx.providers.keys().chain(ctx.dev_sign_in.iter().flat_map(|dev| dev.providers.iter())).collect();
+    providers.sort();
+    providers.dedup();
+    providers.into_iter().map(|provider| format!("/auth/{provider}/login")).collect()
+}
+
+/// What a browser with nobody signed in is given. Loading a page of an
+/// app with one way to sign in goes straight there (`303`). Anything
+/// else (a form that was posted, or several providers to choose from)
+/// is a `401` page with a link for each way. `None` when the app has no
+/// way to sign in, which leaves the plain failure page.
+fn sign_in_answer(ways: &[String], loading_a_page: bool) -> Option<Response> {
+    match ways {
+        [] => None,
+        [only] if loading_a_page => {
+            let location = HeaderValue::from_str(only).ok()?;
+            Some((StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response())
+        }
+        ways => {
+            let links: String = ways
+                .iter()
+                .map(|way| {
+                    let provider = way.trim_start_matches("/auth/").trim_end_matches("/login");
+                    let label = if ways.len() == 1 { "Sign in".to_string() } else { format!("Sign in with {provider}") };
+                    format!("<p><a href=\"{}\">{}</a></p>", escape(way), escape(&label))
+                })
+                .collect();
+            let page = format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><h1>Sign in</h1><p>You need to sign in to do that.</p>{links}</body></html>"
+            );
+            Some((StatusCode::UNAUTHORIZED, Html(page)).into_response())
+        }
     }
 }
 
@@ -206,6 +254,24 @@ mod tests {
             map.insert(axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(), HeaderValue::from_str(value).unwrap());
         }
         map
+    }
+
+    #[test]
+    fn several_ways_to_sign_in_are_offered_and_none_is_chosen() {
+        let ways = ["/auth/github/login".to_string(), "/auth/google/login".to_string()];
+        for loading_a_page in [true, false] {
+            let answer = sign_in_answer(&ways, loading_a_page).expect("a sign-in page");
+            assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+            assert!(answer.headers().get(header::LOCATION).is_none());
+        }
+        // One way: loading a page goes there, a posted form is told where.
+        let one = ["/auth/google/login".to_string()];
+        let taken = sign_in_answer(&one, true).expect("a redirect");
+        assert_eq!(taken.status(), StatusCode::SEE_OTHER);
+        assert_eq!(taken.headers().get(header::LOCATION).unwrap(), "/auth/google/login");
+        assert_eq!(sign_in_answer(&one, false).expect("a page").status(), StatusCode::UNAUTHORIZED);
+        // No identity provider at all: the plain failure page stays.
+        assert!(sign_in_answer(&[], true).is_none());
     }
 
     #[test]
