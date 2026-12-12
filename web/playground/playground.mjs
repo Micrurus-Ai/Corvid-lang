@@ -3,7 +3,7 @@
 // The checker runs in this page (WebAssembly). Nothing typed here is sent
 // anywhere. It checks a program; it does not run it.
 import init, { check, listExamples } from "./corvid_browser.js";
-import { describe, examplesByCategory, openingExample, standing } from "./core.mjs";
+import { describe, examplesByCategory, linesToShow, openingExample, standing, withNames } from "./core.mjs";
 
 const picker = document.getElementById("example");
 const source = document.getElementById("source");
@@ -20,7 +20,15 @@ function show(example) {
   current = example;
   picker.value = example.name;
   source.value = example.source;
-  pitch.textContent = example.pitch;
+  source.rows = linesToShow(example.source);
+  pitch.replaceChildren(
+    ...withNames(example.pitch).map((part) => {
+      if (!part.name) return part.text;
+      const name = document.createElement("code");
+      name.textContent = part.text;
+      return name;
+    }),
+  );
   answer();
 }
 

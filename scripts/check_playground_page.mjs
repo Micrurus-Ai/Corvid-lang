@@ -34,7 +34,7 @@ expect(listed.length === catalog.examples.length, "grouping lost or repeated an 
 expect(new Set(groups.map((group) => group.category)).size === groups.length, "a category is listed twice");
 
 const opening = core.openingExample(catalog);
-expect(opening && opening.name === "application-surface", `the page opens on ${opening?.name}`);
+expect(opening && opening.name === "a-small-application", `the page opens on ${opening?.name}`);
 
 for (const example of catalog.examples) {
   const said = core.describe(bindings.check(example.source));
@@ -49,6 +49,11 @@ expect(wrong.problems[0]?.line === 2 && wrong.problems[0]?.message.length > 0, `
 const edited = core.standing(opening, opening.source + "\n# changed\n");
 expect(edited.includes("it is not run here") && !edited.includes("as written"), `an edited program is described as: ${edited}`);
 expect(core.standing(null, "agent main() -> Int:\n    return 1\n").includes("it is not run here"), "a typed program is not described as checked only");
+
+const named = core.withNames("Rename `title` in `Card`.");
+expect(JSON.stringify(named.map((part) => [part.text, part.name])) === JSON.stringify([["Rename ", false], ["title", true], [" in ", false], ["Card", true], [".", false]]), `names are split as ${JSON.stringify(named)}`);
+expect(core.linesToShow(opening.source) === opening.source.split("\n").length + 1, "the opening program does not fit the box");
+expect(core.linesToShow("x\n".repeat(500)) === 48 && core.linesToShow("") === 8, "the box's height is not kept within reason");
 
 const index = await readFile(path.resolve(dir, "index.html"), "utf8");
 for (const id of ["example", "source", "pitch", "summary", "problems", "standing"]) {

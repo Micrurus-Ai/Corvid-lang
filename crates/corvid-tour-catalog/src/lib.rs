@@ -50,6 +50,60 @@ pub struct TryThis {
 
 pub const TOPICS: &[TourTopic] = &[
     TourTopic {
+        name: "a-small-application",
+        title: "A Small Application, Whole",
+        category: "Whole-application building",
+        pitch: "A task board in one file: a table that numbers its rows, a model call whose answer is a typed list, and three routes. Change it and see what Corvid says. Rename `title` in `Card`, or add a card to a column called `Finished`, and every place that breaks is pointed at.",
+        spec: "docs/reference/tables.md",
+        roadmap: "docs/launch/launch-plan.md",
+        test: "crates/corvid-tour-catalog/src/lib.rs",
+        non_scope: "This shows the program being checked, not run. To run a board like it, with a page, sign-in and an assistant, install Corvid and run `corvid new board`.",
+        source: r#"database board:
+    engine: sqlite
+    location: "board.sqlite"
+
+choice Column:
+    Planned
+    Doing
+    Done
+
+table Card in board:
+    key id: Int numbered
+    title: String where len_between(1, 80)
+    column: Column
+
+type NewCard:
+    title: String where len_between(1, 80)
+
+type Goal:
+    goal: String where len_between(1, 200)
+
+prompt plan(goal: String) -> List<NewCard>:
+    "Break this goal into three to six short tasks: {goal}"
+
+agent add_card(new: NewCard) -> Card:
+    return Card.add(new.title, Planned)
+
+agent plan_goal(goal: String) -> Int:
+    for task in plan(goal):
+        added = add_card(task)
+    return Card.where(card -> card.column == Planned).count()
+
+traces: none
+
+server tasks:
+    route GET "/cards" -> json List<Card>:
+        return Card.all().take(100)
+
+    route POST "/cards" body NewCard -> json Card:
+        return add_card(body)
+
+    route POST "/plan" body Goal -> json Int:
+        return plan_goal(body.goal)
+"#,
+        try_this: None,
+    },
+    TourTopic {
         name: "application-surface",
         title: "Define Once, Get Everything",
         category: "The application surface",
@@ -1504,9 +1558,11 @@ mod tests {
     /// (market readiness, item 106).
     #[test]
     fn the_tour_opens_on_building_an_application() {
-        let opening: Vec<&str> = TOPICS.iter().take(4).map(|topic| topic.name).collect();
-        assert_eq!(opening, ["application-surface", "tables", "shared-actions", "calc"]);
-        assert!(TOPICS.iter().take(4).all(|topic| topic.category != "Safety at compile time"));
+        let opening: Vec<&str> = TOPICS.iter().take(5).map(|topic| topic.name).collect();
+        assert_eq!(opening, ["a-small-application", "application-surface", "tables", "shared-actions", "calc"]);
+        assert!(TOPICS.iter().take(5).all(|topic| topic.category != "Safety at compile time"));
+        // The first topic is one a newcomer can read top to bottom.
+        assert!(TOPICS[0].source.lines().count() <= 45, "the opening program has grown past a screen");
         assert!(find_topic("approve-gates").is_some(), "the approval topic is still in the tour");
     }
 
