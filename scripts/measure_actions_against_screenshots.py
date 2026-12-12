@@ -10,9 +10,13 @@ and is written out whole.
 
 `--scripted` puts a fixed script in the model's place in both arms. It
 costs nothing, needs no key, and tests this harness; its numbers are not
-a measurement and the report says so. Running with a model is not built
-yet: it calls a billed service, and waits for the owner to name the model
-and the spending limit.
+a measurement and the report says so.
+
+    python scripts/measure_actions_against_screenshots.py --cli PATH_TO_CORVID --model NAME --limit-usd 25 --out DIR --pilot
+
+`--model` calls a billed service. It needs `--limit-usd`, which has no
+default, and stops before a call that could pass it. The owner names the
+model and the limit before it is run.
 """
 from __future__ import annotations
 
@@ -31,6 +35,12 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import measure_model  # noqa: E402
+import measure_stand_in  # noqa: E402
+
+ARMS = ("actions", "screenshots")
 PERSON = "ada"
 GOAL = "Launch the newsletter"
 VIEWPORT = {"width": 1280, "height": 800}
@@ -200,62 +210,155 @@ def served_board(cli: Path, task: Task):
 
 # --- the two arms ------------------------------------------------------------
 
-def run_with_actions(board: Board, task: Task, assistant, run: Run):
-    """The assistant is given the tools the board lists and calls them
-    through `/mcp`, inside the person's session. A move the board offers
-    with `confirm` waits for the person; the harness confirms it as the
-    person and counts it."""
-    tools = board.mcp("tools/list")["result"]["tools"]
-    run.log.append({"tools": [tool["name"] for tool in tools]})
-    observation = {"instruction": task.instruction, "tools": tools}
-    while run.steps < task.step_limit:
-        run.model_calls += 1
-        step = assistant.next(observation)
-        if "done" in step:
-            run.log.append({"done": step["done"]})
-            return
-        run.steps += 1
-        answer = board.mcp("tools/call", name=step["tool"], arguments=step["arguments"])
-        result = answer.get("result", {}).get("structuredContent") or answer.get("error") or answer.get("result")
+def follow(run: Run, task: Task, conversation, carry_out):
+    """Ask the model for its calls, carry each one out, give it the
+    results, until it says it is done or the step limit is reached. The
+    same loop serves both arms."""
+    results = None
+    try:
+        while True:
+            turn = conversation.next(results)
+            if "done" in turn:
+                run.log.append({"done": turn["done"]})
+                return
+            results = []
+            for call in turn["calls"]:
+                if run.steps >= task.step_limit:
+                    run.why_not = f"stopped at the limit of {task.step_limit} steps"
+                    return
+                run.steps += 1
+                result = carry_out(call["name"], call["input"])
+                results.append(result)
+                run.log.append({"call": call["name"], "input": call["input"], "result": {key: ("<picture>" if key == "image" else value) for key, value in result.items()}})
+    finally:
+        run.model_calls, run.tokens_in, run.tokens_out, run.cost_usd = conversation.calls, conversation.tokens_in, conversation.tokens_out, round(conversation.cost_usd, 6)
+
+
+def run_with_actions(board: Board, task: Task, create, spend, run: Run):
+    """The model is given the tools the board lists and calls them through
+    `/mcp`, inside the person's session. A move the board offers with
+    `confirm` waits for the person; the harness confirms it as the person
+    and counts it."""
+    listed = board.mcp("tools/list")["result"]["tools"]
+    run.log.append({"tools": [tool["name"] for tool in listed]})
+
+    def carry_out(name: str, given: dict) -> dict:
+        answer = board.mcp("tools/call", name=name, arguments=given)
+        if "error" in answer:
+            return {"json": answer["error"], "error": True}
+        result = answer["result"].get("structuredContent", answer["result"])
         if isinstance(result, dict) and result.get("status") == "confirmation_required":
             run.confirmations += 1
             result = {"status": "done", "result": board.confirm(result["confirm"])}
-        run.log.append({"tool": step["tool"], "arguments": step["arguments"], "result": result})
-        observation = {"result": result}
-    run.why_not = f"stopped at the limit of {task.step_limit} steps"
+        return {"json": result, "error": bool(answer["result"].get("isError")) or (isinstance(result, dict) and "error" in result)}
+
+    conversation = measure_model.Conversation(create(listed), spend, measure_model.FOR_ACTIONS, measure_model.tools_for_actions(listed), task.instruction, None)
+    follow(run, task, conversation, carry_out)
 
 
-def run_with_screenshots(board: Board, task: Task, assistant, run: Run, browser):
-    """The assistant is given a picture of the page and answers with a
-    click, a scroll or a request for another picture."""
+KEYS = {"return": "Enter", "ctrl": "Control", "alt": "Alt", "shift": "Shift", "super": "Meta", "esc": "Escape", "page_down": "PageDown", "page_up": "PageUp", "space": "Space", "tab": "Tab", "backspace": "Backspace", "delete": "Delete", "up": "ArrowUp", "down": "ArrowDown", "left": "ArrowLeft", "right": "ArrowRight"}
+BUTTONS = {"left_click": ("left", 1), "right_click": ("right", 1), "middle_click": ("middle", 1), "double_click": ("left", 2), "triple_click": ("left", 3)}
+
+
+def keys(text: str) -> str:
+    """A key or combination as the model names it, as the browser takes it."""
+    return "+".join(KEYS.get(part.lower(), part) for part in text.split("+"))
+
+
+class Screen:
+    """The browser window, used as the computer-use tools use a screen:
+    look, point, click, scroll, type. Each member tool the model may call
+    is carried out here; one the window cannot do is answered as an error."""
+
+    def __init__(self, page):
+        self.page, self.at = page, (0, 0)
+
+    def do(self, name: str, given: dict) -> dict:
+        try:
+            return self.carry_out(name, given)
+        except Exception as problem:  # the model is told, and may try something else
+            return {"text": f"{type(problem).__name__}: {problem}", "error": True}
+
+    def move(self, given: dict, field: str = "coordinate"):
+        if given.get(field):
+            self.at = (given[field][0], given[field][1])
+            self.page.mouse.move(*self.at)
+
+    def settle(self):
+        """Wait for what a click or a key set off: a moment for the request
+        to start, then for the page to go quiet."""
+        self.page.wait_for_timeout(120)
+        self.page.wait_for_load_state("networkidle")
+
+    def carry_out(self, name: str, given: dict) -> dict:
+        page = self.page
+        if name == "screenshot":
+            return {"image": page.screenshot()}
+        if name == "zoom":
+            x0, y0, x1, y1 = given["region"]
+            return {"image": page.screenshot(clip={"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0})}
+        if name in BUTTONS:
+            button, count = BUTTONS[name]
+            self.move(given)
+            held = [KEYS.get(part.lower(), part) for part in given.get("text", "").split("+") if part]
+            for key in held:
+                page.keyboard.down(key)
+            page.mouse.click(*self.at, button=button, click_count=count)
+            for key in reversed(held):
+                page.keyboard.up(key)
+            self.settle()
+        elif name == "mouse_move":
+            self.move(given)
+        elif name == "left_click_drag":
+            self.move(given, "start_coordinate")
+            page.mouse.down()
+            self.move(given)
+            page.mouse.up()
+            self.settle()
+        elif name == "left_mouse_down":
+            page.mouse.down()
+        elif name == "left_mouse_up":
+            page.mouse.up()
+            self.settle()
+        elif name == "cursor_position":
+            return {"text": f"X={self.at[0]}, Y={self.at[1]}"}
+        elif name == "scroll":
+            self.move(given)
+            amount = 100 * int(given["scroll_amount"])
+            direction = given["scroll_direction"]
+            page.mouse.wheel({"left": -amount, "right": amount}.get(direction, 0), {"up": -amount, "down": amount}.get(direction, 0))
+            page.wait_for_timeout(150)
+        elif name == "type":
+            page.keyboard.type(given["text"])
+        elif name == "key":
+            for _ in range(int(given.get("repeat", 1))):
+                page.keyboard.press(keys(given["text"]))
+            self.settle()
+        elif name == "hold_key":
+            page.keyboard.down(keys(given["text"]))
+            page.wait_for_timeout(1000 * min(float(given["duration"]), 5))
+            page.keyboard.up(keys(given["text"]))
+        elif name == "wait":
+            page.wait_for_timeout(1000 * min(float(given["duration"]), 5))
+        else:
+            return {"text": f"this screen has no `{name}`", "error": True}
+        return {"text": "OK"}
+
+
+def run_with_screenshots(board: Board, task: Task, create, spend, run: Run, browser):
+    """The model is given the provider's computer-use tools and a browser
+    window showing the board, signed in as the person. It is told nothing
+    about the board beyond the instruction."""
     context = browser.new_context(viewport=VIEWPORT)
     try:
         context.add_cookies([{"url": board.url, "name": name, "value": value, "httpOnly": name == "corvid_session"} for name, value in board.cookies.items()])
         page = context.new_page()
         page.goto(board.url + "/")
-        observation = {"instruction": task.instruction, "screenshot": page.screenshot(), "page": page}
-        while run.steps < task.step_limit:
-            run.model_calls += 1
-            step = assistant.next(observation)
-            if "done" in step:
-                run.log.append({"done": step["done"]})
-                return
-            run.steps += 1
-            if step["action"] == "click":
-                page.mouse.click(step["x"], step["y"])
-                page.wait_for_load_state("networkidle")
-            elif step["action"] == "scroll":
-                page.mouse.wheel(0, step["dy"])
-            elif step["action"] != "screenshot":
-                raise RuntimeError(f"the assistant asked for `{step['action']}`, which a screen does not have")
-            run.log.append({key: value for key, value in step.items()})
-            observation = {"screenshot": page.screenshot(), "page": page}
-        run.why_not = f"stopped at the limit of {task.step_limit} steps"
+        conversation = measure_model.Conversation(create(page), spend, measure_model.FOR_SCREENSHOTS, measure_model.TOOLS_FOR_SCREENSHOTS, task.instruction, measure_model.SCREEN_TOOLSET)
+        follow(run, task, conversation, Screen(page).do)
     finally:
         context.close()
 
-
-# --- a script in the model's place ---------------------------------------------
 
 def targets(task: Task, start: dict[str, str]) -> list[tuple[str, str]]:
     """The moves the task asks for: each card that must change column, and where to."""
@@ -263,53 +366,22 @@ def targets(task: Task, start: dict[str, str]) -> list[tuple[str, str]]:
     return [(title, end[title]) for title in start if end[title] != start[title]]
 
 
-class ScriptedCaller:
-    """Stands in for a model in the actions arm: reads the board, then
-    makes each move the task asks for. It knows the task; a model would
-    have to work it out. It tests the harness, not an assistant."""
+def scripted(task: Task, start: dict[str, str], arm: str):
+    """A stand-in for the provider in one arm: given what the arm has (the
+    listed tools, or the page), the function that answers in the model's place."""
+    wanted = targets(task, start)
+    if arm == "actions":
+        return lambda _listed: measure_stand_in.CallsTheActions(lambda rows: [(row, to) for title, to in wanted for row in rows if row["title"] == title])
 
-    def __init__(self, task: Task):
-        self.task, self.queue = task, None
-
-    def next(self, observation: dict) -> dict:
-        if self.queue is None:
-            if "instruction" in observation:
-                return {"tool": "read_board", "arguments": {}}
-            rows = observation["result"]["result"]["cards"]
-            start = {row["title"]: column_of(row) for row in rows}
-            by_title = {row["title"]: row for row in rows}
-            self.queue = [
-                # The tool's input schema asks for a choice as an object naming its variant.
-                {"tool": "move_card", "arguments": {"card": by_title[title]["id"], "to": {"variant": to}, "position": by_title[title]["position"], "revision": by_title[title]["revision"]}}
-                for title, to in targets(self.task, start)
-            ]
-        return self.queue.pop(0) if self.queue else {"done": "Moved."}
-
-
-class ScriptedClicker:
-    """Stands in for a model in the screenshot arm: clicks each card's
-    move button. A model sees only the picture; this script finds the
-    button's place from the page itself, which is why its run is a test of
-    the harness and never a measurement."""
-
-    def __init__(self, task: Task, start: dict[str, str]):
-        self.remaining = targets(task, start)
-
-    def next(self, observation: dict) -> dict:
-        if not self.remaining:
-            return {"done": "Moved."}
-        title, to = self.remaining[0]
-        page = observation["page"]
-        card = page.locator("#board-columns section section").filter(has=page.get_by_role("heading", name=title, exact=True))
-        button = card.get_by_role("button", name="Move to " + COLUMN_LABELS[to], exact=True)
-        box = button.bounding_box()
-        if box is None:
-            raise RuntimeError(f"no `Move to {COLUMN_LABELS[to]}` button on the card `{title}`")
-        middle = box["y"] + box["height"] / 2
-        if middle < 0 or middle > VIEWPORT["height"]:
-            return {"action": "scroll", "dy": middle - VIEWPORT["height"] / 2}
-        self.remaining.pop(0)
-        return {"action": "click", "x": box["x"] + box["width"] / 2, "y": middle}
+    def for_page(page):
+        def where_is(title: str, to: str):
+            card = page.locator("#board-columns section section").filter(has=page.get_by_role("heading", name=title, exact=True))
+            box = card.get_by_role("button", name="Move to " + COLUMN_LABELS[to], exact=True).bounding_box()
+            if box is None:
+                raise RuntimeError(f"no `Move to {COLUMN_LABELS[to]}` button on the card `{title}`")
+            return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        return measure_stand_in.ClicksTheScreen(where_is, wanted, VIEWPORT["height"])
+    return for_page
 
 
 # --- checking and reporting -----------------------------------------------------
@@ -323,16 +395,21 @@ def judge(task: Task, start: dict[str, str], end: dict[str, str]) -> str:
     return "; ".join(wrong + extra)
 
 
-def measure(cli: Path, task: Task, arm: str, scripted: bool, browser) -> Run:
-    run = Run(arm, task.name, task.instruction, scripted)
+def measure(cli: Path, task: Task, arm: str, model_create, spend, browser) -> Run:
+    """One run: a new board, one arm, one task. `model_create` is the
+    provider's function, or None to put a script in its place."""
+    run = Run(arm, task.name, task.instruction, model_create is None)
     with served_board(cli, task) as board:
         start = board.cards()
+        create = scripted(task, start, arm) if model_create is None else (lambda _has: model_create)
         began = time.monotonic()
         try:
             if arm == "actions":
-                run_with_actions(board, task, ScriptedCaller(task), run)
+                run_with_actions(board, task, create, spend, run)
             else:
-                run_with_screenshots(board, task, ScriptedClicker(task, start), run, browser)
+                run_with_screenshots(board, task, create, spend, run, browser)
+        except measure_model.LimitReached:
+            raise
         except Exception as problem:  # a run that breaks is a run that failed, and is kept
             run.why_not = f"{type(problem).__name__}: {problem}"
         run.seconds = round(time.monotonic() - began, 3)
@@ -342,26 +419,31 @@ def measure(cli: Path, task: Task, arm: str, scripted: bool, browser) -> Run:
     return run
 
 
-def report(runs: list[Run]) -> str:
-    scripted = any(run.scripted for run in runs)
+def report(runs: list[Run], model: str | None = None, spent_usd: float = 0.0, stopped: str = "") -> str:
     lines = ["# An assistant using declared actions against one using screenshots", ""]
-    if scripted:
+    if model is None:
         lines += ["**Scripted run: not a measurement.** A fixed script stood in for the model in both arms. This shows that the harness works. Its numbers say nothing about an assistant.", ""]
+    else:
+        lines += [f"Model: `{model}`, the same in both arms. Run on {time.strftime('%Y-%m-%d')}. Spent: ${spent_usd:.2f}. No prompt caching; every token is counted at the full input price.", ""]
+    if stopped:
+        lines += [f"**Stopped early.** {stopped} The runs below are the ones that finished before that.", ""]
     lines += ["| Task | Arm | Finished | Seconds | Model calls | Steps | Confirmations | Tokens in | Tokens out | Cost (USD) |", "|---|---|---|---|---|---|---|---|---|---|"]
     for task in TASKS:
-        for arm in ("actions", "screenshots"):
+        for arm in ARMS:
             mine = [run for run in runs if run.task == task.name and run.arm == arm]
             if not mine:
                 continue
             mean = lambda pick: round(sum(pick(run) for run in mine) / len(mine), 2)
             lines.append(
                 f"| {task.name} | {arm} | {sum(run.finished for run in mine)} of {len(mine)} | {mean(lambda r: r.seconds)} | {mean(lambda r: r.model_calls)} | {mean(lambda r: r.steps)} | "
-                f"{mean(lambda r: r.confirmations)} | {mean(lambda r: r.tokens_in)} | {mean(lambda r: r.tokens_out)} | {mean(lambda r: r.cost_usd)} |"
+                f"{mean(lambda r: r.confirmations)} | {mean(lambda r: r.tokens_in)} | {mean(lambda r: r.tokens_out)} | {round(sum(run.cost_usd for run in mine) / len(mine), 4)} |"
             )
     failed = [run for run in runs if not run.finished]
     if failed:
         lines += ["", "Runs that did not finish:", ""] + [f"- {run.task}, {run.arm}: {run.why_not}" for run in failed]
     lines += ["", "The instructions, the same in both arms:", ""] + [f"- {task.name}: \"{task.instruction}\"" for task in TASKS]
+    lines += ["", "What each arm is told besides the instruction:", "", f"- actions: \"{measure_model.FOR_ACTIONS}\"", f"- screenshots: \"{measure_model.FOR_SCREENSHOTS}\""]
+    lines += ["", "What this does not show: one application, one model, three tasks and one screenshot agent. Each move in the actions arm waits for the person's confirmation, which the harness gives and counts; a click on the page's own button needs none. A different model, screenshot agent or page could do better or worse."]
     return "\n".join(lines) + "\n"
 
 
@@ -369,34 +451,51 @@ def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Measure an assistant using a board's declared actions against one using screenshots.")
     parser.add_argument("--cli", type=Path, required=True, help="the corvid command to use")
     parser.add_argument("--scripted", action="store_true", help="put a fixed script in the model's place; tests the harness, costs nothing")
-    parser.add_argument("--out", type=Path, help="where to write each run and the report; a temporary directory if not given")
+    parser.add_argument("--model", help="the model for both arms; calls a billed service")
+    parser.add_argument("--limit-usd", type=float, help="the most to spend, in US dollars; required with --model, and there is no default")
+    parser.add_argument("--pilot", action="store_true", help="one run of the first task in each arm")
+    parser.add_argument("--runs", type=int, default=1, help="runs of each task in each arm")
+    parser.add_argument("--out", type=Path, help="where to write each run and the report; required with --model")
     parser.add_argument("--channel", help="an installed browser to use (`msedge`, `chrome`) in place of the one Playwright downloads")
     options = parser.parse_args(arguments)
-    if not options.scripted:
-        print("Only --scripted is built. Running with a model calls a billed service and waits for the owner to name the model and the spending limit.", file=sys.stderr)
-        return 2
+    if options.scripted == bool(options.model):
+        parser.error("give --scripted, or --model with --limit-usd and --out; not both, and not neither")
+    if options.model:
+        if options.limit_usd is None or options.out is None:
+            parser.error("--model calls a billed service: say the most it may spend with --limit-usd, and where the runs are kept with --out")
+        spend = measure_model.Spend(options.model, options.limit_usd)
+        import anthropic  # only a billed run needs the provider's library
+
+        model_create = anthropic.Anthropic().messages.create
+    else:
+        spend, model_create = measure_model.Spend("scripted", float("inf"), prices=(0.0, 0.0)), None
     from playwright.sync_api import sync_playwright
 
-    runs = []
+    plan = [(TASKS[0], arm) for arm in ARMS] if options.pilot else [(task, arm) for _ in range(options.runs) for task in TASKS for arm in ARMS]
+    runs, stopped = [], ""
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=options.channel)
         try:
-            for task in TASKS:
-                for arm in ("actions", "screenshots"):
-                    run = measure(options.cli.resolve(), task, arm, True, browser)
-                    runs.append(run)
-                    print(f"{'ok  ' if run.finished else 'FAIL'}  {task.name}, {arm}: {run.steps} steps, {run.confirmations} confirmations, {run.seconds}s {run.why_not}")
+            for task, arm in plan:
+                try:
+                    run = measure(options.cli.resolve(), task, arm, model_create, spend, browser)
+                except measure_model.LimitReached as limit:
+                    stopped = f"The spending limit: {limit}."
+                    break
+                runs.append(run)
+                print(f"{'ok  ' if run.finished else 'FAIL'}  {task.name}, {arm}: {run.steps} steps, {run.model_calls} model calls, {run.confirmations} confirmations, {run.seconds}s, ${run.cost_usd} {run.why_not}", flush=True)
         finally:
             browser.close()
+    said = report(runs, options.model, spend.spent_usd, stopped)
     with TemporaryDirectory() as scratch:
         out = options.out or Path(scratch)
         out.mkdir(parents=True, exist_ok=True)
         for number, run in enumerate(runs, 1):
             (out / f"run-{number:02}-{run.arm}.json").write_text(json.dumps(asdict(run), indent=2, default=str), encoding="utf-8")
-        (out / "results.md").write_text(report(runs), encoding="utf-8")
-        print()
-        print(report(runs))
-    return 0 if all(run.finished for run in runs) else 1
+        (out / "results.md").write_text(said, encoding="utf-8")
+    print()
+    print(said)
+    return 0 if runs and all(run.finished for run in runs) and not stopped else 1
 
 
 if __name__ == "__main__":

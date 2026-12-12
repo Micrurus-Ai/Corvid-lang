@@ -1,6 +1,6 @@
 # Measure an assistant using declared actions against one using screenshots
 
-Status: proposed 2026-12-12; the scripted harness (slice 1) is built. Nothing here has been run against a model. [Launch plan](../launch/launch-plan.md), step 5; market readiness item 108. The owner decided on 2026-12-11 that it is measured before launch, with one model for both arms, a small hard spending limit and one pilot run first. The model and the exact limit are confirmed by the owner before the first billed call.
+Status: proposed 2026-12-12; the harness is built, with a stand-in for the provider (slices 1 and 2). Nothing here has been run against a model. [Launch plan](../launch/launch-plan.md), step 5; market readiness item 108. The owner decided on 2026-12-11 that it is measured before launch, with one model for both arms, a small hard spending limit and one pilot run first. The model and the exact limit are confirmed by the owner before the first billed call.
 
 ## What is being measured
 
@@ -55,8 +55,8 @@ The order of work with a model:
 
 ```text
 python scripts/measure_actions_against_screenshots.py --cli PATH_TO_CORVID --scripted
-python scripts/measure_actions_against_screenshots.py --cli PATH_TO_CORVID --model NAME --limit-usd 25 --pilot
-python scripts/measure_actions_against_screenshots.py --cli PATH_TO_CORVID --model NAME --limit-usd 25 --runs 5
+python scripts/measure_actions_against_screenshots.py --cli PATH_TO_CORVID --model NAME --limit-usd 25 --out docs/launch/measured --pilot
+python scripts/measure_actions_against_screenshots.py --cli PATH_TO_CORVID --model NAME --limit-usd 25 --out docs/launch/measured --runs 5
 ```
 
 The key is read from the environment and never written to a log. Results go to `docs/launch/measured/`: one JSON file per run and a `results.md` with the table, the model, the date, the instruction texts and the list of what it does not show.
@@ -75,7 +75,7 @@ This is the measurement of the cross-tier claim itself: the backend's action, de
 ## Slices
 
 1. The harness with `--scripted` for both arms, the result check, the logs and the report, tested in CI. No model call. *Built 2026-12-12.*
-2. The model in both arms, the price table and the limit. Tested with a stand-in for the provider that answers as the script does and reports token counts, so the limit is shown to stop a run. Still no billed call.
+2. The model in both arms, the price table and the limit. Tested with a stand-in for the provider that answers as the script does and reports token counts, so the limit is shown to stop a run. Still no billed call. *Built 2026-12-12. Prompt caching is off and every token is counted at the full input price, so the cost can be checked by hand; the report says so.*
 3. The pilot, after the owner confirms the model and the limit.
 4. The measure, after the owner sees the pilot's cost. The results are committed; the README and the launch post may then quote them.
 
