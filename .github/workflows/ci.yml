@@ -858,6 +858,18 @@ jobs:
       - name: Check what the page shows for every example
         run: node scripts/check_playground_page.mjs playground
 
+      # The page as a visitor uses it: typed in and pressed, at desk and
+      # phone size, light and dark.
+      - name: Install a headless browser
+        working-directory: web/playground/test
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Use the playground in the browser
+        working-directory: web/playground/test
+        run: npx playwright test
+
       # The whole playground as static files: what a host serves.
       - name: Keep the playground
         uses: actions/upload-artifact@v4

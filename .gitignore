@@ -76,3 +76,10 @@ sdk/**/node_modules/
 examples/shared_library_catalog/host_c/host
 examples/shared_library_catalog/host_c/approver_host
 examples/shared_library_catalog/host_c/capsule_host
+
+# The playground's browser test: Playwright and its browsers install per
+# runner; not committed.
+web/playground/test/node_modules/
+web/playground/test/test-results/
+web/playground/test/playwright-report/
+web/playground/test/package-lock.json

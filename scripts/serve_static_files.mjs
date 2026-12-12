@@ -1,14 +1,25 @@
 import { createReadStream, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+// Serve one directory as static files, for a test that opens a page in a
+// browser.
+//
+//   ROOT=some/dir PORT=8765 node scripts/serve_static_files.mjs
+//
+// It listens on this machine only, and serves nothing outside ROOT.
+const served = process.env.ROOT;
+if (!served) {
+  console.error("serve_static_files: set ROOT to the directory to serve");
+  process.exit(2);
+}
+const root = resolve(served);
 const port = Number(process.env.PORT ?? 8765);
 
 const contentTypes = new Map([
   [".html", "text/html; charset=utf-8"],
   [".js", "text/javascript; charset=utf-8"],
+  [".mjs", "text/javascript; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
   [".wasm", "application/wasm"],
   [".css", "text/css; charset=utf-8"],

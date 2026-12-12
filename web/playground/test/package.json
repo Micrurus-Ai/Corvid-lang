@@ -1,0 +1,13 @@
+{
+  "name": "corvid-playground-browser-test",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Opens the built playground in a headless browser, types in it and presses its buttons.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.45.3"
+  }
+}
