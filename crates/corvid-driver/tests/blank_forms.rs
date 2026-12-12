@@ -66,12 +66,12 @@ async fn rendered(agent: &str) -> String {
 
 /// Every control of a blank form of `NewCard`, in field order.
 const BLANK_CONTROLS: &str = concat!(
-    r#"<label>title<input name="title"></label>"#,
-    r#"<label>column<select required name="column"><option value="" selected disabled></option><option>Todo</option><option>Doing</option><option>Done</option></select></label>"#,
-    r#"<label>points<input required type="number" step="1" name="points"></label>"#,
-    r#"<label>weight<input required type="number" step="any" name="weight"></label>"#,
-    r#"<label>urgent<select required name="urgent"><option value="" selected disabled></option><option>true</option><option>false</option></select></label>"#,
-    r#"<label>note<input name="note"></label>"#,
+    r#"<label>Title<input required minlength="1" name="title"></label>"#,
+    r#"<label>Column<select required name="column"><option value="" selected disabled></option><option>Todo</option><option>Doing</option><option>Done</option></select></label>"#,
+    r#"<label>Points<input required type="number" step="1" min="1" max="13" name="points"></label>"#,
+    r#"<label>Weight<input required type="number" step="any" name="weight"></label>"#,
+    r#"<label>Urgent<select required name="urgent"><option value="" selected disabled></option><option>true</option><option>false</option></select></label>"#,
+    r#"<label>Note<input name="note"></label>"#,
 );
 
 #[tokio::test]
@@ -102,6 +102,34 @@ async fn a_blank_form_for_a_route_holds_no_values() {
     assert_eq!(post, format!(r#"<form method="POST" action="/save">{BLANK_CONTROLS}<button type="submit">Save</button></form>"#));
 }
 
+/// A label is the field's name as a person reads it, and a rule declared
+/// on the field reaches its control where the browser's check is exactly
+/// the server's (market readiness, item 96). Text with no rule is not
+/// marked required, and there is no `maxlength`: a browser counts UTF-16
+/// units where the server counts characters.
+#[tokio::test]
+async fn a_label_reads_as_words_and_a_fields_rule_reaches_its_control() {
+    let html = rendered(
+        r#"
+type Trip:
+    traveller_name: String where len_between(2, 40)
+    seats: Int where between(1, 6)
+    note_to_driver: String
+
+action book(trip: Trip) -> Int requires permission("board.edit"):
+    return trip.seats
+
+agent page() -> String:
+    return form_for(book, "Book")
+"#,
+    )
+    .await;
+    assert!(html.contains(r#"<label>Traveller name<input required minlength="2" name="traveller_name"></label>"#), "{html}");
+    assert!(html.contains(r#"<label>Seats<input required type="number" step="1" min="1" max="6" name="seats"></label>"#), "{html}");
+    assert!(html.contains(r#"<label>Note to driver<input name="note_to_driver"></label>"#), "{html}");
+    assert!(!html.contains("maxlength"), "{html}");
+}
+
 /// The two forms share one renderer: with values, each control is the
 /// blank one holding its value, and a choice has no empty option.
 #[tokio::test]
@@ -114,12 +142,12 @@ agent page() -> String:
     )
     .await;
     for control in [
-        r#"<label>title<input name="title" value="Ship it"></label>"#,
-        r#"<label>column<select name="column"><option>Todo</option><option selected>Doing</option><option>Done</option></select></label>"#,
-        r#"<label>points<input required type="number" step="1" name="points" value="3"></label>"#,
-        r#"<label>weight<input required type="number" step="any" name="weight" value="1.5"></label>"#,
-        r#"<label>urgent<select name="urgent"><option selected>true</option><option>false</option></select></label>"#,
-        r#"<label>note<input name="note" value=""></label>"#,
+        r#"<label>Title<input required minlength="1" name="title" value="Ship it"></label>"#,
+        r#"<label>Column<select name="column"><option>Todo</option><option selected>Doing</option><option>Done</option></select></label>"#,
+        r#"<label>Points<input required type="number" step="1" min="1" max="13" name="points" value="3"></label>"#,
+        r#"<label>Weight<input required type="number" step="any" name="weight" value="1.5"></label>"#,
+        r#"<label>Urgent<select name="urgent"><option selected>true</option><option>false</option></select></label>"#,
+        r#"<label>Note<input name="note" value=""></label>"#,
     ] {
         assert!(html.contains(control), "expected {control} in {html}");
     }
