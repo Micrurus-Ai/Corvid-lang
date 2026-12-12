@@ -1,0 +1,246 @@
+/* The look of a page served by Corvid.
+ *
+ * `corvid serve` adds this to every HTML page that brings no styling of
+ * its own (docs/proposals/pages-look-good-by-default.md). It styles plain
+ * elements only, which is what `std:ui` emits, so a page looks right with
+ * nothing written. There are no class names to learn.
+ *
+ * The rule it is built on is restraint: the content is the page. Space
+ * and type separate things before a line does, and a line before a box.
+ * Controls are quiet until they are needed. There is one accent, used for
+ * links and focus, and the button a form is for is ink, not colour.
+ */
+:root {
+  color-scheme: light dark;
+  --page: #fbfbfd;
+  --surface: #ffffff;
+  --field: #f2f2f4;
+  --ink: #1d1d1f;
+  --soft: #6e6e73;
+  --faint: #a1a1a6;
+  --hair: rgba(0, 0, 0, .08);
+  --accent: #0066cc;
+  --good: #1a7f37;
+  --bad: #c9302c;
+  --wash: rgba(0, 0, 0, .05);
+  --ring: rgba(0, 102, 204, .28);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 2px 8px rgba(0, 0, 0, .03);
+  --lift: 0 2px 4px rgba(0, 0, 0, .05), 0 8px 24px rgba(0, 0, 0, .07);
+  --radius: 12px;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0a0a0b;
+    --surface: #161618;
+    --field: #1c1c1f;
+    --ink: #f5f5f7;
+    --soft: #a1a1a6;
+    --faint: #6e6e73;
+    --hair: rgba(255, 255, 255, .1);
+    --accent: #2997ff;
+    --good: #3fb950;
+    --bad: #ff6961;
+    --wash: rgba(255, 255, 255, .07);
+    --ring: rgba(41, 151, 255, .4);
+    --shadow: 0 0 0 1px rgba(255, 255, 255, .06);
+    --lift: 0 0 0 1px rgba(255, 255, 255, .14);
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--page);
+  color: var(--ink);
+  font: 15px/1.55 var(--sans);
+  letter-spacing: -.011em;
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+}
+body > header, body > footer, main { margin: 0 auto; max-width: 68rem; padding: 0 2rem; }
+main { padding-block: 4rem 6rem; }
+body > header { padding-block: 1.25rem; }
+body > footer { color: var(--faint); font-size: .8125rem; padding-block: 2rem 3rem; }
+
+h1, h2, h3, h4, h5, h6 { font-weight: 600; letter-spacing: -.022em; line-height: 1.2; margin: 0 0 .5em; text-wrap: balance; }
+h1 { font-size: 2rem; letter-spacing: -.035em; margin-bottom: .375rem; }
+h2 { font-size: 1.0625rem; }
+h3 { font-size: .9375rem; }
+h4, h5, h6 { color: var(--soft); font-size: .8125rem; }
+p { margin: 0 0 .75rem; }
+/* The line under a page's title says what the page is for, quietly. */
+h1 + p { color: var(--soft); font-size: 1.0625rem; margin-bottom: 2.5rem; }
+small { color: var(--faint); }
+strong { font-weight: 600; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre, kbd, samp { font-family: var(--mono); font-size: .875em; letter-spacing: 0; }
+pre { background: var(--field); border-radius: var(--radius); overflow: auto; padding: 1rem 1.125rem; }
+hr { border: 0; border-top: 1px solid var(--hair); margin: 2rem 0; }
+img, svg, canvas, video { max-width: 100%; }
+figure { margin: 0 0 1.5rem; }
+figcaption { color: var(--faint); font-size: .8125rem; margin-top: .5rem; }
+
+/* A section is a part of the page: a heading and what belongs to it,
+   set apart by space. A section inside another is a card. */
+section { margin: 0 0 3rem; }
+section > :last-child { margin-bottom: 0; }
+section section {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  margin: 0 0 .625rem;
+  padding: .875rem 1rem;
+  transition: box-shadow .2s;
+}
+section section:hover, section section:focus-within { box-shadow: var(--lift); }
+section section > h2, section section > h3 { font-size: .9375rem; letter-spacing: -.014em; margin-bottom: .125rem; }
+section section p { color: var(--faint); font-size: .75rem; margin-bottom: .375rem; }
+nav, aside { margin: 0 0 1.5rem; }
+
+ul, ol { margin: 0 0 1rem; padding-left: 1.25rem; }
+li { margin: .25rem 0; }
+dl { margin: 0 0 1rem; }
+dt { color: var(--faint); font-size: .75rem; }
+dd { margin: 0 0 .5rem; }
+
+table { border-collapse: collapse; margin: 0 0 1.5rem; width: 100%; }
+caption { color: var(--soft); font-size: .8125rem; padding-bottom: .5rem; text-align: start; }
+th, td { border-bottom: 1px solid var(--hair); padding: .625rem .75rem .625rem 0; text-align: start; vertical-align: top; }
+th { color: var(--faint); font-size: .75rem; font-weight: 500; }
+
+/* A mark is a small label on the thing it is in: "Selected", "New". */
+mark {
+  background: var(--ink);
+  border-radius: 999px;
+  color: var(--page);
+  display: inline-block;
+  font-size: .6875rem;
+  font-weight: 600;
+  letter-spacing: .01em;
+  line-height: 1;
+  padding: .25rem .5rem;
+}
+section section:has(> mark) { box-shadow: 0 0 0 1.5px var(--ink), var(--shadow); }
+
+/* Buttons are quiet: text, until the pointer or the keyboard is on them.
+   The button of a form with fields is the one the form is for, and it is
+   the only solid thing on the page. */
+button, input[type="submit"], input[type="reset"], input[type="button"] {
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  color: var(--soft);
+  cursor: pointer;
+  font: 500 .8125rem/1.2 var(--sans);
+  letter-spacing: -.006em;
+  padding: .375rem .625rem;
+  transition: background-color .15s, color .15s;
+}
+button:hover, input[type="submit"]:hover, input[type="reset"]:hover, input[type="button"]:hover { background: var(--wash); color: var(--ink); }
+button:active { background: var(--hair); }
+button:disabled { cursor: default; opacity: .4; }
+form:has(label) button[type="submit"], form:has(label) button:not([type]) {
+  background: var(--ink);
+  color: var(--page);
+  font-weight: 600;
+  padding: .625rem 1rem;
+}
+form:has(label) button[type="submit"]:hover, form:has(label) button:not([type]):hover { background: var(--ink); color: var(--page); opacity: .86; }
+
+/* A form that is only a button sits in the line with its neighbours. A
+   form with fields is a column of them, and a form with one field puts
+   its button beside it. */
+form { display: inline-block; margin: 0; vertical-align: top; }
+form:has(label) { display: grid; gap: 1rem; justify-items: start; margin: 0 0 1.5rem; max-width: 30rem; }
+form:has(label) > label, form:has(label) > fieldset { width: 100%; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) { align-items: end; display: flex; gap: .5rem; max-width: 34rem; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label { flex: 1; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button { flex: none; }
+form p { margin: 0; }
+label { color: var(--soft); display: grid; font-size: .75rem; font-weight: 500; gap: .375rem; }
+input, select, textarea {
+  background: var(--field);
+  border: 0;
+  border-radius: 9px;
+  color: var(--ink);
+  font: 400 .9375rem/1.4 var(--sans);
+  padding: .5625rem .75rem;
+  transition: box-shadow .15s, background-color .15s;
+  width: 100%;
+}
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input:focus, select:focus, textarea:focus { background: var(--surface); box-shadow: 0 0 0 3px var(--ring); outline: none; }
+input:user-invalid, textarea:user-invalid, select:user-invalid { box-shadow: 0 0 0 1.5px var(--bad); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); width: auto; }
+label:has(input[type="checkbox"], input[type="radio"]) { align-items: center; color: var(--ink); display: flex; font-size: .9375rem; font-weight: 400; gap: .5rem; }
+textarea { min-height: 6rem; resize: vertical; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { color: var(--soft); font-size: .75rem; font-weight: 500; margin-bottom: .375rem; padding: 0; }
+
+details { margin: 0 0 1rem; }
+summary { color: var(--soft); cursor: pointer; font-size: .875rem; font-weight: 500; }
+dialog { background: var(--surface); border: 0; border-radius: 16px; box-shadow: var(--lift); color: var(--ink); max-width: min(32rem, calc(100vw - 2rem)); padding: 1.75rem; }
+dialog::backdrop { background: rgba(0, 0, 0, .32); }
+
+/* Columns of cards (`ui.card_columns`): the columns side by side under
+   small headings, a card that can be dragged, and the column it is being
+   dragged over. */
+[data-corvid-card-columns] {
+  align-items: start;
+  display: grid;
+  gap: 2rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  margin: 0 0 3.5rem;
+}
+[data-corvid-card-columns] > section { border-radius: var(--radius); margin: 0; min-height: 6rem; transition: background-color .15s; }
+[data-corvid-card-columns] > section > h2 {
+  border-bottom: 1px solid var(--hair);
+  color: var(--soft);
+  font-size: .75rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  margin-bottom: .875rem;
+  padding-bottom: .625rem;
+}
+/* A card is its title. Under it, its controls sit in one quiet line. The
+   card's own line of detail repeats what its column already says, so it
+   is kept for a screen reader and not drawn. */
+[data-corvid-card-columns] section section { align-items: center; column-gap: .875rem; display: flex; flex-wrap: wrap; padding: 1rem 1.125rem .75rem; row-gap: 0; }
+[data-corvid-card-columns] section section > h2, [data-corvid-card-columns] section section > h3 { flex: 0 0 100%; margin-bottom: .5rem; }
+[data-corvid-card-columns] section section > p {
+  clip-path: inset(50%);
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+[data-corvid-card-columns] section section > mark { margin-right: auto; order: 1; }
+[data-corvid-card-columns] section section button { color: var(--faint); font-size: .75rem; padding: .25rem 0; }
+[data-corvid-card-columns] section section:hover button, [data-corvid-card-columns] section section:focus-within button { color: var(--soft); }
+[data-corvid-card-columns] section section button:hover, [data-corvid-card-columns] section section button:active { background: none; color: var(--ink); }
+[data-corvid-card-columns] [draggable="true"] { cursor: grab; }
+[data-corvid-card-columns] [draggable="true"]:active { cursor: grabbing; }
+[data-corvid-card-columns] [data-destination] { background: var(--wash); box-shadow: 0 0 0 .5rem var(--wash); outline: 1.5px solid var(--ink); outline-offset: .5rem; }
+
+/* What just happened. Nothing is shown while there is nothing to say. */
+[role="status"], [role="alert"] { color: var(--soft); font-size: .8125rem; }
+[role="status"]:empty, [role="alert"]:empty { display: none; }
+[role="alert"] { color: var(--bad); }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+::selection { background: var(--ring); }
+
+@media (max-width: 40rem) {
+  main { padding-block: 2rem 4rem; }
+  body > header, body > footer, main { padding-inline: 1.125rem; }
+  h1 { font-size: 1.625rem; }
+  h1 + p { margin-bottom: 1.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

@@ -86,6 +86,7 @@ mod request_traces;
 mod route_stream;
 mod webhook;
 use browser_asset::browser_asset;
+pub(crate) use browser_asset::with_look;
 use public_failure::{log_failure, public_failure};
 
 use crate::serve_approval::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
@@ -566,6 +567,12 @@ pub(crate) fn cmd_serve(
             route.path == "/target/wasm/events.quantity.js" && route.method == HttpMethod::Get);
     let mut page_scripts = browser_asset::PageScripts::default();
     let mut compiled_assets = live_assets::for_contract(&contract.live)?;
+    // Corvid's look, for every page that brings none of its own.
+    compiled_assets.push((
+        browser_asset::LOOK_NAME,
+        "text/css; charset=utf-8",
+        Bytes::from_static(browser_asset::LOOK_CSS.as_bytes()),
+    ));
     {
         let mime = "text/javascript; charset=utf-8";
         let ordinary: Vec<_> = contract.actions.iter().filter(|action| !action.callable.capabilities.streaming)
@@ -2135,6 +2142,7 @@ fn finish(
         Ok(Value::String(html)) if response_kind == RouteResponseKind::Html => {
             let mut document = html.to_string();
             page_scripts.attach(&mut document);
+            browser_asset::with_look(&mut document);
             axum::response::Html(document).into_response()
         }
         // `-> audio mp3`, `-> image png` (routes with media MR-1): the raw

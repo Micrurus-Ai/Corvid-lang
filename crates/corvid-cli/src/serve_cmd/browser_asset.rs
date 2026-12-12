@@ -10,6 +10,30 @@ use std::sync::Arc;
 
 use super::ServeState;
 
+/// Corvid's own look for a page (docs/proposals/pages-look-good-by-default.md):
+/// one stylesheet, served beside the scripts.
+pub(super) const LOOK_NAME: &str = "page-look.css";
+pub(super) const LOOK_CSS: &str = include_str!("page-look.css");
+const LOOK_LINK: &str = r#"<link rel="stylesheet" data-corvid-look href="/target/wasm/page-look.css">"#;
+
+/// Whether a page brings styling of its own: a `style` element anywhere,
+/// or a stylesheet it links. Its author has taken the look over.
+fn has_its_own_look(document: &str) -> bool {
+    document.contains("<style") || document.contains("rel=\"stylesheet\"") || document.contains("rel=stylesheet")
+}
+
+/// Add Corvid's look to a page that brings none of its own. A page with
+/// its own styling, or with no `head` to put a link in, is left exactly
+/// as it is.
+pub(crate) fn with_look(document: &mut String) {
+    if has_its_own_look(document) {
+        return;
+    }
+    if let Some(end) = document.find("</head>") {
+        document.insert_str(end, LOOK_LINK);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PageScripts {
     pub(super) events: Option<String>,

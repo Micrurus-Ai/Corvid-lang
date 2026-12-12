@@ -394,6 +394,27 @@ server notes:
 
 From the project directory, run `corvid serve src/main.cor --listen 127.0.0.1:8080`. Open `http://127.0.0.1:8080/` to see the page. Request `/api/status` to read the JSON string `"ready"`. An `html` handler returns a `String` and the server sends it as HTML. Use view helpers to escape text inserted into the page.
 
+### How a served page looks
+
+A page served by `corvid serve` has a look without any CSS in your program. The server adds one stylesheet, Corvid's own, to every HTML page that brings no styling of its own. It styles the plain elements `std:ui` emits: the page's width and type, headings, lists, tables, forms and their labels, buttons, and status messages. A `ui.section` is a part of the page under its heading, and a `ui.section` inside another is a card. Buttons are quiet text until the pointer or the keyboard is on them; the button of a form with fields is the one solid button. `ui.badge("Selected")` puts a small label on the card it is in. It follows the person's light or dark setting. There are no class names to learn.
+
+The pages Corvid makes around your application use the same stylesheet: the local sign-in page, the page that says you need to sign in, an action's error page, and the approvals page.
+
+To take the look over, pass your CSS to `ui.styled_page(language, title, css, content)`. Corvid's stylesheet is then left out, and the page is exactly what you wrote. A page with a `style` element anywhere in it, or one that links a stylesheet, is also left alone. `ui.styled_page(language, title, "", content)` is a page with no look at all.
+
+The stylesheet is served with the page. A page's HTML written to a file by a program and opened from disk has no look, because nothing serves the stylesheet; exporting a page with its look is planned.
+
+### Columns of cards
+
+`ui.card_columns(columns)` lays out columns of cards a person can move between, by dragging a card or with the card's own buttons. Each column is a `ui.section`, and each card is a `ui.section` inside its column. A move is announced in a status line under the columns. The board made by `corvid new board` is built from it, with no CSS or HTML in its source.
+
+```corvid-fragment
+columns: List<View> = []
+for column in [Planned, InProgress, Done]:
+    columns.append(ui.section("column-" + column_label(column), column_label(column), cards_in(column)))
+return ui.page_in_language("en", "Project board", [ui.h1("Project board"), ui.card_columns(columns)])
+```
+
 ## Package an interactive page
 
 Run `corvid new counter`. In the new project, put the server in `src/main.cor`.

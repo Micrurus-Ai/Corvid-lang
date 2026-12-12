@@ -97,9 +97,11 @@ pub(super) fn page(waiting: &[Waiting], reader: &str, csrf: Option<&str>, now_ms
         ));
     }
     let html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Approvals</title><style>body{{font:16px system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}}section{{border-top:1px solid #ccc;padding:.5rem 0}}h2{{font-size:1rem}}button{{font:inherit;padding:.3rem .8rem}}</style></head><body><h1>Approvals</h1><p>Signed in as {reader}.</p>{body}</body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Approvals</title></head><body><main><h1>Approvals</h1><p>Signed in as {reader}.</p>{body}</main></body></html>",
         reader = escape(reader),
     );
+    let mut html = html;
+    super::with_look(&mut html);
     (StatusCode::OK, Html(html)).into_response()
 }
 
@@ -125,10 +127,12 @@ pub(super) async fn decision_page(answer: Response, decided: &str) -> Response {
         ("This was not decided".to_string(), said.unwrap_or_else(|| status.canonical_reason().unwrap_or("refused").to_string()))
     };
     let html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><h1>{h}</h1><p>{d}</p><p><a href=\"/__approvals\">Back to approvals</a></p></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><p><a href=\"/__approvals\">Back to approvals</a></p></main></body></html>",
         h = escape(&heading),
         d = escape(&detail),
     );
+    let mut html = html;
+    super::with_look(&mut html);
     (status, Html(html)).into_response()
 }
 

@@ -108,7 +108,7 @@ action select_card(card: Int, by: Caller) -> Option<Card> requires permission("b
 calc card_panel(card: Card, can_edit: Bool, selected: Bool) -> View:
     controls = [ui.text(column_label(card.column) + ", position " + card.position.to_string())]
     if selected:
-        controls.append(ui.text("Selected"))
+        controls.append(ui.badge("Selected"))
     else:
         controls.append(View(button_for(select_card, card.id, "Select")))
     if can_edit:
@@ -190,27 +190,17 @@ agent board_page(by: Caller) -> String:
             if card.column == column:
                 cards.append(card_panel(card, by.permissions.contains("board.edit"), is_selected(card, screen.selected)))
         columns.append(ui.section("column-" + label.replace(" ", "-"), label, cards))
-    board = View("<div id=\"board-columns\">" + ui.fragment(columns).html + "</div>")
-    status = View("<p id=\"move-outcome\" role=\"status\"></p>")
-    behavior = View("<script type=\"module\" src=\"/target/wasm/project-board.js\"></script>")
-    layout = View("""<style>
-#board-columns { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(16rem,100%),1fr)); gap: 1rem; font: 1rem system-ui }
-#board-columns > section { border: 1px solid; padding: 1rem; min-height: 7rem }
-#board-columns section section { padding: .75rem; border: 1px solid; margin-block: .5rem }
-#board-columns [draggable=true] { cursor: grab }
-#board-columns [data-destination], #board-columns :focus-visible { outline: 3px solid Highlight; outline-offset: 2px }
-</style>""")
     activity = ui.activity_history("Activity")
-    parts = [layout, ui.text("Drag a card to a column or use its move buttons."), board, status]
+    parts = [ui.h1("Project board"), ui.text("Drag a card to a column or use its move buttons."), ui.card_columns(columns)]
     if by.permissions.contains("board.edit"):
-        parts.append(View(form_for(add_card, "Add card")))
-        parts.append(View(form_for(plan_goal, Goal("Launch the newsletter"), "Plan into cards")))
-        parts.append(View(form_for(ask, Ask("Move this one to Done"), "Ask the assistant")))
+        add = View(form_for(add_card, "Add card"))
+        plan = View(form_for(plan_goal, Goal("Launch the newsletter"), "Plan into cards"))
+        asked = View(form_for(ask, Ask("Move this one to Done"), "Ask the assistant"))
+        parts.append(ui.grid([add, plan, asked]))
         said = last_reply(Reply.get(by.id))
         if said != "":
             parts.append(ui.text(said))
     parts.append(activity)
-    parts.append(behavior)
     return ui.page_in_language("en", "Project board", parts)
 
 traces: none
