@@ -18,7 +18,8 @@ export default defineConfig({
   webServer: {
     // Serve the parent demo directory so `web/index.html` can import
     // `../target/wasm/refund_gate.js`.
-    command: "node static-server.mjs",
+    command: "node ../../../scripts/serve_static_files.mjs",
+    env: { ROOT: "..", PORT: "8765" },
     url: "http://127.0.0.1:8765/web/",
     reuseExistingServer: false,
     stdout: "pipe",

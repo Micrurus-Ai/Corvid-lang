@@ -66,7 +66,7 @@ Done 2026-12-11: the six are in `examples/` and run on every change; [what build
 | 5 | An assistant is given the screen as typed state, not screenshots | Done for what the server knows: the cards and the selected card. State that lives only in one tab is not built (item 53) |
 | 6 | Rename a field and every layer is pointed at | Works, tested |
 | 7 | The first run: a way to sign in where there was an error, form labels a person can read | Done: the printed steps work, a signed-out browser is sent to sign in, and labels read as words. A label the author declares is left (item 96) |
-| 8 | Try it without installing: the playground | Not built (item 48) |
+| 8 | Try it without installing: the playground | Built, not yet hosted: Corvid's checker answers in the page as the visitor types, with suggested edits it refuses. CI builds it and uses it in a headless browser. It checks a program and does not run it. Left: a recorded session for the opening example, the launch check's gate, and hosting, which waits for the owner (item 48) |
 
 ### 5. The demo and the measure
 
