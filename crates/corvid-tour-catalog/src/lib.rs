@@ -50,6 +50,155 @@ pub struct TryThis {
 
 pub const TOPICS: &[TourTopic] = &[
     TourTopic {
+        name: "application-surface",
+        title: "Define Once, Get Everything",
+        category: "The application surface",
+        pitch: "A Corvid backend describes its whole public interface as a machine-readable Application Contract — every public agent/prompt with its typed inputs and AI-native capabilities (streaming events, grounding, approvals, confidence, cost, latency), every exchanged type with its field refinements, typed error enums with @status codes, uploads, cursor pagination, and the identity providers with their guaranteed OAuth safe-defaults. From that ONE contract the compiler emits a standard OpenAPI 3.1 document, an AI-native `corvid-ai.json`, a universal `corvid dev` console, and typed client SDKs in TypeScript / Swift / Kotlin / Python (plus React hooks + a runnable frontend scaffold). Define the backend once; the frontend gets types, methods, streaming, auth, errors, and pagination for free, and no two platforms can disagree about a type's shape.",
+        spec: "docs/reference/inventions.md#the-application-surface",
+        roadmap: "Phase 51 application surface (51a-51r)",
+        test: "crates/corvid-abi/src/app_contract.rs + ts_client.rs + sdk_gen.rs + frontend_gen.rs + dev_console.rs generator tests",
+        non_scope: "Describes the AI-backend↔frontend boundary precisely enough that existing frontends consume it safely; it does not make Corvid a frontend language or design your app's UI.",
+        source: r#"public type Answer:
+    text: String
+    score: Int where between(0, 100)
+
+public type RefundError:
+    @status(404)
+    @ui(message: "We could not find this payment.")
+    | PaymentNotFound
+    | RefundWindowExpired(expired_at: String)
+
+identity app_users:
+    provider google
+    provider github
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    session:
+        lifetime: 24h
+        same_site: strict
+
+public agent classify(question: String) -> Answer:
+    return Answer(question, 90)
+
+public agent chat(message: String) -> Stream<String>:
+    return echo_stream(message)
+
+tool echo_stream(m: String) -> Stream<String>
+"#,
+        try_this: None,
+    },
+    TourTopic {
+        name: "tables",
+        title: "Typed Tables With Revision-Checked Writes",
+        category: "Executing I/O",
+        pitch: "A `table` is a record type stored in a database the program declares: a `database` block must name its engine, location and tables, because where data lives is a decision the source states. Rows come back as typed records, so a renamed column is a compile error at every read, and SQL text never appears in source. Every row carries a database-maintained `revision`; `Shelf.save(row)` writes only if the stored row still has the revision the row was read at, and a conflict comes back as a typed value holding the row stored now. A query such as `Shelf.where(s -> s.owner == owner).order_by(s -> s.title).take(10)` is a `List<Shelf>` run as one parameterized query, and a condition the database cannot run is a compile error. `corvid migrate plan` writes the migrations that create and change declared tables; a rename (`renamed from`) and a drop (`retired`) are declared, so the planner never mistakes one for the other or drops data silently. An `atomic:` block's writes commit together or not at all, and the compiler keeps out anything the database cannot undo. The tour declares a table and the agents that list, read and rename shelves.",
+        spec: "docs/reference/tables.md",
+        roadmap: "B09 typed persistence (P1 to P4, P7a, P7b)",
+        test: "crates/corvid-driver/tests/tables_e2e.rs + crates/corvid-driver/tests/tables_query.rs + crates/corvid-driver/tests/tables_atomic.rs + crates/corvid-cli/tests/tables_migrate.rs + crates/corvid-types/src/checker/tables.rs tests",
+        non_scope: "SQLite and Postgres through the interpreter only; comparisons inside JSON-stored columns, MySQL and the native target are later B09 slices; table operations replay from the trace.",
+        source: r#"database library:
+    engine: sqlite
+    location: env("LIBRARY_DATABASE")
+
+table Shelf:
+    key shelf: Int
+    owner: String
+    title: String
+
+agent shelves_of(owner: String) -> List<Shelf>:
+    return Shelf.where(s -> s.owner == owner).order_by(s -> s.title).take(10)
+
+agent rename(shelf_id: Int, title: String) -> String:
+    return match Shelf.get(shelf_id):
+        None -> "there is no such shelf"
+        Some(shelf) -> store(Shelf { title: title, ..shelf })
+
+agent store(renamed: Shelf) -> String:
+    return match Shelf.save(renamed):
+        Ok(saved) -> "saved revision " + saved.revision.to_string()
+        Err(current) -> "someone else changed the shelf first"
+"#,
+        try_this: None,
+    },
+    TourTopic {
+        name: "shared-actions",
+        title: "One Action for People and Assistants",
+        category: "Whole-application building",
+        pitch: "An action is declared once, with its typed input, who may call it, and whether an assistant is offered it. The page's form, a one-click button, the JSON API and an authorized assistant all use that one definition: `form_for(move_card, ...)` is checked against `MoveCard`, so renaming a field is an error at the form. `assistants: confirm` makes each assistant call wait for the person; `assistants: allow` lets it run inside the person's session or through a grant they made. `delegation: up_to 8 hours` caps how long a grant lasts, and a grant is always checked against the person's current authority, so it never exceeds what they may do.",
+        spec: "docs/proposals/shared-actions.md",
+        roadmap: "docs/backend-ai-roadmap.md",
+        test: "crates/corvid-cli/tests/serve_actions.rs",
+        non_scope: "Pending confirmations survive a grant's revocation until B11-4 drops them; `corvid act --server --token-file` and workers carrying a grant are B11-5; native builds refuse a program with a `Caller` parameter for now.",
+        source: r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+    delegation: up_to 8 hours
+
+type Column:
+    | Todo
+    | Done
+
+type MoveCard:
+    card: Int
+    to: Column
+    position: Int where between(0, 500)
+
+type Moved:
+    card: Int
+    position: Int
+
+action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):
+    assistants: allow "Move a card to another column."
+    return Moved(move.card, move.position)
+
+action archive_card(card: Int, by: Caller) -> Int requires permission("board.edit"):
+    assistants: confirm "Archive a card."
+    return card
+
+agent board_controls(card: Int) -> String:
+    move = form_for(move_card, MoveCard(card, Done, 0), "Move")
+    archive = button_for(archive_card, card, "Archive")
+    return move + archive
+"#,
+        try_this: None,
+    },
+    TourTopic {
+        name: "calc",
+        title: "Calcs the Compiler Runs",
+        category: "Verification",
+        pitch: "A `calc` only computes: it may call other calcs and pure builtins, and a tool, a prompt, an agent or an approval inside one is a compile error. Because it only computes, the compiler can run it. A calc called with constants is evaluated while compiling, by the interpreter that would run it, and a call that can never succeed is a compile error at the call. A calc that returns `Bool` can also be a field's rule, with a message for people: `sku: String where valid_sku else \"Use the format SKU-123456\"`. Every value of the field built in code satisfies the rule, and a constant that breaks it is a compile error.",
+        spec: "docs/proposals/pure-functions-as-a-headline.md",
+        roadmap: "docs/proposals/calc-refinements.md",
+        test: "crates/corvid-driver/tests/calcs_at_compile_time.rs",
+        non_scope: "A calc rule is enforced where the interpreter builds a value. Native code, values read from JSON, parameters and the browser refuse a calc rule by name until their slices land; none of them skips it. Names bound to constants are not followed at compile time.",
+        source: r#"calc valid_sku(s: String) -> Bool:
+    return s.starts_with("SKU-") and s.length() == 10
+
+calc share(total: Int, people: Int) -> Int:
+    return total / people
+
+type Order:
+    sku: String where valid_sku else "Use the format SKU-123456"
+    quantity: Int where between(1, 99)
+
+agent each_pays(total: Int) -> Int:
+    return share(total, 4)
+
+agent place(sku: String, quantity: Int) -> Order:
+    return Order(sku, quantity)
+"#,
+        try_this: Some(TryThis {
+            says: "Call a calc with constants that can never work; the compiler runs it and refuses the call before the program runs:",
+            input: "agent broke() -> Int:\n    return share(100, 0)\n",
+            shows: "E0269",
+        }),
+    },
+    TourTopic {
         name: "approve-gates",
         title: "Approve Before Dangerous",
         category: "Safety at compile time",
@@ -772,39 +921,6 @@ agent typed_path(text: String) -> Result<Int, String>:
         try_this: None,
     },
     TourTopic {
-        name: "tables",
-        title: "Typed Tables With Revision-Checked Writes",
-        category: "Executing I/O",
-        pitch: "A `table` is a record type stored in a database the program declares: a `database` block must name its engine, location and tables, because where data lives is a decision the source states. Rows come back as typed records, so a renamed column is a compile error at every read, and SQL text never appears in source. Every row carries a database-maintained `revision`; `Shelf.save(row)` writes only if the stored row still has the revision the row was read at, and a conflict comes back as a typed value holding the row stored now. A query such as `Shelf.where(s -> s.owner == owner).order_by(s -> s.title).take(10)` is a `List<Shelf>` run as one parameterized query, and a condition the database cannot run is a compile error. `corvid migrate plan` writes the migrations that create and change declared tables; a rename (`renamed from`) and a drop (`retired`) are declared, so the planner never mistakes one for the other or drops data silently. An `atomic:` block's writes commit together or not at all, and the compiler keeps out anything the database cannot undo. The tour declares a table and the agents that list, read and rename shelves.",
-        spec: "docs/reference/tables.md",
-        roadmap: "B09 typed persistence (P1 to P4, P7a, P7b)",
-        test: "crates/corvid-driver/tests/tables_e2e.rs + crates/corvid-driver/tests/tables_query.rs + crates/corvid-driver/tests/tables_atomic.rs + crates/corvid-cli/tests/tables_migrate.rs + crates/corvid-types/src/checker/tables.rs tests",
-        non_scope: "SQLite and Postgres through the interpreter only; comparisons inside JSON-stored columns, MySQL and the native target are later B09 slices; table operations replay from the trace.",
-        source: r#"database library:
-    engine: sqlite
-    location: env("LIBRARY_DATABASE")
-
-table Shelf:
-    key shelf: Int
-    owner: String
-    title: String
-
-agent shelves_of(owner: String) -> List<Shelf>:
-    return Shelf.where(s -> s.owner == owner).order_by(s -> s.title).take(10)
-
-agent rename(shelf_id: Int, title: String) -> String:
-    return match Shelf.get(shelf_id):
-        None -> "there is no such shelf"
-        Some(shelf) -> store(Shelf { title: title, ..shelf })
-
-agent store(renamed: Shelf) -> String:
-    return match Shelf.save(renamed):
-        Ok(saved) -> "saved revision " + saved.revision.to_string()
-        Err(current) -> "someone else changed the shelf first"
-"#,
-        try_this: None,
-    },
-    TourTopic {
         name: "sqlite",
         title: "Executing SQLite Surface",
         category: "Executing I/O",
@@ -854,45 +970,6 @@ agent status_of(url: String) -> Int uses http_read:
     return match page(url):
         Ok(answer) -> answer.status()
         Err(e) -> 0
-"#,
-        try_this: None,
-    },
-    TourTopic {
-        name: "application-surface",
-        title: "Define Once, Get Everything",
-        category: "The application surface",
-        pitch: "A Corvid backend describes its whole public interface as a machine-readable Application Contract — every public agent/prompt with its typed inputs and AI-native capabilities (streaming events, grounding, approvals, confidence, cost, latency), every exchanged type with its field refinements, typed error enums with @status codes, uploads, cursor pagination, and the identity providers with their guaranteed OAuth safe-defaults. From that ONE contract the compiler emits a standard OpenAPI 3.1 document, an AI-native `corvid-ai.json`, a universal `corvid dev` console, and typed client SDKs in TypeScript / Swift / Kotlin / Python (plus React hooks + a runnable frontend scaffold). Define the backend once; the frontend gets types, methods, streaming, auth, errors, and pagination for free, and no two platforms can disagree about a type's shape.",
-        spec: "docs/reference/inventions.md#the-application-surface",
-        roadmap: "Phase 51 application surface (51a-51r)",
-        test: "crates/corvid-abi/src/app_contract.rs + ts_client.rs + sdk_gen.rs + frontend_gen.rs + dev_console.rs generator tests",
-        non_scope: "Describes the AI-backend↔frontend boundary precisely enough that existing frontends consume it safely; it does not make Corvid a frontend language or design your app's UI.",
-        source: r#"public type Answer:
-    text: String
-    score: Int where between(0, 100)
-
-public type RefundError:
-    @status(404)
-    @ui(message: "We could not find this payment.")
-    | PaymentNotFound
-    | RefundWindowExpired(expired_at: String)
-
-identity app_users:
-    provider google
-    provider github
-    provisioning:
-        first_login: open
-        tenant: fixed("public")
-    session:
-        lifetime: 24h
-        same_site: strict
-
-public agent classify(question: String) -> Answer:
-    return Answer(question, 90)
-
-public agent chat(message: String) -> Stream<String>:
-    return echo_stream(message)
-
-tool echo_stream(m: String) -> Stream<String>
 "#,
         try_this: None,
     },
@@ -1109,52 +1186,6 @@ agent ship(order: String) -> Job uses http_write:
         try_this: None,
     },
     TourTopic {
-        name: "shared-actions",
-        title: "One Action for People and Assistants",
-        category: "Whole-application building",
-        pitch: "An action is declared once, with its typed input, who may call it, and whether an assistant is offered it. The page's form, a one-click button, the JSON API and an authorized assistant all use that one definition: `form_for(move_card, ...)` is checked against `MoveCard`, so renaming a field is an error at the form. `assistants: confirm` makes each assistant call wait for the person; `assistants: allow` lets it run inside the person's session or through a grant they made. `delegation: up_to 8 hours` caps how long a grant lasts, and a grant is always checked against the person's current authority, so it never exceeds what they may do.",
-        spec: "docs/proposals/shared-actions.md",
-        roadmap: "docs/backend-ai-roadmap.md",
-        test: "crates/corvid-cli/tests/serve_actions.rs",
-        non_scope: "Pending confirmations survive a grant's revocation until B11-4 drops them; `corvid act --server --token-file` and workers carrying a grant are B11-5; native builds refuse a program with a `Caller` parameter for now.",
-        source: r#"identity users:
-    provider google
-    provisioning:
-        first_login: open
-        tenant: fixed("public")
-    roles:
-        editor: "board.edit"
-    delegation: up_to 8 hours
-
-type Column:
-    | Todo
-    | Done
-
-type MoveCard:
-    card: Int
-    to: Column
-    position: Int where between(0, 500)
-
-type Moved:
-    card: Int
-    position: Int
-
-action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):
-    assistants: allow "Move a card to another column."
-    return Moved(move.card, move.position)
-
-action archive_card(card: Int, by: Caller) -> Int requires permission("board.edit"):
-    assistants: confirm "Archive a card."
-    return card
-
-agent board_controls(card: Int) -> String:
-    move = form_for(move_card, MoveCard(card, Done, 0), "Move")
-    archive = button_for(archive_card, card, "Archive")
-    return move + archive
-"#,
-        try_this: None,
-    },
-    TourTopic {
         name: "agent-graph",
         title: "The Agent Graph, Drawn from the Code",
         category: "Verification",
@@ -1221,37 +1252,6 @@ agent score_some(count: Int where between(1, 10)) -> List<Int>:
         score("lead " + n.to_string())
 "#,
         try_this: None,
-    },
-    TourTopic {
-        name: "calc",
-        title: "Calcs the Compiler Runs",
-        category: "Verification",
-        pitch: "A `calc` only computes: it may call other calcs and pure builtins, and a tool, a prompt, an agent or an approval inside one is a compile error. Because it only computes, the compiler can run it. A calc called with constants is evaluated while compiling, by the interpreter that would run it, and a call that can never succeed is a compile error at the call. A calc that returns `Bool` can also be a field's rule, with a message for people: `sku: String where valid_sku else \"Use the format SKU-123456\"`. Every value of the field built in code satisfies the rule, and a constant that breaks it is a compile error.",
-        spec: "docs/proposals/pure-functions-as-a-headline.md",
-        roadmap: "docs/proposals/calc-refinements.md",
-        test: "crates/corvid-driver/tests/calcs_at_compile_time.rs",
-        non_scope: "A calc rule is enforced where the interpreter builds a value. Native code, values read from JSON, parameters and the browser refuse a calc rule by name until their slices land; none of them skips it. Names bound to constants are not followed at compile time.",
-        source: r#"calc valid_sku(s: String) -> Bool:
-    return s.starts_with("SKU-") and s.length() == 10
-
-calc share(total: Int, people: Int) -> Int:
-    return total / people
-
-type Order:
-    sku: String where valid_sku else "Use the format SKU-123456"
-    quantity: Int where between(1, 99)
-
-agent each_pays(total: Int) -> Int:
-    return share(total, 4)
-
-agent place(sku: String, quantity: Int) -> Order:
-    return Order(sku, quantity)
-"#,
-        try_this: Some(TryThis {
-            says: "Call a calc with constants that can never work; the compiler runs it and refuses the call before the program runs:",
-            input: "agent broke() -> Int:\n    return share(100, 0)\n",
-            shows: "E0269",
-        }),
     },
     TourTopic {
         name: "compiler-questions",
@@ -1491,4 +1491,31 @@ agent sort_overnight(tickets: List<String>) -> Int:
 /// Look up a topic by its stable kebab-case `name`.
 pub fn find_topic(name: &str) -> Option<&'static TourTopic> {
     TOPICS.iter().find(|topic| topic.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tour, and the playground that shows its topics, open on
+    /// building an application: its surface, its tables, an action shared
+    /// by people and assistants, and a pure calculation. Approval is one
+    /// topic among the rest, not the first thing a visitor meets
+    /// (market readiness, item 106).
+    #[test]
+    fn the_tour_opens_on_building_an_application() {
+        let opening: Vec<&str> = TOPICS.iter().take(4).map(|topic| topic.name).collect();
+        assert_eq!(opening, ["application-surface", "tables", "shared-actions", "calc"]);
+        assert!(TOPICS.iter().take(4).all(|topic| topic.category != "Safety at compile time"));
+        assert!(find_topic("approve-gates").is_some(), "the approval topic is still in the tour");
+    }
+
+    #[test]
+    fn every_topic_has_its_own_name() {
+        let mut names: Vec<&str> = TOPICS.iter().map(|topic| topic.name).collect();
+        names.sort_unstable();
+        let before = names.len();
+        names.dedup();
+        assert_eq!(names.len(), before, "two topics share a name");
+    }
 }
