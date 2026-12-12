@@ -41,12 +41,13 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
     } else if web {
         std::fs::write(root.join("src/main.cor"), include_str!("web_starter.cor"))?;
     }
-    // The board starter calls no model, so the AI starter's recorded
-    // answers would only puzzle someone reading the project. The web
-    // starter keeps them: its page shows the same AI step, answered from
-    // them with no account or key (first run without an API key, F3b).
+    // Each starter keeps the recorded answers its own program asks for, so
+    // its AI step runs with no account or key (first run without an API
+    // key, F3b). The board plans one goal into cards; the AI starter's
+    // summary would only puzzle someone reading the project.
     if board {
-        drop_recorded_answers(&root)?;
+        std::fs::remove_file(root.join("answers/summarize.jsonl")).context("remove the AI starter's recorded answer")?;
+        std::fs::write(root.join("answers/plan.jsonl"), include_str!("../../../../examples/project_board/answers/plan.jsonl"))?;
     }
     println!("created new Corvid project at `{}`", root.display());
     println!("\nNext steps:");
@@ -73,30 +74,6 @@ Then open http://127.0.0.1:8080/auth/dev, type a name and tick `editor`.");
         println!("  corvid run src/python_tools_example.cor \"Hello\"");
     }
     Ok(0)
-}
-
-/// Removes the AI starter's recorded answers from a starter that calls no
-/// model: its `answers/` folder and the `[models]` table in `corvid.toml`.
-fn drop_recorded_answers(root: &Path) -> Result<()> {
-    let answers = root.join("answers");
-    if answers.is_dir() {
-        std::fs::remove_dir_all(&answers).with_context(|| format!("remove `{}`", answers.display()))?;
-    }
-    let config = root.join("corvid.toml");
-    let text = std::fs::read_to_string(&config)?;
-    let kept = match text.find("
-[models]") {
-        Some(start) => {
-            let rest = &text[start + 1..];
-            let end = rest[1..].find("
-[").map(|next| start + 1 + next + 2).unwrap_or(text.len());
-            format!("{}{}", &text[..start + 1], &text[end..])
-        }
-        None => text,
-    };
-    std::fs::write(&config, kept.trim_end().to_string() + "
-")?;
-    Ok(())
 }
 
 pub(crate) fn cmd_check(file: &Path) -> Result<u8> {
