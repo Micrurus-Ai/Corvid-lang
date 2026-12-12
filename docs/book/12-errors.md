@@ -216,10 +216,10 @@ which one occurred (compiled in CI). The stdlib's `Result<_,
 String>` convention predates these and migrates surface-by-surface.
 
 ```corvid
-type RefundError:
-    | InvalidAmount(amount: Float)
-    | CustomerNotFound(id: String)
-    | OverDailyLimit
+choice RefundError:
+    InvalidAmount(amount: Float)
+    CustomerNotFound(id: String)
+    OverDailyLimit
 
 agent refund_check(amount: Float) -> Result<Float, RefundError>:
     if amount <= 0.0:

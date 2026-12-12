@@ -10,10 +10,10 @@ order. It is **exhaustiveness-checked** — the compiler refuses a sum
 match that doesn't cover every variant (or carry a catch-all).
 
 ```corvid
-type Status:
-    | Pending
-    | Approved(approver: String)
-    | Denied(reason: String, code: Int)
+choice Status:
+    Pending
+    Approved(approver: String)
+    Denied(reason: String, code: Int)
 
 agent describe(s: Status) -> String:
     return match s:
@@ -25,10 +25,10 @@ agent describe(s: Status) -> String:
 ## Patterns
 
 ```corvid
-type Status:
-    | Pending
-    | Approved(approver: String)
-    | Denied(reason: String, code: Int)
+choice Status:
+    Pending
+    Approved(approver: String)
+    Denied(reason: String, code: Int)
 
 type Claim:
     urgent: Bool
@@ -70,10 +70,10 @@ Guarded arms never count toward exhaustiveness — a guard can fail.
 This block is compiled in CI and pinned to KEEP failing:
 
 ```corvid-error E0401
-type Status:
-    | Pending
-    | Approved(approver: String)
-    | Denied(reason: String)
+choice Status:
+    Pending
+    Approved(approver: String)
+    Denied(reason: String)
 
 agent main(s: Status) -> String:
     return match s:

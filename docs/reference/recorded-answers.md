@@ -69,10 +69,10 @@ The message is the same from `corvid run`, `corvid test`, `corvid serve` and a n
 A running application meets questions you did not record: a help desk gets a ticket nobody has seen. For a project that answers from recorded answers, the recordings are its model, so a question outside them is a model that could not answer, and [`try ... else`](../book/12-errors.md#falling-back-when-the-outside-world-fails) catches it:
 
 ```corvid
-type Priority:
-    | Low
-    | Normal
-    | Urgent
+choice Priority:
+    Low
+    Normal
+    Urgent
 
 prompt triage(message: String) -> Priority:
     "Label this ticket Low, Normal or Urgent: {message}"

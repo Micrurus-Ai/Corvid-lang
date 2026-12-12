@@ -101,7 +101,7 @@ types below, as their exact text: tools, prompts, routes, stores,
 `to_json` and `from_json`. OpenAPI publishes `format: date-time` and
 `format: duration`, a prompt's schema tells the model which format to
 use, and the TypeScript client and the SDKs hold the text as a string.
-Table columns of these types wait for B09 to map their storage.
+A table column can hold any of these types; the [tables reference](../tables.md) says how each is stored and compared.
 
 Durations, instants, zones and zoned times run the same in native
 builds. Native code holds each as its canonical text, the same text

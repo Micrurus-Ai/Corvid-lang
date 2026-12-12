@@ -843,9 +843,9 @@ path.
 type Repo:
     name: String
 
-type GithubError:
-    | NotFound
-    | Other(reason: String)
+choice GithubError:
+    NotFound
+    Other(reason: String)
 
 effect http_read:
     data: external

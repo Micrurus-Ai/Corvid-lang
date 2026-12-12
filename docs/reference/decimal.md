@@ -75,6 +75,7 @@ Rounding to more places pads with zeros, so `2.5` rounded with `round_half_even(
 
 | Call | Result |
 | --- | --- |
+| `text.parse_decimal()` on a `String` | `Result<Decimal, String>`: reads text that arrives at run time, as described above |
 | `n.to_decimal()` on an `Int` | exact |
 | `x.to_decimal()` on a `Float` | the shortest decimal that reads back as the same Float, the digits `to_string` shows, so `0.1.to_decimal()` is `0.1`; traps on NaN and infinity |
 | `d.to_float()` | the nearest Float; the one lossy conversion |

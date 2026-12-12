@@ -348,19 +348,18 @@ that are themselves `@grounded_pure`.
 
 ## Named unwrap methods
 
-> **Planned — rides the builtin-method machinery (slice 45c).** The
-> named consumption methods (`unwrap_with_citation()`, `value()`,
-> `unwrap_discarding_sources()`) are designed so every provenance
-> drop is explicit and audit-visible, but method calls on built-in
-> types are not implemented yet. Today the only unwrap is the silent
-> legacy coercion described above — which is exactly why
-> `@grounded_pure` exists as the strict boundary until the named
-> methods land.
+`g.unwrap_discarding_sources()` is built: it gives the bare value and
+drops its sources, and it is the one method that does. A program cannot
+yet read a grounded value's sources, for example to write "from note 1"
+on a page; they reach a caller as JSON.
+
+> **Planned.** Two more named methods are designed so that every way of
+> leaving `Grounded` is explicit. Reading the sources as a value is
+> planned too, and has no spelling yet.
 
 ```corvid-planned
 g.unwrap_with_citation()         # String including the citation marker
 g.value()                        # bare T, but the trace records the unwrap
-g.unwrap_discarding_sources()    # bare T, audit log records the discard
 ```
 
 ## Why this is the moat

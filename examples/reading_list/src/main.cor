@@ -25,9 +25,9 @@ public type Reading:
 public type Search:
     term: String
 
-public type SearchResult:
-    | Matches(readings: List<Reading>)
-    | Unavailable
+public choice SearchResult:
+    Matches(readings: List<Reading>)
+    Unavailable
 
 choice Action:
     Lookup(shelf: Int)

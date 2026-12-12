@@ -405,10 +405,10 @@ A typed prompt routed to a local model can only answer a value of its type. At e
 ```corvid-fragment
 import model "models/qwen2.5-0.5b-instruct-q4_k_m.gguf" as local_chat effects: local_inference
 
-type Tone:
-    | Warm
-    | Neutral
-    | Harsh
+choice Tone:
+    Warm
+    Neutral
+    Harsh
 
 type Review:
     summary: String
@@ -1085,8 +1085,8 @@ effect http_read:
 -->
 
 ```corvid in http-read
-type FetchError:
-    | Unreachable(reason: String)
+choice FetchError:
+    Unreachable(reason: String)
 
 connector web:
     hosts: allowed_hosts
@@ -1457,9 +1457,9 @@ Declare an external API in source as a `connector` — base URL, `secret(...)` c
 type Repo:
     name: String
 
-type GithubError:
-    | NotFound
-    | Other(reason: String)
+choice GithubError:
+    NotFound
+    Other(reason: String)
 
 effect http_read:
     data: external
