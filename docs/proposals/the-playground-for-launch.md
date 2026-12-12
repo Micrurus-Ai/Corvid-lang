@@ -38,7 +38,7 @@ What option A is, as built:
 
 - **The checker answers as the visitor types.** Unchanged.
 - **"Try this" buttons.** An example may carry suggested edits. One press makes the edit and the checker answers: add a card to a column that does not exist, return text where a number is promised, rename a field other code reads. A test holds that each edit is refused with the words it promises. This shows the checker without the visitor knowing what to type.
-- **A recorded run only where there is one.** For an example that does something when run, starting with the opening task board, a test records a short real session and the page shows it, labelled as recorded. Not built yet.
+- **A recorded run only where there is one.** For an example that does something when run, starting with the opening task board, the catalog holds a short session (each request and the reply to it), a test serves the example and fails if any reply differs, and the page shows it labelled as recorded. Built 2026-12-12 for the opening example. The page shows it only beside the example as written; once the text is edited it is hidden, because it is not a run of the edit.
 
 The owner was told of the correction on 2026-12-11.
 
@@ -54,8 +54,8 @@ This changes what item 48 and spotlight 8 promise ("runs" becomes "checks, and s
 ## Then, if A is accepted
 
 5. **The page**: static files in this repository (`web/playground/`), with no framework and no server of its own. An example list, a text box, the checker's answer under it, the recorded output beside it. *Built 2026-12-11 without the recorded output, because options A, B and D all need the rest: `scripts/build_playground.sh` puts it together and CI keeps it as an artifact. It has to be served, not opened from disk: a browser does not load modules from a `file:` address.*
-6. **Suggested edits, and a recorded session where an example runs.** *Suggested edits built 2026-12-11 for the opening example: `SuggestedEdit` in the tour catalog, a button for each on the page, and a link form (`?example=NAME&edit=N`) that opens the page with one made. The recorded session is not built.*
-7. **A real launch-check gate**: load the page headless, pick every example, and require a clean check for each, and each suggested edit refused. The waiver is removed.
+6. **Suggested edits, and a recorded session where an example runs.** *Suggested edits built 2026-12-11 for the opening example: `SuggestedEdit` in the tour catalog, a button for each on the page, and a link form (`?example=NAME&edit=N`) that opens the page with one made. The recorded session was built 2026-12-12: `RecordedSession` in the tour catalog, held to the running program by `the_opening_example_runs_as_recorded`.*
+7. **A real launch-check gate**: load the page headless, pick every example, and require a clean check for each, and each suggested edit refused. The waiver is removed. *Built 2026-12-12: the gate builds the playground, checks every example and edit through the bindings, and uses the page in a headless browser.*
 8. **Hosting**, which is one more owner decision: the page is static files, so it can sit beside the installer on the existing Cloudflare Worker, or on any static host. The README links to it once it is live.
 
 ## Across the tiers

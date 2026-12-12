@@ -116,6 +116,26 @@ test("a suggested edit is refused, and can be put back", async ({ page }) => {
   expect(broken).toEqual([]);
 });
 
+test("the recorded run is beside the example as written, and never beside an edit", async ({ page }) => {
+  await open(page);
+  const run = page.locator("#run");
+  await expect(run).toBeVisible();
+  await expect(page.locator("#recorded")).toContainText("Recorded");
+  expect(await page.locator("#steps li").count()).toBeGreaterThanOrEqual(3);
+  await expect(page.locator("#steps li").first()).toContainText("GET /cards");
+
+  await suggested(page).first().click();
+  await expect(run).toBeHidden();
+  await page.locator("#edits button.back").click();
+  await expect(run).toBeVisible();
+
+  await source(page).pressSequentially(" ");
+  await expect(run).toBeHidden();
+
+  await open(page, "/?example=calc");
+  await expect(page.locator("#run")).toBeHidden();
+});
+
 test("the search box narrows the list, and pressing an example opens it", async ({ page }) => {
   await open(page);
   const all = await page.locator("#example button").count();
