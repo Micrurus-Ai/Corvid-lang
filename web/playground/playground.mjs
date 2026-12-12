@@ -3,7 +3,7 @@
 // The checker runs in this page (WebAssembly). Nothing typed here is sent
 // anywhere. It checks a program; it does not run it.
 import init, { check, listExamples } from "./corvid_browser.js";
-import { describe, examplesByCategory, linesToShow, openingExample, standing, withNames } from "./core.mjs";
+import { asked, describe, examplesByCategory, linesToShow, standing, withEdit, withNames } from "./core.mjs";
 
 const picker = document.getElementById("example");
 const source = document.getElementById("source");
@@ -11,6 +11,7 @@ const pitch = document.getElementById("pitch");
 const summary = document.getElementById("summary");
 const problems = document.getElementById("problems");
 const where = document.getElementById("standing");
+const edits = document.getElementById("edits");
 
 let catalog = { examples: [] };
 let current = null;
@@ -29,6 +30,28 @@ function show(example) {
       return name;
     }),
   );
+  // One button per suggested edit, and one to put the example back.
+  const offered = (example.edits ?? []).map((edit) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = edit.says;
+    button.addEventListener("click", () => {
+      const changed = withEdit(example, edit);
+      if (changed === null) return;
+      source.value = changed;
+      answer();
+    });
+    return button;
+  });
+  if (offered.length > 0) {
+    const back = document.createElement("button");
+    back.type = "button";
+    back.textContent = "Put it back";
+    back.addEventListener("click", () => show(example));
+    edits.replaceChildren("Try this: ", ...offered, back);
+  } else {
+    edits.replaceChildren();
+  }
   answer();
 }
 
@@ -77,8 +100,16 @@ async function start() {
     clearTimeout(pending);
     pending = setTimeout(answer, 150);
   });
-  const first = openingExample(catalog);
-  if (first) show(first);
+  // A link may name an example and one of its suggested edits.
+  const { example, edit } = asked(catalog, window.location.search);
+  if (example) show(example);
+  if (example && edit) {
+    const changed = withEdit(example, edit);
+    if (changed !== null) {
+      source.value = changed;
+      answer();
+    }
+  }
   document.body.dataset.ready = "true";
 }
 

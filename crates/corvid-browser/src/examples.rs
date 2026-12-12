@@ -68,6 +68,9 @@ pub struct ExampleMeta {
     /// split land wasm execution; tier 2 gets encoded when there
     /// is actually a distinction to draw.
     pub tier: u8,
+    /// Changes to the program the checker refuses, each offered as one
+    /// press. Empty for an example that has none.
+    pub edits: &'static [corvid_tour_catalog::SuggestedEdit],
 }
 
 /// Return the full curated examples catalog for the picker.
@@ -85,6 +88,7 @@ pub fn list_examples() -> ExampleCatalog {
                 spec_path: topic.spec,
                 non_scope: topic.non_scope,
                 tier: 1,
+                edits: corvid_tour_catalog::suggested_edits(topic.name),
             })
             .collect(),
     }
@@ -182,6 +186,29 @@ mod tests {
             })
             .collect();
         assert!(failing.is_empty(), "{} examples do not check clean:\n{}", failing.len(), failing.join("\n"));
+    }
+
+    /// Each suggested edit does what it says: the changed program is
+    /// refused, and the checker's answer contains the words promised. An
+    /// edit the checker accepted would teach a visitor nothing.
+    #[test]
+    fn every_suggested_edit_is_refused_with_the_words_it_promises() {
+        let mut edits = 0;
+        for example in list_examples().examples {
+            for edit in example.edits {
+                edits += 1;
+                let changed = example.source.replacen(edit.find, edit.replace, 1);
+                let errors: Vec<String> = crate::check(&changed)
+                    .diagnostics
+                    .into_iter()
+                    .filter(|d| matches!(d.severity, Severity::Error))
+                    .map(|d| d.message)
+                    .collect();
+                assert!(!errors.is_empty(), "`{}` on `{}` is accepted", edit.says, example.name);
+                assert!(errors.iter().any(|message| message.contains(edit.shows)), "`{}` on `{}` says {errors:#?}, not `{}`", edit.says, example.name, edit.shows);
+            }
+        }
+        assert!(edits > 0, "no example offers an edit");
     }
 
     #[test]

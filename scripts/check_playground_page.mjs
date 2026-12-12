@@ -55,8 +55,34 @@ expect(JSON.stringify(named.map((part) => [part.text, part.name])) === JSON.stri
 expect(core.linesToShow(opening.source) === opening.source.split("\n").length + 1, "the opening program does not fit the box");
 expect(core.linesToShow("x\n".repeat(500)) === 48 && core.linesToShow("") === 8, "the box's height is not kept within reason");
 
+// Each suggested edit, made as the page makes it, is refused with the
+// words it promises; an edit whose text is not there changes nothing.
+let pressed = 0;
+for (const example of catalog.examples) {
+  for (const edit of example.edits ?? []) {
+    pressed += 1;
+    const changed = core.withEdit(example, edit);
+    expect(changed !== null && changed !== example.source, `\`${edit.says}\` changes nothing in \`${example.name}\``);
+    const said = core.describe(bindings.check(changed ?? ""));
+    expect(!said.ok && said.problems.some((problem) => problem.message.includes(edit.shows)), `\`${edit.says}\` reads "${said.summary}": ${JSON.stringify(said.problems.map((p) => p.message))}`);
+    expect(core.standing(example, changed ?? "").includes("it is not run here"), `\`${edit.says}\` is not described as an edit`);
+  }
+}
+expect(pressed >= 3 && (opening.edits ?? []).length >= 3, `the opening example offers ${(opening.edits ?? []).length} edits`);
+expect(core.withEdit(opening, { find: "no such text", replace: "x" }) === null, "an edit with nothing to replace still changed the program");
+
+// A link opens an example, and one of its edits; anything unknown opens the page as usual.
+const linked = core.asked(catalog, "?example=tables");
+expect(linked.example?.name === "tables" && linked.edit === null, `?example=tables opens ${linked.example?.name}`);
+const withAnEdit = core.asked(catalog, "?example=a-small-application&edit=2");
+expect(withAnEdit.edit?.says === opening.edits[1].says, `&edit=2 picks ${withAnEdit.edit?.says}`);
+for (const search of ["", "?example=no-such-example", "?edit=99", "?edit=zero"]) {
+  const plain = core.asked(catalog, search);
+  expect(plain.example?.name === opening.name && plain.edit === null, `\`${search}\` does not open the page as usual`);
+}
+
 const index = await readFile(path.resolve(dir, "index.html"), "utf8");
-for (const id of ["example", "source", "pitch", "summary", "problems", "standing"]) {
+for (const id of ["example", "source", "pitch", "edits", "summary", "problems", "standing"]) {
   expect(index.includes(`id="${id}"`), `the page has no element \`${id}\``);
 }
 expect(index.includes("It does not run it"), "the page does not say that it checks and does not run");

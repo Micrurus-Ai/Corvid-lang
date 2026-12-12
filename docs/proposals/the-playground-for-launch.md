@@ -1,6 +1,6 @@
 # The playground for launch
 
-Status: proposed 2026-12-11. One decision in it is the owner's (see "The decision"). [Launch plan](../launch/launch-plan.md), spotlight 8; market readiness item 48.
+Status: option A accepted by the owner 2026-12-11, and corrected the same day (see "A correction"). [Launch plan](../launch/launch-plan.md), spotlight 8; market readiness item 48.
 
 ## What the launch wants
 
@@ -30,6 +30,18 @@ Running the examples in the browser is three months away. The launch can have on
 
 What A must never do: present recorded output as if the visitor's edited program produced it.
 
+### A correction
+
+Option A was described above as showing, beside each example, the output it printed when the test suite ran it. That was wrong for most examples, and I found it only when I went to build it: the examples are the tour's topics, which are loaded into a prompt for a reader to try. Most declare things and print nothing, and no test "runs" them.
+
+What option A is, as built:
+
+- **The checker answers as the visitor types.** Unchanged.
+- **"Try this" buttons.** An example may carry suggested edits. One press makes the edit and the checker answers: add a card to a column that does not exist, return text where a number is promised, rename a field other code reads. A test holds that each edit is refused with the words it promises. This shows the checker without the visitor knowing what to type.
+- **A recorded run only where there is one.** For an example that does something when run, starting with the opening task board, a test records a short real session and the page shows it, labelled as recorded. Not built yet.
+
+The owner was told of the correction on 2026-12-11.
+
 This changes what item 48 and spotlight 8 promise ("runs" becomes "checks, and shows a recorded run"), so it is the owner's to accept. Until then, only work that A, and B after it, both need is built.
 
 ## What is built first, under either choice
@@ -42,8 +54,8 @@ This changes what item 48 and spotlight 8 promise ("runs" becomes "checks, and s
 ## Then, if A is accepted
 
 5. **The page**: static files in this repository (`web/playground/`), with no framework and no server of its own. An example list, a text box, the checker's answer under it, the recorded output beside it. *Built 2026-12-11 without the recorded output, because options A, B and D all need the rest: `scripts/build_playground.sh` puts it together and CI keeps it as an artifact. It has to be served, not opened from disk: a browser does not load modules from a `file:` address.*
-6. **Recorded output for each example**, written by the test that already runs every tour topic, and checked on every change so it cannot go stale.
-7. **A real launch-check gate**: load the page headless, pick every example, and require a clean check and a recorded output for each. The waiver is removed.
+6. **Suggested edits, and a recorded session where an example runs.** *Suggested edits built 2026-12-11 for the opening example: `SuggestedEdit` in the tour catalog, a button for each on the page, and a link form (`?example=NAME&edit=N`) that opens the page with one made. The recorded session is not built.*
+7. **A real launch-check gate**: load the page headless, pick every example, and require a clean check for each, and each suggested edit refused. The waiver is removed.
 8. **Hosting**, which is one more owner decision: the page is static files, so it can sit beside the installer on the existing Cloudflare Worker, or on any static host. The README links to it once it is live.
 
 ## Across the tiers
