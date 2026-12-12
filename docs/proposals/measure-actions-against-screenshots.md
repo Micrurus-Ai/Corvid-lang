@@ -1,6 +1,6 @@
 # Measure an assistant using declared actions against one using screenshots
 
-Status: proposed 2026-12-12. Nothing here has been run against a model. [Launch plan](../launch/launch-plan.md), step 5; market readiness item 108. The owner decided on 2026-12-11 that it is measured before launch, with one model for both arms, a small hard spending limit and one pilot run first. The model and the exact limit are confirmed by the owner before the first billed call.
+Status: proposed 2026-12-12; the scripted harness (slice 1) is built. Nothing here has been run against a model. [Launch plan](../launch/launch-plan.md), step 5; market readiness item 108. The owner decided on 2026-12-11 that it is measured before launch, with one model for both arms, a small hard spending limit and one pilot run first. The model and the exact limit are confirmed by the owner before the first billed call.
 
 ## What is being measured
 
@@ -24,7 +24,7 @@ Three, from one step to several:
 
 1. **Move one card.** "Move the card 'Write the first issue' to Done."
 2. **Act on what is selected.** A card is selected first. "Move the card I have selected to In progress." This needs the screen's state: which card is selected.
-3. **Several moves.** "Move every card in Planned to In progress." Four cards.
+3. **Several moves.** "Move every card in Planned to In progress." Five cards: the one the board starts with and the four the starter's goal is planned into.
 
 After each run the harness reads the cards from the database and checks the result exactly: the named cards are in the named column and no other card moved. A run that stops, runs out of steps or leaves the board wrong is a failure, and is counted.
 
@@ -74,7 +74,7 @@ This is the measurement of the cross-tier claim itself: the backend's action, de
 
 ## Slices
 
-1. The harness with `--scripted` for both arms, the result check, the logs and the report, tested in CI. No model call.
+1. The harness with `--scripted` for both arms, the result check, the logs and the report, tested in CI. No model call. *Built 2026-12-12.*
 2. The model in both arms, the price table and the limit. Tested with a stand-in for the provider that answers as the script does and reports token counts, so the limit is shown to stop a run. Still no billed call.
 3. The pilot, after the owner confirms the model and the limit.
 4. The measure, after the owner sees the pilot's cost. The results are committed; the README and the launch post may then quote them.

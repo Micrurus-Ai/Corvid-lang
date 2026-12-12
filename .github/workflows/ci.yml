@@ -601,6 +601,18 @@ jobs:
           cargo build -q -p corvid-cli --bin corvid
           python3 scripts/verify_declared_screen_state.py --cli target/debug/corvid --http-only
 
+      # The measure of an assistant using the board's actions against one
+      # using screenshots, with a fixed script in the model's place: the
+      # board is served, its tools are listed and called, a browser is
+      # driven, and each result is checked. No model is called.
+      - name: The measure's own rules
+        run: python3 scripts/test_measure_actions_against_screenshots.py
+      - name: The measure runs both arms on a served board, scripted
+        run: |
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install --with-deps chromium
+          python3 scripts/measure_actions_against_screenshots.py --cli target/debug/corvid --scripted
+
       - name: Core semantics registry + doc drift gate
         run: |
           cargo test -p corvid-guarantees
