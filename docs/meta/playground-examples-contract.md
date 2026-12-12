@@ -157,6 +157,23 @@ interface ExampleMeta {
   spec_path: string;     // docs link, e.g. "docs/internals/effect-spec/03-typing-rules.md"
   non_scope: string;     // what the demo deliberately does not prove
   tier: 1 | 2;           // 1 = typecheck-demo-only, 2 = needs execution
+  edits: SuggestedEdit[];           // changes the checker refuses, one press each; [] when none
+  session: RecordedSession | null;  // what the program did when run as written; null when none
+}
+
+interface SuggestedEdit {
+  says: string;          // what the change is
+  find: string;          // text that occurs once in `source`
+  replace: string;       // what replaces it
+  shows: string;         // words the checker's answer contains
+}
+
+// A recording of the example as written, held to the running program by
+// a test. It is never the result of a visitor's edit: show it only while
+// the text is still `source`.
+interface RecordedSession {
+  answers: { prompt: string; asked: string; answer: string }[];  // model answers it ran on
+  steps: { says: string; method: string; path: string; sends: string; status: number; replies: string }[];
 }
 ```
 

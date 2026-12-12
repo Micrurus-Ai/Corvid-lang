@@ -71,6 +71,10 @@ pub struct ExampleMeta {
     /// Changes to the program the checker refuses, each offered as one
     /// press. Empty for an example that has none.
     pub edits: &'static [corvid_tour_catalog::SuggestedEdit],
+    /// What the program did when Corvid's tests ran it as written:
+    /// requests and the replies to them. `None` for an example that
+    /// has no recorded session. Never the result of a visitor's edit.
+    pub session: Option<&'static corvid_tour_catalog::RecordedSession>,
 }
 
 /// Return the full curated examples catalog for the picker.
@@ -89,6 +93,7 @@ pub fn list_examples() -> ExampleCatalog {
                 non_scope: topic.non_scope,
                 tier: 1,
                 edits: corvid_tour_catalog::suggested_edits(topic.name),
+                session: corvid_tour_catalog::recorded_session(topic.name),
             })
             .collect(),
     }

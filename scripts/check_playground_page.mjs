@@ -74,6 +74,22 @@ for (const example of catalog.examples) {
 expect(pressed >= 3 && (opening.edits ?? []).length >= 3, `the opening example offers ${(opening.edits ?? []).length} edits`);
 expect(core.withEdit(opening, { find: "no such text", replace: "x" }) === null, "an edit with nothing to replace still changed the program");
 
+// The recorded run is shown beside the example as written, and never
+// beside an edit: it is not a run of what the visitor typed.
+const session = core.recordedRun(opening, opening.source);
+expect(session !== null && session.steps.length >= 3, `the opening example shows ${session?.steps.length} recorded steps`);
+expect(session?.label.includes("Recorded") && session.label.includes("not a run of anything you type"), `the recorded run is labelled: ${session?.label}`);
+expect(session?.steps.every((step) => step.says.length > 0 && /^(GET|POST) /.test(step.request) && /^[0-9]{3} /.test(step.reply)), `a recorded step is incomplete: ${JSON.stringify(session?.steps)}`);
+expect(session?.steps.some((step) => step.refused) && session.steps.some((step) => !step.refused), "the recorded run does not show both a reply and a refusal");
+expect(core.recordedRun(opening, opening.source + " ") === null, "a recorded run is shown beside an edited program");
+for (const edit of opening.edits ?? []) {
+  expect(core.recordedRun(opening, core.withEdit(opening, edit)) === null, `a recorded run is shown beside the edit "${edit.says}"`);
+}
+expect(core.recordedRun(null, opening.source) === null, "a recorded run is shown beside a typed program");
+for (const example of catalog.examples) {
+  if (!example.session) expect(core.recordedRun(example, example.source) === null, `"${example.name}" shows a run nobody recorded`);
+}
+
 // A link opens an example, and one of its edits; anything unknown opens the page as usual.
 const linked = core.asked(catalog, "?example=tables");
 expect(linked.example?.name === "tables" && linked.edit === null, `?example=tables opens ${linked.example?.name}`);
@@ -115,7 +131,7 @@ expect(found.length > 0 && found.length < catalog.examples.length && found.some(
 expect(colours.matching(catalog.examples, "  ").length === catalog.examples.length && colours.matching(catalog.examples, "zzzz").length === 0, "an empty search or one with no match is wrong");
 
 const index = await readFile(path.resolve(dir, "index.html"), "utf8");
-for (const id of ["example", "find", "title", "source", "paint", "gutter", "pitch", "edits", "summary", "problems", "standing"]) {
+for (const id of ["example", "find", "title", "source", "paint", "gutter", "pitch", "edits", "summary", "problems", "standing", "run", "recorded", "steps"]) {
   expect(index.includes(`id="${id}"`), `the page has no element \`${id}\``);
 }
 expect(index.includes("It does not run it"), "the page does not say that it checks and does not run");
