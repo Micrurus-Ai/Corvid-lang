@@ -6,6 +6,14 @@ Each Corvid invention with its example, specification, tour, roadmap entry, proo
 
 | Area | Invention | Try it |
 | --- | --- | --- |
+| The Application Surface | [Define Once, Get Everything](#define-once-get-everything) | `corvid tour --topic application-surface` |
+| The Complete Application Runtime | [The Backend Proves Its Own Contract, Or Refuses To Start](#the-backend-proves-its-own-contract-or-refuses-to-start) | `corvid tour --topic contract-closure` |
+| The Complete Application Runtime | [Cancel Fast, But Never Past a Point of No Return](#cancel-fast-but-never-past-a-point-of-no-return) | `corvid tour --topic parallel-cancellation` |
+| The Complete Application Runtime | [OAuth Login That's Safe By Construction](#oauth-login-thats-safe-by-construction) | `corvid tour --topic oauth-login` |
+| The Complete Application Runtime | [Protocol-Typed Connectors](#protocol-typed-connectors) | `corvid tour --topic connectors` |
+| The Complete Application Runtime | [Verified Provider Protocols](#verified-provider-protocols) | `corvid tour --topic verified-provider-protocols` |
+| The Complete Application Runtime | [Typed Tables With Revision-Checked Writes](#typed-tables-with-revision-checked-writes) | `corvid tour --topic tables` |
+| The Complete Application Runtime | [One Action for People and Assistants](#shared-actions) | `corvid tour --topic shared-actions` |
 | Safety At Compile Time | [Approve Before Dangerous](#approve-before-dangerous) | `corvid tour --topic approve-gates` |
 | Safety At Compile Time | [Dimensional Effects](#dimensional-effects) | `corvid tour --topic dimensional-effects` |
 | Safety At Compile Time | [`Grounded<T>` Provenance](#groundedt-provenance) | `corvid tour --topic grounded-values` |
@@ -53,14 +61,6 @@ Each Corvid invention with its example, specification, tour, roadmap entry, proo
 | Verification | [The Agent Graph, Drawn from the Code](#the-agent-graph-drawn-from-the-code) | `corvid tour --topic agent-graph` |
 | Verification | [Ask the Compiler, Not the Text](#ask-the-compiler-not-the-text) | `corvid tour --topic compiler-questions` |
 | Verification | [Calcs the Compiler Runs](#calcs-the-compiler-runs) | `corvid tour --topic calc` |
-| The Application Surface | [Define Once, Get Everything](#define-once-get-everything) | `corvid tour --topic application-surface` |
-| The Complete Application Runtime | [The Backend Proves Its Own Contract, Or Refuses To Start](#the-backend-proves-its-own-contract-or-refuses-to-start) | `corvid tour --topic contract-closure` |
-| The Complete Application Runtime | [Cancel Fast, But Never Past a Point of No Return](#cancel-fast-but-never-past-a-point-of-no-return) | `corvid tour --topic parallel-cancellation` |
-| The Complete Application Runtime | [OAuth Login That's Safe By Construction](#oauth-login-thats-safe-by-construction) | `corvid tour --topic oauth-login` |
-| The Complete Application Runtime | [Protocol-Typed Connectors](#protocol-typed-connectors) | `corvid tour --topic connectors` |
-| The Complete Application Runtime | [Verified Provider Protocols](#verified-provider-protocols) | `corvid tour --topic verified-provider-protocols` |
-| The Complete Application Runtime | [Typed Tables With Revision-Checked Writes](#typed-tables-with-revision-checked-writes) | `corvid tour --topic tables` |
-| The Complete Application Runtime | [One Action for People and Assistants](#shared-actions) | `corvid tour --topic shared-actions` |
 
 ## Verifiable Launch Surface
 
