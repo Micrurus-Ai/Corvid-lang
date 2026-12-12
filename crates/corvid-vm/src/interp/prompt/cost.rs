@@ -227,11 +227,10 @@ impl<'ir> Interpreter<'ir> {
                 collect_grounded_texts(ctx_value, &mut held);
                 let cited = held.iter().any(|text| corvid_runtime::citation::citation_verified(text, &response_text));
                 if !cited {
+                    // An outage, so `try ... else` answers it and `try ...
+                    // retry` asks the model again.
                     return Err(InterpError::new(
-                        InterpErrorKind::Other(format!(
-                            "citation verification failed for prompt `{callee_name}`: \
-                             response does not reference content from the cited context parameter"
-                        )),
+                        InterpErrorKind::Runtime(corvid_runtime::RuntimeError::AnswerNotCited { prompt: callee_name.to_string() }),
                         span,
                     ));
                 }

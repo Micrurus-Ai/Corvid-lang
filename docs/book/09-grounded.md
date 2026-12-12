@@ -95,7 +95,12 @@ agent ask(question: String) -> Grounded<String>:
 - A value that holds grounded values, such as a `List<Grounded<String>>`,
   is grounded by them: the answer's sources are every one of them.
 - `cites notes strictly` checks that the answer references at least one
-  of the notes.
+  of the notes. An answer that references none is refused and never
+  reaches the program. That is a model that could not answer, so
+  `try answer(question, notes) else ...` answers it and `try ... retry`
+  asks again; with no `try`, the run stops with "citation verification
+  failed". A compiled program (`corvid build`) stops at a failed check
+  for now; catching it there is planned.
 - A prompt can return separately grounded items, `List<Grounded<String>>`,
   each carrying the prompt's sources.
 - An empty list has no sources. If retrieval finds nothing, the call to
