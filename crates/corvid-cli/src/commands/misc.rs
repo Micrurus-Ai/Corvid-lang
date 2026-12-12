@@ -41,6 +41,10 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
             root.join("migrations/002_create_selection.sql"),
             include_str!("../../../../examples/project_board/migrations/002_create_selection.sql"),
         )?;
+        std::fs::write(
+            root.join("migrations/003_create_reply.sql"),
+            include_str!("../../../../examples/project_board/migrations/003_create_reply.sql"),
+        )?;
         std::fs::write(root.join("README.md"), include_str!("../../../../examples/project_board/README.md"))?;
     } else if web {
         std::fs::write(root.join("src/main.cor"), include_str!("web_starter.cor"))?;
@@ -52,6 +56,10 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
     if board {
         std::fs::remove_file(root.join("answers/summarize.jsonl")).context("remove the AI starter's recorded answer")?;
         std::fs::write(root.join("answers/plan.jsonl"), include_str!("../../../../examples/project_board/answers/plan.jsonl"))?;
+        std::fs::write(
+            root.join("answers/next_step.jsonl"),
+            include_str!("../../../../examples/project_board/answers/next_step.jsonl"),
+        )?;
     }
     println!("created new Corvid project at `{}`", root.display());
     println!("\nNext steps:");

@@ -258,6 +258,38 @@ Repair composes with `@budget`: the static worst-case cost of a
 counts every re-ask the runtime might make, so a budget that verifies
 can never be exceeded by repair attempts.
 
+## An answer that chooses what happens
+
+A prompt can return a `choice`, and the program then does what the answer says. The model cannot answer outside the options, and `match` makes the program handle each one:
+
+```corvid
+choice Lamp:
+    Off
+    On
+
+choice Step:
+    Switch(to: Lamp)
+    Say(text: String)
+
+prompt next_step(request: String, lamp: Lamp) -> Step:
+    """
+    The lamp is {lamp}. A person asks: {request}
+    Answer with one step: Switch the lamp, or Say a short reply.
+    """
+
+calc label(lamp: Lamp) -> String:
+    return "on" if lamp == On else "off"
+
+agent carry_out(request: String, lamp: Lamp) -> String:
+    step = try Some(next_step(request, lamp)) else None
+    return match step:
+        Some(Switch(to)) -> "The lamp is now " + label(to)
+        Some(Say(text)) -> text
+        None -> "The model could not answer"
+```
+
+The board made by `corvid new board` uses this for its **Ask the assistant** box: the model is given the selected card as typed data and answers `Move(to: Column)` or `Say(text: String)`, and a move is carried out by `move_card`, the action the page's buttons post to.
+
 ## Provider routing
 
 Which LLM serves the prompt is decided by the typed model-routing
