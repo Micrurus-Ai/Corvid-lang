@@ -55,6 +55,9 @@ ed25519-dalek = "3"
 
 [dev-dependencies]
 corvid-decimal = { workspace = true }
+# The browser checker is held to what `corvid check` says.
+corvid-browser = { path = "../corvid-browser" }
+corvid-tour-catalog = { workspace = true }
 # Native local models NL-5: the library tests load a built library and call
 # it through its C ABI, as a host does.
 libloading = "0.8"

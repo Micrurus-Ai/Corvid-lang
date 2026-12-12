@@ -34,9 +34,9 @@ This changes what item 48 and spotlight 8 promise ("runs" becomes "checks, and s
 
 ## What is built first, under either choice
 
-1. **Every example checks clean in the browser checker**, with a test. Today no test holds this, and nine examples fail on imports. The browser checker resolves `std:` imports from the same embedded sources the compiler uses.
-2. **The browser checker says what `corvid check` says.** It skips the lowering stage, so two diagnostics are missing. A test compares the two on every example and on a set of broken programs.
-3. **The catalog opens on a whole small application,** not on approval (list item 106).
+1. **Every example checks clean in the browser checker**, with a test. Today no test holds this, and nine examples fail on imports. The browser checker resolves `std:` imports from the same embedded sources the compiler uses. *Done 2026-12-11.*
+2. **The browser checker says what `corvid check` says,** held by a test that gives both the same broken programs and every example. One difference cannot be closed yet and is held by name: the compiler also evaluates constant expressions that call calcs, which needs the interpreter, so its two diagnostics (`E0269`, `W0213`) do not appear in the browser. *Done 2026-12-11.*
+3. **The catalog opens on a whole small application,** not on approval (list item 106). *Done 2026-12-11.*
 4. **The bindings are built in CI** and kept as an artifact, so a page has something to load.
 
 ## Then, if A is accepted
