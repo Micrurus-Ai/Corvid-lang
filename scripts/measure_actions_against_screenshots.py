@@ -270,8 +270,20 @@ class Screen:
     look, point, click, scroll, type. Each member tool the model may call
     is carried out here; one the window cannot do is answered as an error."""
 
+    # How long the page must have no request under way and no change to
+    # its content before a click or a key is taken to have landed, and the
+    # longest to wait for that.
+    QUIET_SECONDS = 0.3
+    LONGEST_WAIT_SECONDS = 10.0
+
     def __init__(self, page):
         self.page, self.at = page, (0, 0)
+        # The requests under way. A stream the page keeps open (server-sent
+        # events, a socket) never ends and is not waited for.
+        self.under_way = set()
+        page.on("request", lambda request: self.under_way.add(request) if request.resource_type not in ("eventsource", "websocket") else None)
+        page.on("requestfinished", self.under_way.discard)
+        page.on("requestfailed", self.under_way.discard)
 
     def do(self, name: str, given: dict) -> dict:
         try:
@@ -285,10 +297,27 @@ class Screen:
             self.page.mouse.move(*self.at)
 
     def settle(self):
-        """Wait for what a click or a key set off: a moment for the request
-        to start, then for the page to go quiet."""
-        self.page.wait_for_timeout(120)
-        self.page.wait_for_load_state("networkidle")
+        """Wait for what a click or a key set off to land: until no request
+        is under way and the page's content has stopped changing, for a
+        short while together. A page that changes its content with a
+        request of its own never reloads, so waiting for a load is no wait
+        at all; this watches the requests and the content themselves."""
+        page = self.page
+        deadline = time.monotonic() + self.LONGEST_WAIT_SECONDS
+        quiet_since, last = None, None
+        while time.monotonic() < deadline:
+            page.wait_for_timeout(50)
+            try:
+                now = page.content()
+            except Exception:  # the page is between two documents
+                now = None
+            if not self.under_way and now is not None and now == last:
+                quiet_since = quiet_since or time.monotonic()
+                if time.monotonic() - quiet_since >= self.QUIET_SECONDS:
+                    return
+            else:
+                quiet_since = None
+            last = now
 
     def carry_out(self, name: str, given: dict) -> dict:
         page = self.page

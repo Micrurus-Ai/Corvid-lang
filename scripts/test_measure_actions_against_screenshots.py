@@ -142,6 +142,63 @@ class Talking(unittest.TestCase):
         self.assertEqual(measure_model.TOOLS_FOR_SCREENSHOTS, [{"type": "computer_toolset_20260801"}])
 
 
+class SlowPage:
+    """A page whose click sets off a request that takes a while, after
+    which its content changes: what a page that updates itself does."""
+
+    def __init__(self, contents: list[str], request_ends_at: int):
+        self.contents, self.request_ends_at, self.polls, self.handlers = contents, request_ends_at, 0, {}
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+    def wait_for_timeout(self, _):
+        self.polls += 1
+        if self.polls == self.request_ends_at:
+            self.handlers["requestfinished"](self.request)
+
+    def content(self):
+        return self.contents[min(self.polls, len(self.contents) - 1)]
+
+    def click(self):
+        self.request = type("Request", (), {"resource_type": "fetch"})()
+        self.handlers["request"](self.request)
+
+
+class Settling(unittest.TestCase):
+    def setUp(self):
+        self.quiet = measure.Screen.QUIET_SECONDS
+        measure.Screen.QUIET_SECONDS = 0.0
+
+    def tearDown(self):
+        measure.Screen.QUIET_SECONDS = self.quiet
+
+    def test_the_screen_waits_for_the_request_and_then_for_the_content_to_stop_changing(self):
+        # The content is unchanged while the request is under way, changes
+        # when it ends at the sixth look, and is the same from then on.
+        page = SlowPage(["before"] * 6 + ["after"], request_ends_at=6)
+        screen = measure.Screen(page)
+        page.click()
+        screen.settle()
+        self.assertEqual(page.content(), "after")
+        self.assertGreaterEqual(page.polls, 7, "the screen stopped waiting while the request was under way")
+
+    def test_a_stream_the_page_keeps_open_is_not_waited_for(self):
+        page = SlowPage(["same"], request_ends_at=10_000)
+        screen = measure.Screen(page)
+        page.handlers["request"](type("Request", (), {"resource_type": "eventsource"})())
+        screen.settle()
+        self.assertLess(page.polls, 10)
+
+    def test_a_page_that_never_goes_quiet_is_given_up_on(self):
+        measure.Screen.LONGEST_WAIT_SECONDS, longest = 0.05, measure.Screen.LONGEST_WAIT_SECONDS
+        try:
+            page = SlowPage([str(number) for number in range(100_000)], request_ends_at=10_000_000)
+            measure.Screen(page).settle()
+        finally:
+            measure.Screen.LONGEST_WAIT_SECONDS = longest
+
+
 class Reporting(unittest.TestCase):
     def runs(self, scripted):
         ok = measure.Run("actions", ONE.name, ONE.instruction, scripted, finished=True, seconds=1.0, model_calls=3, steps=2, confirmations=1, cost_usd=0.0123)
