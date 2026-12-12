@@ -186,6 +186,65 @@ class OnAPullRequest(unittest.TestCase):
         self.assertIn("docs/reference/new-page.md (1)", gates[0].detail)
 
 
+class Ran:
+    def __init__(self, returncode: int, stdout: str = "", stderr: str = ""):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+class Playground(unittest.TestCase):
+    def test_every_step_is_run_in_order_and_the_browser_is_told_where_the_playground_is(self):
+        seen = []
+
+        def run_command(command, cwd, env, **_):
+            seen.append((command, Path(cwd).name, env["PLAYGROUND_DIR"]))
+            return Ran(0)
+
+        gate = launch_check.gate_playground(Path("checkout"), skip=False, run_command=run_command)
+        self.assertTrue(gate.passed)
+        self.assertEqual([command[:2] for command, _, _ in seen], [["bash", "scripts/build_playground.sh"], ["node", "scripts/check_playground_bindings.mjs"], ["node", "scripts/check_playground_page.mjs"], ["npx", "playwright"]])
+        self.assertEqual(seen[3][1], "test")
+        built = seen[0][0][2]
+        self.assertTrue(all(command[2] == built for command, _, _ in seen[:3]))
+        self.assertTrue(all(told == built for _, _, told in seen))
+
+    def test_a_step_that_fails_stops_the_gate_and_is_named(self):
+        ran = []
+
+        def run_command(command, **_):
+            ran.append(command[1])
+            return Ran(1, "54 examples\n", "`tables` reads 1 error") if "check_playground_page" in command[1] else Ran(0)
+
+        gate = launch_check.gate_playground(Path("checkout"), skip=False, run_command=run_command)
+        self.assertFalse(gate.passed)
+        self.assertIn("could not check what the page shows for every example", gate.detail)
+        self.assertIn("`tables` reads 1 error", gate.detail)
+        self.assertEqual(len(ran), 3, "the browser was opened after an earlier step failed")
+
+    def test_a_tool_that_is_not_installed_fails_the_gate_by_name(self):
+        def run_command(command, **_):
+            raise FileNotFoundError(command[0])
+
+        gate = launch_check.gate_playground(Path("checkout"), skip=False, run_command=run_command)
+        self.assertFalse(gate.passed)
+        self.assertIn("`bash` is not installed", gate.detail)
+
+    def test_a_playground_that_was_not_checked_is_not_a_pass(self):
+        gate = launch_check.gate_playground(Path("checkout"), skip=True)
+        self.assertFalse(gate.passed)
+        self.assertIn("not run", gate.detail)
+
+    def test_the_gate_and_the_pull_request_job_run_the_same_steps(self):
+        workflow = (launch_check.REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for _, command, where in launch_check.playground_steps("playground"):
+            self.assertIn(" ".join(command), workflow, f"CI does not run `{' '.join(command)}`")
+            if where != ".":
+                self.assertIn(f"working-directory: {where}", workflow)
+
+    def test_no_gate_is_waived(self):
+        source = (launch_check.REPO / "scripts/launch_check.py").read_text(encoding="utf-8")
+        self.assertNotIn("waived=True", source.split("def run(")[1].split("def run_on_a_pull_request")[0])
+
+
 class Report(unittest.TestCase):
     def test_a_gate_that_did_not_run_is_not_a_pass(self):
         gate = launch_check.gate_cargo_test("every example compiles", ["-p", "x"], skip=True)

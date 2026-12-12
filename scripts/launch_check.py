@@ -6,16 +6,18 @@ Run from the repository:
 
 It prints each gate with `ok` or `FAIL` and why, and exits non-zero if any
 gate does not pass. A gate that cannot pass yet fails by name; none is
-skipped quietly. `--skip-tests` leaves out the gates that run cargo,
+skipped quietly. `--skip-tests` leaves out the gates that run tests or build the playground,
 and says so: a gate that did not run is not a pass.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -203,8 +205,45 @@ def gate_front_page_claims(root: Path) -> Gate:
     return Gate(name, True, f"{len(claims) - rhetoric} claims name tests that exist; marked as rhetoric: {rhetoric}")
 
 
-def not_built(name: str, why: str) -> Gate:
-    return Gate(name, False, why)
+PLAYGROUND_BROWSER_TEST = "web/playground/test"
+
+
+def playground_steps(built: str) -> list[tuple[str, list[str], str]]:
+    """What it takes to know the playground works, in order: what is done,
+    the command, and the directory to run it in. `built` is where the
+    playground is put together. CI's playground job runs the same four."""
+    return [
+        ("build the playground", ["bash", "scripts/build_playground.sh", built], "."),
+        ("check every example through the bindings", ["node", "scripts/check_playground_bindings.mjs", built], "."),
+        ("check what the page shows for every example", ["node", "scripts/check_playground_page.mjs", built], "."),
+        ("use the playground in a headless browser", ["npx", "playwright", "test"], PLAYGROUND_BROWSER_TEST),
+    ]
+
+
+def gate_playground(root: Path, skip: bool, run_command=subprocess.run) -> Gate:
+    """The playground is built from this checkout and used: every example
+    is checked through the bindings a browser loads, and the page is
+    opened in a headless browser, typed in and pressed."""
+    name = "the playground is built, and answers when it is used in a browser"
+    if skip:
+        return Gate(name, False, "not run (--skip-tests); a gate that did not run is not a pass")
+    with tempfile.TemporaryDirectory() as built:
+        steps = playground_steps(built)
+        for what, command, where in steps:
+            try:
+                ran = run_command(
+                    command,
+                    cwd=root / where,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "PLAYGROUND_DIR": built},
+                )
+            except FileNotFoundError:
+                return Gate(name, False, f"could not {what}: `{command[0]}` is not installed")
+            if ran.returncode != 0:
+                tail = "\n".join((ran.stdout + ran.stderr).strip().splitlines()[-12:])
+                return Gate(name, False, f"could not {what} (`{' '.join(command)}`):\n{tail}")
+    return Gate(name, True, f"{len(steps)} steps, ending in a headless browser")
 
 
 def run(root: Path, skip_tests: bool) -> list[Gate]:
@@ -224,16 +263,9 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
             skip_tests,
         ),
         gate_front_page_claims(root),
-        # Waived by the owner on 2026-12-11 for 0.2.2: that release carries
-        # fixes a visitor's first hour needs, and the playground is a new
-        # feature being built straight after. Remove the waiver, back to
-        # `not_built` or to the real gate, for the release after 0.2.2.
-        Gate(
-            "the playground loads its examples",
-            True,
-            "waived for 0.2.2 by the owner (2026-12-11): the playground is not built (market readiness, item 48)",
-            waived=True,
-        ),
+        # Waived for 0.2.2 by the owner (2026-12-11) while the playground
+        # was not built; held from the release after it.
+        gate_playground(root, skip_tests),
     ]
 
 
@@ -263,7 +295,7 @@ def report(gates: list[Gate]) -> str:
 
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description="The launch check: is everything we say true, and does everything we show work?")
-    parser.add_argument("--skip-tests", action="store_true", help="do not run the gates that run cargo; they are then reported as not passing")
+    parser.add_argument("--skip-tests", action="store_true", help="do not run the gates that run tests or build the playground; they are then reported as not passing")
     parser.add_argument("--on-a-pull-request", action="store_true", help="run only the gates one change can break without failing a test: pages outside the docs test, and front-page claims without evidence")
     options = parser.parse_args(arguments)
     gates = run_on_a_pull_request(REPO) if options.on_a_pull_request else run(REPO, options.skip_tests)

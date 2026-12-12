@@ -431,6 +431,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      # What the playground gate needs: the bindings tool at the version
+      # the lock file pins, and a headless browser.
+      - name: Install the bindings tool at the pinned version
+        run: cargo install wasm-bindgen-cli --version "$(bash scripts/build_playground_bindings.sh --pinned-version)" --locked
+      - name: Install a headless browser
+        working-directory: web/playground/test
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
       - name: The launch check's own tests
         run: python3 scripts/test_launch_check.py
       - name: Every gate passes
