@@ -206,6 +206,9 @@ def gate_front_page_claims(root: Path) -> Gate:
 
 
 PLAYGROUND_BROWSER_TEST = "web/playground/test"
+# The longest one step of the playground gate may take. The build is the
+# slowest, a few minutes from nothing. A step that passes this is hung.
+PLAYGROUND_STEP_SECONDS = 20 * 60
 
 
 def playground_steps(built: str) -> list[tuple[str, list[str], str]]:
@@ -237,9 +240,12 @@ def gate_playground(root: Path, skip: bool, run_command=subprocess.run) -> Gate:
                     capture_output=True,
                     text=True,
                     env={**os.environ, "PLAYGROUND_DIR": built},
+                    timeout=PLAYGROUND_STEP_SECONDS,
                 )
             except FileNotFoundError:
                 return Gate(name, False, f"could not {what}: `{command[0]}` is not installed")
+            except subprocess.TimeoutExpired:
+                return Gate(name, False, f"could not {what} (`{' '.join(command)}`): it did not finish in {PLAYGROUND_STEP_SECONDS // 60} minutes and was stopped")
             if ran.returncode != 0:
                 tail = "\n".join((ran.stdout + ran.stderr).strip().splitlines()[-12:])
                 return Gate(name, False, f"could not {what} (`{' '.join(command)}`):\n{tail}")

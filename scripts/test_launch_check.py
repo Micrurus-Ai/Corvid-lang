@@ -228,6 +228,30 @@ class Playground(unittest.TestCase):
         self.assertFalse(gate.passed)
         self.assertIn("`bash` is not installed", gate.detail)
 
+    def test_a_step_that_hangs_is_stopped_and_fails_the_gate_by_name(self):
+        given = {}
+
+        def run_command(command, timeout, **_):
+            given["timeout"] = timeout
+            if command[0] == "npx":
+                raise launch_check.subprocess.TimeoutExpired(command, timeout)
+            return Ran(0)
+
+        gate = launch_check.gate_playground(Path("checkout"), skip=False, run_command=run_command)
+        self.assertFalse(gate.passed)
+        self.assertEqual(given["timeout"], launch_check.PLAYGROUND_STEP_SECONDS)
+        self.assertIn("could not use the playground in a headless browser", gate.detail)
+        self.assertIn("did not finish in 20 minutes", gate.detail)
+
+    def test_the_release_and_the_pull_request_job_use_the_same_node_and_cannot_hang_for_hours(self):
+        ci = (launch_check.REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        release = (launch_check.REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        playground_job = ci.split("  browser-typechecker-wasm:")[1].split("  python-features:")[0]
+        launch_job = release.split("  launch-check:")[1].split("  checksums:")[0]
+        for job in (playground_job, launch_job):
+            self.assertIn("node-version: '20'", job)
+            self.assertIn("timeout-minutes:", job)
+
     def test_a_playground_that_was_not_checked_is_not_a_pass(self):
         gate = launch_check.gate_playground(Path("checkout"), skip=True)
         self.assertFalse(gate.passed)

@@ -433,6 +433,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      # The Node the pull-request job uses for the same steps. On the
+      # runner's default Node the browser test did not exit.
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       # What the playground gate needs: the bindings tool at the version
       # the lock file pins, and a headless browser.
       - name: Install the bindings tool at the pinned version
