@@ -534,6 +534,7 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 - `calc preformatted_text(value: String) -> View`
 - `calc paragraph(content: List<View>) -> View`
 - `calc strong(content: List<View>) -> View`
+- `calc badge(label: String) -> View`
 - `calc abbreviation(label: String, expansion: String) -> View`
 - `calc data_value(value: String, content: List<View>) -> View`
 - `calc time_value(datetime: String, content: List<View>) -> View`
@@ -567,6 +568,7 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 - `calc stack(content: List<View>) -> View`
 - `calc row(content: List<View>) -> View`
 - `calc grid(content: List<View>) -> View`
+- `calc card_columns(columns: List<View>) -> View`
 - `calc text_field(label: String, name: String, initial: String) -> View`
 - `calc required_combobox(label: String, name: String, list_id: String, suggestions: List<String>) -> View`
 - `calc modal_dialog(id: String, opener: String, title: String, content: List<View>, close_label: String) -> View`
