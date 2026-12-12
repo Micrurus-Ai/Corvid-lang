@@ -5,22 +5,26 @@
 // checker decides what a program means, and nothing here is consulted for
 // that. A part it cannot place is plain text, never an error.
 
-const KEYWORDS = new Set([
-  "action", "agent", "and", "approve", "as", "atomic", "body", "break", "calc", "choice", "continue", "database", "effect",
-  "elif", "else", "for", "form", "from", "html", "identity", "if", "import", "in", "json", "key", "match", "not", "numbered",
-  "or", "prompt", "public", "query", "requires", "retry", "return", "route", "schedule", "server", "table", "tool", "traces",
-  "try", "type", "unique", "use", "uses", "where", "while", "with", "yield",
-]);
-
+// Values, coloured apart from the words that give a program its shape.
 const CONSTANTS = new Set(["true", "false", "None", "Some", "Ok", "Err", "Nothing"]);
 
 const WORD = /[A-Za-z_][A-Za-z0-9_]*/y;
 const NUMBER = /\d[\d_]*(\.\d+)?/y;
 
+/**
+ * The words of the language as a set, from what the checker reports
+ * (`colouredWords()`): its reserved words and its clause words. The page
+ * keeps no list of its own, so a word added to the language is coloured
+ * here without a change to the page.
+ */
+export function wordsOf(reported) {
+  return new Set([...(reported?.reserved ?? []), ...(reported?.clause ?? [])]);
+}
+
 /** The kind of a word: a keyword, a constant, a type's name, or plain. */
-function kindOf(word, before) {
-  if (KEYWORDS.has(word)) return "keyword";
+function kindOf(word, before, words) {
   if (CONSTANTS.has(word)) return "constant";
+  if (words.has(word)) return "keyword";
   if (/^(GET|POST|PUT|PATCH|DELETE)$/.test(word) && /route\s*$/.test(before)) return "keyword";
   if (/^[A-Z]/.test(word)) return "type";
   return "plain";
@@ -29,9 +33,10 @@ function kindOf(word, before) {
 /**
  * The program as lines, each a list of `{ text, kind }` parts whose texts
  * joined give the line back exactly. `kind` is one of `keyword`,
- * `constant`, `type`, `string`, `number`, `comment` or `plain`.
+ * `constant`, `type`, `string`, `number`, `comment` or `plain`. `words`
+ * is the language's words, from [`wordsOf`].
  */
-export function paint(source) {
+export function paint(source, words = new Set()) {
   const lines = [];
   // A `"""` string runs across lines; this is carried from one to the next.
   let inBlock = false;
@@ -79,7 +84,7 @@ export function paint(source) {
       } else if (/[A-Za-z_]/.test(ch)) {
         WORD.lastIndex = at;
         const word = WORD.exec(line)[0];
-        push(word, kindOf(word, line.slice(0, at)));
+        push(word, kindOf(word, line.slice(0, at), words));
         at += word.length;
       } else if (/\d/.test(ch)) {
         NUMBER.lastIndex = at;

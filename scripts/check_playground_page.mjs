@@ -22,6 +22,8 @@ const bindings = await load("corvid_browser.js");
 bindings.initSync({ module: await readFile(path.resolve(dir, "corvid_browser_bg.wasm")) });
 const core = await load("core.mjs");
 const colours = await load("paint.mjs");
+// The words to colour come from the checker, never from the page.
+const words = colours.wordsOf(bindings.colouredWords());
 
 const failures = [];
 const expect = (holds, what) => {
@@ -85,17 +87,27 @@ for (const search of ["", "?example=no-such-example", "?edit=99", "?edit=zero"])
 // Colouring is for the eye only, and must never change the text: each
 // line's parts joined give the line back, for every example.
 for (const example of catalog.examples) {
-  const lines = colours.paint(example.source);
+  const lines = colours.paint(example.source, words);
   const back = lines.map((parts) => parts.map((part) => part.text).join("")).join("\n");
   expect(back === example.source, `colouring changes the text of \`${example.name}\``);
 }
-const kinds = (text) => colours.paint(text)[0].map((part) => `${part.kind}:${part.text}`).join("|");
+const kinds = (text) => colours.paint(text, words)[0].map((part) => `${part.kind}:${part.text}`).join("|");
 expect(kinds('agent main() -> String:') === "keyword:agent|plain: main() -> |type:String|plain::", `a declaration is coloured as ${kinds('agent main() -> String:')}`);
 expect(kinds('    return "a # b" # note') === 'plain:    |keyword:return|plain: |string:"a # b"|plain: |comment:# note', `a string and a comment are coloured as ${kinds('    return "a # b" # note')}`);
 expect(kinds("    count = 42 if done else 0").includes("number:42") && kinds("    x = None").includes("constant:None"), "numbers and constants are not coloured");
-const block = colours.paint('    """\n    Summarise {notes}\n    """\nagent');
+const block = colours.paint('    """\n    Summarise {notes}\n    """\nagent', words);
 expect(block[1][0].kind === "string" && block[2][0].kind === "string" && block[3][0].kind === "keyword", `a block of text is coloured as ${JSON.stringify(block)}`);
 expect(colours.paint("").length === 1 && colours.paint("\"unfinished").length === 1, "an empty or unfinished program is not coloured as one line");
+
+// Every word the checker reports is coloured as part of the language, and
+// the page has no list of its own: given no words, it colours none.
+const reported = bindings.colouredWords();
+expect(reported.reserved.includes("agent") && reported.clause.includes("table") && reported.clause.includes("choice"), `the checker reports ${JSON.stringify(reported).slice(0, 200)}`);
+for (const word of [...reported.reserved, ...reported.clause]) {
+  const kind = colours.paint(word, words)[0][0].kind;
+  expect(kind === "keyword" || kind === "constant", `\`${word}\` is coloured as ${kind}`);
+}
+expect(colours.paint("agent table choice", new Set())[0].every((part) => part.kind === "plain"), "the page colours words the checker did not report");
 
 // The search box narrows the list by title, category or name, in any case.
 const found = colours.matching(catalog.examples, "TABLE");
