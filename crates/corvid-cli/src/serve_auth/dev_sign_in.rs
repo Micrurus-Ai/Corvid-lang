@@ -122,19 +122,20 @@ pub(super) async fn page(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap
             format!("<label>Tenant <select name=\"tenant\">{options}</select></label>")
         }
     };
-    Html(format!(
+    let mut page = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Development sign-in</title>\
-<style>body{{font:16px system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}}label{{display:block;margin:.5rem 0}}small{{color:#666}}.note{{background:#fff3cd;border:1px solid #e0c060;padding:.75rem;border-radius:.375rem}}</style></head><body>\
+</head><body><main>\
 <h1>Development sign-in</h1>\
-<p class=\"note\">This page signs you in as anyone, with any role. It is served only by <code>corvid serve --dev-sign-in</code>, only on this computer, and nothing it creates is stored.</p>\
+<p><strong>This page signs you in as anyone, with any role. It is served only by <code>corvid serve --dev-sign-in</code>, only on this computer, and nothing it creates is stored.</strong></p>\
 <form method=\"post\" action=\"{DEV_SIGN_IN_PATH}\">\
 <label>Name <input name=\"name\" value=\"dev\" required maxlength=\"40\" pattern=\"[A-Za-z0-9_.\\-]+\" autofocus></label>\
 <fieldset><legend>Roles</legend>{role_rows}</fieldset>{tenant}\
 <p><button type=\"submit\">Sign in</button></p></form>\
 <p><small>Sign in under another name to be a second person, for example to review an approval you asked for.</small></p>\
-</body></html>"
-    ))
-    .into_response()
+</main></body></html>"
+    );
+    crate::serve_cmd::with_look(&mut page);
+    Html(page).into_response()
 }
 
 /// `POST /auth/dev`: make the named local user, give it exactly the

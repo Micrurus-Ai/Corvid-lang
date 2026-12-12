@@ -135,8 +135,10 @@ fn sign_in_answer(ways: &[String], loading_a_page: bool) -> Option<Response> {
                 })
                 .collect();
             let page = format!(
-                "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><h1>Sign in</h1><p>You need to sign in to do that.</p>{links}</body></html>"
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><main><h1>Sign in</h1><p>You need to sign in to do that.</p>{links}</main></body></html>"
             );
+            let mut page = page;
+            super::with_look(&mut page);
             Some((StatusCode::UNAUTHORIZED, Html(page)).into_response())
         }
     }
@@ -145,11 +147,13 @@ fn sign_in_answer(ways: &[String], loading_a_page: bool) -> Option<Response> {
 /// The one small page a browser is shown when something did not happen.
 fn failure_page(status: StatusCode, heading: &str, detail: &str, back: &str) -> Response {
     let page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><h1>{h}</h1><p>{d}</p><p><a href=\"{b}\">Back</a></p></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><p><a href=\"{b}\">Back</a></p></main></body></html>",
         h = escape(heading),
         d = escape(detail),
         b = escape(back),
     );
+    let mut page = page;
+    super::with_look(&mut page);
     (status, Html(page)).into_response()
 }
 

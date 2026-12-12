@@ -54,6 +54,10 @@ public calc paragraph(content: List<View>) -> View:
 public calc strong(content: List<View>) -> View:
     return View("<strong>" + children(content) + "</strong>")
 
+# A small label on the thing it is in: "Selected", "New".
+public calc badge(label: String) -> View:
+    return View("<mark>" + escaped(label) + "</mark>")
+
 public calc abbreviation(label: String, expansion: String) -> View:
     return View("<abbr title=\"" + escaped(expansion) + "\">" + escaped(label) + "</abbr>")
 
@@ -203,6 +207,14 @@ public calc row(content: List<View>) -> View:
 
 public calc grid(content: List<View>) -> View:
     return View("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem\">" + children(content) + "</div>")
+
+# Columns of cards a person can move between, by dragging a card or with
+# the card's own buttons. Each column is a `section` and each card is a
+# `section` inside its column. A move is announced in the status line.
+public calc card_columns(columns: List<View>) -> View:
+    board = "<div id=\"board-columns\" data-corvid-card-columns>" + children(columns) + "</div>"
+    announced = "<p id=\"move-outcome\" role=\"status\"></p>"
+    return View(board + announced + "<script type=\"module\" src=\"/target/wasm/project-board.js\"></script>")
 
 public calc text_field(label: String, name: String, initial: String) -> View:
     return View("<label>" + escaped(label) + "<input type=\"text\" name=\"" + escaped(name) + "\" value=\"" + escaped(initial) + "\"></label>")
