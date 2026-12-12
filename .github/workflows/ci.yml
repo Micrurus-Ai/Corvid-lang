@@ -842,6 +842,26 @@ jobs:
             exit 1
           fi
 
+      # The playground loads the checker through JavaScript bindings. Build
+      # them with the version of the tool `Cargo.lock` pins, load them in
+      # Node as a page would, and check every example through them, so the
+      # bindings a page gets are known to work on every push.
+      - name: Install the bindings tool at the pinned version
+        run: cargo install wasm-bindgen-cli --version "$(bash scripts/build_playground_bindings.sh --pinned-version)" --locked
+
+      - name: Build the playground bindings
+        run: bash scripts/build_playground_bindings.sh playground-bindings
+
+      - name: Load the bindings and check every example through them
+        run: node scripts/check_playground_bindings.mjs playground-bindings
+
+      - name: Keep the playground bindings
+        uses: actions/upload-artifact@v4
+        with:
+          name: playground-bindings
+          path: playground-bindings
+          if-no-files-found: error
+
   python-features:
     # Phase 30-J: Python FFI integration tests must run on every push.
     # The default workspace test run does NOT enable the `python`
