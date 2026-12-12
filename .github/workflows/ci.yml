@@ -812,6 +812,10 @@ jobs:
     # playground's load-bearing moat demo doesn't silently regress.
     name: 33J7-prereq browser typechecker (wasm32)
     runs-on: ubuntu-latest
+    # This job takes about three minutes after its build. Its browser step
+    # once hung for six hours on the runner's default Node, and held every
+    # later run on `main` behind it. A hang now fails in half an hour.
+    timeout-minutes: 30
     needs: workspace-tests
     steps:
       - uses: actions/checkout@v4
@@ -896,6 +900,7 @@ jobs:
 
       - name: Use the playground in the browser
         working-directory: web/playground/test
+        timeout-minutes: 10
         run: npx playwright test
 
       # The whole playground as static files: what a host serves.
