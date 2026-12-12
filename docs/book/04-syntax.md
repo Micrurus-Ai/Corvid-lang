@@ -216,6 +216,30 @@ not run.
 For example, `divisor != 0 and total / divisor > 2` checks the divisor
 before dividing. With a zero divisor, the expression returns `false`.
 
+To choose one of two values by a condition, write `a if condition else b`
+(compiled in CI):
+
+```corvid
+calc shelf_label(count: Int, finished: Bool) -> String:
+    state = "finished" if finished else "to read"
+    books = count.to_string() + (" book" if count == 1 else " books")
+    return books + ", " + state
+
+calc share(total: Int, people: Int) -> Int:
+    return 0 if people == 0 else total / people
+
+calc size(n: Int) -> String:
+    return "small" if n < 10 else "medium" if n < 100 else "large"
+```
+
+Only the chosen side runs, so `share` never divides by zero. The
+condition must be a `Bool`, both sides must have one type, and `else` is
+required. The `else` side may itself be chosen by a condition, as in
+`size`. For more than a few cases, or to take a value apart, use `match`.
+A chain like the one in `size` runs on the interpreter for now:
+`corvid run` uses it and says so, and `corvid build` refuses the program
+and names the line. Compiling a chain is planned.
+
 Double-quoted strings support `\n` for newline, `\r` for carriage return,
 `\t` for tab, `\\` for a backslash, `\"` for a double quote and `\0` for
 a null character. In `"A\07B"`, the null character is followed by the
