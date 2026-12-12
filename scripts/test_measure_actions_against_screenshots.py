@@ -234,5 +234,29 @@ class Reporting(unittest.TestCase):
             self.assertTrue("--limit-usd" in said.getvalue() or "--scripted" in said.getvalue(), said.getvalue())
 
 
+class TheWorkflow(unittest.TestCase):
+    """The workflow that runs the measure with a real model spends money."""
+
+    def setUp(self):
+        self.text = (Path(__file__).resolve().parents[1] / ".github/workflows/measure-actions-against-screenshots.yml").read_text(encoding="utf-8")
+        self.triggers = self.text.split("on:", 1)[1].split("permissions:", 1)[0]
+
+    def test_only_a_person_starts_it(self):
+        self.assertIn("workflow_dispatch:", self.triggers)
+        for other in ("push:", "pull_request:", "schedule:", "workflow_run:", "workflow_call:"):
+            self.assertNotIn(other, self.triggers)
+
+    def test_the_model_and_the_limit_are_asked_for_and_have_no_default(self):
+        for name in ("model", "limit_usd"):
+            asked = self.triggers.split(f"      {name}:", 1)[1].split("      pilot:", 1)[0].split("      limit_usd:", 1)[0]
+            self.assertIn("required: true", asked, name)
+            self.assertNotIn("default:", asked, name)
+        self.assertIn('--limit-usd "$LIMIT_USD"', self.text)
+
+    def test_it_publishes_nothing(self):
+        self.assertIn("contents: read", self.text)
+        self.assertNotIn("contents: write", self.text)
+
+
 if __name__ == "__main__":
     unittest.main()

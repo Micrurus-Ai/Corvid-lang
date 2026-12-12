@@ -1,0 +1,102 @@
+name: measure actions against screenshots
+
+# The measure of an assistant using the board's declared actions against one
+# using screenshots (docs/proposals/measure-actions-against-screenshots.md),
+# run with a real model.
+#
+# It calls a paid API, so it is started by hand and nothing else starts it.
+# The model and the most it may spend are asked for each time and have no
+# default: the script stops before a call that could pass the limit. The key
+# is the repository's ANTHROPIC_API_KEY secret.
+#
+# Every run is kept: the artifact `measured` holds one file per run and
+# `results.md`, and the results are shown on the run's summary page. The
+# workflow publishes nothing and commits nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: The model for both arms, for example claude-sonnet-5-5
+        required: true
+        type: string
+      limit_usd:
+        description: The most this run may spend, in US dollars
+        required: true
+        type: string
+      pilot:
+        description: Pilot only (one run of the first task in each arm)
+        type: boolean
+        default: true
+      runs:
+        description: Runs of each task in each arm, when not a pilot
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+
+# One measure at a time, so two runs never spend against the same limit.
+concurrency:
+  group: measure-actions-against-screenshots
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: ${{ inputs.pilot && 'pilot' || 'measure' }} with ${{ inputs.model }}, at most $${{ inputs.limit_usd }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: measure-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build corvid
+        run: cargo build -q -p corvid-cli --bin corvid
+
+      - name: Install a headless browser and the provider's library
+        run: |
+          python3 -m pip install --quiet playwright anthropic
+          python3 -m playwright install --with-deps chromium
+
+      # No model is called here: this shows the harness works before any
+      # money is spent.
+      - name: The harness, with a script in the model's place
+        run: python3 scripts/measure_actions_against_screenshots.py --cli target/debug/corvid --scripted
+
+      - name: The measure, with the model
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          LIMIT_USD: ${{ inputs.limit_usd }}
+          PILOT: ${{ inputs.pilot }}
+          RUNS: ${{ inputs.runs }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::The repository has no ANTHROPIC_API_KEY secret, so no model was called."
+            exit 1
+          fi
+          if [ "$PILOT" = "true" ]; then how="--pilot"; else how="--runs $RUNS"; fi
+          python3 scripts/measure_actions_against_screenshots.py --cli target/debug/corvid \
+            --model "$MODEL" --limit-usd "$LIMIT_USD" --out measured $how
+
+      - name: Show the results
+        if: always()
+        run: |
+          if [ -f measured/results.md ]; then cat measured/results.md >> "$GITHUB_STEP_SUMMARY"; else echo "No results were written." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Keep every run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: measured
+          path: measured
+          if-no-files-found: warn
