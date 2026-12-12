@@ -71,7 +71,9 @@ def trial(cli, browser, root, renamed):
         set_role(auth, "viewer-2", "viewer", True)
         with urlopen(Request(url, headers=viewer), timeout=10) as page:
             viewer_html = page.read().decode()
-            assert "Plan the release" in viewer_html and "data-corvid-action" not in viewer_html
+            # A viewer may select a card and may not move one.
+            assert "Plan the release" in viewer_html and "Select" in viewer_html, viewer_html
+            assert "Move to" not in viewer_html and "Move earlier" not in viewer_html, viewer_html
         path = "/actions/" + name
 
         def tools(headers):
@@ -137,7 +139,9 @@ def trial(cli, browser, root, renamed):
             card = page.get_by_role("region", name=title, exact=True)
             remote_card = remote.get_by_role("region", name=title, exact=True)
             outcome = page.locator("#move-outcome")
-            expect(remote_card.get_by_role("button")).to_have_count(0)
+            # A viewer's card has one button, to select it, and none that move it.
+            expect(remote_card.get_by_role("button")).to_have_count(1)
+            expect(remote_card.get_by_role("button", name="Select", exact=True)).to_have_count(1)
 
             # Keep a real rendered revision while another tab saves a move.
             stale = context.new_page()
@@ -146,6 +150,10 @@ def trial(cli, browser, root, renamed):
             stale_button = stale.get_by_role("region", name=title, exact=True).get_by_role(
                 "button", name="Move to In progress")
 
+            # The keyboard reaches a card's controls in the order they are
+            # written: select it, then move it.
+            page.keyboard.press("Tab")
+            expect(card.get_by_role("button", name="Select", exact=True)).to_be_focused()
             page.keyboard.press("Tab")
             expect(card.get_by_role("button", name="Move to In progress")).to_be_focused()
             with page.expect_response(lambda r: r.url == url + path) as answer:
