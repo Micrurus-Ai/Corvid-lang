@@ -80,9 +80,9 @@ def trial(cli, browser, root, renamed):
             return reply["result"]["tools"]
 
         offered = {tool["name"]: tool for tool in tools(editor)}
-        assert set(offered) == {name, "list_cards", "add_card"}
+        assert set(offered) == {name, "list_cards", "add_card", "read_board"}
         discovered = offered[name]
-        assert [tool["name"] for tool in tools(viewer)] == ["list_cards"]
+        assert sorted(tool["name"] for tool in tools(viewer)) == ["list_cards", "read_board"]
         schema = discovered["inputSchema"]
         input_record = schema
         if "$ref" in schema:

@@ -1619,4 +1619,6 @@ action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board
 
 A Corvid form and its generated TypeScript action method can also use the authenticated live connection already open on the page. The action retains its declared policy and approval. An interrupted caller can distinguish an unknown result from a refused action. [Live action dispatch](../proposals/live-action-dispatch.md)
 
+The same form tells an assistant what is on a person's screen. A read action offered with `assistants: allow` returns a typed record, and that record is the declaration of what the assistant may read: the board made by `corvid new board` returns its cards and the card the person has selected, and the page is built from the same action. This entry covers it; no second mechanism was added. [The board's screen](../proposals/the-board-tells-an-assistant-what-is-selected.md), [declared screen state](../proposals/declared-screen-state.md).
+
 Try it: `corvid tour --topic shared-actions`. Reference: [`corvid serve` actions](./cli.md), [Shared actions](../proposals/shared-actions.md), [Assistant authority](../proposals/assistant-authority.md).
