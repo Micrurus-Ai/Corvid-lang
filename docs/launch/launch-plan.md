@@ -53,17 +53,19 @@ For each: what stopped me, what was missing, what the documentation got wrong. E
 
 This is done before any outside person tries Corvid, so the holes a session can find are not left for a visitor.
 
+Done 2026-12-11: the six are in `examples/` and run on every change; [what building them found](breadth-test.md) lists 27 findings. Fifteen are fixed (1, 2, 3, 6, 10, 13, 14, 15, 16, 19, 20, 21, 22, 25 and 27), among them every one that stopped an application from being built; the rest are on the list.
+
 ### 4. The spotlight, on the task board
 
-| # | Feature | State on 2026-12-11 |
+| # | Feature | State on 2026-12-11, after the breadth-test fixes |
 |---|---|---|
 | 1 | A whole application in one file: page, API, database, model call | Works |
-| 2 | A key the table numbers | Works by hand; tests and docs to do |
-| 3 | A model's answer as typed data that becomes rows on the page: "plan a goal into cards" | Pieces exist; not in the board |
+| 2 | A key the table numbers | Done; the board uses it |
+| 3 | A model's answer as typed data that becomes rows on the page: "plan a goal into cards" | The board can add a card; the model step is next |
 | 4 | One action used by a button, the API and an assistant | Works, tested; the demo needs a way to talk to the assistant |
 | 5 | An assistant is given the screen as typed state, not screenshots | Not built (list items 53, 107) |
 | 6 | Rename a field and every layer is pointed at | Works, tested |
-| 7 | The first run: a way to sign in where there was an error, form labels a person can read | Not built (items 109, 96) |
+| 7 | The first run: a way to sign in where there was an error, form labels a person can read | The printed steps work and a signed-out browser is sent to sign in (item 109 done); labels not built (item 96) |
 | 8 | Try it without installing: the playground | Not built (item 48) |
 
 ### 5. The demo and the measure
