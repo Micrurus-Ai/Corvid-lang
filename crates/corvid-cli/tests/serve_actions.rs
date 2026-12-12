@@ -265,12 +265,20 @@ fn every_offered_tool_has_an_object_schema_at_its_top_level() {
     let moved = by_name("move_card");
     assert_eq!(moved["required"], json!(["card", "place"]), "{moved}");
     assert_eq!(moved["properties"]["card"]["type"], "integer", "{moved}");
-    // A record inside it is still a reference, and what it refers to is carried along.
-    let place = moved["properties"]["place"]["$ref"].as_str().expect("a nested record is a reference").to_string();
-    let found = place.strip_prefix("#/").unwrap().split('/').fold(&moved, |at, key| &at[key]);
-    assert_eq!(found["type"], "object", "`{place}` does not resolve inside the schema: {moved}");
+    // A record inside it is a reference into `$defs`, where JSON Schema
+    // keeps definitions and a model's provider looks for them; and what
+    // that record refers to in turn is carried too.
+    assert_eq!(moved["properties"]["place"]["$ref"], "#/$defs/Place", "{moved}");
+    assert_eq!(moved["$defs"]["Place"]["type"], "object", "{moved}");
+    assert_eq!(moved["$defs"]["Place"]["properties"]["column"]["$ref"], "#/$defs/Column", "{moved}");
+    assert!(moved["$defs"]["Column"]["oneOf"].is_array(), "{moved}");
+    let text = moved.to_string();
+    assert!(!text.contains("#/components/") && moved.get("components").is_none(), "a reference a provider does not follow: {moved}");
+    // Only what the tool reaches is carried: `add_card` reaches no other type.
+    assert_eq!(moved["$defs"].as_object().unwrap().len(), 2, "{moved}");
     let added = by_name("add_card");
     assert_eq!(added["properties"]["title"]["maxLength"], 80, "{added}");
+    assert!(added.get("$defs").is_none() && added.get("components").is_none(), "{added}");
 
     // What the schema describes is what the action takes.
     let call = |name: &str, arguments: Value| json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
