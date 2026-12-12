@@ -32,7 +32,7 @@ The gates:
 | Every tour topic plays | Runs the existing tour test | Passes |
 | The README's first example runs with one command and no credentials | Runs it from a clean directory with recorded answers | Not built |
 | Every claim on the front page has evidence | Each sentence under "Why developers choose Corvid" and each row of the comparison table has a row in the claim inventory naming a test | Fails: the inventory was written for the old front page |
-| The playground loads its examples | Item 48 | Fails: not built |
+| The playground is built, and answers when it is used in a browser | Builds it from the checkout, checks every example through the bindings a browser loads, then opens the page in a headless browser, types in it and presses its buttons | Held from the release after 0.2.2 (waived for 0.2.2 while it was not built) |
 
 A gate that cannot pass yet fails, by name. The check never skips one quietly.
 
