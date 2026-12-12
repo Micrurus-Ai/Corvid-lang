@@ -861,6 +861,14 @@ jobs:
       - name: Install the bindings tool at the pinned version
         run: cargo install wasm-bindgen-cli --version "$(bash scripts/build_playground_bindings.sh --pinned-version)" --locked
 
+      # An older Node on purpose. Node 22 and later guess that a `.js`
+      # file with `export` is a module; this one does not, so the checks
+      # below fail unless the built playground says what it is.
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Build the playground (its page and the checker it loads)
         run: bash scripts/build_playground.sh playground
 
