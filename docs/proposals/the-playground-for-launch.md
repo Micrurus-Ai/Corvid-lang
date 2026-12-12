@@ -1,0 +1,57 @@
+# The playground for launch
+
+Status: proposed 2026-12-11. One decision in it is the owner's (see "The decision"). [Launch plan](../launch/launch-plan.md), spotlight 8; market readiness item 48.
+
+## What the launch wants
+
+"Try it without installing." A visitor opens a page, reads a real Corvid program, changes it, and sees what Corvid says. The list words item 48 as "a browser playground that runs the curated examples with nothing installed".
+
+## What exists
+
+- **A type-checker that runs in a browser.** `crates/corvid-browser` compiles to WebAssembly in CI and exposes `check`, `checkProject`, `listExamples` and `checkExample`. The examples are the `corvid tour` topics, 53 of them, from one catalog.
+- **No page.** Nothing in this repository loads that checker: no HTML, no script, no built JavaScript bindings, nowhere it is served.
+- **No way to run a program in a browser.** The interpreter depends on a threaded async runtime, the file system, SQLite, HTTP clients and C code, none of which build for a browser. The [design written for this](../meta/runtime-split-design.md) concludes the interpreter must be split, not ported, and the roadmap puts that at about three months.
+- **A narrow compile-to-WebAssembly path** (`corvid build --target wasm`) that handles agents over numbers, booleans and text, with no loops, records, tables or model calls. Few of the examples fit it.
+- **A launch-check gate that tests nothing**: "the playground loads its examples" is a hard-coded waiver.
+
+Nine of the 53 examples import another module (the standard library, mostly), which the browser checker refuses, so they would show as errors. The first example in the catalog is the approval one, which the launch is not to lead with. `docs/guides/wasm.md` describes a playground that was never built.
+
+## The decision
+
+Running the examples in the browser is three months away. The launch can have one of these:
+
+| | What a visitor gets | Cost | Honest name |
+|---|---|---|---|
+| **A. Check, and show a real run** (recommended) | Pick an example or type a program; Corvid's checker answers as they type, with the same errors as `corvid check`. Beside each example, the output it printed when the test suite ran it, labelled as recorded. Change the example and the checker answers; the output panel says it shows the unchanged example. | About a week, by my estimate | "Check it in your browser" |
+| **B. Wait for real execution** | The program runs in the browser, model calls answered from recorded answers. | About three months, by the roadmap's estimate | "Run it in your browser" |
+| **C. No playground at launch** | The 60-second install, which works with no key. | Nothing | n/a |
+
+**Recommendation: A, named for what it is.** The checker is the part of Corvid a visitor cannot get anywhere else: change a field's name and watch every use be pointed at; ask for a `Priority` and misspell an option. That is worth seeing in a browser, and it is true today. The output panel shows a real run, recorded by a test, never a mock-up, and says so. B stays the plan after launch.
+
+What A must never do: present recorded output as if the visitor's edited program produced it.
+
+This changes what item 48 and spotlight 8 promise ("runs" becomes "checks, and shows a recorded run"), so it is the owner's to accept. Until then, only work that A, and B after it, both need is built.
+
+## What is built first, under either choice
+
+1. **Every example checks clean in the browser checker**, with a test. Today no test holds this, and nine examples fail on imports. The browser checker resolves `std:` imports from the same embedded sources the compiler uses.
+2. **The browser checker says what `corvid check` says.** It skips the lowering stage, so two diagnostics are missing. A test compares the two on every example and on a set of broken programs.
+3. **The catalog opens on a whole small application,** not on approval (list item 106).
+4. **The bindings are built in CI** and kept as an artifact, so a page has something to load.
+
+## Then, if A is accepted
+
+5. **The page**: one static HTML file and one script, in this repository, with no framework and no server. An example list, a text box, the checker's answer under it, the recorded output beside it. It works from a folder on disk.
+6. **Recorded output for each example**, written by the test that already runs every tour topic, and checked on every change so it cannot go stale.
+7. **A real launch-check gate**: load the page headless, pick every example, and require a clean check and a recorded output for each. The waiver is removed.
+8. **Hosting**, which is one more owner decision: the page is static files, so it can sit beside the installer on the existing Cloudflare Worker, or on any static host. The README links to it once it is live.
+
+## Across the tiers
+
+- **Backend and AI:** the examples a visitor reads are the ones `corvid tour` plays and the tests run.
+- **Frontend:** the page is the first thing built for the browser that uses Corvid's own checker rather than describing it.
+- **Assistant:** not involved. A playground that calls a live model with a visitor's key is a later step and needs the outside security review first.
+
+## Non-scope
+
+A package registry (the other half of item 48). Sharing a program by link. Running programs in the browser. Calling a live model from the page.
