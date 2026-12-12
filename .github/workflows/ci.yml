@@ -613,6 +613,14 @@ jobs:
           python3 -m playwright install --with-deps chromium
           python3 scripts/measure_actions_against_screenshots.py --cli target/debug/corvid --scripted
 
+      # The board from `corvid new board`, in a real browser: a move by
+      # keyboard and by dragging, a second tab's stale revision, an
+      # assistant's confirmed move, a revoked grant and a restart. It ran
+      # in no workflow and fell behind the board; it runs here so it
+      # cannot again.
+      - name: The board in a browser
+        run: python3 scripts/verify_project_board.py --cli target/debug/corvid --channel chromium
+
       - name: Core semantics registry + doc drift gate
         run: |
           cargo test -p corvid-guarantees
