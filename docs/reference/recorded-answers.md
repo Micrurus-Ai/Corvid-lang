@@ -95,6 +95,49 @@ A prompt's file is read again whenever it has changed, so an answer you add or e
 
 `corvid run --live --record` asks the configured model and appends its answers to these files, so the next run is offline again. Recorded answers are ordinary text: review them and commit them with the project.
 
+## An answer that becomes rows
+
+A recorded answer is typed like any other. Here a prompt returns a list of records, and each becomes a row in one transaction. `corvid new board` ships this step with one recorded plan, so it runs on a first visit with no key:
+
+```corvid
+database planner:
+    engine: sqlite
+    location: "planner.sqlite"
+
+table Task in planner:
+    key id: Int numbered
+    title: String where len_between(1, 80)
+
+type PlannedTask:
+    title: String where len_between(1, 80)
+
+prompt plan(goal: String) -> List<PlannedTask>:
+    """
+    Break this goal into three to six tasks. Give each a short title of a few words: {goal}
+    """
+
+agent add_planned(tasks: List<PlannedTask>) -> List<Task>:
+    added: List<Task> = []
+    atomic:
+        for task in tasks:
+            added.append(Task.add(task.title))
+    return added
+
+agent plan_goal(goal: String) -> Result<List<Task>, String>:
+    planned = try Some(plan(goal)) else None
+    return match planned:
+        Some(tasks) -> Ok(add_planned(tasks))
+        None -> Err("The model could not plan that goal")
+```
+
+The line in `answers/plan.jsonl` holds the list as JSON:
+
+```json
+{"asked":"Break this goal into three to six tasks. Give each a short title of a few words: \"Launch the newsletter\"","answer":[{"title":"Write the first issue"},{"title":"Build the sign-up page"}]}
+```
+
+A goal with no recorded answer takes the `else`, so the caller gets `Err(...)` and no row is added.
+
 ## Limits today
 
 - A prompt that sends an image is not answered from a file.
