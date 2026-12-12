@@ -46,19 +46,58 @@ const CONFIRMATION_WINDOW_MS: u64 = 15 * 60 * 1000;
 /// schema at its top level, and a model's provider refuses a tool whose
 /// schema is only a reference (`input_schema.type: Field required`). An
 /// action that takes one record is described as a `$ref` to that record,
-/// so here the record's own schema takes the reference's place. Anything
-/// the schema refers to further down resolves against the components it
-/// carries.
+/// so here the record's own schema takes the reference's place.
+///
+/// What the schema refers to further down (a record inside the record, a
+/// choice) is carried in `$defs`, where JSON Schema keeps definitions and
+/// where a model's provider looks for them. The application's contract
+/// keeps them under `components/schemas`, which is OpenAPI's place; a
+/// reference there is not followed by a provider, and a model left
+/// without a field's shape guesses it (the measure's pilot saw a choice
+/// sent as text holding JSON). Only the definitions the tool reaches are
+/// carried, so a tool's description does not grow with the application.
 fn tool_input_schema(mut schema: Json_, components: &Json_) -> Json_ {
+    const IN_THE_CONTRACT: &str = "#/components/schemas/";
     let named = schema
         .get("$ref")
         .and_then(|reference| reference.as_str())
-        .and_then(|reference| reference.strip_prefix("#/components/schemas/"))
+        .and_then(|reference| reference.strip_prefix(IN_THE_CONTRACT))
         .and_then(|name| components["schemas"].get(name));
     if let Some(record) = named {
         schema = record.clone();
     }
-    schema["components"] = components.clone();
+    // Point each reference at `$defs`, and note the name it reaches.
+    fn repoint(at: &mut Json_, reached: &mut Vec<String>) {
+        match at {
+            Json_::Object(fields) => {
+                if let Some(Json_::String(reference)) = fields.get_mut("$ref") {
+                    if let Some(name) = reference.strip_prefix(IN_THE_CONTRACT) {
+                        let name = name.to_string();
+                        *reference = format!("#/$defs/{name}");
+                        reached.push(name);
+                    }
+                }
+                fields.values_mut().for_each(|value| repoint(value, reached));
+            }
+            Json_::Array(items) => items.iter_mut().for_each(|item| repoint(item, reached)),
+            _ => {}
+        }
+    }
+    let mut waiting = Vec::new();
+    repoint(&mut schema, &mut waiting);
+    let mut carried = serde_json::Map::new();
+    while let Some(name) = waiting.pop() {
+        if carried.contains_key(&name) {
+            continue;
+        }
+        let Some(definition) = components["schemas"].get(&name) else { continue };
+        let mut definition = definition.clone();
+        repoint(&mut definition, &mut waiting);
+        carried.insert(name, definition);
+    }
+    if !carried.is_empty() {
+        schema["$defs"] = Json_::Object(carried);
+    }
     schema
 }
 
