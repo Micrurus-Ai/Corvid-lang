@@ -1615,6 +1615,25 @@ mod tests {
         assert!(find_topic("approve-gates").is_some(), "the approval topic is still in the tour");
     }
 
+    /// The tour's index page names topics in the tour's own order: it
+    /// opens on the same five, every topic it names exists, and approval
+    /// comes after building (market readiness, item 106).
+    #[test]
+    fn the_tour_index_page_opens_as_the_tour_does() {
+        let page = include_str!("../../../docs/reference/inventions-tour.md");
+        let named: Vec<&str> = page
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("corvid tour --topic "))
+            .collect();
+        for name in &named {
+            assert!(find_topic(name).is_some(), "the page names `{name}`, which is not a tour topic");
+        }
+        let opening: Vec<&str> = TOPICS.iter().take(5).map(|topic| topic.name).collect();
+        assert_eq!(named[..5], opening[..], "the page does not open as the tour does");
+        let approval = named.iter().position(|name| *name == "approve-gates").expect("the page names the approval topic");
+        assert!(approval >= 5, "the page names approval before building");
+    }
+
     /// A suggested edit names text that is in its topic's program once,
     /// so pressing it changes exactly one place, and it changes something.
     #[test]
