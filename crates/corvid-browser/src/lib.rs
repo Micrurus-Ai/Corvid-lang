@@ -95,6 +95,9 @@ pub struct CheckResult {
 
 pub(crate) const SCHEMA_VERSION: &str = "v1";
 
+/// The name a single file is given when it is checked as a project.
+const SINGLE_FILE: &str = "main.cor";
+
 /// Typecheck `source` and return diagnostics as a flat wire-format
 /// `CheckResult`. This is the only function the playground needs to
 /// call. Native callers can use this rlib directly; the WASM build
@@ -117,38 +120,19 @@ pub fn check(source: &str) -> CheckResult {
         diagnostics.push(diag_from_parse(e, source));
     }
 
-    // Refuse imports in the single-file entry. The website
-    // playground routes multi-file projects through `check_project`
-    // (slice 33J7a) instead. Surface ONE diagnostic per `import`
-    // declaration so the editor highlights each one cleanly rather
-    // than cascading downstream resolve / typecheck errors that
-    // would mislead the user.
-    for import in imports_in(&file) {
-        diagnostics.push(Diagnostic {
-            guarantee_id: None,
-            severity: Severity::Error,
-            message: "imports are not supported in the single-file \
-                      `check` entry. Use `check_project` for multi-file \
-                      sources, or install Corvid locally (`curl -fsSL \
-                      https://corvid-lang.org/install.sh | sh`) to run \
-                      full projects."
-                .to_string(),
-            span: browser_span_of(source, import),
-            help: Some(
-                "remove the `import` declaration, or route this file \
-                 through `check_project`."
-                    .to_string(),
-            ),
-            path: None,
-        });
-    }
-    // If any imports were found, stop here. Resolve and typecheck
-    // would cascade with "unknown name" errors that confuse the user.
-    if diagnostics.iter().any(|d| {
-        d.guarantee_id.is_none()
-            && d.message.starts_with("imports are not supported")
-    }) {
-        return finalize(diagnostics);
+    // A file that imports is a project of one file: its imports are
+    // resolved as `check_project` resolves them, so `import "std:io"`
+    // finds the standard library and `import "./other"` says that this
+    // entry has only one file.
+    if !imports_in(&file).is_empty() {
+        let project = HashMap::from([(SINGLE_FILE.to_string(), source.to_string())]);
+        let mut result = check_project(&project, SINGLE_FILE);
+        for diagnostic in &mut result.diagnostics {
+            if diagnostic.path.as_deref() == Some(SINGLE_FILE) {
+                diagnostic.path = None;
+            }
+        }
+        return result;
     }
 
     let resolved = resolve(&file);

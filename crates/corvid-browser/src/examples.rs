@@ -162,6 +162,28 @@ mod tests {
         }
     }
 
+    /// Every example the picker offers checks clean in the browser
+    /// checker, as it does under `corvid check`. A visitor who opens an
+    /// example and sees an error would conclude the example is broken.
+    #[test]
+    fn every_example_checks_clean_in_the_browser_checker() {
+        let failing: Vec<String> = list_examples()
+            .examples
+            .iter()
+            .filter_map(|example| {
+                let result = check_example(example.name);
+                let errors: Vec<&str> = result
+                    .diagnostics
+                    .iter()
+                    .filter(|d| matches!(d.severity, Severity::Error))
+                    .map(|d| d.message.as_str())
+                    .collect();
+                (!errors.is_empty()).then(|| format!("{}: {}", example.name, errors.join(" | ")))
+            })
+            .collect();
+        assert!(failing.is_empty(), "{} examples do not check clean:\n{}", failing.len(), failing.join("\n"));
+    }
+
     #[test]
     fn unknown_example_fails_closed_with_a_diagnostic() {
         let result = check_example("no-such-example");

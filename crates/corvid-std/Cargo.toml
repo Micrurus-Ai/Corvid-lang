@@ -1,0 +1,9 @@
+[package]
+name = "corvid-std"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The source of Corvid's standard library (`std/*.cor`), embedded once: the compiler and the browser checker both resolve `import \"std:...\"` from this one copy."
+
+# Static bytes and nothing else, so it builds for wasm32-unknown-unknown.
+[dependencies]
