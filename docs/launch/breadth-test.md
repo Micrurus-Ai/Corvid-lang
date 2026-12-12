@@ -95,7 +95,7 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 **What stopped me, or would stop a visitor.**
 
 14. **The steps `corvid new board` prints end in a command that fails.** Its last line is `corvid serve src/main.cor`, which stops: "missing OAuth client id for provider `google`". The error does say to add `--dev-sign-in`, and the project's README has the right command; the printed steps do not. **Fixed 2026-12-11:** the printed steps end in `corvid serve --dev-sign-in` and the address to sign in at, and a test runs every printed step.
-15. **Signed out, the page is a dead end.** A browser is shown "Unauthorized, authentication required" and a link "Back" that leads to the same page. Nothing says where to sign in. (Market readiness, item 109.)
+15. **Signed out, the page is a dead end.** A browser is shown "Unauthorized, authentication required" and a link "Back" that leads to the same page. Nothing says where to sign in. (Market readiness, item 109.) **Fixed 2026-12-11:** a signed-out browser is sent to the app's sign-in, which is the local sign-in page under `--dev-sign-in`.
 16. **The board cannot add a card.** It is seeded with two by running the program once, with their numbers written in the source. A task board a person cannot add a task to is not one they will keep open. The demo's first beat (a goal becomes cards) needs this, and the numbered key now makes it one line. **Fixed 2026-12-11:** the starter has an `add_card` action and an editor's form for it, and the table numbers the cards.
 
 **What was rough.**
@@ -119,7 +119,7 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 
 20. *Fixed 2026-12-11: a grounded value inside a prompt's argument is shown to the model as the value it holds, on both tiers, so the question no longer changes from run to run. The example now ships one recorded answer.* **An answer cannot be recorded for a prompt that reads a grounded table, so this application cannot run without a key.** The question the prompt asks includes each note's provenance, with the millisecond it was read: `{"sources":[{"kind":"retrieval","name":"Note[1]","timestamp_ms":1797014495197}],"value":{...}}`. That number is different on every request. I pasted the exact line the missing-answer message told me to paste, asked again, and was told again that no answer was recorded. *This is a bug, not a gap: the message tells the author to do something that cannot work.*
 21. *Fixed 2026-12-11, with 20.* **The model is sent that provenance.** The source names and timestamps are part of the prompt's text, so the model reads, and is billed for, bookkeeping it has no use for.
-22. **An answer that quotes nothing cannot be handled.** When the model's reply does not use the notes, the request ends in HTTP 500: "citation verification failed". `try ... else` around the call does not catch it, though it catches a model that is down. An application that asks questions of documents will meet this on ordinary days.
+22. **An answer that quotes nothing cannot be handled.** When the model's reply does not use the notes, the request ends in HTTP 500: "citation verification failed". `try ... else` around the call does not catch it, though it catches a model that is down. An application that asks questions of documents will meet this on ordinary days. **Fixed 2026-12-11** for `corvid run` and `corvid serve`: it is a model failure that `try ... else` catches. A compiled program still stops (market readiness, item 114).
 
 **What was missing.**
 
