@@ -45,7 +45,7 @@ Built with Corvid 0.2.2 at `main`.
 
 **What stopped me.**
 
-6. **There is no conditional expression.** `state = if book.finished: "finished" else: "to read"` does not parse ("found the keyword `if`, expected an expression"). The syntax chapter shows `if` as a statement and does not say that a value chosen by a condition is written with `match`, which works on `true` and `false`. A Python or TypeScript developer reaches for this in the first hour.
+6. **There is no conditional expression.** `state = if book.finished: "finished" else: "to read"` does not parse ("found the keyword `if`, expected an expression"). The syntax chapter shows `if` as a statement and does not say that a value chosen by a condition is written with `match`, which works on `true` and `false`. A Python or TypeScript developer reaches for this in the first hour. **Fixed 2026-12-11:** `state = "finished" if book.finished else "to read"`. A chain is not compiled yet (market readiness, item 115).
 7. **Text put into a prompt is quoted for you, and my own quotes doubled.** I wrote `what is "{title}" by {author} about`; the model was asked `what is ""Dune"" by "Frank Herbert" about`. Nothing warned me, and the recorded answer I had written for the question I thought I was asking never matched. The missing-answer message showed the real question, which is how I found it. *A placeholder already inside quotes could be a warning.*
 
 **What was missing.**
@@ -123,7 +123,7 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 
 **What was missing.**
 
-23. **The program cannot read an answer's sources.** They reach a caller as JSON. I found no way to write "from note 1" on a page: the grounded chapter lists the methods that would do it under "Planned", and in the same chapter says one of them (`unwrap_discarding_sources()`) exists.
+23. **The program cannot read an answer's sources.** They reach a caller as JSON. I found no way to write "from note 1" on a page: the grounded chapter lists the methods that would do it under "Planned", and in the same chapter says one of them (`unwrap_discarding_sources()`) exists. The chapter's contradiction is fixed; reading the sources is market readiness item 117.
 
 **What was rough.**
 
