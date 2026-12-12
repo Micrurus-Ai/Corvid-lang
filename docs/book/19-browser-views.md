@@ -1274,6 +1274,8 @@ Create the example with `corvid new board` and follow its README to start the se
 
 ## Let an assistant read part of a screen
 
+The board made by `corvid new board` does this for a selection. Each card has a **Select** button, and `read_board` returns the cards and the card the signed-in person has selected as one typed record, `BoardScreen`. The page is built from that action and an assistant may call it, so "move this one to Done" needs no card number and no screenshot. The selection is kept per person, not per browser tab; state that exists only in a tab, such as a half-typed form, does not reach an assistant yet.
+
 On the review desk, the reviewer sees a document, its review status and a personal note. Choose what an assistant may read by returning a smaller record from a protected action.
 
 ```corvid-fragment

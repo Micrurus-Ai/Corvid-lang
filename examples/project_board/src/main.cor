@@ -25,6 +25,14 @@ table Card:
     column: Column
     position: Int where between(0, 500)
 
+table Selection:
+    key person: String
+    card: Int
+
+type BoardScreen:
+    cards: List<Card>
+    selected: Option<Card>
+
 type MoveCard:
     card: Int
     to: Column
@@ -77,8 +85,28 @@ calc column_label(column: Column) -> String:
 calc move_button(card: Card, to: Column, position: Int, label: String) -> View:
     return View(button_for(move_card, MoveCard(card.id, to, position, card.revision), label))
 
-calc card_panel(card: Card, can_edit: Bool) -> View:
+agent selected_card(by: Caller) -> Option<Card>:
+    return match Selection.get(by.id):
+        Some(chosen) -> Card.get(chosen.card)
+        None -> None
+
+agent remember(found: Card, by: Caller) -> Option<Card>:
+    kept = match Selection.get(by.id):
+        Some(earlier) -> Selection.save(Selection {card: found.id, ..earlier})
+        None -> Selection.insert(Selection(by.id, found.id))
+    return Some(found)
+
+action select_card(card: Int, by: Caller) -> Option<Card> requires permission("board.view"):
+    return match Card.get(card):
+        Some(found) -> remember(found, by)
+        None -> None
+
+calc card_panel(card: Card, can_edit: Bool, selected: Bool) -> View:
     controls = [ui.text(column_label(card.column) + ", position " + card.position.to_string())]
+    if selected:
+        controls.append(ui.text("Selected"))
+    else:
+        controls.append(View(button_for(select_card, card.id, "Select")))
     if can_edit:
         for destination in [Planned, InProgress, Done]:
             if destination != card.column:
@@ -94,15 +122,25 @@ action list_cards(by: Caller) -> List<Card> requires permission("board.view"):
     assistants: allow "Read the project cards, their positions and their current revisions."
     return Card.all().order_by(row -> row.position)
 
+calc is_selected(card: Card, selected: Option<Card>) -> Bool:
+    return match selected:
+        Some(chosen) -> chosen.id == card.id
+        None -> false
+
+action read_board(by: Caller) -> BoardScreen requires permission("board.view"):
+    assistants: allow "Read what is on my board: the cards, and the card I have selected."
+    return BoardScreen(Card.all().order_by(row -> row.position), selected_card(by))
+
 agent board_page(by: Caller) -> String:
-    rows = list_cards(by)
+    screen = read_board(by)
+    rows = screen.cards
     columns: List<View> = []
     for column in [Planned, InProgress, Done]:
         label = column_label(column)
         cards: List<View> = []
         for card in rows:
             if card.column == column:
-                cards.append(card_panel(card, by.permissions.contains("board.edit")))
+                cards.append(card_panel(card, by.permissions.contains("board.edit"), is_selected(card, screen.selected)))
         columns.append(ui.section("column-" + label.replace(" ", "-"), label, cards))
     board = View("<div id=\"board-columns\">" + ui.fragment(columns).html + "</div>")
     status = View("<p id=\"move-outcome\" role=\"status\"></p>")

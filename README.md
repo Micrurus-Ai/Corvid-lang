@@ -69,6 +69,8 @@ No API key needed. New projects run on recorded AI answers until you plug in a r
 
 **One action, every caller.** Declare an action once, with its inputs and who may use it. Corvid serves it to your page's form and as a JSON endpoint, and an AI assistant you allow calls that same action. There is no separate agent API to build and keep in sync.
 
+**An assistant gets the screen as data, not screenshots.** Declare what an assistant may read of a screen as a typed record. On the task board it receives the cards and the card you have selected as typed values. What the record does not name is not sent.
+
 **AI is part of the language, not a library.** A prompt is a typed function. Ask for a `Priority` and you get a `Priority`, not a string to parse and hope. Add `with repair` to a prompt, and if the model answers in the wrong shape, Corvid tells it exactly what was wrong and asks again.
 
 **Every AI run can be replayed exactly.** Corvid records model calls, tool calls, time and randomness. `corvid replay` runs a production bug again, step for step, without calling the model. "Cannot reproduce" stops being an answer.
