@@ -41,4 +41,9 @@ cargo build -p corvid-browser --target wasm32-unknown-unknown --release
 target="${CARGO_TARGET_DIR:-$root/target}"
 mkdir -p "$out"
 wasm-bindgen --target web --out-dir "$out" "$target/wasm32-unknown-unknown/release/corvid_browser.wasm"
+# The bindings are an ES module in a `.js` file. A browser is told so by
+# the page; Node is told so here. Without this, a Node older than 22
+# reads the file as CommonJS and fails on its first `export`, unless some
+# directory above happens to say otherwise.
+echo '{ "type": "module" }' > "$out/package.json"
 echo "wrote the playground bindings to $out"
