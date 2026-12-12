@@ -16,8 +16,8 @@ import "std:http" use http_egress_post
 effect http_read:
     cost: $0.0
 
-type FetchError:
-    | Unreachable(reason: String)
+choice FetchError:
+    Unreachable(reason: String)
 
 type Event:
     kind: String
@@ -179,8 +179,8 @@ type Event:
 type Receipt:
     id: String
 
-type DeliveryError:
-    | Undelivered(reason: String)
+choice DeliveryError:
+    Undelivered(reason: String)
 
 connector hooks:
     hosts: allowed_hosts

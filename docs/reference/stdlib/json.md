@@ -384,8 +384,8 @@ type User:
     id: Int
     email: String
 
-type FetchError:
-    | Unreachable(reason: String)
+choice FetchError:
+    Unreachable(reason: String)
 
 effect http_read:
     cost: $0.0

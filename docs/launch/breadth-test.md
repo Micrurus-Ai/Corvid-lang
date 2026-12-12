@@ -28,7 +28,7 @@ Built with Corvid 0.2.2 at `main`.
 
 **What was missing from the documentation.**
 
-3. **`parse_decimal()` is not on the decimal reference page.** Its conversions table lists `to_decimal` on `Int` and `Float` and nothing that reads text. I found it by guessing the name.
+3. **`parse_decimal()` is not on the decimal reference page.** Its conversions table lists `to_decimal` on `Int` and `Float` and nothing that reads text. I found it by guessing the name. **Fixed 2026-12-11:** it is in the conversions table.
 4. **No date without a time.** An expense has a day. The time reference covers instants, durations and time zones; I found no type for a calendar date, and no page that says there is none.
 
 **What was rough.**
@@ -75,7 +75,7 @@ Built with Corvid 0.2.2 at `main`.
 
 **What the documentation got wrong.**
 
-13. **The time reference says table columns of these types are still to come** ("wait for B09 to map their storage"). An `Instant` column works, and the tables reference documents it.
+13. **The time reference says table columns of these types are still to come** ("wait for B09 to map their storage"). An `Instant` column works, and the tables reference documents it. **Fixed 2026-12-11:** the sentence now points to the tables reference.
 
 **Not tried.** Sign-in, so that a booking belongs to the person who made it. Cancelling. Time zones chosen by the person. Two requests at the same instant.
 
@@ -105,7 +105,7 @@ Nothing was written for the assistant beyond one line on each action (`assistant
 
 **What the documentation does.**
 
-19. **Two spellings for a set of options.** The types chapter opens with `choice`; other pages and my first three applications use the older `type` with `|`. Both work. I used the old one for three applications before the board showed me the new one.
+19. **Two spellings for a set of options.** The types chapter opens with `choice`; other pages and my first three applications use the older `type` with `|`. Both work. I used the old one for three applications before the board showed me the new one. **Fixed 2026-12-11** in what a reader sees: the examples, the book and the reference use `choice` throughout. The older spelling still compiles; a deprecation with an automatic rewrite is not built.
 
 **Not tried.** Dragging a card, which needs a browser. A second person signed in at once. A real assistant; I sent its requests by hand.
 

@@ -5,11 +5,11 @@ database money:
     engine: sqlite
     location: "expenses.sqlite"
 
-type Category:
-    | Food
-    | Travel
-    | Office
-    | Other
+choice Category:
+    Food
+    Travel
+    Office
+    Other
 
 table Expense in money:
     key id: Int numbered

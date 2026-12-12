@@ -98,10 +98,10 @@ they are in the file that declares them:
 
 ```corvid-fragment
 # colors.cor
-public type Color:
-    | Red
-    | Blue
-    | Shade(n: Int)
+public choice Color:
+    Red
+    Blue
+    Shade(n: Int)
 ```
 
 ```corvid-fragment

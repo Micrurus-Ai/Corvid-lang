@@ -598,10 +598,10 @@ values, payload variants construct like calls, and equality is
 structural (this block compiles in CI):
 
 ```corvid
-type Status:
-    | Pending
-    | Approved(approver: String)
-    | Denied(reason: String, code: Int)
+choice Status:
+    Pending
+    Approved(approver: String)
+    Denied(reason: String, code: Int)
 
 agent triage() -> Bool:
     s = Approved("alice")
@@ -619,9 +619,9 @@ limitation, diagnosed as a duplicate declaration).
 **[Pattern matching](/docs/pattern-matching)**):
 
 ```corvid
-type Verdict:
-    | Waiting
-    | Cleared(officer: String)
+choice Verdict:
+    Waiting
+    Cleared(officer: String)
 
 agent report(v: Verdict) -> String:
     return match v:
@@ -736,9 +736,9 @@ public type Entry:
     value: Int
     label: String
 
-public type Reading:
-    | Empty
-    | Found(item: Entry, weight: Int)
+public choice Reading:
+    Empty
+    Found(item: Entry, weight: Int)
 
 public agent entry(reading: Reading) -> Entry:
     return match reading:
