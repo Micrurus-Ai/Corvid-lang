@@ -8,6 +8,8 @@
 - Light and dark, following the visitor's setting.
 - `web/playground/paint.mjs` does the colouring and the list search, apart from the document, so both are tested in Node.
 
+**A second pass, the same day.** The first design used cards, shadows, a gradient mark and a dark editor in both themes. The owner asked for Apple, Notion and Stripe principles instead. The page was redone: type carries it (a large headline, 17-point text, measured line lengths), white space separates things, hairlines replace cards and shadows, one accent colour is used for links and the caret, and nothing is decorative. The editor is light in the light theme and uses Xcode's colours. What Corvid says sits above the program, so the answer to an edit is seen without scrolling.
+
 **Decisions.**
 - *Still no framework, no font download and no build step.* System fonts, one stylesheet in the page, three small scripts. The page stays static files a person can read.
 - *Colouring is for the eye only.* It reads text and never decides what a program means; a part it cannot place is plain. A test holds that it never changes the text of any example.
