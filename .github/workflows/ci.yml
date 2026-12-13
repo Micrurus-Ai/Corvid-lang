@@ -625,6 +625,19 @@ jobs:
       - name: The board in a browser
         run: python3 scripts/verify_project_board.py --cli target/debug/corvid --channel chromium
 
+      # The demo's three beats, recorded from the starter board: a goal
+      # becomes cards, the assistant moves the selected card, and a renamed
+      # field is refused. The run fails if a beat does not do what the
+      # recording says. Held briefly here; the video is kept to look at.
+      - name: The demo records, and each beat happens
+        run: python3 scripts/record_board_demo.py --cli target/debug/corvid --out board-demo --pace 0.2
+      - name: Keep the demo recording
+        uses: actions/upload-artifact@v4
+        with:
+          name: board-demo
+          path: board-demo
+          if-no-files-found: error
+
       - name: Core semantics registry + doc drift gate
         run: |
           cargo test -p corvid-guarantees
