@@ -49,6 +49,8 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 
 [How to run it](#run-the-example-above) is three commands.
 
+**Nothing to install:** the [playground](https://demo.corvid-lang.org/) checks a Corvid program in your browser as you type, and shows what the checker says when you change it. It checks a program; it does not run it.
+
 ## Try it in one minute
 
 ```console

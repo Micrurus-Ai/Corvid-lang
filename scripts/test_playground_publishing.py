@@ -60,5 +60,15 @@ class Publishing(unittest.TestCase):
         self.assertFalse((ROOT / "web/playground/wrangler.toml").exists())
 
 
+class TheFrontPage(unittest.TestCase):
+    def test_the_readme_links_the_address_that_is_published_and_says_what_it_does(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"https://{ADDRESS}/", readme)
+        line = next(line for line in readme.splitlines() if ADDRESS in line)
+        # The playground checks a program. The front page must not say it runs one.
+        self.assertIn("checks a Corvid program", line)
+        self.assertIn("does not run it", line)
+
+
 if __name__ == "__main__":
     unittest.main()
