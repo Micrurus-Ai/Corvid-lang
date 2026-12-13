@@ -3,19 +3,21 @@ name: publish playground
 # Put the playground online at demo.corvid-lang.org (the owner's choice,
 # 2026-12-12; docs/proposals/the-playground-for-launch.md).
 #
+# It is hosted on GitHub Pages. The domain's DNS is at the owner's
+# registrar, where `demo` is a CNAME to this organisation's Pages address;
+# the main site at corvid-lang.org is hosted elsewhere and is not touched.
+# Pages needs no secret: the workflow's own token publishes.
+#
 # Publishing is started by hand and by nothing else. The playground is
 # built from the commit the workflow is run on and checked exactly as the
-# pull-request job checks it, before anything is sent to Cloudflare. After
-# publishing, the live address is fetched and must serve the page and the
-# checker.
-#
-# It needs two repository secrets: CLOUDFLARE_API_TOKEN (a token made from
-# Cloudflare's "Edit Cloudflare Workers" template, for the corvid-lang.org
-# zone) and CLOUDFLARE_ACCOUNT_ID. Without them it stops before building.
+# pull-request job checks it, before anything is published. After
+# publishing, the live address is fetched and must serve the page that was
+# checked and the checker it loads.
 
 on:
   workflow_dispatch:
 
+# The build reads the repository. Only the deploy job may publish.
 permissions:
   contents: read
 
@@ -24,21 +26,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: publish the playground to demo.corvid-lang.org
+  build:
+    name: build and check the playground
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: The Cloudflare secrets are set
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Set the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before publishing. Nothing was built or sent."
-            exit 1
-          fi
-
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
@@ -81,21 +73,53 @@ jobs:
         timeout-minutes: 10
         run: npx playwright test
 
-      - name: Publish to Cloudflare
-        run: npx --yes wrangler@4 deploy --config web/playground/wrangler.toml
+      - name: Hand the checked playground to the deploy job
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: playground
 
-      # The address answers, with the page and the checker it loads. A new
-      # address can take a minute to answer, so this waits for it.
-      - name: The live playground serves the page and the checker
+      # The same files, kept so the live check can compare with them.
+      - name: Keep the checked page
+        uses: actions/upload-artifact@v4
+        with:
+          name: checked-playground
+          path: playground/index.html
+          if-no-files-found: error
+
+  deploy:
+    name: publish the playground to demo.corvid-lang.org
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: https://demo.corvid-lang.org/
+    steps:
+      - name: Publish to GitHub Pages
+        uses: actions/deploy-pages@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-playground
+          path: checked
+
+      # The address answers with the page that was checked, and serves the
+      # checker and the page's modules as a browser needs them. A new
+      # address, or a new certificate, can take some minutes to answer.
+      - name: The live playground is the page that was checked
         run: |
-          for attempt in $(seq 1 20); do
-            if curl --fail --silent --show-error --location https://demo.corvid-lang.org/ -o live.html \
-              && curl --fail --silent --show-error --location --head https://demo.corvid-lang.org/corvid_browser_bg.wasm -o wasm.head; then
-              break
-            fi
-            echo "not answering yet (attempt $attempt)"; sleep 15
+          at=https://demo.corvid-lang.org
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent --show-error --location "$at/" -o live.html; then break; fi
+            echo "not answering yet (attempt $attempt)"; sleep 30
           done
-          grep -q "<title>Corvid Playground</title>" live.html
-          grep -qi "200" wasm.head
-          cmp live.html playground/index.html
-          echo "The playground is live at https://demo.corvid-lang.org/" >> "$GITHUB_STEP_SUMMARY"
+          cmp live.html checked/index.html
+          kind() { curl --fail --silent --show-error --location --head "$at/$1" | tr -d '\r' | grep -i '^content-type:' | tail -1; }
+          kind corvid_browser_bg.wasm | grep -qi 'application/wasm'
+          for module in corvid_browser.js playground.mjs core.mjs paint.mjs; do
+            kind "$module" | grep -qi 'javascript'
+          done
+          echo "The playground is live at $at/" >> "$GITHUB_STEP_SUMMARY"
