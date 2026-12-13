@@ -75,7 +75,7 @@ Done 2026-12-11: the six are in `examples/` and run on every change; [what build
 
 ### 6. Private testing: the gate
 
-- The AI tester again, on the release that has all of the above.
+- The AI tester again, on the release that has all of the above. *That release is 0.2.3, published 2026-12-13 with every launch-check gate held and none waived. It installs from the public installer and a new project runs with no key.*
 - Five developers who have never seen Corvid. **Each builds a small application of their own choosing** within what Corvid is launched as, from the public documentation, with no help. The owner finds them.
 - **The gate: at least four of five finish.** If not, what stopped them is fixed and the round is run again with new people. The launch waits.
 
