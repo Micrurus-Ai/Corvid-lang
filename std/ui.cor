@@ -208,6 +208,13 @@ public calc row(content: List<View>) -> View:
 public calc grid(content: List<View>) -> View:
     return View("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem\">" + children(content) + "</div>")
 
+# A panel at the side of the page's main content: the things a person
+# does to the content, or reads about it, beside it and out of its way.
+# On a narrow screen the panel comes first and the content follows.
+public calc side_panel(label: String, panel: List<View>, content: List<View>) -> View:
+    side = "<aside aria-label=\"" + escaped(label) + "\">" + children(panel) + "</aside>"
+    return View("<div data-corvid-side-panel>" + side + "<div>" + children(content) + "</div></div>")
+
 # Columns of cards a person can move between, by dragging a card or with
 # the card's own buttons. Each column is a `section` and each card is a
 # `section` inside its column. A move is announced in the status line.

@@ -125,4 +125,13 @@ fn the_starter_board_has_no_css_or_html_in_its_source_and_is_served_with_the_loo
     assert!(board.contains("<div id=\"board-columns\" data-corvid-card-columns>"), "{board}");
     assert!(board.contains("<p id=\"move-outcome\" role=\"status\"></p>") && board.contains("/target/wasm/project-board.js"), "{board}");
     assert!(board.contains("<h1>Project board</h1>") && board.contains("Plan the release"), "{board}");
+    // What a person does to the board, and what was done, are in a panel
+    // at the side; the cards are the content beside it, after it.
+    assert!(source.contains("ui.side_panel("), "the board has no side panel");
+    let panel = board.find("<div data-corvid-side-panel><aside aria-label=").expect("a side panel on the page");
+    let cards = board.find("<div id=\"board-columns\"").unwrap();
+    let panel_ends = board[panel..].find("</aside>").unwrap() + panel;
+    assert!(panel < cards && panel_ends < cards, "the cards are inside the panel, or before it: {board}");
+    let inside = &board[panel..panel_ends];
+    assert!(inside.contains("action=\"/actions/add_card\"") && inside.contains("data-corvid-activity"), "{inside}");
 }
