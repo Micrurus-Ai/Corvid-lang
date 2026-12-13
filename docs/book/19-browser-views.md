@@ -404,6 +404,10 @@ To take the look over, pass your CSS to `ui.styled_page(language, title, css, co
 
 The stylesheet is served with the page. A page's HTML written to a file by a program and opened from disk has no look, because nothing serves the stylesheet; exporting a page with its look is planned.
 
+### A panel at the side
+
+`ui.side_panel(label, panel, content)` puts a narrow panel beside the page's main content: the things a person does to the content, or reads about it, next to it and out of its way. The panel stays in view while the content scrolls. On a narrow screen the panel comes first and the content follows. The board made by `corvid new board` keeps its forms and its activity there, with the cards beside them.
+
 ### Columns of cards
 
 `ui.card_columns(columns)` lays out columns of cards a person can move between, by dragging a card or with the card's own buttons. Each column is a `ui.section`, and each card is a `ui.section` inside its column. A move is announced in a status line under the columns. The board made by `corvid new board` is built from it, with no CSS or HTML in its source.

@@ -190,17 +190,18 @@ agent board_page(by: Caller) -> String:
             if card.column == column:
                 cards.append(card_panel(card, by.permissions.contains("board.edit"), is_selected(card, screen.selected)))
         columns.append(ui.section("column-" + label.replace(" ", "-"), label, cards))
-    activity = ui.activity_history("Activity")
-    parts = [ui.h1("Project board"), ui.text("Drag a card to a column or use its move buttons."), ui.card_columns(columns)]
+    panel: List<View> = []
     if by.permissions.contains("board.edit"):
         add = View(form_for(add_card, "Add card"))
         plan = View(form_for(plan_goal, Goal("Launch the newsletter"), "Plan into cards"))
         asked = View(form_for(ask, Ask("Move this one to Done"), "Ask the assistant"))
-        parts.append(ui.section("add-work", "Add to the board", [ui.stack([add, plan, asked])]))
+        panel.append(ui.section("add-work", "Add to the board", [ui.stack([add, plan, asked])]))
         said = last_reply(Reply.get(by.id))
         if said != "":
-            parts.append(ui.text(said))
-    parts.append(activity)
+            panel.append(ui.text(said))
+    panel.append(ui.activity_history("Activity"))
+    board = ui.side_panel("Add to the board, and what was done", panel, [ui.card_columns(columns)])
+    parts = [ui.h1("Project board"), ui.text("Drag a card to a column or use its move buttons."), board]
     return ui.page_in_language("en", "Project board", parts)
 
 traces: none

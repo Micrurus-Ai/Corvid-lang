@@ -568,6 +568,7 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 - `calc stack(content: List<View>) -> View`
 - `calc row(content: List<View>) -> View`
 - `calc grid(content: List<View>) -> View`
+- `calc side_panel(label: String, panel: List<View>, content: List<View>) -> View`
 - `calc card_columns(columns: List<View>) -> View`
 - `calc text_field(label: String, name: String, initial: String) -> View`
 - `calc required_combobox(label: String, name: String, list_id: String, suggestions: List<String>) -> View`
