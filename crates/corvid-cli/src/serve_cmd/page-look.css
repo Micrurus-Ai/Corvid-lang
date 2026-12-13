@@ -156,9 +156,24 @@ form:has(label) button[type="submit"]:hover, form:has(label) button:not([type]):
 form { display: inline-block; margin: 0; vertical-align: top; }
 form:has(label) { display: grid; gap: 1rem; justify-items: start; margin: 0 0 1.5rem; max-width: 30rem; }
 form:has(label) > label, form:has(label) > fieldset { width: 100%; }
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) { align-items: end; display: flex; gap: .5rem; max-width: 34rem; }
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label { flex: 1; }
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button { flex: none; }
+/* One field and its button are one control: the field, with what it
+   does written at its end. Nothing solid, so several of them on a page
+   do not shout. */
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) { align-items: end; display: flex; gap: 0; margin: 0; max-width: 32rem; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label { flex: 1; min-width: 0; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label > input { border-radius: 9px 0 0 9px; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button,
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover {
+  background: var(--field);
+  border-left: 1px solid var(--hair);
+  border-radius: 0 9px 9px 0;
+  color: var(--ink);
+  flex: none;
+  font: 600 .8125rem/1.6154 var(--sans);
+  opacity: 1;
+  padding: .5625rem .875rem;
+}
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover { background: var(--hair); }
 form p { margin: 0; }
 label { color: var(--soft); display: grid; font-size: .75rem; font-weight: 500; gap: .375rem; }
 input, select, textarea {
@@ -226,6 +241,24 @@ dialog::backdrop { background: rgba(0, 0, 0, .32); }
 [data-corvid-card-columns] [draggable="true"] { cursor: grab; }
 [data-corvid-card-columns] [draggable="true"]:active { cursor: grabbing; }
 [data-corvid-card-columns] [data-destination] { background: var(--wash); box-shadow: 0 0 0 .5rem var(--wash); outline: 1.5px solid var(--ink); outline-offset: .5rem; }
+
+/* What was done, and by whom (`ui.activity_history`): one line for each
+   thing, its detail under it in small type, and what can still be done
+   about it at the end of the line. */
+[data-corvid-activity] ol { border-top: 1px solid var(--hair); list-style: none; margin: 0; padding: 0; }
+[data-corvid-activity] li { border-bottom: 1px solid var(--hair); margin: 0; padding: .875rem 0; }
+[data-corvid-activity] article { align-items: baseline; column-gap: 1.5rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: .125rem; }
+[data-corvid-activity] article > * { grid-column: 1; margin: 0; }
+[data-corvid-activity] h3 { font-size: .9375rem; font-weight: 500; letter-spacing: -.011em; }
+[data-corvid-activity] article > p { color: var(--soft); font-size: .8125rem; }
+[data-corvid-activity] dl { color: var(--faint); display: flex; flex-wrap: wrap; font-size: .75rem; }
+[data-corvid-activity] dt, [data-corvid-activity] dd { color: inherit; display: inline; font-size: inherit; margin: 0; }
+[data-corvid-activity] dt::after { content: " "; white-space: pre; }
+[data-corvid-activity] dd { color: var(--soft); }
+[data-corvid-activity] dd + dt { margin-left: 1.125rem; }
+[data-corvid-activity] article > p:last-child { align-self: center; grid-column: 2; grid-row: 1 / span 3; }
+[data-corvid-activity] button { box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink); }
+[data-corvid-activity] button[data-decision="confirm"] { background: var(--ink); box-shadow: none; color: var(--page); }
 
 /* What just happened. Nothing is shown while there is nothing to say. */
 [role="status"], [role="alert"] { color: var(--soft); font-size: .8125rem; }
