@@ -1,0 +1,167 @@
+{
+  "arm": "screenshots",
+  "task": "several moves",
+  "instruction": "Move every card in Planned to In progress.",
+  "scripted": false,
+  "finished": true,
+  "why_not": "",
+  "seconds": 14.494,
+  "model_calls": 6,
+  "steps": 15,
+  "confirmations": 0,
+  "tokens_in": 49199,
+  "tokens_out": 745,
+  "cost_usd": 0.105848,
+  "log": [
+    {
+      "call": "screenshot",
+      "input": {},
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "call": "left_click",
+      "input": {
+        "coordinate": [
+          255,
+          268
+        ]
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "wait",
+      "input": {
+        "duration": 1
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "screenshot",
+      "input": {},
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "call": "left_click",
+      "input": {
+        "coordinate": [
+          255,
+          286
+        ]
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "wait",
+      "input": {
+        "duration": 1
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "screenshot",
+      "input": {},
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "call": "left_click",
+      "input": {
+        "coordinate": [
+          255,
+          268
+        ]
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "wait",
+      "input": {
+        "duration": 1
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "zoom",
+      "input": {
+        "region": [
+          128,
+          170,
+          1152,
+          700
+        ]
+      },
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "call": "left_click",
+      "input": {
+        "coordinate": [
+          255,
+          268
+        ]
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "wait",
+      "input": {
+        "duration": 1
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "left_click",
+      "input": {
+        "coordinate": [
+          255,
+          268
+        ]
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "wait",
+      "input": {
+        "duration": 1
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "screenshot",
+      "input": {},
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "done": "I moved all five cards that were in Planned over to In progress, so Planned is now empty."
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "arm": "screenshots",
+  "task": "act on what is selected",
+  "instruction": "Move the card I have selected to In progress.",
+  "scripted": false,
+  "finished": true,
+  "why_not": "",
+  "seconds": 4.047,
+  "model_calls": 3,
+  "steps": 4,
+  "confirmations": 0,
+  "tokens_in": 18178,
+  "tokens_out": 186,
+  "cost_usd": 0.038216,
+  "log": [
+    {
+      "call": "screenshot",
+      "input": {},
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "call": "left_click",
+      "input": {
+        "coordinate": [
+          204,
+          618
+        ]
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "wait",
+      "input": {
+        "duration": 1
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "screenshot",
+      "input": {},
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "done": "I moved the selected card, \"Build the sign-up page\", from Planned to In progress."
+    }
+  ]
+}

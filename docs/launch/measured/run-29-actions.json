@@ -1,0 +1,272 @@
+{
+  "arm": "actions",
+  "task": "several moves",
+  "instruction": "Move every card in Planned to In progress.",
+  "scripted": false,
+  "finished": true,
+  "why_not": "",
+  "seconds": 8.303,
+  "model_calls": 3,
+  "steps": 6,
+  "confirmations": 5,
+  "tokens_in": 5762,
+  "tokens_out": 1007,
+  "cost_usd": 0.021594,
+  "log": [
+    {
+      "tools": [
+        "move_card",
+        "add_card",
+        "list_cards",
+        "read_board"
+      ]
+    },
+    {
+      "call": "list_cards",
+      "input": {},
+      "result": {
+        "json": {
+          "result": [
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 1,
+              "position": 0,
+              "revision": 1,
+              "title": "Plan the release"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 3,
+              "position": 0,
+              "revision": 1,
+              "title": "Choose a name and a sender address"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 4,
+              "position": 0,
+              "revision": 1,
+              "title": "Write the first issue"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 5,
+              "position": 0,
+              "revision": 1,
+              "title": "Build the sign-up page"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 6,
+              "position": 0,
+              "revision": 1,
+              "title": "Invite the first fifty readers"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "InProgress"
+              },
+              "id": 2,
+              "position": 1,
+              "revision": 1,
+              "title": "Review the changes"
+            }
+          ],
+          "status": "done"
+        },
+        "error": false
+      }
+    },
+    {
+      "call": "move_card",
+      "input": {
+        "card": 1,
+        "to": {
+          "variant": "InProgress"
+        },
+        "position": 2,
+        "revision": 1
+      },
+      "result": {
+        "json": {
+          "status": "done",
+          "result": {
+            "ok": {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "InProgress"
+              },
+              "id": 1,
+              "position": 2,
+              "revision": 2,
+              "title": "Plan the release"
+            },
+            "tag": "ok"
+          }
+        },
+        "error": false
+      }
+    },
+    {
+      "call": "move_card",
+      "input": {
+        "card": 3,
+        "to": {
+          "variant": "InProgress"
+        },
+        "position": 3,
+        "revision": 1
+      },
+      "result": {
+        "json": {
+          "status": "done",
+          "result": {
+            "ok": {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "InProgress"
+              },
+              "id": 3,
+              "position": 3,
+              "revision": 2,
+              "title": "Choose a name and a sender address"
+            },
+            "tag": "ok"
+          }
+        },
+        "error": false
+      }
+    },
+    {
+      "call": "move_card",
+      "input": {
+        "card": 4,
+        "to": {
+          "variant": "InProgress"
+        },
+        "position": 4,
+        "revision": 1
+      },
+      "result": {
+        "json": {
+          "status": "done",
+          "result": {
+            "ok": {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "InProgress"
+              },
+              "id": 4,
+              "position": 4,
+              "revision": 2,
+              "title": "Write the first issue"
+            },
+            "tag": "ok"
+          }
+        },
+        "error": false
+      }
+    },
+    {
+      "call": "move_card",
+      "input": {
+        "card": 5,
+        "to": {
+          "variant": "InProgress"
+        },
+        "position": 5,
+        "revision": 1
+      },
+      "result": {
+        "json": {
+          "status": "done",
+          "result": {
+            "ok": {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "InProgress"
+              },
+              "id": 5,
+              "position": 5,
+              "revision": 2,
+              "title": "Build the sign-up page"
+            },
+            "tag": "ok"
+          }
+        },
+        "error": false
+      }
+    },
+    {
+      "call": "move_card",
+      "input": {
+        "card": 6,
+        "to": {
+          "variant": "InProgress"
+        },
+        "position": 6,
+        "revision": 1
+      },
+      "result": {
+        "json": {
+          "status": "done",
+          "result": {
+            "ok": {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "InProgress"
+              },
+              "id": 6,
+              "position": 6,
+              "revision": 2,
+              "title": "Invite the first fifty readers"
+            },
+            "tag": "ok"
+          }
+        },
+        "error": false
+      }
+    },
+    {
+      "done": "I moved all five cards that were in Planned to In progress: \"Plan the release\", \"Choose a name and a sender address\", \"Write the first issue\", \"Build the sign-up page\" and \"Invite the first fifty readers\". I put them after the card already there, \"Review the changes\". Each move returned an OK result, but I didn't re-read the board afterward to check the final order."
+    }
+  ]
+}
