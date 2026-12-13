@@ -1,0 +1,231 @@
+{
+  "arm": "actions",
+  "task": "move one card",
+  "instruction": "Move the card 'Write the first issue' to Done.",
+  "scripted": false,
+  "finished": true,
+  "why_not": "",
+  "seconds": 2.349,
+  "model_calls": 3,
+  "steps": 3,
+  "confirmations": 1,
+  "tokens_in": 5556,
+  "tokens_out": 189,
+  "cost_usd": 0.013002,
+  "log": [
+    {
+      "tools": [
+        "move_card",
+        "add_card",
+        "list_cards",
+        "read_board"
+      ]
+    },
+    {
+      "call": "list_cards",
+      "input": {},
+      "result": {
+        "json": {
+          "result": [
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 1,
+              "position": 0,
+              "revision": 1,
+              "title": "Plan the release"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 3,
+              "position": 0,
+              "revision": 1,
+              "title": "Choose a name and a sender address"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 4,
+              "position": 0,
+              "revision": 1,
+              "title": "Write the first issue"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 5,
+              "position": 0,
+              "revision": 1,
+              "title": "Build the sign-up page"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Planned"
+              },
+              "id": 6,
+              "position": 0,
+              "revision": 1,
+              "title": "Invite the first fifty readers"
+            },
+            {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "InProgress"
+              },
+              "id": 2,
+              "position": 1,
+              "revision": 1,
+              "title": "Review the changes"
+            }
+          ],
+          "status": "done"
+        },
+        "error": false
+      }
+    },
+    {
+      "call": "read_board",
+      "input": {},
+      "result": {
+        "json": {
+          "result": {
+            "cards": [
+              {
+                "column": {
+                  "fields": [],
+                  "tag": "variant",
+                  "type": "Column",
+                  "variant": "Planned"
+                },
+                "id": 1,
+                "position": 0,
+                "revision": 1,
+                "title": "Plan the release"
+              },
+              {
+                "column": {
+                  "fields": [],
+                  "tag": "variant",
+                  "type": "Column",
+                  "variant": "Planned"
+                },
+                "id": 3,
+                "position": 0,
+                "revision": 1,
+                "title": "Choose a name and a sender address"
+              },
+              {
+                "column": {
+                  "fields": [],
+                  "tag": "variant",
+                  "type": "Column",
+                  "variant": "Planned"
+                },
+                "id": 4,
+                "position": 0,
+                "revision": 1,
+                "title": "Write the first issue"
+              },
+              {
+                "column": {
+                  "fields": [],
+                  "tag": "variant",
+                  "type": "Column",
+                  "variant": "Planned"
+                },
+                "id": 5,
+                "position": 0,
+                "revision": 1,
+                "title": "Build the sign-up page"
+              },
+              {
+                "column": {
+                  "fields": [],
+                  "tag": "variant",
+                  "type": "Column",
+                  "variant": "Planned"
+                },
+                "id": 6,
+                "position": 0,
+                "revision": 1,
+                "title": "Invite the first fifty readers"
+              },
+              {
+                "column": {
+                  "fields": [],
+                  "tag": "variant",
+                  "type": "Column",
+                  "variant": "InProgress"
+                },
+                "id": 2,
+                "position": 1,
+                "revision": 1,
+                "title": "Review the changes"
+              }
+            ],
+            "selected": null
+          },
+          "status": "done"
+        },
+        "error": false
+      }
+    },
+    {
+      "call": "move_card",
+      "input": {
+        "card": 4,
+        "to": {
+          "variant": "Done"
+        },
+        "position": 0,
+        "revision": 1
+      },
+      "result": {
+        "json": {
+          "status": "done",
+          "result": {
+            "ok": {
+              "column": {
+                "fields": [],
+                "tag": "variant",
+                "type": "Column",
+                "variant": "Done"
+              },
+              "id": 4,
+              "position": 0,
+              "revision": 2,
+              "title": "Write the first issue"
+            },
+            "tag": "ok"
+          }
+        },
+        "error": false
+      }
+    },
+    {
+      "done": "I moved \"Write the first issue\" to the Done column."
+    }
+  ]
+}

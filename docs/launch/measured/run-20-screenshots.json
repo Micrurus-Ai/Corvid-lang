@@ -1,0 +1,46 @@
+{
+  "arm": "screenshots",
+  "task": "move one card",
+  "instruction": "Move the card 'Write the first issue' to Done.",
+  "scripted": false,
+  "finished": true,
+  "why_not": "",
+  "seconds": 2.801,
+  "model_calls": 3,
+  "steps": 3,
+  "confirmations": 0,
+  "tokens_in": 18162,
+  "tokens_out": 173,
+  "cost_usd": 0.038054,
+  "log": [
+    {
+      "call": "screenshot",
+      "input": {},
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "call": "left_click",
+      "input": {
+        "coordinate": [
+          368,
+          508
+        ]
+      },
+      "result": {
+        "text": "OK"
+      }
+    },
+    {
+      "call": "screenshot",
+      "input": {},
+      "result": {
+        "image": "<picture>"
+      }
+    },
+    {
+      "done": "I moved \"Write the first issue\" from Planned to Done, and it now appears in the Done column."
+    }
+  ]
+}
