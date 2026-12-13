@@ -46,7 +46,7 @@ A prompt with several messages is keyed by its messages: `asked` is then the JSO
 | a variant with fields | the same, with the fields' values in declaration order in `fields` |
 | `Result<T, E>` | `{"tag": "ok", "ok": ...}` or `{"tag": "err", "err": ...}` |
 
-For a sum type only `variant` is required when reading, and `fields` when the variant has any.
+For a sum type only `variant` is required when reading, and `fields` when the variant has any. A choice whose options all carry no data may also be written as the option's name alone, `"Urgent"`. That holds wherever Corvid reads JSON: a recorded answer, a request body, an action's input and an assistant's tool call. Corvid still writes the object; writing the name is [planned](../proposals/a-plain-choice-is-its-name-in-json.md).
 
 ## When an answer is missing
 

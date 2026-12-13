@@ -401,6 +401,22 @@ impl<B: ValueBuilder> Decoder<'_, B> {
     }
 
     fn decode_variant(&mut self, json: &J, ir_type: &IrType, path: &mut String) -> Result<B::Value, JsonDecodeError> {
+        // A choice whose options all carry no data is also read from an
+        // option's name alone: `"Done"`. It is what a person, a form and a
+        // model write (docs/proposals/a-plain-choice-is-its-name-in-json.md).
+        // A choice with any option that carries data has one form, the
+        // object, for every option.
+        if let J::String(name) = json {
+            if is_plain_choice(ir_type) {
+                return match ir_type.variants.iter().position(|variant| variant.name == *name) {
+                    Some(index) => Ok(self.builder.variant(ir_type, index, Vec::new())),
+                    None => {
+                        let names = ir_type.variants.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", ");
+                        Err(JsonDecodeError::new(path, format!("one of {names}"), format!("\"{name}\"")))
+                    }
+                };
+            }
+        }
         let J::Object(object) = json else {
             return Err(mismatch(path, &ir_type.name, json));
         };
@@ -548,6 +564,11 @@ fn untainted(mut ty: &Type) -> &Type {
         ty = inner;
     }
     ty
+}
+
+/// Whether `ir_type` is a choice whose options all carry no data.
+pub fn is_plain_choice(ir_type: &IrType) -> bool {
+    !ir_type.variants.is_empty() && ir_type.variants.iter().all(|variant| variant.fields.is_empty())
 }
 
 fn mismatch(path: &str, expected: &str, found: &J) -> JsonDecodeError {
