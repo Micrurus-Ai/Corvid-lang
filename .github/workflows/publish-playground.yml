@@ -1,0 +1,101 @@
+name: publish playground
+
+# Put the playground online at demo.corvid-lang.org (the owner's choice,
+# 2026-12-12; docs/proposals/the-playground-for-launch.md).
+#
+# Publishing is started by hand and by nothing else. The playground is
+# built from the commit the workflow is run on and checked exactly as the
+# pull-request job checks it, before anything is sent to Cloudflare. After
+# publishing, the live address is fetched and must serve the page and the
+# checker.
+#
+# It needs two repository secrets: CLOUDFLARE_API_TOKEN (a token made from
+# Cloudflare's "Edit Cloudflare Workers" template, for the corvid-lang.org
+# zone) and CLOUDFLARE_ACCOUNT_ID. Without them it stops before building.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-playground
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish the playground to demo.corvid-lang.org
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: The Cloudflare secrets are set
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Set the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before publishing. Nothing was built or sent."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: playground-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      # The Node the pull-request job uses for the same steps.
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install the bindings tool at the pinned version
+        run: cargo install wasm-bindgen-cli --version "$(bash scripts/build_playground_bindings.sh --pinned-version)" --locked
+
+      - name: Build the playground
+        run: bash scripts/build_playground.sh playground
+
+      # What is published is what was checked: every example through the
+      # bindings, what the page shows, and the page used in a browser.
+      - name: Check every example through the bindings
+        run: node scripts/check_playground_bindings.mjs playground
+      - name: Check what the page shows for every example
+        run: node scripts/check_playground_page.mjs playground
+      - name: Install a headless browser
+        working-directory: web/playground/test
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Use the playground in the browser
+        working-directory: web/playground/test
+        timeout-minutes: 10
+        run: npx playwright test
+
+      - name: Publish to Cloudflare
+        run: npx --yes wrangler@4 deploy --config web/playground/wrangler.toml
+
+      # The address answers, with the page and the checker it loads. A new
+      # address can take a minute to answer, so this waits for it.
+      - name: The live playground serves the page and the checker
+        run: |
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error --location https://demo.corvid-lang.org/ -o live.html \
+              && curl --fail --silent --show-error --location --head https://demo.corvid-lang.org/corvid_browser_bg.wasm -o wasm.head; then
+              break
+            fi
+            echo "not answering yet (attempt $attempt)"; sleep 15
+          done
+          grep -q "<title>Corvid Playground</title>" live.html
+          grep -qi "200" wasm.head
+          cmp live.html playground/index.html
+          echo "The playground is live at https://demo.corvid-lang.org/" >> "$GITHUB_STEP_SUMMARY"

@@ -605,6 +605,10 @@ jobs:
       # using screenshots, with a fixed script in the model's place: the
       # board is served, its tools are listed and called, a browser is
       # driven, and each result is checked. No model is called.
+      # Publishing the playground puts it on the public internet: only a
+      # person starts it, and it publishes what it checked, to one address.
+      - name: How the playground is published
+        run: python3 scripts/test_playground_publishing.py
       - name: The measure's own rules
         run: python3 scripts/test_measure_actions_against_screenshots.py
       - name: The measure runs both arms on a served board, scripted
