@@ -223,3 +223,45 @@ fn a_field_refined_by_a_calc_is_refused_whatever_its_value() {
         assert!(said.contains("valid_sku") && said.contains("cannot check yet"), "{said}");
     }
 }
+
+/// A choice whose options carry no data is read from an option's name, as
+/// well as from the object; a choice with data keeps the object alone
+/// (docs/proposals/a-plain-choice-is-its-name-in-json.md).
+#[test]
+fn a_plain_choice_is_read_from_its_name_and_a_choice_with_data_is_not() {
+    let span = Span::new(0, 0);
+    let plain = |name: &str| IrEnumVariant { name: name.into(), fields: vec![], span };
+    let column = IrType { id: DefId(20), name: "Column".into(), fields: vec![], variants: vec![plain("Planned"), plain("InProgress"), plain("Done")], span };
+    let mixed = IrType {
+        id: DefId(21),
+        name: "Step".into(),
+        fields: vec![],
+        variants: vec![plain("Wait"), IrEnumVariant { name: "Move".into(), fields: vec![field("to", Type::Int)], span }],
+        span,
+    };
+    assert!(super::is_plain_choice(&column) && !super::is_plain_choice(&mixed));
+    let types = [column, mixed];
+    let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
+    let read = |json: J, id: u32| {
+        let mut builder = Counting::default();
+        let result = decode(&json, &Type::Struct(DefId(id)), &by_id, UnknownFields::Reject, &mut builder);
+        (result, builder)
+    };
+
+    // The name, and the object in full or in part, all read as the same option.
+    for written in [json!("Done"), json!({"variant": "Done"}), json!({"tag": "variant", "type": "Column", "variant": "Done", "fields": []})] {
+        let (result, builder) = read(written.clone(), 20);
+        let value = result.unwrap_or_else(|error| panic!("{written} was refused: {error:?}"));
+        assert_eq!(builder.live, HashSet::from([value]), "{written}");
+    }
+    // A name that is not an option is refused, naming the options.
+    let (refused, builder) = read(json!("Finished"), 20);
+    let said = format!("{:?}", refused.expect_err("`Finished` is not a column"));
+    assert!(said.contains("one of Planned, InProgress, Done") && said.contains("Finished"), "{said}");
+    assert!(builder.live.is_empty());
+    // A choice with an option that carries data has one form, the object, for every option.
+    let (refused, _) = read(json!("Wait"), 21);
+    assert!(refused.is_err(), "a choice with data was read from a bare name");
+    let (accepted, _) = read(json!({"variant": "Wait"}), 21);
+    assert!(accepted.is_ok(), "{accepted:?}");
+}

@@ -286,6 +286,18 @@ fn every_offered_tool_has_an_object_schema_at_its_top_level() {
     assert_eq!(done["result"]["structuredContent"], json!({"status": "done", "result": 7}), "{done}");
     let (_, refused) = mcp(&app, call("add_card", json!({"title": ""})), &editor);
     assert_eq!(refused["result"]["isError"], true, "{refused}");
+
+    // A plain choice is also read from its name, which is what a model or
+    // a person writes (docs/proposals/a-plain-choice-is-its-name-in-json.md).
+    // In the measure's pilot a model sent `"Done"` and was refused.
+    let (_, named) = mcp(&app, call("move_card", json!({"card": 8, "place": {"column": "Done", "position": 2}})), &editor);
+    assert_eq!(named["result"]["structuredContent"], json!({"status": "done", "result": 8}), "{named}");
+    let (status, direct) = post_json(&app, "/actions/move_card", &json!({"card": 9, "place": {"column": "Planned", "position": 0}}), &editor);
+    assert_eq!((status, &direct), (200, &json!(9)), "{direct}");
+    // A name that is not an option is refused, naming the options.
+    let (_, unknown) = mcp(&app, call("move_card", json!({"card": 8, "place": {"column": "Finished", "position": 2}})), &editor);
+    assert_eq!(unknown["result"]["isError"], true, "{unknown}");
+    assert!(unknown.to_string().contains("one of Planned, Done"), "{unknown}");
 }
 
 fn mcp(app: &ServedApp, body: Value, headers: &[(String, String)]) -> (u16, Value) {
