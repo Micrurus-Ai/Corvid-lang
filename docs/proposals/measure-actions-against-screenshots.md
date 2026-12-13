@@ -1,6 +1,6 @@
 # Measure an assistant using declared actions against one using screenshots
 
-Status: proposed 2026-12-12; the harness is built, with a stand-in for the provider (slices 1 and 2). Nothing here has been run against a model. [Launch plan](../launch/launch-plan.md), step 5; market readiness item 108. The owner decided on 2026-12-11 that it is measured before launch, with one model for both arms, a small hard spending limit and one pilot run first. The model and the exact limit are confirmed by the owner before the first billed call.
+Status: built and run. The measure was run on 2026-12-13 with Claude Sonnet 5.5 (thirty runs, $1.17) after a pilot of three single runs that found and fixed two faults in how Corvid describes a tool. The results are in [`docs/launch/measured/`](../launch/measured/README.md). [Launch plan](../launch/launch-plan.md), step 5; market readiness item 108. The owner decided on 2026-12-11 that it is measured before launch, with one model for both arms, a small hard spending limit and one pilot run first. The model and the exact limit are confirmed by the owner before the first billed call.
 
 ## What is being measured
 
