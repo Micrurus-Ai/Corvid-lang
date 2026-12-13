@@ -196,7 +196,7 @@ agent board_page(by: Caller) -> String:
         add = View(form_for(add_card, "Add card"))
         plan = View(form_for(plan_goal, Goal("Launch the newsletter"), "Plan into cards"))
         asked = View(form_for(ask, Ask("Move this one to Done"), "Ask the assistant"))
-        parts.append(ui.grid([add, plan, asked]))
+        parts.append(ui.section("add-work", "Add to the board", [ui.stack([add, plan, asked])]))
         said = last_reply(Reply.get(by.id))
         if said != "":
             parts.append(ui.text(said))
