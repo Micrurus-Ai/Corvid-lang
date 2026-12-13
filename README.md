@@ -2,6 +2,10 @@
 
 ### Build the whole app in one language. Interface, backend, database and AI.
 
+![The starter task board: a goal typed in becomes cards, an assistant moves the selected card, and renaming a field is caught by the compiler](docs/assets/board-demo.gif)
+
+*The board made by `corvid new board`, one Corvid file. A goal becomes cards. An assistant moves a card through the same action as the button. Rename a field, and every place that breaks is pointed at. Recorded by [`scripts/record_board_demo.py`](scripts/record_board_demo.py) on the starter's recorded model answers.*
+
 Most AI products today are four codebases held together with glue: a frontend, a backend, a database layer and an AI library, each with its own types, its own validation and its own bugs where they meet.
 
 Corvid replaces all of it with one program and one compiler. You write the app once. Corvid gives you the web pages, the API, the database, the AI calls, the typed clients and the tests, and keeps every part in sync as your code changes.
