@@ -8,7 +8,7 @@
  * The rule it is built on is restraint: the content is the page. Space
  * and type separate things before a line does, and a line before a box.
  * Controls are quiet until they are needed. There is one accent, used for
- * links and focus, and the button a form is for is ink, not colour.
+ * links. Focus is shown in ink and grey, and the button a form is for is ink.
  */
 :root {
   color-scheme: light dark;
@@ -23,7 +23,7 @@
   --good: #1a7f37;
   --bad: #c9302c;
   --wash: rgba(0, 0, 0, .05);
-  --ring: rgba(0, 102, 204, .28);
+  --ring: rgba(0, 0, 0, .16);
   --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 2px 8px rgba(0, 0, 0, .03);
   --lift: 0 2px 4px rgba(0, 0, 0, .05), 0 8px 24px rgba(0, 0, 0, .07);
   --radius: 12px;
@@ -43,7 +43,7 @@
     --good: #3fb950;
     --bad: #ff6961;
     --wash: rgba(255, 255, 255, .07);
-    --ring: rgba(41, 151, 255, .4);
+    --ring: rgba(255, 255, 255, .26);
     --shadow: 0 0 0 1px rgba(255, 255, 255, .06);
     --lift: 0 0 0 1px rgba(255, 255, 255, .14);
   }
@@ -323,7 +323,7 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
 [role="status"]:empty, [role="alert"]:empty { display: none; }
 [role="alert"] { color: var(--bad); }
 
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 ::selection { background: var(--ring); }
 
 @media (max-width: 40rem) {
