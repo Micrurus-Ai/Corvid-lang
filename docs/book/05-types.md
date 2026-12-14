@@ -532,6 +532,30 @@ Without `else`, the message names the rule: "`Order.sku` must satisfy
 rule is an ordinary calc, so it is tested with `test` and can be called
 from code.
 
+#### Text that is not blank
+
+`len_between(1, 80)` counts characters, and a space is a character:
+three spaces are text of length three. To refuse text that is only
+spaces, use a calc:
+
+```corvid
+calc not_blank(text: String) -> Bool:
+    return text.trim().length() > 0
+
+type Ticket:
+    subject: String where not_blank else "Write a subject"
+
+agent ticket_about(subject: String) -> Ticket:
+    return Ticket(subject)
+```
+
+A form or a JSON body with a blank `subject` is answered `400` with
+"Write a subject". A field takes one rule today, so this one does not
+also bound the length; put both in the calc
+(`text.trim().length() > 0 and text.length() <= 80`) when you need
+both. One built-in word for it, usable beside a length and on a table's
+column, is [planned](../proposals/text-that-is-not-blank.md).
+
 A calc rule is being built tier by tier, and where a tier cannot run
 the rule yet it refuses the program and says so; it never skips the
 rule. Today it holds wherever the interpreter builds a value, and on
