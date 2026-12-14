@@ -51,7 +51,12 @@ impl PageScripts {
 
     pub(super) fn attach(&self, document: &mut String) {
         self.attach_handlers(document);
-        if !document.contains("data-corvid-action") && !document.contains("data-corvid-form-region") {
+        // The script fills a form's CSRF field: a form to an action, and a
+        // form to a route that changes something.
+        if !document.contains("data-corvid-action")
+            && !document.contains("data-corvid-form-region")
+            && !document.contains(corvid_types::action_input::ROUTE_FORM_MARK)
+        {
             return;
         }
         if let (Some(tag), Some(end)) = (&self.action_forms, document.rfind("</body>")) {

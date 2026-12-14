@@ -245,6 +245,21 @@ impl<'a> Checker<'a> {
         !invalid
     }
 
+    /// A route's form record may not have a field named like the hidden
+    /// CSRF field a form to that route carries: the two would arrive under
+    /// one name. An action's input is held to the same rule by
+    /// `check_action_reserved_names`.
+    pub(super) fn check_route_form_reserved_name(&mut self, ty: &Type, span: Span) {
+        use crate::action_input::CSRF_FORM_FIELD;
+        let taken = self.record_decl(ty).is_some_and(|record| record.fields.iter().any(|field| field.name.name == CSRF_FORM_FIELD));
+        if taken {
+            self.form_error(
+                span,
+                format!("field `{CSRF_FORM_FIELD}` is reserved: a form carries its CSRF token under that name; rename the field"),
+            );
+        }
+    }
+
     pub(super) fn check_form_record(&mut self, ty: &Type, span: Span) {
         let record = self.record_decl(ty);
         let Some(record) = record.filter(|r| r.variants.is_empty() && r.alias.is_none()) else {

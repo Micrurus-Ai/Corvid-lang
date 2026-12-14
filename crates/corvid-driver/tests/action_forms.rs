@@ -158,6 +158,19 @@ fn an_action_input_cannot_take_the_csrf_fields_name() {
     }
 }
 
+/// A form to a route carries the same hidden field, so a route's form
+/// record is held to the same rule. A record read as JSON is not.
+#[test]
+fn a_route_form_record_cannot_take_the_csrf_fields_name() {
+    let route = |body: &str| {
+        format!("type Tagged:\n    corvid_csrf: String\n\ntraces: none\n\nserver api:\n    route POST \"/save\" {body} Tagged -> html:\n        return \"saved\"\n")
+    };
+    let found = errors(&route("form"));
+    assert!(found.iter().any(|e| e.contains("`corvid_csrf` is reserved") && e.contains("CSRF")), "{found:#?}");
+    let json = errors(&route("body"));
+    assert!(json.is_empty(), "{json:#?}");
+}
+
 /// Forms take a field exactly when the server reads it from one form
 /// value (`text_parameters::query_field_shape`): a type of plain variants
 /// is a choice, and a shape the server reads but a form cannot show yet

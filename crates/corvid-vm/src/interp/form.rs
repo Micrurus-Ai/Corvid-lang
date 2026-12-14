@@ -24,11 +24,34 @@ pub(super) fn render(
     types: &HashMap<DefId, &IrType>,
     span: Span,
 ) -> Result<Value, InterpError> {
-    let (method, path) = target.split_once(' ').ok_or_else(|| invalid_form(span))?;
-    let mut html = format!("<form method=\"{}\" action=\"{}\">", escape(method), escape(path));
+    let mut html = route_form_open(target, span)?;
     edit_fields(&mut html, initial, types, span)?;
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(Value::String(html.into()))
+}
+
+/// The opening of a form that sends to a route, written `"POST /path"`.
+///
+/// A form that changes something carries the reserved CSRF field, as a
+/// form to an action does: a route that requires a signed-in person
+/// refuses a post without the token, and a plain form has no other way to
+/// send it. The page script fills the field from the `corvid_csrf` cookie
+/// on submit; without the script it stays empty and such a route refuses
+/// the post, which fails closed. A route that requires nobody ignores the
+/// field. A form that only reads (`GET`) carries none: its fields go in
+/// the address, where a token would be kept in history and logs.
+fn route_form_open(target: &str, span: Span) -> Result<String, InterpError> {
+    let (method, path) = target.split_once(' ').ok_or_else(|| invalid_form(span))?;
+    if method.eq_ignore_ascii_case("GET") {
+        return Ok(format!("<form method=\"{}\" action=\"{}\">", escape(method), escape(path)));
+    }
+    Ok(format!(
+        "<form method=\"{}\" action=\"{}\" {}><input type=\"hidden\" name=\"{}\" value=\"\">",
+        escape(method),
+        escape(path),
+        corvid_types::action_input::ROUTE_FORM_MARK,
+        corvid_types::action_input::CSRF_FORM_FIELD
+    ))
 }
 
 /// The opening of a form that posts to an action (B10-2b-5). It carries
@@ -130,8 +153,7 @@ pub(super) fn render_blank(
     let mut html = if for_action {
         action_form_open(target)
     } else {
-        let (method, path) = target.split_once(' ').ok_or_else(|| invalid_form(span))?;
-        format!("<form method=\"{}\" action=\"{}\">", escape(method), escape(path))
+        route_form_open(target, span)?
     };
     let record = types.get(&record).ok_or_else(|| invalid_form(span))?;
     for field in &record.fields {

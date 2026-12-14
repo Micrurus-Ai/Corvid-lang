@@ -6,7 +6,8 @@ import { csrfToken, withCsrf } from "./csrf.js";
 const submissions = new WeakMap();
 document.addEventListener("submit", event => {
     const form = event.target;
-    if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-corvid-action")) return;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (!form.hasAttribute("data-corvid-action") && !form.hasAttribute("data-corvid-route-form")) return;
     const submission = {button: event.submitter};
     submissions.set(form, submission);
     setTimeout(() => {
@@ -21,8 +22,12 @@ document.addEventListener("formdata", event => {
     const button = submission.button;
     const method = button?.hasAttribute("formmethod") ? button.formMethod : form.method;
     const destination = new URL(button?.hasAttribute("formaction") ? button.formAction : form.action);
-    const expected = "/actions/" + encodeURIComponent(form.dataset.corvidAction);
-    if (method.toLowerCase() !== "post" || destination.origin !== location.origin ||
+    // The token goes only where the form was written to send it: its
+    // action, or for a form to a route, the route in its own `action`.
+    const expected = form.hasAttribute("data-corvid-action")
+        ? "/actions/" + encodeURIComponent(form.dataset.corvidAction)
+        : new URL(form.getAttribute("action"), location.href).pathname;
+    if (method.toLowerCase() === "get" || destination.origin !== location.origin ||
         destination.pathname !== expected) return;
     const token = csrfToken();
     if (token) event.formData.set("corvid_csrf", token);

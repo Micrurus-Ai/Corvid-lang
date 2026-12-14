@@ -26,6 +26,11 @@ pub const ACTIONS_PATH: &str = "/actions/";
 /// absent. It is reserved: no action input may use the name.
 pub const CSRF_FORM_FIELD: &str = "corvid_csrf";
 
+/// The attribute on a form that posts to a route (not an action) and
+/// carries [`CSRF_FORM_FIELD`]. It is how the page script finds the form to
+/// fill the field, and how `corvid serve` knows a page needs that script.
+pub const ROUTE_FORM_MARK: &str = "data-corvid-route-form";
+
 /// A parameter the server fills with the signed-in caller.
 pub fn is_caller(ty: &Type) -> bool {
     *ty == Type::actor()
