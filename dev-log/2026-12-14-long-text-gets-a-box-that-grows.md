@@ -6,7 +6,7 @@
 - `form_for` draws a text field whose `len_between` allows more than 100 characters as a box that grows with its text: one line when empty, every line in view after that.
 - The page's look sizes the box to its text (`field-sizing: content`), with three lines and a drag handle where a browser cannot.
 - The page script sends on Enter and starts a new line on Shift+Enter.
-- A single field and its button stay one control.
+- One such box and its button are drawn as a composer: the button is inside the box at its end, a small square with an arrow, faint until there is something to send. The owner asked for this after seeing the first form, a button joined to the side.
 - Proposal: `docs/proposals/long-text-gets-a-box-that-grows.md`.
 
 **Decisions.** In the proposal. The rule reads the field's own length limit instead of asking the author for a new word, and one-line things (a title of 80) stay one line.

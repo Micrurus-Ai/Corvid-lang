@@ -21,7 +21,7 @@ type NewCard:
 - **The rule:** a `len_between` whose greatest length is over 100 characters. A field with no rule, or a shorter one, stays a one-line box.
 - **The box** is one line tall when empty and as tall as its text after that, up to 40% of the window, where it scrolls. Where a browser cannot size a box to its text it is three lines and can be dragged taller.
 - **Enter sends,** as in a one-line box; Shift+Enter starts a new line. This needs the page's script, which a page with a form to an action or a signed-in route already has.
-- **One field and its button are still one control:** the button stands at the end of the box at its full height.
+- **One such box and its button are a composer:** the button sits inside the box at its end, a small square with an arrow. Its own words stay its name for a screen reader. It is faint until there is something to send. (The owner, 2026-12-14: the first form, a button joined to the side of the box, was not good.)
 
 What is posted does not change: the field's name and its text. The server checks it against the same rule either way.
 
