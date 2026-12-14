@@ -13,23 +13,27 @@ Three boxes ask the person to sort their own sentence into the right box before 
 One composer. The person writes, and presses **Send**.
 
 ```corvid-fragment
+type CardMove:
+    card: Int
+    to: Column
+
 choice Step:
     Plan(goal: String)
     Add(title: String)
-    Move(to: Column)
+    Move(moves: List<CardMove>)
     Say(text: String)
 
-prompt next_step(message: String, selected: Option<Card>) -> Step:
+prompt next_step(message: String, board: BoardScreen) -> Step:
     """
-    A person is using a task board. The card they have selected, if any: {selected}
+    A person is using a task board. Its cards, and the one they have selected, if any: {board}
     They write: {message}
     Answer with one step. Plan when they give a goal to break into cards. Add when they name one new card.
-    Move when the message means the selected card belongs in another column: Planned, InProgress or Done.
+    Move when the message means cards belong in another column: give each card's id and where it goes.
     Say a short reply only when there is nothing to change on the board.
     """
 ```
 
-The model is given the message and the selected card as typed data and answers with one typed step. The application carries the step out by calling the action a button or a program would call: `plan_goal`, `add_card`, `move_card`. The model never writes to the table; it names a step, and the same checked, permitted, recorded actions do the work.
+The model is given the message and the board as typed data, the same `BoardScreen` the page and an outside assistant read, and answers with one typed step. (Amended the same day, at the owner's suggestion: the model first saw only the selected card and could move only it. Shown the board, it names cards by id, so one sentence moves several cards to different columns.) The application carries the step out by calling the action a button or a program would call: `plan_goal`, `add_card`, `move_card`. The model never writes to the table; it names a step, and the same checked, permitted, recorded actions do the work.
 
 The page shows the reply under the composer, and the activity list shows what was done, as before.
 
@@ -40,7 +44,7 @@ The page shows the reply under the composer, and the activity list shows what wa
 
 ## With no key
 
-A new project answers from recorded answers. The starter ships four: "Launch the newsletter" (a plan), "Add a card to book the venue", and "Move this one to Done" with the seeded card selected and with nothing selected. Anything else says the assistant could not answer and how to set a key, and changes nothing.
+A new project answers from recorded answers. The starter ships ten, written by `scripts/write_board_starter_answers.py` from real board states: "Launch the newsletter", "Add a card to book the venue" and "Move this one to Done" on a new board, and after the plan, one sentence that moves four cards. Because the model is shown the whole board, a recorded answer belongs to one exact board. Anything else says the assistant could not answer and how to set a key, and changes nothing.
 
 This is a real cost of the design and it is stated here plainly: before, a person with no key could add a card with any title by typing it. Now, with no key, only the recorded sentences do anything. It is accepted because the starter exists to show a model working inside an application, the page says what to do, and the action is one `form_for` away.
 
@@ -57,4 +61,4 @@ This is the cross-tier design itself. One typed `Step` is the contract between t
 ## Non-scope
 
 - A conversation. The composer takes one message and shows one reply.
-- More than one step from one message.
+- More than one kind of step from one message (a plan and a move together). One message can move several cards.

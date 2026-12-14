@@ -133,9 +133,9 @@ fn the_assistant_moves_the_selected_card_through_the_buttons_action() {
     assert!(eves_board.contains("Assistant: Added &quot;Book the venue&quot;."), "{eves_board}");
     assert!(before.contains("In progress, position 1"), "the card starts in progress: {before}");
 
-    // With nothing selected the model's move has no card to act on.
+    // With nothing selected and no card named, there is nothing to move.
     assert_eq!(nothing_selected.0, 303, "{nothing_selected:?}");
-    assert!(eves_page.contains("Assistant: Select a card first, then ask to move it."), "{eves_page}");
+    assert!(eves_page.contains("Assistant: Say which cards to move, or select one first."), "{eves_page}");
 
     // The model's typed step moves the selected card, and the page says so.
     assert_eq!(asked.0, 303, "{asked:?}");
