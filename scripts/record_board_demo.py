@@ -125,7 +125,7 @@ def record(cli: Path, out: Path, channel: str | None, pace: float) -> None:
             hold(2.5)
 
             caption(1)
-            message = page.locator("input[name=message]")
+            message = page.locator("[name=message]")
             send = page.get_by_role("button", name="Send")
             message.scroll_into_view_if_needed()
             message.fill("Launch the newsletter")

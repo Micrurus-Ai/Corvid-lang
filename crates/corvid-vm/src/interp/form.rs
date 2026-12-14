@@ -176,6 +176,14 @@ pub(super) fn render_blank(
 /// the browser's check is exactly the server's: text that must not be
 /// empty is `required` with its least length, and a number's range is
 /// its `min` and `max`. The server checks every value again.
+/// The most characters a line of text is taken to hold. A text field
+/// that allows more is drawn as a box that grows.
+const ONE_LINE: u64 = 100;
+
+/// The mark on a text box that grows with what is written in it, for the
+/// page's look and its script.
+const GROWS: &str = "data-corvid-grows";
+
 fn control(
     html: &mut String,
     field: &str,
@@ -198,6 +206,22 @@ fn control(
         Some(corvid_ast::Refinement::Between { min, max }) => format!(" min=\"{min}\" max=\"{max}\""),
         _ => String::new(),
     };
+    // Text that may run past a line is written in a box that grows with
+    // it, so the whole of it stays in view. A field's own rule says which:
+    // one that allows more than `ONE_LINE` characters. The page's look
+    // sizes the box to its text, and the page script sends on Enter.
+    let long = matches!(rule, Some(corvid_ast::Refinement::LenBetween { max, .. }) if *max > ONE_LINE);
+    let text = |html: &mut String, held: Option<&str>| {
+        if long {
+            // The line end after the tag is dropped by a browser; without
+            // it, text that itself starts with one would lose it.
+            write!(html, "<textarea rows=\"1\" {GROWS}{text_rule} name=\"{name}\">\n{}</textarea>", escape(held.unwrap_or_default())).unwrap()
+        } else if let Some(held) = held {
+            write!(html, "<input{text_rule} name=\"{name}\" value=\"{}\">", escape(held)).unwrap()
+        } else {
+            write!(html, "<input{text_rule} name=\"{name}\">").unwrap()
+        }
+    };
     let truth = ["true".to_string(), "false".to_string()];
     let variants = |id: &DefId| -> Result<Vec<String>, InterpError> {
         let declared = types.get(id).filter(|declared| !declared.variants.is_empty()).ok_or_else(|| invalid_form(span))?;
@@ -205,7 +229,7 @@ fn control(
     };
     match (value, ty) {
         // Holding a value: the value says what it is.
-        (Some(Value::String(s)), _) => write!(html, "<input{text_rule} name=\"{name}\" value=\"{}\">", escape(s)).unwrap(),
+        (Some(Value::String(s)), _) => text(html, Some(&**s)),
         (Some(Value::Int(n)), _) => write!(html, "<input required type=\"number\" step=\"1\"{number_rule} name=\"{name}\" value=\"{n}\">").unwrap(),
         (Some(Value::Float(n)), _) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\" value=\"{n}\">").unwrap(),
         (Some(Value::Bool(b)), _) => choice(html, &name, &truth, Some(&b.to_string())),
@@ -221,7 +245,7 @@ fn control(
         (Some(Value::Instant(i)), _) => write!(html, "<input required {INSTANT_CONTROL} name=\"{name}\" value=\"{}\">", escape(&i.to_string())).unwrap(),
         (None, Type::Instant) => write!(html, "<input required {INSTANT_CONTROL} name=\"{name}\">").unwrap(),
         // Blank: the field's declared type says what it is.
-        (None, Type::String) => write!(html, "<input{text_rule} name=\"{name}\">").unwrap(),
+        (None, Type::String) => text(html, None),
         (None, Type::Int) => write!(html, "<input required type=\"number\" step=\"1\"{number_rule} name=\"{name}\">").unwrap(),
         (None, Type::Float) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\">").unwrap(),
         (None, Type::Bool) => choice(html, &name, &truth, None),
