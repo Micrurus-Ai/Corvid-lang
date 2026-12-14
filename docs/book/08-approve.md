@@ -327,7 +327,15 @@ HTTP/1.1 202 Accepted
 {"approval_id":"serve-1796927831960681615-0","status":"pending","poll":"/__approvals/serve-1796927831960681615-0", ...}
 ```
 
-The ticket is still open. Hana cannot approve her own request, because she is not a manager:
+The ticket is still open. Hana can read where her request stands at the `poll` address, and nothing else about it:
+
+```text
+HTTP/1.1 200 OK
+
+{"id":"serve-1796927831960681615-0","action":"CloseAsRefunded","status":"pending", ...}
+```
+
+`status` becomes `approved`, `denied` or `expired` once it is decided. Only the person who made the request and a reviewer can read it; a reviewer also sees the arguments. Hana cannot approve her own request, because she is not a manager:
 
 ```text
 HTTP/1.1 403 Forbidden

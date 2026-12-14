@@ -56,7 +56,7 @@ impl PolicyRefusal {
     const UNAUTHENTICATED: Self = Self { status: 401, message: "authentication required" };
     const CSRF_FAILED: Self = Self { status: 403, message: "csrf validation failed" };
     const AUTHORIZATION_FAILED: Self = Self { status: 403, message: "authorization failed" };
-    const INSUFFICIENT_AUTHORITY: Self = Self { status: 403, message: "insufficient authority" };
+    pub const INSUFFICIENT_AUTHORITY: Self = Self { status: 403, message: "insufficient authority" };
     const GRANT_REFUSED: Self = Self { status: 401, message: "the grant is unknown, expired or revoked" };
 }
 

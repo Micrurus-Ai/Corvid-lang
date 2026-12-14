@@ -65,6 +65,7 @@ use corvid_vm::{
 use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
 mod answered_calls;
+mod approval_reader;
 mod approvals_page;
 mod action_runs;
 mod durable_runs;
@@ -1356,6 +1357,19 @@ fn enforce_route_policy(
     route_path: &str,
     headers: &axum::http::HeaderMap,
 ) -> Result<EnforcedRouteActor, Response> {
+    authorized_caller(state, policy, method, route_path, headers).map(enforced_actor)
+}
+
+/// The session caller `policy` admits, with the roles and permissions
+/// they hold, or the refusal. [`enforce_route_policy`] is this with the
+/// caller as the typed `actor` value a handler is bound to.
+fn authorized_caller(
+    state: &ServeState,
+    policy: &corvid_ir::IrRoutePolicy,
+    method: HttpMethod,
+    route_path: &str,
+    headers: &axum::http::HeaderMap,
+) -> Result<corvid_runtime::route_policy::AuthorizedCaller, Response> {
     let Some(ctx) = &state.auth_context else {
         // A policy route cannot compile without an identity block, so this
         // is unreachable in practice; refuse rather than run unguarded.
@@ -1370,7 +1384,6 @@ fn enforce_route_policy(
         csrf_header: headers.get(corvid_runtime::route_policy::CSRF_HEADER).and_then(|value| value.to_str().ok()),
     };
     corvid_runtime::route_policy::enforce_session(&ctx.auth, &ctx.role_permissions, &ctx.csrf_secret, policy, method.as_str(), route_path, credentials, &trace, epoch_ms())
-        .map(enforced_actor)
         .map_err(refused_by_policy)
 }
 
@@ -2779,8 +2792,11 @@ async fn get_approval(
     axum::extract::Path(id): axum::extract::Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let actor = match enforce_approval_read(&state, &format!("/__approvals/{id}"), &headers) {
-        Ok(actor) => actor,
+    // A reviewer reads the whole record; the person who made the request
+    // reads the state of their own (`approval_reader`).
+    let actor = match approval_reader::approval_reader(&state, &id, &headers) {
+        Ok(approval_reader::ApprovalReader::Reviewer(actor)) => actor,
+        Ok(approval_reader::ApprovalReader::Requester(view)) => return (StatusCode::OK, Json(view)).into_response(),
         Err(response) => return response,
     };
     let found = state.approval_queue.get(&id).and_then(|record| match record {
