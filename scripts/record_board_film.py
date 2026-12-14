@@ -32,7 +32,9 @@ and the film says so. The run fails if a beat did not do what its title
 says.
 
 The film is drawn one frame at a time, so it is as smooth and as sharp as
-the frame rate and size asked for, whatever the machine. One part of the page
+the frame rate and size asked for, whatever the machine. `--frames-only`
+draws every frame and holds every beat without writing the film, which is
+how a check runs it where there is no `ffmpeg`. One part of the page
 is left out of shot: the list of what was done in the person's name, which
 fills with an entry for every step and means nothing to a viewer. DIR gets
 `board-film.mp4`, and a still of each beat. `ffmpeg` must be installed.
@@ -469,7 +471,8 @@ def code_beat(source_lines: list[str], typed: int, check_lines: list[str], shown
     return text
 
 
-def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float) -> None:
+def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, encode: bool = True) -> int:
+    """Film the board into `out`, and say how many frames were drawn. With `encode` off the frames are drawn and every beat is held, and no film is written."""
     from playwright.sync_api import sync_playwright
 
     out.mkdir(parents=True, exist_ok=True)
@@ -590,6 +593,11 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float) ->
         finally:
             served.terminate()
 
+    if not encode:
+        shutil.rmtree(frames, ignore_errors=True)
+        return film.count
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("the frames are drawn, but `ffmpeg` is not installed to make the film from them; install it, or pass --frames-only to check the beats without a film")
     film_path = out / "board-film.mp4"
     encoded = subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(frames / "%05d.jpg"),
@@ -601,6 +609,7 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float) ->
         raise RuntimeError(f"ffmpeg did not write the film:\n{encoded.stderr}")
     (out / "film.json").write_text(json.dumps({"frames": film.count, "fps": fps, "seconds": round(film.count / fps, 1)}), encoding="utf-8")
     shutil.rmtree(frames, ignore_errors=True)
+    return film.count
 
 
 def main(arguments: list[str]) -> int:
@@ -610,10 +619,17 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--channel", help="an installed browser to use (`msedge`, `chrome`) in place of the one Playwright downloads")
     parser.add_argument("--fps", type=int, default=60, help="frames a second; a check uses a small number")
     parser.add_argument("--scale", type=float, default=2.0, help="how many pixels are drawn for each one in the film, before it is sized down; 2 is sharpest")
+    parser.add_argument("--frames-only", action="store_true", help="draw every frame and hold every beat, and write no film; needs no `ffmpeg`. A check uses it")
     options = parser.parse_args(arguments)
-    record(options.cli.resolve(), options.out.resolve(), options.channel, options.fps, options.scale)
+    drawn = record(options.cli.resolve(), options.out.resolve(), options.channel, options.fps, options.scale, encode=not options.frames_only)
     filmed = options.out / "board-film.mp4"
     stills = [options.out / f"beat-{beat}.png" for beat in (1, 2, 3)]
+    if options.frames_only:
+        if drawn < 10 or not all(still.is_file() for still in stills):
+            print("the frames or one of the stills were not drawn", file=sys.stderr)
+            return 1
+        print(f"drew {drawn} frames and a still of each beat; all three beats did what they say (no film written)")
+        return 0
     if not filmed.is_file() or filmed.stat().st_size < 50_000 or not all(still.is_file() for still in stills):
         print("the film or one of its stills was not written", file=sys.stderr)
         return 1
