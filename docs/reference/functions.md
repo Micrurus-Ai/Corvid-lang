@@ -535,6 +535,10 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 - `calc paragraph(content: List<View>) -> View`
 - `calc strong(content: List<View>) -> View`
 - `calc badge(label: String) -> View`
+- `calc tag(label: String, tone: String) -> View`
+- `calc detail(value: String) -> View`
+- `calc initials(name: String) -> String`
+- `calc avatar(name: String) -> View`
 - `calc abbreviation(label: String, expansion: String) -> View`
 - `calc data_value(value: String, content: List<View>) -> View`
 - `calc time_value(datetime: String, content: List<View>) -> View`

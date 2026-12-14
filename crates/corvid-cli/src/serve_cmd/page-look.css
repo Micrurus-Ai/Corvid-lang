@@ -111,6 +111,21 @@ caption { color: var(--soft); font-size: .8125rem; padding-bottom: .5rem; text-a
 th, td { border-bottom: 1px solid var(--hair); padding: .625rem .75rem .625rem 0; text-align: start; vertical-align: top; }
 th { color: var(--faint); font-size: .75rem; font-weight: 500; }
 
+/* A tag says what kind of thing something is, in one of five quiet tones. */
+[data-corvid-tag] { background: var(--wash); border-radius: 999px; color: var(--soft); display: inline-block; font-size: .6875rem; font-weight: 600; letter-spacing: .01em; line-height: 1; padding: .3125rem .5625rem; white-space: nowrap; }
+[data-corvid-tag="blue"] { background: rgba(0, 102, 204, .1); color: #0a58a8; }
+[data-corvid-tag="green"] { background: rgba(26, 127, 55, .11); color: #176b30; }
+[data-corvid-tag="amber"] { background: rgba(191, 115, 0, .13); color: #8a5300; }
+[data-corvid-tag="violet"] { background: rgba(112, 72, 232, .11); color: #5a3ec4; }
+@media (prefers-color-scheme: dark) {
+  [data-corvid-tag="blue"] { background: rgba(41, 151, 255, .18); color: #7cc0ff; }
+  [data-corvid-tag="green"] { background: rgba(48, 209, 88, .16); color: #7ee29a; }
+  [data-corvid-tag="amber"] { background: rgba(255, 179, 64, .16); color: #ffc878; }
+  [data-corvid-tag="violet"] { background: rgba(150, 120, 255, .2); color: #c0b0ff; }
+}
+/* A person, as their initials in a small circle. */
+abbr[data-corvid-avatar] { align-items: center; background: var(--field); border-radius: 50%; color: var(--soft); cursor: default; display: inline-flex; flex: none; font-size: .625rem; font-weight: 600; height: 1.5rem; justify-content: center; letter-spacing: .02em; text-decoration: none; width: 1.5rem; }
+small { color: var(--faint); font-size: .75rem; }
 /* A mark is a small label on the thing it is in: "Selected", "New". */
 mark {
   background: var(--ink);
@@ -296,6 +311,14 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
   width: 1px;
 }
 [data-corvid-card-columns] section section > mark { margin-right: auto; order: 1; }
+/* A card as a planning tool draws one: what kind of work it is and its
+   number above the title; its size and whose it is below. Each pair is
+   a row the card's author wrote with `ui.row`. */
+[data-corvid-card-columns] section section > div { flex: 0 0 100%; gap: .5rem !important; justify-content: space-between; }
+[data-corvid-card-columns] section section > div:first-of-type { margin-bottom: .5rem; order: -2; }
+[data-corvid-card-columns] section section > h2, [data-corvid-card-columns] section section > h3 { order: -1; }
+[data-corvid-card-columns] section section > div:not(:first-of-type) { margin-top: .375rem; min-height: 1.5rem; }
+[data-corvid-card-columns] section section > :is(form, data) { order: 2; }
 [data-corvid-card-columns] section section button { color: var(--faint); font-size: .75rem; padding: .25rem 0; }
 [data-corvid-card-columns] section section:hover button, [data-corvid-card-columns] section section:focus-within button { color: var(--soft); }
 [data-corvid-card-columns] section section button:hover, [data-corvid-card-columns] section section button:active { background: none; color: var(--ink); }

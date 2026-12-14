@@ -405,6 +405,10 @@ def scripted(task: Task, start: dict[str, str], arm: str):
     def for_page(page):
         def where_is(title: str, to: str):
             card = page.locator("#board-columns section section").filter(has=page.get_by_role("heading", name=title, exact=True))
+            # A card shows its buttons when it is pointed at, so the stand-in
+            # points at it first, as an assistant working from the screen must.
+            card.hover()
+            page.wait_for_timeout(250)
             box = card.get_by_role("button", name="Move to " + COLUMN_LABELS[to], exact=True).bounding_box()
             if box is None:
                 raise RuntimeError(f"no `Move to {COLUMN_LABELS[to]}` button on the card `{title}`")
