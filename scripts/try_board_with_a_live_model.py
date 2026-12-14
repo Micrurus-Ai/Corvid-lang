@@ -1,0 +1,112 @@
+"""Use the starter board's composer with a real model, and check what it did.
+
+    ANTHROPIC_API_KEY=... python scripts/try_board_with_a_live_model.py --cli PATH_TO_CORVID --model MODEL
+
+The board made by `corvid new board` answers from recorded answers, so its
+tests never ask a model. This makes the board, sets `answers = "live"`,
+serves it with the model named, and writes a handful of messages in the
+composer the way a person would: a goal to plan, a card to add, a card to
+move and move back, and a question. After each it reads the board and
+checks that the right thing happened, through the board's own actions.
+
+It calls a paid API: at most one model call for each message here, and one
+more for the plan, so about ten small calls. It prints each message, the
+reply and whether the board ended as it should, and fails if one did not.
+The key is read by `corvid serve` from the environment and is never
+printed.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import measure_actions_against_screenshots as board_harness  # noqa: E402
+
+SEEDED = "Review the changes"
+
+
+def reply_to(board: board_harness.Board, message: str) -> str:
+    return str(board.act("ask", {"message": message}))
+
+
+def try_board(cli: Path, model: str) -> list[tuple[str, str, bool, str]]:
+    """Each message, the reply, whether the board ended as it should, and what was looked for."""
+    tried: list[tuple[str, str, bool, str]] = []
+    with TemporaryDirectory() as home:
+        board_harness.corvid(cli, Path(home), "new", "board")
+        project = Path(home) / "board"
+        board_harness.corvid(cli, project, "migrate", "up")
+        board_harness.corvid(cli, project, "run", "src/main.cor", "--target", "interp")
+        settings = project / "corvid.toml"
+        text = settings.read_text(encoding="utf-8")
+        if 'answers = "recorded"' not in text:
+            raise RuntimeError("a new board's corvid.toml no longer says `answers = \"recorded\"`")
+        settings.write_text(text.replace('answers = "recorded"', 'answers = "live"'), encoding="utf-8")
+        environment = dict(os.environ, CORVID_MODEL=model)
+        environment.pop("CORVID_ANSWERS", None)
+        served = subprocess.Popen([str(cli), "serve", "--dev-sign-in", "--listen", "127.0.0.1:0"], cwd=project, env=environment, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            url = next(line.split("listening on ", 1)[1].strip() for line in served.stdout if line.startswith("corvid serve: listening on "))
+            board = board_harness.Board(url)
+
+            def step(message: str, looked_for: str, held) -> None:
+                before = board.cards()
+                reply = reply_to(board, message)
+                after = board.cards()
+                tried.append((message, reply, bool(held(before, after, reply)), looked_for))
+
+            def added(before: dict, after: dict) -> list[str]:
+                return [title for title in after if title not in before]
+
+            step("Plan the launch of a weekly newsletter", "three to six new cards, all Planned",
+                 lambda before, after, reply: 3 <= len(added(before, after)) <= 6 and all(after[title] == "Planned" for title in added(before, after)))
+            step("Add a card to book the venue", "one new card whose title mentions the venue",
+                 lambda before, after, reply: len(added(before, after)) == 1 and "venue" in added(before, after)[0].lower())
+            step("please add: send the invoices on friday", "one new card about invoices",
+                 lambda before, after, reply: len(added(before, after)) == 1 and "invoice" in added(before, after)[0].lower())
+            board.act("select_card", {"card": 2})
+            step("Move this one to Done", f"`{SEEDED}` is in Done and nothing else changed",
+                 lambda before, after, reply: after.get(SEEDED) == "Done" and {t: c for t, c in after.items() if t != SEEDED} == {t: c for t, c in before.items() if t != SEEDED})
+            step("actually it's not finished, put it back in progress", f"`{SEEDED}` is in InProgress",
+                 lambda before, after, reply: before.get(SEEDED) == "Done" and after.get(SEEDED) == "InProgress" and len(after) == len(before))
+            step("this is done now", f"`{SEEDED}` is in Done",
+                 lambda before, after, reply: before.get(SEEDED) == "InProgress" and after.get(SEEDED) == "Done" and len(after) == len(before))
+            step("What is this card about?", "a reply in words, and the board unchanged",
+                 lambda before, after, reply: after == before and len(reply.strip()) > 3 and "could not answer" not in reply)
+            step("thanks!", "a reply in words, and the board unchanged",
+                 lambda before, after, reply: after == before and len(reply.strip()) > 0 and "could not answer" not in reply)
+        finally:
+            served.terminate()
+    return tried
+
+
+def main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Use the starter board's composer with a real model, and check what it did.")
+    parser.add_argument("--cli", type=Path, required=True, help="the corvid command to use")
+    parser.add_argument("--model", required=True, help="the model `corvid serve` asks, as CORVID_MODEL takes it")
+    parser.add_argument("--out", type=Path, help="also write the results there, as Markdown")
+    options = parser.parse_args(arguments)
+    if not any(os.environ.get(name) for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY")):
+        print("no provider key is set, so no model was called", file=sys.stderr)
+        return 2
+    tried = try_board(options.cli.resolve(), options.model)
+    lines = [f"The board's composer with `{options.model}`", "", "| Message | Reply | Looked for | Held |", "|---|---|---|---|"]
+    for message, reply, held, looked_for in tried:
+        shown = reply.replace("|", "/").replace("\n", " ")
+        lines.append(f"| {message} | {shown[:160]} | {looked_for} | {'yes' if held else 'NO'} |")
+    failed = [message for message, _, held, _ in tried if not held]
+    lines += ["", f"{len(tried) - len(failed)} of {len(tried)} held."]
+    print("\n".join(lines))
+    if options.out:
+        options.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

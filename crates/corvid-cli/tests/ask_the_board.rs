@@ -2,15 +2,17 @@
 //! action as the button (`docs/proposals/ask-the-board.md`; launch plan,
 //! spotlight 4 and the demo's second beat).
 //!
-//! The board made by `corvid new board` has a box to ask in. The
-//! application gives a model the selected card as typed data, the model
-//! answers with a typed step, and a move is carried out by `move_card`,
-//! the action the page's buttons post to. This test makes the project
-//! with no provider key and holds that the offered request moves the
-//! selected card from the starter's recorded answer; that the reply is
-//! shown on the page; that a request nobody recorded says so and moves
-//! nothing; that asking with nothing selected says to select a card; and
-//! that a viewer cannot ask.
+//! The board made by `corvid new board` has one composer. The
+//! application gives a model the message and the selected card as typed
+//! data, and the model answers with a typed step: plan a goal into cards,
+//! add a card, move the selected card, or say something. Each step is
+//! carried out by the action a button or a program would call
+//! (`plan_goal`, `add_card`, `move_card`). This test makes the project
+//! with no provider key and holds, from the starter's recorded answers:
+//! a goal becomes cards; a card is added; the selected card is moved and
+//! the reply is shown on the page; a message nobody recorded says so and
+//! changes nothing; a move with nothing selected says to select a card;
+//! and a viewer cannot ask.
 
 mod serve_support;
 
@@ -73,7 +75,7 @@ fn board(port: u16, cookie: &str) -> String {
 }
 
 fn ask(port: u16, cookie: &str, csrf: &str, request: &str) -> (u16, String) {
-    let body = format!("request={request}&corvid_csrf={csrf}");
+    let body = format!("message={request}&corvid_csrf={csrf}");
     let (status, _, page) =
         serve_support::request_as(port, "POST", "/actions/ask", "application/x-www-form-urlencoded", &body, &browser(cookie)).expect("the action answers");
     (status, page.as_str().map(str::to_string).unwrap_or_else(|| page.to_string()))
@@ -105,6 +107,9 @@ fn the_assistant_moves_the_selected_card_through_the_buttons_action() {
     let (vic, vic_csrf) = signed_in(port, "vic", "viewer");
 
     let before = board(port, &ada);
+    let planned = ask(port, &eve, &eve_csrf, "Launch+the+newsletter");
+    let added = ask(port, &eve, &eve_csrf, "Add+a+card+to+book+the+venue");
+    let eves_board = board(port, &eve);
     let nothing_selected = ask(port, &eve, &eve_csrf, "Move+this+one+to+Done");
     let eves_page = board(port, &eve);
     assert_eq!(select(port, &ada, &ada_csrf, 2), 200);
@@ -116,13 +121,21 @@ fn the_assistant_moves_the_selected_card_through_the_buttons_action() {
     let _ = child.kill();
     let _ = child.wait();
 
-    // An editor's page has the box, holding the request the starter can answer.
-    assert!(before.contains("action=\"/actions/ask\"") && before.contains("value=\"Move this one to Done\""), "{before}");
+    // An editor's page has the composer, empty, and no other form to add work with.
+    assert!(before.contains("action=\"/actions/ask\"") && before.contains("name=\"message\""), "{before}");
+    assert!(!before.contains("/actions/plan_goal") && !before.contains("/actions/add_card"), "{before}");
+
+    // A goal becomes cards and a card is added, each through its own action.
+    assert_eq!((planned.0, added.0), (303, 303), "{planned:?} {added:?}");
+    for title in ["Choose a name and a sender address", "Write the first issue", "Build the sign-up page", "Invite the first fifty readers", "Book the venue"] {
+        assert!(!before.contains(title) && eves_board.contains(title), "`{title}` in:\n{eves_board}");
+    }
+    assert!(eves_board.contains("Assistant: Added &quot;Book the venue&quot;."), "{eves_board}");
     assert!(before.contains("In progress, position 1"), "the card starts in progress: {before}");
 
-    // With nothing selected there is no card to give the model.
+    // With nothing selected the model's move has no card to act on.
     assert_eq!(nothing_selected.0, 303, "{nothing_selected:?}");
-    assert!(eves_page.contains("Assistant: Select a card first, then ask about it."), "{eves_page}");
+    assert!(eves_page.contains("Assistant: Select a card first, then ask to move it."), "{eves_page}");
 
     // The model's typed step moves the selected card, and the page says so.
     assert_eq!(asked.0, 303, "{asked:?}");

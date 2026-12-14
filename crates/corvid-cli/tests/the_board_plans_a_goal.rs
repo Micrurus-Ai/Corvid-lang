@@ -104,8 +104,10 @@ fn the_offered_goal_becomes_four_cards_with_no_key() {
     let _ = child.kill();
     let _ = child.wait();
 
-    // The form is on an editor's page, holding the goal the starter can plan.
-    assert!(before.contains("action=\"/actions/plan_goal\"") && before.contains("value=\"Launch the newsletter\""), "{before}");
+    // An editor's page has the composer; planning has no form of its own
+    // (the model turns a message into this action), and is posted to below
+    // as a program would.
+    assert!(before.contains("action=\"/actions/ask\"") && !before.contains("/actions/plan_goal"), "{before}");
     // The model's answer, a typed list, is four rows on the board.
     assert_eq!(planned.0, 303, "{}", planned.2);
     for title in PLANNED {

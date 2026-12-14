@@ -1,0 +1,73 @@
+name: try the board with a live model
+
+# The starter board's composer, used with a real model
+# (docs/proposals/the-board-has-one-composer.md). The board's tests answer
+# from recorded answers, so they never ask a model; this does.
+#
+# It calls a paid API, so it is started by hand and nothing else starts it.
+# It makes about ten small calls: one for each message the script writes,
+# and one for the plan. The model is asked for each time and has no
+# default. The key is the repository's ANTHROPIC_API_KEY secret.
+#
+# The messages, the replies and whether the board ended as it should are
+# shown on the run's summary page and kept as the artifact `tried`. The
+# workflow publishes nothing and commits nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: The model the board asks, for example claude-sonnet-5-5
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: try-the-board-with-a-live-model
+  cancel-in-progress: false
+
+jobs:
+  try:
+    name: the composer with ${{ inputs.model }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: measure-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build corvid
+        run: cargo build -q -p corvid-cli --bin corvid
+
+      - name: The composer, with the model
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::The repository has no ANTHROPIC_API_KEY secret, so no model was called."
+            exit 1
+          fi
+          python3 scripts/try_board_with_a_live_model.py --cli target/debug/corvid --model "$MODEL" --out tried.md
+
+      - name: Show what was tried
+        if: always()
+        run: |
+          if [ -f tried.md ]; then cat tried.md >> "$GITHUB_STEP_SUMMARY"; else echo "Nothing was tried." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tried
+          path: tried.md
+          if-no-files-found: ignore

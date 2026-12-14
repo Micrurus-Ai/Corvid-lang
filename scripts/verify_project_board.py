@@ -154,7 +154,7 @@ def trial(cli, browser, root, renamed):
             # keyboard. Within a card, the keyboard reaches its controls in
             # the order they are written: select it, then move it.
             page.keyboard.press("Tab")
-            expect(page.get_by_role("complementary").get_by_label("Title")).to_be_focused()
+            expect(page.get_by_role("complementary").get_by_label("Message")).to_be_focused()
             card.get_by_role("button", name="Select", exact=True).focus()
             page.keyboard.press("Tab")
             expect(card.get_by_role("button", name="Move to In progress")).to_be_focused()

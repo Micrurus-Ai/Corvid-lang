@@ -98,8 +98,11 @@ fn an_editor_adds_a_card_and_a_viewer_cannot() {
     let _ = child.kill();
     let _ = child.wait();
 
-    // The editor is shown the form; the viewer is not.
-    assert!(before.contains("action=\"/actions/add_card\"") && before.contains("Add card"), "{before}");
+    // The page has one composer and no form of its own for adding a card
+    // (the model turns a message into this action); a program, or a form an
+    // author adds, still posts to the action, as below. The viewer has neither.
+    assert!(before.contains("action=\"/actions/ask\"") && !before.contains("/actions/add_card"), "{before}");
+    assert!(!seen_by_viewer.contains("/actions/ask"), "{seen_by_viewer}");
     assert!(!seen_by_viewer.contains("/actions/add_card"), "{seen_by_viewer}");
     // The form adds a card and returns to the board.
     assert_eq!(added.0, 303, "{}", added.2);

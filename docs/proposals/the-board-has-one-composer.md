@@ -1,0 +1,59 @@
+# The board has one composer
+
+**Status:** decided by the owner 2026-12-14 and built in the same change.
+
+## The problem
+
+The board made by `corvid new board` had three boxes beside its columns: **Title** with *Add card*, **Goal** with *Plan into cards*, and **Request** with *Ask the assistant*. Each was a form for one action. The owner, looking at the page: this should be typed into one text composer, and the AI works out what is meant, so these do not need to be on the page.
+
+Three boxes ask the person to sort their own sentence into the right box before writing it. That is the work a model is for, and the starter is the first thing a visitor sees of how Corvid joins a page, a server and a model.
+
+## The design
+
+One composer. The person writes, and presses **Send**.
+
+```corvid-fragment
+choice Step:
+    Plan(goal: String)
+    Add(title: String)
+    Move(to: Column)
+    Say(text: String)
+
+prompt next_step(message: String, selected: Option<Card>) -> Step:
+    """
+    A person is using a task board. The card they have selected, if any: {selected}
+    They write: {message}
+    Answer with one step: Plan a goal into several cards, Add one card with a short title,
+    Move the selected card to a column (Planned, InProgress or Done), or Say a short reply.
+    """
+```
+
+The model is given the message and the selected card as typed data and answers with one typed step. The application carries the step out by calling the action a button or a program would call: `plan_goal`, `add_card`, `move_card`. The model never writes to the table; it names a step, and the same checked, permitted, recorded actions do the work.
+
+The page shows the reply under the composer, and the activity list shows what was done, as before.
+
+## What stays
+
+- **The three actions stay declared and served.** A program, the generated client and an assistant the person allows call them directly. Only their forms left the page. An author who wants a form back writes `form_for(add_card, "Add card")`.
+- **The cards' own buttons stay.** Selecting and moving a card by hand needs no sentence.
+
+## With no key
+
+A new project answers from recorded answers. The starter ships four: "Launch the newsletter" (a plan), "Add a card to book the venue", and "Move this one to Done" with the seeded card selected and with nothing selected. Anything else says the assistant could not answer and how to set a key, and changes nothing.
+
+This is a real cost of the design and it is stated here plainly: before, a person with no key could add a card with any title by typing it. Now, with no key, only the recorded sentences do anything. It is accepted because the starter exists to show a model working inside an application, the page says what to do, and the action is one `form_for` away.
+
+## Alternatives considered
+
+- **Keep the three boxes and add a composer.** Two ways to do each thing, and the page gets busier.
+- **Let the model call the actions as tools, as an outside assistant does.** That path exists and needs the person to confirm each call. A composer inside the application is the application's own feature: it asks for a typed step and carries it out itself, with the person's own permission.
+- **Guess without a model** (a message with no key becomes a card title). It would make the offline starter more useful and would be a behaviour the author did not write and the reader cannot see.
+
+## Using all three tiers
+
+This is the cross-tier design itself. One typed `Step` is the contract between the model and the application; one set of actions serves the page's buttons, the composer, a program and an outside assistant; and the compiler checks the composer's use of each action like any other call, so renaming `add_card`'s input points at the composer too.
+
+## Non-scope
+
+- A conversation. The composer takes one message and shows one reply.
+- More than one step from one message.
