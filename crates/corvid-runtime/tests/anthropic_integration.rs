@@ -8,7 +8,7 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
-async fn structured_call_sends_tool_definition_and_extracts_input() {
+async fn a_structured_call_asks_for_json_output_and_reads_it() {
     let server = MockServer::start().await;
 
     let response = ResponseTemplate::new(200).set_body_json(json!({
@@ -17,14 +17,12 @@ async fn structured_call_sends_tool_definition_and_extracts_input() {
         "role": "assistant",
         "content": [
             {
-                "type": "tool_use",
-                "id": "tu_1",
-                "name": "respond_with_decide",
-                "input": { "should_refund": true, "reason": "legit complaint" }
+                "type": "text",
+                "text": "{\"should_refund\": true, \"reason\": \"legit complaint\"}"
             }
         ],
         "model": "claude-haiku-4-5",
-        "stop_reason": "tool_use"
+        "stop_reason": "end_turn"
     }));
 
     Mock::given(method("POST"))
@@ -70,8 +68,12 @@ async fn structured_call_sends_tool_definition_and_extracts_input() {
         serde_json::from_slice(&received[0].body).expect("request body is JSON");
     assert_eq!(body["model"], "claude-haiku-4-5");
     assert_eq!(body["messages"][0]["content"], "Decide.");
-    assert_eq!(body["tools"][0]["name"], "respond_with_decide");
-    assert_eq!(body["tool_choice"]["name"], "respond_with_decide");
+    // A typed answer is asked for as JSON output held to the schema. No
+    // tool is declared and none is forced: current Claude models refuse a
+    // forced call.
+    assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+    assert_eq!(body["output_config"]["format"]["schema"]["required"], json!(["reason", "should_refund"]));
+    assert!(body.get("tools").is_none() && body.get("tool_choice").is_none(), "{body}");
 }
 
 #[tokio::test]
@@ -207,16 +209,16 @@ async fn streams_sse_deltas_incrementally() {
     assert!(done, "message_stop must yield a done chunk");
 }
 
-/// A tool's input must be an object, so a prompt answering a list is asked
-/// for `{"value": ...}` and its answer is the list itself.
+/// A structured answer must be an object, so a prompt answering a list is
+/// asked for `{"value": ...}` and its answer is the list itself.
 #[tokio::test]
 async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "content": [{"type": "tool_use", "id": "t1", "name": "respond_with_primes", "input": {"value": [3, 5, 8]}}],
-            "stop_reason": "tool_use"
+            "content": [{"type": "text", "text": "{\"value\": [3, 5, 8]}"}],
+            "stop_reason": "end_turn"
         })))
         .mount(&server)
         .await;
@@ -237,7 +239,7 @@ async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() 
     assert_eq!(resp.value, json!([3, 5, 8]));
     let received = server.received_requests().await.unwrap();
     let body: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
-    let sent = &body["tools"][0]["input_schema"];
+    let sent = &body["output_config"]["format"]["schema"];
     assert_eq!(sent["type"], "object");
     assert_eq!(sent["properties"]["value"], list);
 }
