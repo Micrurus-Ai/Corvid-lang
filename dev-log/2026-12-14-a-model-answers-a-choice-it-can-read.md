@@ -31,3 +31,15 @@ The small model's remaining miss was answering "Move to Done" in words where it 
 **Not tested.** Anthropic and Gemini models, live: the names reach them through the same schema, but only OpenAI was run. That is what the hand-started workflow is for, with the repository's own key, once the composer has merged. Native code: it asks for the same schema from the same function, and was not run live.
 
 **The key.** Used from a file outside the repository, read by the test and never printed; the file is deleted. It appears in no file of the repository. The owner was asked to revoke it.
+
+#### Later the same day: Claude could not answer any typed prompt
+
+**Found.** The hand-started workflow ran the same eight messages with Claude Sonnet 5.5 and the repository's own key: 0 of 8, every one a failed call. The check printed only the board's "could not answer", so it was first taught to ask the prompt directly and print what `corvid run` says. The cause: `tool_choice: type "tool" and "any" are not supported for this model`. Corvid got a typed answer from Claude by declaring a tool and forcing the model to call it, and current Claude models refuse a forced call. Every prompt with a typed answer failed on them.
+
+**Fixed.** A typed answer is asked for as JSON output held to the schema (`output_config.format`), through the strict rewrite OpenAI is already sent, and turned back the same way. A shape that cannot be said strictly (a map's values) is a tool the model may call, never forced; if it does not call it, the call fails saying there was no structured answer. A typed stream's items are turned back from the strict form too.
+
+**Measured live, Claude Sonnet 5.5, the same eight messages.** Before: 0 of 8. After: 8 of 8.
+
+**Tested.** The adapter's unit tests: the request for a strict shape, the fallback for a map, reading an answer from text after a thinking block and turning a variant's fields back into an array, and the two failures (not JSON, nothing answered). The 85 model-layer tests.
+
+**Not tested.** Older Claude models, which accepted the forced call: they are documented to support JSON output but were not run. A typed stream with Claude, live. Batches with a typed answer, live. Gemini, live.

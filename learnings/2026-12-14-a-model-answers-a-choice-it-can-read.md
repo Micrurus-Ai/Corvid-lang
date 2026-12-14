@@ -20,3 +20,7 @@ Two things changed in what the model is sent, with nothing for you to write:
 On the starter board's eight test messages, a small OpenAI model went from 0 right to 7 or 8 right.
 
 Still worth doing in your own prompt: say when each option applies. "Move when the message means the selected card belongs in another column" worked better than a list of the options.
+
+## Typed answers from current Claude models
+
+A prompt with a typed answer failed on current Claude models (Sonnet 5.5 and newer) with `tool_choice: type "tool" and "any" are not supported for this model`. Corvid now asks Claude for a typed answer as JSON output held to the schema, so these prompts work again with nothing changed in your program. On the starter board's eight test messages, Claude Sonnet 5.5 went from 0 right to 8 right.
