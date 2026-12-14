@@ -183,12 +183,22 @@ fn schema_for_inner(
                         .variants
                         .iter()
                         .map(|variant| {
+                            // A variant's fields travel by position, so
+                            // each position says the name it was declared
+                            // with, and the variant says how it is written:
+                            // `Plan(goal)`. Without them a model sees only
+                            // "a string" and cannot tell a goal from a title.
                             let payload = variant
                                 .fields
                                 .iter()
-                                .map(|field| schema_for_inner(&field.ty, types_by_id, visiting))
+                                .map(|field| named(schema_for_inner(&field.ty, types_by_id, visiting), &field.name))
                                 .collect();
-                            schema::variant(&ir_type.name, &variant.name, payload)
+                            let written = variant.fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>().join(", ");
+                            let mut described = schema::variant(&ir_type.name, &variant.name, payload);
+                            if !written.is_empty() {
+                                described["description"] = json!(format!("{}({written})", variant.name));
+                            }
+                            described
                         })
                         .collect(),
                 )
@@ -570,7 +580,13 @@ mod tests {
         assert_eq!(high["properties"]["tag"], json!({"const": "variant"}));
         assert_eq!(high["properties"]["type"], json!({"const": "Severity"}));
         assert_eq!(high["properties"]["variant"], json!({"const": "High"}));
-        assert_eq!(high["properties"]["fields"]["prefixItems"], json!([{"type": "string"}]));
+        // A variant's field travels by position, so the position says the
+        // name it was declared with, and the variant says how it is written.
+        // A model shown only "a string" took a goal for a title (live
+        // check, 2026-12-14).
+        assert_eq!(high["properties"]["fields"]["prefixItems"], json!([{"type": "string", "description": "reason"}]));
+        assert_eq!(high["description"], json!("High(reason)"));
+        assert_eq!(s["properties"]["severity"]["oneOf"][0].get("description"), None, "a variant with no fields needs no more than its name");
         assert_eq!(high["required"], json!(["variant", "fields"]));
         assert_eq!(s["properties"]["severity"]["oneOf"][0]["required"], json!(["variant"]));
     }
@@ -633,4 +649,14 @@ mod tests {
         let s = schema_for(&Type::ImportedStruct(imported), &by_id);
         assert_eq!(s, json!({ "type": "object" }));
     }
+}
+
+/// `schema`, saying the name its value was declared with, for a reader
+/// (a model) that is shown the schema and nothing else. A schema that
+/// already describes itself is left as it is.
+fn named(mut schema: serde_json::Value, name: &str) -> serde_json::Value {
+    if let Some(object) = schema.as_object_mut() {
+        object.entry("description").or_insert_with(|| json!(name));
+    }
+    schema
 }

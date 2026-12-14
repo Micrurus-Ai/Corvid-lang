@@ -55,12 +55,12 @@ async fn openai_streams_a_typed_answer_as_items() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn anthropic_streams_the_tool_input_as_items() {
+async fn anthropic_streams_a_typed_answer_as_items() {
     let event = |value: Value| format!("event: {}\ndata: {value}\n\n", value["type"].as_str().unwrap());
     let mut body = event(json!({ "type": "message_start", "message": { "usage": { "input_tokens": 5, "output_tokens": 1 } } }));
-    body.push_str(&event(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "name": "respond_with_review", "input": {} } })));
+    body.push_str(&event(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })));
     for piece in PIECES {
-        body.push_str(&event(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": piece } })));
+        body.push_str(&event(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": piece } })));
     }
     body.push_str(&event(json!({ "type": "message_delta", "usage": { "output_tokens": 9 } })));
     body.push_str(&event(json!({ "type": "message_stop" })));
@@ -69,7 +69,8 @@ async fn anthropic_streams_the_tool_input_as_items() {
     assert_eq!(answer(adapter, "claude-haiku-4-5").await, json!(EXPECTED));
     let request = sent(&server).await;
     assert_eq!(request["stream"], true);
-    assert_eq!(request["tools"][0]["input_schema"]["required"], json!(["items"]));
+    assert_eq!(request["output_config"]["format"]["schema"]["required"], json!(["items"]));
+    assert!(request.get("tools").is_none(), "no tool is declared for a typed answer: {request}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

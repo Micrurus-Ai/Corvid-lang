@@ -1,11 +1,12 @@
 //! Anthropic Messages API adapter.
 //!
 //! Speaks `POST /v1/messages` directly — no Anthropic SDK on the path.
-//! Structured output is requested via Anthropic's `tool_use` mechanism:
-//! we declare a synthetic tool whose `input_schema` matches the prompt's
-//! return type and force the model to call it, then extract the tool
-//! input as the result. This is the idiomatic way to get parseable JSON
-//! out of Claude.
+//! Structured output is requested as JSON output held to the schema
+//! (`output_config.format`), and for a shape that cannot say, via the
+//! `tool_use` mechanism, with the call left to the model: we declare a
+//! synthetic tool whose `input_schema` matches the prompt's return type
+//! and read the call's input as the result. The model is never forced to
+//! call it, which current Claude models refuse.
 //!
 //! Auth: `x-api-key` header. Version: pinned to the latest stable
 //! API version we've validated against (`anthropic-version: 2023-06-01`).
@@ -156,10 +157,10 @@ impl LlmAdapter for AnthropicAdapter {
                 Err(fail("the provider's stream ended before `message_stop`".to_string()))?;
             });
             if items {
-                // The tool input is Corvid's schema with an object root,
-                // which `{"items": [...]}` already is, so each item is read
-                // as written.
-                return Ok(super::item_relay::relay_items(raw, Box::new(Ok), "anthropic"));
+                // Each item is turned back from the strict form it was
+                // asked for in, as a whole answer is.
+                let item = req.output_schema.and_then(super::item_relay::item_schema).cloned().unwrap_or(Value::Null);
+                return Ok(super::item_relay::relay_items(raw, Box::new(move |value| super::openai_strict::answer_from_openai(&item, value)), "anthropic"));
             }
             Ok(raw)
         })
@@ -231,7 +232,7 @@ pub(super) fn answer_from_message(req: &LlmRequestRef<'_>, parsed: &Value) -> Re
     }
     let mut response = extract_response(parsed, req.output_schema.is_some())?;
     if let Some(schema) = &req.output_schema {
-        response.value = super::object_root::answer_within(schema, response.value)
+        response.value = super::openai_strict::answer_from_openai(schema, response.value)
             .map_err(|message| RuntimeError::AdapterFailed { adapter: "anthropic".into(), message })?;
     }
     Ok(response)
@@ -282,18 +283,38 @@ pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Result<Value, Runti
     }
 
     if let Some(schema) = &req.output_schema {
-        let tool_name = format!("respond_with_{}", req.prompt);
-        body["tools"] = json!([
-            {
-                "name": tool_name,
-                "description": format!(
-                    "Respond by calling this tool with the structured result for prompt `{}`.",
-                    req.prompt
-                ),
-                "input_schema": super::object_root::object_rooted(schema),
-            }
-        ]);
-        body["tool_choice"] = json!({ "type": "tool", "name": tool_name });
+        // A typed answer is asked for as JSON output held to the schema
+        // (`output_config.format`). It accepts the same subset of JSON
+        // Schema as OpenAI's strict mode (every object closed, `anyOf` for
+        // a choice, no tuples or numeric limits), so the one rewrite serves
+        // both, and the answer is turned back the same way.
+        //
+        // It replaces a tool the model was forced to call. Current Claude
+        // models refuse a forced call (`tool_choice: type "tool" and "any"
+        // are not supported for this model`, live check 2026-12-14), which
+        // failed every typed prompt on them.
+        let sent = super::openai_strict::for_openai(&super::object_root::object_rooted(schema));
+        if sent.strict {
+            body["output_config"] = json!({ "format": { "type": "json_schema", "schema": sent.schema } });
+        } else {
+            // A shape strict output cannot say (a map's values): the model
+            // is shown the shape as a tool and asked to call it. It may
+            // choose not to; then there is no answer to read, and the call
+            // fails saying so. The answer is decoded against the declared
+            // type either way.
+            let tool_name = format!("respond_with_{}", req.prompt);
+            body["tools"] = json!([
+                {
+                    "name": tool_name,
+                    "description": format!(
+                        "Respond by calling this tool with the structured result for prompt `{}`. Always answer by calling it.",
+                        req.prompt
+                    ),
+                    "input_schema": sent.schema,
+                }
+            ]);
+            body["tool_choice"] = json!({ "type": "auto" });
+        }
     }
     // A function-calling turn: its functions as tools, and the turns so far
     // after the prompt's own messages (`anthropic_tools`).
@@ -321,6 +342,7 @@ fn extract_response(parsed: &Value, expect_structured: bool) -> Result<LlmRespon
     let usage = extract_usage(parsed);
 
     if expect_structured {
+        // Asked for as a tool: the call's input is the answer.
         for block in content {
             if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
                 if let Some(input) = block.get("input") {
@@ -328,10 +350,24 @@ fn extract_response(parsed: &Value, expect_structured: bool) -> Result<LlmRespon
                 }
             }
         }
-        Err(RuntimeError::AdapterFailed {
+        // Asked for as JSON output: the text is the answer, written as JSON.
+        let written: String = content
+            .iter()
+            .filter(|block| block.get("type").and_then(|t| t.as_str()) == Some("text"))
+            .filter_map(|block| block.get("text").and_then(|t| t.as_str()))
+            .collect();
+        if written.trim().is_empty() {
+            let why = parsed.get("stop_reason").and_then(|reason| reason.as_str()).unwrap_or("unknown");
+            return Err(RuntimeError::AdapterFailed {
+                adapter: "anthropic".into(),
+                message: format!("the model gave no structured answer (stop reason: {why})"),
+            });
+        }
+        let answer = serde_json::from_str::<Value>(written.trim()).map_err(|error| RuntimeError::AdapterFailed {
             adapter: "anthropic".into(),
-            message: "expected a `tool_use` content block but none was returned".into(),
-        })
+            message: format!("the model's structured answer is not JSON: {error}"),
+        })?;
+        Ok(LlmResponse::new(answer, usage))
     } else {
         // Unstructured: concatenate all text blocks.
         let mut buf = String::new();
@@ -490,8 +526,11 @@ mod tests {
         assert!(!a.handles(""));
     }
 
+    /// A typed answer is asked for as JSON output held to the schema, with
+    /// no tool and no forced call: current Claude models refuse a forced
+    /// call, which failed every typed prompt on them (live, 2026-12-14).
     #[test]
-    fn body_includes_tools_when_schema_present() {
+    fn a_typed_answer_is_asked_for_as_json_output_held_to_the_schema() {
         let req = LlmRequest {
             cache_point: None,
             declared_in: None,
@@ -510,9 +549,71 @@ mod tests {
         let body = build_request_body(&req.as_ref()).unwrap();
         assert_eq!(body["model"], "claude-opus-4-6");
         assert_eq!(body["messages"][0]["content"], "decide pls");
-        assert_eq!(body["tools"][0]["name"], "respond_with_decide");
-        assert_eq!(body["tool_choice"]["name"], "respond_with_decide");
-        assert!(body["tools"][0]["input_schema"].is_object());
+        assert_eq!(
+            body["output_config"]["format"],
+            json!({"type": "json_schema", "schema": {
+                "type": "object",
+                "properties": {"x": {"type": "boolean"}},
+                "required": ["x"],
+                "additionalProperties": false,
+            }})
+        );
+        assert!(body.get("tools").is_none() && body.get("tool_choice").is_none(), "{body}");
+    }
+
+    /// A shape strict output cannot say (a map's values) is shown as a
+    /// tool the model may call. It is never forced.
+    #[test]
+    fn a_shape_json_output_cannot_say_is_a_tool_the_model_may_call() {
+        let req = LlmRequest {
+            cache_point: None,
+            declared_in: None,
+            prompt: "tally".into(),
+            model: "claude-sonnet-5-5".into(),
+            rendered: "count them".into(),
+            args: vec![],
+            sampling: Default::default(),
+            messages: Vec::new(),
+            output_schema: Some(json!({"type": "object", "additionalProperties": {"type": "integer"}})),
+        };
+        let body = build_request_body(&req.as_ref()).unwrap();
+        assert!(body.get("output_config").is_none(), "{body}");
+        assert_eq!(body["tools"][0]["name"], "respond_with_tally");
+        assert_eq!(body["tool_choice"], json!({"type": "auto"}));
+    }
+
+    /// The answer to JSON output is text written as JSON; thinking the
+    /// model did first is not part of it. A variant's fields, asked for as
+    /// an object per position, come back as the array every reader expects.
+    #[test]
+    fn a_json_output_answer_is_read_from_its_text_and_turned_back() {
+        use corvid_public_json::schema;
+        let step = schema::sum(vec![
+            schema::variant("Step", "Say", vec![json!({"type": "string"})]),
+            schema::variant("Step", "Stop", vec![]),
+        ]);
+        let req = LlmRequest {
+            cache_point: None,
+            declared_in: None,
+            prompt: "next".into(),
+            model: "claude-sonnet-5-5".into(),
+            rendered: "what next".into(),
+            args: vec![],
+            sampling: Default::default(),
+            messages: Vec::new(),
+            output_schema: Some(step),
+        };
+        let body = build_request_body(&req.as_ref()).unwrap();
+        assert!(body["output_config"]["format"]["schema"].is_object(), "a choice can be said strictly: {body}");
+        let answered = json!({
+            "stop_reason": "end_turn",
+            "content": [
+                {"type": "thinking", "thinking": "They want a greeting."},
+                {"type": "text", "text": "{\"value\": {\"tag\": \"variant\", \"type\": \"Step\", \"variant\": \"Say\", \"fields\": {\"item_0\": \"hello\"}}}"}
+            ]
+        });
+        let response = answer_from_message(&req.as_ref(), &answered).unwrap();
+        assert_eq!(response.value, json!({"tag": "variant", "type": "Step", "variant": "Say", "fields": ["hello"]}));
     }
 
     #[test]
@@ -634,13 +735,13 @@ mod tests {
     }
 
     #[test]
-    fn extract_errors_when_structured_response_missing_tool_use() {
-        let parsed = json!({
-            "content": [
-                {"type": "text", "text": "I refuse to use the tool."}
-            ]
-        });
-        let err = extract_response(&parsed, true).unwrap_err();
-        assert!(matches!(err, RuntimeError::AdapterFailed { .. }));
+    fn a_structured_answer_that_is_not_json_or_is_missing_is_an_error_saying_so() {
+        let words = json!({"content": [{"type": "text", "text": "I would rather not."}]});
+        let err = extract_response(&words, true).unwrap_err();
+        assert!(matches!(&err, RuntimeError::AdapterFailed { message, .. } if message.contains("is not JSON")), "{err:?}");
+
+        let nothing = json!({"stop_reason": "refusal", "content": []});
+        let err = extract_response(&nothing, true).unwrap_err();
+        assert!(matches!(&err, RuntimeError::AdapterFailed { message, .. } if message.contains("stop reason: refusal")), "{err:?}");
     }
 }

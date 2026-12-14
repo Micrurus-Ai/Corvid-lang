@@ -35,6 +35,34 @@ def reply_to(board: board_harness.Board, message: str) -> str:
     return str(board.act("ask", {"message": message}))
 
 
+def why_no_answer(cli: Path, model: str) -> str:
+    """What the model call itself says when asked one message directly.
+
+    The board answers "could not answer" for any failure, as an
+    application should to a person. To find a fault, this asks the same
+    prompt from a program that does not catch the error, and returns what
+    `corvid run` printed. A provider's key never appears in it: Corvid does
+    not print keys, and any line holding one of the environment's key
+    values is dropped all the same.
+    """
+    with TemporaryDirectory() as home:
+        board_harness.corvid(cli, Path(home), "new", "board")
+        project = Path(home) / "board"
+        settings = project / "corvid.toml"
+        settings.write_text(settings.read_text(encoding="utf-8").replace('answers = "recorded"', 'answers = "live"'), encoding="utf-8")
+        source = project / "src/main.cor"
+        text = source.read_text(encoding="utf-8")
+        start = text.index("agent main() -> String:")
+        source.write_text(text[:start] + 'agent main() -> String:\n    step = next_step("Add a card to book the venue", None)\n    return "answered"\n', encoding="utf-8")
+        board_harness.corvid(cli, project, "migrate", "up")
+        environment = dict(os.environ, CORVID_MODEL=model)
+        environment.pop("CORVID_ANSWERS", None)
+        ran = subprocess.run([str(cli), "run", "src/main.cor", "--target", "interp"], cwd=project, env=environment, capture_output=True, text=True)
+        secrets = [value for name, value in os.environ.items() if name.endswith("_API_KEY") and value]
+        lines = [line for line in (ran.stdout + ran.stderr).splitlines() if not any(secret in line for secret in secrets)]
+        return "\n".join(lines[-12:])
+
+
 def try_board(cli: Path, model: str) -> list[tuple[str, str, bool, str]]:
     """Each message, the reply, whether the board ended as it should, and what was looked for."""
     tried: list[tuple[str, str, bool, str]] = []
@@ -102,6 +130,8 @@ def main(arguments: list[str]) -> int:
         lines.append(f"| {message} | {shown[:160]} | {looked_for} | {'yes' if held else 'NO'} |")
     failed = [message for message, _, held, _ in tried if not held]
     lines += ["", f"{len(tried) - len(failed)} of {len(tried)} held."]
+    if any("could not answer" in reply for _, reply, _, _ in tried):
+        lines += ["", "Asked directly, without the board catching the failure, the model call said:", "", "```text", why_no_answer(options.cli.resolve(), options.model), "```"]
     print("\n".join(lines))
     if options.out:
         options.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
