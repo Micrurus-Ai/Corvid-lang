@@ -5,12 +5,13 @@
 The board made by `corvid new board` answers from recorded answers, so its
 tests never ask a model. This makes the board, sets `answers = "live"`,
 serves it with the model named, and writes a handful of messages in the
-composer the way a person would: a goal to plan, a card to add, a card to
-move and move back, and a question. After each it reads the board and
+composer the way a person would: a goal to plan, cards to add, the selected
+card to move, three cards named in one sentence to move to two columns, a
+card to move back, and a question. After each it reads the board and
 checks that the right thing happened, through the board's own actions.
 
 It calls a paid API: at most one model call for each message here, and one
-more for the plan, so about ten small calls. It prints each message, the
+more for the plan, so about eleven small calls. It prints each message, the
 reply and whether the board ended as it should, and fails if one did not.
 The key is read by `corvid serve` from the environment and is never
 printed.
@@ -101,6 +102,11 @@ def try_board(cli: Path, model: str) -> list[tuple[str, str, bool, str]]:
             board.act("select_card", {"card": 2})
             step("Move this one to Done", f"`{SEEDED}` is in Done and nothing else changed",
                  lambda before, after, reply: after.get(SEEDED) == "Done" and {t: c for t, c in after.items() if t != SEEDED} == {t: c for t, c in before.items() if t != SEEDED})
+            def column_of(cards: dict, word: str) -> str | None:
+                return next((column for title, column in cards.items() if word in title.lower()), None)
+
+            step("Start the venue booking and the invoices. The release plan is done.", "the venue and invoices cards are in InProgress, `Plan the release` is in Done, and no card was added",
+                 lambda before, after, reply: len(after) == len(before) and column_of(after, "venue") == "InProgress" and column_of(after, "invoice") == "InProgress" and after.get("Plan the release") == "Done")
             step("actually it's not finished, put it back in progress", f"`{SEEDED}` is in InProgress",
                  lambda before, after, reply: before.get(SEEDED) == "Done" and after.get(SEEDED) == "InProgress" and len(after) == len(before))
             step("this is done now", f"`{SEEDED}` is in Done",

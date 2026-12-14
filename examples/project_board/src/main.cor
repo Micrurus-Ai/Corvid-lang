@@ -135,21 +135,25 @@ action read_board(by: Caller) -> BoardScreen requires permission("board.view"):
     assistants: allow "Read what is on my board: the cards, and the card I have selected."
     return BoardScreen(Card.all().order_by(row -> row.position), selected_card(by))
 
+type CardMove:
+    card: Int
+    to: Column
+
 choice Step:
     Plan(goal: String)
     Add(title: String)
-    Move(to: Column)
+    Move(moves: List<CardMove>)
     Say(text: String)
 
 type Ask:
     message: String where len_between(1, 200)
 
-prompt next_step(message: String, selected: Option<Card>) -> Step:
+prompt next_step(message: String, board: BoardScreen) -> Step:
     """
-    A person is using a task board. The card they have selected, if any: {selected}
+    A person is using a task board. Its cards, and the one they have selected, if any: {board}
     They write: {message}
     Answer with one step. Plan when they give a goal to break into cards. Add when they name one new card.
-    Move when the message means the selected card belongs in another column: Planned, InProgress or Done.
+    Move when the message means cards belong in another column: give each card's id and where it goes.
     Say a short reply only when there is nothing to change on the board.
     """
 
@@ -163,25 +167,32 @@ agent planned(goal: String) -> String:
         Ok(cards) -> "Planned \"" + goal + "\" into " + cards.length().to_string() + " cards."
         Err(why) -> why
 
-agent moved_selected(selected: Option<Card>, to: Column) -> String:
-    return match selected:
-        Some(card) -> moved(card, to)
-        None -> "Select a card first, then ask to move it."
+agent moved_card(move: CardMove) -> String:
+    return match Card.get(move.card):
+        Some(card) -> moved(card, move.to)
+        None -> "There is no card " + move.card.to_string() + "."
+
+agent moved_cards(moves: List<CardMove>) -> String:
+    if moves.length() == 0:
+        return "Say which cards to move, or select one first."
+    said = ""
+    for move in moves:
+        said = said + moved_card(move) + " "
+    return said.trim()
 
 calc no_answer() -> String:
     return "The assistant could not answer that. Set a provider key and `answers = \"live\"` in corvid.toml to ask anything."
 
-agent carried_out(selected: Option<Card>, step: Option<Step>) -> String:
+agent carried_out(step: Option<Step>) -> String:
     return match step:
         Some(Plan(goal)) -> planned(goal)
         Some(Add(title)) -> "Added \"" + add_card(NewCard(title)).title + "\"."
-        Some(Move(to)) -> moved_selected(selected, to)
+        Some(Move(moves)) -> moved_cards(moves)
         Some(Say(text)) -> text
         None -> no_answer()
 
 agent answered(message: String, by: Caller) -> String:
-    selected = selected_card(by)
-    return carried_out(selected, try Some(next_step(message, selected)) else None)
+    return carried_out(try Some(next_step(message, read_board(by))) else None)
 
 agent keep_reply(text: String, by: Caller) -> String:
     kept = match Reply.get(by.id):
@@ -213,7 +224,7 @@ agent board_page(by: Caller) -> String:
         composer = View(form_for(ask, "Send"))
         said = last_reply(Reply.get(by.id))
         if said == "":
-            said = "Write a goal to plan, a card to add, or what to do with the selected card."
+            said = "Write a goal to plan, a card to add, or which cards to move where."
         panel.append(ui.section("composer", "Ask the board", [ui.stack([composer, ui.text(said)])]))
     panel.append(ui.activity_history("Activity"))
     board = ui.side_panel("Ask the board, and what was done", panel, [ui.card_columns(columns)])
