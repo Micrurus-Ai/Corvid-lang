@@ -66,3 +66,15 @@ The look reaches a page when `corvid serve` serves it. A page's HTML written to 
 ## Not in scope
 
 A theme language. Per-component class names. Exporting a page with its look to a file. Any change to what `ui.page` returns.
+
+## Amendment, 2026-12-14: a card is quiet until it is pointed at
+
+Decided with the owner while filming the board: each card showed four or five small buttons at all times, and a column of cards read as a column of buttons. A card in `card_columns` now shows its title, and its controls open when the card is pointed at, reached by keyboard, or selected.
+
+- **The controls stay in the keyboard's order while closed.** They are collapsed, not removed, so Tab reaches them and reaching one opens the card. A screen reader reads them as before.
+- **Where nothing can point** (`hover: none`, a touch screen) they are always open.
+- **A selected card stays open,** since it is the one being worked on.
+
+Considered and not chosen: removing the buttons in favour of dragging alone (dragging is not available to a keyboard or to every pointer), and a menu button on each card (one more control per card, and one more step to every move).
+
+A cost: an assistant that works from a screenshot of the page no longer sees a card's buttons until it points at the card. The comparison of actions against screenshots (`docs/launch/measured/`) was measured before this change, with the buttons always shown; it is to be run again before its numbers are quoted for this board.
