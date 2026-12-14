@@ -117,3 +117,31 @@ fn a_followed_link_that_fails_gets_a_page_saying_what_the_json_says() {
         assert!(page.contains("<a href=\"/\">Back</a>"), "{path}: {page}");
     }
 }
+
+/// A form whose value the route's types refuse, before the route runs: a
+/// browser gets a page naming the field, and a caller that did not ask for
+/// a page, such as `curl`, gets the same words as JSON. The second AI
+/// tester read the JSON as the browser's answer (market readiness, item
+/// 126); the browser chapter now says which caller gets which.
+#[test]
+fn a_form_the_route_refuses_names_the_field_on_a_page_or_in_json() {
+    let app = serve();
+    let post = |body: &str, headers: &[(String, String)]| {
+        serve_support::request_as(app.port, "POST", "/split", "application/x-www-form-urlencoded", body, headers).expect("the server answers")
+    };
+    for sent in ["people=many", "other=4"] {
+        let (json_status, json_headers, json) = post(sent, &[]);
+        assert_eq!(json_status, 400, "{sent}: {json}");
+        assert!(content_type(&json_headers).starts_with("application/json"), "{sent}: {json_headers:?}");
+        assert_eq!(json["error"], "invalid_form", "{sent}: {json}");
+        let said = json["detail"].as_str().unwrap_or_else(|| panic!("{sent}: {json}"));
+        assert!(said.contains("`people`"), "{sent}: the refusal names the field: {said}");
+
+        let (status, headers, body) = post(sent, &[header("Accept", BROWSER), header("Referer", "http://localhost/?from=form")]);
+        assert_eq!(status, 400, "{sent}: {body}");
+        assert!(content_type(&headers).starts_with("text/html"), "{sent}: {headers:?}");
+        let page = body.as_str().unwrap_or_else(|| panic!("{sent}: a page, not {body}"));
+        assert!(page.contains(said), "{sent}: the page says `{said}`: {page}");
+        assert!(page.contains("Back</a>"), "{sent}: {page}");
+    }
+}

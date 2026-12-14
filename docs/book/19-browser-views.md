@@ -577,6 +577,8 @@ Set `CORVID_IO_ROOT` to the project directory for the saved search. Run `corvid 
 
 The save example uses a public route. A route that requires a signed-in person also checks the session's CSRF token on every request that changes something. A program sends it in the `x-csrf-token` header. A plain HTML form cannot set a header, so a form made by `form_for` for any method but `GET` carries a hidden `corvid_csrf` field: the page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script the field stays empty and a signed-in route refuses the post. A `GET` form carries no token, because its fields go in the address. `corvid_csrf` is reserved, so a route's form record may not have a field of that name. A form written by hand in your own HTML still has to send the token itself.
 
+When a route refuses a form (a value its types refuse, a missing field, a missing token), a browser gets a page that names what was refused, with the same status and a link back. A caller that does not ask for `text/html`, such as `curl` or a program, gets the same words as JSON: `{"error": "invalid_form", "detail": "form param `text`: ..."}`. To see the page from the command line, send `-H 'Accept: text/html'`.
+
 A form can call an action in place of a route. The action is named, and the compiler checks the initial record against its input, so renaming a field of `MoveCard` is an error at the form:
 
 ```corvid-fragment
