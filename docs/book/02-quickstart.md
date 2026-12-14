@@ -5,8 +5,8 @@ Run a Corvid application with an AI step, offline and with no account, replay it
 ## Step 1 — Make a project and run it
 
 ```sh
-corvid new hello-corvid
-cd hello-corvid
+corvid new hello
+cd hello
 corvid run
 ```
 

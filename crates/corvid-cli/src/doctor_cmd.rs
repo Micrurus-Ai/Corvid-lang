@@ -50,7 +50,7 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
     println!("corvid doctor\n");
     println!("First run");
     println!(
-        "  OK ready: `corvid new notes && cd notes && corvid run` needs no account or key \
+        "  OK ready: `corvid new hello && cd hello && corvid run` needs no account or key \
          (a new project's AI step uses recorded answers)"
     );
     if let Some(p) = &dotenv {
