@@ -18,6 +18,8 @@ pub(crate) struct MigrateRequest<'a> {
     pub down_dir: Option<&'a Path>,
     pub state: &'a Path,
     pub dry_run: bool,
+    /// Print the fields after the sentence (`--details`).
+    pub details: bool,
 }
 
 /// The SQLite file a program with no `database` block keeps its stores
@@ -58,7 +60,7 @@ pub(crate) fn run(request: MigrateRequest<'_>, database: Option<&Path>, program:
                 let dir = request.dir.join(&declared.name);
                 let down_dir = request.down_dir.map(|d| d.join(&declared.name));
                 let state = per_database_state(request.state, &declared.name);
-                let one = MigrateRequest { action: request.action, dir: &dir, down_dir: down_dir.as_deref(), state: &state, dry_run: request.dry_run };
+                let one = MigrateRequest { action: request.action, dir: &dir, down_dir: down_dir.as_deref(), state: &state, dry_run: request.dry_run, details: request.details };
                 status = status.max(run_declared(&one, declared)?);
             }
             Ok(status)
@@ -125,7 +127,7 @@ fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::Declared
                     &mut client,
                     request.dry_run,
                 ),
-                None => migrate_postgres::cmd_migrate(request.action, request.dir, request.state, &label, &mut client, request.dry_run),
+                None => migrate_postgres::cmd_migrate(request.action, request.dir, request.state, &label, &mut client, request.dry_run, request.details),
             }
         }
     }
@@ -134,6 +136,6 @@ fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::Declared
 fn run_sqlite(request: &MigrateRequest<'_>, database: &Path) -> Result<u8> {
     match request.down_dir {
         Some(down_dir) => migrate_cmd::cmd_migrate_down(request.dir, down_dir, request.state, database, request.dry_run),
-        None => migrate_cmd::cmd_migrate(request.action, request.dir, request.state, database, request.dry_run),
+        None => migrate_cmd::cmd_migrate(request.action, request.dir, request.state, database, request.dry_run, request.details),
     }
 }

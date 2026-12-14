@@ -597,14 +597,15 @@ crates/corvid-cli/tests/reference_apps.rs,
 ### Detecting drift
 
 ```
-corvid migrate status --dir migrations --database target/support.sqlite
+corvid migrate status --details --dir migrations --database target/support.sqlite
 ```
 
-Prints one sentence saying what is applied and what is pending, then
-`applied_count`, `pending_count`, `drift_count` and one line per
-migration with its hash. Drift — an applied file whose content changed or
-that disappeared — prints `drift_found: <n>` and exits `1`; `up` refuses
-to run while drift exists. Archive the `status` output per release.
+Prints one sentence saying what is applied and what is pending. With
+`--details` it then prints `applied_count`, `pending_count`,
+`drift_count` and one line per migration with its hash. Drift — an
+applied file whose content changed or that disappeared — prints one
+`drift:` line each and exits `1`; `up` refuses to run while drift
+exists. Archive the `status --details` output per release.
 
 ### Rollback
 

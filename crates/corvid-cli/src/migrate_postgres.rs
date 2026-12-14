@@ -41,7 +41,7 @@ pub(crate) fn connect(url: &str, engine: TableEngine) -> Result<Client> {
 }
 
 /// `corvid migrate status` and `up` against a Postgres database.
-pub(crate) fn cmd_migrate(action: &str, dir: &Path, state: &Path, label: &str, client: &mut Client, dry_run: bool) -> Result<u8> {
+pub(crate) fn cmd_migrate(action: &str, dir: &Path, state: &Path, label: &str, client: &mut Client, dry_run: bool, details: bool) -> Result<u8> {
     let migrations = scan_migration_files(dir)?;
     let mut tx = client.transaction()?;
     tx.execute("SELECT pg_advisory_xact_lock($1)", &[&MIGRATION_LOCK])?;
@@ -52,7 +52,7 @@ pub(crate) fn cmd_migrate(action: &str, dir: &Path, state: &Path, label: &str, c
         apply_pending(&mut tx, &migrations, &mut migration_state)?;
         commit_history(tx, &migration_state, state)?;
     }
-    Ok(outcome.report(state, &migrations, &migration_state))
+    Ok(outcome.report(details, state, &migrations, &migration_state))
 }
 
 /// `corvid migrate down` against a Postgres database.

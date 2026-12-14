@@ -20,7 +20,7 @@ def verify(cli, root):
     database = root / "reading.sqlite"
 
     def migrate(command, directory):
-        return subprocess.run([cli, "migrate", command, "--dir", directory, "--database", database,
+        return subprocess.run([cli, "migrate", command, "--details", "--dir", directory, "--database", database,
                                "--state", root / "state.json"], text=True, cwd=root, check=True,
                               stdout=subprocess.PIPE).stdout
 

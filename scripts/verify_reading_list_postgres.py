@@ -51,7 +51,7 @@ def verify(cli, root, env):
     options = ["--dir", "postgres/migrations", "--program", "src/main.cor",
                "--state", "postgres-history.json"]
     for command in ("up", "up", "status"):
-        result = subprocess.run([cli, "migrate", command, *options], cwd=project, env=env,
+        result = subprocess.run([cli, "migrate", command, "--details", *options], cwd=project, env=env,
                                 text=True, stdout=subprocess.PIPE, check=True)
     assert "pending_count: 0" in result.stdout and "drift_count: 0" in result.stdout, result.stdout
     with serve(cli, project, env) as url:

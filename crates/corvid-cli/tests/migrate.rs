@@ -26,6 +26,7 @@ fn migrate_status_lists_ordered_sql_files_with_checksums() {
         .args([
             "migrate",
             "status",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--dry-run",
@@ -64,6 +65,7 @@ fn migrate_up_records_applied_state_and_status_reads_it() {
         .args([
             "migrate",
             "up",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -87,6 +89,7 @@ fn migrate_up_records_applied_state_and_status_reads_it() {
         .args([
             "migrate",
             "status",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -123,6 +126,7 @@ fn migrate_up_executes_sql_against_sqlite_database() {
         .args([
             "migrate",
             "up",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -168,6 +172,7 @@ fn migrate_up_does_not_record_state_when_sql_fails() {
         .args([
             "migrate",
             "up",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -207,6 +212,7 @@ fn migrate_down_executes_reviewed_rollback_sql() {
         .args([
             "migrate",
             "up",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -257,6 +263,7 @@ fn migrate_down_executes_reviewed_rollback_sql() {
         .args([
             "migrate",
             "status",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -288,6 +295,7 @@ fn migrate_down_fails_without_reviewed_rollback_sql() {
         .args([
             "migrate",
             "up",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -354,6 +362,7 @@ fn migrate_status_reports_changed_missing_duplicate_and_out_of_order_drift() {
         .args([
             "migrate",
             "status",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -388,6 +397,7 @@ fn migrate_dry_run_reports_counts_without_state_mutation() {
         .args([
             "migrate",
             "up",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -426,6 +436,7 @@ fn state_app_migration_schema_reports_pending() {
         .args([
             "migrate",
             "status",
+            "--details",
             "--dir",
             migrations.to_str().unwrap(),
             "--state",
@@ -480,6 +491,8 @@ fn migrate_subcommands_accept_dry_run_shape() {
                 state.to_str().unwrap(),
                 "--dry-run",
             ])
+            // `down` always prints its fields; the others print them when asked.
+            .args(if action == "down" { &[][..] } else { &["--details"][..] })
             .output()
             .expect("run corvid migrate");
         assert!(
@@ -506,6 +519,8 @@ fn retries_recover_committed_migrations_after_snapshot_write_failure() {
         cmd.current_dir(dir.path()).args(["migrate", action, "--dir", ".", "--database", "db.sqlite", "--state", "history.json"]);
         if action == "down" {
             cmd.args(["--down-dir", "down"]);
+        } else {
+            cmd.arg("--details");
         }
         cmd.output().unwrap()
     };
