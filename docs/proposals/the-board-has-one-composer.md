@@ -23,7 +23,8 @@ prompt next_step(message: String, selected: Option<Card>) -> Step:
     """
     A person is using a task board. The card they have selected, if any: {selected}
     They write: {message}
-    Answer with one step. Plan a goal into several cards, Add one card with a short title, Move the selected card to a column (Planned, InProgress or Done), or Say a short reply.
+    Answer with one step: Plan a goal into several cards, Add one card with a short title,
+    Move the selected card to a column (Planned, InProgress or Done), or Say a short reply.
     """
 ```
 
