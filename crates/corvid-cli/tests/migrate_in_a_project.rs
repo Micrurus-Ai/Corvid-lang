@@ -44,7 +44,7 @@ fn the_commands_the_missing_table_message_gives_work_as_written() {
     assert!(plan.status.success(), "{}", said(&plan));
     assert!(project.join("migrations/001_create_ticket.sql").is_file(), "{}", said(&plan));
 
-    let up = corvid(&project, &["migrate", "up"]);
+    let up = corvid(&project, &["migrate", "up", "--details"]);
     assert!(up.status.success(), "{}", said(&up));
     let up = said(&up);
     assert!(up.contains("database: desk.sqlite") && !up.contains("target/corvid.sqlite"), "the program's own database: {up}");
@@ -56,7 +56,7 @@ fn the_commands_the_missing_table_message_gives_work_as_written() {
     assert_eq!(String::from_utf8_lossy(&after.stdout).trim(), "1");
 
     // `status` reads the same database.
-    let status = said(&corvid(&project, &["migrate", "status"]));
+    let status = said(&corvid(&project, &["migrate", "status", "--details"]));
     assert!(status.contains("database: desk.sqlite"), "{status}");
 }
 
@@ -66,12 +66,12 @@ fn the_commands_the_missing_table_message_gives_work_as_written() {
 fn a_named_database_wins_and_a_program_with_none_keeps_the_default() {
     let tmp = tempfile::tempdir().unwrap();
     let project = project(tmp.path(), DESK);
-    let named = said(&corvid(&project, &["migrate", "up", "--database", "other.sqlite"]));
+    let named = said(&corvid(&project, &["migrate", "up", "--details", "--database", "other.sqlite"]));
     assert!(named.contains("database: other.sqlite"), "{named}");
 
     let tmp = tempfile::tempdir().unwrap();
     let plain = project_without_a_database(tmp.path());
-    let up = corvid(&plain, &["migrate", "up"]);
+    let up = corvid(&plain, &["migrate", "up", "--details"]);
     assert!(up.status.success(), "{}", said(&up));
     assert!(said(&up).contains("database: target/corvid.sqlite"), "{}", said(&up));
 }

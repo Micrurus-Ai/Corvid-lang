@@ -611,18 +611,19 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 cmd_migrate_plan(&source, &dir, dry_run, scratch.as_deref())
             }
             MigrateCommand::Rekey { program, dry_run, batch } => crate::migrate_rekey_cmd::cmd_migrate_rekey(&program, dry_run, batch),
-            MigrateCommand::Status { dir, state, database, dry_run, program } => migrate_target::run(
-                MigrateRequest { action: "status", dir: &dir, down_dir: None, state: &state, dry_run },
+            MigrateCommand::Status { dir, state, database, dry_run, details, program } => migrate_target::run(
+                MigrateRequest { action: "status", dir: &dir, down_dir: None, state: &state, dry_run, details },
                 database.as_deref(),
                 program.as_deref(),
             ),
-            MigrateCommand::Up { dir, state, database, dry_run, program } => migrate_target::run(
-                MigrateRequest { action: "up", dir: &dir, down_dir: None, state: &state, dry_run },
+            MigrateCommand::Up { dir, state, database, dry_run, details, program } => migrate_target::run(
+                MigrateRequest { action: "up", dir: &dir, down_dir: None, state: &state, dry_run, details },
                 database.as_deref(),
                 program.as_deref(),
             ),
             MigrateCommand::Down { dir, down_dir, state, database, dry_run, program } => migrate_target::run(
-                MigrateRequest { action: "down", dir: &dir, down_dir: Some(&down_dir), state: &state, dry_run },
+                // `down` has no sentence yet (market readiness 61a), so it keeps its fields.
+                MigrateRequest { action: "down", dir: &dir, down_dir: Some(&down_dir), state: &state, dry_run, details: true },
                 database.as_deref(),
                 program.as_deref(),
             ),

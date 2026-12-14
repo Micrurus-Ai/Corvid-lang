@@ -611,11 +611,11 @@ Behavior:
 ### Status
 
 ```bash
-corvid migrate status --dir migrations --database data/pea.sqlite \
+corvid migrate status --details --dir migrations --database data/pea.sqlite \
   --state data/pea-migrations.json
 ```
 
-Prints one sentence, then counts, then one line per migration file:
+Prints one sentence and, with `--details`, counts and one line per migration file:
 
 ```
 data/pea.sqlite is up to date: 5 migrations applied, none pending

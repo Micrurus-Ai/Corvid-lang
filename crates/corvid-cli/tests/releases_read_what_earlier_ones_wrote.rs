@@ -91,7 +91,7 @@ fn the_collection_holds_every_release_so_far() {
 fn each_releases_database_is_found_migrated_and_its_row_is_read() {
     for release in releases() {
         let dir = project_as_left_by(&release);
-        let status = corvid(dir.path(), &["migrate", "status", "--program", "src/main.cor"]);
+        let status = corvid(dir.path(), &["migrate", "status", "--details", "--program", "src/main.cor"]);
         let said = text(&status);
         assert!(status.status.success(), "{}: migrate status failed:\n{said}", name(&release));
         assert!(said.contains("drift_count: 0") && said.contains("status:applied"), "{}: the migration is not found applied:\n{said}", name(&release));

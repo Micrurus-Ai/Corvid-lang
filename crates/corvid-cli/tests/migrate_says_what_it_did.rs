@@ -3,6 +3,10 @@
 //! as the command left it. `up` used to print the fields before applying,
 //! so a migration it had just applied was reported as `status:pending`
 //! with `applied_count: 0`.
+//!
+//! The fields are printed with `--details`; without it the sentence is
+//! all there is, and a disagreement between the files and the history is
+//! listed under it (market readiness item 129).
 
 use std::path::Path;
 use std::process::Command;
@@ -11,7 +15,7 @@ fn migrate(dir: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_corvid"))
         .arg("migrate")
         .args(args)
-        .args(["--dir", "migrations", "--state", "state.json", "--database", "desk.sqlite"])
+        .args(["--dir", "migrations", "--state", "state.json", "--database", "desk.sqlite", "--details"])
         .current_dir(dir)
         .output()
         .unwrap();
@@ -73,4 +77,37 @@ fn up_says_what_it_applied_and_reports_the_state_it_left() {
     assert!(!ok, "{said}");
     assert_eq!(first_line(&said), "stopped: the migration files in `migrations` and the history of desk.sqlite disagree; nothing was changed");
     assert!(said.contains("drift_found: 1") && said.contains("state_updated: false"), "{said}");
+}
+
+/// What a person sees: the sentence, and nothing after it. The second AI
+/// tester counted twelve lines of fields under the one useful line.
+#[test]
+fn without_details_status_and_up_say_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let migrations = dir.path().join("migrations");
+    std::fs::create_dir(&migrations).unwrap();
+    std::fs::write(migrations.join("001_create_note.sql"), "CREATE TABLE note (id INTEGER PRIMARY KEY, text TEXT NOT NULL);\n").unwrap();
+    let plain = |action: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_corvid"))
+            .args(["migrate", action, "--dir", "migrations", "--state", "state.json", "--database", "desk.sqlite"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+
+    assert_eq!(plain("status"), (true, "1 migration still to apply to desk.sqlite: 001_create_note.sql; run `corvid migrate up`\n".to_string()));
+    assert_eq!(plain("up"), (true, "applied 1 migration to desk.sqlite: 001_create_note.sql\n".to_string()));
+    assert_eq!(plain("up"), (true, "desk.sqlite is up to date: 1 migration applied, none pending\n".to_string()));
+
+    // When the files and the history disagree, the sentence says so and
+    // each disagreement is listed: that is what the person has to act on.
+    std::fs::write(migrations.join("001_create_note.sql"), "CREATE TABLE note (id INTEGER PRIMARY KEY);\n").unwrap();
+    for action in ["status", "up"] {
+        let (ok, said) = plain(action);
+        assert!(!ok, "{action}: {said}");
+        let lines: Vec<&str> = said.lines().collect();
+        assert!(lines[0].starts_with("stopped:"), "{action}: {said}");
+        assert!(lines.len() > 1 && lines[1..].iter().all(|line| line.starts_with("drift: ")), "{action}: {said}");
+    }
 }

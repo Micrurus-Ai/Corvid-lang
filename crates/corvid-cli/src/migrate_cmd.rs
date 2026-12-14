@@ -31,6 +31,7 @@ pub(crate) fn cmd_migrate(
     state: &Path,
     database: &Path,
     dry_run: bool,
+    details: bool,
 ) -> Result<u8> {
     let migrations = scan_migration_files(dir)?;
     let writing = action == "up" && !dry_run;
@@ -56,7 +57,7 @@ pub(crate) fn cmd_migrate(
         commit_history(tx, &migration_state, "up")?;
         export_history(connection.as_mut().unwrap(), state)?;
     }
-    Ok(outcome.report(state, &migrations, &migration_state))
+    Ok(outcome.report(details, state, &migrations, &migration_state))
 }
 
 /// What a `corvid migrate status` or `up` found before it changed
@@ -115,10 +116,20 @@ impl<'a> Outcome<'a> {
         }
     }
 
-    /// Print the sentence, then the fields from `state`, the history as
-    /// the command left it. The exit code: `1` when drift stopped it.
-    pub(crate) fn report(&self, state_path: &Path, migrations: &[MigrationFile], state: &MigrationState) -> u8 {
+    /// Print the sentence. When the files and the history disagree, each
+    /// disagreement follows, since the sentence only says that they do.
+    /// With `details`, the fields from `state` follow instead: the history
+    /// as the command left it, for a script or a closer look. The exit
+    /// code: `1` when drift stopped it.
+    pub(crate) fn report(&self, details: bool, state_path: &Path, migrations: &[MigrationFile], state: &MigrationState) -> u8 {
         println!("{}", self.sentence());
+        if !details {
+            let drift = detect_migration_drift(migrations, state);
+            for item in &drift {
+                println!("drift: {} {}", item.kind, item.message);
+            }
+            return u8::from(!drift.is_empty());
+        }
         if report_migrations(self.action, self.dir, state_path, self.database, self.dry_run, migrations, state).is_none() {
             return 1;
         }

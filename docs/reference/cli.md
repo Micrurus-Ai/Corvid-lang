@@ -215,12 +215,12 @@ corvid connectors oauth                 # OAuth2 token lifecycle
 
 ```sh
 corvid migrate plan                     # write the migration the program's tables need
-corvid migrate status
-corvid migrate up [--dry-run]
+corvid migrate status [--details]
+corvid migrate up [--dry-run] [--details]
 corvid migrate down [--dry-run]
 ```
 
-`status` and `up` begin with one sentence saying what they found or did, such as `applied 1 migration to desk.sqlite: 001_create_ticket.sql`. The `name: value` fields after it are for tools, and describe the database as the command left it. `down` prints only the fields for now.
+`status` and `up` begin with one sentence saying what they found or did, such as `applied 1 migration to desk.sqlite: 001_create_ticket.sql`. That sentence is all they print, unless the migration files and the database's history disagree: then each disagreement follows on a `drift:` line and the command exits `1`. `--details` adds `name: value` fields for a script or a closer look: the counts, and each migration with its checksum, describing the database as the command left it. `down` prints only the fields for now.
 
 Inside a project these need no arguments. `plan` reads the project's `src/main.cor`, and `status`, `up` and `down` run against the database that program declares in its `database` block. Elsewhere, give `plan` the source file and the others `--program <file>`. `--database <sqlite file>` names a file directly. With none of these and no declared database, they use `target/corvid.sqlite`, where a program with no `database` block keeps its stores, and print that name.
 

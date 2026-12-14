@@ -50,6 +50,10 @@ pub enum MigrateCommand {
         /// Show what would be checked without writing state.
         #[arg(long)]
         dry_run: bool,
+        /// Also print every migration with its checksum and the state
+        /// fields, for a script that reads them or for looking into a problem.
+        #[arg(long)]
+        details: bool,
         /// The Corvid program whose `database` block names the database,
         /// engine, connection string and TLS policy, instead of `--database`.
         #[arg(long, value_name = "SOURCE", conflicts_with = "database")]
@@ -77,6 +81,10 @@ pub enum MigrateCommand {
         /// Report pending migrations without applying them.
         #[arg(long)]
         dry_run: bool,
+        /// Also print every migration with its checksum and the state
+        /// fields, for a script that reads them or for looking into a problem.
+        #[arg(long)]
+        details: bool,
         /// The Corvid program whose `database` block names the database,
         /// engine, connection string and TLS policy, instead of `--database`.
         #[arg(long, value_name = "SOURCE", conflicts_with = "database")]
