@@ -307,7 +307,7 @@ fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str) -> crate::ro
     match enforce_session(&auth, &role_permissions, csrf_secret.as_bytes(), &ir_policy, method, route_path, session_credentials, &trace, at) {
         Ok(caller) => caller,
         Err(refusal) => {
-            println!("{}", json!({ "error": refusal.message }));
+            println!("{}", refusal.public_json());
             use std::io::Write;
             let _ = std::io::stdout().flush();
             std::process::exit(if refusal.status == 401 { UNAUTHENTICATED_EXIT } else { FORBIDDEN_EXIT })

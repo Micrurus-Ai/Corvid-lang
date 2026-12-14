@@ -1383,7 +1383,8 @@ fn enforced_actor(caller: corvid_runtime::route_policy::AuthorizedCaller) -> Enf
 
 /// The answer to a request the policy refused.
 fn refused_by_policy(refusal: corvid_runtime::route_policy::PolicyRefusal) -> Response {
-    auth_error(StatusCode::from_u16(refusal.status).unwrap_or(StatusCode::FORBIDDEN), refusal.message)
+    let status = StatusCode::from_u16(refusal.status).unwrap_or(StatusCode::FORBIDDEN);
+    (status, [(axum::http::header::CONTENT_TYPE, "application/json")], refusal.public_json().to_string()).into_response()
 }
 
 /// A caller presenting a delegation grant (`Authorization: Bearer`, B11):
@@ -1555,7 +1556,10 @@ fn enforce_approval_reviewer(
         )
         .is_err()
         {
-            return Err(deny_403("csrf validation failed"));
+            // Recorded as every other refusal here is; the answer adds what to do.
+            let _ = deny_403("csrf validation failed");
+            let body = serde_json::json!({ "error": "csrf validation failed", "detail": corvid_runtime::route_policy::CSRF_HOW_TO_SEND });
+            return Err((StatusCode::FORBIDDEN, [(axum::http::header::CONTENT_TYPE, "application/json")], body.to_string()).into_response());
         }
     }
 

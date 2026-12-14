@@ -105,6 +105,12 @@ fn a_form_to_a_signed_in_route_is_accepted_with_its_token_and_refused_without() 
         let (status, _, answer) = serve_support::request_as(port, "POST", "/notes", FORM, "text=hello", &sent).unwrap();
         (status, text(answer))
     };
+    // A program (no `Accept: text/html`) that leaves the token out.
+    let program = {
+        let sent = vec![browser[0].clone()];
+        let (status, _, answer) = serve_support::request_as(port, "POST", "/notes", FORM, "text=hello", &sent).unwrap();
+        (status, answer)
+    };
     let _ = child.kill();
     let _ = child.wait();
 
@@ -127,6 +133,14 @@ fn a_form_to_a_signed_in_route_is_accepted_with_its_token_and_refused_without() 
     for (name, refused) in [("an empty field", &empty_token), ("no field", &no_token), ("a wrong token", &wrong_token)] {
         assert_eq!(refused.0, 403, "{name}: {}", refused.1);
     }
+    // The refusal says how the token is sent (market readiness item 129):
+    // to a program as `detail` beside the unchanged `error`, and to a
+    // person on the page.
+    assert_eq!(program.0, 403, "{}", program.1);
+    assert_eq!(program.1["error"], "csrf validation failed", "{}", program.1);
+    let how = program.1["detail"].as_str().unwrap_or_else(|| panic!("a detail in {}", program.1));
+    assert!(how.contains("`corvid_csrf` cookie") && how.contains("`X-CSRF-Token` header") && how.contains("`form_for`"), "{how}");
+    assert!(no_token.1.contains("X-CSRF-Token"), "the page says it too: {}", no_token.1);
     // A program that sends the header is unaffected.
     assert_eq!(header.0, 200, "{}", header.1);
     // A route that requires nobody ignores the field.
