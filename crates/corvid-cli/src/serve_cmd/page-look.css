@@ -299,6 +299,17 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
 [data-corvid-card-columns] section section button { color: var(--faint); font-size: .75rem; padding: .25rem 0; }
 [data-corvid-card-columns] section section:hover button, [data-corvid-card-columns] section section:focus-within button { color: var(--soft); }
 [data-corvid-card-columns] section section button:hover, [data-corvid-card-columns] section section button:active { background: none; color: var(--ink); }
+/* A card is its title until it is needed: its controls open when the card
+   is pointed at, reached by keyboard, or selected. They stay in the
+   keyboard's order while closed, so Tab reaches them and opens the card.
+   Where nothing can point (a touch screen) they are always open. */
+@media (hover: hover) {
+  [data-corvid-card-columns] section section > form,
+  [data-corvid-card-columns] section section > data { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .16s ease, opacity .16s ease; }
+  [data-corvid-card-columns] section section:is(:hover, :focus-within, :has(> mark)) > form,
+  [data-corvid-card-columns] section section:is(:hover, :focus-within, :has(> mark)) > data { max-height: 2rem; opacity: 1; }
+  [data-corvid-card-columns] section section > h2, [data-corvid-card-columns] section section > h3 { margin-bottom: .25rem; }
+}
 [data-corvid-card-columns] [draggable="true"] { cursor: grab; }
 [data-corvid-card-columns] [draggable="true"]:active { cursor: grabbing; }
 [data-corvid-card-columns] [data-destination] { background: var(--wash); box-shadow: 0 0 0 .5rem var(--wash); outline: 1.5px solid var(--ink); outline-offset: .5rem; }
