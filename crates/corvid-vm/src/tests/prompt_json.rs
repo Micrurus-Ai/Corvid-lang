@@ -126,7 +126,10 @@ async fn the_reply_schema_describes_the_public_form() {
     assert_eq!(variants.len(), 2);
     assert_eq!(variants[1]["properties"]["type"], json!({"const": "Severity"}));
     assert_eq!(variants[1]["properties"]["variant"], json!({"const": "High"}));
-    assert_eq!(variants[1]["properties"]["fields"]["prefixItems"], json!([{"type": "string"}]));
+    // Each position says the name its field was declared with, and the
+    // variant how it is written, for a model shown only the schema.
+    assert_eq!(variants[1]["properties"]["fields"]["prefixItems"], json!([{"type": "string", "description": "reason"}]));
+    assert_eq!(variants[1]["description"], json!("High(reason)"));
     assert!(!schema.to_string().contains("\"some\""), "{schema}");
 }
 
