@@ -555,6 +555,8 @@ calc search_page(request: Search) -> String:
     save = View(form_for("POST /save", request, "Save search"))
     return ui.page("Notes", [search, save, ui.text(request.term)])
 
+traces: none
+
 server notes:
     route GET "/" -> html:
         return search_page(Search("", 5))
@@ -564,7 +566,7 @@ server notes:
 
     route POST "/save" form Search -> html:
         return match io_write_text("saved-search.txt", body.term):
-            Ok(_) -> search_page(body)
+            Ok(_) -> ui.redirect_page("en", "Saved", "/")
             Err(message) -> ui.page("Save failed", [ui.text(message)])
 
     route POST "/preview" body Search -> html:
@@ -572,6 +574,8 @@ server notes:
 ```
 
 Set `CORVID_IO_ROOT` to the project directory for the saved search. Run `corvid serve src/main.cor --listen 127.0.0.1:8000` and open the root URL. Pressing Search navigates to the result page. The browser URL carries the submitted values, so reloading preserves them. An invalid integer returns HTTP 400. Save search submits the fields in the POST body and writes the term to `saved-search.txt`.
+
+The save route does not answer with the page itself. A browser showing the answer to a `POST` sends the form again when the person reloads, and the term would be saved twice. `ui.redirect_page` answers a document that moves the browser on to an address it can safely reload, here `/`. Answer every form that changes something this way; a form that only shows a result, like `/preview` below, can answer with the page. A destination checked by the compiler, as `form_for`'s target is, is [planned](../proposals/a-saved-form-is-not-sent-twice.md); for now it is an address you write.
 
 `form_for(target, initial, submit_label)` returns HTML for a fixed-path route declared in the same module. Use a literal such as `"GET /search"` or `"POST /save"`. Corvid checks the route and the initial record at compile time. It derives field names, labels and controls from the record in declaration order. A label is the field's name as a person reads it: `due_date` is shown as "Due date". A rule on a field reaches its control where the browser's check is exactly the server's: `where len_between(1, 80)` makes a text field `required` with its least length, and `where between(1, 13)` gives a number its `min` and `max`. The server checks every value again, and a text field's greatest length is checked only there, because a browser counts some characters differently. Supported field types are String, Int, Float, Bool, Decimal, Instant and a choice of plain options. A `Decimal` is a text control that keeps what was typed (`12.50` stays `12.50`), and an `Instant` is written with its offset, such as `2026-01-31T09:30:00Z`, so the form never guesses a time zone; a date and time picker is planned. Text that is not a number or a time is refused with the field named. A field the server reads but a form cannot show yet, such as a `Duration`, is a compile error naming it. GET uses a `query` record. POST uses a `form` record and the browser's standard URL-encoded request body. The route reads the submitted record as `body`.
 
