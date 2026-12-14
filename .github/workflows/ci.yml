@@ -638,12 +638,13 @@ jobs:
           path: board-demo
           if-no-files-found: error
 
-      # The film of the board (scripts/record_board_film.py), made small and
+      # The film of the board (scripts/record_board_film.py), drawn small and
       # at a few frames a second: every beat must happen, the code it shows
       # must still be in the starter, and both line counts must be countable.
-      # The film itself is made by hand at full size.
+      # No film is written here (the runner has no encoder); the film itself
+      # is made by hand at full size.
       - name: The board film records, and each beat happens
-        run: python3 scripts/record_board_film.py --cli target/debug/corvid --out board-film --fps 4 --scale 1
+        run: python3 scripts/record_board_film.py --cli target/debug/corvid --out board-film --fps 4 --scale 1 --frames-only
 
       - name: Core semantics registry + doc drift gate
         run: |
