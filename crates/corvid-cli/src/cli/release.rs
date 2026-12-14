@@ -38,10 +38,8 @@ pub enum ReleaseCommand {
     /// Deterministic: walks `git log <from>..<to>`, categorises by
     /// conventional-commit prefix (feat / fix / docs / refactor /
     /// test / chore / perf), and emits markdown grouped by
-    /// category. No LLM round-trip — the slice's "RAG-grounded"
-    /// framing in the 43T umbrella refers to commit-history
-    /// citation (every line traces back to a SHA), not a
-    /// generative pipeline.
+    /// category. No model is called: every
+    /// line traces back to a commit.
     Notes {
         /// Lower-bound git ref (exclusive). Typically the
         /// previous release tag.

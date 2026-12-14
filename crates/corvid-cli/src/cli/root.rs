@@ -81,8 +81,8 @@ pub enum Command {
         #[arg(long)]
         web: bool,
         /// Also scaffold the opt-in Python tool template
-        /// (`tools.py` + an example .cor) — slice 47a made the
-        /// DEFAULT scaffold pure Corvid.
+        /// (`tools.py` + an example .cor). The default scaffold is
+        /// pure Corvid.
         #[arg(long)]
         with_python_tools: bool,
     },
@@ -180,8 +180,8 @@ pub enum Command {
         /// interpreter (auto) or error out (native).
         #[arg(long, value_name = "PATH")]
         with_tools_lib: Option<PathBuf>,
-        /// Connector execution mode: `mock`, `replay`, or `real` (slice
-        /// 52g-3c). Required when the program declares a `connector` —
+        /// Connector execution mode: `mock`, `replay`, or `real`.
+        /// Required when the program declares a `connector` —
         /// there is no default, and the selected mode must be one the
         /// connector's `modes: [...]` allows. Omitting it for a
         /// connector program is a startup refusal.
@@ -197,7 +197,7 @@ pub enum Command {
         /// Taken from the run's trace. Use with `--live`.
         #[arg(long, requires = "live")]
         record: bool,
-        /// Slice 33Q17a: positional arguments to forward to the
+        /// Positional arguments to forward to the
         /// entry agent. Each argument is parsed against the agent's
         /// declared parameter type — `Int` / `Float` / `Bool` /
         /// `String` are supported. Trailing varargs so
@@ -255,14 +255,12 @@ pub enum Command {
         /// `corvid build --target=server` binary.
         #[arg(long, default_value = "127.0.0.1:8080")]
         listen: String,
-        /// Slice 33Q17b: ergonomic alias for the host half of `--listen`.
-        /// Common backend-tool muscle-memory; overrides `--listen`'s host
+        /// The host half of `--listen`, given on its own; overrides `--listen`'s host
         /// when provided.
         #[arg(long, value_name = "HOST")]
         host: Option<String>,
-        /// Slice 33Q17b: ergonomic alias for the port half of `--listen`.
-        /// `corvid serve --port 8081` works the way every other backend
-        /// CLI ships port overrides; overrides `--listen`'s port when
+        /// The port half of `--listen`, given on its own, as in
+        /// `corvid serve --port 8081`; overrides `--listen`'s port when
         /// provided.
         #[arg(long, value_name = "PORT")]
         port: Option<u16>,
@@ -366,8 +364,7 @@ pub enum Command {
         /// with. Commit it with the change that moved the scores.
         #[arg(long)]
         update_baseline: bool,
-        /// Prod-as-test-suite mode (Phase 21 slice 21-inv-G-cli,
-        /// wired live in 21-inv-G-cli-wire). Replay every `.jsonl`
+        /// Use recorded production runs as the test suite. Replay every `.jsonl`
         /// in `<DIR>` against the current code and report any
         /// behavior drift. Requires `--from-traces-source <FILE>`.
         #[arg(long, value_name = "DIR")]
@@ -379,7 +376,7 @@ pub enum Command {
         #[arg(long, value_name = "FILE", requires = "from_traces")]
         from_traces_source: Option<PathBuf>,
         /// For `--from-traces`: differential replay against a
-        /// different model. Composes with `21-inv-B-adapter`. When
+        /// different model. When
         /// present, every trace's recorded LLM results are compared
         /// against this model's live output; divergences surface in
         /// the regression report.
@@ -534,7 +531,7 @@ pub enum Command {
     /// Default mode executes source-level `eval` declarations and writes
     /// a terminal report plus `target/eval/<file>/report.html`.
     ///
-    /// `--swap-model` keeps the Phase 20h retrospective model migration mode:
+    /// `--swap-model` is the model migration mode:
     /// `corvid eval --swap-model <ID> --source <FILE> <TRACE_OR_DIR>...`.
     /// It replays recorded traces against the candidate model and reports
     /// semantic divergence without re-running unchanged tools.
@@ -570,9 +567,8 @@ pub enum Command {
         /// Candidate lineage file or directory.
         #[arg(long, value_name = "PATH")]
         candidate: PathBuf,
-        /// Carry the slice 40K developer-flow flag for parity
-        /// with the documented `corvid eval drift --explain`
-        /// surface; the helper output is always structured.
+        /// Accepted so the documented `corvid eval drift --explain`
+        /// works; the output is always structured.
         #[arg(long)]
         explain: bool,
     },
@@ -686,7 +682,7 @@ pub enum Command {
         #[command(subcommand)]
         command: TraceCommand,
     },
-    /// Inspect Phase 40 lineage observability stores.
+    /// Inspect lineage observability stores.
     Observe {
         #[command(subcommand)]
         command: ObserveCommand,
@@ -784,8 +780,7 @@ pub enum Command {
         /// git range expression (e.g. `main..feature`,
         /// `HEAD~5..HEAD`) or a comma-separated list of SHAs. Currently only emits
         /// `--format=json`; other renderers and `--sign` /
-        /// `--traces` integration land in later commits of
-        /// `21-inv-H-5-stacked`.
+        /// `--traces` integration are not built yet.
         #[arg(
             long,
             value_name = "SPEC",
@@ -852,7 +847,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Deploy an app from what the program needs (B43). `--plan` prints
+    /// Deploy an app from what the program needs. `--plan` prints
     /// the deployment and anything that would stop it, and deploys nothing.
     Ship {
         /// App directory, holding `src/main.cor`.
@@ -908,9 +903,8 @@ pub enum Command {
         #[command(subcommand)]
         command: DeployCommand,
     },
-    /// Operator helpers for running the friends-and-family (33M)
-    /// beta round — today: `synthesize-feedback`, future:
-    /// recruitment / round-tracking / summarization (slice 33Q13a).
+    /// Operator helpers for running the friends-and-family
+    /// beta round: `synthesize-feedback`.
     Beta {
         #[command(subcommand)]
         command: super::beta::BetaCommand,
@@ -998,8 +992,6 @@ pub enum Command {
     },
     /// Per-app assistive helpers — deterministic typed classifiers
     /// over a Corvid app's ABI descriptor (boot summary, etc.).
-    /// Filed under the Phase-42 launch-readiness umbrella
-    /// `35V2-P42-H-LR-per-app-ai-helpers`.
     App {
         #[command(subcommand)]
         command: AppCommand,
