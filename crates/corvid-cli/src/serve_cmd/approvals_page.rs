@@ -117,6 +117,23 @@ pub(super) async fn decision_page(answer: Response, decided: &str) -> Response {
         Some(serde_json::Value::Null) | None => String::new(),
         Some(other) => other.to_string(),
     };
+    // A request to a route that answers a page returned a document. It is
+    // shown as the page it is, in a frame that can run nothing and reach
+    // nothing of the reviewer's, and never as its markup.
+    if status.is_success() && text("result_kind") == "page" {
+        let heading = if text("status") == "not_needed" { "No approval was needed".to_string() } else { decided.to_string() };
+        let said = if text("status") == "not_needed" { format!("{}. It answered with this page:", text("detail")) } else { "The request ran. It answered with this page:".to_string() };
+        let mut answered = text("result");
+        super::with_look(&mut answered);
+        let mut html = format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><iframe sandbox title=\"What the request answered\" srcdoc=\"{page}\" style=\"border:1px solid rgba(128,128,128,.3);border-radius:12px;height:28rem;width:100%\"></iframe><p><a href=\"/__approvals\">Back to approvals</a></p></main></body></html>",
+            h = escape(&heading),
+            d = escape(&said),
+            page = escape(&answered),
+        );
+        super::with_look(&mut html);
+        return (status, Html(html)).into_response();
+    }
     let (heading, detail) = if status.is_success() && text("status") == "not_needed" {
         // The request ran without reaching what was to be approved.
         ("No approval was needed".to_string(), format!("{}. It returned: {}", text("detail"), text("result")))
@@ -208,6 +225,17 @@ mod tests {
         assert_eq!(page.status(), StatusCode::OK);
         let html = text_of(page).await;
         assert!(html.contains("<h1>Approved</h1>") && html.contains("Ticket 7 refunded") && html.contains("href=\"/__approvals\""), "{html}");
+
+        // A request that answered a page is shown as that page, framed,
+        // not as its markup in a paragraph.
+        let document = "<!doctype html><html><head><title>Refunded</title></head><body><main><h1>Refunded</h1><p>Ticket 7 & its \"note\"</p></main></body></html>";
+        let approved = (StatusCode::OK, axum::Json(serde_json::json!({"status": "approved", "result": document, "result_kind": "page"}))).into_response();
+        let html = text_of(decision_page(approved, "Approved").await).await;
+        assert!(html.contains("<h1>Approved</h1>") && html.contains("It answered with this page:"), "{html}");
+        assert!(html.contains("<iframe sandbox title=\"What the request answered\" srcdoc=\"&lt;!doctype html&gt;"), "{html}");
+        assert!(html.contains("Ticket 7 &amp;amp; its &amp;quot;note&amp;quot;") || html.contains("Ticket 7 &amp; its &quot;note&quot;"), "the document is carried whole in the attribute: {html}");
+        assert!(!html.contains("<p>&lt;!doctype"), "the markup is not printed as a paragraph: {html}");
+        assert!(html.contains("href=\"/__approvals\""), "{html}");
 
         let refused = (StatusCode::FORBIDDEN, axum::Json(serde_json::json!({"error": "reviewer lacks the approval's required role"}))).into_response();
         let page = decision_page(refused, "Approved").await;

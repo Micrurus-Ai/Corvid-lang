@@ -2138,6 +2138,22 @@ impl ReplyEncoding {
     }
 }
 
+/// The answer to an approved request, for the reviewer who approved it:
+/// what the request returned, and `result_kind: "page"` beside it when the
+/// request was to a route that answers a page, so a reader knows the text
+/// is a document and not a sentence.
+fn approved_answer(state: &ServeState, agent: &str, status: &str, detail: Option<String>, result: serde_json::Value) -> serde_json::Value {
+    let mut answer = serde_json::json!({ "status": status, "result": result });
+    if let Some(detail) = detail {
+        answer["detail"] = serde_json::json!(detail);
+    }
+    let page = state.ir.servers.iter().flat_map(|server| &server.routes).any(|route| route.handler_agent == agent && route.response_kind == RouteResponseKind::Html);
+    if page {
+        answer["result_kind"] = serde_json::json!("page");
+    }
+    answer
+}
+
 fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
     let ty = state
         .ir
@@ -2533,13 +2549,13 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
             (
                 StatusCode::OK,
-                Json(serde_json::json!({
-                    "status": "not_needed",
-                    "detail": format!("the request ran without asking for `{}`, so nothing was approved", approvals_page::call_text(&record.action, &shown)),
-                    "result": reply.encode(&value, &reply.ty).unwrap_or_else(|reason| {
-                        serde_json::json!({ "error": "unencodable_response", "detail": reason })
-                    }),
-                })),
+                Json(approved_answer(
+                    &state,
+                    &invocation.agent,
+                    "not_needed",
+                    Some(format!("the request ran without asking for `{}`, so nothing was approved", approvals_page::call_text(&record.action, &shown))),
+                    reply.encode(&value, &reply.ty).unwrap_or_else(|reason| serde_json::json!({ "error": "unencodable_response", "detail": reason })),
+                )),
             )
                 .into_response()
         }
@@ -2581,12 +2597,13 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
             (
                 StatusCode::OK,
-                Json(serde_json::json!({
-                    "status": "approved",
-                    "result": reply.encode(&value, &reply.ty).unwrap_or_else(|reason| {
-                        serde_json::json!({ "error": "unencodable_response", "detail": reason })
-                    }),
-                })),
+                Json(approved_answer(
+                    &state,
+                    &invocation.agent,
+                    "approved",
+                    None,
+                    reply.encode(&value, &reply.ty).unwrap_or_else(|reason| serde_json::json!({ "error": "unencodable_response", "detail": reason })),
+                )),
             )
                 .into_response()
         }
