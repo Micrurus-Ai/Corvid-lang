@@ -188,3 +188,14 @@ window.addEventListener("pageshow", event => { if (event.persisted) resumeProgre
 window.addEventListener("hashchange", event => {
     if ([event.oldURL, event.newURL].some(url => new URL(url).hash.startsWith("#corvid-run="))) location.reload();
 });
+
+// A box that grows with its text sends on Enter, as a one-line field
+// does; Shift+Enter starts a new line. While an input method is composing
+// a character, Enter belongs to it.
+document.addEventListener("keydown", event => {
+    const box = event.target;
+    if (!(box instanceof HTMLTextAreaElement) || !box.hasAttribute("data-corvid-grows")) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || !box.form) return;
+    event.preventDefault();
+    box.form.requestSubmit();
+});

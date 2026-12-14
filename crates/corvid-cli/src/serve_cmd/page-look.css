@@ -159,11 +159,13 @@ form:has(label) > label, form:has(label) > fieldset { width: 100%; }
 /* One field and its button are one control: the field, with what it
    does written at its end. Nothing solid, so several of them on a page
    do not shout. */
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) { align-items: end; display: flex; gap: 0; margin: 0; max-width: 32rem; }
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label { flex: 1; min-width: 0; }
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label > input { border-radius: 9px 0 0 9px; }
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button,
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover {
+form:has(> label:only-of-type):not(:has(fieldset, textarea:not([data-corvid-grows]))) { align-items: end; display: flex; gap: 0; margin: 0; max-width: 32rem; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea:not([data-corvid-grows]))) > label { flex: 1; min-width: 0; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea:not([data-corvid-grows]))) > label > input,
+form:has(> label:only-of-type):not(:has(fieldset, textarea:not([data-corvid-grows]))) > label > textarea { border-radius: 9px 0 0 9px; }
+form:has(> label:only-of-type):has(textarea[data-corvid-grows]) { align-items: stretch; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea:not([data-corvid-grows]))) > button,
+form:has(> label:only-of-type):not(:has(fieldset, textarea:not([data-corvid-grows]))) > button:hover {
   background: var(--field);
   border-left: 1px solid var(--hair);
   border-radius: 0 9px 9px 0;
@@ -173,7 +175,7 @@ form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover {
   opacity: 1;
   padding: .5625rem .875rem;
 }
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover { background: var(--hair); }
+form:has(> label:only-of-type):not(:has(fieldset, textarea:not([data-corvid-grows]))) > button:hover { background: var(--hair); }
 form p { margin: 0; }
 label { color: var(--soft); display: grid; font-size: .75rem; font-weight: 500; gap: .375rem; }
 input, select, textarea {
@@ -192,6 +194,13 @@ input:user-invalid, textarea:user-invalid, select:user-invalid { box-shadow: 0 0
 input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); width: auto; }
 label:has(input[type="checkbox"], input[type="radio"]) { align-items: center; color: var(--ink); display: flex; font-size: .9375rem; font-weight: 400; gap: .5rem; }
 textarea { min-height: 6rem; resize: vertical; }
+/* Long text, in a box as tall as what is written in it: one line when
+   empty, and every line in view after that. Where a browser cannot size
+   a box to its text, it is three lines and can be dragged taller. */
+textarea[data-corvid-grows] { display: block; field-sizing: content; max-height: 40vh; min-height: 0; overflow-y: auto; resize: none; }
+@supports not (field-sizing: content) {
+  textarea[data-corvid-grows] { min-height: 4.5rem; resize: vertical; }
+}
 fieldset { border: 0; margin: 0; padding: 0; }
 legend { color: var(--soft); font-size: .75rem; font-weight: 500; margin-bottom: .375rem; padding: 0; }
 

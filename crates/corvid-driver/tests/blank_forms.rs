@@ -175,3 +175,37 @@ fn a_blank_form_is_checked_as_the_form_with_values_is() {
         assert!(said.contains("`form_for(target, label)`") && said.contains("`form_for(target, initial, label)`"), "{said}");
     }
 }
+
+/// Text that may run past a line is written in a box that grows with it,
+/// so a long sentence stays in view (`docs/proposals/long-text-gets-a-box-
+/// that-grows.md`). The field's own rule says which: more than 100
+/// characters allowed. A shorter limit, or none, is a one-line box, as
+/// the tests above hold.
+#[tokio::test]
+async fn a_text_field_that_allows_more_than_a_line_is_a_box_that_grows() {
+    let source = r#"
+type Ask:
+    message: String where len_between(1, 200)
+
+type Short:
+    word: String where len_between(1, 100)
+
+action ask(new: Ask) -> String requires permission("board.edit"):
+    return new.message
+
+action say(new: Short) -> String requires permission("board.edit"):
+    return new.word
+
+agent page() -> String:
+    return form_for(ask, "Send") + form_for(ask, Ask("two <lines>\nof it"), "Send") + form_for(say, "Say")
+"#;
+    let html = rendered(source).await;
+    // Blank: one line tall, held to its least length as a one-line box is.
+    assert!(html.contains("<label>Message<textarea rows=\"1\" data-corvid-grows required minlength=\"1\" name=\"message\">\n</textarea></label>"), "{html}");
+    // Holding text: the text is inside the box, escaped, after the line
+    // end a browser drops.
+    assert!(html.contains("name=\"message\">\ntwo &lt;lines&gt;\nof it</textarea>"), "{html}");
+    // Exactly 100 characters allowed is still one line.
+    assert!(html.contains("<label>Word<input required minlength=\"1\" name=\"word\"></label>"), "{html}");
+    assert_eq!(html.matches("<textarea").count(), 2, "{html}");
+}
