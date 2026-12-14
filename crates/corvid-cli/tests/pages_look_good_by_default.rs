@@ -133,5 +133,5 @@ fn the_starter_board_has_no_css_or_html_in_its_source_and_is_served_with_the_loo
     let panel_ends = board[panel..].find("</aside>").unwrap() + panel;
     assert!(panel < cards && panel_ends < cards, "the cards are inside the panel, or before it: {board}");
     let inside = &board[panel..panel_ends];
-    assert!(inside.contains("action=\"/actions/add_card\"") && inside.contains("data-corvid-activity"), "{inside}");
+    assert!(inside.contains("action=\"/actions/ask\"") && inside.contains("data-corvid-activity"), "{inside}");
 }
