@@ -114,8 +114,14 @@ fn strict(schema: &Value) -> Option<Value> {
                     if always_empty(property) && !required.contains(&name.as_str()) {
                         continue;
                     }
+                    // An optional property with one fixed value (a
+                    // variant's `tag` and `type`) is asked for outright.
+                    // Offered as "the value or null", a live model wrote
+                    // `"tag": null`, which is not absent and is refused
+                    // when the answer is decoded (live check, 2026-12-14).
+                    let fixed = property.get("const").is_some();
                     let property = strict(property)?;
-                    let property = if required.contains(&name.as_str()) { property } else { may_be_null(property) };
+                    let property = if fixed || required.contains(&name.as_str()) { property } else { may_be_null(property) };
                     properties.insert(name.clone(), property);
                 }
                 out.insert("required".into(), Value::Array(properties.keys().cloned().map(Value::String).collect()));
@@ -291,7 +297,10 @@ mod tests {
         let sent = for_openai(&schema);
         assert!(sent.strict, "{}", sent.schema);
         let ok = &sent.schema["properties"]["value"]["anyOf"][0];
-        assert_eq!(ok["properties"]["tag"], json!({"anyOf": [{"enum": ["ok"], "type": "string"}, {"type": "null"}]}));
+        // An optional property with one fixed value is asked for outright,
+        // never as "the value or null": a live model answered `"tag": null`,
+        // which is refused when the answer is decoded (2026-12-14).
+        assert_eq!(ok["properties"]["tag"], json!({"enum": ["ok"], "type": "string"}));
         assert_eq!(ok["required"], json!(["ok", "tag"]));
     }
 
