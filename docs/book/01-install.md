@@ -110,8 +110,8 @@ corvid doctor
 Inside a project, `corvid check` and `corvid run` use `src/main.cor`. For a standalone file, pass its path explicitly. If either project file is missing, the CLI identifies the missing manifest or entry file.
 
 ```sh
-corvid new hello-corvid
-cd hello-corvid
+corvid new hello
+cd hello
 corvid check
 corvid run
 ```

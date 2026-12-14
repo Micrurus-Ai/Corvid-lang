@@ -531,7 +531,7 @@ else
     printf '  %s\n' "$home_line" 'export PATH="$CORVID_HOME/bin:$PATH"'
     printf 'Then try:\n'
 fi
-printf '  corvid new hello-corvid\n'
-printf '  cd hello-corvid\n'
+printf '  corvid new hello\n'
+printf '  cd hello\n'
 printf '  corvid check\n'
 printf '  corvid run\n'

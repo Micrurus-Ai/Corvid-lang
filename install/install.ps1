@@ -522,7 +522,7 @@ if ($env:CORVID_NO_MODIFY_PROFILE -eq '1') {
 } else {
     Write-Host "Open a new terminal, then try:" -ForegroundColor Green
 }
-Write-Host "  corvid new hello-corvid"
-Write-Host "  cd hello-corvid"
+Write-Host "  corvid new hello"
+Write-Host "  cd hello"
 Write-Host "  corvid check"
 Write-Host "  corvid run"
