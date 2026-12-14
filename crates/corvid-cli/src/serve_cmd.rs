@@ -1687,7 +1687,14 @@ async fn run_route(
     // session is 401, insufficient authority (or a CSRF failure) is 403.
     let enforced_actor = match &meta.policy {
         Some(policy) if policy.requires_auth() => {
-            match enforce_route_policy(&state, policy, meta.method, &meta.route_path, &headers) {
+            // A browser's form carries the CSRF token in its reserved
+            // field, since a plain form cannot send a header; a program
+            // sends the header. The one double-submit check reads either.
+            let checked = match &body {
+                RouteRequestBody::Buffered(bytes) => browser_form::with_form_csrf(&headers, bytes),
+                _ => headers.clone(),
+            };
+            match enforce_route_policy(&state, policy, meta.method, &meta.route_path, &checked) {
                 Ok(actor) => Some(actor),
                 Err(resp) => return resp,
             }

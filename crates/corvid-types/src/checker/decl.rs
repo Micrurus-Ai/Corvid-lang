@@ -1026,6 +1026,7 @@ impl<'a> Checker<'a> {
             let ty = self.type_ref_to_type(body_ty);
             if route.form_encoded {
                 self.check_form_record(&ty, body_ty.span());
+                self.check_route_form_reserved_name(&ty, body_ty.span());
             }
             self.bind_route_local_by_name(&route.body, "body", ty);
         }

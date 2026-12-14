@@ -99,7 +99,7 @@ async fn a_blank_form_for_a_route_holds_no_values() {
     let get = rendered("\nagent page() -> String:\n    return form_for(\"GET /search\", \"Search\")\n").await;
     assert_eq!(get, format!(r#"<form method="GET" action="/search">{BLANK_CONTROLS}<button type="submit">Search</button></form>"#));
     let post = rendered("\nagent page() -> String:\n    return form_for(\"POST /save\", \"Save\")\n").await;
-    assert_eq!(post, format!(r#"<form method="POST" action="/save">{BLANK_CONTROLS}<button type="submit">Save</button></form>"#));
+    assert_eq!(post, format!(r#"<form method="POST" action="/save" data-corvid-route-form><input type="hidden" name="corvid_csrf" value="">{BLANK_CONTROLS}<button type="submit">Save</button></form>"#));
 }
 
 /// A label is the field's name as a person reads it, and a rule declared
