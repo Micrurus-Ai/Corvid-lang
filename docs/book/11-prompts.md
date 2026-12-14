@@ -292,7 +292,7 @@ agent carry_out(request: String, lamp: Lamp) -> String:
         None -> "The model could not answer"
 ```
 
-The board made by `corvid new board` uses this for its **Ask the assistant** box: the model is given the selected card as typed data and answers `Move(to: Column)` or `Say(text: String)`, and a move is carried out by `move_card`, the action the page's buttons post to.
+The board made by `corvid new board` uses this for its one composer: the model is given the message and the selected card as typed data and answers `Plan(goal: String)`, `Add(title: String)`, `Move(to: Column)` or `Say(text: String)`. Each step is carried out by the action a button or a program would call: a move by `move_card`, the action the cards' buttons post to.
 
 ## Provider routing
 

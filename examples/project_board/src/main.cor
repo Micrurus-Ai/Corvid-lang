@@ -136,17 +136,19 @@ action read_board(by: Caller) -> BoardScreen requires permission("board.view"):
     return BoardScreen(Card.all().order_by(row -> row.position), selected_card(by))
 
 choice Step:
+    Plan(goal: String)
+    Add(title: String)
     Move(to: Column)
     Say(text: String)
 
 type Ask:
-    request: String where len_between(1, 200)
+    message: String where len_between(1, 200)
 
-prompt next_step(request: String, card: Card) -> Step:
+prompt next_step(message: String, selected: Option<Card>) -> Step:
     """
-    A person is looking at a task board and has selected this card: {card}
-    They ask: {request}
-    Answer with one step. Move the card to a column (Planned, InProgress or Done), or Say a short reply.
+    A person is using a task board. The card they have selected, if any: {selected}
+    They write: {message}
+    Answer with one step. Plan a goal into several cards, Add one card with a short title, Move the selected card to a column (Planned, InProgress or Done), or Say a short reply.
     """
 
 agent moved(card: Card, to: Column) -> String:
@@ -154,16 +156,27 @@ agent moved(card: Card, to: Column) -> String:
         Ok(now) -> "Moved \"" + now.title + "\" to " + column_label(now.column) + "."
         Err(conflict) -> "That card changed before it could be moved. Ask again."
 
-agent carried_out(card: Card, step: Option<Step>) -> String:
+agent planned(goal: String) -> String:
+    return match plan_goal(Goal(goal)):
+        Ok(cards) -> "Planned \"" + goal + "\" into " + cards.length().to_string() + " cards."
+        Err(why) -> why
+
+agent moved_selected(selected: Option<Card>, to: Column) -> String:
+    return match selected:
+        Some(card) -> moved(card, to)
+        None -> "Select a card first, then ask to move it."
+
+agent carried_out(selected: Option<Card>, step: Option<Step>) -> String:
     return match step:
-        Some(Move(to)) -> moved(card, to)
+        Some(Plan(goal)) -> planned(goal)
+        Some(Add(title)) -> "Added \"" + add_card(NewCard(title)).title + "\"."
+        Some(Move(to)) -> moved_selected(selected, to)
         Some(Say(text)) -> text
         None -> "The assistant could not answer that. Set a provider key and `answers = \"live\"` in corvid.toml to ask anything."
 
-agent answered(request: String, by: Caller) -> String:
-    return match selected_card(by):
-        Some(card) -> carried_out(card, try Some(next_step(request, card)) else None)
-        None -> "Select a card first, then ask about it."
+agent answered(message: String, by: Caller) -> String:
+    selected = selected_card(by)
+    return carried_out(selected, try Some(next_step(message, selected)) else None)
 
 agent keep_reply(text: String, by: Caller) -> String:
     kept = match Reply.get(by.id):
@@ -172,7 +185,7 @@ agent keep_reply(text: String, by: Caller) -> String:
     return text
 
 action ask(new: Ask, by: Caller) -> String requires permission("board.edit"):
-    return keep_reply(answered(new.request, by), by)
+    return keep_reply(answered(new.message, by), by)
 
 calc last_reply(reply: Option<Reply>) -> String:
     return match reply:
@@ -192,15 +205,13 @@ agent board_page(by: Caller) -> String:
         columns.append(ui.section("column-" + label.replace(" ", "-"), label, cards))
     panel: List<View> = []
     if by.permissions.contains("board.edit"):
-        add = View(form_for(add_card, "Add card"))
-        plan = View(form_for(plan_goal, Goal("Launch the newsletter"), "Plan into cards"))
-        asked = View(form_for(ask, Ask("Move this one to Done"), "Ask the assistant"))
-        panel.append(ui.section("add-work", "Add to the board", [ui.stack([add, plan, asked])]))
+        composer = View(form_for(ask, "Send"))
         said = last_reply(Reply.get(by.id))
-        if said != "":
-            panel.append(ui.text(said))
+        if said == "":
+            said = "Write a goal to plan, a card to add, or what to do with the selected card."
+        panel.append(ui.section("composer", "Ask the board", [ui.stack([composer, ui.text(said)])]))
     panel.append(ui.activity_history("Activity"))
-    board = ui.side_panel("Add to the board, and what was done", panel, [ui.card_columns(columns)])
+    board = ui.side_panel("Ask the board, and what was done", panel, [ui.card_columns(columns)])
     parts = [ui.h1("Project board"), ui.text("Drag a card to a column or use its move buttons."), board]
     return ui.page_in_language("en", "Project board", parts)
 
