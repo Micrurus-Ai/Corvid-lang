@@ -316,7 +316,7 @@ class Film:
     def settle(self) -> None:
         """Wait until no request is under way and the application's page has stopped changing; no frame is drawn meanwhile."""
         app = self.page.frames[-1]
-        deadline, quiet_since, last = time.monotonic() + 20, None, None
+        deadline, quiet_since, last = time.monotonic() + 120, None, None
         while time.monotonic() < deadline:
             self.page.wait_for_timeout(60)
             try:
