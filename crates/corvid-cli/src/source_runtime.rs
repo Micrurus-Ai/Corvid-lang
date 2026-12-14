@@ -20,7 +20,9 @@ use std::sync::Arc;
 /// allowlist, embedder and MCP servers are installed by the one function
 /// `corvid run` uses.
 pub(crate) fn source_runtime(path: &Path, answers: Option<Arc<RecordedAnswers>>) -> anyhow::Result<Runtime> {
-    let trace_dir = path.parent().unwrap_or_else(|| Path::new(".")).join("target").join("trace");
+    // The one rule `corvid run` uses, so a project has one trace folder:
+    // `target/trace` at its root, not one beside each source file.
+    let trace_dir = corvid_driver::trace_dir_for(path);
     let builder = Runtime::builder()
         .approver(Arc::new(UndeclaredCheckApprover))
         .tracer(Tracer::open(&trace_dir, corvid_driver::fresh_run_id()));
