@@ -35,7 +35,7 @@ pub enum TraceCommand {
         #[arg(long, value_name = "PATH")]
         trace_dir: Option<PathBuf>,
     },
-    /// Render a Phase 40 lineage JSONL trace as an indented tree.
+    /// Render a lineage JSONL trace as an indented tree.
     Lineage {
         /// Lineage trace identifier: either a direct file path, or a
         /// run id resolved as `<id>.lineage.jsonl` under `--trace-dir`.

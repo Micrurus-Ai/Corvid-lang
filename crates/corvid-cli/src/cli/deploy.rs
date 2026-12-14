@@ -11,8 +11,7 @@ pub enum DeployCommand {
     ///                              `openssl rand -hex 32`). Signs
     ///                              the build attestation. Missing or
     ///                              malformed -> command fails BEFORE
-    ///                              any files are written (slice
-    ///                              33Q11's atomic-on-error contract).
+    ///                              any files are written.
     Package {
         /// App directory, e.g. examples/backend/personal_executive_agent.
         app: PathBuf,
@@ -87,9 +86,7 @@ pub enum DeployCommand {
         connector_mode: Option<String>,
     },
     /// Analyze an app's IR + filesystem and emit deploy-manifest
-    /// tailoring recommendations — slice 33Q13c (the second of three
-    /// remaining AI helpers under
-    /// `35V2-P43-T-LR-phase-43-ai-helpers`).
+    /// tailoring recommendations.
     ///
     /// v1.0 ships a deterministic Rust analyzer that walks the IR
     /// for known patterns (server blocks, dangerous tools, budget
@@ -98,7 +95,7 @@ pub enum DeployCommand {
     /// K8s / env-schema artifacts. Each recommendation cites the IR
     /// pattern it derived from (the source-level entity that
     /// triggered it) so the operator can map every suggestion back
-    /// to their source. A post-v1.0 follow-up (33Q13d) adds an
+    /// to their source. A later version adds an
     /// LLM-driven refinement layer that proposes free-form
     /// adjustments on top of the deterministic grounded base.
     Tailor {

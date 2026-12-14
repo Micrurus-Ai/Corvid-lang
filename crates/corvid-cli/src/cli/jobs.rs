@@ -81,8 +81,7 @@ pub enum JobsCommand {
     /// worker independently leases the next ready job, runs the
     /// shipped no-op executor (production callers wire their
     /// own), and finalises via complete_leased / fail_leased.
-    /// Slice 38K's audit-correction surface — the multi-worker
-    /// runner the audit found absent. Default lease TTL = 60s,
+    /// Default lease TTL = 60s,
     /// default idle poll = 100ms. Press Ctrl-C to drain.
     Run {
         /// SQLite state file used by the durable local queue.
@@ -117,8 +116,8 @@ pub enum JobsCommand {
         with_tools_cdylib: Option<PathBuf>,
     },
     /// Replay a recorded `@replayable` job by its `job_id`. Resolves
-    /// the trace at `<trace_dir>/<job_id>.jsonl` (per slice
-    /// `35V2-P38-C-2`'s emission path), compiles the supplied source,
+    /// the trace at `<trace_dir>/<job_id>.jsonl`,
+    /// compiles the supplied source,
     /// and re-runs the agent against a runtime in replay mode
     /// (byte-identical reproduction). Replay does NOT re-issue real
     /// LLM / HTTP / DB calls — recorded results are substituted.
@@ -133,8 +132,7 @@ pub enum JobsCommand {
         #[arg(long, value_name = "JOB_ID")]
         job: String,
         /// Directory where per-job traces live. Default
-        /// `target/trace/jobs`, matching `DefaultJobRuntimeExecutor`'s
-        /// default `trace_dir` from slice C-2.
+        /// `target/trace/jobs`, where the job runner writes them.
         #[arg(long, value_name = "PATH", default_value = "target/trace/jobs")]
         trace_dir: PathBuf,
         /// Optional queue state file. When provided, the command

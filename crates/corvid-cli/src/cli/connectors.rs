@@ -16,8 +16,7 @@ pub enum ConnectorsCommand {
     /// provider-side breakage before deploy). The live-HTTP
     /// fetch path that would compute `observed` from a real
     /// provider call is gated on `CORVID_PROVIDER_LIVE=1` +
-    /// per-provider credentials and is operational scope
-    /// (`35V2-P41-E-LR-live-provider-ci-matrix`); use
+    /// per-provider credentials and is left to the operator; use
     /// `--baseline`/`--observed` from CI scripts that already
     /// capture provider responses.
     Check {

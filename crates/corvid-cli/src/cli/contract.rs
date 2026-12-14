@@ -56,8 +56,8 @@ pub enum ContractCommand {
     /// full structured table including test references and (where
     /// applicable) the explicit `out_of_scope_reason` for non-defenses.
     /// The output is the single source of truth that `docs/reference/core-semantics.md`
-    /// is generated from in slice 35-D and that `corvid claim --explain`
-    /// reports against in slice 35-I.
+    /// is generated from and that `corvid claim --explain`
+    /// reports against.
     List {
         /// Emit machine-readable JSON instead of the human-readable table.
         #[arg(long)]

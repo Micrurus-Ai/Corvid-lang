@@ -21,8 +21,7 @@ pub enum BetaCommand {
     /// the no-fabrication property (when a report doesn't mention
     /// a theme, the synthesis MUST NOT claim it does). The v1.0
     /// implementation is deterministic Rust (mirrors `corvid claim
-    /// audit`); a post-v1.0 follow-up slice
-    /// (33Q13-llm-promote-synthesize-feedback) adds LLM-driven
+    /// audit`); a later version adds LLM-driven
     /// thematic clustering on top of the same grounded base.
     SynthesizeFeedback {
         /// Paths to trial-report markdown files. Provide one or more.
