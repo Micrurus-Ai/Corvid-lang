@@ -58,7 +58,29 @@ impl PolicyRefusal {
     const AUTHORIZATION_FAILED: Self = Self { status: 403, message: "authorization failed" };
     const INSUFFICIENT_AUTHORITY: Self = Self { status: 403, message: "insufficient authority" };
     const GRANT_REFUSED: Self = Self { status: 401, message: "the grant is unknown, expired or revoked" };
+
+    /// What the caller can do about the refusal, for the `detail` beside
+    /// the message, when there is something to do that the message does
+    /// not say. It tells a caller nothing it could not read in the docs,
+    /// and nothing about the session or the token.
+    pub fn detail(&self) -> Option<&'static str> {
+        (*self == Self::CSRF_FAILED).then_some(CSRF_HOW_TO_SEND)
+    }
+
+    /// The body every Corvid server answers the refusal with: the message
+    /// as `error`, and `detail` when there is one. `corvid serve` and a
+    /// built server's route runner both send this, so they cannot differ.
+    pub fn public_json(&self) -> serde_json::Value {
+        match self.detail() {
+            Some(detail) => serde_json::json!({ "error": self.message, "detail": detail }),
+            None => serde_json::json!({ "error": self.message }),
+        }
+    }
 }
+
+/// How a request that changes something carries the session's CSRF token.
+/// One sentence, said wherever the token is refused.
+pub const CSRF_HOW_TO_SEND: &str = "a signed-in request that changes something must carry the session's CSRF token: send the value of the `corvid_csrf` cookie in the `X-CSRF-Token` header, or in a form's `corvid_csrf` field, which a form made by `form_for` or `button_for` fills in when the page's script runs";
 
 /// The verified caller a handler receives: the person, the roles they hold
 /// now, and the permissions those roles give.
