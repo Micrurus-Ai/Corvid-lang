@@ -37,8 +37,8 @@ import measure_actions_against_screenshots as board_harness  # noqa: E402
 SIZE = {"width": 1280, "height": 720}
 PLANNED = ["Choose a name and a sender address", "Write the first issue", "Build the sign-up page", "Invite the first fifty readers"]
 ASKED_ABOUT = "Review the changes"
-RENAMED_FROM = "    title: String where len_between(1, 80)\n    column: Column"
-RENAMED_TO = "    name: String where len_between(1, 80)\n    column: Column"
+RENAMED_FROM = "    key id: Int numbered\n    title: String where len_between(1, 80)"
+RENAMED_TO = "    key id: Int numbered\n    name: String where len_between(1, 80)"
 BEATS = [
     "A task board, written in one Corvid file.",
     "1. The app calls the model: a goal becomes cards.",
