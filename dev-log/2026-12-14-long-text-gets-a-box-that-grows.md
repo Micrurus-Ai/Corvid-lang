@@ -14,3 +14,5 @@
 **Tested.** In headless Chromium on the starter board: the composer is one line (39 px) empty and three lines (81 px) holding an 83-character sentence, nothing scrolls inside it, and Enter sends. The form tests of the interpreter and driver, and every CLI test file that touches forms, actions, the board or the look.
 
 **Not tested.** Firefox and Safari, where `field-sizing` may be missing and the three-line fallback applies: not run. The board's browser check script was not re-run. Shift+Enter and an input method's composing Enter were not exercised by a test.
+
+**Later the same day: focus is shown in grey, not blue.** The owner, on the film: turn the blue to black or grey. The ring around a focused field was the link colour at low strength, and read as a blue box around the composer. A focused field now has a grey ring, and a control reached by keyboard an ink outline. The accent is left for links only. Not tested: the contrast of the grey ring against the page was not measured; the keyboard outline is ink, which is the strongest the page has.
