@@ -1,0 +1,43 @@
+# What works today
+
+Corvid is pre-1.0. This page says, area by area, what you can build with it now, what is in preview, and what is not built yet, so you learn a limit here and not halfway through your application.
+
+**How to read it.**
+
+- **Works** means it is tested on every change and you can build on it.
+- **Preview** means it runs and is tested, and its shape may still change.
+- **Not yet** means it is not built. Where your program would need it, Corvid refuses with a message that names it; it never falls back to something weaker without saying so.
+
+**Where it runs.** `corvid serve` and `corvid run` run your program on the interpreter. `corvid build` makes one native program. Most things run on both; the last column says where each does.
+
+The [launch check](../proposals/launch-check.md) reads this page and fails when a row names a test that does not exist, so a line here cannot outlive what it describes. It cannot tell whether a test proves its line; that is judged when the row is written and reviewed.
+
+| Area | Today | Where it runs | Evidence |
+| --- | --- | --- | --- |
+| Pages built from `std:ui`, with a built-in look in light and dark | Works | `corvid serve` | `crates/corvid-cli/tests/pages_look_good_by_default.rs::the_starter_board_has_no_css_or_html_in_its_source_and_is_served_with_the_look` |
+| Your own look for a page | Works with CSS you supply (`ui.styled_page`); Corvid's look then steps aside | `corvid serve` | `crates/corvid-cli/tests/pages_look_good_by_default.rs::a_page_with_no_styling_gets_the_look_and_a_page_with_its_own_is_left_alone` |
+| A look declared in Corvid itself (colours, spacing) | Not yet | nowhere | not built: decided as worth doing after launch, in `docs/proposals/pages-look-good-by-default.md` |
+| Forms and buttons, checked against the route or action they send to | Works | `corvid serve`, `corvid run` | `crates/corvid-driver/tests/action_forms.rs::a_form_is_checked_against_the_actions_input` |
+| Forms and buttons in a native program | Not yet; `corvid build` refuses the program and names `form_for` | nowhere | `crates/corvid-driver/tests/action_forms.rs::a_native_build_refuses_a_form_by_the_name_it_is_written_with` |
+| An address of your own route that the compiler checks (`address_for`) | Works for a route in the same file with a fixed path; other routes are refused by name | `corvid serve`, `corvid run` | `crates/corvid-driver/tests/an_address_the_compiler_checks.rs::a_destination_that_does_not_fit_is_refused`; `crates/corvid-driver/tests/an_address_the_compiler_checks.rs::a_native_build_refuses_it_by_the_name_it_is_written_with` |
+| Database tables, with migrations written from your declarations | Works | `corvid serve`, `corvid run` | `crates/corvid-driver/tests/tables_e2e.rs::table_operations_run_with_revision_checked_writes`; `crates/corvid-cli/tests/migrate_in_a_project.rs::the_commands_the_missing_table_message_gives_work_as_written` |
+| Sign-in, roles and permissions | Works | `corvid serve` | `crates/corvid-cli/tests/the_board_adds_a_card.rs::an_editor_adds_a_card_and_a_viewer_cannot`; `crates/corvid-cli/tests/serve_dev_sign_in.rs::the_page_signs_a_local_user_in_with_the_roles_ticked` |
+| One action used by a page, a JSON endpoint and an assistant you allow | Works | `corvid serve` | `crates/corvid-cli/tests/serve_actions.rs::an_assistant_sees_and_calls_only_what_its_person_may_and_the_person_confirms` |
+| Prompts that return a typed value | Works | interpreter and native | `crates/corvid-driver/tests/native_prompt_json.rs::structured_prompts_read_the_same_on_both_tiers` |
+| Running with no API key, from recorded answers | Works | interpreter and native | `crates/corvid-cli/tests/first_run_offline.rs::a_new_projects_ai_step_runs_with_no_api_key`; `crates/corvid-cli/tests/first_run_offline.rs::a_new_projects_ai_step_runs_natively_from_its_recorded_answers` |
+| A typed answer streamed item by item | Works with OpenAI, Anthropic, Gemini and Ollama | interpreter | `crates/corvid-driver/tests/hosted_typed_streams.rs::anthropic_streams_a_typed_answer_as_items`; `crates/corvid-driver/tests/hosted_typed_streams.rs::openai_streams_a_typed_answer_as_items` |
+| Approvals: a request held for a reviewer, whose result the requester then reads | Works | `corvid serve` | `crates/corvid-cli/tests/the_requester_reads_what_their_request_returned.rs::the_requester_reads_the_result_and_only_while_they_may_still_ask` |
+| Replaying a recorded run without calling the model | Works | interpreter and native | `crates/corvid-cli/tests/offline_ai.rs::recorded_tool_conversation_and_source_mock_run_offline` |
+| A server built into one native program | Works for the routes native code can run; a route it cannot run is refused at build, by name | `corvid build` | `crates/corvid-cli/tests/native_routes.rs::the_built_server_answers_every_request_as_corvid_serve_does`; `crates/corvid-cli/tests/native_routes.rs::a_route_native_code_cannot_run_yet_is_refused_at_build_by_name` |
+| Sign-in, approvals and actions in a native server | Not yet | nowhere | not built: in progress as the native-callers work on the roadmap |
+| Corvid compiled for the browser: components, canvas drawing, offline editing | Preview | the browser, as WebAssembly | `crates/corvid-cli/tests/build_wasm.rs::cli_build_wasm_emits_module_loader_types_and_manifest` |
+
+## What this means for an application like the starter board
+
+`corvid new board` gives you a task board with sign-in, a database table, drag and drop, and an assistant that plans and moves cards. Every part of it is in the rows marked **Works**, and all of it is written in one Corvid file. It runs with `corvid serve`. It cannot be built into a native program yet, because it uses forms.
+
+## Where the detail is
+
+- What each release adds: [the roadmap](../../ROADMAP.md).
+- What is being fixed before launch: [market readiness](../launch/market-readiness.md).
+- What the README claims, and the test behind each claim: [front-page claims](../launch/front-page-claims.md).

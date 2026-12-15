@@ -104,6 +104,8 @@ No API key needed. New projects run on recorded AI answers until you plug in a r
 
 Corvid is pre-1.0 and moving fast. This README shows only what runs today. Native compilation, the component-based UI layer and the package registry are under active development; see the [roadmap](ROADMAP.md) for what lands next.
 
+[What works today](docs/reference/what-works-today.md) lists each area, whether it works, is in preview or is not built yet, and the test behind each line. Where your program needs something that is not built, Corvid refuses with a message that names it.
+
 **Star the repo, try the one-minute install, and tell us what you build.**
 
 ## Run the example above
