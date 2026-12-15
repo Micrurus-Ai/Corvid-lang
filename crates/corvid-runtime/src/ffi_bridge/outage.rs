@@ -245,9 +245,9 @@ pub(crate) fn fail_stop_typed(message: String, stop: LibraryStop, typed: Option<
 /// first, by its declared limit's code when it is one (native route
 /// handlers NR-4), and the message goes to standard error.
 fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
-    super::route_runner_exports::answer_stop(typed);
+    let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
     eprintln!("{message}");
-    std::process::exit(1);
+    std::process::exit(status);
 }
 
 /// Integer arithmetic failed inside a library call (library failures LF-3):
