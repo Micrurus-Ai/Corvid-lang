@@ -162,7 +162,7 @@ Corvid is pre-1.0 and moving fast. This README shows only what runs today. Nativ
 
 [What works today](docs/reference/what-works-today.md) lists each area, whether it works, is in preview or is not built yet, and the test behind each line. Where your program needs something that is not built, Corvid refuses with a message that names it.
 
-**Questions and bugs** go to [GitHub Issues](https://github.com/Micrurus-Ai/Corvid-lang/issues). Say what you ran and what you saw; a small program that shows it is the fastest way to a fix.
+**Questions and bugs** go to [GitHub Issues](https://github.com/Micrurus-Ai/Corvid-lang/issues). Say what you ran and what you saw; a small program that shows it is the fastest way to a fix. A security problem is reported privately: see [SECURITY.md](SECURITY.md).
 
 **Star the repo, try the one-minute install, and tell us what you build.**
 

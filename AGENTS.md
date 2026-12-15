@@ -23,12 +23,19 @@ This is the one copy. `CLAUDE.md` imports this file, so an agent that reads eith
 11. **Something new ships with its proof,** in public, at the same time as the code. ([Shipping something new](#shipping-something-new))
 12. **Decide by these rules, write it down, then build.** Ask the owner only for what is the owner's. ([How work proceeds](#how-work-proceeds))
 13. **Claim work before you start it,** where every session can see it. ([Claim work first](#claim-work-before-you-start-it))
+14. **Say what was tested and what was not.** ([Honest work](#say-what-was-tested-and-what-was-not))
+15. **A fix comes with a test that fails before it and passes after.** ([A test with every fix](#a-fix-comes-with-its-test))
+16. **Never commit or print a secret.** ([Secrets](#never-commit-or-print-a-secret))
+17. **Nothing is claimed before it is built.** ([Claims](#nothing-is-claimed-before-it-is-built))
+18. **What a user reads is plain.** ([Plain words](#what-a-user-reads-is-plain))
+19. **Do not break what people built.** ([Stability](#do-not-break-what-people-built))
+20. **What Corvid generates for a person is accessible by default.** ([Accessible by default](#accessible-by-default))
 
 ## Contents
 
 - **What we are building:** [1. The goal](#the-goal)
 - **How to decide:** [2. The hardest work](#built-for-the-hardest-work-on-earth) · [3. All three tiers](#use-all-three-tiers-in-every-step) · [4. Syntax](#syntax-as-simple-as-it-can-be) · [5. No shortcuts](#no-shortcuts) · [6. No hidden defaults](#no-hidden-defaults-for-consequential-policy) · [7. Single source of truth](#single-source-of-truth) · [8. Narrowing is temporary](#narrowing-is-temporary)
-- **How to build:** [9. Make what you find stronger](#make-what-you-find-stronger) · [10. One responsibility per file](#one-responsibility-per-file) · [11. Shipping something new](#shipping-something-new) · [12. Naming](#naming)
+- **How to build:** [9. Make what you find stronger](#make-what-you-find-stronger) · [10. One responsibility per file](#one-responsibility-per-file) · [11. Shipping something new](#shipping-something-new) · [12. Naming](#naming) · [A test with every fix](#a-fix-comes-with-its-test) · [Secrets](#never-commit-or-print-a-secret) · [Claims](#nothing-is-claimed-before-it-is-built) · [Plain words](#what-a-user-reads-is-plain) · [Stability](#do-not-break-what-people-built) · [Accessible by default](#accessible-by-default) · [Honest work](#say-what-was-tested-and-what-was-not)
 - **How work proceeds:** [Decide, then build](#decide-by-these-rules-then-build) · [Claim work first](#claim-work-before-you-start-it) · [The roadmap and its order](#the-roadmap-and-its-order) · [Records](#records) · [Commits](#commits) · [What needs the owner](#what-needs-the-owner)
 - [History of these rules](#history-of-these-rules)
 
@@ -209,6 +216,81 @@ Do not ship a hidden invention. If a feature is important enough to make Corvid 
 
 **Every new or renamed item communicates its purpose to a developer reading it for the first time.** Follow the [naming rule](CONTRIBUTING.md#professional-naming) for branches, code, documentation and examples, and apply it when reviewing a change before merge. Name a thing for what it delivers; keep task codes and phase numbers out of names.
 
+## A fix comes with its test
+
+**A fix comes with a test that fails before the fix and passes after.** A bug with no test comes back, and a fix with no test cannot be told from a change that happened to make the symptom go away.
+
+**How to apply**
+
+1. Write the test against the behavior that was wrong, and see it fail before you fix anything.
+2. Put the test where the next change to that code will run it. Name it for the behavior it holds.
+3. A change that cannot be tested (a page's appearance, a browser no session can drive) says so plainly under "not tested", and says who or what will be the proof.
+
+## Never commit or print a secret
+
+**A key, token or password never goes into the repository, a log, a test's output, a pull request or a message.**
+
+**How to apply**
+
+1. Secrets reach a program through the environment or a secret store: a repository secret for CI, an environment variable on a developer's machine.
+2. A secret that was pasted somewhere it should not be is treated as leaked: say so at once and revoke it. Removing it from a file does not un-leak it.
+3. Use a secret from memory or the environment for the one command that needs it. Do not write it to a file, even a temporary one.
+4. Corvid's own surface follows the same rule: a value that holds a secret cannot be printed, logged or put in a trace.
+
+## Nothing is claimed before it is built
+
+**A sentence in the README, the documentation or anything shown to the public says only what runs today, and has a test behind it. A number has a measurement behind it.**
+
+**How to apply**
+
+1. A claim on the front page is listed with its test in [front-page claims](docs/launch/front-page-claims.md); the launch check fails when one has none. Hold every other public page to the same standard, checked by a machine or not.
+2. What is not built is marked as not built, where a reader meets it: [what works today](docs/reference/what-works-today.md).
+3. A measured number says how it was measured: how many runs, on what, on what date. One run is called one run.
+4. When the truth turns out smaller than the sentence, change the sentence.
+
+## What a user reads is plain
+
+**A message says what happened and what to do next, in words a first-time user knows.** No task codes, no names of the project's own pieces of work, no jargon from inside the compiler.
+
+**How to apply**
+
+1. An error names the thing that is wrong, shows where, and, where the fix is known, gives the line to paste.
+2. A refusal for something not built says that it is not built and what works instead.
+3. Tests hold this for messages, command help and the error reference. A new kind of output that a user reads gets the same check.
+
+## Do not break what people built
+
+**A program that works on one release works on the next, or its author was warned and given a tool that moves it.** The promise is written in [what may change, and how you will be told](docs/stability.md); this rule is that every change keeps it.
+
+**How to apply**
+
+1. Old syntax, a renamed command or a renamed flag keeps working with a warning for the period that page gives, and `corvid upgrade` or `corvid fmt` rewrites it.
+2. A change to what a correct program does is never silent: it has its own heading in the release notes.
+3. An error code keeps its meaning. Data and traces written by an earlier release are read by every later one.
+4. Before changing anything a user's program or data can depend on, read that page and say in the proposal which of its rules applies.
+
+## Accessible by default
+
+**What Corvid generates for a person to use works with a keyboard, with a screen reader and at readable contrast, without the developer writing anything for it.** Other stacks leave this to each developer. Corvid writes the page, so Corvid can guarantee it.
+
+**How to apply**
+
+1. A generated control can be reached and used from the keyboard, has a name a screen reader can say, and shows where focus is.
+2. A change the page makes without a reload is announced, not only drawn.
+3. Corvid's built-in look keeps text at readable contrast in light and dark.
+4. A new piece of `std:ui`, or of anything else that emits a page, is checked for the three points above before it ships, and the check runs in a browser.
+
+## Say what was tested and what was not
+
+**Every report, pull request and dev-log entry says what was tested and what was not.** "Done" is never written for something that was not checked.
+
+**How to apply**
+
+1. State both, each time: what ran and passed, and what did not run, with why.
+2. A check that was skipped is reported as skipped, not as passed.
+3. A mistake of your own is reported the same way as anyone else's: what happened, what it affected, what was done about it.
+4. When you are not sure, say what you are not sure of.
+
 ---
 
 # How work proceeds
@@ -302,4 +384,4 @@ Each rule was set by the owner. The dates are kept so a reader can tell which ru
 | 2026-11-26 | Narrowing is temporary. Amendments: written three-tier answers only for slices with design choices; one gate and one push per batch of extractions; a grammar proposal waits one working day, not indefinitely; the roadmap's order is a default, not a gate. |
 | 2026-12-01 | One file per log entry. |
 | 2026-12-09 | The at-a-glance table of inventions moved from the README to the feature catalog; the README leads with building a whole application. |
-| 2026-12-15 | `ROADMAP.md` became one page with the checklists underneath it; an outside contributor's commits are in their own name; this file rewritten for readers outside the project, with no rule changed; claim work before you start it. |
+| 2026-12-15 | `ROADMAP.md` became one page with the checklists underneath it; an outside contributor's commits are in their own name; this file rewritten for readers outside the project, with no rule changed; claim work before you start it; seven rules added that were practice and not yet written: a test with every fix, no secrets in the repository, nothing claimed before it is built, plain words for users, keep the stability promise, accessible by default, and say what was tested and what was not. |

@@ -39,7 +39,7 @@ To try a program by hand: `target/debug/corvid check path/to/file.cor`, or `corv
 
 You do not need to write a proposal or a dev-log entry for a small fix. A maintainer adds the log entry when it merges. Your commits stay in your own name.
 
-Questions go on the issue you are working on, or in a [new one](https://github.com/Micrurus-Ai/Corvid-lang/issues/new/choose).
+Questions go on the issue you are working on, or in a [new one](https://github.com/Micrurus-Ai/Corvid-lang/issues/new/choose). How we treat each other is in the [code of conduct](CODE_OF_CONDUCT.md), and a security problem is reported privately, as [SECURITY.md](SECURITY.md) says.
 
 ---
 
