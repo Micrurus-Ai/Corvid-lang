@@ -2199,7 +2199,12 @@ fn finish(
         Ok(Value::String(html)) if response_kind == RouteResponseKind::Html => {
             let mut document = html.to_string();
             page_scripts.attach(&mut document);
-            browser_asset::with_look(&mut document);
+            // A value of the look the page declares and Corvid cannot use
+            // is not put back to the default: the page is not sent.
+            if let Err(why) = browser_asset::with_the_look_it_declares(&mut document) {
+                eprintln!("corvid serve: {route}: {why}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
+            }
             // A page that moves the browser on is a redirect to a program
             // too: `303` and where to, with the page still its body.
             if let Some(destination) = moved_on::destination(&document) {
