@@ -381,8 +381,10 @@ Import `"./std/ui" as ui` in a scaffolded project. A `View` contains an HTML fra
 
 In a project created by `corvid new notes`, use this as `src/main.cor`.
 
-```corvid-fragment
+```corvid interp
 import "std:ui" as ui
+
+traces: none
 
 server notes:
     route GET "/" -> html:
@@ -423,8 +425,10 @@ return ui.page_in_language("en", "Project board", [ui.h1("Project board"), ui.ca
 
 Run `corvid new counter`. In the new project, put the server in `src/main.cor`.
 
-```corvid-fragment
+```corvid interp
 import "std:ui" as ui
+
+traces: none
 
 server counter:
     route GET "/" -> html:
@@ -524,7 +528,11 @@ On a runner with Playwright and Edge, add `--browser-channel msedge` to the tria
 
 For example, place the quantity control in a product card and the item count in a header. Use the `increment` browser handler shown above.
 
-```corvid-fragment
+```corvid interp
+import "std:ui" as ui
+
+traces: none
+
 server shop:
     route GET "/" -> html:
         header = ui.state_output("items", "Cart items")
@@ -694,12 +702,14 @@ The browser trial captures the response to the click that displayed the trace. I
 
 ## Displaying a streamed answer
 
-```corvid-fragment
+```corvid interp
 # src/main.cor
 import "std:ui" as ui
 
 prompt answer(topic: String) -> Stream<String>:
     "{topic}"
+
+traces: none
 
 server help:
     route GET "/" -> html:
@@ -733,11 +743,13 @@ The first version accepts fixed GET routes without inputs. Items may be strings 
 
 Place the server in `src/main.cor`. Use `ui.link` with a trusted application path to navigate between pages.
 
-```corvid-fragment
+```corvid interp
 import "std:ui" as ui
 
 prompt answer(topic: String) -> Stream<String>:
     "{topic}"
+
+traces: none
 
 server notes:
     route GET "/" -> html:
