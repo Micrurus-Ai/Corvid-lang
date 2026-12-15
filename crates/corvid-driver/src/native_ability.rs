@@ -31,6 +31,12 @@ pub enum NotNativeReason {
         slot: String,
         calc: String,
     },
+    /// A field or parameter that must not be blank (`not_blank`). Native
+    /// code checks a length and not yet this, and never builds a value
+    /// with the rule left out.
+    NotBlankRefinement {
+        slot: String,
+    },
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
@@ -208,6 +214,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::CalcRefinement { slot, calc } => write!(
                 f,
                 "`{slot}` is refined by the calc `{calc}`, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+            ),
+            Self::NotBlankRefinement { slot } => write!(
+                f,
+                "`{slot}` must not be blank (`not_blank`), which native code does not check yet; it runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,
@@ -463,6 +473,14 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             if let Some(rule) = field.refinement.as_ref().and_then(corvid_ast::Refinement::calc) {
                 return Err(NotNativeReason::CalcRefinement { slot: format!("{owner}.{}", field.name), calc: rule.name.clone() });
             }
+            if field.refinement.as_ref().is_some_and(corvid_ast::Refinement::refuses_blank) {
+                return Err(NotNativeReason::NotBlankRefinement { slot: format!("{owner}.{}", field.name) });
+            }
+        }
+    }
+    for agent in &ir.agents {
+        if let Some(param) = agent.params.iter().find(|param| param.refinement.as_ref().is_some_and(corvid_ast::Refinement::refuses_blank)) {
+            return Err(NotNativeReason::NotBlankRefinement { slot: format!("{}({})", agent.name, param.name) });
         }
     }
     // A built server's route runner verifies a route handler's `actor`

@@ -12,14 +12,14 @@ type Summary:
 table Book in library:
     key id: Int numbered
     title: String where len_between(1, 120)
-    author: String where len_between(1, 80)
+    author: String where len_between(1, 80) and not_blank
     gist: Option<String>
     worth_reading: Option<Bool>
     finished: Bool
 
 type NewBook:
     title: String where len_between(1, 120)
-    author: String where len_between(1, 80)
+    author: String where len_between(1, 80) and not_blank
 
 type Search:
     term: String

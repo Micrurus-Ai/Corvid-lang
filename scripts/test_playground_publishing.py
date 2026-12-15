@@ -70,19 +70,17 @@ class TheFrontPage(unittest.TestCase):
         self.assertIn("does not run it", line)
 
 
-    def test_the_recording_at_the_top_is_there_and_says_how_it_was_made(self):
+    def test_the_recording_at_the_top_is_there(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         shown = "docs/assets/board-demo.gif"
         self.assertIn(f"]({shown})", readme)
         recording = ROOT / shown
         self.assertTrue(recording.is_file() and recording.read_bytes()[:6] in (b"GIF87a", b"GIF89a"), "the README shows a recording that is not there")
-        # It comes before the first example, and says how it was made: by a
-        # script that exists, asking a live model, and how to make it without one.
+        # It comes before the first example. The caption says what the
+        # recording shows and nothing about how it was made (the owner,
+        # 2026-12-15); the script that makes it is held by its own check.
         self.assertLess(readme.index(shown), readme.index("```corvid"))
-        self.assertIn("asking a live model", readme)
-        self.assertIn("recorded answers", readme)
-        self.assertIn("scripts/record_board_film.py", readme)
-        self.assertTrue((ROOT / "scripts/record_board_film.py").is_file())
+        self.assertNotIn("record_board_", readme)
 
 
 if __name__ == "__main__":

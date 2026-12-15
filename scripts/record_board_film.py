@@ -29,7 +29,7 @@ in a real browser; the cursor presses the real controls; the third beat is
 the real output of `corvid check` on a copy of the starter with the field
 renamed. The model's answers are the recorded ones the starter ships with,
 and the film says so; with `--live MODEL` the board asks that model as it
-is filmed, the four cards its sentence names are the ones the model just
+is filmed, the four cards its sentence means (one by name, three by where they stand) are among those the model just
 planned, and the note about recorded answers is left out. The run fails if a beat did not do
 what its title says.
 
@@ -380,7 +380,35 @@ class Film:
                 placed,
             )
             self.draw()
+        self.land()
+
+    def land(self) -> None:
+        """The journey is over: the copies go, and the cards themselves are shown where they are."""
         self.inside.evaluate("() => { document.querySelectorAll('[data-film-travelling]').forEach(c => c.remove()); document.querySelectorAll('[data-film-home]').forEach(home => { home.style.visibility = ''; delete home.dataset.filmHome; }); }")
+
+    def carry(self, title: str, start: list[float], end: list[float], seconds: float = 1.1) -> None:
+        """A person drags a card: its copy goes from where it was to where it is, held by the pointer the whole way, and is set down."""
+        copy = self.app.locator("[data-film-travelling]")
+        held = copy.bounding_box()
+        grip = (self.state["cursorX"] - held["x"], self.state["cursorY"] - held["y"])
+        steps = max(1, round(seconds * self.fps))
+        for step in range(0, steps + 1):
+            t = ease(step / steps)
+            # Lifted as it is picked up, held up while it is carried, and lowered as it is set down.
+            lifted = min(1.0, step / max(1, steps * 0.15), (steps - step) / max(1, steps * 0.15))
+            self.inside.evaluate(
+                """([x, y, l]) => {
+                    const copy = document.querySelector('[data-film-travelling]');
+                    copy.style.left = x + 'px'; copy.style.top = y + 'px';
+                    copy.style.transform = `scale(${1 + l * 0.03}) rotate(${l * 1.2}deg)`;
+                    copy.style.boxShadow = `0 ${4 + l * 20}px ${10 + l * 36}px rgba(0,0,0,${0.06 + l * 0.16})`;
+                }""",
+                [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, lifted],
+            )
+            now = copy.bounding_box()
+            self.state.update(cursorX=now["x"] + grip[0], cursorY=now["y"] + grip[1])
+            self.draw()
+        self.land()
 
     def settle(self) -> None:
         """Wait until no request is under way and the application's page has stopped changing; no frame is drawn meanwhile."""
@@ -543,12 +571,6 @@ def code_beat(source_lines: list[str], typed: int, check_lines: list[str], shown
     return text
 
 
-def sentence_for(started: list[str], finished: list[str]) -> str:
-    """One message that says where four cards stand, naming each by its title."""
-    named = lambda titles: " and ".join(f'"{title}"' for title in titles)
-    return f"Start {named(started)}. {named(finished)} are done."
-
-
 def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, encode: bool = True, live: str | None = None) -> int:
     """Film the board into `out`, and say how many frames were drawn. With `encode` off the frames are drawn and every beat is held, and no film is written."""
     from playwright.sync_api import sync_playwright
@@ -657,11 +679,10 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             film.camera(0.75, composer, 1.55)
             film.point_at(composer, 0.55, across=0.74)
             if live:
-                # The model's own cards: two to start, and one that is done beside the seeded plan.
-                four = {planned[0]: "InProgress", planned[1]: "InProgress", planned[2]: "Done", "Plan the release": "Done"}
-                said = sentence_for(planned[:2], [planned[2], "Plan the release"])
-                if len(said) > 200:
-                    raise RuntimeError(f"the sentence naming the model's cards is too long for the composer ({len(said)} characters); film again")
+                # The model's own cards, said as a person looking at the board
+                # says them: one loosely by name, the rest by where they stand.
+                four = {"Plan the release": "Done", planned[0]: "InProgress", planned[1]: "InProgress", planned[2]: "Done"}
+                said = starter_answers.BY_PLACE
             else:
                 four, said = starter_answers.FOUR, starter_answers.MOVE_FOUR
             film.type_into(composer, said, per_second=30)
@@ -694,7 +715,21 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
                 film.still(out / "taken.png")
                 if mine.locator("[data-corvid-avatar]").count() != 1:
                     raise RuntimeError(f"taking `{unclaimed[0]}` did not make it the person's own")
+                # And they start it themselves: the card is dragged to In
+                # progress, as the board's own line says it can be. The drag
+                # is a real one, on the page; the film shows it being carried.
+                film.point_at(mine.get_by_role("heading"), 0.45, across=0.3)
+                film.hold(0.2)
+                was = film.place(unclaimed[0])
+                mine.drag_to(app.get_by_role("region", name="In progress", exact=True))
+                film.settle()
+                if board.cards().get(unclaimed[0]) != "InProgress":
+                    raise RuntimeError(f"dragging `{unclaimed[0]}` to In progress did not move it there: {board.cards()}")
+                film.carry(unclaimed[0], was, film.lift(unclaimed[0], was))
                 page.mouse.move(2, 2)
+                film.settle()
+                film.hold(1.0)
+                film.still(out / "carried.png")
                 film.move(0.3, cursorOpacity=0.0)
             film.show_program(TITLES[4], stepping, (10, 18), out / "code-2.png")
             film.show_usual_way(usual, corvid_lines, out / "usual-way.png")

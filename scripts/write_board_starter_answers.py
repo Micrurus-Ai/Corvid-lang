@@ -34,6 +34,11 @@ LAUNCH = "Launch the newsletter"
 ADD = "Add a card to book the venue"
 MOVE_THIS = "Move this one to Done"
 MOVE_FOUR = "Start the first issue and the sign-up page. The name and the release plan are done."
+# Said to a live model only, right after a goal is planned: it names one
+# card loosely and the rest by where they stand, reading down the Planned
+# column. No answer is recorded for it, because which cards those are
+# depends on what the model planned.
+BY_PLACE = "The release plan's done. I've picked up the next two, and the one after that is finished too."
 FOUR = {"Write the first issue": "InProgress", "Build the sign-up page": "InProgress", "Choose a name and a sender address": "Done", "Plan the release": "Done"}
 PROMPT = (
     "A person is using a task board. Its cards, and the one they have selected, if any: {board}\n"

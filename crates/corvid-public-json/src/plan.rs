@@ -326,6 +326,8 @@ fn write_fields(fields: &[IrField]) -> Result<J, String> {
                 None => J::Null,
                 Some(Refinement::Between { min, max }) => json!({ "between": [min, max] }),
                 Some(Refinement::LenBetween { min, max }) => json!({ "len_between": [min, max] }),
+                Some(Refinement::NotBlank { length: None }) => json!({ "not_blank": true }),
+                Some(Refinement::NotBlank { length: Some((min, max)) }) => json!({ "not_blank": true, "len_between": [min, max] }),
                 // A plan is data, and a calc has to be run. Refused by
                 // name, so no plan ever decodes the field unchecked.
                 Some(Refinement::Calc(rule)) => {
@@ -357,10 +359,14 @@ fn read_fields(json: &J) -> Result<Vec<IrField>, String> {
                     _ => None,
                 }
             };
+            let length = range("len_between").map(|(min, max)| (min as u64, max as u64));
+            let not_blank = field.get("refinement").and_then(|rule| rule.get("not_blank")).and_then(J::as_bool) == Some(true);
             let refinement = if let Some((min, max)) = range("between") {
                 Some(Refinement::Between { min, max })
+            } else if not_blank {
+                Some(Refinement::NotBlank { length })
             } else {
-                range("len_between").map(|(min, max)| Refinement::LenBetween { min: min as u64, max: max as u64 })
+                length.map(|(min, max)| Refinement::LenBetween { min, max })
             };
             let json_key = field.get("key").and_then(J::as_str).map(str::to_string);
             Ok(IrField { name: text(field, "name")?.to_string(), ty: read_type(member(field, "type")?)?, refinement, json_key, span })
