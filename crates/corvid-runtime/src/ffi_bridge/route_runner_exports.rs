@@ -79,7 +79,7 @@ pub(super) struct RouteTable {
 
 #[derive(Deserialize)]
 pub(super) struct IdentityEntry {
-    role_permissions: HashMap<String, Vec<String>>,
+    pub(super) role_permissions: HashMap<String, Vec<String>>,
     /// The program's whole `identity` block, which signing in reads
     ///.
     #[serde(default)]
@@ -201,13 +201,23 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     let label = table.routes[route].route.clone();
     // An action's call is read whole before its caller is checked: a form
     // may carry the CSRF token the check reads.
-    let action = table.routes[route].action.as_ref().map(|_| super::action_endpoint_exports::read_call());
-    let caller = table.routes[route].policy.as_ref().map(|policy| {
-        let credentials = match &action {
-            Some(call) => call.credentials(),
-            None => read_credentials(),
-        };
-        authorize(&table, policy, &label, credentials)
+    let mut action = table.routes[route].action.as_ref().map(|_| super::action_endpoint_exports::read_call());
+    // An assistant presenting a person's grant is checked by the grant,
+    // whatever the action requires; any other caller by the session.
+    let granted = match (&mut action, &table.routes[route].action) {
+        (Some(call), Some(entry)) if call.presents_grant() => {
+            Some(super::action_endpoint_exports::admit_grant(&table, entry, table.routes[route].policy.as_ref(), &label, call))
+        }
+        _ => None,
+    };
+    let caller = granted.or_else(|| {
+        table.routes[route].policy.as_ref().map(|policy| {
+            let credentials = match &action {
+                Some(call) => call.credentials(),
+                None => read_credentials(),
+            };
+            authorize(&table, policy, &label, credentials)
+        })
     });
     if REQUEST.set(Request { route, path, query, table, caller, action }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
@@ -320,24 +330,45 @@ fn read_credentials() -> Credentials {
 /// serve` checks it (`corvid_runtime::route_policy`), or answer the
 /// refusal and end the run.
 pub(super) fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials) -> crate::route_policy::AuthorizedCaller {
-    use crate::route_policy::{auth_store_in, cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
-    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
+    use crate::route_policy::{cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
     let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a signed-in route checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
-    let auth = crate::SessionAuthRuntime::open(auth_store_in(std::path::Path::new(data_dir.trim()))).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")));
+    let auth = session_store();
     let role_permissions = table.identity.as_ref().map(|identity| identity.role_permissions.clone()).unwrap_or_default();
-    let ir_policy = corvid_ir::IrRoutePolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
+    let ir_policy = policy.as_ir();
     let (method, route_path) = label.split_once(' ').unwrap_or(("GET", label));
     let cookie = credentials.cookie.unwrap_or_default();
     let session = cookie_value(&cookie, SESSION_COOKIE);
     let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
     let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
-    let mut tag = [0u8; 16];
-    let _ = corvid_crypto::fill_random(&mut tag);
-    let trace = format!("route-authz-{}", corvid_hex::encode(&tag));
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let trace = authorization_trace();
+    let at = now_ms();
     match enforce_session(&auth, &role_permissions, csrf_secret.as_bytes(), &ir_policy, method, route_path, session_credentials, &trace, at) {
         Ok(caller) => caller,
         Err(refusal) => answer_policy_refusal(refusal),
+    }
+}
+
+/// The program's durable session store, under `CORVID_SERVE_DATA_DIR`.
+pub(super) fn session_store() -> crate::SessionAuthRuntime {
+    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
+    crate::SessionAuthRuntime::open(crate::route_policy::auth_store_in(std::path::Path::new(data_dir.trim()))).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")))
+}
+
+/// The name one authorization decision is audited under.
+pub(super) fn authorization_trace() -> String {
+    let mut tag = [0u8; 16];
+    let _ = corvid_crypto::fill_random(&mut tag);
+    format!("route-authz-{}", corvid_hex::encode(&tag))
+}
+
+pub(super) fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as u64).unwrap_or(0)
+}
+
+impl PolicyEntry {
+    /// The policy as the shared check reads it.
+    pub(super) fn as_ir(&self) -> corvid_ir::IrRoutePolicy {
+        corvid_ir::IrRoutePolicy { authenticated: self.authenticated, roles: self.roles.clone(), permissions: self.permissions.clone() }
     }
 }
 

@@ -88,7 +88,7 @@ CORVID_SERVE_DATA_DIR=/var/lib/desk CORVID_CSRF_SECRET=... target/server/desk_se
     - The person's feed, `GET /__activity` and `GET /__activity/<id>`, is answered through the runner, from the same store. Its decisions move out of `serve_cmd/activity_log.rs` into the runtime, as the sign-in answers did in NC-3a.
 
     The features below are refused at build by name until their own steps.
-  - [ ] **NC-4c. Assistants' grants.** A bearer grant calls an action its source offers with `assistants: allow`, through `route_policy::enforce_grant`, as `/actions/<name>` does under serve, and its activity names the assistant that asked.
+  - [x] **NC-4c. Assistants' grants.** Built 2026-12-16; a grant that needs the person's confirmation is `501 confirmations_not_built`, since `/mcp` is not served. A bearer grant calls an action its source offers with `assistants: allow`, through `route_policy::enforce_grant`, as `/actions/<name>` does under serve, and its activity names the assistant that asked.
   - [ ] **NC-4d. Undo.** A reversible action's run records the rows it changes (`change_log`) in native code. `POST /__activity/<id>/undo` restores them, refusing a row changed since, as serve does.
 - [ ] **NC-5. `@approval`.** The 202 answer, the durable queue and the `/__approvals` routes. The reviewer check (`enforce_approval_reviewer`) still carries its own copy of session resolution and the CSRF check, and moves onto `route_policy` here.
 
@@ -120,7 +120,8 @@ An action that takes a `Caller` parameter has its `requires` checked against tha
 - *The server ends the record of a run it stops.* A runner that is stopped for running past the server's time cannot end its own entry, and a person would read the call as still running. The runner names the entry to the server on standard error, and the server ends it, only while it is still pending, with the sentence it answered the caller.
 - *The compiled caller check never ran.* NC-4a's check looked for the caller parameter by its type, after a pass that gives a `Caller` a record of its own. Fixed by reading which parameters are callers from the program as checked. Nothing could reach the gap before this step.
 - Still to do, each refused by name today:
-  - [ ] An assistant's grant (NC-4c).
+  - [x] An assistant's grant (NC-4c), done 2026-12-16.
+  - [ ] The routes a person makes and revokes a grant with (`/__delegations`), and the confirmation a `confirm` grant asks for: today a grant is made under `corvid serve` and read by both from the one store.
   - [ ] A run receipt and the run's progress (`Prefer: respond-async`, `/runs/<run>`), for any action and for a durable one.
   - [ ] `retries answered for:` and its store of answers.
   - [ ] A page in answer to a browser's form, with the built server's pages for failures.
