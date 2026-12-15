@@ -156,6 +156,14 @@ fn another_persons_history_is_hidden_and_revoked_access_is_enforced() {
     let (status, _) = call(&served, "GET", &format!("/__activity/{id}"), json!(null), &bo);
     assert_eq!(status, 404);
 
+    // A list reads its `limit`, and refuses one that is not a number as any
+    // other query field is refused.
+    let (status, one) = call(&served, "GET", "/__activity?limit=1", json!(null), &ana);
+    assert_eq!((status, one["activity"].as_array().map(Vec::len)), (200, Some(1)));
+    let (status, refused) = call(&served, "GET", "/__activity?limit=many", json!(null), &ana);
+    assert_eq!(status, 400);
+    assert_eq!(refused, json!({ "error": "invalid_query", "detail": "query param `limit`: `many` is not a whole number" }));
+
     let auth = corvid_runtime::SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
     assert!(auth.revoke_actor_role("ana", "editor", 2).unwrap());
     let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
