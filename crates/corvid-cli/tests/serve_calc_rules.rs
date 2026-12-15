@@ -87,6 +87,9 @@ fn a_json_body_is_held_to_its_rules() {
     assert_eq!(refused["rule"], "valid_sku", "{refused}");
     assert_eq!(refused["message"], "Use the format SKU-123456", "{refused}");
     assert!(refused["detail"].as_str().is_some_and(|detail| detail.contains("Use the format SKU-123456")), "{refused}");
+    // The detail begins with the field, not with a place in the source: a
+    // value from a request has none, and it used to read "[0..0] ...".
+    assert!(refused["detail"].as_str().is_some_and(|detail| detail.starts_with('`')), "{refused}");
 
     // A rule with no message is named in the detail.
     let (status, _, refused) = post("/order", json!({"sku": "SKU-123456", "pairs": 3}));
