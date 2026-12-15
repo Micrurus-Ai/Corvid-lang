@@ -1,6 +1,6 @@
 # A saved form is not sent twice
 
-**Status:** decided 2026-12-14. Slice 1 (the book and a held example) is built with this proposal. Slices 2 and 3 are on the readiness list as item 133. Market readiness item 133, from the second AI tester.
+**Status:** decided 2026-12-14. Slice 1 (the book and a held example) is built with this proposal. Slice 2 is built as `address_for` (see the amendment at the end). Slice 3 is on the readiness list as item 133. Market readiness item 133, from the second AI tester.
 
 ## The problem
 
@@ -64,6 +64,27 @@ A route that returns `redirect_to(...)` answers `303 See Other` with `Location`,
 - **Backend knows:** every route and its query record. So a destination is checked like a call, and a renamed route or query field points at every `redirect_to` that used it.
 - **Frontend gets for free:** a reload that is safe, an address bar that shows a page and not a `POST`, and a Back button that returns to the form.
 - **AI:** an assistant does not post forms; it calls actions. For a coding assistant, the compiler's "what calls this route" answer includes `redirect_to`, as it includes `form_for`.
+
+## Amendment, 2026-12-14: slice 2 is `address_for`
+
+Slice 2 was written as `redirect_to(target, values)`, which answers the redirect itself. Built, it is one step smaller and more useful:
+
+```corvid-fragment
+route POST "/save" form Search -> html:
+    return match io_write_text("saved-search.txt", body.term):
+        Ok(_) -> ui.redirect_page("en", "Saved", address_for("GET /search", body))
+        Err(message) -> ui.page("Save failed", [ui.text(message)])
+```
+
+`address_for(target, values)` is the checked address and nothing else: a `String`. The check is exactly the one this proposal asked for (the route is declared, is a `GET` with a fixed path, and the values are its query record), and the address is written field by field with the text a form sends, so what is written is what the server reads.
+
+Why this and not `redirect_to`:
+
+- **It composes.** The same address goes in a redirect, a link (`ui.link("Owls", address_for(...))`) or anywhere a page names a place in its own program. `redirect_to` would have checked the destination of a redirect only, and the next hand-built address would have been a link.
+- **One copy of the redirect document.** `redirect_to` answering a document would have needed that document a second time, in the runtime, beside `ui.redirect_page` in the standard library.
+- **Nothing is lost for slice 3.** A real `303` still needs the route to say "moved on" in a way the server can read; that is slice 3's design, and it will take an address made this way.
+
+Narrowed for now: the route is one this module declares, as `form_for`'s is; a path with a part to fill in (`/notes/{id}`) is refused; and a native build refuses `address_for` by name. The readiness list carries the widening with item 133.
 
 ## Non-scope
 

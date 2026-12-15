@@ -3,7 +3,8 @@
 //! Its save route used to answer the `POST` with the page itself, so a
 //! person who reloaded sent the form again and the term was saved twice
 //! (market readiness item 133, from the second AI tester). It now answers
-//! a document that moves the browser on. This test takes the example's two
+//! a document that moves the browser on, to the address `address_for`
+//! writes for the search route. This test takes the example's two
 //! files from the chapter itself, serves them, and posts the form as a
 //! browser does. Design: `docs/proposals/a-saved-form-is-not-sent-twice.md`.
 //!
@@ -46,7 +47,7 @@ fn the_save_route_moves_the_browser_on_to_a_page_it_can_reload() {
 
     let browser = vec![("Accept".to_string(), "text/html,application/xhtml+xml".to_string()), ("Referer".to_string(), "http://localhost/".to_string())];
     let (status, _, answer) = serve_support::request_as(port, "POST", "/save", "application/x-www-form-urlencoded", "term=owls&limit=5", &browser).expect("the save route answers");
-    let (after, _, landing) = serve_support::request(port, "GET", "/", "", &browser).expect("the page it moves on to answers");
+    let (after, _, landing) = serve_support::request(port, "GET", "/search?term=owls&limit=5", "", &browser).expect("the page it moves on to answers");
     let _ = child.kill();
     let _ = child.wait();
 
@@ -56,7 +57,11 @@ fn the_save_route_moves_the_browser_on_to_a_page_it_can_reload() {
     assert_eq!(std::fs::read_to_string(project.join("saved-search.txt")).unwrap(), "owls");
     // The answer is not the page: it moves the browser on, at once, to an
     // address that is a plain `GET`.
-    assert!(answer.contains("<meta http-equiv=\"refresh\" content=\"0;url=/\">"), "{answer}");
+    // The address is the search route's own, with the term just saved,
+    // written by `address_for` and escaped for the attribute it sits in.
+    assert!(answer.contains("<meta http-equiv=\"refresh\" content=\"0;url=/search?term=owls&amp;limit=5\">"), "{answer}");
     assert!(!answer.contains("<form"), "the answer to the POST holds no form to send again: {answer}");
     assert_eq!(after, 200, "{landing}");
+    let landing = landing.as_str().map(str::to_string).unwrap_or_else(|| landing.to_string());
+    assert!(landing.contains("owls"), "the page it lands on is the search for the saved term: {landing}");
 }

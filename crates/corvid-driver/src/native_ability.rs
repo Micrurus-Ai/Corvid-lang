@@ -791,6 +791,12 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         {
             scan_expr(receiver, current_return_ty, context)
         }
+        // A builtin written as a function is named as it is written.
+        IrExprKind::BuiltinMethod { kind, .. } if corvid_types::builtin_methods::builtin_function_name(*kind).is_some() => {
+            Err(NotNativeReason::BuiltinMethodNotNative {
+                method: format!("`{}`", corvid_types::builtin_methods::builtin_function_name(*kind).expect("checked by the guard")),
+            })
+        }
         IrExprKind::BuiltinMethod { kind, receiver, .. } => Err(NotNativeReason::BuiltinMethodNotNative {
             method: format!(
                 "`{}` on `{}`",

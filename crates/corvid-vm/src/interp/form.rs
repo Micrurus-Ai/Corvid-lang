@@ -30,6 +30,27 @@ pub(super) fn render(
     Ok(Value::String(html.into()))
 }
 
+/// `address_for("GET /search", values)`: the route's path, and its query
+/// written from `values` field by field in declared order, each value the
+/// text a form would send and the server reads back. This is the address
+/// a `GET` form for the same route submits to.
+pub(super) fn address(target: &str, values: Option<&Value>, types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
+    let (_, path) = target.split_once(' ').ok_or_else(|| invalid_form(span))?;
+    let mut address = path.to_string();
+    if let Some(values) = values {
+        let Value::Struct(values) = values else { return Err(invalid_form(span)) };
+        let record = types.get(&values.type_id()).ok_or_else(|| invalid_form(span))?;
+        for (index, field) in record.fields.iter().enumerate() {
+            let text = field_text(&values.get_field(&field.name).ok_or_else(|| invalid_form(span))?, span)?;
+            address.push(if index == 0 { '?' } else { '&' });
+            address.push_str(&corvid_text::encode_url_component(&field.name));
+            address.push('=');
+            address.push_str(&corvid_text::encode_url_component(&text));
+        }
+    }
+    Ok(Value::String(address.into()))
+}
+
 /// The opening of a form that sends to a route, written `"POST /path"`.
 ///
 /// A form that changes something carries the reserved CSRF field, as a
