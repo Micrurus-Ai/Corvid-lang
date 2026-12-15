@@ -37,7 +37,7 @@ To try a program by hand: `target/debug/corvid check path/to/file.cor`, or `corv
 
 **5. Open a pull request** from a branch named for what it does (`form-shows-required-fields`, not `fix-123`). Say what was wrong, what you changed, what you tested and what you did not. CI must pass; a maintainer reviews and merges.
 
-You do not need to write a proposal or a dev-log entry for a small fix. A maintainer adds the log entry when it merges.
+You do not need to write a proposal or a dev-log entry for a small fix. A maintainer adds the log entry when it merges. Your commits stay in your own name.
 
 Questions go on the issue you are working on, or in a [new one](https://github.com/Micrurus-Ai/Corvid-lang/issues/new/choose).
 
@@ -54,40 +54,43 @@ Questions go on the issue you are working on, or in a [new one](https://github.c
 
 ## Mission
 
-**Make programming AI agents as safe and natural as programming anything else.**
+**Let a developer build a whole application, interface, backend, database and AI, in one language a first-time reader can follow.**
 
-Today, building an AI agent in Python + Pydantic AI means stringing together libraries that can't talk to each other about the things that matter: what an action costs, whether it's reversible, whether the model was confident, whether a human approved. Every safeguard is a convention, a decorator, a code review. None of it is enforced by the language.
+Most AI products today are four codebases held together with glue: a frontend, a backend, a database layer and an AI library, each with its own types, its own validation and its own bugs where they meet. A change to one field is a change in four places, and the place that was missed is found by a user.
 
-Corvid is the language that enforces what matters. A dangerous action without approval doesn't run at 3 AM and damage real users — it doesn't compile.
+Corvid is one program and one compiler. A type, a table, a rule or an action is declared once, and the page, the API, the database and the model call all use that one declaration.
 
 ---
 
 ## Vision
 
-**A standalone, natively-fast, AI-native programming language, shipped as a single binary, trusted by teams building production agents.**
+**A general-purpose language that every kind of team chooses for hard, real applications: a small app in little code, and a large one at full scale with the same grammar, types and tools.**
 
-At v1.0 a user downloads `corvid`, writes `.cor` files, and runs them. No Python. No SDK soup. No runtime assembly. The compiler enforces safety; the runtime makes LLM calls, dispatches tools, handles approvals, and writes traces — all natively, in Rust, in one binary.
+Three things are what we want people to say about Corvid in ten years:
 
-When someone asks "what are you building?" the one-sentence answer is:
+- **A person and an AI assistant use the application through the same typed actions.** An action is defined once, with its inputs, who may call it and how it is checked. The button, the endpoint and an assistant the author allows all use that definition. There is no separate agent API to build and keep in sync.
+- **The application and the AI can see each other.** An assistant receives typed application state, not screenshots. People see what an assistant did, why, at what cost, and whether it can be undone. Nothing is shown to an AI unless the source says so.
+- **A change in one place is checked everywhere.** Rename a column or change an action's input, and the compiler points at every screen, route and assistant call it breaks.
 
-> *A compiled language where the compiler refuses to let your agent make an irreversible mistake.*
+Effects, provenance, approval, replay and budgets are what make it safe to hand those shared actions to an assistant. They serve the goal; they are not the goal. Corvid is not a niche language for agent safety.
 
-That's the thing users will still be describing to each other in ten years.
+Anything developers build on the backend and AI side with Python or TypeScript and their libraries must be buildable in Corvid, through what is built in or through typed interop.
 
 ---
 
 ## Why we're building Corvid
 
-Three reasons. All three matter.
-
-**1. The safety gap is real.**
-Every week, another agent-gone-wrong story hits the news — auto-issued refunds, unintended emails, deleted accounts. These aren't bugs that would fail code review. They're bugs that *no review would catch* because the rules ("don't issue a refund without approval") live in human conventions, not in types. A compiler can catch them. Corvid does.
+**1. The glue is where applications break.**
+The frontend's form allows what the backend refuses. The model returns a shape the code did not expect. The agent's tool takes an argument the action dropped last week. None of these is a hard bug; each lives in the gap between two codebases that cannot check each other. One compiler that sees every tier closes the gap.
 
 **2. AI is a first-class citizen nowhere.**
-Every language we use — Python, TypeScript, Go, Rust — was designed before LLMs existed. In all of them, AI is a library. Prompts are strings. Model outputs are untyped. Non-determinism is invisible. That's wrong. AI is a distinct computational primitive, like async or ownership, and deserves the same language-level respect.
+Every language in wide use was designed before language models existed. In all of them AI is a library: prompts are strings, model outputs are untyped, cost and non-determinism are invisible. In Corvid a prompt is a typed function, its cost can be bounded before it runs, and a run can be replayed exactly.
 
-**3. We're competent enough to do it right, and stubborn enough to not ship until it is.**
-Most language projects fail because founders lose faith in year 2. We've decided — explicitly, in writing — that we'll take as long as it takes. Users told us they don't care if it takes 10 years. We believe them.
+**3. An assistant should use the application, not scrape it.**
+Giving an AI a screenshot and a mouse is slow, costly and impossible to check. Giving it the same declared, permissioned, typed actions a person uses is none of those. That needs the language to know what the actions are.
+
+**4. We will take the time to do it properly.**
+Corvid is held to the most demanding user: exact semantics, checked arithmetic, failures that are values or loud errors, and nothing that works only in a demo. A claim of power, speed or safety ships with the test that shows it.
 
 ---
 
@@ -138,7 +141,7 @@ Work happens in numbered phases. Every phase:
 
 2. **Build it.** Tests go in during the build, not after.
 
-3. **Phase boundary.** Tests green. Dev-log entry written. A one-paragraph summary to the other developer explains what changed and why.
+3. **Phase boundary.** Tests green. Dev-log entry written. A one-paragraph summary in the pull request explains what changed and why.
 
 4. **Next phase gets its own chat.** No chaining. No "while I'm here, let me also…" Phase creep is how language projects die.
 
@@ -157,7 +160,7 @@ If you worked and the log didn't get an entry, the work is incomplete.
 
 ### Communication between developers
 
-- Every non-trivial PR gets reviewed by the other developer. No self-merges.
+- Every pull request passes CI before it merges. A volunteer's pull request is reviewed and merged by a maintainer.
 - Reviews read for *correctness* first, *style* second. If the code is correct but ugly, comment and move on. If the code is wrong but pretty, block.
 - Disagreements get resolved in the dev log, not in PR threads that disappear.
 
@@ -190,7 +193,7 @@ See `corvid-types/src/errors.rs` for the pattern. If you add a new error kind, g
 - End-to-end tests live in `tests/e2e/` and use real `.cor` fixtures.
 - If a bug gets reported, the fix commits include a regression test.
 
-Before you run `cargo commit` or equivalent: `cargo test --workspace` must be green. No exceptions.
+Before a change merges, the whole suite must be green. CI runs it on every pull request; locally, run the tests next to your change.
 
 ### Invention shipping contract
 
@@ -278,7 +281,7 @@ The tests look for Cargo's output through the `corvid-test-paths` crate, so `CAR
 
 ### Git
 
-- Branch off `main`. One PR per phase (or sub-phase).
+- Branch off `main`. One pull request per piece of work.
 - Commits: imperative subject lines; body explains *why* for non-trivial changes.
 - Rebase, don't merge. Keep history linear.
 - Squash merges by default. Preserve individual commits only when they're useful history.
@@ -288,7 +291,7 @@ The tests look for Cargo's output through the `corvid-test-paths` crate, so `CAR
 1. Re-read the relevant phase's dev-log entry.
 2. Re-read the spec sections in `ARCHITECTURE.md`.
 3. Write down what you're trying to do in one sentence. If you can't, the problem is that you don't know yet — step back and think.
-4. Ask the other developer. Don't spin alone for more than a day.
+4. Ask on the issue. Don't spin alone for more than a day.
 
 ### What to do when you disagree
 

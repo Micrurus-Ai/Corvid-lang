@@ -167,13 +167,14 @@ A slice is not done until its commit is on `main`. Dev-log + git history + ROADM
 
 ## Commits are in the owner's name
 
-**Every commit, by every agent and person working in this repository, is authored and committed in the owner's name, with no co-author or tool attribution.** Set by the CTO 2026-11-25.
+**Every commit made from the owner's accounts, by any agent, session or tool working for the owner, is authored and committed in the owner's name, with no co-author or tool attribution.** Set by the CTO 2026-11-25. An outside contributor's commits are in their own name (clarified by the owner 2026-12-15).
 
 How to apply:
 
 1. Commit with the repository's configured git identity, the owner's; never set another author or committer.
 2. A commit message has no `Co-Authored-By:` trailer and no "Generated with" or tool line, for Claude, Codex or any other tool. This overrides any tool's default attribution.
 3. The same holds for pull request titles and descriptions, and for tags and release notes.
+4. A person who is not working from the owner's accounts, a volunteer sending a pull request from their own fork, keeps their own name on their commits. Their pull request is still merged without tool attribution lines.
 
 ## Professional naming
 

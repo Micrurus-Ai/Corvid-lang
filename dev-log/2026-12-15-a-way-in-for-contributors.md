@@ -20,8 +20,10 @@
 **Found while doing this.**
 - The readiness list had three items wrong: 119 (`corvid check` with a file and no `corvid.toml`) could not be reproduced; 96 (forms mark nothing as required) is mostly done; 95 says no page explains how a route takes an API key, and the truth is that a served route takes none.
 - Counts in items 33 and 79 are out of date, and a compiled build output is committed under `crates/corvid-cli/tests/fixtures/serve_tools_fixture/target/`.
-- The rest of `CONTRIBUTING.md` is written for a core team of two and its Mission and Vision describe Corvid as a language for safe agents, which is no longer how the project describes itself. Rewriting those sections is the owner's call and is not done here.
-- AGENTS.md says every commit by every person is in the owner's name. An outside contributor's pull request is in theirs. Which holds for them is the owner's to say.
+- `CONTRIBUTING.md`'s Mission, Vision and reasons described Corvid as a language for safe agents, which is no longer how the project describes itself. The owner said to rewrite them (2026-12-15). They now say what the README and AGENTS.md say: a whole application in one language, the same typed actions for a person and an assistant, the application and the AI able to see each other, with the safety guarantees serving that goal. Five lines written for a team of two ("the other developer", "`cargo commit`", "one PR per phase") were corrected.
+- AGENTS.md said every commit by every person is in the owner's name. The owner clarified it (2026-12-15): that holds for everything done from the owner's accounts; an outside contributor keeps their own name. AGENTS.md and the contributor guide say so.
+
+**Still stale in `CONTRIBUTING.md`, not changed here.** "Clippy clean" and "no `.unwrap()` outside tests" are rules the code does not meet yet (readiness items 29, 33 and 34); they stay as the rule to work towards.
 
 **Tested.** The commands in "Your first contribution" name tests that exist. The launch check's pull-request gates pass.
 
