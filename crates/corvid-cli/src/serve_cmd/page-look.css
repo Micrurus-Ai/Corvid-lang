@@ -24,8 +24,8 @@
   --bad: #c9302c;
   --wash: rgba(0, 0, 0, .05);
   --ring: rgba(0, 0, 0, .16);
-  --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 2px 8px rgba(0, 0, 0, .03);
-  --lift: 0 2px 4px rgba(0, 0, 0, .05), 0 8px 24px rgba(0, 0, 0, .07);
+  --shadow: 0 0 0 1px rgba(0, 0, 0, .09), 0 1px 2px rgba(0, 0, 0, .05), 0 2px 8px rgba(0, 0, 0, .04);
+  --lift: 0 0 0 1px rgba(0, 0, 0, .14), 0 2px 4px rgba(0, 0, 0, .06), 0 8px 24px rgba(0, 0, 0, .08);
   --radius: 12px;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -44,8 +44,8 @@
     --bad: #ff6961;
     --wash: rgba(255, 255, 255, .07);
     --ring: rgba(255, 255, 255, .26);
-    --shadow: 0 0 0 1px rgba(255, 255, 255, .06);
-    --lift: 0 0 0 1px rgba(255, 255, 255, .14);
+    --shadow: 0 0 0 1px rgba(255, 255, 255, .12);
+    --lift: 0 0 0 1px rgba(255, 255, 255, .22);
   }
 }
 
