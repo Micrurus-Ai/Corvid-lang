@@ -17,7 +17,9 @@ MISSING = "/trails/river/missing"
 
 def check_http(url):
     assert f'href="{LOOKOUT}"' in read(url)
-    assert f'content="0;url={LOOKOUT}"' in read(url + "/lookout")
+    # The moved page is a redirect to a program and a page to a reader:
+    # followed, it is the stop it moved to.
+    assert "Visit lookout during a 2-day walk." in read(url + "/lookout")
     page = read(url + "/trails/north/stops/A%26B?days=7")
     assert "<title>A&amp;B on the north trail</title>" in page
     assert '<meta name="description" content="Visit A&amp;B during a 7-day walk.">' in page

@@ -46,20 +46,23 @@ fn the_save_route_moves_the_browser_on_to_a_page_it_can_reload() {
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
 
     let browser = vec![("Accept".to_string(), "text/html,application/xhtml+xml".to_string()), ("Referer".to_string(), "http://localhost/".to_string())];
-    let (status, _, answer) = serve_support::request_as(port, "POST", "/save", "application/x-www-form-urlencoded", "term=owls&limit=5", &browser).expect("the save route answers");
+    let (status, headers, answer) = serve_support::request_as(port, "POST", "/save", "application/x-www-form-urlencoded", "term=owls&limit=5", &browser).expect("the save route answers");
     let (after, _, landing) = serve_support::request(port, "GET", "/search?term=owls&limit=5", "", &browser).expect("the page it moves on to answers");
     let _ = child.kill();
     let _ = child.wait();
 
     let answer = answer.as_str().map(str::to_string).unwrap_or_else(|| answer.to_string());
-    assert_eq!(status, 200, "{answer}");
+    // A redirect in HTTP's own words, for a program as for a browser: see
+    // the other address, with a `GET`.
+    assert_eq!(status, 303, "{answer}");
+    assert!(headers.iter().any(|(name, value)| name == "location" && value == "/search?term=owls&limit=5"), "{headers:?}");
     // The term was saved.
     assert_eq!(std::fs::read_to_string(project.join("saved-search.txt")).unwrap(), "owls");
     // The answer is not the page: it moves the browser on, at once, to an
     // address that is a plain `GET`.
     // The address is the search route's own, with the term just saved,
     // written by `address_for` and escaped for the attribute it sits in.
-    assert!(answer.contains("<meta http-equiv=\"refresh\" content=\"0;url=/search?term=owls&amp;limit=5\">"), "{answer}");
+    assert!(answer.contains("<meta http-equiv=\"refresh\" content=\"0;url=/search?term=owls&amp;limit=5\" data-corvid-moved>"), "{answer}");
     assert!(!answer.contains("<form"), "the answer to the POST holds no form to send again: {answer}");
     assert_eq!(after, 200, "{landing}");
     let landing = landing.as_str().map(str::to_string).unwrap_or_else(|| landing.to_string());

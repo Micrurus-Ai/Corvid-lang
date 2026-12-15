@@ -73,6 +73,7 @@ mod granted_approval;
 mod decision_claims;
 pub(crate) mod held_requests;
 mod approved_results;
+mod moved_on;
 mod activity_log;
 mod actions;
 mod assistant_endpoint;
@@ -2199,6 +2200,13 @@ fn finish(
             let mut document = html.to_string();
             page_scripts.attach(&mut document);
             browser_asset::with_look(&mut document);
+            // A page that moves the browser on is a redirect to a program
+            // too: `303` and where to, with the page still its body.
+            if let Some(destination) = moved_on::destination(&document) {
+                if let Ok(location) = axum::http::HeaderValue::from_str(&destination) {
+                    return (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, location)], axum::response::Html(document)).into_response();
+                }
+            }
             axum::response::Html(document).into_response()
         }
         // `-> audio mp3`, `-> image png` (routes with media MR-1): the raw
