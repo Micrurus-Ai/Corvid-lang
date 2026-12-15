@@ -87,8 +87,7 @@ fn build_native_entry(
         }),
         Ok(mut ir) => {
             // A server whose program declares routes is served by them: its
-            // binary is a route runner, and its handlers stay (native route
-            // handlers NR-1).
+            // binary is a route runner, and its handlers stay.
             let serves_routes = product == NativeProduct::ServerEntry && ir.servers.iter().any(|server| !server.routes.is_empty());
             // A program with actions and no routes is judged too: `corvid
             // serve` serves its actions, and a built server would run its
@@ -187,7 +186,7 @@ fn build_native_entry(
                 NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs),
                 NativeProduct::ServerEntry if serves_routes => {
                     // Its signed-in routes are checked by the roles the
-                    // program's `identity` block declares (native callers NC-2).
+                    // program's `identity` block declares.
                     let identity = crate::declared_identity(&source)
                         .map(|identity| corvid_codegen_cl::route_runner::RunnerIdentity {
                             role_permissions: identity.role_permissions(),
@@ -218,8 +217,8 @@ fn build_native_entry(
 pub struct NativeBuildOutput {
     pub source: String,
     pub output_path: Option<PathBuf>,
-    /// The routes a server build's route runner serves, by position (native
-    /// route handlers NR-1); empty for any other build.
+    /// The routes a server build's route runner serves, by position;
+    /// empty for any other build.
     pub server_routes: Vec<corvid_codegen_cl::route_runner::RunnerRoute>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -531,7 +530,7 @@ pub fn build_server_to_disk(
     let output_path = server_binary_path_for(&server_dir, stem);
     std::fs::create_dir_all(source_rs.parent().expect("server source dir"))?;
     // A program with routes and an `identity` block signs people in through
-    // its runner (native callers NC-3).
+    // its runner.
     let signs_in = !native.server_routes.is_empty() && crate::declared_identity(&native.source).is_some();
     std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in))?;
     let package = server_package_name(stem, &server_dir);

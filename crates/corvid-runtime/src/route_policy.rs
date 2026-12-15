@@ -1,6 +1,6 @@
 //! A route's `requires` policy applied to a request's credentials: the one
-//! copy every Corvid server decides by (native callers NC-1,
-//! `docs/proposals/native-callers.md`).
+//! copy every Corvid server decides by
+//! (`docs/proposals/native-callers.md`).
 //!
 //! `corvid serve` calls it for each route and action, and a built server's
 //! route runner will call it too, so the two servers cannot decide
@@ -120,7 +120,7 @@ pub fn requirement_summary(policy: &IrRoutePolicy) -> String {
 /// `requires`, as a phrase (``role `admin` ``, ``permission `refund` ``), or
 /// `None` when they hold it all. The check every call of an action that
 /// takes a `Caller` makes, on the interpreter and in native code (shared
-/// actions B10, native callers NC-4a).
+/// actions).
 pub fn missing_authority(policy: &IrRoutePolicy, roles: &[String], permissions: &[String]) -> Option<String> {
     policy
         .roles

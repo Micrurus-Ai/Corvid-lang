@@ -1,5 +1,5 @@
-//! A built server runs the program's routes as `corvid serve` does (native
-//! route handlers NR-1 and NR-2, `docs/proposals/native-route-handlers.md`).
+//! A built server runs the program's routes as `corvid serve` does
+//! (`docs/proposals/native-route-handlers.md`).
 //!
 //! One program is served by `corvid serve` on the interpreter and by the
 //! server `corvid build --target=server` produces, and every request gets

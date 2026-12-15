@@ -1,8 +1,7 @@
 //! The codes and sentences of the public failure answers a native route
 //! runner writes itself. `corvid_driver::public_failure` maps a handler's
 //! error to its answer for both servers and builds these answers from
-//! here, so a route runner and `corvid serve` send the same words (native
-//! route handlers NR-4).
+//! here, so a route runner and `corvid serve` send the same words.
 
 /// A failure the mapping has no more specific code for.
 pub const HANDLER_FAILED: (&str, &str) = ("handler_failed", "the request handler failed; the server log has the details");
@@ -33,7 +32,7 @@ pub enum TypedStop {
     /// A `try ... timeout` whose time ran out and nothing caught.
     Timeout { milliseconds: u64 },
     /// An action called with a `Caller` that lacks what its `requires`
-    /// declares (shared actions B10, native callers NC-4a).
+    /// declares (shared actions).
     InsufficientAuthority,
 }
 

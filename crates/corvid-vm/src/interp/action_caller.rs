@@ -1,4 +1,4 @@
-//! Code calling an action with a caller (B10): the action's `requires`
+//! Code calling an action with a caller: the action's `requires`
 //! holds for the `Caller` passed in, as it holds for a request.
 //!
 //! A request reaches an action only after `corvid serve` checks its
