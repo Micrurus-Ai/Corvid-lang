@@ -661,6 +661,27 @@ pub(super) fn define_agent(
                 }
             }
         }
+        // An action that takes a `Caller` holds it against its `requires`
+        // before anything else runs, as the interpreter checks every call
+        // (shared actions B10, native callers NC-4a).
+        if let Some(policy) = runtime.action_policies.get(&agent.id) {
+            for (i, p) in agent.params.iter().enumerate() {
+                if !corvid_types::action_input::is_caller(&p.ty) {
+                    continue;
+                }
+                let block_arg = builder.block_params(entry)[i];
+                let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &p.ty, p.span)?;
+                let plan = module.declare_data_in_func(plan, builder.func);
+                let plan = builder.ins().symbol_value(I64, plan);
+                let plan_len = builder.ins().iconst(I64, plan_len);
+                let table = module.declare_data_in_func(table, builder.func);
+                let table = builder.ins().symbol_value(I64, table);
+                let policy_text = super::prompt::emit_string_const(&mut builder, module, runtime, policy, p.span)?;
+                let check = module.declare_func_in_func(runtime.action_check_caller, builder.func);
+                builder.ins().call(check, &[block_arg, plan, plan_len, table, policy_text]);
+                emit_release(&mut builder, module, runtime, policy_text);
+            }
+        }
         // A refined parameter is checked when the call starts, as on the
         // interpreter (parameter refinements PR-2). In a library the body's
         // first statement tests the slot, so the failure may be held (LF-3c).
