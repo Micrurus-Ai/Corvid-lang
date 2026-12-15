@@ -253,6 +253,15 @@ class Film:
             self.draw()
         self.hold(seconds)
 
+    def take_headline_away(self, text: str, under: str = "") -> None:
+        """What stands under the line goes, the caret comes back, and the line is taken away from its end, on the same sheet."""
+        going = max(1, round(0.12 * self.fps))
+        for frame in range(1, going + 1):
+            self.headline(text, len(text), under, 1.0 - ease(frame / going), caret=False)
+            self.draw()
+        self.write_headline(text, a_second=120, backwards=True)
+        self.hold(0.1)
+
     def hold(self, seconds: float) -> None:
         for _ in range(max(1, round(seconds * self.fps))):
             self.draw()
@@ -603,18 +612,13 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             film.hold(0.25)
             film.write_headline(claim)
             film.settle_headline(claim, under_claim, 1.1)
-            fading = max(1, round(0.25 * fps))
-            for frame in range(1, fading + 1):
-                film.headline(claim, len(claim), under_claim, 1.0, caret=False, opacity=1.0 - ease(frame / fading))
-                film.draw()
+            # One sheet: each line is taken away and the next written where it stood.
+            film.take_headline_away(claim, under_claim)
             # The longer count is written, taken away, and the shorter one written in its place.
             usual_way, in_corvid = f"{sum(usual.values())} lines the usual way.", f"{corvid_lines} lines in Corvid."
-            film.headline(usual_way, 0)
-            film.hold(0.15)
             film.write_headline(usual_way)
             film.hold(0.9)
-            film.write_headline(usual_way, a_second=120, backwards=True)
-            film.hold(0.1)
+            film.take_headline_away(usual_way)
             film.write_headline(in_corvid)
             film.settle_headline(in_corvid, "The whole board, in one file.", 1.4)
             film.move(0.6, cardOpacity=0.0, windowOpacity=1.0, windowDrop=0.0, noteOpacity=1.0)
