@@ -6,6 +6,20 @@ use corvid_resolve::DefId;
 use corvid_types::{Type, RESPONSE_RECORD_IDS};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// For each agent that takes a `Caller`, the positions of its caller
+/// parameters. Read before [`represent_route_parameters_as_records`], after
+/// which a caller's type is a record like any other.
+pub(crate) fn caller_parameters(ir: &IrFile) -> std::collections::HashMap<DefId, Vec<usize>> {
+    ir.agents
+        .iter()
+        .filter_map(|agent| {
+            let callers: Vec<usize> =
+                agent.params.iter().enumerate().filter(|(_, param)| corvid_types::action_input::is_caller(&param.ty)).map(|(index, _)| index).collect();
+            (!callers.is_empty()).then_some((agent.id, callers))
+        })
+        .collect()
+}
+
 /// Intern structural field lists once, before native ownership and layout
 /// analysis. The resulting records use exactly the source declaration order.
 pub(crate) fn represent_route_parameters_as_records(ir: &mut IrFile) {

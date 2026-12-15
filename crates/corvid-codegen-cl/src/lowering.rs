@@ -70,6 +70,9 @@ pub(crate) fn lower_file(
     job_runner_table: Option<&job_runner::RunnerTable>,
     // A built server's routes, for its route runner.
     route_runner: Option<(&[crate::route_runner::RunnerRoute], Option<&crate::route_runner::RunnerIdentity>)>,
+    // Each agent's caller parameters, by position, from the program as
+    // checked (`route_parameter_record::caller_parameters`).
+    caller_params: HashMap<DefId, Vec<usize>>,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name) => Some(name),
@@ -118,6 +121,7 @@ pub(crate) fn lower_file(
     runtime.module_agents = ir.agent_sources.keys().cloned().collect();
     // An action that takes a `Caller` checks its `requires` on entry, as the
     // interpreter checks every call.
+    runtime.caller_params = caller_params;
     runtime.action_policies = ir
         .actions
         .iter()

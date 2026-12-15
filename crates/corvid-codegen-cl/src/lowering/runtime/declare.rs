@@ -1266,6 +1266,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         // across all 106 parity fixtures + 9 verifier-audit classes,
         // with systematically lower RC op counts than the peephole-
         // optimized predecessor.
+        caller_params: Default::default(),
         //
         // Set `CORVID_DUP_DROP_PASS=0` to fall back to the legacy
         // scattered-emit codegen for A/B comparison. That fallback
