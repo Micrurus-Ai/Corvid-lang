@@ -30,7 +30,7 @@ the real output of `corvid check` on a copy of the starter with the field
 renamed. The model's answers are the recorded ones the starter ships with,
 and the film says so; with `--live MODEL` the board asks that model as it
 is filmed, the four cards its sentence names are the ones the model just
-planned, and the film names the model. The run fails if a beat did not do
+planned, and the note about recorded answers is left out. The run fails if a beat did not do
 what its title says.
 
 The film is drawn one frame at a time, so it is as smooth and as sharp as
@@ -64,10 +64,10 @@ import record_board_demo as beats  # noqa: E402
 import write_board_starter_answers as starter_answers  # noqa: E402
 
 SCREEN = (1920, 1080)
-APP = (1480, 890)
+APP = (1480, 960)
 BAR = 44
 STAGE_CENTRE = (960, 614)
-WIDE = {"cx": APP[0] / 2, "cy": (APP[1] + BAR) / 2, "s": 0.9}
+WIDE = {"cx": APP[0] / 2, "cy": (APP[1] + BAR) / 2, "s": 0.84}
 GOAL = "Launch the newsletter"
 MOVE = "Move this one to Done"
 TITLES = [
@@ -78,6 +78,7 @@ TITLES = [
     "The model picks a typed step. Your actions do the work.",
     "The same feature, the usual way.",
     "Written once. Checked everywhere.",
+    "People work on the same board.",
 ]
 WHAT_EACH_IS = {
     "shared/types.ts": "the shapes",
@@ -102,20 +103,21 @@ body{font-family:Inter,system-ui,sans-serif;color:#1d1c1a;-webkit-font-smoothing
 #bar{height:44px;background:#eceae4;display:flex;align-items:center;gap:8px;padding:0 16px;box-sizing:border-box;border-bottom:1px solid rgba(0,0,0,.06)}
 #bar i{width:12px;height:12px;border-radius:50%;background:#d3cfc5;display:block}
 #bar span{margin:0 auto;transform:translateX(-30px);font:500 13px Inter,sans-serif;color:#7d776b;background:#f6f4ef;border-radius:7px;padding:5px 64px}
-#app{display:block;border:0;width:1480px;height:890px;background:#fbfbfd}
-#code{position:absolute;left:0;top:44px;width:1480px;height:890px;background:#1b1a18;color:#e9e4d8;box-sizing:border-box;padding:34px 56px;
+#app{display:block;border:0;width:1480px;height:960px;background:#fbfbfd}
+#code{position:absolute;left:0;top:44px;width:1480px;height:960px;background:#1b1a18;color:#e9e4d8;box-sizing:border-box;padding:34px 56px;
   font:18.5px/1.54 'JetBrains Mono',ui-monospace,monospace;white-space:pre;overflow:hidden}
 #code .dim{color:#8f887a} #code .gone{color:#e5806e} #code .new{color:#9fcf8d} #code .ask{color:#e7c27a} #code .bad{color:#e5806e}
 #code .kw{color:#e7c27a} #code .ty{color:#8fbfd6} #code .str{color:#a9c98f} #code .line{display:block;padding:0 14px;margin:0 -14px}
 #code .lit{background:rgba(231,194,122,.13)}
 #code .files{font:500 22px/1 Inter,sans-serif;white-space:normal;padding:26px 30px 0}
 #code .file{display:flex;align-items:center;gap:22px;height:62px;border-bottom:1px solid rgba(233,228,216,.09)}
-#code .file b{font:500 21px 'JetBrains Mono',monospace;width:330px;color:#e9e4d8}
-#code .file i{font-style:normal;color:#8f887a;width:430px}
+#code .file b{font:500 21px 'JetBrains Mono',monospace;width:330px;flex:none;color:#e9e4d8}
+#code .file i{font-style:normal;color:#8f887a;width:430px;flex:none}
 #code .file u{display:block;height:10px;border-radius:5px;background:#8fbfd6;text-decoration:none}
 #code .file em{font:500 21px 'JetBrains Mono',monospace;font-style:normal;color:#e9e4d8;margin-left:auto}
 #code .sum{display:flex;align-items:baseline;gap:18px;padding:30px 0 0;font:500 30px Inter,sans-serif;color:#e9e4d8}
 #code .sum span{color:#8f887a;font-size:22px}
+#code .fit{transform-origin:0 0}
 #code .one{white-space:normal;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-family:Inter,sans-serif;margin-top:-30px}
 #code .one h2{margin:0;font:500 120px/1 'EB Garamond',Georgia,serif;color:#f0ebdf;letter-spacing:-.02em}
 #code .one p{margin:22px 0 0;font:500 28px Inter,sans-serif;color:#e7c27a}
@@ -144,8 +146,38 @@ window.film = (s) => {
   el('title').style.transform = `translateY(${(1 - s.titleOpacity) * 10}px)`;
   el('camera').style.transform = `translate(${s.centreX - s.cx * s.s}px, ${s.centreY - s.cy * s.s + s.windowDrop}px) scale(${s.s})`;
   el('camera').style.opacity = s.windowOpacity;
-  el('code').style.opacity = s.codeOpacity; el('code').style.display = s.codeOpacity > 0 ? 'block' : 'none';
-  if (el('code').dataset.shown !== s.code) { el('code').innerHTML = s.code; el('code').dataset.shown = s.code; }
+  const code = el('code');
+  code.style.opacity = s.codeOpacity; code.style.display = s.codeOpacity > 0 ? 'block' : 'none';
+  // The whole of what will be shown (s.codeFit) is measured once, hidden:
+  // it is then drawn as large as the window allows and centred in it, and
+  // stays put while its lines arrive.
+  if (code.dataset.fit !== s.codeFit) {
+    code.dataset.fit = s.codeFit; code.dataset.zoom = 1; code.dataset.top = 0; code.dataset.tall = 0; code.dataset.shown = '';
+    if (s.codeFit) {
+      const was = code.style.display, seen = code.style.visibility;
+      code.style.display = 'block'; code.style.visibility = 'hidden';
+      const style = getComputedStyle(code);
+      const high = code.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const wide = code.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      code.innerHTML = '<div class="fit"></div><span class="fit" style="display:inline-block"></span>';
+      code.children[0].innerHTML = s.codeFit; code.children[1].innerHTML = s.codeFit;
+      // Rows that fill the width (the list of files) keep their columns, so they grow only a little.
+      const tall = code.children[0].offsetHeight, across = code.querySelector('.files') ? wide / 1.12 : code.children[1].offsetWidth;
+      const zoom = Math.max(1, Math.min(1.32, high / tall, wide / across));
+      code.dataset.zoom = zoom; code.dataset.tall = tall; code.dataset.top = Math.max(0, (high - tall * zoom) / 2 / zoom);
+      code.innerHTML = ''; code.style.display = was; code.style.visibility = seen;
+    }
+  }
+  const drawn = s.codeFit + '\u0000' + s.code;
+  if (code.dataset.shown !== drawn) {
+    code.dataset.shown = drawn;
+    if (s.codeFit) {
+      code.innerHTML = '<div class="fit"></div>';
+      const fit = code.firstElementChild;
+      fit.style.zoom = code.dataset.zoom; fit.style.marginTop = code.dataset.top + 'px'; fit.style.minHeight = code.dataset.tall + 'px';
+      fit.innerHTML = s.code;
+    } else { code.innerHTML = s.code; }
+  }
   el("said").innerHTML = s.said ? '&ldquo;<b></b>&rdquo;' : ''; if (s.said) el("said").firstElementChild.textContent = s.said; el("said").style.opacity = s.saidOpacity;
   el("note").textContent = s.note; el("note").style.opacity = s.noteOpacity; el("address").textContent = s.address;
   el('cursor').style.transform = `translate(${s.cursorX}px, ${s.cursorY}px)`; el('cursor').style.opacity = s.cursorOpacity;
@@ -156,7 +188,7 @@ window.film = (s) => {
 };
 </script></body></html>"""
 
-APP_LOOK = "(() => { if (document.getElementById('film-look')) return; const s = document.createElement('style'); s.id = 'film-look'; s.textContent = ':root{--sans:Inter,system-ui,sans-serif} [data-corvid-activity]{display:none}'; document.head.appendChild(s); })()"
+APP_LOOK = "(() => { if (document.getElementById('film-look')) return; const s = document.createElement('style'); s.id = 'film-look'; s.textContent = ':root{--sans:Inter,system-ui,sans-serif} [data-corvid-activity],#move-outcome{display:none}'; document.head.appendChild(s); })()"
 
 
 def ease(t: float) -> float:
@@ -179,7 +211,7 @@ class Film:
             "title": "", "titleOpacity": 0.0, "centreX": STAGE_CENTRE[0], "centreY": STAGE_CENTRE[1], **WIDE,
             "windowOpacity": 0.0, "windowDrop": 40.0, "code": "", "codeOpacity": 0.0, "noteOpacity": 0.0,
             "cursorX": 1180.0, "cursorY": 900.0, "cursorOpacity": 0.0, "rippleX": 0.0, "rippleY": 0.0, "ripple": 0.0,
-            "said": "", "saidOpacity": 0.0, "note": "The model's answers are recorded.", "card": "", "cardOpacity": 1.0, "address": "Project board",
+            "said": "", "saidOpacity": 0.0, "note": "The model's answers are recorded.", "codeFit": "", "card": "", "cardOpacity": 1.0, "address": "Project board",
         }
 
     @property
@@ -335,7 +367,7 @@ class Film:
     def show_program(self, title: str, lines: list[str], lit: tuple[int, int], still: Path) -> None:
         """Turn the window to the program: its lines arrive, the ones that matter are picked out, and the window turns back."""
         self.title(title)
-        self.state.update(code=program_view(lines, 0, None), address="board/src/main.cor")
+        self.state.update(code=program_view(lines, 0, None), codeFit=program_view(lines, len(lines), None), address="board/src/main.cor")
         self.move(0.45, codeOpacity=1.0, noteOpacity=0.0)
         for shown in range(1, len(lines) + 1):
             self.state["code"] = program_view(lines, shown, None)
@@ -350,7 +382,7 @@ class Film:
     def show_usual_way(self, usual: dict[str, int], corvid_lines: int, still: Path) -> None:
         """The same feature's files the usual way, one after another with their lengths, then the one Corvid file."""
         self.title(TITLES[5])
-        self.state.update(code=files_view(usual, 0, False), address="the usual way: TypeScript")
+        self.state.update(code=files_view(usual, 0, False), codeFit=files_view(usual, len(usual), True), address="the usual way: TypeScript")
         self.move(0.45, codeOpacity=1.0, noteOpacity=0.0)
         for shown in range(1, len(usual) + 1):
             self.state["code"] = files_view(usual, shown, False)
@@ -361,7 +393,7 @@ class Film:
         self.still(still)
         self.move(0.35, codeOpacity=0.0)
         self.title(TITLES[6])
-        self.state.update(code=one_file_view(corvid_lines), address="board/src/main.cor")
+        self.state.update(code=one_file_view(corvid_lines), codeFit="", address="board/src/main.cor")
         self.move(0.45, codeOpacity=1.0)
         self.hold(2.2)
         self.still(still.with_name("one-file.png"))
@@ -535,11 +567,11 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
 
             # Opening.
             if live:
-                film.state["note"] = f"Filmed with {live}, live."
+                film.state["note"] = ""
             film.state["card"] = "<h1>One language for the whole app.</h1><p>The screen, the server and the AI, in one Corvid file.</p>"
             film.hold(1.0)
             film.state["card"] = f"<h1>{sum(usual.values())} lines the usual way.</h1><p>{corvid_lines} in Corvid, for this whole board.</p>"
-            film.hold(1.7)
+            film.hold(2.5)
             film.move(0.6, cardOpacity=0.0, windowOpacity=1.0, windowDrop=0.0, noteOpacity=1.0)
             film.hold(0.3)
 
@@ -568,8 +600,8 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             film.still(out / "beat-1.png")
             film.show_program(TITLES[3], planning, (5, 9), out / "code-1.png")
             cards = board.cards()
-            if not 3 <= len(planned) <= 6 or any(cards.get(title) != "Planned" for title in planned):
-                raise RuntimeError(f"the goal did not become three to six planned cards: {planned}")
+            if not 3 <= len(planned) <= 5 or any(cards.get(title) != "Planned" for title in planned):
+                raise RuntimeError(f"the goal did not become three to five planned cards, which is what fits the window: {planned}")
             if not live and planned != beats.PLANNED:
                 raise RuntimeError(f"the recorded plan is no longer these cards: {beats.PLANNED}; it made {planned}")
 
@@ -598,9 +630,27 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             film.move(0.3, saidOpacity=0.0)
             film.hold(1.5)
             film.still(out / "beat-2.png")
+            moved = board.cards()
+            unclaimed = [title for title in planned if moved.get(title) == "Planned"]
+            if unclaimed:
+                # Nothing asks the model after this, so a name on the board changes no answer.
+                film.title(TITLES[7])
+                mine = film.card(unclaimed[0])
+                film.point_at(mine, 0.6)
+                mine.hover()
+                film.settle()
+                film.hold(0.7)
+                take = mine.get_by_role("button", name="Take", exact=True)
+                film.point_at(take, 0.45)
+                film.press(take)
+                film.hold(1.3)
+                film.still(out / "taken.png")
+                if mine.locator("[data-corvid-avatar]").count() != 1:
+                    raise RuntimeError(f"taking `{unclaimed[0]}` did not make it the person's own")
+                page.mouse.move(2, 2)
+                film.move(0.3, cursorOpacity=0.0)
             film.show_program(TITLES[4], stepping, (10, 18), out / "code-2.png")
             film.show_usual_way(usual, corvid_lines, out / "usual-way.png")
-            moved = board.cards()
             astray = {title: moved.get(title) for title, column in four.items() if moved.get(title) != column}
             if astray:
                 raise RuntimeError(f"the sentence did not move these cards where it said: {astray}")
@@ -608,6 +658,7 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             # 3. A renamed field, and every place that breaks.
             film.title(TITLES[2])
             film.state["code"] = code_beat(source_lines, -1, check_lines, 0, False)
+            film.state["codeFit"] = code_beat(source_lines, 4, check_lines, len(check_lines), True)
             film.state["address"] = "board/src/main.cor"
             film.move(0.5, codeOpacity=1.0, noteOpacity=0.0)
             film.hold(0.6)
