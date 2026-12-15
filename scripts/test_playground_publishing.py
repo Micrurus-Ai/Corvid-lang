@@ -76,11 +76,13 @@ class TheFrontPage(unittest.TestCase):
         self.assertIn(f"]({shown})", readme)
         recording = ROOT / shown
         self.assertTrue(recording.is_file() and recording.read_bytes()[:6] in (b"GIF87a", b"GIF89a"), "the README shows a recording that is not there")
-        # It comes before the first example, and says it was recorded on recorded answers by a script that exists.
+        # It comes before the first example, and says how it was made: by a
+        # script that exists, asking a live model, and how to make it without one.
         self.assertLess(readme.index(shown), readme.index("```corvid"))
-        self.assertIn("recorded model answers", readme)
-        self.assertIn("scripts/record_board_demo.py", readme)
-        self.assertTrue((ROOT / "scripts/record_board_demo.py").is_file())
+        self.assertIn("asking a live model", readme)
+        self.assertIn("recorded answers", readme)
+        self.assertIn("scripts/record_board_film.py", readme)
+        self.assertTrue((ROOT / "scripts/record_board_film.py").is_file())
 
 
 if __name__ == "__main__":
