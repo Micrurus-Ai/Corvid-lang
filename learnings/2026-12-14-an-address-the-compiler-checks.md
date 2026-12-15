@@ -8,6 +8,8 @@ ui.redirect_page("en", "Saved", address_for("GET /search", body))   # after a sa
 address_for("GET /")                                                # a route that reads no query
 ```
 
-The route must be declared in the same file, be a `GET` with a fixed path, and the values must be its query record. Rename the route or a field of the record and the line is a compile error, never a dead link. Values are encoded for you.
+The route must be declared in the same file and be a `GET`, and what follows it must be what the route takes: the parts of its path in order, then its query record. Rename the route or a field of the record and the line is a compile error, never a dead link. Values are encoded for you.
 
-Not yet: a path with a part to fill in (`/notes/{id}`), a route declared in another module, and native builds. Each is refused with a message that says so.
+A path with parts to fill in takes them after the route: `address_for("GET /notes/{id}", note.id)` (added 2026-12-15).
+
+Not yet: a route declared in another module, and native builds. Each is refused with a message that says so.

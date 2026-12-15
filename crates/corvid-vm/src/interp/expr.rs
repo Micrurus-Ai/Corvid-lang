@@ -741,7 +741,7 @@ pub(super) fn eval_builtin_method(
         }
         RouteAddress => {
             let target = want_string(&recv, span)?;
-            super::form::address(&target, args.first(), types, span)
+            super::form::address(&target, &args, types, span)
         }
         ActionForm => {
             let path = want_string(&recv, span)?;

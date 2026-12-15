@@ -84,7 +84,9 @@ Why this and not `redirect_to`:
 - **One copy of the redirect document.** `redirect_to` answering a document would have needed that document a second time, in the runtime, beside `ui.redirect_page` in the standard library.
 - **Nothing is lost for slice 3.** A real `303` still needs the route to say "moved on" in a way the server can read; that is slice 3's design, and it will take an address made this way.
 
-Narrowed for now: the route is one this module declares, as `form_for`'s is; a path with a part to fill in (`/notes/{id}`) is refused; and a native build refuses `address_for` by name. The readiness list carries the widening with item 133.
+*Widened 2026-12-15:* a path with parts to fill in takes them after the route, in the order the path names them: `address_for("GET /notes/{id}", note.id)`. Each is checked against the type the path declares, and an empty part is refused when the address is made, since it would be the address of another page.
+
+Narrowed for now: the route is one this module declares, as `form_for`'s is; and a native build refuses `address_for` by name. The readiness list carries the widening with item 133.
 
 ## Non-scope
 

@@ -2515,7 +2515,7 @@ impl<'a> Lowerer<'a> {
                 }
                 // `address_for(target, values)`: the checker proved the
                 // route and that the values are its query.
-                Some(Binding::BuiltIn(BuiltIn::AddressFor)) if matches!(args.len(), 1 | 2) => {
+                Some(Binding::BuiltIn(BuiltIn::AddressFor)) if !args.is_empty() => {
                     return IrExprKind::BuiltinMethod {
                         kind: corvid_types::BuiltinMethodKind::RouteAddress,
                         receiver: Box::new(self.lower_expr(&args[0])),
