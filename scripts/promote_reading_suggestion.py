@@ -44,6 +44,10 @@ class Suggestion(HTMLParser):
             self.in_form = attrs.get("action") == "/save" and attrs.get("method", "").upper() == "POST"
         elif tag == "input" and self.in_form:
             name = attrs.get("name")
+            # The reserved token field every changing form carries is the
+            # server's, not part of the suggestion.
+            if name == "corvid_csrf":
+                return
             if name in self.fields:
                 raise ValueError("Duplicate suggestion field")
             self.fields[name] = attrs["value"]

@@ -311,6 +311,9 @@ def check_suggestions(url, provider, original, channel, http_only, regression_di
     preview = suggest()
     assert 'action="/save"' in preview and escape(title) in preview
     form = PreviewForm(preview)
+    # A form that changes something carries the reserved token field, which
+    # the page script fills; the form's own fields are the proposal's.
+    assert form.fields.pop("corvid_csrf", None) == "", form.fields
     assert form.action == "/save" and form.fields == {"shelf": "2", "title": title}
     first = provider.requests.get(timeout=2)
     second = provider.requests.get(timeout=2)
