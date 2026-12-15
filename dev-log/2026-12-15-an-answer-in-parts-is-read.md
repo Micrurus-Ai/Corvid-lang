@@ -15,6 +15,8 @@
 
 **Using all three tiers.** A model-layer fix: any prompt, on a page, in a route or called by an assistant, now works with a model that reasons first, through the same declaration.
 
-**Tested.** Unit tests: an answer in parts read as a typed answer and as text, through both adapters' reading; content that is neither refused by name.
+**Also here.** `scripts/try_board_with_a_live_model.py` refused to start unless a Claude, OpenAI or Gemini key was set. It now also takes the key of a server that speaks OpenAI's API, so the board can be tried with one.
+
+**Tested.** Unit tests: an answer in parts read as a typed answer and as text, through both adapters' reading; content that is neither refused by name. Live, the starter board through `corvid serve` with `openai-compat:https://api.mistral.ai/v1:mistral-large-latest`: 10 of 10 messages held, where before the fix every call failed. With `mistral-small-latest`, which answers with a plain string: 7 of 10 (it plans where it should move, twice, and once says nothing needs changing).
 
 **Not tested.** A streamed answer in parts against a live server; the shape of a streamed reasoning part is taken from the whole-answer shape.
