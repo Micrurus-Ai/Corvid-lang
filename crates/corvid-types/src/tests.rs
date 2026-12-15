@@ -9064,6 +9064,36 @@ fn an_unknown_method_names_the_type_and_suggests_the_method_meant() {
     assert!(hint.contains("unwrap_or(default).to_string()"), "{hint}");
 }
 
+/// A method written from another language's habit is not a misspelling,
+/// so no count of edits finds it: `len` is three edits from `length`. The
+/// error still names the method the type has.
+#[test]
+fn a_method_named_as_another_language_names_it_is_pointed_at_the_one_meant() {
+    let hint = |src: &str| {
+        let error = check(src).errors.into_iter().next().expect("an error");
+        assert_eq!(error.kind.code(), "E0240", "{}", error.kind.message());
+        error.kind.hint().unwrap_or_default()
+    };
+    let on_list = |call: &str| hint(&format!("agent main() -> Int:\n    xs: List<Int> = [1, 2]\n    y = xs.{call}\n    return 0\n"));
+    let on_text = |call: &str| hint(&format!("agent main() -> Int:\n    y = \"Corvid\".{call}\n    return 0\n"));
+    assert_eq!(on_list("len()"), "did you mean `length`?");
+    assert_eq!(on_list("count()"), "did you mean `length`?");
+    assert_eq!(on_list("push(3)"), "did you mean `append`?");
+    assert_eq!(on_list("includes(1)"), "did you mean `contains`?");
+    assert_eq!(on_list("reduce(0, 0)"), "did you mean `fold`?");
+    assert_eq!(on_text("len()"), "did you mean `length`?");
+    assert_eq!(on_text("toUpperCase()"), "did you mean `to_upper`?");
+    assert_eq!(on_text("strip()"), "did you mean `trim`?");
+    // The one builtin a name begins, when it begins no other.
+    assert_eq!(on_text("starts(\"C\")"), "did you mean `starts_with`?");
+    // Only a method the receiver has is named: an `Int` has no length.
+    let on_int = hint("agent main() -> Int:\n    n = 3\n    return n.len()\n");
+    assert!(!on_int.contains("length"), "{on_int}");
+    // A declared type's own method, misspelled.
+    let declared = hint("type Order:\n    total: Int\n\nextend Order:\n    agent doubled(order: Order) -> Int:\n        return order.total * 2\n\nagent main() -> Int:\n    return Order(2).dubled()\n");
+    assert_eq!(declared, "did you mean `doubled`?");
+}
+
 /// The method-name list `closest_builtin_method` searches is exactly the
 /// names `builtin_method` matches on.
 #[test]
