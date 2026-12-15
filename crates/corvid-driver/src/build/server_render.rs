@@ -83,7 +83,7 @@ tokio-stream = "0.1"
 pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool) -> String {
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
     // The routes the handler, a route runner, serves, by the position it
-    // reads (native route handlers NR-1). None: the handler is the
+    // reads. None: the handler is the
     // program's entry, run for every GET, as before routes ran natively.
     let routes = routes
         .iter()
@@ -137,7 +137,7 @@ const HANDLER: &str = "{handler}";
 // The program's routes, in the order its route runner numbers them: method,
 // path pattern, whether the answer is a page, and how its body is read
 // (`json`, `form`, or empty for none), whether it answers a stream, and
-// whether it `requires` a signed-in caller (native callers NC-2).
+// whether it `requires` a signed-in caller.
 const ROUTES: &[(&str, &str, bool, &str, bool, bool)] = &[{routes}];
 // The events a stream route answers with (`corvid_runtime::route_stream_events`).
 const STREAM_COMPLETED: &str = {stream_completed};
@@ -151,7 +151,7 @@ const BAD_REQUEST_EXIT: i32 = {bad_request_exit};
 const UNAUTHENTICATED_EXIT: i32 = {unauthenticated_exit};
 const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // Whether the program declares `identity`, so this server signs people in
-// through its runner (native callers NC-3), and the exit status of an
+// through its runner, and the exit status of an
 // answer envelope the runner printed: a sign-in answer, or a route's stop
 // on a limit the program declared, answered with that stop's own code.
 const SIGNS_IN: bool = {signs_in};
@@ -160,7 +160,7 @@ const ANSWER_EXIT: i32 = {answer_exit};
 // records its run: the run's id follows, returned in `Corvid-Run`.
 const RUN_LINE: &str = {run_line};
 // The start of the route runner's line on standard error that says its
-// answer is complete, with the answer's length (NR-5).
+// answer is complete, with the answer's length.
 const ANSWER_LINE: &str = {answer_line};
 // A failure's public answer is a fixed sentence (the mapping in
 // `corvid_driver::public_failure`, shared with `corvid serve`); the
@@ -300,7 +300,7 @@ async fn backend_middleware(
         );
     }}
     // A program with routes is checked by its routes' own policies, as under
-    // `corvid serve` (native callers NC-2); this token check guards only a
+    // `corvid serve`; this token check guards only a
     // program served by its entry agent.
     if ROUTES.is_empty() && !state.csrf_secret.is_empty() {{
         if let Err(reason) = verify_csrf(&method, request.headers(), &state.csrf_secret) {{
@@ -569,13 +569,12 @@ async fn handle_app(
     }}
     // A program with routes is served by them: the request is matched to
     // one, and its route runner gets the route, the path's segments and the
-    // query in its environment and the body on its standard input (native
-    // route handlers NR-1, NR-2). As under `corvid serve`, a path no route
+    // query in its environment and the body on its standard input. As under `corvid serve`, a path no route
     // declares is a 404 whatever its method, and only then is a method the
     // path does not declare a 405.
     let query = request.uri().query().unwrap_or("").to_string();
     // The program's sign-in routes, answered by its runner as `corvid
-    // serve` answers them (native callers NC-3).
+    // serve` answers them.
     if SIGNS_IN {{
         if let Some((route, provider, allowed)) = sign_in_route(&path) {{
             if method != allowed {{
@@ -646,7 +645,7 @@ async fn handle_app(
     }};
     // A signed-in route's credentials go to the runner on the first line of
     // its standard input, ahead of any body, never in its environment
-    // (native callers NC-2).
+    //.
     let body = match matched.as_ref().filter(|(index, _)| ROUTES[*index].5) {{
         Some(_) => {{
             let header = |name: &str| request_headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
@@ -658,7 +657,7 @@ async fn handle_app(
         None => body,
     }};
     // A route that answers a stream passes the runner's events on as they
-    // come (native route handlers NR-4).
+    // come.
     if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4) {{
         return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body)).await;
     }}
@@ -671,7 +670,7 @@ async fn handle_app(
         Err(err) => Err(HandlerError::Spawn(err.to_string())),
     }};
     // The run that served the request, when the program records its runs
-    // (native route handlers NR-3), named in `Corvid-Run` as `corvid serve`
+    //, named in `Corvid-Run` as `corvid serve`
     // names it, whatever the answer.
     let run = match &output {{
         Ok(out) => out.run.clone(),
@@ -744,8 +743,8 @@ async fn handle_app(
     response
 }}
 
-/// Answer a route whose handler returns a stream (native route handlers
-/// NR-4): the runner writes its Server-Sent Events, and they are passed on
+/// Answer a route whose handler returns a stream:
+/// the runner writes its Server-Sent Events, and they are passed on
 /// as they are written. The handler's time bounds the wait for the first
 /// event; after that the stream runs while the client reads, as under
 /// `corvid serve`. A client that leaves stops the runner. A runner that
@@ -1239,7 +1238,7 @@ type MatchedRequest = (usize, String, String, Option<Vec<u8>>);
 
 /// What one run of the handler serves: the program's entry agent (a
 /// program with no routes), a matched route, or a sign-in request, handed
-/// over on standard input (native callers NC-3).
+/// over on standard input.
 enum Run {{
     Entry,
     Route(MatchedRequest),
@@ -1330,7 +1329,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
             }}
             Ok(None) => {{
                 // The answer is complete while the run still ends, sending
-                // its trace (native route handlers NR-5): answer now.
+                // its trace: answer now.
                 let complete = *answered.lock().unwrap();
                 if let Some(length) = complete.filter(|length| stdout_seen.lock().unwrap().len() >= *length) {{
                     let stdout = String::from_utf8_lossy(&stdout_seen.lock().unwrap()[..length]).into_owned();
@@ -1580,7 +1579,7 @@ fn decode_nibble(byte: u8) -> Option<u8> {{
 fn validate_runtime_config() -> std::io::Result<()> {{
     // A signed-in route reads its sessions from the program's durable store
     // and checks tokens every runner shares: neither has a default
-    // (native callers NC-2).
+    //.
     if ROUTES.iter().any(|route| route.5) {{
         for (name, why) in [
             ("CORVID_SERVE_DATA_DIR", "the directory of the session store its signed-in routes read"),

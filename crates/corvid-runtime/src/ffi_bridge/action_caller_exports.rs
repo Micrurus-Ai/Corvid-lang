@@ -1,5 +1,5 @@
 //! The check a native action that takes a `Caller` makes on entry (shared
-//! actions B10, native callers NC-4a): the caller's roles and permissions
+//! actions): the caller's roles and permissions
 //! against the action's `requires`, by the comparison the interpreter makes
 //! on every call (`route_policy::missing_authority`). A caller without the
 //! authority stops the run with `insufficient_authority`, which a served

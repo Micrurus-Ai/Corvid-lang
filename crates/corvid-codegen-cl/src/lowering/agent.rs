@@ -663,7 +663,7 @@ pub(super) fn define_agent(
         }
         // An action that takes a `Caller` holds it against its `requires`
         // before anything else runs, as the interpreter checks every call
-        // (shared actions B10, native callers NC-4a).
+        // (shared actions).
         if let Some(policy) = runtime.action_policies.get(&agent.id) {
             for (i, p) in agent.params.iter().enumerate() {
                 if !corvid_types::action_input::is_caller(&p.ty) {
