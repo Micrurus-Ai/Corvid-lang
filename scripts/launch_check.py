@@ -205,6 +205,41 @@ def gate_front_page_claims(root: Path) -> Gate:
     return Gate(name, True, f"{len(claims) - rhetoric} claims name tests that exist; marked as rhetoric: {rhetoric}")
 
 
+WORKS_TODAY = "docs/reference/what-works-today.md"
+# What a row of that page may say an area is today.
+STANDINGS = ("Works", "Preview", "Not yet")
+
+
+def gate_what_works_today(root: Path) -> Gate:
+    """Each row of the page that says what works names its standing and
+    a test that exists. A row for something not built has no test to
+    name, so it says `not built:` and where that was decided."""
+    name = "every line of what works today has evidence"
+    page = root / WORKS_TODAY
+    if not page.is_file():
+        return Gate(name, False, f"{WORKS_TODAY} does not exist, so nothing was checked")
+    rows = [row for row in table_rows(page.read_text(encoding="utf-8").splitlines()) if len(row) == 4]
+    if not rows:
+        return Gate(name, False, f"{WORKS_TODAY} has no table of four columns, so nothing was checked")
+    problems = []
+    for area, today, _, evidence in rows:
+        if not today.startswith(STANDINGS):
+            problems.append(f"`{today}` does not start with one of {', '.join(STANDINGS)}, for: {area}")
+        if evidence.startswith("not built:"):
+            if not today.startswith("Not yet"):
+                problems.append(f"marked not built but its standing is `{today}`, for: {area}")
+            elif not evidence[len("not built:") :].strip():
+                problems.append(f"marked not built with no word on where that was decided, for: {area}")
+            continue
+        problem = "marked rhetoric, which a line about what works cannot be" if evidence.startswith("rhetoric:") else evidence_problem(root, evidence)
+        if problem:
+            problems.append(f"{problem}, for: {area}")
+    if problems:
+        return Gate(name, False, f"{len(problems)} problems in {len(rows)} rows:\n" + "\n".join(problems))
+    built = sum(1 for row in rows if not row[3].startswith("not built:"))
+    return Gate(name, True, f"{built} rows name tests that exist; marked not built: {len(rows) - built}")
+
+
 PLAYGROUND_BROWSER_TEST = "web/playground/test"
 # The longest one step of the playground gate may take. The build is the
 # slowest, a few minutes from nothing. A step that passes this is hung.
@@ -269,6 +304,7 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
             skip_tests,
         ),
         gate_front_page_claims(root),
+        gate_what_works_today(root),
         # Waived for 0.2.2 by the owner (2026-12-11) while the playground
         # was not built; held from the release after it.
         gate_playground(root, skip_tests),
@@ -282,7 +318,7 @@ def run_on_a_pull_request(root: Path) -> list[Gate]:
     that run tests are CI jobs already, and the ones about the state of
     the release (open wrong results, the playground) are not a pull
     request's to pass."""
-    return [gate_pages_in_the_test(root), gate_front_page_claims(root)]
+    return [gate_pages_in_the_test(root), gate_front_page_claims(root), gate_what_works_today(root)]
 
 
 def report(gates: list[Gate]) -> str:
