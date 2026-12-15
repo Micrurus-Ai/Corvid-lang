@@ -665,8 +665,9 @@ pub(super) fn define_agent(
         // before anything else runs, as the interpreter checks every call
         // (shared actions).
         if let Some(policy) = runtime.action_policies.get(&agent.id) {
+            let callers = runtime.caller_params.get(&agent.id).cloned().unwrap_or_default();
             for (i, p) in agent.params.iter().enumerate() {
-                if !corvid_types::action_input::is_caller(&p.ty) {
+                if !callers.contains(&i) {
                     continue;
                 }
                 let block_arg = builder.block_params(entry)[i];

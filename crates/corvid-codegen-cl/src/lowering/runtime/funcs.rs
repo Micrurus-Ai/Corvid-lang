@@ -341,6 +341,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
     pub action_check_caller: FuncId,
     /// Whether the agent being lowered has its spans in the root file,
+    /// Each agent's caller parameters, by position, read from the program
+    /// as checked: by the time an agent is lowered a `Caller` is a record
+    /// like any other, so its type no longer says so.
+    pub caller_params: HashMap<DefId, Vec<usize>>,
     /// so a line can be read from `line_starts`.
     pub line_known: std::cell::Cell<bool>,
     /// `corvid_library_arithmetic_failed(kind)`.
