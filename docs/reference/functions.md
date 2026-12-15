@@ -538,6 +538,7 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 - `calc badge(label: String) -> View`
 - `calc tag(label: String, tone: String) -> View`
 - `calc detail(value: String) -> View`
+- `calc outcome(headline: String, particulars: List<String>) -> View`
 - `calc initials(name: String) -> String`
 - `calc avatar(name: String) -> View`
 - `calc abbreviation(label: String, expansion: String) -> View`

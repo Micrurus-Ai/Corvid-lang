@@ -101,6 +101,10 @@ section section p { color: var(--faint); font-size: .75rem; margin-bottom: .375r
 nav, aside { margin: 0 0 1.5rem; }
 
 ul, ol { margin: 0 0 1rem; padding-left: 1.25rem; }
+/* What was just done: a few words, and the particulars quietly under them. */
+[data-corvid-outcome] { display: flex; flex-direction: column; gap: .1875rem; margin: 0 0 .75rem; }
+[data-corvid-outcome] > strong { color: var(--ink); font-size: .9375rem; font-weight: 600; letter-spacing: -.012em; margin-bottom: .1875rem; }
+[data-corvid-outcome] > span { color: var(--soft); font-size: .8125rem; line-height: 1.45; }
 li { margin: .25rem 0; }
 dl { margin: 0 0 1rem; }
 dt { color: var(--faint); font-size: .75rem; }

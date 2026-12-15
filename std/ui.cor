@@ -67,6 +67,14 @@ public calc tag(label: String, tone: String) -> View:
 public calc detail(value: String) -> View:
     return View("<small>" + escaped(value) + "</small>")
 
+# What was just done, said in a few words, with the particulars under it:
+# "Moved 4 cards", then a line for each place they went.
+public calc outcome(headline: String, particulars: List<String>) -> View:
+    lines = "<strong>" + escaped(headline) + "</strong>"
+    for particular in particulars:
+        lines = lines + "<span>" + escaped(particular) + "</span>"
+    return View("<div data-corvid-outcome>" + lines + "</div>")
+
 # The first letters of a name's first two words: "Ada Reyes" is "AR".
 public calc initials(name: String) -> String:
     letters = ""

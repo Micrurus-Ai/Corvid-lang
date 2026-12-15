@@ -130,22 +130,24 @@ fn the_assistant_moves_the_selected_card_through_the_buttons_action() {
     for title in ["Choose a name and a sender address", "Write the first issue", "Build the sign-up page", "Invite the first fifty readers", "Book the venue"] {
         assert!(!before.contains(title) && eves_board.contains(title), "`{title}` in:\n{eves_board}");
     }
-    assert!(eves_board.contains("Assistant: Added &quot;Book the venue&quot;."), "{eves_board}");
+    // The reply leads with what was done, and the particulars are under it.
+    assert!(eves_board.contains("<div data-corvid-outcome><strong>Added 1 card</strong><span>Book the venue</span></div>"), "{eves_board}");
     assert!(before.contains("In progress, position 1"), "the card starts in progress: {before}");
 
     // With nothing selected and no card named, there is nothing to move.
     assert_eq!(nothing_selected.0, 303, "{nothing_selected:?}");
-    assert!(eves_page.contains("Assistant: Say which cards to move, or select one first."), "{eves_page}");
+    assert!(eves_page.contains("<strong>Say which cards to move, or select one first.</strong>"), "{eves_page}");
 
     // The model's typed step moves the selected card, and the page says so.
     assert_eq!(asked.0, 303, "{asked:?}");
-    assert!(after.contains("Assistant: Moved &quot;Review the changes&quot; to Done."), "{after}");
+    assert!(after.contains("<strong>Moved 1 card</strong><span>Done: Review the changes</span>"), "{after}");
+    assert!(!after.contains("Assistant:"), "the reply's place says who is speaking: {after}");
     assert!(after.contains("Done, position 1") && !after.contains("In progress, position 1"), "{after}");
 
     // The card is now another card as data, so nobody recorded an answer
     // for it: the reply says so and nothing moves.
     assert_eq!(again.0, 303, "{again:?}");
-    assert!(after_again.contains("Assistant: The assistant could not answer that."), "{after_again}");
+    assert!(after_again.contains("<strong>The assistant could not answer that."), "{after_again}");
     assert!(after_again.contains("Done, position 1"), "{after_again}");
 
     // Asking is an editor's.
