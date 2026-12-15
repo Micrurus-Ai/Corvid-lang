@@ -28,6 +28,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import measure_actions_against_screenshots as board_harness  # noqa: E402
+import write_board_starter_answers as starter_answers  # noqa: E402
 
 SEEDED = "Review the changes"
 
@@ -93,8 +94,18 @@ def try_board(cli: Path, model: str) -> list[tuple[str, str, bool, str]]:
             def added(before: dict, after: dict) -> list[str]:
                 return [title for title in after if title not in before]
 
-            step("Plan the launch of a weekly newsletter", "three to five new cards, all Planned",
-                 lambda before, after, reply: 3 <= len(added(before, after)) <= 6 and all(after[title] == "Planned" for title in added(before, after)))
+            planned: list[str] = []
+
+            def a_plan(before: dict, after: dict, reply: str) -> bool:
+                planned.extend(added(before, after))
+                return 3 <= len(planned) <= 6 and all(after[title] == "Planned" for title in planned)
+
+            step("Plan the launch of a weekly newsletter", "three to five new cards, all Planned", a_plan)
+            # Cards said by where they stand, not by name: the seeded card heads
+            # the Planned column and the planned ones follow it in order.
+            step(starter_answers.BY_PLACE, "`Plan the release` is in Done, the first two planned cards are in InProgress and the third is in Done, and no card was added",
+                 lambda before, after, reply: len(planned) >= 3 and len(after) == len(before) and after.get("Plan the release") == "Done"
+                 and after.get(planned[0]) == "InProgress" and after.get(planned[1]) == "InProgress" and after.get(planned[2]) == "Done")
             step("Add a card to book the venue", "one new card whose title mentions the venue",
                  lambda before, after, reply: len(added(before, after)) == 1 and "venue" in added(before, after)[0].lower())
             step("please add: send the invoices on friday", "one new card about invoices",
