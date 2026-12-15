@@ -15,12 +15,14 @@
 //!   sets the execution.
 //!
 //! `GET /__activity` and `GET /__activity/<id>` answer the person's own
-//! records, checked afresh through their session.
+//! records, checked afresh through their session. The answers themselves
+//! are `corvid_runtime::activity_feed`'s, which a built server gives too.
 
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use corvid_runtime::activity_feed::{self, FeedAnswer, ListQuery};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use corvid_driver::RunError;
@@ -137,8 +139,8 @@ pub(super) async fn undo(State(state): State<Arc<ServeState>>, Path(id): Path<St
     let (tenant, actor) = (enforced.actor.tenant_id.clone(), enforced.actor.id.clone());
     let entry = match state.activity.get(&id, &tenant, &actor) {
         Ok(Some(entry)) => entry,
-        Ok(None) => return private((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "unknown_activity" }))).into_response()),
-        Err(error) => return store_failure(error),
+        Ok(None) => return feed_response(activity_feed::unknown_activity()),
+        Err(error) => return feed_response(activity_feed::store_failure(error)),
     };
     let not_undoable = |detail: &str| {
         private((StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": "not_undoable", "detail": detail }))).into_response())
@@ -157,17 +159,13 @@ pub(super) async fn undo(State(state): State<Arc<ServeState>>, Path(id): Path<St
     }
     let changes = match state.activity.changes(&id) {
         Ok(changes) => changes,
-        Err(error) => return store_failure(error),
+        Err(error) => return feed_response(activity_feed::store_failure(error)),
     };
     let at_ms = super::epoch_ms();
     match corvid_vm::undo_changes(&state.ir, &state.runtime, &changes).await {
         Ok(corvid_vm::UndoOutcome::Undone) => {
             logged(state.activity.set_undo(&id, &serde_json::json!({ "status": "undone", "by": actor, "at_ms": at_ms })));
-            match state.activity.get(&id, &tenant, &actor) {
-                Ok(Some(entry)) => private(Json(entry).into_response()),
-                Ok(None) => private((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "unknown_activity" }))).into_response()),
-                Err(error) => store_failure(error),
-            }
+            feed_response(activity_feed::get(&state.activity, &tenant, &actor, &id))
         }
         Ok(corvid_vm::UndoOutcome::Conflict(current)) => {
             logged(state.activity.set_undo(&id, &serde_json::json!({ "status": "conflict", "at_ms": at_ms, "current": current })));
@@ -205,33 +203,27 @@ fn execution_of(state: &ServeState, agent: &str, outcome: &Result<Value, RunErro
         Ok(value) => {
             let reply = super::reply_encoding(state, agent);
             let encoded = reply.encode(value, &reply.ty).unwrap_or_else(|reason| serde_json::json!({ "public": reason }));
-            match value {
-                // The declared error alone, in the shape the action's own
-                // reply carries it.
-                Value::ResultErr(_) => Execution::Failed { at_ms, error: encoded.get("err").cloned().unwrap_or(encoded) },
-                _ => Execution::Succeeded { at_ms, result: encoded },
-            }
+            Execution::answered(encoded, matches!(value, Value::ResultErr(_)), at_ms)
         }
-        Err(error) => Execution::Failed { at_ms, error: serde_json::json!({ "public": super::public_failure::public_failure(error).detail }) },
+        Err(error) => Execution::failed_to_answer(&super::public_failure::public_failure(error).detail, at_ms),
     }
 }
 
-#[derive(serde::Deserialize)]
-pub(super) struct ListQuery {
-    limit: Option<usize>,
-    before: Option<String>,
-}
-
 /// `GET /__activity`: the signed-in person's own calls, newest first.
-pub(super) async fn list(State(state): State<Arc<ServeState>>, Query(query): Query<ListQuery>, headers: HeaderMap) -> Response {
+pub(super) async fn list(State(state): State<Arc<ServeState>>, RawQuery(query): RawQuery, headers: HeaderMap) -> Response {
     let enforced = match signed_in(&state, &headers, "/__activity") {
         Ok(enforced) => enforced,
         Err(refused) => return refused,
     };
-    match state.activity.list(&enforced.actor.tenant_id, &enforced.actor.id, query.limit.unwrap_or(50), query.before.as_deref()) {
-        Ok(entries) => private(Json(serde_json::json!({ "activity": entries })).into_response()),
-        Err(error) => store_failure(error),
-    }
+    let given = match crate::request_text::urlencoded_values(query.as_deref().unwrap_or("")) {
+        Ok(given) => given,
+        Err(problem) => return feed_response(FeedAnswer { status: 400, body: serde_json::json!({ "error": "invalid_query", "detail": problem }) }),
+    };
+    let query = match ListQuery::from_values(&given) {
+        Ok(query) => query,
+        Err(refused) => return feed_response(refused),
+    };
+    feed_response(activity_feed::list(&state.activity, &enforced.actor.tenant_id, &enforced.actor.id, &query))
 }
 
 /// `GET /__activity/<id>`: one of the person's own calls; anyone else's is
@@ -241,25 +233,22 @@ pub(super) async fn get(State(state): State<Arc<ServeState>>, Path(id): Path<Str
         Ok(enforced) => enforced,
         Err(refused) => return refused,
     };
-    match state.activity.get(&id, &enforced.actor.tenant_id, &enforced.actor.id) {
-        Ok(Some(entry)) => private(Json(entry).into_response()),
-        Ok(None) => private((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "unknown_activity" }))).into_response()),
-        Err(error) => store_failure(error),
-    }
+    feed_response(activity_feed::get(&state.activity, &enforced.actor.tenant_id, &enforced.actor.id, &id))
 }
 
 fn signed_in(state: &ServeState, headers: &HeaderMap, path: &str) -> Result<EnforcedRouteActor, Response> {
     super::enforce_route_policy(state, &super::assistant_endpoint::signed_in(), HttpMethod::Get, path, headers)
 }
 
-fn private(mut response: Response) -> Response {
-    response.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
-    response
+/// A feed answer as this server's response.
+fn feed_response(answer: FeedAnswer) -> Response {
+    let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    private((status, Json(answer.body)).into_response())
 }
 
-fn store_failure(error: corvid_runtime::RuntimeError) -> Response {
-    eprintln!("corvid serve: the activity store failed: {error}");
-    private((StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "activity_unavailable" }))).into_response())
+fn private(mut response: Response) -> Response {
+    response.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static(activity_feed::CACHE_CONTROL));
+    response
 }
 
 fn logged<T>(result: Result<T, corvid_runtime::RuntimeError>) -> Option<T> {

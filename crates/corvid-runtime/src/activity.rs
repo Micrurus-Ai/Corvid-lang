@@ -91,6 +91,25 @@ pub enum Execution {
     Refused { at_ms: u64, reason: String },
 }
 
+impl Execution {
+    /// What a run that answered did: `reply` is the action's answer in its
+    /// public JSON form. An answer that is the action's declared error is a
+    /// failure, kept as that error alone, in the shape the reply carries it.
+    pub fn answered(reply: serde_json::Value, declared_error: bool, at_ms: u64) -> Self {
+        if declared_error {
+            Execution::Failed { at_ms, error: reply.get("err").cloned().unwrap_or(reply) }
+        } else {
+            Execution::Succeeded { at_ms, result: reply }
+        }
+    }
+
+    /// A run that did not answer: `detail` is the sentence the caller was
+    /// given for it, never the failure's own words.
+    pub fn failed_to_answer(detail: &str, at_ms: u64) -> Self {
+        Execution::Failed { at_ms, error: serde_json::json!({ "public": detail }) }
+    }
+}
+
 /// One call's whole record, as the person reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ActivityEntry {

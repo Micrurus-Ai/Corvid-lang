@@ -30,6 +30,7 @@
 
 pub mod abi;
 pub mod activity;
+pub mod activity_feed;
 pub mod adversarial;
 pub mod conversation;
 pub mod prompt_stream;
