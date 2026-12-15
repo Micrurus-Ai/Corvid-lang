@@ -117,7 +117,7 @@ def gate_cargo_test(name: str, arguments: list[str], skip: bool) -> Gate:
 
 
 CLAIMS = "docs/launch/front-page-claims.md"
-WHY_HEADING = "## Why developers choose Corvid"
+WHY_HEADING = "## What you get"
 TABLE_HEADING = "## The same feature, two ways"
 
 # Where one sentence ends and the next begins: after a full stop, before a
@@ -143,8 +143,8 @@ def table_rows(lines: list[str]) -> list[list[str]]:
 
 
 def front_page_claims(readme: str) -> list[str]:
-    """What the front page claims: each sentence under "Why developers
-    choose Corvid" after its paragraph's bold lead, and each row of the
+    """What the front page claims: each sentence under "What you get"
+    after its paragraph's bold lead, and each row of the
     comparison table as `Label: what Corvid does`."""
     claims: list[str] = []
     for line in section(readme, WHY_HEADING):
@@ -245,21 +245,27 @@ BOARD_LINE_COUNTER = "benches/comparisons/board_composer/count_lines.py"
 EXCERPT_FENCE = "```corvid-fragment"
 
 
-def counted_lines(root: Path, path: Path) -> int:
-    """The lines of a Corvid file by the one rule the comparison with
-    TypeScript counts by, taken from that script so there is one rule."""
+def board_line_counter(root: Path):
+    """The script the comparison with TypeScript counts by, loaded so
+    there is one rule for what a line is."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("board_line_counter", root / BOARD_LINE_COUNTER)
     counter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(counter)
-    return counter.counted(path, "#")
+    return counter
+
+
+USUAL_WAY = re.compile(r"(\d+) lines of TypeScript in (\w+) files")
+NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
 
 
 def gate_front_page_excerpt(root: Path) -> Gate:
     """The front page shows part of the board starter "as it is written".
     Every line it shows is a line of the starter, in the starter's order,
-    and the length it gives for the whole file is the file's length."""
+    and the length it gives for the whole file is the file's length. Where
+    it gives the length of the same feature in TypeScript, that is the
+    counted length too."""
     name = "the front page's excerpt of the board is the board's own code"
     readme = (root / "README.md").read_text(encoding="utf-8").splitlines()
     board = root / BOARD
@@ -284,9 +290,20 @@ def gate_front_page_excerpt(root: Path) -> Gate:
     said = [int(found.group(1)) for found in said if found]
     if not said:
         return Gate(name, False, f"README.md links {BOARD} with no `is N lines` beside it, so its length was not checked")
-    length = counted_lines(root, board)
+    counter = board_line_counter(root)
+    length = counter.counted(board, "#")
     if said[0] != length:
         return Gate(name, False, f"README.md says the board is {said[0]} lines; {BOARD_LINE_COUNTER} counts {length}")
+    usual = USUAL_WAY.search("\n".join(readme))
+    if usual:
+        files = [root / BOARD_LINE_COUNTER.rsplit("/", 1)[0] / "typescript" / name for name in counter.USUAL]
+        missing = [str(path.relative_to(root)) for path in files if not path.is_file()]
+        if missing:
+            return Gate(name, False, f"the TypeScript the README counts is not all there: {', '.join(missing)}")
+        lines = sum(counter.counted(path, "//") for path in files)
+        in_words = NUMBER_WORDS[len(files)] if len(files) < len(NUMBER_WORDS) else str(len(files))
+        if (int(usual.group(1)), usual.group(2)) != (lines, in_words):
+            return Gate(name, False, f"README.md says {usual.group(0)}; {BOARD_LINE_COUNTER} counts {lines} lines in {in_words} files")
     return Gate(name, True, f"{len(shown)} lines shown, each in the starter in order; {length} lines in all")
 
 

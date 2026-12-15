@@ -93,7 +93,7 @@ class PagesInTheTest(unittest.TestCase):
 
 FRONT_PAGE = """# Corvid
 
-## Why developers choose Corvid
+## What you get
 
 **AI is part of the language.** A prompt is a typed function. Ask for a `Priority` and you get one.
 
@@ -289,6 +289,23 @@ class FrontPageExcerpt(unittest.TestCase):
             gate = launch_check.gate_front_page_excerpt(with_the_board(front_page(), excerpt=excerpt))
             self.assertFalse(gate.passed)
             self.assertIn(said, gate.detail)
+
+    def test_the_length_given_for_the_usual_way_is_the_counted_length(self):
+        def board_with(said: str) -> Path:
+            root = with_the_board(front_page(), excerpt=EXCERPT + f"\nThe usual way is {said}.\n")
+            counter = launch_check.board_line_counter(root)
+            for name in counter.USUAL:
+                path = root / "benches/comparisons/board_composer/typescript" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("// a comment does not count\nexport const one = 1;\nexport const two = 2;\n", encoding="utf-8")
+            return root
+
+        gate = launch_check.gate_front_page_excerpt(board_with("14 lines of TypeScript in seven files"))
+        self.assertTrue(gate.passed, gate.detail)
+        for said in ("15 lines of TypeScript in seven files", "14 lines of TypeScript in six files"):
+            gate = launch_check.gate_front_page_excerpt(board_with(said))
+            self.assertFalse(gate.passed)
+            self.assertIn("counts 14 lines in seven files", gate.detail)
 
 
 class OnAPullRequest(unittest.TestCase):
