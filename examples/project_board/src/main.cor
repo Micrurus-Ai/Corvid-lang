@@ -195,28 +195,45 @@ prompt next_step(message: String, board: BoardScreen) -> Step:
     Say a short reply only when there is nothing to change on the board.
     """
 
-agent moved(card: Card, to: Column) -> String:
+calc counted(count: Int, thing: String) -> String:
+    if count == 1:
+        return "1 " + thing
+    return count.to_string() + " " + thing + "s"
+
+agent moved(card: Card, to: Column) -> Option<String>:
     return match move_card(MoveCard(card.id, to, card.position, card.revision)):
-        Ok(now) -> "Moved \"" + now.title + "\" to " + column_label(now.column) + "."
-        Err(conflict) -> "That card changed before it could be moved. Ask again."
+        Ok(now) -> Some(now.title)
+        Err(conflict) -> None
 
 agent planned(goal: String) -> String:
     return match plan_goal(Goal(goal)):
-        Ok(cards) -> "Planned \"" + goal + "\" into " + cards.length().to_string() + " cards."
+        Ok(cards) -> "Planned " + counted(cards.length(), "card") + "\n" + goal
         Err(why) -> why
 
-agent moved_card(move: CardMove) -> String:
+agent moved_card(move: CardMove) -> Option<String>:
     return match Card.get(move.card):
         Some(card) -> moved(card, move.to)
-        None -> "There is no card " + move.card.to_string() + "."
+        None -> None
 
+# What was done first, then where each card went: one line for a column.
 agent moved_cards(moves: List<CardMove>) -> String:
     if moves.length() == 0:
         return "Say which cards to move, or select one first."
-    said = ""
-    for move in moves:
-        said = said + moved_card(move) + " "
-    return said.trim()
+    lines: List<String> = []
+    done = 0
+    for column in [Planned, InProgress, Done]:
+        titles: List<String> = []
+        for move in moves:
+            if move.to == column:
+                title = moved_card(move).unwrap_or("")
+                if title != "":
+                    titles.append(title)
+        if titles.length() > 0:
+            done = done + titles.length()
+            lines.append(column_label(column) + ": " + titles.join(", "))
+    if done < moves.length():
+        lines.append(counted(moves.length() - done, "card") + " could not be moved. Ask again.")
+    return "Moved " + counted(done, "card") + "\n" + lines.join("\n")
 
 calc no_answer() -> String:
     return "The assistant could not answer that. Set a provider key and `answers = \"live\"` in corvid.toml to ask anything."
@@ -224,7 +241,7 @@ calc no_answer() -> String:
 agent carried_out(step: Option<Step>) -> String:
     return match step:
         Some(Plan(goal)) -> planned(goal)
-        Some(Add(card)) -> "Added \"" + add_card(card).title + "\"."
+        Some(Add(card)) -> "Added 1 card\n" + add_card(card).title
         Some(Move(moves)) -> moved_cards(moves)
         Some(Say(text)) -> text
         None -> no_answer()
@@ -243,8 +260,8 @@ action ask(new: Ask, by: Caller) -> String requires permission("board.edit"):
 
 calc last_reply(reply: Option<Reply>) -> String:
     return match reply:
-        Some(said) -> "Assistant: " + said.text
-        None -> ""
+        Some(said) -> said.text
+        None -> "Write a goal to plan, a card to add, or which cards to move where."
 
 agent board_page(by: Caller) -> String:
     screen = read_board(by)
@@ -260,10 +277,8 @@ agent board_page(by: Caller) -> String:
     panel: List<View> = []
     if by.permissions.contains("board.edit"):
         composer = View(form_for(ask, "Send"))
-        said = last_reply(Reply.get(by.id))
-        if said == "":
-            said = "Write a goal to plan, a card to add, or which cards to move where."
-        panel.append(ui.stack([composer, ui.text(said)]))
+        said = last_reply(Reply.get(by.id)).split("\n")
+        panel.append(ui.stack([composer, ui.outcome(said.first().unwrap_or(""), said.slice(1, said.length()))]))
     panel.append(ui.activity_history("Activity"))
     board = ui.side_panel("Ask the board, and what was done", panel, [ui.card_columns(columns)])
     parts = [ui.h1("Project board"), ui.text("Tell the board what changed, or drag a card to its column."), board]
