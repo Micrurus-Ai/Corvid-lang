@@ -63,7 +63,7 @@ export function openAiModel(client: OpenAI, name: string): Model {
 
   return {
     async plan(goal) {
-      const prompt = `Break this goal into three to six tasks. Give each a short title of a few words: ${JSON.stringify(goal)}`;
+      const prompt = `Break this goal into three to five tasks. Give each a short title of a few words: ${JSON.stringify(goal)}`;
       return plannedCards.parse(await answer(prompt, "planned_cards", plannedCardsSchema)).tasks;
     },
     async nextStep(message, selected) {

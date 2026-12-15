@@ -77,7 +77,7 @@ type Goal:
 
 prompt plan(goal: String) -> List<NewCard>:
     """
-    Break this goal into three to six tasks. Give each a short title of a few words,
+    Break this goal into three to five tasks. Give each a short title of a few words,
     a label (Feature, Fix, Chore or Research) and an estimate in points from 1 to 13: {goal}
     """
 
@@ -263,10 +263,10 @@ agent board_page(by: Caller) -> String:
         said = last_reply(Reply.get(by.id))
         if said == "":
             said = "Write a goal to plan, a card to add, or which cards to move where."
-        panel.append(ui.section("composer", "Ask the board", [ui.stack([composer, ui.text(said)])]))
+        panel.append(ui.stack([composer, ui.text(said)]))
     panel.append(ui.activity_history("Activity"))
     board = ui.side_panel("Ask the board, and what was done", panel, [ui.card_columns(columns)])
-    parts = [ui.h1("Project board"), ui.text("Drag a card to a column or use its move buttons."), board]
+    parts = [ui.h1("Project board"), ui.text("Tell the board what changed, or drag a card to its column."), board]
     return ui.page_in_language("en", "Project board", parts)
 
 traces: none

@@ -93,7 +93,7 @@ def try_board(cli: Path, model: str) -> list[tuple[str, str, bool, str]]:
             def added(before: dict, after: dict) -> list[str]:
                 return [title for title in after if title not in before]
 
-            step("Plan the launch of a weekly newsletter", "three to six new cards, all Planned",
+            step("Plan the launch of a weekly newsletter", "three to five new cards, all Planned",
                  lambda before, after, reply: 3 <= len(added(before, after)) <= 6 and all(after[title] == "Planned" for title in added(before, after)))
             step("Add a card to book the venue", "one new card whose title mentions the venue",
                  lambda before, after, reply: len(added(before, after)) == 1 and "venue" in added(before, after)[0].lower())
