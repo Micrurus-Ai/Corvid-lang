@@ -76,7 +76,7 @@ fn declared_look_values(document: &str) -> Result<String, String> {
                 };
                 let luminance = 0.2126 * light(red) + 0.7152 * light(green) + 0.0722 * light(blue);
                 let on_it = if luminance > 0.179 { "#111113" } else { "#ffffff" };
-                let colour = format!("#{red:02x}{green:02x}{blue:02x}");
+                let colour = format!("#{}", corvid_hex::encode(&[red, green, blue]));
                 rules.push_str(&format!("--accent:{colour};--solid:{colour};--on-solid:{on_it};--ring:rgba({red},{green},{blue},.32);"));
             }
             "corners" => {
@@ -110,8 +110,8 @@ fn hex_colour(text: &str) -> Option<[u8; 3]> {
         6 => digits.to_string(),
         _ => return None,
     };
-    let channel = |at: usize| u8::from_str_radix(&full[at..at + 2], 16).ok();
-    Some([channel(0)?, channel(2)?, channel(4)?])
+    // The one hex reader the workspace has; it takes either case.
+    <[u8; 3]>::try_from(corvid_hex::decode(&full).ok()?).ok()
 }
 
 #[derive(Default)]
