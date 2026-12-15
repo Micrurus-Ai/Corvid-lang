@@ -26,6 +26,7 @@ pub mod connectors;
 pub mod contract;
 pub mod deploy;
 pub mod generate;
+pub(crate) mod help_groups;
 pub mod jobs;
 pub mod migrate;
 pub mod observe;
