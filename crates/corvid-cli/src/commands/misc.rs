@@ -61,23 +61,38 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
             include_str!("../../../../examples/project_board/answers/next_step.jsonl"),
         )?;
     }
-    println!("created new Corvid project at `{}`", root.display());
+    // A board is left ready to serve: its local database made from its
+    // own migrations, and its two cards added. If that fails the project
+    // is still there, and the steps to run by hand are printed.
+    let prepared = if board { Some(super::board_setup::prepare(&root)) } else { None };
+    match &prepared {
+        Some(Ok(())) => println!("created new Corvid project at `{}`, with its local database and two cards to start with", root.display()),
+        Some(Err(why)) => {
+            println!("created new Corvid project at `{}`", root.display());
+            println!("\nIts database and starting cards were not set up: {why}");
+        }
+        None => println!("created new Corvid project at `{}`", root.display()),
+    }
     println!("\nNext steps:");
     println!("  cd {name}");
-    println!("  corvid check");
     if board {
         // Each line is a command that works as printed on this computer
         // with no account anywhere: the board needs someone signed in,
         // and `--dev-sign-in` is the sign-in that needs no provider.
-        println!("  corvid migrate up");
-        println!("  corvid run src/main.cor --target interp");
+        if matches!(prepared, Some(Err(_))) {
+            for step in super::board_setup::STEPS {
+                println!("  corvid {}", step.join(" "));
+            }
+        }
         println!("  corvid serve --dev-sign-in");
         println!("
-Then open http://127.0.0.1:8080/auth/dev, type a name and tick `editor`.");
+Then open http://127.0.0.1:8080 and, on the sign-in page, tick `editor`.");
     } else if web {
+        println!("  corvid check");
         println!("  corvid test src/main.cor");
         println!("  corvid serve src/main.cor --listen 127.0.0.1:8080");
     } else {
+        println!("  corvid check");
         println!("  corvid run");
     }
     println!();

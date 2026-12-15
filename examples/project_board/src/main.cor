@@ -292,6 +292,8 @@ server project_board:
 
 # Running the example once gives the board its first cards. Existing work is kept.
 agent main() -> String:
+    if Card.all().count() > 0:
+        return "The board already has its cards."
     atomic:
         first = Card.add("Plan the release", Chore, 2, "Ada Reyes", Planned, 0)
         second = Card.add("Review the changes", Fix, 3, "Sam Park", InProgress, 1)
