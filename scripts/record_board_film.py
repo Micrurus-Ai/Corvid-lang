@@ -380,7 +380,35 @@ class Film:
                 placed,
             )
             self.draw()
+        self.land()
+
+    def land(self) -> None:
+        """The journey is over: the copies go, and the cards themselves are shown where they are."""
         self.inside.evaluate("() => { document.querySelectorAll('[data-film-travelling]').forEach(c => c.remove()); document.querySelectorAll('[data-film-home]').forEach(home => { home.style.visibility = ''; delete home.dataset.filmHome; }); }")
+
+    def carry(self, title: str, start: list[float], end: list[float], seconds: float = 1.1) -> None:
+        """A person drags a card: its copy goes from where it was to where it is, held by the pointer the whole way, and is set down."""
+        copy = self.app.locator("[data-film-travelling]")
+        held = copy.bounding_box()
+        grip = (self.state["cursorX"] - held["x"], self.state["cursorY"] - held["y"])
+        steps = max(1, round(seconds * self.fps))
+        for step in range(0, steps + 1):
+            t = ease(step / steps)
+            # Lifted as it is picked up, held up while it is carried, and lowered as it is set down.
+            lifted = min(1.0, step / max(1, steps * 0.15), (steps - step) / max(1, steps * 0.15))
+            self.inside.evaluate(
+                """([x, y, l]) => {
+                    const copy = document.querySelector('[data-film-travelling]');
+                    copy.style.left = x + 'px'; copy.style.top = y + 'px';
+                    copy.style.transform = `scale(${1 + l * 0.03}) rotate(${l * 1.2}deg)`;
+                    copy.style.boxShadow = `0 ${4 + l * 20}px ${10 + l * 36}px rgba(0,0,0,${0.06 + l * 0.16})`;
+                }""",
+                [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, lifted],
+            )
+            now = copy.bounding_box()
+            self.state.update(cursorX=now["x"] + grip[0], cursorY=now["y"] + grip[1])
+            self.draw()
+        self.land()
 
     def settle(self) -> None:
         """Wait until no request is under way and the application's page has stopped changing; no frame is drawn meanwhile."""
@@ -694,7 +722,21 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
                 film.still(out / "taken.png")
                 if mine.locator("[data-corvid-avatar]").count() != 1:
                     raise RuntimeError(f"taking `{unclaimed[0]}` did not make it the person's own")
+                # And they start it themselves: the card is dragged to In
+                # progress, as the board's own line says it can be. The drag
+                # is a real one, on the page; the film shows it being carried.
+                film.point_at(mine.get_by_role("heading"), 0.45, across=0.3)
+                film.hold(0.2)
+                was = film.place(unclaimed[0])
+                mine.drag_to(app.get_by_role("region", name="In progress", exact=True))
+                film.settle()
+                if board.cards().get(unclaimed[0]) != "InProgress":
+                    raise RuntimeError(f"dragging `{unclaimed[0]}` to In progress did not move it there: {board.cards()}")
+                film.carry(unclaimed[0], was, film.lift(unclaimed[0], was))
                 page.mouse.move(2, 2)
+                film.settle()
+                film.hold(1.0)
+                film.still(out / "carried.png")
                 film.move(0.3, cursorOpacity=0.0)
             film.show_program(TITLES[4], stepping, (10, 18), out / "code-2.png")
             film.show_usual_way(usual, corvid_lines, out / "usual-way.png")
