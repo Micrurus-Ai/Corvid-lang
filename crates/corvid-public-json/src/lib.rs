@@ -31,6 +31,7 @@
 //! native heap objects, so the two targets accept the same JSON and
 //! report the same path, expectation and finding for every failure.
 
+pub mod action_input_refusals;
 mod calc_rules;
 mod decode;
 mod encode;

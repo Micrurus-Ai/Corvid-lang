@@ -161,8 +161,7 @@ pub(super) async fn answer_action(
     .await
 }
 
-/// The header a caller names an attempt with, so its retries answer once.
-const IDEMPOTENCY_KEY: &str = "idempotency-key";
+use corvid_public_json::action_input_refusals::{self as refusals, IDEMPOTENCY_KEY};
 
 /// Run the action once per `Idempotency-Key` (retried action calls RA-1):
 /// without the header, `run` simply runs. With it, the first call runs and
@@ -186,7 +185,7 @@ async fn answered_once(
         (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response()
     };
     let Some(calls) = &state.answered_calls else {
-        return refuse(StatusCode::BAD_REQUEST, "retries_not_declared", "this server keeps no answers for retried calls; it declares no `retries answered for:`".into());
+        return refuse(StatusCode::BAD_REQUEST, refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1.into());
     };
     let Some(actor) = actor else {
         return refuse(StatusCode::BAD_REQUEST, "retries_need_sign_in", format!("`{}` needs no sign-in, so a retry cannot be told apart from another caller's call", endpoint.name));
@@ -422,14 +421,14 @@ fn decode_input(
                 TextInputRefusal::Refused(detail) => bad_request("invalid_form", &detail),
             })
         }
-        _ => Err(unsupported("expected application/json or application/x-www-form-urlencoded")),
+        _ => Err(unsupported(refusals::EXPECTED_MEDIA_TYPES)),
     }
 }
 
 fn unsupported(detail: &str) -> Response {
     (
         StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        Json(serde_json::json!({ "error": "unsupported_media_type", "detail": detail })),
+        Json(refusals::unsupported_media_type(detail)),
     )
         .into_response()
 }
