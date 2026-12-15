@@ -129,7 +129,6 @@ body{font-family:Inter,system-ui,sans-serif;color:#1d1c1a;-webkit-font-smoothing
 #card{position:absolute;inset:0;background:#f3efe6;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 #card h1{margin:0;font:500 92px/1.08 'EB Garamond',Georgia,serif;letter-spacing:-.02em}
 #card p{margin:26px 0 0;font:400 27px/1.4 Inter,sans-serif;color:#6f695d}
-#card .caret{display:inline-block;width:4px;height:.78em;margin:0 -4px 0 0;background:#1d1c1a;vertical-align:-.04em}
 #card code{display:inline-block;margin-top:46px;font:500 24px 'JetBrains Mono',monospace;background:#1b1a18;color:#f0ebdf;padding:16px 30px;border-radius:12px}
 </style></head><body>
 <div id="title"></div>
@@ -228,12 +227,11 @@ class Film:
     # and one is deleted and written again. Quickly, so it reads as a hand
     # at work and never as a wait.
 
-    def headline(self, text: str, shown: int, under: str = "", under_opacity: float = 0.0, caret: bool = True, opacity: float = 1.0) -> None:
+    def headline(self, text: str, shown: int, under: str = "", under_opacity: float = 0.0) -> None:
         """Put `text` on the card with its first `shown` letters written. The rest are there and unseen, so the line keeps its place as it is written."""
         written, to_come = html.escape(text[:shown]), html.escape(text[shown:])
-        mark = "<i class='caret'></i>" if caret else ""
         self.state["card"] = (
-            f"<div style='opacity:{opacity:.3f}'><h1>{written}{mark}<span style='visibility:hidden'>{to_come}</span></h1>"
+            f"<div><h1>{written}<span style='visibility:hidden'>{to_come}</span></h1>"
             f"<p style='opacity:{under_opacity:.3f}'>{html.escape(under) or '&nbsp;'}</p></div>"
         )
 
@@ -246,18 +244,18 @@ class Film:
             self.draw()
 
     def settle_headline(self, text: str, under: str, seconds: float) -> None:
-        """The line is written: the caret goes and what stands under it comes in, then both are held."""
+        """The line is written: what stands under it comes in, then both are held."""
         coming = max(1, round(0.3 * self.fps))
         for frame in range(1, coming + 1):
-            self.headline(text, len(text), under, ease(frame / coming), caret=False)
+            self.headline(text, len(text), under, ease(frame / coming))
             self.draw()
         self.hold(seconds)
 
     def take_headline_away(self, text: str, under: str = "") -> None:
-        """What stands under the line goes, the caret comes back, and the line is taken away from its end, on the same sheet."""
+        """What stands under the line goes, and the line is taken away from its end, on the same sheet."""
         going = max(1, round(0.12 * self.fps))
         for frame in range(1, going + 1):
-            self.headline(text, len(text), under, 1.0 - ease(frame / going), caret=False)
+            self.headline(text, len(text), under, 1.0 - ease(frame / going))
             self.draw()
         self.write_headline(text, a_second=120, backwards=True)
         self.hold(0.1)
