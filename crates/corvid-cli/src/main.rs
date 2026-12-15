@@ -102,7 +102,6 @@ mod trace_diff;
 mod upgrade_cmd;
 mod verify_cmd;
 
-use clap::Parser;
 use std::process::ExitCode;
 
 use cli::root::Cli;
@@ -131,7 +130,13 @@ fn main() -> ExitCode {
 }
 
 fn main_impl() -> ExitCode {
-    let cli = Cli::parse();
+    // The same commands as `Cli::parse()` reads, with the help page laid
+    // out in groups (`cli::help_groups`).
+    let cli = {
+        use clap::{CommandFactory, FromArgMatches};
+        let matches = cli::help_groups::grouped(Cli::command()).get_matches();
+        Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit())
+    };
     match dispatch::run(cli) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {

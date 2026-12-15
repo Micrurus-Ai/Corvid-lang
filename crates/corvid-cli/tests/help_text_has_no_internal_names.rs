@@ -13,15 +13,23 @@ fn help(path: &[String]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The subcommands a help page lists under `Commands:`.
+/// The subcommands a help page lists: under `Commands:`, or, on the
+/// first page, under each group's heading. A heading is a line at the
+/// margin that ends with a colon; `Options:` and `Arguments:` head no
+/// commands.
 fn subcommands(help: &str) -> Vec<String> {
-    help.lines()
-        .skip_while(|line| line.trim() != "Commands:")
-        .skip(1)
-        .take_while(|line| line.starts_with("  "))
-        .filter_map(|line| line.strip_prefix("  ")?.split_whitespace().next().filter(|_| !line.starts_with("   ")).map(str::to_string))
-        .filter(|name| name != "help")
-        .collect()
+    let mut found = Vec::new();
+    let mut heading = "";
+    for line in help.lines() {
+        if !line.starts_with(' ') && line.trim_end().ends_with(':') {
+            heading = line.trim_end();
+        } else if !matches!(heading, "" | "Options:" | "Arguments:") && !heading.starts_with("Usage") && line.starts_with("  ") && !line.starts_with("   ") {
+            if let Some(name) = line.split_whitespace().next().filter(|name| *name != "help") {
+                found.push(name.to_string());
+            }
+        }
+    }
+    found
 }
 
 /// `33Q17a`, `35V2`, `43T`, `40K`, `33M`: two digits, a capital, then
