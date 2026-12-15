@@ -67,6 +67,27 @@ public calc tag(label: String, tone: String) -> View:
 public calc detail(value: String) -> View:
     return View("<small>" + escaped(value) + "</small>")
 
+# Keep Corvid's look and change one value of it. Each of these draws
+# nothing and can sit anywhere on the page. `corvid serve` checks the
+# value and refuses the page, by name, if it cannot be used.
+
+# Links, the solid button, the selected card and the focus ring take this
+# colour: a hex colour, "#7c3aed". Text on it is made to read.
+public calc accent(colour: String) -> View:
+    return look_value("accent", colour)
+
+# How round cards, fields and buttons are, in pixels: 0 to 32.
+public calc corners(pixels: Int) -> View:
+    return look_value("corners", pixels.to_string())
+
+# The page's typeface, by name: "Georgia". The look's own typefaces stand
+# behind it for a reader who does not have it.
+public calc typeface(family: String) -> View:
+    return look_value("typeface", family)
+
+calc look_value(name: String, value: String) -> View:
+    return View("<span hidden data-corvid-look=\"" + name + "\" data-value=\"" + escaped(value) + "\"></span>")
+
 # What was just done, said in a few words, with the particulars under it:
 # "Moved 4 cards", then a line for each place they went.
 public calc outcome(headline: String, particulars: List<String>) -> View:
