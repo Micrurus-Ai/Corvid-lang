@@ -13,12 +13,12 @@ choice Category:
 
 table Expense in money:
     key id: Int numbered
-    what: String where len_between(1, 80)
+    what: String where len_between(1, 80) and not_blank
     amount: Decimal
     category: Category
 
 type NewExpense:
-    what: String where len_between(1, 80)
+    what: String where len_between(1, 80) and not_blank
     amount: Decimal
     category: Category
 

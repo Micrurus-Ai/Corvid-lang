@@ -536,25 +536,32 @@ from code.
 
 `len_between(1, 80)` counts characters, and a space is a character:
 three spaces are text of length three. To refuse text that is only
-spaces, use a calc:
+white space, say `not_blank`, alone or beside a length:
 
 ```corvid
-calc not_blank(text: String) -> Bool:
-    return text.trim().length() > 0
-
 type Ticket:
-    subject: String where not_blank else "Write a subject"
+    subject: String where len_between(1, 80) and not_blank
+    note: String where not_blank
 
-agent ticket_about(subject: String) -> Ticket:
-    return Ticket(subject)
+agent ticket_about(subject: String, note: String) -> Ticket:
+    return Ticket(subject, note)
 ```
 
-A form or a JSON body with a blank `subject` is answered `400` with
-"Write a subject". A field takes one rule today, so this one does not
-also bound the length; put both in the calc
-(`text.trim().length() > 0 and text.length() <= 80`) when you need
-both. One built-in word for it, usable beside a length and on a table's
-column, is [planned](../proposals/text-that-is-not-blank.md).
+A value that is only spaces, tabs or line ends is refused wherever a
+`Ticket` is made: in your code, from a form, from a JSON body, from a
+model's answer and from an assistant's call. A form's field carries the
+rule to the browser, which will not send a blank one; the server checks
+either way. Blank text written in the source is refused before anything
+runs. It works the same on a table's column and on a parameter
+(`agent titled(title: String where not_blank)`), and `not_blank and
+len_between(1, 80)` is the same rule written the other way round.
+
+A length and `not_blank` are the one pair of rules that can be joined
+today. For any other rule of your own, write a calc
+(`sku: String where valid_sku else "Use the format SKU-123456"`), which
+is where your own message goes; `not_blank` says what it refused in its
+own words. A native build does not check `not_blank` yet and refuses a
+program that uses it, by name.
 
 A calc rule is being built tier by tier, and where a tier cannot run
 the rule yet it refuses the program and says so; it never skips the

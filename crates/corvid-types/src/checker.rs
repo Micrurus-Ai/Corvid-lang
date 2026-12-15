@@ -1565,6 +1565,14 @@ fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what
             "refinement `{}` requires a String or List {what}, but the {what} is `{type_name}`",
             refinement.describe()
         )),
+        // Blank is said of text. A list has no white space to be made of.
+        corvid_ast::Refinement::NotBlank { .. } if type_name != "String" => Some(format!(
+            "refinement `{}` requires a String {what}, but the {what} is `{type_name}`",
+            refinement.describe()
+        )),
+        corvid_ast::Refinement::NotBlank { length: Some((min, max)) } if min > max => {
+            Some(format!("refinement `{}` has min > max", refinement.describe()))
+        }
         corvid_ast::Refinement::Between { min, max } if min > max => {
             Some(format!("refinement `{}` has min > max", refinement.describe()))
         }

@@ -537,6 +537,29 @@ impl<'a> Parser<'a> {
         }
         self.bump(); // where
         let (form, form_span) = self.expect_ident()?;
+        // `where not_blank`: the built-in rule for text that is not blank,
+        // alone or joined to a length, `not_blank and len_between(1, 80)`.
+        if form == "not_blank" && !matches!(self.peek(), TokKind::LParen) {
+            if matches!(self.peek(), TokKind::KwElse) {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: "`else` after `not_blank`".into(),
+                        expected: "nothing: the built-in `not_blank` says what it refused in its own words".into(),
+                    },
+                    span: self.peek_span(),
+                });
+            }
+            if !matches!(self.peek(), TokKind::KwAnd) {
+                return Ok(Some(corvid_ast::Refinement::NotBlank { length: None }));
+            }
+            self.bump(); // and
+            let (joined, joined_span) = self.expect_ident()?;
+            if joined != "len_between" {
+                return Err(self.rules_that_cannot_be_joined(&format!("not_blank and {joined}"), joined_span));
+            }
+            let (min, max) = self.length_bounds(joined_span)?;
+            return Ok(Some(corvid_ast::Refinement::NotBlank { length: Some((min, max)) }));
+        }
         // `where valid_sku`, with no bounds: a calc that judges the value
         // (calc refinements), and what to say when it refuses one.
         if !matches!(self.peek(), TokKind::LParen) {
@@ -562,28 +585,29 @@ impl<'a> Parser<'a> {
             };
             return Ok(Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule { name: form, span: form_span, message, def_id: None })));
         }
+        if form == "len_between" {
+            let (min, max) = self.length_bounds(form_span)?;
+            // `len_between(1, 80) and not_blank`: a length, and not blank.
+            if !matches!(self.peek(), TokKind::KwAnd) {
+                return Ok(Some(corvid_ast::Refinement::LenBetween { min, max }));
+            }
+            self.bump(); // and
+            let (joined, joined_span) = self.expect_ident()?;
+            if joined != "not_blank" {
+                return Err(self.rules_that_cannot_be_joined(&format!("len_between and {joined}"), joined_span));
+            }
+            return Ok(Some(corvid_ast::Refinement::NotBlank { length: Some((min, max)) }));
+        }
         self.expect(TokKind::LParen, "`(` after the refinement form")?;
         let min = self.expect_refinement_int()?;
         self.expect(TokKind::Comma, "`,` between refinement bounds")?;
         let max = self.expect_refinement_int()?;
         self.expect(TokKind::RParen, "`)` after refinement bounds")?;
+        if matches!(self.peek(), TokKind::KwAnd) {
+            return Err(self.rules_that_cannot_be_joined(&format!("{form} and ..."), self.peek_span()));
+        }
         match form.as_str() {
             "between" => Ok(Some(corvid_ast::Refinement::Between { min, max })),
-            "len_between" => {
-                if min < 0 || max < 0 {
-                    return Err(ParseError {
-                        kind: ParseErrorKind::UnexpectedToken {
-                            got: "a negative length bound".into(),
-                            expected: "non-negative bounds for `len_between`".into(),
-                        },
-                        span: form_span,
-                    });
-                }
-                Ok(Some(corvid_ast::Refinement::LenBetween {
-                    min: min as u64,
-                    max: max as u64,
-                }))
-            }
             other => Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
                     got: format!("refinement form `{other}`"),
@@ -591,6 +615,38 @@ impl<'a> Parser<'a> {
                 },
                 span: form_span,
             }),
+        }
+    }
+
+    /// `(min, max)` after `len_between`: two lengths, neither negative.
+    fn length_bounds(&mut self, form_span: corvid_ast::Span) -> Result<(u64, u64), ParseError> {
+        self.expect(TokKind::LParen, "`(` after the refinement form")?;
+        let min = self.expect_refinement_int()?;
+        self.expect(TokKind::Comma, "`,` between refinement bounds")?;
+        let max = self.expect_refinement_int()?;
+        self.expect(TokKind::RParen, "`)` after refinement bounds")?;
+        if min < 0 || max < 0 {
+            return Err(ParseError {
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: "a negative length bound".into(),
+                    expected: "non-negative bounds for `len_between`".into(),
+                },
+                span: form_span,
+            });
+        }
+        Ok((min as u64, max as u64))
+    }
+
+    /// Narrowed for now, by name: the one pair of rules a field can join
+    /// is a length and `not_blank`. Any other pair is refused here, and
+    /// never read as the first rule alone.
+    fn rules_that_cannot_be_joined(&self, written: &str, span: corvid_ast::Span) -> ParseError {
+        ParseError {
+            kind: ParseErrorKind::UnexpectedToken {
+                got: format!("`{written}`"),
+                expected: "`len_between(min, max) and not_blank`: a length and `not_blank` are the one pair of rules that can be joined today".into(),
+            },
+            span,
         }
     }
 
