@@ -88,6 +88,7 @@ pub mod batch;
 mod image;
 mod object_root;
 mod openai_strict;
+mod written_order;
 pub use image::PromptImage;
 
 /// Request handed to an adapter.

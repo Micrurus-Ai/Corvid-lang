@@ -92,7 +92,7 @@ impl BatchApi for OpenAiAdapter {
     fn submit<'a>(&'a self, req: &'a LlmRequestRef<'a>, custom_id: &'a str) -> BoxFuture<'a, Result<String, RuntimeError>> {
         Box::pin(async move {
             let line = json!({ "custom_id": custom_id, "method": "POST", "url": "/v1/chat/completions", "body": build_request_body(req) });
-            let file = reqwest::multipart::Part::bytes(format!("{line}\n").into_bytes())
+            let file = reqwest::multipart::Part::bytes(format!("{}\n", super::written_order::NameBeforeContents(&line)).into_bytes())
                 .file_name(format!("{custom_id}.jsonl"))
                 .mime_str("application/jsonl")
                 .map_err(|e| failed(format!("building the batch file failed: {e}")))?;

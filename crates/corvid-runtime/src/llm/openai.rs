@@ -97,7 +97,7 @@ impl LlmAdapter for OpenAiAdapter {
                 .post(&url)
                 .header("Authorization", format!("Bearer {}", self.api_key))
                 .header("content-type", "application/json")
-                .json(&body)
+                .json(&super::written_order::NameBeforeContents(&body))
                 .send()
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
@@ -198,7 +198,7 @@ async fn stream_chat_text(
     body["stream"] = json!(true);
     body["stream_options"] = json!({"include_usage":true});
     let fail = move |message: String| RuntimeError::AdapterFailed { adapter: name.into(), message };
-    let response = request.json(&body).send().await.map_err(|e| fail(e.to_string()))?;
+    let response = request.json(&super::written_order::NameBeforeContents(&body)).send().await.map_err(|e| fail(e.to_string()))?;
     if !response.status().is_success() {
         return Err(fail(format!("HTTP {}: {}", response.status(), response.text().await.unwrap_or_default())));
     }

@@ -101,7 +101,7 @@ impl LlmAdapter for GeminiAdapter {
                 .client
                 .post(&url)
                 .header("content-type", "application/json")
-                .json(&request_body(req))
+                .json(&super::written_order::NameBeforeContents(&request_body(req)))
                 .send()
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
@@ -162,7 +162,7 @@ impl LlmAdapter for GeminiAdapter {
                 .client
                 .post(&url)
                 .header("content-type", "application/json")
-                .json(&body)
+                .json(&super::written_order::NameBeforeContents(&body))
                 .send()
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
