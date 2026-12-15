@@ -58,6 +58,30 @@ public calc strong(content: List<View>) -> View:
 public calc badge(label: String) -> View:
     return View("<mark>" + escaped(label) + "</mark>")
 
+# A small coloured label for the kind of thing something is. The tone is
+# one of "blue", "green", "amber", "violet" or "grey"; any other is grey.
+public calc tag(label: String, tone: String) -> View:
+    return View("<span data-corvid-tag=\"" + escaped(tone) + "\">" + escaped(label) + "</span>")
+
+# A short quiet fact beside something, such as "3 points" or "#12".
+public calc detail(value: String) -> View:
+    return View("<small>" + escaped(value) + "</small>")
+
+# The first letters of a name's first two words: "Ada Reyes" is "AR".
+public calc initials(name: String) -> String:
+    letters = ""
+    for word in name.trim().split(" "):
+        if word.length() > 0 and letters.length() < 2:
+            letters = letters + word.substring(0, 1).to_upper()
+    return letters
+
+# A person as a small round badge with their initials. Their name is its
+# title, so it is read aloud and shown when pointed at. No name, no badge.
+public calc avatar(name: String) -> View:
+    if name.trim().length() == 0:
+        return View("")
+    return View("<abbr data-corvid-avatar title=\"" + escaped(name) + "\">" + escaped(initials(name)) + "</abbr>")
+
 public calc abbreviation(label: String, expansion: String) -> View:
     return View("<abbr title=\"" + escaped(expansion) + "\">" + escaped(label) + "</abbr>")
 

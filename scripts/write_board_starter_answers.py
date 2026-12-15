@@ -38,7 +38,8 @@ FOUR = {"Write the first issue": "InProgress", "Build the sign-up page": "InProg
 PROMPT = (
     "A person is using a task board. Its cards, and the one they have selected, if any: {board}\n"
     "They write: {message}\n"
-    "Answer with one step. Plan when they give a goal to break into cards. Add when they name one new card.\n"
+    "Answer with one step. Plan when they give a goal to break into cards. Add when they name one new card,\n"
+    "with a short title, a label (Feature, Fix, Chore or Research) and an estimate in points from 1 to 13.\n"
     "Move when the message means cards belong in another column: give each card's id and where it goes.\n"
     "Say a short reply only when there is nothing to change on the board."
 )
@@ -51,6 +52,9 @@ def written(value) -> str:
 
 def variant(of: str, name: str, *fields) -> dict:
     return {"fields": list(fields), "tag": "variant", "type": of, "variant": name}
+
+
+VENUE = {"label": variant("Label", "Chore"), "points": 2, "title": "Book the venue"}
 
 
 def move(pairs: list[tuple[int, str]]) -> dict:
@@ -96,7 +100,7 @@ def answers(cli: Path) -> list[dict]:
         starter = Starter(cli, Path(home))
         try:
             record(starter, LAUNCH, variant("Step", "Plan", LAUNCH))
-            record(starter, ADD, variant("Step", "Add", "Book the venue"))
+            record(starter, ADD, variant("Step", "Add", VENUE))
             with_and_without_a_selection(starter)
         finally:
             starter.close()
@@ -107,7 +111,7 @@ def answers(cli: Path) -> list[dict]:
         try:
             starter.board.act("plan_goal", {"goal": LAUNCH})
             record(starter, MOVE_FOUR, move([(starter.id_of(title), to) for title, to in FOUR.items()]))
-            record(starter, ADD, variant("Step", "Add", "Book the venue"))
+            record(starter, ADD, variant("Step", "Add", VENUE))
             with_and_without_a_selection(starter)
         finally:
             starter.close()
@@ -117,7 +121,7 @@ def answers(cli: Path) -> list[dict]:
         starter = Starter(cli, Path(home))
         try:
             starter.board.act("plan_goal", {"goal": LAUNCH})
-            starter.board.act("add_card", {"title": "Book the venue"})
+            starter.board.act("add_card", {"title": "Book the venue", "label": "Chore", "points": 2})
             with_and_without_a_selection(starter)
         finally:
             starter.close()

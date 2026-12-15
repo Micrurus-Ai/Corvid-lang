@@ -19,9 +19,18 @@ choice Column:
     InProgress
     Done
 
+choice Label:
+    Feature
+    Fix
+    Chore
+    Research
+
 table Card:
     key id: Int numbered
     title: String where len_between(1, 80)
+    label: Label
+    points: Int where between(1, 13)
+    owner: String
     column: Column
     position: Int where between(0, 500)
 
@@ -51,27 +60,32 @@ action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permis
 
 type NewCard:
     title: String where len_between(1, 80)
+    label: Label
+    points: Int where between(1, 13)
 
 action add_card(new: NewCard) -> Card requires permission("board.edit"):
     assistants: confirm "Add a card to the Planned column."
-    return Card.add(new.title, Planned, 0)
+    return Card.add(new.title, new.label, new.points, "", Planned, 0)
+
+action take_card(card: Int, by: Caller) -> Result<Card, Conflict<Card>> requires permission("board.edit"):
+    return match Card.get(card):
+        Some(found) -> Card.save(Card {owner: by.display_name, ..found})
+        None -> Err(Deleted)
 
 type Goal:
     goal: String where len_between(1, 200)
 
-type PlannedCard:
-    title: String where len_between(1, 80)
-
-prompt plan(goal: String) -> List<PlannedCard>:
+prompt plan(goal: String) -> List<NewCard>:
     """
-    Break this goal into three to six tasks. Give each a short title of a few words: {goal}
+    Break this goal into three to six tasks. Give each a short title of a few words,
+    a label (Feature, Fix, Chore or Research) and an estimate in points from 1 to 13: {goal}
     """
 
-agent add_planned(tasks: List<PlannedCard>) -> List<Card>:
+agent add_planned(tasks: List<NewCard>) -> List<Card>:
     added: List<Card> = []
     atomic:
         for task in tasks:
-            added.append(Card.add(task.title, Planned, 0))
+            added.append(Card.add(task.title, task.label, task.points, "", Planned, 0))
     return added
 
 action plan_goal(new: Goal) -> Result<List<Card>, String> requires permission("board.edit"):
@@ -105,13 +119,36 @@ action select_card(card: Int, by: Caller) -> Option<Card> requires permission("b
         Some(found) -> remember(found, by)
         None -> None
 
+calc label_tone(label: Label) -> String:
+    return match label:
+        Feature -> "blue"
+        Fix -> "amber"
+        Chore -> "grey"
+        Research -> "violet"
+
+calc label_name(label: Label) -> String:
+    return match label:
+        Feature -> "Feature"
+        Fix -> "Fix"
+        Chore -> "Chore"
+        Research -> "Research"
+
+calc points_text(points: Int) -> String:
+    if points == 1:
+        return "1 point"
+    return points.to_string() + " points"
+
 calc card_panel(card: Card, can_edit: Bool, selected: Bool) -> View:
-    controls = [ui.text(column_label(card.column) + ", position " + card.position.to_string())]
+    kind = ui.row([ui.tag(label_name(card.label), label_tone(card.label)), ui.detail("#" + card.id.to_string())])
+    work = ui.row([ui.detail(points_text(card.points)), ui.avatar(card.owner)])
+    controls = [kind, work, ui.text(column_label(card.column) + ", position " + card.position.to_string())]
     if selected:
         controls.append(ui.badge("Selected"))
     else:
         controls.append(View(button_for(select_card, card.id, "Select")))
     if can_edit:
+        if card.owner == "":
+            controls.append(View(button_for(take_card, card.id, "Take")))
         for destination in [Planned, InProgress, Done]:
             if destination != card.column:
                 button = move_button(card, destination, card.position, "Move to " + column_label(destination))
@@ -141,7 +178,7 @@ type CardMove:
 
 choice Step:
     Plan(goal: String)
-    Add(title: String)
+    Add(card: NewCard)
     Move(moves: List<CardMove>)
     Say(text: String)
 
@@ -152,7 +189,8 @@ prompt next_step(message: String, board: BoardScreen) -> Step:
     """
     A person is using a task board. Its cards, and the one they have selected, if any: {board}
     They write: {message}
-    Answer with one step. Plan when they give a goal to break into cards. Add when they name one new card.
+    Answer with one step. Plan when they give a goal to break into cards. Add when they name one new card,
+    with a short title, a label (Feature, Fix, Chore or Research) and an estimate in points from 1 to 13.
     Move when the message means cards belong in another column: give each card's id and where it goes.
     Say a short reply only when there is nothing to change on the board.
     """
@@ -186,7 +224,7 @@ calc no_answer() -> String:
 agent carried_out(step: Option<Step>) -> String:
     return match step:
         Some(Plan(goal)) -> planned(goal)
-        Some(Add(title)) -> "Added \"" + add_card(NewCard(title)).title + "\"."
+        Some(Add(card)) -> "Added \"" + add_card(card).title + "\"."
         Some(Move(moves)) -> moved_cards(moves)
         Some(Say(text)) -> text
         None -> no_answer()
@@ -240,6 +278,6 @@ server project_board:
 # Running the example once gives the board its first cards. Existing work is kept.
 agent main() -> String:
     atomic:
-        first = Card.add("Plan the release", Planned, 0)
-        second = Card.add("Review the changes", InProgress, 1)
+        first = Card.add("Plan the release", Chore, 2, "Ada Reyes", Planned, 0)
+        second = Card.add("Review the changes", Fix, 3, "Sam Park", InProgress, 1)
     return "Project board ready."

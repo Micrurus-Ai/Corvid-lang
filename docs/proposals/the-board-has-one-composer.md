@@ -37,6 +37,16 @@ The model is given the message and the board as typed data, the same `BoardScree
 
 The page shows the reply under the composer, and the activity list shows what was done, as before.
 
+## Amendment, 2026-12-14: cards as a planning tool draws them
+
+The owner, on the film: make the cards real, like the cards of a real planning tool. A card was a title. It is now a label for the kind of work (`Feature`, `Fix`, `Chore`, `Research`), its number, a title, an estimate in points and an owner.
+
+- **The model fills them in.** `plan` returns `List<NewCard>`, each with a title, a label and an estimate, and `Add` carries a whole `NewCard`. A label is a choice and an estimate is `Int where between(1, 13)`, so an answer outside them is refused before it reaches the table.
+- **A new card belongs to nobody.** A card with no owner has a **Take** button (`take_card`), which makes it the caller's. A first version gave a composer's card to whoever wrote the message; that put a person's name on the board the model is shown, and the recorded answers then matched for one name only.
+- **Three small pieces in `std:ui`** draw them and are for any page: `ui.tag(label, tone)`, `ui.detail(text)` and `ui.avatar(name)`, which shows a name's initials.
+
+Considered and not chosen: due dates and priorities (more fields than a starter should ask a reader to follow), and an `Option` owner (an empty name already draws no badge).
+
 ## What stays
 
 - **The three actions stay declared and served.** A program, the generated client and an assistant the person allows call them directly. Only their forms left the page. An author who wants a form back writes `form_for(add_card, "Add card")`.

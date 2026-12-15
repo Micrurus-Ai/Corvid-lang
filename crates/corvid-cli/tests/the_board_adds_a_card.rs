@@ -69,7 +69,7 @@ fn board(port: u16, cookie: &str) -> String {
 }
 
 fn add(port: u16, cookie: &str, csrf: &str, title: &str) -> (u16, Vec<(String, String)>, String) {
-    let body = format!("title={title}&corvid_csrf={csrf}");
+    let body = format!("title={title}&label=Chore&points=2&corvid_csrf={csrf}");
     let (status, headers, page) =
         serve_support::request_as(port, "POST", "/actions/add_card", "application/x-www-form-urlencoded", &body, &browser(cookie)).expect("the action answers");
     (status, headers, page.as_str().map(str::to_string).unwrap_or_else(|| page.to_string()))
@@ -95,6 +95,14 @@ fn an_editor_adds_a_card_and_a_viewer_cannot() {
     let by_viewer = add(port, &viewer, &viewer_csrf, "Sneak+one+in");
     let after = board(port, &editor);
     let seen_by_viewer = board(port, &viewer);
+    // A new card is nobody's; taking it makes it the taker's.
+    let take = |cookie: &str, csrf: &str| {
+        let body = format!("card=3&corvid_csrf={csrf}");
+        serve_support::request_as(port, "POST", "/actions/take_card", "application/x-www-form-urlencoded", &body, &browser(cookie)).expect("the action answers").0
+    };
+    let taken_by_viewer = take(&viewer, &viewer_csrf);
+    let taken = take(&editor, &editor_csrf);
+    let after_taking = board(port, &editor);
     let _ = child.kill();
     let _ = child.wait();
 
@@ -114,4 +122,18 @@ fn an_editor_adds_a_card_and_a_viewer_cannot() {
     assert_eq!(empty.0, 400, "{}", empty.2);
     assert_eq!(by_viewer.0, 403, "{}", by_viewer.2);
     assert!(!after.contains("Sneak one in") && seen_by_viewer.contains("Write the notes"), "{seen_by_viewer}");
+
+    // The card is drawn as a planning card: its label, number and estimate.
+    let new_card = |page: &str| page[page.find("id=\"3\"").expect("card 3")..].split("</section>").next().unwrap().to_string();
+    let card = new_card(&after);
+    assert!(card.contains("<span data-corvid-tag=\"grey\">Chore</span>") && card.contains("<small>#3</small>") && card.contains("<small>2 points</small>"), "{card}");
+    // It has no owner, so it shows no badge and offers to be taken; the
+    // seeded cards have owners and do not.
+    assert!(!card.contains("data-corvid-avatar") && card.contains("/actions/take_card"), "{card}");
+    assert!(after.contains("<abbr data-corvid-avatar title=\"Ada Reyes\">AR</abbr>"), "{after}");
+    assert_eq!(after.matches("/actions/take_card").count(), 1, "only the unowned card offers it: {after}");
+    // A viewer cannot take it; an editor can, and it is then theirs.
+    assert_eq!((taken_by_viewer, taken), (403, 303));
+    let card = new_card(&after_taking);
+    assert!(card.contains("<abbr data-corvid-avatar title=\"ada\">A</abbr>") && !card.contains("/actions/take_card"), "{card}");
 }

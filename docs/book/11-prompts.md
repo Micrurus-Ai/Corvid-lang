@@ -292,7 +292,7 @@ agent carry_out(request: String, lamp: Lamp) -> String:
         None -> "The model could not answer"
 ```
 
-The board made by `corvid new board` uses this for its one composer: the model is given the message and the board (its cards and the selected one) as typed data and answers `Plan(goal: String)`, `Add(title: String)`, `Move(moves: List<CardMove>)` or `Say(text: String)`. Each step is carried out by the action a button or a program would call: each move by `move_card`, the action the cards' buttons post to, so one sentence can move several cards.
+The board made by `corvid new board` uses this for its one composer: the model is given the message and the board (its cards and the selected one) as typed data and answers `Plan(goal: String)`, `Add(card: NewCard)`, `Move(moves: List<CardMove>)` or `Say(text: String)`. Each step is carried out by the action a button or a program would call: each move by `move_card`, the action the cards' buttons post to, so one sentence can move several cards.
 
 ## Provider routing
 

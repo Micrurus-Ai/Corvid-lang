@@ -4,6 +4,9 @@
 CREATE TABLE "Card" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     "title" TEXT NOT NULL,
+    "label" JSON TEXT NOT NULL,
+    "points" INTEGER NOT NULL,
+    "owner" TEXT NOT NULL,
     "column" JSON TEXT NOT NULL,
     "position" INTEGER NOT NULL,
     "revision" INTEGER NOT NULL
