@@ -73,6 +73,22 @@ Done 2026-12-11: the six are in `examples/` and run on every change; [what build
 - The task board as one program and a short recording, using a model in both directions: the application calls the model (a goal becomes cards), and the model calls the application (an assistant moves a card through the same action as the button). Then a field is renamed.
 - A measured comparison of an assistant using declared actions against one using screenshots, on the same task (item 108). It calls a billed model; the owner says which and with what limit.
 
+### 5a. The limits a developer meets first
+
+Added by the owner on 2026-12-15, before private testing: seven limits a developer would run into in their first week, each small enough to remove before anyone outside tries Corvid. One at a time, in this order. Each is an item on the [readiness list](market-readiness.md).
+
+| Order | The limit | Item |
+|---|---|---|
+| 1 | Changing one colour means giving up Corvid's whole look | 140 |
+| 2 | `address_for` refuses a path with a part to fill in (`/notes/{id}`) | 133 |
+| 3 | Text of only spaces passes a length rule, and a field takes one rule | 131 |
+| 4 | Four steps between `corvid new board` and seeing the board. The command itself stays as it is. | 141 |
+| 5 | A saved form is answered with a redirect page, not an HTTP redirect | 133 |
+| 6 | `corvid --help` lists sixty commands in one block | 130 |
+| 7 | Raw wording in the board's activity and announcements | 142 |
+
+Forms in a native build, a full styling language and taking browser-side Corvid out of preview are not in this: [what works today](../reference/what-works-today.md) says so.
+
 ### 6. Private testing: the gate
 
 - The AI tester again, on the release that has all of the above. *That release is 0.2.3, published 2026-12-13 with every launch-check gate held and none waived. It installs from the public installer and a new project runs with no key.*
