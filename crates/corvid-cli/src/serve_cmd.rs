@@ -50,7 +50,6 @@ use corvid_driver::{
     load_corvid_config_for, render_all_pretty,
     Runtime,
 };
-use corvid_ir::{IrFile, IrType};
 use corvid_runtime::approval_queue::ApprovalQueueRuntime;
 use corvid_runtime::approvals::ProgrammaticApprover;
 
@@ -85,6 +84,7 @@ mod request_traces;
 mod route_table;
 mod route_stream;
 mod run_route;
+mod serve_state;
 mod upload_body;
 mod webhook;
 use approval_endpoints::{
@@ -104,88 +104,8 @@ use reply::{
 };
 use route_table::{bind_path, corvid_route_to_axum_path, http_routes, method_filter, RouteMeta, RouteUploadPolicy};
 use run_route::{request_runtime, run_route, with_run_header};
+use serve_state::ServeState;
 use upload_body::RouteRequestBody;
-
-/// What the serve loop remembers about each in-flight approval so the
-/// `/__approvals/:id/approve` handler can re-execute the original
-/// agent without the client having to re-POST. Captured when an
-/// `approve` boundary surfaces `ApprovalQueued` — the dispatch handler
-/// already has the agent name + args at that point and just stashes
-/// them under the freshly-minted approval id.
-///
-/// 33Q2 — `last_handler_error` carries the most recent
-/// re-execution failure when an approval was granted but the
-/// downstream handler errored. The approval stays `pending` so the
-/// reviewer can retry without re-granting; the captured error is
-/// surfaced by `GET /__approvals/<id>` and in the 500 body returned
-/// by `POST /__approvals/<id>/approve` so the reviewer can decide
-/// whether to retry (transient) or `/deny` (permanently broken).
-/// Pre-33Q2 a 500 silently consumed the approval — the bug
-/// anonymous-2026-06-04 P1.2 reported.
-
-/// Shared, read-only serving state: the lowered app, the interpreter
-/// runtime, and the approval queue the runtime's `QueueApprover` writes
-/// into. All three are constructed once at startup and shared across
-/// request tasks behind an `Arc`. The approval queue is also reachable
-/// directly so the admin endpoints (`GET /__approvals`,
-/// `GET /__approvals/<id>`) can list and fetch pending entries without
-/// going through the runtime.
-struct ServeState {
-    /// The private directory for uploads held on disk, opened at startup
-    /// only when a route declares `@upload(..., disk_over_mb: N)`.
-    held_uploads: Option<Arc<corvid_runtime::held_upload::UploadDir>>,
-    /// Where each request is recorded as its own run (`traces:`, lineage
-    /// L3b); `None` for `traces: none`.
-    request_traces: Option<Arc<request_traces::RequestTraces>>,
-    action_catalog: Vec<Arc<actions::ActionEndpoint>>,
-    live_routes: live::Routes,
-    /// One evaluation per distinct live query, shared by its subscribers.
-    live_queries: Arc<live::SharedQueries>,
-    live_shutdown: tokio::sync::watch::Sender<bool>,
-    page_scripts: browser_asset::PageScripts,
-    ir: Arc<IrFile>,
-    /// The program's declarations, shared with streamed replies, which
-    /// encode chunks after the request handler returns.
-    declared_types: Arc<Vec<IrType>>,
-    runtime: Runtime,
-    approval_queue: Arc<ApprovalQueueRuntime>,
-    /// Requests held for approval, by approval id, stored beside the
-    /// approval queue (durable held requests HR-1) so the transition handler
-    /// can re-run the agent on `/approve` without the client re-
-    /// POSTing the original request. Populated by the dispatch
-    /// handlers on the queued path; drained on either `/approve`
-    /// (re-executed) or `/deny` (discarded).
-    held_requests: Arc<held_requests::HeldRequests>,
-    /// What each approved request returned, for the person who asked.
-    approved_results: Arc<approved_results::ApprovedResults>,
-    /// The approvals a reviewer's decision is being made on right now, so
-    /// a held request runs for one decision only.
-    decision_claims: Arc<decision_claims::DecisionClaims>,
-    /// Action runs a caller follows with `Prefer: respond-async` (live
-    /// fan-out progress FP-2), by run ID.
-    action_runs: action_runs::Runs,
-    /// The program's durable action runs and their queue (durable action
-    /// runs DR-2), when it has a durable action.
-    durable_runs: Option<Arc<durable_runs::DurableRuns>>,
-    /// Every action call made for a signed-in person, with its confirmation,
-    /// approval and execution kept apart (agent activity AA-1). Durable in
-    /// the data directory.
-    activity: Arc<corvid_runtime::activity::ActivityStore>,
-    /// Kept answers for retried action calls (RA-1), opened only when a
-    /// server declares `retries answered for:`.
-    answered_calls: Option<Arc<answered_calls::AnsweredCalls>>,
-    /// The Application Contract JSON, served at `/.well-known/corvid`
-    /// so clients + tooling discover the surface from the live backend
-    /// (slice 51r). `{}` when the contract could not be built.
-    contract_json: String,
-    /// The OpenAPI 3.1 JSON, served at `/openapi.json` (slice 51r).
-    openapi_json: String,
-    /// The shared auth configuration (slice 52f) — the SAME
-    /// `AuthContext` the `/auth/...` login routes use, so app-route
-    /// enforcement and the login surface resolve sessions against one
-    /// store. `None` when the program declares no `identity` block.
-    auth_context: Option<Arc<crate::serve_auth::context::AuthContext>>,
-}
 
 pub(crate) fn cmd_serve(
     file: &Path,
@@ -1200,14 +1120,13 @@ async fn serve_openapi(State(state): State<Arc<ServeState>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::request_text::{coerce_str_to_value, urldecode, urlencoded_record};
     use corvid_driver::Value;
     use corvid_resolve::DefId;
     use corvid_types::Type;
     use std::collections::HashMap;
     use corvid_ast::Span;
-    use corvid_ir::IrField;
+    use corvid_ir::{IrField, IrType};
 
     #[test]
     fn coerce_parses_scalar_types() {
