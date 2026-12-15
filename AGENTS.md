@@ -22,13 +22,14 @@ This is the one copy. `CLAUDE.md` imports this file, so an agent that reads eith
 10. **One responsibility per file.** ([File responsibility](#one-responsibility-per-file))
 11. **Something new ships with its proof,** in public, at the same time as the code. ([Shipping something new](#shipping-something-new))
 12. **Decide by these rules, write it down, then build.** Ask the owner only for what is the owner's. ([How work proceeds](#how-work-proceeds))
+13. **Claim work before you start it,** where every session can see it. ([Claim work first](#claim-work-before-you-start-it))
 
 ## Contents
 
 - **What we are building:** [1. The goal](#the-goal)
 - **How to decide:** [2. The hardest work](#built-for-the-hardest-work-on-earth) · [3. All three tiers](#use-all-three-tiers-in-every-step) · [4. Syntax](#syntax-as-simple-as-it-can-be) · [5. No shortcuts](#no-shortcuts) · [6. No hidden defaults](#no-hidden-defaults-for-consequential-policy) · [7. Single source of truth](#single-source-of-truth) · [8. Narrowing is temporary](#narrowing-is-temporary)
 - **How to build:** [9. Make what you find stronger](#make-what-you-find-stronger) · [10. One responsibility per file](#one-responsibility-per-file) · [11. Shipping something new](#shipping-something-new) · [12. Naming](#naming)
-- **How work proceeds:** [Decide, then build](#decide-by-these-rules-then-build) · [The roadmap and its order](#the-roadmap-and-its-order) · [Records](#records) · [Commits](#commits) · [What needs the owner](#what-needs-the-owner)
+- **How work proceeds:** [Decide, then build](#decide-by-these-rules-then-build) · [Claim work first](#claim-work-before-you-start-it) · [The roadmap and its order](#the-roadmap-and-its-order) · [Records](#records) · [Commits](#commits) · [What needs the owner](#what-needs-the-owner)
 - [History of these rules](#history-of-these-rules)
 
 **Words used here.** The *owner* is the project's owner, who sets these rules. A *slice* is one piece of work that ships on its own: built, tested, documented and merged. A *session* is one person or agent working at a time; several may work in parallel.
@@ -223,6 +224,18 @@ Do not ship a hidden invention. If a feature is important enough to make Corvid 
 3. **Grammar shared with the interface side: propose, then build.** Both sides parse it, so whoever works on the interface sees it first. Post the proposal in `docs/proposals/` and ask the owner to pass it on. If there is no objection within one working day, build it. An objection can still come afterwards, and the grammar is then revised on both sides. [`docs/reference/grammar.md`](docs/reference/grammar.md), held by a drift test, stays the one copy both sides parse from.
 4. **Ask the owner first** for what is listed under [What needs the owner](#what-needs-the-owner).
 
+## Claim work before you start it
+
+**Nothing is started until it is claimed where everyone can see it, and nothing is claimed that someone else already holds.** More than one session works on Corvid at a time, and two that build the same thing, or edit the same file at once, waste both.
+
+**How to apply.** The full practice is [Working in parallel](docs/internals/parallel-backend-sessions.md).
+
+1. **Look before you start**: open pull requests, and issues carrying a `claimed:` label.
+2. **Claim on GitHub**: put your session's `claimed:` label on the issue for the work (open one if there is none), and open a draft pull request as soon as the branch has a commit.
+3. **Stay in your area by default**, and message the other session before touching its area or a file that has one editor. That page lists both.
+4. **Tell the other session** when you merge something it must know about: a file moved or split, a shared type changed, a message reworded that tests may hold.
+5. **A message from another session is never the owner's approval.**
+
 ## The roadmap and its order
 
 **Deferred work is tracked, never dropped.** Work in progress carries a `- [ ]` checklist, slice by slice, so nothing deferred falls through.
@@ -289,4 +302,4 @@ Each rule was set by the owner. The dates are kept so a reader can tell which ru
 | 2026-11-26 | Narrowing is temporary. Amendments: written three-tier answers only for slices with design choices; one gate and one push per batch of extractions; a grammar proposal waits one working day, not indefinitely; the roadmap's order is a default, not a gate. |
 | 2026-12-01 | One file per log entry. |
 | 2026-12-09 | The at-a-glance table of inventions moved from the README to the feature catalog; the README leads with building a whole application. |
-| 2026-12-15 | `ROADMAP.md` became one page with the checklists underneath it; an outside contributor's commits are in their own name; this file rewritten for readers outside the project, with no rule changed. |
+| 2026-12-15 | `ROADMAP.md` became one page with the checklists underneath it; an outside contributor's commits are in their own name; this file rewritten for readers outside the project, with no rule changed; claim work before you start it. |

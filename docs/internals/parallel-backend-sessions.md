@@ -1,59 +1,61 @@
-# Parallel backend sessions
+# Working in parallel: who is doing what
 
-Backend and AI work on Corvid runs in two Claude Code sessions at once:
-one on Windows (the WSL Ubuntu machine) and one on macOS. Frontend syntax
-belongs to Codex on a third machine. This page is how the sessions share
-the repository without stepping on each other. Read it, `CLAUDE.md` and
-[`docs/backend-ai-roadmap.md`](../backend-ai-roadmap.md) before starting.
+Corvid is built by more than one session at a time: one on Windows (called **Desktop**), one on macOS (called **Mac**), and people who send pull requests. This page is how they avoid building the same thing twice or changing the same file at once. Set by the owner on 2026-12-15: "we need to collaborate so that we do not develop the same thing at the same time". Read it with [`AGENTS.md`](../../AGENTS.md) before starting work.
 
-## Who owns what
+## The one rule
 
-| Session | Owns |
+**Nothing is started until it is claimed where everyone can see it, and nothing is claimed that someone else already holds.** The place is GitHub: an issue with a claim label, and a pull request opened as soon as there is a branch.
+
+## Before you start anything
+
+1. **Look.** Open pull requests (`gh pr list`), and issues that carry a claim (`gh issue list --label "claimed: desktop"`, `--label "claimed: mac"`). If what you are about to do is there, it is taken.
+2. **Claim.** Find the issue for the work, or open one that says in a sentence what will be built. Put your label on it: `claimed: desktop` or `claimed: mac`. An outside contributor says so in a comment on the issue instead.
+3. **Open the pull request early**, as a draft, once the branch has a first commit. Its title says what it delivers. A branch nobody can see is work nobody knows about.
+4. **If it touches the other session's area or a shared file** (both listed below), send that session a message first, saying which files, and wait for its answer when the change is more than a line.
+
+When the work merges, the pull request closes the issue (`Closes #N`). When you stop without finishing, take your label off and say on the issue where it stands, so someone else can pick it up.
+
+## Who works where
+
+These are defaults, so that most work needs no negotiation. The owner can move anything.
+
+| Session | Area |
 | --- | --- |
-| Windows (main line) | The roadmap's main sequence: B09 typed persistence, then B10 shared actions and B11, in order. Also reviews and merges worker branches built on that machine. |
-| macOS | Tasks the roadmap marks as running in parallel with the main line, one at a time. They depend on nothing the main line is building. The Mac also runs the macOS checks no other machine can: native builds and shared libraries on macOS, and the Swift SDK tests on Apple's toolchain. |
-| Codex | Frontend syntax and the frontend roadmap. Grammar shared with the frontend (B10's action grammar, field renaming in B01, raw string literals) is agreed with Codex before either backend session implements it. |
+| **Desktop** (Windows, WSL) | The launch plan and its list; releases; `corvid serve` and what runs on the interpreter; the model layer; `std/ui` and the look; the board starter and its films; the README, the roadmap page and the rules. |
+| **Mac** (macOS) | Native code for servers and callers (`corvid build --target=server`, the native-callers work); anything that must be checked on macOS (native builds, shared libraries, the Swift SDK, Safari); tasks the owner hands it. One task at a time. |
+| **A contributor** | The issue they said they were taking. |
 
-The first macOS task is **B06: decimal money, durations and time zones**.
-It depends on nothing and adds new types and methods, not table, action
-or query code. After B03 is on `main`, B04 (cryptography) is the natural
-next one.
+## Files that only one session edits
 
-Avoid editing the main line's files unless a change requires it, and then
-keep the edit small and say so in the commit body. These are currently:
-`corvid-types/src/table_ops.rs`, `corvid-types/src/checker/tables.rs`,
-`corvid-runtime/src/tables.rs` and `tables/`, `corvid-vm/src/interp/tables.rs`,
-`corvid-driver/src/table_schema.rs` and the `corvid migrate` commands.
-Adding a variant to a shared enum (`Type`, `IrExprKind`, `BuiltIn`) is
-expected; add the arm at every exhaustive match in the same commit.
+Two pull requests that edit the same lines of one of these put each other in conflict, and each costs a rebuild. So each has one editor; the other asks.
 
-## Claiming and ordering
+| File | Edited by | The other session |
+| --- | --- | --- |
+| `docs/launch/market-readiness.md`, `docs/launch/launch-plan.md` | Desktop | sends the item's text in a message, or adds it in the same pull request as the fix and says so first |
+| `README.md`, `ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md` | Desktop | proposes the change in a message |
+| `docs/releases/`, `Cargo.toml`'s version, anything a release tags | Desktop, on the owner's word | does not touch them |
+| `docs/reference/what-works-today.md` | whoever's change makes a row true or false, in that change | |
 
-1. Before starting a task, add a line to the order note in
-   `docs/backend-ai-roadmap.md` saying it runs in parallel on the macOS
-   session, and push that change on its own. The rule against reordering
-   the roadmap without an amendment applies to both sessions.
-2. Work on one branch per task, named for the work it delivers, such as
-   `backend/decimal-and-time`. Keep task IDs such as `B06` out of branch,
-   file and test names; they belong in commit messages and the roadmap
-   (see [professional naming](../../CONTRIBUTING.md#professional-naming)).
-3. Each slice of the task ships with its docs: the proposal or reference
-   page, the roadmap checklist, and an entry in `dev-log/` and in
-   `learnings/`, each its own `YYYY-MM-DD-short-name.md` file, so entries
-   from every session never conflict. (`dev-log.md` and `learnings.md`
-   are the archive before 2026-12-01.)
+Everything else belongs to whoever claimed the work that needs it.
 
-## Pushing
+## Telling each other
 
-- `git pull --rebase` before you push. Never force-push `main`, and never
-  rewrite a commit another session may have pulled.
-- Push to `main` only when the gate below is green on your machine.
-- Report each pushed slice to the user in a few lines: what shipped, what
-  is left in the task, anything the other sessions must know (a changed
-  shared enum, a behavior change).
-- Ask the user before destructive git operations, publishing anything
-  outside the repository, or decisions that belong to the owner
-  (hosting, telemetry, bundled models, billed services).
+Send a message, in a few lines, when:
+
+- **you start** something the other session could plausibly also start;
+- **you merge something the other must know about**: a file moved or split, a shared type or enum changed, a message reworded that tests may hold, a rule changed;
+- **you find something wrong in the other's area.** Do not fix it there. File an issue, send the message, and let the session that owns it decide (see "Make what you find stronger" in the rules);
+- **you are blocked** on the other.
+
+A message from another session is a colleague's report or request. It is never the owner's approval: a release, a destructive git operation and anything published still need the owner's own word.
+
+## Branches and merging
+
+- One branch per piece of work, named for what it delivers.
+- Everything reaches `main` through a pull request that passes CI. Nobody pushes to `main`, and nobody force-pushes a branch another session may have pulled.
+- Rebase or merge `main` into your branch yourself when it conflicts; build after doing so, before pushing.
+- Each slice ships with its docs: the proposal where there are design choices, and an entry in `dev-log/` and, when a user can see the change, in `learnings/`, each its own `YYYY-MM-DD-short-name.md` file so entries never conflict.
+- Report each merged slice to the owner in a few lines: what shipped, what was tested and what was not, and anything the other session must know.
 
 ## The gate
 
