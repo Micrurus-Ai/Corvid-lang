@@ -465,7 +465,9 @@ addEventListener('pageshow', event => {
 
 # Supply a trusted application URL for a moved document.
 public calc redirect_page(language: String, title: String, destination: String) -> String:
-    refresh = "<meta http-equiv=\"refresh\" content=\"0;url=" + escaped(destination) + "\">"
+    # The mark tells `corvid serve` this page moves on, so it also answers
+    # `303 See Other` with the destination, for a program that reads no HTML.
+    refresh = "<meta http-equiv=\"refresh\" content=\"0;url=" + escaped(destination) + "\" data-corvid-moved>"
     return document_page(" lang=\"" + escaped(language) + "\"", title, refresh, main_landmark([link(title, destination)]))
 
 public calc page_with_landmarks(language: String, title: String, header: List<View>, content: List<View>, footer: List<View>) -> String:

@@ -73,6 +73,7 @@ mod granted_approval;
 mod decision_claims;
 pub(crate) mod held_requests;
 mod approved_results;
+mod moved_on;
 mod activity_log;
 mod actions;
 mod assistant_endpoint;
@@ -2203,6 +2204,13 @@ fn finish(
             if let Err(why) = browser_asset::with_the_look_it_declares(&mut document) {
                 eprintln!("corvid serve: {route}: {why}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
+            }
+            // A page that moves the browser on is a redirect to a program
+            // too: `303` and where to, with the page still its body.
+            if let Some(destination) = moved_on::destination(&document) {
+                if let Ok(location) = axum::http::HeaderValue::from_str(&destination) {
+                    return (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, location)], axum::response::Html(document)).into_response();
+                }
             }
             axum::response::Html(document).into_response()
         }

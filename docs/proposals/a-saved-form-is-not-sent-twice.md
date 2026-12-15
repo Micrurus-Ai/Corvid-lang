@@ -1,6 +1,6 @@
 # A saved form is not sent twice
 
-**Status:** decided 2026-12-14. Slice 1 (the book and a held example) is built with this proposal. Slice 2 is built as `address_for` (see the amendment at the end). Slice 3 is on the readiness list as item 133. Market readiness item 133, from the second AI tester.
+**Status:** decided 2026-12-14. Slice 1 (the book and a held example) is built with this proposal. Slice 2 is built as `address_for` and slice 3, the real `303`, is built too (see the amendments at the end). Market readiness item 133, from the second AI tester.
 
 ## The problem
 
@@ -87,6 +87,16 @@ Why this and not `redirect_to`:
 *Widened 2026-12-15:* a path with parts to fill in takes them after the route, in the order the path names them: `address_for("GET /notes/{id}", note.id)`. Each is checked against the type the path declares, and an empty part is refused when the address is made, since it would be the address of another page.
 
 Narrowed for now: the route is one this module declares, as `form_for`'s is; and a native build refuses `address_for` by name. The readiness list carries the widening with item 133.
+
+## Amendment, 2026-12-15: the real `303`
+
+A page made by `ui.redirect_page` is answered `303 See Other` with its destination in `Location`, to a browser and a program alike. The page is still the body.
+
+- **No new word in source.** The route already says "moved on" by returning `ui.redirect_page(...)`. The page carries a mark, and the server reads it. `redirect_to` is not needed: `ui.redirect_page(language, title, address_for(...))` is the checked form.
+- **Only an address of this application goes in `Location`.** A destination on another site, in any spelling (`https://…`, `//…`), stays a document and is answered `200`. A redirect header to an address the program computed is how a server becomes a way of sending people anywhere; an outside destination needs an allowlist, which is not built.
+- **`303` for every method.** After a `POST` it is the status that says "now `GET` this". For a page that moved it is still true, and one status is one thing to learn.
+
+Narrowed for now, filed with item 133: the OpenAPI document does not yet list `303` among a route's answers, because which routes can move on is not known without reading their bodies.
 
 ## Non-scope
 
