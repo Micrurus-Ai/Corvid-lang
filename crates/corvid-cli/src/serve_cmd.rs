@@ -2198,7 +2198,12 @@ fn finish(
         Ok(Value::String(html)) if response_kind == RouteResponseKind::Html => {
             let mut document = html.to_string();
             page_scripts.attach(&mut document);
-            browser_asset::with_look(&mut document);
+            // A value of the look the page declares and Corvid cannot use
+            // is not put back to the default: the page is not sent.
+            if let Err(why) = browser_asset::with_the_look_it_declares(&mut document) {
+                eprintln!("corvid serve: {route}: {why}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
+            }
             axum::response::Html(document).into_response()
         }
         // `-> audio mp3`, `-> image png` (routes with media MR-1): the raw

@@ -402,6 +402,24 @@ A page served by `corvid serve` has a look without any CSS in your program. The 
 
 The pages Corvid makes around your application use the same stylesheet: the local sign-in page, the page that says you need to sign in, an action's error page, and the approvals page.
 
+To keep the look and make it yours, change a value of it. `ui.accent` gives links, the solid button, the selected card and the focus ring your colour; `ui.corners` sets how round cards, fields and buttons are; `ui.typeface` names the page's typeface. Each draws nothing and can sit anywhere on the page:
+
+```corvid interp
+import "std:ui" as ui
+
+traces: none
+
+server shop:
+    route GET "/" -> html:
+        ours = [ui.accent("#7c3aed"), ui.corners(6), ui.typeface("Georgia")]
+        return ui.page("Shop", ours + [ui.h1("Shop"), ui.link("See the orders", "/orders")])
+
+    route GET "/orders" -> html:
+        return ui.page("Orders", [ui.accent("#7c3aed"), ui.text("No orders yet.")])
+```
+
+An accent is a hex colour (`#7c3aed` or `#73e`); the text on a solid button is made white or near-black, whichever reads on it. Corners are 0 to 32 pixels. A value that cannot be used is refused: the page answers `500` with a sentence naming it, and is never sent with the default in its place. Without these, nothing changes: buttons stay in the page's ink. An application that builds its pages through one function of its own names its values once, there. Declaring them once for a whole program is not built yet.
+
 To take the look over, pass your CSS to `ui.styled_page(language, title, css, content)`. Corvid's stylesheet is then left out, and the page is exactly what you wrote. A page with a `style` element anywhere in it, or one that links a stylesheet, is also left alone. `ui.styled_page(language, title, "", content)` is a page with no look at all.
 
 The stylesheet is served with the page. A page's HTML written to a file by a program and opened from disk has no look, because nothing serves the stylesheet; exporting a page with its look is planned.
