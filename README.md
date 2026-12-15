@@ -4,7 +4,7 @@
 
 ![The starter task board: a goal typed in becomes cards, one sentence moves four of them, a person takes a card and drags it across, the code behind it is shown beside the same feature in TypeScript, and renaming a field is caught by the compiler](docs/assets/board-demo.gif)
 
-*The board made by `corvid new board`, one Corvid file. A goal becomes cards. One sentence moves four of them, each through the same action as its button. Rename a field, and every place that breaks is pointed at. Recorded from the running app with a live model; [how it was filmed](docs/launch/how-the-board-film-was-made.md).*
+*The board made by `corvid new board`, one Corvid file. A goal becomes cards. One sentence moves four of them, each through the same action as its button. Rename a field, and every place that breaks is pointed at.*
 
 Most AI products today are four codebases held together with glue: a frontend, a backend, a database layer and an AI library, each with its own types, its own validation and its own bugs where they meet.
 
