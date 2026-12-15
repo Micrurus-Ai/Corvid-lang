@@ -44,7 +44,7 @@ def run(review_pending=False, retry_blocked=False):
     schema.write_text(json.dumps({"type": "object", "properties": FIELDS,
                                   "required": list(FIELDS), "additionalProperties": False}))
     steps = re.findall(r"^\| (\d+) \| ([^|]+) \| ([^|]+) \|$",
-                       Path("ROADMAP.md").read_text(encoding="utf-8"), re.M)
+                       Path("docs/roadmap/detailed-record.md").read_text(encoding="utf-8"), re.M)
     if [int(n) for n, _, _ in steps] != list(range(1, 14)):
         raise SystemExit("Expected the ordered roadmap steps 1 through 13.")
     git("fetch", "origin", branch)
@@ -67,7 +67,7 @@ def run(review_pending=False, retry_blocked=False):
             head = git("rev-parse", "HEAD")
             previous = note.read_text(encoding="utf-8") if note.exists() else ""
             print(f"Working on step {number}: {task}", flush=True)
-            prompt = f"""Implement step {number} in ROADMAP.md: {task}
+            prompt = f"""Implement step {number} in docs/roadmap/detailed-record.md: {task}
 Acceptance: {acceptance}
 Read the linked detailed roadmap. Work only on this step in this dedicated
 checkout. Preserve existing work. Use the existing language and tooling where
@@ -79,14 +79,14 @@ list exactly the project-relative files to stage, including deletions. Return
 continue with concrete progress if more development fits a later pass. Return
 blocked for external dependencies and state precisely what is missing. Do not
 invent user studies, authorizations, benchmarks or independent results.
-Unresolved technical checkpoints: {sorted(blocked - {number})}. Read their ROADMAP.md
+Unresolved technical checkpoints: {sorted(blocked - {number})}. Read their docs/roadmap/detailed-record.md
 entries before starting. Only proceed with independent work. If a required result
-is missing, record the dependency in ROADMAP.md and return blocked. Never infer
+is missing, record the dependency in docs/roadmap/detailed-record.md and return blocked. Never infer
 release readiness or adoption results from incomplete steps.
 Earlier steps awaiting external feedback: {sorted(pending)}. Proceed with independent
 engineering work. Keep design choices provisional where feedback is pending.
 If all feasible engineering and tests for this step are verified and only
-independent reader or adoption feedback remains, update ROADMAP.md with the
+independent reader or adoption feedback remains, update docs/roadmap/detailed-record.md with the
 specific pending check and return awaiting_feedback. This is a checkpoint,
 not a completed step. Use blocked for a genuine technical dependency or required
 approval. Never publish or claim release readiness with unresolved prerequisites.
@@ -123,8 +123,8 @@ Previous pass: {previous}"""
                     (pending if feedback else blocked).add(number)
                     break
                 raise SystemExit("Missing deliverables for this pass.")
-            if (feedback or deferred) and "ROADMAP.md" not in report["files"]:
-                raise SystemExit("Record outstanding feedback in ROADMAP.md.")
+            if (feedback or deferred) and "docs/roadmap/detailed-record.md" not in report["files"]:
+                raise SystemExit("Record outstanding feedback in docs/roadmap/detailed-record.md.")
             git("--literal-pathspecs", "add", "--", *report["files"])
             git("diff", "--cached", "--check")
             marker = "Corvid-Roadmap-Feedback" if feedback else "Corvid-Roadmap-Step"

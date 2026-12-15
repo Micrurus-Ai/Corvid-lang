@@ -131,7 +131,7 @@ Corvid already documents server-rendered HTML, typed forms and routes, browser-c
 
 ## What to build first
 
-Follow the [ordered implementation queue](../ROADMAP.md#remaining-work-in-execution-order) for sequencing across frontend, backend, agents and release work. This guide supplies the detailed frontend acceptance criteria.
+Follow the [ordered implementation queue](roadmap/detailed-record.md#remaining-work-in-execution-order) for sequencing across frontend, backend, agents and release work. This guide supplies the detailed frontend acceptance criteria.
 
 ### Reuse and distribute a developer-authored component
 
@@ -148,7 +148,7 @@ The signed storefront picker previously ran in a separate theme editor. Its nati
 
 **Step 2 trial.** In the packaged reading list, a loopback provider requested shelf 1 and received its stored title on the second turn. The resulting preview contained an escaped, editable title and submitted to the existing save route. The HTTP trial checked the original row before applying and the updated row after restart. It recovered from invalid JSON and a wrong field type, rejected an invalid shelf and a repeated lookup, and observed the provider socket close on client disconnect. The cancellable preview currently uses inline JavaScript. The full packaged trial passed in Edge 158 with the local model responder, including cancellation, preview, apply and restart readback. The A07 new-reader explanation remains open. [First-agent exercise](book/10-agents.md#your-first-agent-in-the-reading-list)
 
-Developers choose their starting architecture. The growth trial below checks one path. A team building a large product can start the independent full-stack trial directly with its intended modules, UI, server, storage and AI workflows. For a headless agent, use the [large-project agent trial](../ROADMAP.md#building-agents-in-corvid). The delivery order describes how the Corvid team verifies the language.
+Developers choose their starting architecture. The growth trial below checks one path. A team building a large product can start the independent full-stack trial directly with its intended modules, UI, server, storage and AI workflows. For a headless agent, use the [large-project agent trial](roadmap/detailed-record.md#building-agents-in-corvid). The delivery order describes how the Corvid team verifies the language.
 
 Judge language and grammar proposals by two questions. How much must a newcomer learn to ship the first useful version? Can that developer build a more ambitious version by extending the code they already understand?
 
@@ -311,7 +311,7 @@ Start testing accessibility, performance and browser behavior with the first pro
 
 ### AI features to exercise across the whole application
 
-- [ ] Connect the UI to the same agent used by the CLI and worker. From the progress view, let a person pause, correct a result, revise the task and resume. Use the main roadmap's handoff and replay scenarios as the acceptance tests. [Building agents in Corvid](../ROADMAP.md#building-agents-in-corvid)
+- [ ] Connect the UI to the same agent used by the CLI and worker. From the progress view, let a person pause, correct a result, revise the task and resume. Use the main roadmap's handoff and replay scenarios as the acceptance tests. [Building agents in Corvid](roadmap/detailed-record.md#building-agents-in-corvid)
 
 The [shelf extraction exercise](book/19-browser-views.md#pause-and-revise-a-shelf-extraction) passed the packaged HTTP and worker restart trial with a loopback model. Chrome also verified search cancellation, the handoff controls and recovery after closing and reopening the progress view.
 

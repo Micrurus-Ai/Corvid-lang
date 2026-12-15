@@ -75,7 +75,7 @@ Patch releases may add diagnostics, tighten security checks, and fix runtime beh
 
 Every public feature must declare one of these classes in its docs or generated manifest before a stable release.
 
-For R03, component syntax, browser action bindings and installed UI packages still await a stable compatibility commitment. Before extending SemVer coverage to them, record which existing components and bindings survive a toolchain upgrade, how a stale browser tab behaves across a contract change, and whether a clean consumer can install and upgrade a package with its dependencies. Tie each commitment and any required migration to the tested versions. The browser, package and clean-install results are tracked in [roadmap steps 7–11](../ROADMAP.md#remaining-work-in-execution-order). The [frontend release criteria](frontend-roadmap.md#developer-preview-and-stable-release) also require the independent full-stack trial.
+For R03, component syntax, browser action bindings and installed UI packages still await a stable compatibility commitment. Before extending SemVer coverage to them, record which existing components and bindings survive a toolchain upgrade, how a stale browser tab behaves across a contract change, and whether a clean consumer can install and upgrade a package with its dependencies. Tie each commitment and any required migration to the tested versions. The browser, package and clean-install results are tracked in [roadmap steps 7–11](roadmap/detailed-record.md#remaining-work-in-execution-order). The [frontend release criteria](frontend-roadmap.md#developer-preview-and-stable-release) also require the independent full-stack trial.
 
 ## Breaking Change Rules
 
