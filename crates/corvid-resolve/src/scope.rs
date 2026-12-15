@@ -84,6 +84,9 @@ pub enum BuiltIn {
     /// `button_for(action, value, label)`: one button that calls an action
     /// with a prepared input (B10-2b-5).
     ButtonFor,
+    /// `address_for(target, values)`: the address of a declared `GET`
+    /// route with its query filled in.
+    AddressFor,
     BrowserFields,
     BrowserFieldKey,
     BrowserRowKey,
@@ -293,6 +296,7 @@ impl SymbolTable {
         self.builtins.insert("__browser_fields".into(), BuiltIn::BrowserFields);
         self.builtins.insert("form_for".into(), BuiltIn::FormFor);
         self.builtins.insert("button_for".into(), BuiltIn::ButtonFor);
+        self.builtins.insert("address_for".into(), BuiltIn::AddressFor);
         self.builtins
             .insert("Weak::upgrade".into(), BuiltIn::WeakUpgrade);
         self.builtins.insert("merge".into(), BuiltIn::StreamMerge);

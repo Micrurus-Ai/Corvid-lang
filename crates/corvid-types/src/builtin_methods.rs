@@ -256,6 +256,12 @@ pub enum BuiltinMethodKind {
     /// `form_for(action, initial: Record, submit_label: String) -> String`
     /// (B10-2b-5): the receiver is the action's path, `/actions/<name>`.
     ActionForm,
+    /// `address_for(target: String, values: Record) -> String`
+    /// `address_for(target: String) -> String`
+    /// The address of a declared `GET` route, with its query written from
+    /// `values`; no values for a route that reads no query. The receiver
+    /// is the route.
+    RouteAddress,
     /// `form_for(target: String, submit_label: String) -> String`: the
     /// route's form with nothing filled in. The first argument is the
     /// input record's definition id, from the checker.
@@ -1299,6 +1305,20 @@ pub fn closest_declared_method<'a>(candidates: impl Iterator<Item = &'a str>, na
         .filter(|(distance, _)| *distance <= 2)
         .min()
         .map(|(_, candidate)| candidate)
+}
+
+/// The function a builtin `kind` is written as in source, for the kinds
+/// that are called as functions and not as methods: `form_for(...)`, not
+/// a method on its first argument. A message about the call names this.
+pub fn builtin_function_name(kind: BuiltinMethodKind) -> Option<&'static str> {
+    use BuiltinMethodKind::*;
+    match kind {
+        RouteForm | ActionForm | BlankRouteForm | BlankActionForm => Some("form_for"),
+        ActionButton => Some("button_for"),
+        RouteAddress => Some("address_for"),
+        RangeIntList => Some("range"),
+        _ => None,
+    }
 }
 
 /// The source name of the builtin method `kind` on `receiver`, such as

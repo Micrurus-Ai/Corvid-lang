@@ -445,6 +445,7 @@ impl<'a> Checker<'a> {
                 | BuiltIn::BrowserFields
                 | BuiltIn::FormFor
                 | BuiltIn::ButtonFor
+                | BuiltIn::AddressFor
                 | BuiltIn::Range
                 | BuiltIn::Changed
                 | BuiltIn::Taken

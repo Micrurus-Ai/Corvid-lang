@@ -739,6 +739,10 @@ pub(super) fn eval_builtin_method(
             let label = want_string(&args[1], span)?;
             super::form::render(&target, &args[0], &label, types, span)
         }
+        RouteAddress => {
+            let target = want_string(&recv, span)?;
+            super::form::address(&target, args.first(), types, span)
+        }
         ActionForm => {
             let path = want_string(&recv, span)?;
             let label = want_string(&args[1], span)?;

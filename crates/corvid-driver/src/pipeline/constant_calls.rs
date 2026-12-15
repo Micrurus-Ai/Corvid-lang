@@ -148,6 +148,7 @@ fn constness(expr: &IrExpr, calcs: &HashSet<DefId>) -> Option<bool> {
                     | BuiltinMethodKind::SecretVerifyPassword
                     | BuiltinMethodKind::SecretDecodeBase64After
                     | BuiltinMethodKind::RouteForm
+                    | BuiltinMethodKind::RouteAddress
                     | BuiltinMethodKind::ActionForm
                     | BuiltinMethodKind::ActionButton
                     | BuiltinMethodKind::BrowserFields
