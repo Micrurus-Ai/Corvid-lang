@@ -203,19 +203,7 @@ impl AuthContext {
             }
         }
 
-        let mut cookie = cookie_settings(identity);
-        // Development sign-in is served over plain HTTP on this computer
-        // only (the server refuses to start with it otherwise). A cookie
-        // marked `Secure` is one a browser returns only over HTTPS; Chrome
-        // and Firefox make an exception for a loopback address and Safari
-        // has not, so in Safari a local user signed in and was sent back to
-        // sign in for ever (found on macOS, 2026-12-15). Over plain HTTP the
-        // mark protects nothing, so it is left off here, and only here: a
-        // server given an `https` public address keeps it, and so does
-        // every server without the flag.
-        if dev_sign_in && !env("CORVID_PUBLIC_URL").is_some_and(|url| url.trim().starts_with("https://")) {
-            cookie.secure = false;
-        }
+        let cookie = cookie_settings(identity);
         let session_lifetime_secs = identity
             .session
             .as_ref()
@@ -420,33 +408,6 @@ mod tests {
         let auth = Arc::new(SessionAuthRuntime::open_in_memory().unwrap());
         let jwks = Arc::new(crate::jwt_verify::mock_idp::MockIdp::new("i", "a").fetcher());
         AuthContext::build(id, auth, Arc::new(NullGateway), jwks, &reader, false)
-    }
-
-    /// As `build`, with `--dev-sign-in`.
-    fn build_for_development(id: &IdentityDecl, env: &[(&str, &str)]) -> AuthContext {
-        let map: HashMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let reader = move |key: &str| map.get(key).cloned();
-        let auth = Arc::new(SessionAuthRuntime::open_in_memory().unwrap());
-        let jwks = Arc::new(crate::jwt_verify::mock_idp::MockIdp::new("i", "a").fetcher());
-        AuthContext::build(id, auth, Arc::new(NullGateway), jwks, &reader, true).expect("a development context")
-    }
-
-    /// Safari does not return a `Secure` cookie over plain HTTP, even to
-    /// this computer, so a local user signed in and was sent back to sign
-    /// in. Development sign-in over plain HTTP leaves the mark off; nothing
-    /// else does.
-    #[test]
-    fn a_local_sign_in_over_plain_http_sets_a_cookie_every_browser_returns() {
-        let id = identity(vec![ProviderKind::Google], AstFirstLogin::Open, TenantAssignment::Fixed("public".to_string()), None);
-        let local = build_for_development(&id, &[]);
-        assert!(!local.cookie.secure, "plain HTTP on this computer: Safari would drop a Secure cookie");
-        assert!(local.cookie.http_only, "the session cookie stays out of reach of the page's scripts");
-
-        let behind_https = build_for_development(&id, &[("CORVID_PUBLIC_URL", "https://localhost:8443")]);
-        assert!(behind_https.cookie.secure, "served over HTTPS, the cookie keeps its mark");
-
-        let real = build(&id, &[("CORVID_OAUTH_GOOGLE_CLIENT_ID", "id"), ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "secret"), ("CORVID_PUBLIC_URL", "http://127.0.0.1:8080")]).expect("a context");
-        assert!(real.cookie.secure, "without the flag the cookie is Secure whatever the address");
     }
 
     #[test]

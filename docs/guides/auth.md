@@ -62,7 +62,7 @@ The page signs anyone in as any role, so:
 - the page answers only requests addressed to this computer;
 - users and sessions made this way are kept in memory, even when `CORVID_SERVE_DATA_DIR` is set, so none can exist in a store a real run opens. Invitations and `corvid auth grant` are not seen while the flag is on.
 
-A provider whose credentials are set keeps working beside the page. The page works in every browser, Safari included: while the flag is on and the server speaks plain HTTP on this computer, the session cookie is not marked `Secure`, because Safari returns a `Secure` cookie only over HTTPS. Without the flag, and whenever `CORVID_PUBLIC_URL` is an `https` address, the cookie keeps the mark.
+A provider whose credentials are set keeps working beside the page. Signing in on this computer works in every browser, Safari included, with this page or with a real provider. Where the server is reached over plain HTTP on this computer only (it listens on `127.0.0.1`, `[::1]` or `localhost`, and `CORVID_PUBLIC_URL` is unset or is an `http` address of this computer), the session cookie is not marked `Secure`, because Safari returns a `Secure` cookie only over HTTPS. `corvid serve` says so when it starts. A server that listens on any other address, or whose `CORVID_PUBLIC_URL` is an `https` address, marks the cookie as always.
 
 ## CLI
 
