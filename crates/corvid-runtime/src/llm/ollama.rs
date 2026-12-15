@@ -104,7 +104,7 @@ impl LlmAdapter for OllamaAdapter {
                 .client
                 .post(&url)
                 .header("content-type", "application/json")
-                .json(&request_body(req, true))
+                .json(&super::written_order::NameBeforeContents(&request_body(req, true)))
                 .send()
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
@@ -153,7 +153,7 @@ impl LlmAdapter for OllamaAdapter {
                 .client
                 .post(&url)
                 .header("content-type", "application/json")
-                .json(&body)
+                .json(&super::written_order::NameBeforeContents(&body))
                 .send()
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {

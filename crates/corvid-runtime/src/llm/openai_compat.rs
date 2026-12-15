@@ -95,7 +95,7 @@ impl LlmAdapter for OpenAiCompatibleAdapter {
                 .client
                 .post(&url)
                 .header("content-type", "application/json")
-                .json(&body);
+                .json(&super::written_order::NameBeforeContents(&body));
             if !self.api_key.is_empty() {
                 request = request
                     .header("Authorization", format!("Bearer {}", self.api_key));
