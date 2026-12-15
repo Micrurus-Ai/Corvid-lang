@@ -58,7 +58,7 @@ use corvid_runtime::approval_queue::ApprovalQueueRuntime;
 use corvid_runtime::approvals::ProgrammaticApprover;
 use corvid_types::Type;
 use corvid_vm::{
-    decode_public_json, encode_public_json, JsonDecodeError,
+    decode_public_json, encode_public_json,
     UnknownFields,
 };
 
@@ -84,12 +84,14 @@ mod live_assets;
 mod live;
 mod missing_tables;
 mod own_origin;
+mod plain_answers;
 mod public_failure;
 mod request_traces;
 mod route_stream;
 mod webhook;
 use browser_asset::browser_asset;
 pub(crate) use browser_asset::with_look;
+use plain_answers::{auth_error, bad_request, holding_rules, internal_error, invalid_body, no_route};
 use public_failure::{log_failure, public_failure};
 
 use crate::serve_approval::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
@@ -1091,11 +1093,6 @@ pub(crate) fn cmd_serve(
     Ok(0)
 }
 
-/// The answer to a request no route takes: `{"error", "detail"}`.
-fn no_route(status: StatusCode, error: &str, detail: &str) -> Response {
-    (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response()
-}
-
 async fn log_request(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     use std::io::Write;
     let started = std::time::Instant::now();
@@ -1662,18 +1659,6 @@ fn authenticated_actor_value(
             ("permissions".to_string(), to_list(permissions)),
         ],
     ))
-}
-
-/// A JSON error `Response` with the given status (slice 52f). The body is
-/// deliberately generic — the specific reason is in the audit log, not
-/// leaked to the caller.
-fn auth_error(status: StatusCode, message: &str) -> Response {
-    (
-        status,
-        [(axum::http::header::CONTENT_TYPE, "application/json")],
-        format!("{{\"error\":\"{message}\"}}"),
-    )
-        .into_response()
 }
 
 /// Read a cookie value out of the request `Cookie` header (slice 52f).
@@ -2897,60 +2882,6 @@ async fn get_approval(
         )
             .into_response(),
     }
-}
-
-fn bad_request(error: &str, detail: &str) -> Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({ "error": error, "detail": detail })),
-    )
-        .into_response()
-}
-
-/// 400 for a JSON body that does not match the route's declared type.
-/// `path`, `expected` and `found` locate the problem for the client.
-/// Decode part of a request and hold it to the calc rules of its type
-/// (calc refinements): the one step, so no request value is decoded with
-/// its rules left unchecked. A decode error is `decode`'s own. A value a
-/// rule refuses is `400` under `error`, naming the field, with the
-/// rule's message for people.
-fn holding_rules<E>(
-    state: &ServeState,
-    error: &str,
-    decode: impl FnOnce() -> Result<Value, E>,
-) -> Result<Result<Value, E>, Response> {
-    corvid_vm::decode_holding_rules(&state.ir, &state.runtime, decode).map_err(|refused| {
-        // What was refused, without the error's place in the source: a
-        // value from a request has none, and "[0..0]" in front of the
-        // author's message means nothing to the person who sent it.
-        let said = refused.kind.to_string();
-        let mut body = serde_json::json!({ "error": error, "detail": said });
-        if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &refused.kind {
-            body["field"] = serde_json::json!(slot);
-            body["rule"] = serde_json::json!(rule);
-            if let Some(message) = message {
-                body["message"] = serde_json::json!(message);
-            }
-            return (StatusCode::BAD_REQUEST, Json(body)).into_response();
-        }
-        // A rule that could not be run is the server's failure, not the caller's.
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "rule_not_checked", "detail": said }))).into_response()
-    })
-}
-
-fn invalid_body(error: &JsonDecodeError) -> Response {
-    let mut body = error.to_json();
-    body["error"] = serde_json::json!("invalid_body");
-    body["detail"] = serde_json::json!(error.message());
-    (StatusCode::BAD_REQUEST, Json(body)).into_response()
-}
-
-fn internal_error(error: &str, detail: &str) -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({ "error": error, "detail": detail })),
-    )
-        .into_response()
 }
 
 /// Serve the Application Contract JSON (slice 51r).
