@@ -29,7 +29,7 @@ in a real browser; the cursor presses the real controls; the third beat is
 the real output of `corvid check` on a copy of the starter with the field
 renamed. The model's answers are the recorded ones the starter ships with,
 and the film says so; with `--live MODEL` the board asks that model as it
-is filmed, the four cards its sentence names are the ones the model just
+is filmed, the four cards its sentence means (one by name, three by where they stand) are among those the model just
 planned, and the note about recorded answers is left out. The run fails if a beat did not do
 what its title says.
 
@@ -571,12 +571,6 @@ def code_beat(source_lines: list[str], typed: int, check_lines: list[str], shown
     return text
 
 
-def sentence_for(started: list[str], finished: list[str]) -> str:
-    """One message that says where four cards stand, naming each by its title."""
-    named = lambda titles: " and ".join(f'"{title}"' for title in titles)
-    return f"Start {named(started)}. {named(finished)} are done."
-
-
 def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, encode: bool = True, live: str | None = None) -> int:
     """Film the board into `out`, and say how many frames were drawn. With `encode` off the frames are drawn and every beat is held, and no film is written."""
     from playwright.sync_api import sync_playwright
@@ -685,11 +679,10 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             film.camera(0.75, composer, 1.55)
             film.point_at(composer, 0.55, across=0.74)
             if live:
-                # The model's own cards: two to start, and one that is done beside the seeded plan.
-                four = {planned[0]: "InProgress", planned[1]: "InProgress", planned[2]: "Done", "Plan the release": "Done"}
-                said = sentence_for(planned[:2], [planned[2], "Plan the release"])
-                if len(said) > 200:
-                    raise RuntimeError(f"the sentence naming the model's cards is too long for the composer ({len(said)} characters); film again")
+                # The model's own cards, said as a person looking at the board
+                # says them: one loosely by name, the rest by where they stand.
+                four = {"Plan the release": "Done", planned[0]: "InProgress", planned[1]: "InProgress", planned[2]: "Done"}
+                said = starter_answers.BY_PLACE
             else:
                 four, said = starter_answers.FOUR, starter_answers.MOVE_FOUR
             film.type_into(composer, said, per_second=30)
