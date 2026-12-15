@@ -707,7 +707,7 @@ fn scan_for_assist_findings(path: &Path, text: &str) -> Vec<AssistFinding> {
                     line: line_number,
                     rationale: format!(
                         "The v1.0 typechecker accepts any string as a `trust:` value via \
-                         `DimensionValue::Name(String)`. Slice 33Q7b (post-v1.0) tightens \
+                         `DimensionValue::Name(String)`. A later release tightens \
                          this — non-canonical values will require an explicit \
                          `[effect-system.dimensions.{value}]` block in `corvid.toml`. The \
                          canonical lattice is `autonomous < supervisor_required < \
@@ -732,7 +732,7 @@ fn scan_for_assist_findings(path: &Path, text: &str) -> Vec<AssistFinding> {
                     file: path.to_path_buf(),
                     line: line_number,
                     rationale: format!(
-                        "Same 33Q7b migration as `trust:`. Canonical `data:` values are \
+                        "The same migration as `trust:`. Canonical `data:` values are \
                          `none`, `public`, `pii`, `financial`, `medical`, `grounded`. \
                          `{value}` parses today but will require an explicit \
                          `[effect-system.dimensions.{value}]` block in `corvid.toml` after \
@@ -755,16 +755,16 @@ fn scan_for_assist_findings(path: &Path, text: &str) -> Vec<AssistFinding> {
                 findings.push(AssistFinding {
                     severity: AssistSeverity::Info,
                     rule_id: "extern_c.struct_boundary",
-                    title: "`pub extern \"c\"` agent has struct-shaped boundary — 33Q8 lift pending"
+                    title: "`pub extern \"c\"` agent takes or returns a record, which the C boundary cannot carry yet"
                         .to_string(),
                     file: path.to_path_buf(),
                     line: line_number,
                     rationale: "v1.0 rejects struct parameters / returns on `pub extern \"c\"` \
-                                agents (scalar-only boundary). Slice 33Q8 (post-v1.0) lifts \
+                                agents (scalar-only boundary). A later release lifts \
                                 this; today's workaround is to decompose the struct into \
                                 scalars at the boundary OR pass JSON-through-String. See \
                                 `docs/reference/exported-abi.md` for the full v1.0 ABI \
-                                surface + 33Q8 plan."
+                                surface."
                         .to_string(),
                 });
             }

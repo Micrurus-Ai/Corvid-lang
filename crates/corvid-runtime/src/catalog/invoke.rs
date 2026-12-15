@@ -370,7 +370,7 @@ pub(super) fn build_invoker(abi: &AbiAgent) -> Result<CatalogInvoker, RuntimeErr
     if !abi.attributes.pub_extern_c {
         return Ok(CatalogInvoker::Unsupported {
             message: format!(
-                "agent `{}` is not `pub extern \"c\"`; generic host dispatch is limited to exported scalar agents in Phase 22-C",
+                "agent `{}` is not `pub extern \"c\"`; a host can call only agents exported with `pub extern \"c\"`",
                 abi.name
             ),
         });
@@ -663,7 +663,7 @@ pub(crate) fn scalar_param_type_from_descriptor(
             scalar: ScalarTypeName::String,
         } => Ok(ScalarAbiType::String),
         other => Err(format!(
-            "non-scalar parameter type `{other:?}` is deferred to Phase 22-F grounded/structured returns"
+            "non-scalar parameter type `{other:?}` cannot be passed by a host yet; only numbers, booleans and text can"
         )),
     }
 }

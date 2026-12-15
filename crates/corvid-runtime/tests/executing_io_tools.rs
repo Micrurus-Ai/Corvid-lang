@@ -140,8 +140,8 @@ async fn executing_io_tools_fail_closed_without_io_root_configured() {
         "diagnostic must name [io] root; got {msg}"
     );
     assert!(
-        msg.contains("33S0"),
-        "diagnostic must reference the 33S0 security model; got {msg}"
+        msg.contains("only under the root it declares"),
+        "the diagnostic says which rule refused the call; got {msg}"
     );
 }
 

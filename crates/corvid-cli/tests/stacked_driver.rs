@@ -282,8 +282,8 @@ fn stacked_rejects_sign_flag_in_v1() {
     assert!(!output.status.success(), "stack+sign must fail in step 2/N");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("Merkle signing"),
-        "error must point at the later-commit signing path; got: {stderr}"
+        stderr.contains("a stack's receipts cannot be signed"),
+        "the error says a stack cannot be signed and what to do; got: {stderr}"
     );
 }
 

@@ -39,7 +39,7 @@ pub(crate) fn cmd_ship(app: &Path, args: &ShipArgs<'_>) -> Result<u8> {
     if args.rollback {
         bail!(
             "`corvid ship --rollback` is not built yet: it redeploys the previous release's image, and \
-             waits until Fly's release listing is confirmed against a real account (SH-2c). Use \
+             waits until Fly's release listing is confirmed against a real account. Use \
              `fly releases` and `fly deploy --image <ref>` meanwhile."
         );
     }

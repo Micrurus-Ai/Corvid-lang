@@ -921,7 +921,7 @@ impl HttpEgressPolicy {
                      `[http]\\nallow = [\"...\"]` (or set CORVID_HTTP_ALLOW) to \
                      scope executing HTTP egress. The executing HTTP surface \
                      fails closed without an explicit allowlist — this is the \
-                     33S0 security model."
+                     rule that a program reaches only the hosts it declares."
                 ),
             });
         };
@@ -1497,8 +1497,8 @@ mod tests {
                     "diagnostic must name [http] allow; got {message}"
                 );
                 assert!(
-                    message.contains("33S0"),
-                    "diagnostic must reference the 33S0 security model; got {message}"
+                    message.contains("only the hosts it declares"),
+                    "the diagnostic says which rule refused the call; got {message}"
                 );
             }
             other => panic!("expected ToolFailed, got {other:?}"),

@@ -111,9 +111,9 @@ pub fn run_check(live: bool) -> Result<Vec<ConnectorCheckEntry>> {
     // row `connector.contract_drift_detected` is RuntimeChecked.
     if live {
         return Err(anyhow!(
-            "Live-HTTP drift detection requires the per-provider CI matrix \
-             in `35V2-P41-E-LR-live-provider-ci-matrix` (provider creds \
-             must live in CI secrets). Today rerun with \
+            "Checking a connector against the live provider is not built yet \
+             (it needs each provider's credentials, kept as CI secrets). \
+             Today rerun with \
              `--baseline <file> --observed <file>` to exercise the \
              structural drift detector against captured payloads, or \
              omit `--live` for the manifest schema validation report."

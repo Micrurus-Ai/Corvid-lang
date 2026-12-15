@@ -536,12 +536,12 @@ pub(super) fn run_trace_diff_stack(
     let env_signing_key = std::env::var_os("CORVID_SIGNING_KEY").is_some();
     if args.sign_key_path.is_some() || env_signing_key {
         return Err(anyhow!(
-            "`--stack` with `--sign` / `CORVID_SIGNING_KEY` is not yet implemented (Merkle signing ships in a later commit of 21-inv-H-5-stacked)"
+            "`--stack` with `--sign` / `CORVID_SIGNING_KEY` is not built yet: a stack's receipts cannot be signed. Run without signing, or sign each change's receipt on its own"
         ));
     }
     if !matches!(args.format, OutputFormat::Json) {
         return Err(anyhow!(
-            "`--stack` currently only supports `--format=json`; markdown / github-check / gitlab / in-toto renderers ship in a later commit of 21-inv-H-5-stacked"
+            "`--stack` supports only `--format=json`: the markdown, github-check, gitlab and in-toto formats are not built for a stack yet"
         ));
     }
 

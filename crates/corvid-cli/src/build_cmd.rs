@@ -119,7 +119,7 @@ pub(crate) fn cmd_build(
         "wasm" => {
             if tools_lib.is_some() {
                 anyhow::bail!(
-                    "`--with-tools-lib` is not valid for `wasm` until the Phase 23 host-capability ABI lands"
+                    "`--with-tools-lib` is not valid for `wasm`: a WebAssembly build cannot link a tools library yet. Build for the native target, or leave the flag out"
                 );
             }
             if header || abi_descriptor {

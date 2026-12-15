@@ -615,19 +615,19 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::Grounded(inner) => check_entry_boundary_type(inner, span, role, types),
         Type::TraceId => Err(CodegenError::not_supported(
             format!(
-                "entry agent {role} of type `TraceId` - `replay` expressions at the native command-line boundary land in Phase 21 slice 21-inv-E-4; use the interpreter tier for now"
+                "entry agent {role} of type `TraceId` - `replay` expressions are not compiled to native code yet; use the interpreter (`corvid run --tier interp`)"
             ),
             span,
         )),
         Type::DbHandle => Err(CodegenError::not_supported(
             format!(
-                "entry agent {role} of type `DbHandle` - the executing SQLite surface is interpreter-only in 33S3; an entry agent that returns a DB handle has no native command-line representation. Wrap the handle in an agent that returns a printable result (e.g. a query result) for native execution, or use the interpreter tier (`corvid run --tier interp`)."
+                "entry agent {role} of type `DbHandle` - a database handle runs on the interpreter only; an entry agent that returns a DB handle has no native command-line representation. Wrap the handle in an agent that returns a printable result (e.g. a query result) for native execution, or use the interpreter tier (`corvid run --tier interp`)."
             ),
             span,
         )),
         Type::JsonValue | Type::JsonBuilder | Type::JsonError => Err(CodegenError::not_supported(
             format!(
-                "entry agent {role} of type `{}` - the executing JSON surface is interpreter-only in 33R5b; an entry agent that returns a JSON handle has no native command-line representation. Convert to a printable shape (e.g. via `json_object_finish` returning String) for native execution, or use the interpreter tier (`corvid run --tier interp`).",
+                "entry agent {role} of type `{}` - a JSON handle runs on the interpreter only; an entry agent that returns a JSON handle has no native command-line representation. Convert to a printable shape (e.g. via `json_object_finish` returning String) for native execution, or use the interpreter tier (`corvid run --tier interp`).",
                 corvid_ir::type_name_among(types, &ty)
             ),
             span,
@@ -646,7 +646,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         )),
         Type::Failure | Type::FailureKind => Err(CodegenError::not_supported(
             format!(
-                "entry agent {role} of type `{}` - a caught failure has no native form yet (failure values FV-2); return its `message` instead, or use the interpreter tier (`corvid run --tier interp`).",
+                "entry agent {role} of type `{}` - a caught failure has no native form yet; return its `message` instead, or use the interpreter tier (`corvid run --tier interp`).",
                 corvid_ir::type_name_among(types, &ty)
             ),
             span,
@@ -685,14 +685,14 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         }
         Type::Ranked(_) => Err(CodegenError::not_supported(
             format!(
-                "entry agent {role} of type `{}` - a search result comes from a table search, which runs on the interpreter until tables compile natively (B09 P6)",
+                "entry agent {role} of type `{}` - a search result comes from a table search, which runs on the interpreter until tables compile natively",
                 corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Conflict(_, _) => Err(CodegenError::not_supported(
             format!(
-                "entry agent {role} of type `{}` - a table write's conflict runs on the interpreter until tables compile natively (B09 P6)",
+                "entry agent {role} of type `{}` - a table write's conflict runs on the interpreter until tables compile natively",
                 corvid_ir::type_name_among(types, &ty)
             ),
             span,

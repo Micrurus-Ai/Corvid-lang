@@ -178,10 +178,10 @@ pub fn tailor_analyze(app: &Path) -> Result<TailorReport> {
         recommendations.push(TailorRecommendation {
             severity: TailorSeverity::Info,
             target: "Dockerfile".to_string(),
-            title: "tools.py is bundled via the 33Q4 presence-conditional COPY".to_string(),
-            rationale: "tools.py detected at app root. The 33Q4 Dockerfile renderer COPYs it \
+            title: "tools.py is copied into the image when it is present".to_string(),
+            rationale: "tools.py detected at app root. The generated Dockerfile copies it \
                 automatically — no manual step. If you add the LLM-driven tool dispatch \
-                pattern (`from corvid_runtime import tool`), the 33Q6 bundled `corvid_runtime` \
+                pattern (`from corvid_runtime import tool`), the bundled `corvid_runtime` \
                 package is already on PYTHONPATH inside the image."
                 .to_string(),
         });
@@ -225,7 +225,7 @@ pub fn tailor_analyze(app: &Path) -> Result<TailorReport> {
             rationale: format!(
                 "{} tool(s) declared in main.cor but no tools.py file at app root. The \
                  `corvid serve` interpreter path has no handler implementations to dispatch \
-                 to. Either: (a) write tools.py against the 33Q6 bundled `corvid_runtime` \
+                 to. Either: (a) write tools.py against the bundled `corvid_runtime` \
                  package, OR (b) build a cdylib host (`cargo build --crate-type cdylib`) \
                  and pass it via `corvid serve --with-tools-cdylib <path>`. The generated \
                  manifests assume path (a); pick path (b) and adjust the CMD accordingly.",

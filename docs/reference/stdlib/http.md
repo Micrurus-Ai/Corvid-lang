@@ -116,7 +116,7 @@ control (retry, fall back, log, or `?`-propagate).
 - **Missing `[http] allow`** (no section, empty list, or unset
   env): every call fails closed with an Err diagnostic naming the
   missing config + the `CORVID_HTTP_ALLOW` env pathway + the
-  fail-closed contract from the 33S0 security model.
+  rule that a program reaches only the hosts it declares.
 - **Host not in allowlist**: the Err diagnostic names the
   requested URL, the parsed host, and the configured allowlist
   so the operator can see exactly which entry is missing.
