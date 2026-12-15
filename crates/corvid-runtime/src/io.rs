@@ -479,7 +479,7 @@ impl IoToolPolicy {
                           Add `[io]\\nroot = \".\"` to corvid.toml to scope executing \
                           file-I/O to the project directory, or set CORVID_IO_ROOT. \
                           The executing file-I/O surface fails closed without an \
-                          explicit root — this is the 33S0 security model."
+                          explicit root — a program reads and writes only under the root it declares."
                     .to_string(),
             });
         };
@@ -745,8 +745,8 @@ mod tests {
                     "diagnostic must mention corvid.toml; got {message}"
                 );
                 assert!(
-                    message.contains("33S0"),
-                    "diagnostic must reference the 33S0 security model; got {message}"
+                    message.contains("only under the root it declares"),
+                    "the diagnostic says which rule refused the call; got {message}"
                 );
             }
             other => panic!("expected ToolFailed, got {other:?}"),

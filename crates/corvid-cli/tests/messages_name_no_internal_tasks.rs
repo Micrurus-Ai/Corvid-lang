@@ -59,6 +59,48 @@ fn has_a_task_and_part(text: &str) -> bool {
     })
 }
 
+/// `33Q4`, `33R5b`, `33S0`: two digits, a capital, a digit, then digits
+/// and at most one small letter.
+fn is_a_slice_code(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    if bytes.len() < 4 || !bytes[0].is_ascii_digit() || !bytes[1].is_ascii_digit() || !bytes[2].is_ascii_uppercase() || !bytes[3].is_ascii_digit() {
+        return false;
+    }
+    let rest = &bytes[4..];
+    let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    matches!(&rest[digits..], [] | [b'a'..=b'z'])
+}
+
+/// Words of the same shape as a task's part that are not one: a standard,
+/// an encoding, a format's version.
+const NOT_TASK_PARTS: &[&str] = &["UTF", "SHA", "ISO", "RFC", "AES", "TLS", "PDF", "HTTP", "UTC", "GMT", "COR", "SKU"];
+
+/// `FV-2`, `NL-3d`, `TE-3`, `GM-4`: two or three capitals, a dash, digits
+/// and at most one small letter, as the tasks' parts are named.
+fn has_a_tasks_part(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    (0..bytes.len()).any(|at| {
+        if at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'-') {
+            return false;
+        }
+        let capitals = bytes[at..].iter().take_while(|byte| byte.is_ascii_uppercase()).count();
+        if !(2..=3).contains(&capitals) || bytes.get(at + capitals) != Some(&b'-') || NOT_TASK_PARTS.contains(&&text[at..at + capitals]) {
+            return false;
+        }
+        let after = &bytes[at + capitals + 1..];
+        let digits = after.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        let end = digits + usize::from(after.get(digits).is_some_and(u8::is_ascii_lowercase));
+        (1..=2).contains(&digits) && !after.get(end).is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+    })
+}
+
+/// A timestamp such as `1970-01-01T00:00:00Z`, whose `01T00` has a slice
+/// code's shape.
+fn is_a_timestamp(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.windows(6).any(|w| w[0] == b'-' && w[1].is_ascii_digit() && w[2].is_ascii_digit() && w[3] == b'T' && w[4].is_ascii_digit() && w[5].is_ascii_digit())
+}
+
 /// The internal name `text` carries, if any.
 fn internal_name(text: &str) -> Option<&'static str> {
     if followed_by_a_digit(text, "Phase ") {
@@ -67,10 +109,12 @@ fn internal_name(text: &str) -> Option<&'static str> {
         Some("a slice number")
     } else if text.contains("-inv-") {
         Some("an invention task's name")
-    } else if followed_by_a_digit(text, "33S") {
+    } else if !is_a_timestamp(text) && text.split(|c: char| !c.is_ascii_alphanumeric()).any(is_a_slice_code) {
         Some("a task code")
     } else if has_a_task_and_part(text) {
         Some("a task and its part")
+    } else if has_a_tasks_part(text) {
+        Some("a task's part")
     } else {
         None
     }
@@ -128,6 +172,10 @@ fn the_names_refused_are_the_ones_that_were_shown() {
         "live subscriptions arrive in B14 RT-3",
         "(slice 9 lands the proof)",
         "arrives in B10-3b",
+        "is interpreter-only in 33R5b; cdylib bridging lands later",
+        "a caught failure has no native form yet (failure values FV-2)",
+        "native calls of those are planned (NL-3d)",
+        "bundled via the 33Q4 presence-conditional COPY",
     ] {
         assert!(internal_name(shown).is_some(), "not refused: {shown}");
     }
@@ -138,6 +186,12 @@ fn the_names_refused_are_the_ones_that_were_shown() {
         "send 1 to 80 characters",
         "the B2B plan",
         "a BLOB of 10 bytes",
+        "1970-01-01T00:00:00Z",
+        "text is UTF-8, hashed with SHA-256",
+        "%PDF-1.7",
+        "the issue COR-12",
+        "10MB at most",
+        "an ID-token claim",
     ] {
         assert_eq!(internal_name(plain), None, "refused: {plain}");
     }

@@ -351,7 +351,7 @@ pub(super) fn lower_expr(
             expr.span,
         )),
         IrExprKind::PageNew { .. } => Err(CodegenError::not_supported(
-            "Page<Item> responses are interpreter-only in 52c-2 (served via corvid serve)",
+            "Page<Item> responses run on the interpreter only (`corvid serve` serves them)",
             expr.span,
         )),
         IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => Err(CodegenError::not_supported(

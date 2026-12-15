@@ -495,7 +495,7 @@ fn collect_block_imports(
             }
             IrStmt::Parallel { .. } => {
                 return Err(WasmCodegenError::unsupported(
-                    "parallel blocks are interpreter-only in 46e".to_string(),
+                    "parallel blocks run on the interpreter only".to_string(),
                 ));
             }
             IrStmt::Atomic { .. } => {
@@ -842,7 +842,7 @@ fn collect_block_locals(block: &IrBlock, locals: &mut LocalLayout) -> Result<(),
             }
             IrStmt::Parallel { .. } => {
                 return Err(WasmCodegenError::unsupported(
-                    "parallel blocks are interpreter-only in 46e",
+                    "parallel blocks run on the interpreter only",
                 ));
             }
             _ => {}
@@ -1146,7 +1146,7 @@ fn emit_expr(
         }
         IrExprKind::PageNew { .. } => {
             return Err(WasmCodegenError::unsupported(
-                "Page<Item> is interpreter-only in 52c-2".to_string(),
+                "Page<Item> runs on the interpreter only".to_string(),
             ));
         }
         IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => {

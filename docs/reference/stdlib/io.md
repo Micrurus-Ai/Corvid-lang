@@ -77,7 +77,7 @@ forms ultimately produce the same `IoToolPolicy` (see
 
 - **Missing `[io] root`**: every executing tool call fails closed
   with an `Err` value whose diagnostic names the missing config +
-  the 33S0 security model.
+  the rule that a program reads and writes only under the root it declares.
 - **Path traversal**: a caller path that resolves OUTSIDE the
   root after `.` / `..` / absolute-prefix normalization is
   refused with an `Err` value naming both the offending caller

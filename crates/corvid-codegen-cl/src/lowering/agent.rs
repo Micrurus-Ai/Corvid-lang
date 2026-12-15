@@ -537,11 +537,11 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             span,
         )),
         Type::JsonValue => Err(CodegenError::not_supported(
-            "`JsonValue` - the executing JSON surface (`json_parse` / `json_get_*` from std/json.cor) is interpreter-only in 33R5b; the corvid_json_* C-ABI exports already exist in ffi_bridge::json_exports, so the cdylib bridging is plumbing in a follow-up slice. Use the interpreter tier (`corvid run --tier interp`) until then.",
+            "`JsonValue` - the executing JSON surface (`json_parse` / `json_get_*` from std/json.cor) runs on the interpreter only: a JSON value is not compiled to native code yet. Use the interpreter (`corvid run --tier interp`).",
             span,
         )),
         Type::JsonBuilder => Err(CodegenError::not_supported(
-            "`JsonBuilder` - the JSON builder surface (`json_object_new` / `json_object_set_*` / `json_object_finish` from std/json.cor) is interpreter-only in 33R5b; cdylib bridging lands in a follow-up slice. Use the interpreter tier (`corvid run --tier interp`) until then.",
+            "`JsonBuilder` - the JSON builder surface (`json_object_new` / `json_object_set_*` / `json_object_finish` from std/json.cor) runs on the interpreter only: a JSON builder is not compiled to native code yet. Use the interpreter (`corvid run --tier interp`).",
             span,
         )),
         Type::JsonError => Err(CodegenError::cranelift(

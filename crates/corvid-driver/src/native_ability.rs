@@ -167,7 +167,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::ModelImport { file } => write!(
                 f,
-                "program uses the model `{file}` - tokenizers, speech, embedding, reranking and language models run on the interpreter; native calls of them are planned (native local models NL-3, NL-4)"
+                "program uses the model `{file}` - tokenizers, speech, embedding, reranking and language models run on the interpreter; native calls of them are planned"
             ),
             Self::PromptClauseNotNative { prompt, clause } => {
                 write!(f, "prompt `{prompt}` declares {clause}, which runs on the interpreter for now")
@@ -201,7 +201,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::TryElseNotNative { reason } => write!(
                 f,
-                "a `try` in this program runs on the interpreter: {reason} (recoverable failures TE-3, on the roadmap)"
+                "a `try` in this program runs on the interpreter: {reason}"
             ),
             Self::TaggedUnionRetryNotNative => write!(
                 f,
@@ -221,15 +221,15 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::FanOut => write!(
                 f,
-                "program uses `parallel for` inside a lambda or a `parallel:` arm - a fan-out there runs on the interpreter (native parallel arms NP-4, widening on the roadmap)"
+                "program uses `parallel for` inside a lambda or a `parallel:` arm - a fan-out there runs on the interpreter for now"
             ),
             Self::GroundedNumber { found } => write!(
                 f,
-                "program uses {found} - native code does not carry a grounded number's sources there yet, so it runs on the interpreter (grounded methods GM-4)"
+                "program uses {found} - native code does not carry a grounded number's sources there yet, so it runs on the interpreter"
             ),
             Self::GroundedOption { found } => write!(
                 f,
-                "program uses {found} - native code does not carry a grounded `Option`'s sources there yet, so it runs on the interpreter (native grounded option GO-1)"
+                "program uses {found} - native code does not carry a grounded `Option`'s sources there yet, so it runs on the interpreter"
             ),
             Self::Destructure => write!(
                 f,
@@ -248,7 +248,7 @@ impl std::fmt::Display for NotNativeReason {
                 "program uses an `atomic:` block - atomic table writes run on the interpreter for now; native tables are planned"
             ),
             Self::StreamLoweringNotImplemented => {
-                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and the stream operators run on the interpreter for now (native streamed prompts NS-6)")
+                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and the stream operators run on the interpreter for now")
             }
 
             Self::TestFixtureNotNative { name } => write!(
@@ -259,7 +259,7 @@ impl std::fmt::Display for NotNativeReason {
                 write!(f, "program uses `replay <trace>: when ... else ...` - `replay` is not compiled to native code yet; the interpreter runs it")
             }
             Self::HumanBoundaryNotNative => {
-                write!(f, "program uses `ask` or `choose` - human input boundaries are interpreter-only in this slice")
+                write!(f, "program uses `ask` or `choose` - asking a person for input runs on the interpreter only")
             }
             Self::UncertainInJson { place } => write!(
                 f,
@@ -1571,7 +1571,7 @@ fn model_import_not_native(import: &corvid_ir::IrImport, root_dir: Option<&std::
             | corvid_models::LoadedModel::Embedder(_)
             | corvid_models::LoadedModel::Language(_),
         ) => None,
-        Some(_) => Some("is a speech or reranking model; native calls of those are planned (`transcribe` waits on native streams; `rerank` on native search results, NL-3d)".into()),
+        Some(_) => Some("is a speech or reranking model; native calls of those are planned (`transcribe` waits on native streams; `rerank` on native search results)".into()),
         None => Some("was not opened when the program was checked".into()),
     }
 }

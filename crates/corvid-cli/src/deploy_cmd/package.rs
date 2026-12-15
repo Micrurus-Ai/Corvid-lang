@@ -420,8 +420,7 @@ COPY --from=corvid-distribution /opt/corvid/std /opt/corvid/std
 
 # User app sources. `src/` is always emitted; `corvid.toml`,
 # `tools.py`, `migrations/`, `evals/`, and `traces/` are emitted ONLY
-# when present at render time — see slice 33Q4 in the function's doc
-# comment for the rationale.
+# when present when this file was written.
 {copy_block}
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
