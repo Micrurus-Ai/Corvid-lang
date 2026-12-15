@@ -27,7 +27,7 @@ choice Label:
 
 table Card:
     key id: Int numbered
-    title: String where len_between(1, 80)
+    title: String where len_between(1, 80) and not_blank
     label: Label
     points: Int where between(1, 13)
     owner: String
@@ -59,7 +59,7 @@ action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permis
         None -> Err(Deleted)
 
 type NewCard:
-    title: String where len_between(1, 80)
+    title: String where len_between(1, 80) and not_blank
     label: Label
     points: Int where between(1, 13)
 
