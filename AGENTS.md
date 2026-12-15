@@ -183,6 +183,11 @@ Follow the [professional naming rule](CONTRIBUTING.md#professional-naming) throu
 
 In-progress phases carry slice-by-slice `- [ ]` checklists so deferred work never falls through the cracks.
 
+**Where "the roadmap" is** (set by the owner 2026-12-15, who asked for a roadmap a visitor can read):
+
+- [`ROADMAP.md`](ROADMAP.md) is one short page for anyone: where Corvid is, what is being built now, and what each later version brings. It carries no task codes and no checklists. Change it when a version's scope or state changes, in the same pull request as the change.
+- The checklists live underneath it, and wherever these rules say to record something "on the roadmap" or "in `ROADMAP.md`", they mean the list the work belongs to: the [launch plan](docs/launch/launch-plan.md) and [market-readiness list](docs/launch/market-readiness.md) for the launch, the [backend and AI roadmap](docs/backend-ai-roadmap.md), the [frontend roadmap](docs/frontend-roadmap.md), and the [detailed record](docs/roadmap/detailed-record.md), which is the roadmap as it was kept until 2026-12-15, with every phase and its open items.
+
 ## Update the learnings per user-visible slice
 
 Doc-and-feature land together. No drift between shipped behavior and the learnings record.
