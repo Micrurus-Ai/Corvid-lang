@@ -127,7 +127,15 @@ fn the_requester_reads_the_state_of_their_own_request_and_nothing_else() {
         assert_eq!(status, 200, "{verb}: {said}");
         let (status, mine) = read(&app, &hana, address);
         assert_eq!((status, mine["status"].as_str()), (200, Some(outcome)), "{mine}");
-        assert_eq!(fields(&mine), ["action", "created_ms", "id", "status", "updated_ms"], "{mine}");
+        // An approved request ran, and its requester reads what it returned
+        // (`the_requester_reads_what_their_request_returned.rs`); a denied
+        // one returned nothing.
+        if outcome == "approved" {
+            assert_eq!(fields(&mine), ["action", "created_ms", "id", "result", "status", "updated_ms"], "{mine}");
+            assert_eq!(mine["result"], "Ticket 7 refunded", "{mine}");
+        } else {
+            assert_eq!(fields(&mine), ["action", "created_ms", "id", "status", "updated_ms"], "{mine}");
+        }
         let (status, other) = read(&app, &bo, address);
         assert_eq!(status, 403, "{other}");
     }

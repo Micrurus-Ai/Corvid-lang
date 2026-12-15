@@ -54,13 +54,17 @@ pub(super) fn approval_reader(state: &ServeState, id: &str, headers: &HeaderMap)
         let _ = ctx.auth.record_authorization_decision(&route, Some(&caller.actor.id), Some(&caller.actor.tenant_id), &summary, own.is_some(), &trace);
     }
     match own {
-        Some(record) => Ok(ApprovalReader::Requester(requester_view(&record))),
+        Some(record) => {
+            let mut view = requester_view(&record);
+            super::approved_results::add_to(&mut view, state, &record, super::approved_results::Reader::Requester);
+            Ok(ApprovalReader::Requester(view))
+        }
         None => Err(refused_by_policy(PolicyRefusal::INSUFFICIENT_AUTHORITY)),
     }
 }
 
 /// What the requester reads: which request, what it asked to do, and
-/// where it stands. Not the arguments, which the program computed and
+/// where it stands; what it returned is added by `approved_results`. Not the arguments, which the program computed and
 /// may hold what the requester never sent; not the reviewer's retry
 /// details; not the tenant or the requester's own id.
 fn requester_view(record: &corvid_runtime::approval_queue::ApprovalQueueRecord) -> serde_json::Value {

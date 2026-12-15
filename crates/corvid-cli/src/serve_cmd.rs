@@ -72,6 +72,7 @@ mod durable_runs;
 mod granted_approval;
 mod decision_claims;
 pub(crate) mod held_requests;
+mod approved_results;
 mod activity_log;
 mod actions;
 mod assistant_endpoint;
@@ -142,6 +143,8 @@ struct ServeState {
     /// handlers on the queued path; drained on either `/approve`
     /// (re-executed) or `/deny` (discarded).
     held_requests: Arc<held_requests::HeldRequests>,
+    /// What each approved request returned, for the person who asked.
+    approved_results: Arc<approved_results::ApprovedResults>,
     /// The approvals a reviewer's decision is being made on right now, so
     /// a held request runs for one decision only.
     decision_claims: Arc<decision_claims::DecisionClaims>,
@@ -693,6 +696,18 @@ pub(crate) fn cmd_serve(
         }
         None => Arc::new(held_requests::HeldRequests::in_memory()),
     };
+    // Results are kept where held requests are: on disk when there is a
+    // data directory, so both survive a restart or neither does.
+    let approved_results = match data_dir.as_deref() {
+        Some(dir) => match approved_results::ApprovedResults::open(dir) {
+            Ok(store) => Arc::new(store),
+            Err(error) => {
+                eprintln!("error: could not open the approved-result store: {error}");
+                return Ok(1);
+            }
+        },
+        None => Arc::new(approved_results::ApprovedResults::in_memory()),
+    };
     let state = Arc::new(ServeState {
         held_uploads,
         request_traces,
@@ -706,6 +721,7 @@ pub(crate) fn cmd_serve(
         runtime,
         approval_queue,
         held_requests,
+        approved_results,
         decision_claims: Arc::default(),
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
@@ -2549,13 +2565,13 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
             (
                 StatusCode::OK,
-                Json(approved_answer(
+                Json(approved_results::kept(&state, &record, &invocation.agent, approved_answer(
                     &state,
                     &invocation.agent,
                     "not_needed",
                     Some(format!("the request ran without asking for `{}`, so nothing was approved", approvals_page::call_text(&record.action, &shown))),
                     reply.encode(&value, &reply.ty).unwrap_or_else(|reason| serde_json::json!({ "error": "unencodable_response", "detail": reason })),
-                )),
+                ))),
             )
                 .into_response()
         }
@@ -2597,13 +2613,13 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
             (
                 StatusCode::OK,
-                Json(approved_answer(
+                Json(approved_results::kept(&state, &record, &invocation.agent, approved_answer(
                     &state,
                     &invocation.agent,
                     "approved",
                     None,
                     reply.encode(&value, &reply.ty).unwrap_or_else(|reason| serde_json::json!({ "error": "unencodable_response", "detail": reason })),
-                )),
+                ))),
             )
                 .into_response()
         }
@@ -2849,6 +2865,9 @@ async fn get_approval(
                 body["last_handler_error"] = serde_json::json!(err);
                 body["retry_possible"] = serde_json::json!(true);
             }
+            // A reviewer was sent the result when they approved; it is
+            // here when they come back to the request.
+            approved_results::add_to(&mut body, &state, &record, approved_results::Reader::Reviewer);
             (StatusCode::OK, Json(body)).into_response()
         }
         Ok(None) => (
