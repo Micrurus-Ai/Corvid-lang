@@ -39,6 +39,9 @@ server notes:
 
     route GET "/notes/{id}" -> html:
         return "a note"
+
+    route GET "/shelves/{shelf}/notes/{id}" query Search -> html:
+        return query.term
 "#;
 
 fn errors(source: &str) -> Vec<String> {
@@ -71,6 +74,31 @@ async fn the_address_is_the_routes_path_and_its_query_as_the_server_reads_it() {
     assert_eq!(address(r#"address_for("GET /")"#).await, "/");
 }
 
+/// The link every application has: to one thing, by its key. The parts of
+/// the path come after the route in the order the path names them, then
+/// the query.
+#[tokio::test]
+async fn a_path_with_parts_to_fill_in_takes_them_in_order() {
+    assert_eq!(address(r#"address_for("GET /notes/{id}", "n42")"#).await, "/notes/n42");
+    // A part stays one part, whatever it holds.
+    assert_eq!(address(r#"address_for("GET /notes/{id}", "a b/c?d")"#).await, "/notes/a%20b%2Fc%3Fd");
+    assert_eq!(
+        address(r#"address_for("GET /shelves/{shelf}/notes/{id}", "top", "n42", Search("owls", 5, Oldest))"#).await,
+        "/shelves/top/notes/n42?term=owls&limit=5&sort=Oldest"
+    );
+}
+
+/// An empty part would be the address of another page (`/notes/`), so it
+/// is refused when the address is made.
+#[tokio::test]
+async fn an_empty_part_is_refused_when_the_address_is_made() {
+    let source = format!("{NOTES}\nagent page() -> String:\n    return address_for(\"GET /notes/{{id}}\", \"\")\n");
+    let ir = compile_to_ir(&source).unwrap_or_else(|e| panic!("must compile: {e:#?}"));
+    let runtime = Runtime::builder().build();
+    let refused = run_ir_with_runtime(&ir, Some("page"), vec![], &runtime).await.expect_err("an empty part").to_string();
+    assert!(refused.contains("was given an empty `id`"), "{refused}");
+}
+
 /// Narrowed for now, by name: a native build does not write an address
 /// yet, and says so with the function as it is written in source.
 #[test]
@@ -92,17 +120,22 @@ fn a_destination_that_does_not_fit_is_refused() {
     // Values that are not the route's query.
     let other_record = page(r#"address_for("GET /search", Note("owls"))"#);
     assert!(other_record.iter().any(|m| m.contains("Search") && m.contains("Note")), "{other_record:?}");
-    // A query left out, and one given to a route that reads none.
+    // What comes after the route is exactly what the route takes, and the
+    // message writes the call out.
     let left_out = page(r#"address_for("GET /search")"#);
-    assert!(left_out.iter().any(|m| m.contains("reads a query, `Search`")), "{left_out:?}");
+    assert!(left_out.iter().any(|m| m.contains("`GET /search` takes the values of its query, `Search`: `address_for(\"GET /search\", values)`")), "{left_out:?}");
     let not_read = page(r#"address_for("GET /", Note("owls"))"#);
-    assert!(not_read.iter().any(|m| m.contains("reads no query")), "{not_read:?}");
-    // A browser is sent to a page: not to a `POST`, and not to a path
-    // with a part still to fill in.
-    for target in [r#"address_for("POST /save", Search("owls", 5, Newest))"#, r#"address_for("GET /notes/{id}")"#] {
-        let refused = page(target);
-        assert!(refused.iter().any(|m| m.contains("not a page a browser can be sent to")), "{target}: {refused:?}");
-    }
+    assert!(not_read.iter().any(|m| m.contains("`GET /` takes nothing after the route: `address_for(\"GET /\")`")), "{not_read:?}");
+    let part_left_out = page(r#"address_for("GET /notes/{id}")"#);
+    assert!(part_left_out.iter().any(|m| m.contains("takes its path's `id`: `address_for(\"GET /notes/{id}\", id)`")), "{part_left_out:?}");
+    let both = page(r#"address_for("GET /shelves/{shelf}/notes/{id}", "top")"#);
+    assert!(both.iter().any(|m| m.contains("takes its path's `shelf`, then its path's `id`, then the values of its query, `Search`") && m.contains("this call gives 1 after the route")), "{both:?}");
+    // A part is the type the path declares.
+    let wrong_part = page(r#"address_for("GET /notes/{id}", 42)"#);
+    assert!(wrong_part.iter().any(|m| m.contains("`id` in the path of `GET /notes/{id}`")), "{wrong_part:?}");
+    // A browser is sent to a page, not to a `POST`.
+    let refused = page(r#"address_for("POST /save", Search("owls", 5, Newest))"#);
+    assert!(refused.iter().any(|m| m.contains("not a page a browser can be sent to")), "{refused:?}");
     // The route is written, never computed, so it can be checked.
     let computed = errors("\nagent page(wanted: String) -> String:\n    return address_for(wanted)\n");
     assert!(computed.iter().any(|m| m.contains("use a route literal")), "{computed:?}");

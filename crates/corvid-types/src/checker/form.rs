@@ -393,77 +393,89 @@ impl<'a> Checker<'a> {
         Type::String
     }
 
-    /// `address_for("GET /search", values)`: the address of a declared
-    /// route that a browser can be sent to, with its query filled in from
-    /// the route's own query record. `address_for("GET /done")` is the
-    /// address of a route that reads no query. The route is checked as a
-    /// form's target is, so a renamed route or query field is an error
-    /// here and never a dead link.
+    /// `address_for("GET /notes/{id}", note.id)`: the address of a declared
+    /// route that a browser can be sent to. After the route come the parts
+    /// of its path, in the order the path names them, then the values of
+    /// its query when it reads one: `address_for("GET /search", values)`,
+    /// `address_for("GET /done")`. Each is checked against the route's own
+    /// declaration, as a form's target is, so a renamed route, path part or
+    /// query field is an error here and never a dead link.
     pub(super) fn check_address_for(&mut self, name: &Ident, args: &[Expr]) -> Type {
-        let (target, values) = match args {
-            [target] => (target, None),
-            [target, values] => (target, Some(values)),
-            _ => {
-                self.form_error(
-                    name.span,
-                    format!(
-                        "`address_for` takes a route, `address_for(\"GET /done\")`, or a route and the values of its query, `address_for(\"GET /search\", values)`; this call has {} arguments",
-                        args.len()
-                    ),
-                );
+        let Some((target, given)) = args.split_first() else {
+            self.form_error(name.span, "`address_for` takes a route, such as `address_for(\"GET /done\")`, then the parts of its path and the values of its query".into());
+            return Type::String;
+        };
+        self.check_expr(target);
+        let route = match target {
+            Expr::Literal { value: Literal::String(route_name), .. } => match self.declared_view_route(route_name) {
+                Some(route) => Ok((route_name.clone(), route)),
+                None => Err(format!("no declared route `{route_name}` in this module")),
+            },
+            _ => Err("use a route literal such as `GET /search`".to_string()),
+        };
+        let (route_name, route) = match route {
+            Ok(found) => found,
+            Err(why) => {
+                self.form_error(target.span(), why);
+                for value in given {
+                    self.check_expr(value);
+                }
                 return Type::String;
             }
         };
-        self.check_expr(target);
-        let Expr::Literal { value: Literal::String(route_name), .. } = target else {
-            self.form_error(target.span(), "use a route literal such as `GET /search`".into());
-            if let Some(values) = values {
-                self.check_expr(values);
-            }
-            return Type::String;
-        };
-        let Some(route) = self.declared_view_route(route_name) else {
-            self.form_error(target.span(), format!("no declared route `{route_name}` in this module"));
-            if let Some(values) = values {
-                self.check_expr(values);
-            }
-            return Type::String;
-        };
-        let fixed_path = route.path_params.is_empty()
-            && route.path.starts_with('/')
+        let plain_path = route.path.starts_with('/')
             && !route.path.starts_with("//")
             && !route.path.contains(['\\', '?', '#'])
             && !route.path.chars().any(char::is_control);
-        if route.method.as_str() != "GET" || route.body_ty.is_some() || !fixed_path {
+        if route.method.as_str() != "GET" || route.body_ty.is_some() || !plain_path {
             self.form_error(
                 target.span(),
-                format!("`{route_name}` is not a page a browser can be sent to: `address_for` takes a `GET` route with a fixed application path"),
+                format!("`{route_name}` is not a page a browser can be sent to: `address_for` takes a `GET` route with an application path"),
             );
-            if let Some(values) = values {
-                self.check_expr(values);
+            for value in given {
+                self.check_expr(value);
             }
             return Type::String;
         }
-        match (route.query_ty.as_ref(), values) {
-            (Some(query), Some(values)) => {
-                let expected = self.type_ref_to_type(query);
-                self.check_form_record(&expected, target.span());
-                self.check_initial(values, &expected, route_name);
+        // What the route takes: each part of its path, then its query.
+        let parts: Vec<(String, Type)> = route.path_params.iter().map(|part| (part.name.name.clone(), self.type_ref_to_type(&part.ty))).collect();
+        let query = route.query_ty.as_ref().map(|query| self.type_ref_to_type(query));
+        if given.len() != parts.len() + usize::from(query.is_some()) {
+            for value in given {
+                self.check_expr(value);
             }
-            (Some(query), None) => {
-                let expected = self.type_ref_to_type(query);
-                let types = &self.types_by_id;
-                let named = expected.display_name_with(&|id| types.get(&id).map(|decl| decl.name.name.clone()));
-                self.form_error(
-                    name.span,
-                    format!("`{route_name}` reads a query, `{named}`: give its values, `address_for(\"{route_name}\", values)`"),
-                );
+            let types = &self.types_by_id;
+            let named = |ty: &Type| ty.display_name_with(&|id| types.get(&id).map(|decl| decl.name.name.clone()));
+            let mut takes: Vec<String> = parts.iter().map(|(part, _)| format!("its path's `{part}`")).collect();
+            let mut written: Vec<String> = parts.iter().map(|(part, _)| part.clone()).collect();
+            if let Some(query) = &query {
+                takes.push(format!("the values of its query, `{}`", named(query)));
+                written.push("values".into());
             }
-            (None, Some(values)) => {
-                self.check_expr(values);
-                self.form_error(values.span(), format!("`{route_name}` reads no query, so it takes no values: `address_for(\"{route_name}\")`"));
+            let takes = if takes.is_empty() { "nothing after the route".to_string() } else { takes.join(", then ") };
+            let written: String = written.iter().map(|value| format!(", {value}")).collect();
+            self.form_error(
+                name.span,
+                format!("`{route_name}` takes {takes}: `address_for(\"{route_name}\"{written})`; this call gives {} after the route", given.len()),
+            );
+            return Type::String;
+        }
+        for ((part, expected), value) in parts.iter().zip(given) {
+            let got = self.check_expr_as(value, Some(expected));
+            if got != *expected {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::TypeMismatch {
+                        expected: self.type_name(expected),
+                        got: self.type_name(&got),
+                        context: format!("`{part}` in the path of `{route_name}`"),
+                    },
+                    value.span(),
+                ));
             }
-            (None, None) => {}
+        }
+        if let (Some(query), Some(values)) = (&query, given.last()) {
+            self.check_form_record(query, target.span());
+            self.check_initial(values, query, &route_name);
         }
         Type::String
     }
