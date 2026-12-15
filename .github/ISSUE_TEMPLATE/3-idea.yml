@@ -1,0 +1,25 @@
+name: Something Corvid should do
+description: A capability that is missing, or one that should work differently.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: building
+    attributes:
+      label: What you are building, and where Corvid stopped you
+      description: The application or the piece of it. A real case decides more than a general wish.
+    validations:
+      required: true
+  - type: textarea
+    id: write
+    attributes:
+      label: What you would like to write
+      description: The Corvid code you wish worked, if you have it in mind.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today instead
+    validations:
+      required: false

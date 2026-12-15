@@ -1,0 +1,21 @@
+name: A question, or something you could not find
+description: How to do something in Corvid, or whether it can be done.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [What works today](https://github.com/Micrurus-Ai/Corvid-lang/blob/main/docs/reference/what-works-today.md) lists each area and whether it is built. If your question is "can Corvid do this", it may be answered there.
+  - type: textarea
+    id: trying
+    attributes:
+      label: What you are trying to build or do
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried, and where you looked
+      description: The code you have so far, and the pages you read. A question that the docs should have answered is a gap in the docs, and is fixed there.
+    validations:
+      required: false

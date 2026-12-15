@@ -1,6 +1,45 @@
 # Contributing to Corvid
 
-This document is for the people building Corvid — today that's a team of two, tomorrow maybe more. Read it once end-to-end before your first commit. After that, revisit it when you're tempted to take a shortcut.
+This document is for the people building Corvid. If this is your first change, the next section is all you need to start. The rest is how the project works day to day; read it when your change grows past a small fix.
+
+---
+
+## Your first contribution
+
+**1. Pick an issue.** [Good first issues](https://github.com/Micrurus-Ai/Corvid-lang/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are small and say which file to start in and which test to run. [Help wanted](https://github.com/Micrurus-Ai/Corvid-lang/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) issues are larger. Say on the issue that you are taking it, so two people do not do the same work. Found something that is not listed? Open an issue first; it takes a minute and saves a wasted pull request.
+
+**2. Set up.** You need Rust 1.94 or newer ([rustup](https://rustup.rs)) and a C toolchain to link with: Visual Studio Build Tools on Windows, `xcode-select --install` on macOS, `build-essential` on Debian or Ubuntu.
+
+```sh
+git clone https://github.com/Micrurus-Ai/Corvid-lang
+cd Corvid-lang
+cargo build -p corvid-cli            # the `corvid` command, at target/debug/corvid
+```
+
+The first build takes several minutes. Fork the repository on GitHub when you are ready to push.
+
+**3. Run one test, not all of them.** The whole suite takes about forty minutes; CI runs it for you. Locally, run the tests next to your change:
+
+```sh
+cargo test -p corvid-types hint                      # unit tests of one crate whose name contains "hint"
+cargo test -p corvid-cli --test serve_actions        # one file under crates/corvid-cli/tests/
+cargo test -p corvid-cli --bin corvid urldecode      # unit tests inside the command itself
+cargo test -p corvid-driver --test book_snippets_compile   # every example in the book and guides compiles
+```
+
+To try a program by hand: `target/debug/corvid check path/to/file.cor`, or `corvid run`, or `corvid serve`.
+
+**4. Make the change.**
+- A fix comes with a test that fails before it and passes after. An issue's "How to check your change" names the nearest existing test.
+- Keep it to the issue. If you find something else that is wrong, open an issue for it.
+- Messages a user reads say what happened and what to do next, in plain words.
+- A change to how the language reads or behaves (new syntax, a changed rule) needs agreement on the issue before code. A bug fix, a clearer message or a docs fix does not.
+
+**5. Open a pull request** from a branch named for what it does (`form-shows-required-fields`, not `fix-123`). Say what was wrong, what you changed, what you tested and what you did not. CI must pass; a maintainer reviews and merges.
+
+You do not need to write a proposal or a dev-log entry for a small fix. A maintainer adds the log entry when it merges.
+
+Questions go on the issue you are working on, or in a [new one](https://github.com/Micrurus-Ai/Corvid-lang/issues/new/choose).
 
 ---
 
@@ -199,10 +238,10 @@ When we write `.cor` examples or stdlib:
 ### First-time setup
 
 ```bash
-git clone <repo>
-cd corvid
+git clone https://github.com/Micrurus-Ai/Corvid-lang
+cd Corvid-lang
 cargo build --workspace
-cargo test --workspace                 # 134+ tests should pass
+cargo test --workspace                 # the whole suite: about forty minutes; see "Your first contribution" for one test at a time
 pip install -e './runtime/python[dev]' # only needed to work on the Python `@tool` package
 ```
 
