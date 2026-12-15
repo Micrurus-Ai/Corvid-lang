@@ -8,6 +8,7 @@ pub mod add;
 pub mod connector_scaffold;
 pub mod eval;
 pub mod jobs;
+pub(crate) mod board_setup;
 pub mod misc;
 pub mod schedule;
 pub mod test;
