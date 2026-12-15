@@ -687,7 +687,10 @@ async fn handle_app(
                 "csrf_header": header("x-csrf-token"),
                 "content_type": header("content-type"),
                 "accept": header("accept"),
-                "bearer": header("authorization").is_some_and(|value| value.starts_with("Bearer ")),
+                // A grant is one `Authorization` header, as `corvid serve` reads it.
+                "bearer": header("authorization")
+                    .filter(|_| request_headers.get_all("authorization").iter().count() == 1)
+                    .and_then(|value| value.strip_prefix("Bearer ").map(|token| token.trim().to_string())),
                 "respond_async": respond_async,
                 "idempotency_key": request_headers.contains_key("idempotency-key"),
             }});

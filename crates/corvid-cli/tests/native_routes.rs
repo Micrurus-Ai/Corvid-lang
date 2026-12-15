@@ -1077,7 +1077,6 @@ fn a_built_server_refuses_by_name_what_it_does_not_do_for_an_action_yet() {
     };
     let body = r#"{"card":3,"title":"Ship it"}"#;
     for (headers, content_type, body, error) in [
-        (vec![("Authorization".to_string(), "Bearer a-grant".to_string())], "application/json", body, "grants_not_built"),
         (with("Prefer", "respond-async"), "application/json", body, "run_receipts_not_built"),
         (with("Accept", "text/html,application/xhtml+xml"), "application/x-www-form-urlencoded", "card=3&title=Ship+it", "page_answers_not_built"),
     ] {
@@ -1258,4 +1257,98 @@ agent main() -> String:
             assert!(same_body(&served, &built), "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
         }
     }
+}
+
+const GRANTED: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+    delegation: up_to 8 hours
+
+action pin_card(card: Int, by: Caller) -> String requires permission("board.edit"):
+    assistants: allow "Pin a card to the top of its column."
+    return by.id + " pinned it"
+
+action tag_card(card: Int) -> Int requires permission("board.edit"):
+    assistants: confirm "Tag a card."
+    return card
+
+action hide_card(card: Int) -> Int requires permission("board.edit"):
+    return card
+
+traces: none
+
+agent main() -> String:
+    return "board"
+"#;
+
+/// An assistant presenting a person's grant calls an action on a built
+/// server as it does under `corvid serve`: checked by the same grant, run
+/// as the person, and recorded as the assistant's.
+#[test]
+fn a_built_server_runs_an_action_for_an_assistant_with_a_grant_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), GRANTED);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    // The person makes the grant where grants are made, under `corvid
+    // serve`; both servers read it from the one store.
+    let made = send_as(
+        &served_addr,
+        "POST",
+        "/__delegations",
+        r#"{"label":"Desk assistant","actions":[{"action":"pin_card","mode":"allow"},{"action":"tag_card","mode":"confirm"}],"expires_in_secs":3600}"#,
+        &ana,
+    );
+    assert_eq!(made.status, 201, "{made:?}");
+    let made: serde_json::Value = serde_json::from_str(&made.body).unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let assistant = vec![("Authorization".to_string(), format!("Bearer {}", made["token"].as_str().unwrap()))];
+    let stranger = vec![("Authorization".to_string(), "Bearer not-a-grant".to_string())];
+
+    let cases: [(&str, &[(String, String)], u16); 3] = [
+        ("/actions/pin_card", &assistant, 200),
+        ("/actions/hide_card", &assistant, 403),
+        ("/actions/pin_card", &stranger, 401),
+    ];
+    for (path, headers, status) in cases {
+        let served = send_as(&served_addr, "POST", path, r#"{"card":7}"#, headers);
+        let built = send_as(&built_addr, "POST", path, r#"{"card":7}"#, headers);
+        assert_eq!(served.status, status, "`corvid serve` on {path}: {served:?}");
+        assert_eq!(built.status, served.status, "{path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{path}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+    let pinned = send_as(&built_addr, "POST", "/actions/pin_card", r#"{"card":7}"#, &assistant);
+    assert_eq!(pinned.body, "\"ana pinned it\"", "the action runs as the grant's person: {pinned:?}");
+
+    // A grant that needs the person's confirmation is asked for through
+    // `/mcp` under `corvid serve`; a built server says it does not ask yet.
+    let served = send_as(&served_addr, "POST", "/actions/tag_card", r#"{"card":7}"#, &assistant);
+    let built = send_as(&built_addr, "POST", "/actions/tag_card", r#"{"card":7}"#, &assistant);
+    assert_eq!((served.status, serde_json::from_str::<serde_json::Value>(&served.body).unwrap()["error"].as_str().map(str::to_string)), (403, Some("confirmation_required".into())), "{served:?}");
+    assert_eq!((built.status, serde_json::from_str::<serde_json::Value>(&built.body).unwrap()["error"].as_str().map(str::to_string)), (501, Some("confirmations_not_built".into())), "{built:?}");
+
+    // The person reads each call as the assistant's, the same from both.
+    let feed = send_as(&built_addr, "GET", "/__activity", "", &ana);
+    let feed: serde_json::Value = serde_json::from_str(&feed.body).unwrap();
+    let entries = feed["activity"].as_array().expect("a list");
+    assert_eq!(entries.len(), 3, "{entries:#?}");
+    for entry in entries {
+        assert_eq!(entry["requested_by"], serde_json::json!({ "kind": "assistant", "delegation": id, "label": "Desk assistant" }), "{entry:#?}");
+        assert_eq!(entry_without_times(entry), entry_without_times(&entries[0]), "{entries:#?}");
+    }
+
+    // Revoked, the grant authorizes nothing on either server.
+    let revoked = send_as(&served_addr, "DELETE", &format!("/__delegations/{id}"), "", &ana);
+    assert_eq!(revoked.status, 204, "{revoked:?}");
+    let served = send_as(&served_addr, "POST", "/actions/pin_card", r#"{"card":7}"#, &assistant);
+    let built = send_as(&built_addr, "POST", "/actions/pin_card", r#"{"card":7}"#, &assistant);
+    assert_eq!((served.status, built.status), (401, 401), "corvid serve gave {served:?}, the built server {built:?}");
+    assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
 }

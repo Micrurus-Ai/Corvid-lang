@@ -51,6 +51,12 @@ pub fn whole_input_refused(mut refused: Value, message: &str) -> Value {
     refused
 }
 
+/// The body of the `403` that answers a grant which does not cover
+/// `action`, or an action its source does not offer to assistants.
+pub fn not_granted(action: &str) -> Value {
+    json!({ "error": "not_granted", "detail": format!("the grant does not cover `{action}`") })
+}
+
 /// Why `action`'s parameter `name` cannot come from `source` text (a form
 /// field, a flag): no single text value can carry its type.
 pub fn parameter_needs_json(action: &str, name: &str, source: &str) -> String {
