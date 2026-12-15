@@ -53,10 +53,18 @@ function describeInputs(inputs) {
             const inner = describeInputs(value);
             if (inner) parts.push(inner);
         } else {
-            parts.push(name.replaceAll("_", " ") + " " + describeValue(value));
+            // A name and its value are told apart: "message Launch the
+            // newsletter" read as one phrase.
+            parts.push(name.replaceAll("_", " ") + ": " + describeValue(value));
         }
     }
     return parts.join(", ");
+}
+
+// An entry's inputs as a line of their own, starting with a capital.
+function inputsLine(inputs) {
+    const said = describeInputs(inputs);
+    return said.charAt(0).toUpperCase() + said.slice(1);
 }
 
 const time = ms => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
@@ -116,7 +124,7 @@ function render(entries) {
         // Focus returns here when a decision removes the button that had it.
         heading.tabIndex = -1;
         article.append(heading);
-        const inputs = describeInputs(entry.inputs);
+        const inputs = inputsLine(entry.inputs);
         if (inputs) article.append(element("p", inputs));
         const parts = element("dl");
         const part = (term, detail) => parts.append(element("dt", term), element("dd", detail));

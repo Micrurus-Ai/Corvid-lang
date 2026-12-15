@@ -110,7 +110,9 @@ board.addEventListener("submit", async event => {
         else if (response.status === 401) outcome = "Sign in to move this card.";
         else if (response.ok) {
             const reply = await response.json();
-            if (reply.tag === "ok") outcome = heading.textContent + ": " + label + " completed.";
+            // The card, what was pressed, and that it is done, each a
+            // phrase of its own: "Take completed." read as one odd verb.
+            if (reply.tag === "ok") outcome = heading.textContent + ": " + label + ". Done.";
             if (reply.tag === "err") outcome = "Move refused: " + (reply.err?.variant ?? "the card changed or was deleted") + ".";
         } else outcome = "Move refused.";
     } catch {

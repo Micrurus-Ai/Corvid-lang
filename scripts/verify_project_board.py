@@ -161,7 +161,7 @@ def trial(cli, browser, root, renamed):
             with page.expect_response(lambda r: r.url == url + path) as answer:
                 page.keyboard.press("Enter")
             assert answer.value.ok
-            expect(outcome).to_contain_text("Move to In progress completed")
+            expect(outcome).to_have_text(title + ": Move to In progress. Done.")
             expect(card.get_by_role("heading")).to_be_focused()
             expect(remote_card).to_contain_text("In progress, position 0")
             assert row() == (title, "InProgress", 0, original_revision + 1)
@@ -184,7 +184,7 @@ def trial(cli, browser, root, renamed):
                 card.get_by_role("heading").drag_to(target.get_by_role("heading", name="Done"))
             assert page.evaluate("window.highlightedColumn") == "Done"
             assert dragged.value.ok
-            expect(outcome).to_contain_text("Move to Done completed")
+            expect(outcome).to_have_text(title + ": Move to Done. Done.")
             expect(remote_card).to_contain_text("Done, position 0")
             assert row() == (title, "Done", 0, original_revision + 2)
 
@@ -213,6 +213,8 @@ def trial(cli, browser, root, renamed):
             # Declining runs nothing, and the request is spent.
             declined = propose(row()[3], "Planned", 0)
             expect(waiting).to_have_count(1)
+            # An entry says what was asked with each name told from its value.
+            expect(waiting).to_contain_text("Card: 1, position: 0, to: Planned")
             waiting.get_by_role("button", name="Decline").click()
             expect(said).to_have_text(label + " declined.")
             expect(entries.first).to_contain_text("You declined it")
@@ -237,7 +239,7 @@ def trial(cli, browser, root, renamed):
             assert status == 200 and moved["tag"] == "ok", moved
             newer = row()
             expect(entries.first).to_contain_text("You: " + label)
-            change = entries.filter(has_text="position 2, to In progress").filter(has_text="You confirmed it")
+            change = entries.filter(has_text="position: 2, to: In progress").filter(has_text="You confirmed it")
             try:
                 expect(change).to_have_count(1)
             except AssertionError:
@@ -253,7 +255,7 @@ def trial(cli, browser, root, renamed):
             assert row() == newer
 
             # Undoing the newest change restores the card.
-            expect(entries.first).to_contain_text("position 0, to Planned")
+            expect(entries.first).to_contain_text("position: 0, to: Planned")
             entries.first.get_by_role("button", name="Undo").click()
             expect(said).to_have_text(label + " undone.")
             expect(card).to_contain_text("In progress, position 2")
