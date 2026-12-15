@@ -221,15 +221,85 @@ class WhatWorksToday(unittest.TestCase):
             self.assertIn("nothing was checked", gate.detail)
 
 
+BOARD_SOURCE = """# The board.
+table Card:
+    key id: Int numbered
+    title: String
+
+prompt plan(goal: String) -> List<Card>:
+    "Break this goal into tasks: {goal}"
+
+action move_card(card: Int) -> Card:
+    return Card.get(card)
+"""
+EXCERPT = f"""
+Part of the board, as it is written:
+
+{FENCE}corvid-fragment
+table Card:
+    key id: Int numbered
+
+action move_card(card: Int) -> Card:
+    return Card.get(card)
+{FENCE}
+
+[The whole file]({launch_check.BOARD}) is 7 lines.
+"""
+
+
+def with_the_board(root: Path, excerpt: str = EXCERPT, board: str = BOARD_SOURCE) -> Path:
+    """`root` with the board starter, the script that counts its lines
+    (the repository's own) and the README's excerpt of it."""
+    with (root / "README.md").open("a", encoding="utf-8") as readme:
+        readme.write(excerpt)
+    counter = Path(__file__).resolve().parent.parent / launch_check.BOARD_LINE_COUNTER
+    for name, text in {launch_check.BOARD: board, launch_check.BOARD_LINE_COUNTER: counter.read_text(encoding="utf-8")}.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    return root
+
+
+class FrontPageExcerpt(unittest.TestCase):
+    def test_lines_of_the_board_in_the_boards_order_pass(self):
+        gate = launch_check.gate_front_page_excerpt(with_the_board(front_page()))
+        self.assertTrue(gate.passed, gate.detail)
+        self.assertIn("4 lines shown, each in the starter in order; 7 lines in all", gate.detail)
+
+    def test_a_line_the_board_no_longer_has_fails_and_is_shown(self):
+        renamed = BOARD_SOURCE.replace("action move_card(card: Int)", "action move_card(which: Int)")
+        gate = launch_check.gate_front_page_excerpt(with_the_board(front_page(), board=renamed))
+        self.assertFalse(gate.passed)
+        self.assertIn("does not have at all:\naction move_card(card: Int) -> Card:", gate.detail)
+
+    def test_lines_out_of_the_boards_order_fail(self):
+        swapped = EXCERPT.replace("table Card:\n    key id: Int numbered\n\naction move_card(card: Int) -> Card:\n    return Card.get(card)", "action move_card(card: Int) -> Card:\n    return Card.get(card)\n\ntable Card:")
+        gate = launch_check.gate_front_page_excerpt(with_the_board(front_page(), excerpt=swapped))
+        self.assertFalse(gate.passed)
+        self.assertIn("after the lines shown before it:\ntable Card:", gate.detail)
+
+    def test_a_length_the_board_does_not_have_fails_with_both_numbers(self):
+        longer = BOARD_SOURCE + "\ncalc one() -> Int:\n    return 1\n"
+        gate = launch_check.gate_front_page_excerpt(with_the_board(front_page(), board=longer))
+        self.assertFalse(gate.passed)
+        self.assertIn("says the board is 7 lines", gate.detail)
+        self.assertIn("counts 9", gate.detail)
+
+    def test_no_excerpt_or_no_length_fails_and_says_what_was_not_checked(self):
+        for excerpt, said in (("", "nothing was checked"), (EXCERPT.replace(" is 7 lines.", "."), "its length was not checked")):
+            gate = launch_check.gate_front_page_excerpt(with_the_board(front_page(), excerpt=excerpt))
+            self.assertFalse(gate.passed)
+            self.assertIn(said, gate.detail)
+
+
 class OnAPullRequest(unittest.TestCase):
     def test_a_page_added_outside_the_test_fails_the_pull_request_gates(self):
-        root = front_page()
+        root = with_the_board(front_page())
         (root / launch_check.WORKS_TODAY).parent.mkdir(parents=True, exist_ok=True)
         (root / launch_check.WORKS_TODAY).write_text(WORKS, encoding="utf-8")
         self.assertTrue(all(gate.passed for gate in launch_check.run_on_a_pull_request(root)))
         (root / "docs/reference/new-page.md").write_text(PROGRAM, encoding="utf-8")
         gates = launch_check.run_on_a_pull_request(root)
-        self.assertEqual([gate.passed for gate in gates], [False, True, True])
+        self.assertEqual([gate.passed for gate in gates], [False, True, True, True])
         self.assertIn("docs/reference/new-page.md (1)", gates[0].detail)
 
 

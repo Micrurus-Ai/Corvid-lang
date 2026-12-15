@@ -10,6 +10,39 @@ Most AI products today are four codebases held together with glue: a frontend, a
 
 Corvid replaces all of it with one program and one compiler. You write the app once. Corvid gives you the web pages, the API, the database, the AI calls, the typed clients and the tests, and keeps every part in sync as your code changes.
 
+Here is part of the board above, as it is written:
+
+```corvid-fragment
+table Card:
+    key id: Int numbered
+    title: String where len_between(1, 80) and not_blank
+    label: Label
+    points: Int where between(1, 13)
+    owner: String
+    column: Column
+    position: Int where between(0, 500)
+
+action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permission("board.edit"):
+    assistants: confirm "Move a project card to the selected column and position."
+    return match Card.get(move.card):
+        Some(card) -> Card.save(Card {column: move.to, position: move.position, revision: move.revision, ..card})
+        None -> Err(Deleted)
+
+prompt plan(goal: String) -> List<NewCard>:
+    """
+    Break this goal into three to five tasks. Give each a short title of a few words,
+    a label (Feature, Fix, Chore or Research) and an estimate in points from 1 to 13: {goal}
+    """
+```
+
+- **`table Card`** is the database table, and its rules (a title of 1 to 80 characters, 1 to 13 points) are checked on the page's form, in the API and on what a model returns.
+- **`action move_card`** is declared once. The button on the page, the JSON endpoint and the assistant all move a card through it, and only someone allowed to edit the board may.
+- **`prompt plan`** is the AI call. It returns a list of cards, not text to parse.
+
+[The whole file](examples/project_board/src/main.cor) is 250 lines. `corvid new board` gives it to you, ready to run.
+
+A smaller program, whole, that you can paste and run:
+
 ```corvid
 database desk:
     engine: sqlite

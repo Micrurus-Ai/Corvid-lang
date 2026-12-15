@@ -240,6 +240,56 @@ def gate_what_works_today(root: Path) -> Gate:
     return Gate(name, True, f"{built} rows name tests that exist; marked not built: {len(rows) - built}")
 
 
+BOARD = "examples/project_board/src/main.cor"
+BOARD_LINE_COUNTER = "benches/comparisons/board_composer/count_lines.py"
+EXCERPT_FENCE = "```corvid-fragment"
+
+
+def counted_lines(root: Path, path: Path) -> int:
+    """The lines of a Corvid file by the one rule the comparison with
+    TypeScript counts by, taken from that script so there is one rule."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("board_line_counter", root / BOARD_LINE_COUNTER)
+    counter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(counter)
+    return counter.counted(path, "#")
+
+
+def gate_front_page_excerpt(root: Path) -> Gate:
+    """The front page shows part of the board starter "as it is written".
+    Every line it shows is a line of the starter, in the starter's order,
+    and the length it gives for the whole file is the file's length."""
+    name = "the front page's excerpt of the board is the board's own code"
+    readme = (root / "README.md").read_text(encoding="utf-8").splitlines()
+    board = root / BOARD
+    if not board.is_file():
+        return Gate(name, False, f"{BOARD} does not exist, so nothing was checked")
+    opened = next((at for at, line in enumerate(readme) if line.strip() == EXCERPT_FENCE), None)
+    if opened is None:
+        return Gate(name, False, f"README.md has no {EXCERPT_FENCE} block, so nothing was checked")
+    closed = next((at for at in range(opened + 1, len(readme)) if readme[at].strip() == "```"), len(readme))
+    shown = [line.rstrip() for line in readme[opened + 1 : closed] if line.strip()]
+    if not shown:
+        return Gate(name, False, "the README's excerpt of the board is empty, so nothing was checked")
+    written = [line.rstrip() for line in board.read_text(encoding="utf-8").splitlines()]
+    at = 0
+    for line in shown:
+        try:
+            at = written.index(line, at) + 1
+        except ValueError:
+            where = "at all" if line not in written else "after the lines shown before it"
+            return Gate(name, False, f"the README shows a line {BOARD} does not have {where}:\n{line}")
+    said = [re.search(r"is (\d+) lines", line) for line in readme if f"]({BOARD})" in line]
+    said = [int(found.group(1)) for found in said if found]
+    if not said:
+        return Gate(name, False, f"README.md links {BOARD} with no `is N lines` beside it, so its length was not checked")
+    length = counted_lines(root, board)
+    if said[0] != length:
+        return Gate(name, False, f"README.md says the board is {said[0]} lines; {BOARD_LINE_COUNTER} counts {length}")
+    return Gate(name, True, f"{len(shown)} lines shown, each in the starter in order; {length} lines in all")
+
+
 PLAYGROUND_BROWSER_TEST = "web/playground/test"
 # The longest one step of the playground gate may take. The build is the
 # slowest, a few minutes from nothing. A step that passes this is hung.
@@ -305,6 +355,7 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
         ),
         gate_front_page_claims(root),
         gate_what_works_today(root),
+        gate_front_page_excerpt(root),
         # Waived for 0.2.2 by the owner (2026-12-11) while the playground
         # was not built; held from the release after it.
         gate_playground(root, skip_tests),
@@ -318,7 +369,7 @@ def run_on_a_pull_request(root: Path) -> list[Gate]:
     that run tests are CI jobs already, and the ones about the state of
     the release (open wrong results, the playground) are not a pull
     request's to pass."""
-    return [gate_pages_in_the_test(root), gate_front_page_claims(root), gate_what_works_today(root)]
+    return [gate_pages_in_the_test(root), gate_front_page_claims(root), gate_what_works_today(root), gate_front_page_excerpt(root)]
 
 
 def report(gates: list[Gate]) -> str:
