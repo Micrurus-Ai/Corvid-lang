@@ -287,6 +287,47 @@ server hooks:
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }
 
+/// `corvid serve` answers `POST /actions/<name>` for every action, with or
+/// without a `server` block. A built server serves no action yet, so the
+/// build refuses the program, naming each action, rather than produce a
+/// server that answers 404, or its entry agent, where serve runs the action.
+#[test]
+fn a_program_with_actions_is_refused_at_build_naming_each_action() {
+    let with_routes = r#"
+action ping() -> String requires anyone:
+    return "pong"
+
+action echo(text: String) -> String requires anyone:
+    return text
+
+traces: none
+
+server hooks:
+    route GET "/hooks" -> json String:
+        return "ok"
+"#;
+    let actions_only = r#"
+action ping() -> String requires anyone:
+    return "pong"
+
+agent main() -> String:
+    return "hello"
+"#;
+    for (source, actions) in [(with_routes, vec!["ping", "echo"]), (actions_only, vec!["ping"])] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_program(dir.path(), source);
+        let out = build_server(dir.path(), &path);
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success(), "the build should refuse a program with actions: {said}");
+        assert!(said.contains("cannot be built as a server yet"), "{said}");
+        for action in actions {
+            assert!(said.contains(&format!("action `{action}`: `POST /actions/{action}` runs under `corvid serve` only for now")), "{said}");
+        }
+        assert!(said.contains("corvid serve`, which runs every route and action"), "{said}");
+        assert!(!dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" }).exists(), "no server is built");
+    }
+}
+
 #[test]
 fn each_request_to_a_built_server_is_a_run_named_in_the_answer_and_rooted_at_its_route() {
     let dir = tempfile::tempdir().expect("tempdir");

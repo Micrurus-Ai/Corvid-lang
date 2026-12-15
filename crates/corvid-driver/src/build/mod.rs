@@ -90,7 +90,11 @@ fn build_native_entry(
             // binary is a route runner, and its handlers stay (native route
             // handlers NR-1).
             let serves_routes = product == NativeProduct::ServerEntry && ir.servers.iter().any(|server| !server.routes.is_empty());
-            let server_routes = if serves_routes {
+            // A program with actions and no routes is judged too: `corvid
+            // serve` serves its actions, and a built server would run its
+            // entry agent for every path instead, so it is refused by name.
+            let declares_actions = product == NativeProduct::ServerEntry && !ir.actions.is_empty();
+            let server_routes = if serves_routes || declares_actions {
                 match corvid_codegen_cl::route_runner::runner_routes(&ir) {
                     Ok(routes) => routes,
                     Err(refused) => {
@@ -104,7 +108,7 @@ fn build_native_entry(
                                     origin: None,
                                     span: corvid_ast::Span::new(0, 0),
                                     message: format!("`{}` cannot be built as a server yet: {reason}", source_path.display()),
-                                    hint: Some("serve it with `corvid serve`, which runs every route".into()),
+                                    hint: Some("serve it with `corvid serve`, which runs every route and action".into()),
                                     code: "E1002",
                                 })
                                 .collect(),
