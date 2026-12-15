@@ -337,6 +337,11 @@ calc valid_sku(s: String) -> Bool:
 type Order:
     sku: String where valid_sku else "Use the format SKU-123456"
     code: String where valid_sku
+
+type Ticket:
+    subject: String where len_between(1, 80) and not_blank
+    note: String where not_blank
+    reason: String where not_blank and len_between(1, 200)
 "#,
     ),
     (
@@ -835,6 +840,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("type_decl", "record_types_and_stores"),
     ("type_field", "record_types_and_stores"),
     ("refinement", "refinements"),
+    ("length", "refinements"),
     ("duration_literal", "duration_literals"),
     ("duration_unit", "duration_literals"),
     ("json_case_attr", "json_keys"),

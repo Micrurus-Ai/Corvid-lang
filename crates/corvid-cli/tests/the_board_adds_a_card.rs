@@ -92,6 +92,9 @@ fn an_editor_adds_a_card_and_a_viewer_cannot() {
     let before = board(port, &editor);
     let added = add(port, &editor, &editor_csrf, "Write+the+notes");
     let empty = add(port, &editor, &editor_csrf, "");
+    // Three spaces are a title by length; the board's rule is that a
+    // title is not blank.
+    let blank = add(port, &editor, &editor_csrf, "+++");
     let by_viewer = add(port, &viewer, &viewer_csrf, "Sneak+one+in");
     let after = board(port, &editor);
     let seen_by_viewer = board(port, &viewer);
@@ -120,6 +123,9 @@ fn an_editor_adds_a_card_and_a_viewer_cannot() {
     assert!(after.contains("id=\"3\""), "{after}");
     // An empty title and a viewer's post are refused, and add nothing.
     assert_eq!(empty.0, 400, "{}", empty.2);
+    assert_eq!(blank.0, 400, "{}", blank.2);
+    assert!(blank.2.contains("that is not blank"), "the refusal says what a title is: {}", blank.2);
+    assert_eq!(after.matches("<small>#").count(), before.matches("<small>#").count() + 1, "one card was added, not a blank one: {after}");
     assert_eq!(by_viewer.0, 403, "{}", by_viewer.2);
     assert!(!after.contains("Sneak one in") && seen_by_viewer.contains("Write the notes"), "{seen_by_viewer}");
 

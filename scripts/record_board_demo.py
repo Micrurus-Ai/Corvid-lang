@@ -82,8 +82,8 @@ def terminal_page(said: str) -> str:
     return (
         "<body style='margin:0;background:#16181d;color:#e6e6e6;font:15px/1.5 ui-monospace,Consolas,monospace;padding:28px 36px 90px'>"
         "<pre style='margin:0 0 18px;color:#9aa4b2'>table Card:\n    key id: Int numbered\n"
-        "<span style='color:#ff7b72'>-   title: String where len_between(1, 80)</span>\n"
-        "<span style='color:#7ee787'>+   name: String where len_between(1, 80)</span></pre>"
+        "<span style='color:#ff7b72'>-   title: String where len_between(1, 80) and not_blank</span>\n"
+        "<span style='color:#7ee787'>+   name: String where len_between(1, 80) and not_blank</span></pre>"
         "<pre style='margin:0 0 10px;color:#79c0ff'>$ corvid check</pre>"
         f"<pre style='margin:0'>{html.escape(said)}</pre></body>"
     )
