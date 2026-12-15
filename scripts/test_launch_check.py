@@ -175,14 +175,61 @@ class FrontPageClaims(unittest.TestCase):
         self.assertIn("nothing was checked", gate.detail)
 
 
+WORKS = f"""# What works today
+
+| Area | Today | Where it runs | Evidence |
+| --- | --- | --- | --- |
+| Typed prompts | Works | interpreter and native | `{A_TEST}::a_prompt_returns_its_type` |
+| Replay | Preview | interpreter | `{A_TEST}::replay_runs_again`; `{A_TEST}::an_enum_is_decoded` |
+| A look declared in source | Not yet | nowhere | not built: decided as worth doing after launch |
+"""
+
+
+def what_works(page: str = WORKS, tests: str = TESTS) -> Path:
+    return repository({launch_check.WORKS_TODAY: page, A_TEST: tests}, CLEAN_LIST)
+
+
+class WhatWorksToday(unittest.TestCase):
+    def test_rows_that_each_name_a_test_that_exists_pass(self):
+        gate = launch_check.gate_what_works_today(what_works())
+        self.assertTrue(gate.passed, gate.detail)
+        self.assertIn("2 rows name tests that exist; marked not built: 1", gate.detail)
+
+    def test_a_row_whose_test_is_gone_fails(self):
+        gate = launch_check.gate_what_works_today(what_works(tests=TESTS.replace("fn replay_runs_again", "fn replay_runs")))
+        self.assertFalse(gate.passed)
+        self.assertIn("has no test `replay_runs_again`, for: Replay", gate.detail)
+
+    def test_a_standing_that_is_not_one_of_the_three_fails(self):
+        gate = launch_check.gate_what_works_today(what_works(page=WORKS.replace("| Preview |", "| Mostly |")))
+        self.assertFalse(gate.passed)
+        self.assertIn("`Mostly` does not start with one of Works, Preview, Not yet, for: Replay", gate.detail)
+
+    def test_only_what_is_not_built_may_go_without_a_test(self):
+        claimed = launch_check.gate_what_works_today(what_works(page=WORKS.replace("| Not yet | nowhere |", "| Works | nowhere |")))
+        self.assertFalse(claimed.passed)
+        self.assertIn("marked not built but its standing is `Works`", claimed.detail)
+        unexplained = launch_check.gate_what_works_today(what_works(page=WORKS.replace("not built: decided as worth doing after launch", "not built:")))
+        self.assertIn("no word on where that was decided", unexplained.detail)
+        rhetoric = launch_check.gate_what_works_today(what_works(page=WORKS.replace(f"`{A_TEST}::a_prompt_returns_its_type`", "rhetoric: it just does")))
+        self.assertIn("marked rhetoric, which a line about what works cannot be", rhetoric.detail)
+
+    def test_a_missing_page_or_table_fails_and_says_nothing_was_checked(self):
+        for page in ({}, {launch_check.WORKS_TODAY: "# What works today\n\nEverything.\n"}):
+            gate = launch_check.gate_what_works_today(repository(page, CLEAN_LIST))
+            self.assertFalse(gate.passed)
+            self.assertIn("nothing was checked", gate.detail)
+
+
 class OnAPullRequest(unittest.TestCase):
     def test_a_page_added_outside_the_test_fails_the_pull_request_gates(self):
         root = front_page()
+        (root / launch_check.WORKS_TODAY).parent.mkdir(parents=True, exist_ok=True)
+        (root / launch_check.WORKS_TODAY).write_text(WORKS, encoding="utf-8")
         self.assertTrue(all(gate.passed for gate in launch_check.run_on_a_pull_request(root)))
-        (root / "docs/reference").mkdir(parents=True)
         (root / "docs/reference/new-page.md").write_text(PROGRAM, encoding="utf-8")
         gates = launch_check.run_on_a_pull_request(root)
-        self.assertEqual([gate.passed for gate in gates], [False, True])
+        self.assertEqual([gate.passed for gate in gates], [False, True, True])
         self.assertIn("docs/reference/new-page.md (1)", gates[0].detail)
 
 

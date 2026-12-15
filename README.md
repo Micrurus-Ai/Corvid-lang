@@ -2,9 +2,9 @@
 
 ### Build the whole app in one language. Interface, backend, database and AI.
 
-![The starter task board: a goal typed in becomes cards, an assistant moves the selected card, and renaming a field is caught by the compiler](docs/assets/board-demo.gif)
+![The starter task board: a goal typed in becomes cards, one sentence moves four of them, a person takes a card, the code behind it is shown beside the same feature in TypeScript, and renaming a field is caught by the compiler](docs/assets/board-demo.gif)
 
-*The board made by `corvid new board`, one Corvid file. A goal becomes cards. An assistant moves a card through the same action as the button. Rename a field, and every place that breaks is pointed at. Recorded by [`scripts/record_board_demo.py`](scripts/record_board_demo.py) on the starter's recorded model answers.*
+*The board made by `corvid new board`, one Corvid file. A goal becomes cards. One sentence moves four of them, each through the same action as its button. Rename a field, and every place that breaks is pointed at. Filmed from the running board by [`scripts/record_board_film.py`](scripts/record_board_film.py), asking a live model; run without `--live`, the same script films it on the starter's recorded answers.*
 
 Most AI products today are four codebases held together with glue: a frontend, a backend, a database layer and an AI library, each with its own types, its own validation and its own bugs where they meet.
 
@@ -103,6 +103,8 @@ No API key needed. New projects run on recorded AI answers until you plug in a r
 ## Status
 
 Corvid is pre-1.0 and moving fast. This README shows only what runs today. Native compilation, the component-based UI layer and the package registry are under active development; see the [roadmap](ROADMAP.md) for what lands next.
+
+[What works today](docs/reference/what-works-today.md) lists each area, whether it works, is in preview or is not built yet, and the test behind each line. Where your program needs something that is not built, Corvid refuses with a message that names it.
 
 **Star the repo, try the one-minute install, and tell us what you build.**
 
