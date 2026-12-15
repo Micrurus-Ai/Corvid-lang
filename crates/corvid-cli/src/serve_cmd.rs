@@ -33,7 +33,6 @@
 //! Routes that match neither shape (path params, query types) answer
 //! `501` so the gap is explicit rather than a silent `404`.
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -49,19 +48,11 @@ use corvid_ast::HttpMethod;
 use corvid_driver::{
     compile_to_ir_with_config_at_path,
     load_corvid_config_for, render_all_pretty,
-    run_ir_with_runtime, Runtime, Value,
+    Runtime,
 };
 use corvid_ir::{IrFile, IrType};
-use corvid_resolve::DefId;
 use corvid_runtime::approval_queue::ApprovalQueueRuntime;
 use corvid_runtime::approvals::ProgrammaticApprover;
-use corvid_types::Type;
-use corvid_vm::{
-    decode_public_json,
-    UnknownFields,
-};
-
-use crate::request_text::urlencoded_record;
 
 mod answered_calls;
 mod approval_endpoints;
@@ -93,6 +84,7 @@ mod reply;
 mod request_traces;
 mod route_table;
 mod route_stream;
+mod run_route;
 mod upload_body;
 mod webhook;
 use approval_endpoints::{
@@ -106,14 +98,13 @@ use caller::{
 };
 use durable_settings::durable_run_settings;
 pub(crate) use browser_asset::with_look;
-use plain_answers::{auth_error, bad_request, holding_rules, internal_error, invalid_body, no_route};
+use plain_answers::{auth_error, bad_request, no_route};
 use reply::{
     approval_queued_id, capture_pending_invocation_if_queued, finish, reply_encoding, ReplyEncoding,
 };
 use route_table::{bind_path, corvid_route_to_axum_path, http_routes, method_filter, RouteMeta, RouteUploadPolicy};
-use upload_body::{parse_multipart_upload, RouteRequestBody};
-
-use crate::serve_approval::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
+use run_route::{request_runtime, run_route, with_run_header};
+use upload_body::RouteRequestBody;
 
 /// What the serve loop remembers about each in-flight approval so the
 /// `/__approvals/:id/approve` handler can re-execute the original
@@ -1188,262 +1179,6 @@ fn epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Execute a declared route: parse path params / query struct / typed
-/// body from the request, then invoke the route's synthetic handler
-/// agent with `[path, query?, body?, actor?]` in its declared param
-/// order (slice 52a).
-async fn run_route(
-    state: Arc<ServeState>,
-    meta: Arc<RouteMeta>,
-    raw_path: RawPathParams,
-    raw_query: String,
-    headers: axum::http::HeaderMap,
-    body: RouteRequestBody,
-) -> Response {
-    // Verified webhooks (B16): a provider's signature is checked over the
-    // exact bytes that arrived before anything else reads the request.
-    // The checker refuses `requires` and uploads on a verified route, so
-    // the body is always buffered here.
-    if let Some(webhook) = &meta.webhook {
-        let RouteRequestBody::Buffered(bytes) = &body else {
-            return internal_error("request_body_mode_mismatch", "a verified route reached the streaming upload path");
-        };
-        if let Err(refused) = webhook.verify(&state.runtime, &meta.route_path, &headers, bytes, epoch_ms()) {
-            return refused;
-        }
-    }
-
-    // Slice 52f: enforce the route's `requires` policy BEFORE parsing the
-    // body, assembling args, or executing any handler or effect. On
-    // success it yields the authenticated typed `actor`; a missing/invalid
-    // session is 401, insufficient authority (or a CSRF failure) is 403.
-    let enforced_actor = match &meta.policy {
-        Some(policy) if policy.requires_auth() => {
-            // A browser's form carries the CSRF token in its reserved
-            // field, since a plain form cannot send a header; a program
-            // sends the header. The one double-submit check reads either.
-            let checked = match &body {
-                RouteRequestBody::Buffered(bytes) => browser_form::with_form_csrf(&headers, bytes),
-                _ => headers.clone(),
-            };
-            match enforce_route_policy(&state, policy, meta.method, &meta.route_path, &checked) {
-                Ok(actor) => Some(actor),
-                Err(resp) => return resp,
-            }
-        }
-        _ => None,
-    };
-
-    let types_by_id: HashMap<DefId, &IrType> =
-        state.ir.types.iter().map(|t| (t.id, t)).collect();
-
-    // Path params → a `path` struct value.
-    let path_lookup: HashMap<&str, &str> = raw_path.iter().collect();
-    let path_value = match bind_path(&meta.path_params, &types_by_id, |name| path_lookup.get(name).copied().map(Into::into)) {
-        Ok(value) => value,
-        Err(error) => return bad_request("invalid_path_param", &error),
-    };
-
-    // Query string → the declared query struct value.
-    let query_value = match &meta.query_ty {
-        Some(ty) => match holding_rules(&state, "invalid_query", || urlencoded_record(&raw_query, ty, &types_by_id, "query")) {
-            Ok(Ok(v)) => Some(v),
-            Ok(Err(e)) => return bad_request("invalid_query", &e),
-            Err(refused) => return refused,
-        },
-        None => None,
-    };
-
-    // Request body → the declared body value. An `Upload<Format>` body
-    // is parsed from the multipart request (slice 52c-2); every other
-    // body type is typed JSON.
-    let body_value = match &meta.body_ty {
-        Some(ty) if meta.form_encoded => {
-            let media_type = headers.get(axum::http::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.split(';').next())
-                .unwrap_or("").trim();
-            if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
-                return (StatusCode::UNSUPPORTED_MEDIA_TYPE, Json(serde_json::json!({
-                    "error": "unsupported_media_type", "detail": "expected application/x-www-form-urlencoded"
-                }))).into_response();
-            }
-            let RouteRequestBody::Buffered(bytes) = body else {
-                return internal_error("request_body_mode_mismatch", "form requires a buffered body");
-            };
-            let Ok(text) = std::str::from_utf8(&bytes) else {
-                return bad_request("invalid_form", "form body must be UTF-8");
-            };
-            match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, "form")) {
-                Ok(Ok(value)) => Some(value),
-                Ok(Err(err)) => return bad_request("invalid_form", &err),
-                Err(refused) => return refused,
-            }
-        }
-        Some(Type::Upload(_)) => {
-            let Some(policy) = &meta.upload_policy else {
-                return internal_error(
-                    "upload_policy_missing",
-                    "compiled upload route reached runtime without its required policy",
-                );
-            };
-            let RouteRequestBody::StreamingUpload(body) = body else {
-                return internal_error(
-                    "upload_body_not_streaming",
-                    "compiled upload route reached a non-streaming request path",
-                );
-            };
-            match parse_multipart_upload(
-                &headers,
-                body,
-                meta.upload_format.as_deref(),
-                policy,
-                state.held_uploads.as_deref(),
-            )
-            .await
-            {
-                Ok(v) => Some(v),
-                Err(resp) => return resp,
-            }
-        }
-        // `body Bytes`: the bytes exactly as they arrived, whatever their
-        // media type, for a signature or a format the program reads itself.
-        Some(Type::Bytes) => {
-            let RouteRequestBody::Buffered(body) = body else {
-                return internal_error(
-                    "request_body_mode_mismatch",
-                    "non-upload route reached the streaming upload request path",
-                );
-            };
-            Some(Value::Bytes(corvid_crypto::Bytes::new(&body)))
-        }
-        Some(ty) => {
-            let RouteRequestBody::Buffered(body) = body else {
-                return internal_error(
-                    "request_body_mode_mismatch",
-                    "non-upload route reached the streaming upload request path",
-                );
-            };
-            let json: serde_json::Value = match serde_json::from_slice(&body) {
-                Ok(j) => j,
-                Err(e) => return bad_request("invalid_json", &e.to_string()),
-            };
-            // Route bodies follow the published contract, which declares
-            // `additionalProperties: false`, so undeclared keys are refused.
-            // A verified route's body is the provider's payload, which the
-            // provider defines and adds fields to without notice, as with
-            // `T.from_json` on an outside API; its declared fields are read
-            // and the rest skipped.
-            let unknown = if meta.webhook.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
-            match holding_rules(&state, "invalid_body", || decode_public_json(&json, ty, &types_by_id, unknown)) {
-                Ok(Ok(v)) => Some(v),
-                Ok(Err(e)) => return invalid_body(&e),
-                Err(refused) => return refused,
-            }
-        }
-        None => None,
-    };
-
-    // Assemble args in the handler agent's declared param order.
-    let mut args: Vec<Value> = Vec::new();
-    for name in &meta.param_names {
-        match name.as_str() {
-            "path" => args.push(path_value.clone()),
-            "query" => args.push(query_value.clone().unwrap_or(Value::Nothing)),
-            "body" => args.push(body_value.clone().unwrap_or(Value::Nothing)),
-            "actor" => args.push(
-                enforced_actor
-                    .as_ref()
-                    .map(|enforced| enforced.value.clone())
-                    .unwrap_or_else(stub_actor_value),
-            ),
-            _ => {}
-        }
-    }
-
-    let request_runtime = request_runtime(
-        &state,
-        enforced_actor.as_ref(),
-        meta.approval_policy.as_ref(),
-        format!("{} {}", meta.method.as_str(), meta.route_path),
-    );
-    let outcome = run_ir_with_runtime(
-        &state.ir,
-        Some(&meta.handler_agent),
-        args.clone(),
-        &request_runtime,
-    )
-    .await;
-    capture_pending_invocation_if_queued(&state, &meta.handler_agent, &args, &outcome);
-    let route = format!("{} {}", meta.method.as_str(), meta.route_path);
-    let response = finish(outcome, meta.response_kind, &state.page_scripts, reply_encoding(&state, &meta.handler_agent), route);
-    with_run_header(&state, &request_runtime, response)
-}
-
-/// The runtime one request runs on. A signed-in request to a route or an
-/// action with an `@approval(...)` policy queues each `approve` it
-/// reaches under that policy, with the verified caller as requester; any
-/// other request keeps the process runtime, whose approver says no. When
-/// the program records its requests (`traces:`, lineage L3b), the request
-/// gets a run of its own, whose first event names the route.
-fn request_runtime(
-    state: &ServeState,
-    enforced: Option<&EnforcedRouteActor>,
-    policy: Option<&corvid_ast::ApprovalSpec>,
-    label: String,
-) -> Runtime {
-    let runtime = approval_runtime(state, enforced, policy, label.clone());
-    let Some(traces) = &state.request_traces else { return runtime };
-    let runtime = runtime.with_tracer(traces.open_run());
-    let (method, route) = label.split_once(' ').unwrap_or(("", label.as_str()));
-    runtime.emit_host_event(
-        corvid_runtime::ROUTE_REQUEST_EVENT,
-        serde_json::json!({ "method": method, "route": route }),
-    );
-    runtime
-}
-
-/// The response to a request, with its run id in `Corvid-Run` when the
-/// program records its requests.
-fn with_run_header(state: &ServeState, runtime: &Runtime, mut response: Response) -> Response {
-    if let Some(traces) = &state.request_traces {
-        if let Ok(value) = axum::http::HeaderValue::from_str(runtime.tracer().run_id()) {
-            response.headers_mut().insert(request_traces::RUN_HEADER, value);
-        }
-        // The request's run is finished: send it to the declared
-        // collector, if any (lineage L4).
-        traces.export_finished(runtime.tracer().path().to_path_buf());
-    }
-    response
-}
-
-fn approval_runtime(
-    state: &ServeState,
-    enforced: Option<&EnforcedRouteActor>,
-    policy: Option<&corvid_ast::ApprovalSpec>,
-    label: String,
-) -> Runtime {
-    match (enforced, policy) {
-        (Some(enforced), Some(policy)) => state.runtime.with_approver(Arc::new(QueueApprover::new(
-            state.approval_queue.clone(),
-            ApprovalRequester {
-                actor_id: enforced.actor.id.clone(),
-                tenant_id: enforced.actor.tenant_id.clone(),
-            },
-            ApprovalQueuePolicy {
-                route: label,
-                required_role: policy.role.clone(),
-                risk_level: policy.risk.clone(),
-                data_class: policy.data.clone(),
-                expires_in_ms: policy.expires_ms,
-                max_cost_usd: policy.max_cost_usd,
-                irreversible: policy.irreversible,
-            },
-        ))),
-        _ => state.runtime.clone(),
-    }
-}
-
 /// Serve the Application Contract JSON (slice 51r).
 async fn serve_contract(State(state): State<Arc<ServeState>>) -> Response {
     (
@@ -1466,7 +1201,11 @@ async fn serve_openapi(State(state): State<Arc<ServeState>>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::request_text::{coerce_str_to_value, urldecode};
+    use crate::request_text::{coerce_str_to_value, urldecode, urlencoded_record};
+    use corvid_driver::Value;
+    use corvid_resolve::DefId;
+    use corvid_types::Type;
+    use std::collections::HashMap;
     use corvid_ast::Span;
     use corvid_ir::IrField;
 
