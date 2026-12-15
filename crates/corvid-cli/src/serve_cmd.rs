@@ -192,13 +192,24 @@ pub(crate) fn cmd_serve(
             eprintln!("corvid serve: `--dev-sign-in` has nothing to do: {} declares no `identity` block", file.display());
         }
     }
+    let mut cookie_left_unmarked = false;
     let auth_context = match identity {
         Some(identity) => match crate::serve_auth::context::AuthContext::from_identity(
             &identity,
             data_dir.as_deref(),
             dev_sign_in,
         ) {
-            Ok(ctx) => Some(Arc::new(ctx)),
+            Ok(mut ctx) => {
+                // Over plain HTTP on this computer a cookie marked `Secure`
+                // is one Safari never returns; the mark is left off there
+                // and nowhere else, and the server says so as it starts.
+                let public_url = std::env::var("CORVID_PUBLIC_URL").ok();
+                if ctx.cookie.secure && crate::serve_auth::plain_http_here::reached_over_plain_http_on_this_computer(listen, public_url.as_deref()) {
+                    ctx.cookie.secure = false;
+                    cookie_left_unmarked = true;
+                }
+                Some(Arc::new(ctx))
+            }
             Err(err) => {
                 eprintln!(
                     "error: {} declares an `identity` block whose login surface cannot be served: {err}",
@@ -985,6 +996,9 @@ pub(crate) fn cmd_serve(
             println!("  GET    /auth/<provider>/callback   -> complete login, issue a session cookie");
             println!("  POST   /auth/logout                -> revoke the session + clear the cookie");
             println!("  GET    /auth/session               -> the current authenticated actor");
+        }
+        if cookie_left_unmarked {
+            println!("{}", crate::serve_auth::plain_http_here::NOTE);
         }
         if dev_sign_in_served {
             println!("  GET    /auth/dev                   -> development sign-in page");

@@ -52,7 +52,7 @@ pub fn refusal(listen: &str, public_url: Option<&str>) -> Option<String> {
 
 /// Whether `host` (a `Host` header, or what follows the scheme of a URL)
 /// names this computer.
-fn is_this_computer(host: &str) -> bool {
+pub(super) fn is_this_computer(host: &str) -> bool {
     let host = host.split(['/', '?']).next().unwrap_or("");
     let name = match host.strip_prefix('[') {
         Some(rest) => rest.split(']').next().unwrap_or(""),
