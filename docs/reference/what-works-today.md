@@ -26,6 +26,7 @@ The [launch check](../proposals/launch-check.md) reads this page and fails when 
 | One action used by a page, a JSON endpoint and an assistant you allow | Works | `corvid serve` | `crates/corvid-cli/tests/serve_actions.rs::an_assistant_sees_and_calls_only_what_its_person_may_and_the_person_confirms` |
 | Prompts that return a typed value | Works | interpreter and native | `crates/corvid-driver/tests/native_prompt_json.rs::structured_prompts_read_the_same_on_both_tiers` |
 | Running with no API key, from recorded answers | Works | interpreter and native | `crates/corvid-cli/tests/first_run_offline.rs::a_new_projects_ai_step_runs_with_no_api_key`; `crates/corvid-cli/tests/first_run_offline.rs::a_new_projects_ai_step_runs_natively_from_its_recorded_answers` |
+| Model providers: Claude, OpenAI, Gemini, a local model through Ollama or loaded from a file, and any server that speaks OpenAI's API, such as Mistral | Works. A model that writes its reasoning before its answer is read correctly, and a typed answer's kind is written before its contents so a model held to a schema chooses the right one | interpreter and native | `crates/corvid-runtime/src/llm/openai.rs::an_answer_in_parts_is_read_without_its_reasoning`; `crates/corvid-runtime/src/llm/written_order.rs::a_variant_is_named_before_its_fields` |
 | A typed answer streamed item by item | Works with OpenAI, Anthropic, Gemini and Ollama | interpreter | `crates/corvid-driver/tests/hosted_typed_streams.rs::anthropic_streams_a_typed_answer_as_items`; `crates/corvid-driver/tests/hosted_typed_streams.rs::openai_streams_a_typed_answer_as_items` |
 | Approvals: a request held for a reviewer, whose result the requester then reads | Works | `corvid serve` | `crates/corvid-cli/tests/the_requester_reads_what_their_request_returned.rs::the_requester_reads_the_result_and_only_while_they_may_still_ask` |
 | Replaying a recorded run without calling the model | Works | interpreter and native | `crates/corvid-cli/tests/offline_ai.rs::recorded_tool_conversation_and_source_mock_run_offline` |
@@ -36,6 +37,19 @@ The [launch check](../proposals/launch-check.md) reads this page and fails when 
 ## What this means for an application like the starter board
 
 `corvid new board` gives you a task board with sign-in, a database table, drag and drop, and an assistant that plans and moves cards. Every part of it is in the rows marked **Works**, and all of it is written in one Corvid file. It runs with `corvid serve`. It cannot be built into a native program yet, because it uses forms.
+
+**Which models the board's assistant was checked with.** On 2026-12-15 the board was used through `corvid serve` with ten messages (plan a goal, add a card, move one card, move several in one sentence, a question, a thank-you), once per model:
+
+| Provider | Model | Messages that did what was asked |
+| --- | --- | --- |
+| Claude | Opus 5.5, Sonnet 5.5, Haiku 5.5 | 10 of 10 each |
+| OpenAI | gpt-5.5 | 10 of 10 |
+| OpenAI | gpt-5.4-mini, gpt-4o | 9 of 10 each |
+| OpenAI | gpt-4o-mini | 7 of 10 |
+| Mistral | mistral-large | 10 of 10 |
+| Mistral | mistral-small | 7 of 10 |
+
+The large model of every provider tried does all of it. The smallest models miss most often on one sentence that moves several cards by their place on the board. This was one run per model, started by hand, so a difference of one message is not a finding. Gemini was not tried. The check is `scripts/try_board_with_a_live_model.py`; it calls a paid model, so it runs when someone starts it and not on every change.
 
 ## Where the detail is
 
