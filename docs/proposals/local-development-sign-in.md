@@ -71,3 +71,15 @@ The page stands in for the provider *and* for the invitation, since there is nob
 - `corvid auth grant` and invitations are not visible while the flag is on, because the store is in memory.
 - Safari does not keep a `Secure` cookie on `http://localhost`; the same is true of a real provider used locally. Chrome, Edge and Firefox do.
 - The page is not in the Application Contract: it is not part of the application.
+
+## Amendment, 2026-12-15: the cookie is not marked `Secure` over plain HTTP
+
+Found on macOS before 0.2.4. The session cookie was marked `Secure` under `--dev-sign-in`, as everywhere else. The page is served over plain HTTP on this computer; Chrome and Firefox return a `Secure` cookie to a loopback address anyway, and Safari does not. In Safari a local user signed in and was sent back to sign in, for ever. The guide told readers to use another browser, which is the wrong answer for the default browser of every Mac.
+
+While the flag is on, the cookie is not marked `Secure`, unless `CORVID_PUBLIC_URL` is an `https` address (a local TLS proxy), where it keeps the mark.
+
+Why this does not weaken anything: the mark tells a browser to send the cookie only over HTTPS, and there is no HTTPS here to send it over. The flag already means the server refuses to start unless it listens on this computer only, the page answers only requests addressed to this computer, and every user and session it makes lives in memory. `HttpOnly` and `SameSite` are untouched.
+
+Alternatives considered: telling Safari users to use another browser (the state before, and a tester who cannot sign in does not come back); serving development over HTTPS with a generated certificate (every browser then shows a warning page, which is worse for a first run); leaving the mark off for any loopback listener (that would change a real deployment behind a local proxy, which the flag does not).
+
+Not done here: a server run without the flag on plain HTTP on this computer, with real provider credentials, still marks the cookie `Secure`, and Safari will not return it. That is a declared posture (`session` in the `identity` block), not a default to change quietly.
