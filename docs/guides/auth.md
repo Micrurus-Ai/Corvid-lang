@@ -81,6 +81,28 @@ corvid auth keys rotate --key-id <id> --tenant <tenant> --service-actor <actor> 
 corvid auth keys revoke --key-id <id>
 ```
 
+**A served route does not take an API key yet.** These commands keep keys in the store (hashed, scoped to a tenant, revocable), and nothing in `corvid serve` reads one from a request: whichever header you send a key in, the route answers `401`. Do not issue a key expecting to call a route with it. Service-to-service calls with a key are on the [roadmap's list](../launch/market-readiness.md) (item 95).
+
+## What a served route accepts
+
+A route or action that names a permission (`requires permission("...")`) accepts a caller in one of two ways.
+
+**A signed-in person.** The browser sends the session cookie, `corvid_session`. A request that changes something (a `POST`, `PUT`, `PATCH` or `DELETE`) must also carry the session's CSRF token: the value of the `corvid_csrf` cookie, repeated in the `X-CSRF-Token` header or in a form's `corvid_csrf` field. A form made by `form_for` or `button_for` fills the field in by itself.
+
+```sh
+# an action is a POST, so it carries both cookies and the token in the header
+curl http://127.0.0.1:8080/actions/list_cards -X POST \
+  -H 'content-type: application/json' \
+  -b 'corvid_session=<session>; corvid_csrf=<token>' -H 'X-CSRF-Token: <token>' \
+  -d '{}'
+```
+
+Without a session the answer is `401`; with a session and no token on a request that changes something it is `403`, and the message says how to send the token.
+
+**An assistant a person has granted authority.** When the program declares how long a grant may last (`delegation: up_to` in its `identity` block), a signed-in person can grant an assistant some of the actions offered to assistants, with `POST /__delegations`. The answer carries a token, shown once. The assistant sends it as `Authorization: Bearer <token>`. Each call is checked against what the grant names, what the source offers to assistants, and what the person may do at that moment; revoking the grant (`DELETE /__delegations/<id>`) stops it at once.
+
+Nothing else is accepted: there is no API key header and no basic authentication.
+
 Approval queue management:
 
 ```sh

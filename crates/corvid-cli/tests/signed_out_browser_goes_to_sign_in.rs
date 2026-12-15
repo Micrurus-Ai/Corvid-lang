@@ -110,3 +110,25 @@ fn a_program_still_gets_the_plain_refusal() {
     assert_eq!(location(&headers), None, "{headers:?}");
     assert_eq!(body["error"], "authentication required", "{body}");
 }
+
+/// The auth guide says a served route takes no API key: `corvid auth keys`
+/// keeps keys in a store that no request is checked against, so a key sent
+/// in any header is a caller nobody signed in. A tester issued a key and
+/// tried three headers before finding that out (readiness item 95); the
+/// guide now says so, and this holds the guide to the server. The day a
+/// route does take a key, this fails and the guide is rewritten with it.
+#[test]
+fn a_key_in_a_header_is_not_a_way_in() {
+    let app = served();
+    for (header, value) in [("X-API-Key", "ck_live_example"), ("Authorization", "ApiKey ck_live_example"), ("Authorization", "Basic Y2s6Y2tfbGl2ZV9leGFtcGxl")] {
+        let sent = vec![(header.to_string(), value.to_string())];
+        let (status, _, body) = serve_support::request(app.port, "GET", "/", "", &sent).expect("the route answers");
+        assert_eq!(status, 401, "`{header}: {value}` was taken as a caller: {body}");
+        assert_eq!(body["error"], "authentication required", "{body}");
+    }
+    // A bearer token is how a granted assistant calls, and one that names
+    // no grant is refused as a grant, not let in.
+    let sent = vec![("Authorization".to_string(), "Bearer ck_live_example".to_string())];
+    let (status, _, body) = serve_support::request(app.port, "GET", "/", "", &sent).expect("the route answers");
+    assert_eq!(status, 401, "{body}");
+}
