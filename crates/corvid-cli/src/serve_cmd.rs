@@ -62,7 +62,7 @@ use corvid_vm::{
     UnknownFields,
 };
 
-use crate::request_text::{coerce_str_to_value, urlencoded_record};
+use crate::request_text::urlencoded_record;
 
 mod answered_calls;
 mod approval_reader;
@@ -89,6 +89,7 @@ mod own_origin;
 mod plain_answers;
 mod public_failure;
 mod request_traces;
+mod route_table;
 mod route_stream;
 mod webhook;
 use approve_reach::{agent_body_contains_approve, approval_gated};
@@ -97,6 +98,7 @@ use durable_settings::durable_run_settings;
 pub(crate) use browser_asset::with_look;
 use plain_answers::{auth_error, bad_request, holding_rules, internal_error, invalid_body, no_route};
 use public_failure::{log_failure, public_failure};
+use route_table::{bind_path, corvid_route_to_axum_path, http_routes, method_filter, RouteMeta, RouteUploadPolicy};
 
 use crate::serve_approval::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
 
@@ -1163,95 +1165,6 @@ pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
 /// reads it (`corvid_driver::declared_identity`).
 pub(crate) fn declared_identity(source: &str) -> Option<corvid_ast::IdentityDecl> {
     corvid_driver::declared_identity(source)
-}
-
-/// Run a literal-arg handler agent and serialize its result to JSON.
-
-/// Per-route metadata captured for the general request handler
-/// (slice 52a).
-struct RouteMeta {
-    form_encoded: bool,
-    response_kind: RouteResponseKind,
-    /// Name of the synthetic per-route handler agent to invoke.
-    handler_agent: String,
-    /// Declared path params: `(name, type)` in path order.
-    path_params: Vec<corvid_ir::IrRoutePathParam>,
-    query_ty: Option<Type>,
-    body_ty: Option<Type>,
-    /// The `Upload<Format>` format tag when the body is an upload
-    /// (slice 52c-2) — drives accepted-MIME enforcement.
-    upload_format: Option<String>,
-    /// Source-declared upload policy resolved once at startup. `None`
-    /// is valid only for a non-upload route; the checker rejects an
-    /// upload boundary without an explicit maximum.
-    upload_policy: Option<RouteUploadPolicy>,
-    /// The handler agent's param names, in order — drives which of
-    /// `path`/`query`/`body`/`actor` values are assembled and how.
-    param_names: Vec<String>,
-    /// The route's HTTP method (slice 52f) — drives CSRF classification
-    /// (state-changing methods require the double-submit check).
-    method: HttpMethod,
-    /// The route's declared path (slice 52f) — recorded in the
-    /// authorization-decision audit event.
-    route_path: String,
-    /// The route's `requires` authorization policy (slice 52f). When
-    /// present, it is enforced before the handler runs.
-    policy: Option<corvid_ir::IrRoutePolicy>,
-    /// Mandatory compiled policy when the route can reach `approve`.
-    approval_policy: Option<corvid_ast::ApprovalSpec>,
-    /// A verified route's scheme, secret and window (verified webhooks,
-    /// B16), resolved at startup. The signature is checked before
-    /// anything else runs.
-    webhook: Option<webhook::RouteWebhook>,
-}
-
-struct RouteUploadPolicy {
-    max_bytes: u64,
-    accepted_mime: Vec<String>,
-    /// `disk_over_mb`: a file past this size is held on disk.
-    disk_over_bytes: Option<u64>,
-}
-
-/// Live declarations are reached through SUBSCRIBE frames on the page socket.
-fn http_routes(server: &corvid_ir::IrServer) -> impl Iterator<Item = &corvid_ir::IrRoute> {
-    server.routes.iter().filter(|route| route.response_kind != RouteResponseKind::Live)
-}
-
-/// Convert a Corvid route path (`/orders/{id}`) to axum's colon-capture
-/// syntax (`/orders/:id`) (slice 52a).
-fn corvid_route_to_axum_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    let mut chars = path.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '{' {
-            out.push(':');
-            for seg in chars.by_ref() {
-                if seg == '}' {
-                    break;
-                }
-                out.push(seg);
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// Bind decoded route captures to the handler's typed path argument.
-fn bind_path<'a>(
-    params: &[corvid_ir::IrRoutePathParam],
-    types_by_id: &HashMap<DefId, &IrType>,
-    capture: impl Fn(&str) -> Option<std::borrow::Cow<'a, str>>,
-) -> Result<Value, String> {
-    let mut fields = Vec::with_capacity(params.len());
-    for param in params {
-        let name = &param.name;
-        let raw = capture(name).ok_or_else(|| format!("{name}: missing or invalid path parameter"))?;
-        let value = coerce_str_to_value(&raw, &param.ty, types_by_id).map_err(|error| format!("{name}: {error}"))?;
-        fields.push((name.clone(), value));
-    }
-    Ok(Value::Struct(corvid_driver::StructValue::new(DefId(0), "path", fields)))
 }
 
 /// Read request text (a path segment or one query value) as a value of
@@ -2827,45 +2740,13 @@ async fn serve_openapi(State(state): State<Arc<ServeState>>) -> Response {
         .into_response()
 }
 
-fn method_filter(m: HttpMethod) -> MethodFilter {
-    match m {
-        HttpMethod::Get => MethodFilter::GET,
-        HttpMethod::Post => MethodFilter::POST,
-        HttpMethod::Put => MethodFilter::PUT,
-        HttpMethod::Patch => MethodFilter::PATCH,
-        HttpMethod::Delete => MethodFilter::DELETE,
-        // The checker refuses `HEAD` and `OPTIONS` routes; the mapping is
-        // still exact rather than a guess.
-        HttpMethod::Head => MethodFilter::HEAD,
-        HttpMethod::Options => MethodFilter::OPTIONS,
-    }
-}
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::request_text::urldecode;
+    use crate::request_text::{coerce_str_to_value, urldecode};
     use corvid_ast::Span;
     use corvid_ir::IrField;
-
-    #[test]
-    fn axum_path_translates_single_brace_param() {
-        assert_eq!(corvid_route_to_axum_path("/orders/{id}"), "/orders/:id");
-    }
-
-    #[test]
-    fn axum_path_translates_multiple_params() {
-        assert_eq!(
-            corvid_route_to_axum_path("/tenants/{tenant}/orders/{id}"),
-            "/tenants/:tenant/orders/:id"
-        );
-    }
-
-    #[test]
-    fn axum_path_leaves_static_paths_untouched() {
-        assert_eq!(corvid_route_to_axum_path("/health"), "/health");
-    }
 
     #[test]
     fn coerce_parses_scalar_types() {
