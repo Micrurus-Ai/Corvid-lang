@@ -129,6 +129,7 @@ body{font-family:Inter,system-ui,sans-serif;color:#1d1c1a;-webkit-font-smoothing
 #card{position:absolute;inset:0;background:#f3efe6;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 #card h1{margin:0;font:500 92px/1.08 'EB Garamond',Georgia,serif;letter-spacing:-.02em}
 #card p{margin:26px 0 0;font:400 27px/1.4 Inter,sans-serif;color:#6f695d}
+#card .caret{display:inline-block;width:4px;height:.78em;margin:0 -4px 0 0;background:#1d1c1a;vertical-align:-.04em}
 #card code{display:inline-block;margin-top:46px;font:500 24px 'JetBrains Mono',monospace;background:#1b1a18;color:#f0ebdf;padding:16px 30px;border-radius:12px}
 </style></head><body>
 <div id="title"></div>
@@ -222,6 +223,35 @@ class Film:
         self.page.evaluate("s => window.film(s)", self.state)
         self.page.screenshot(path=str(self.frames / f"{self.count:05d}.jpg"), type="jpeg", quality=95)
         self.count += 1
+
+    # The opening cards are written, not shown: a headline types itself in,
+    # and one is deleted and written again. Quickly, so it reads as a hand
+    # at work and never as a wait.
+
+    def headline(self, text: str, shown: int, under: str = "", under_opacity: float = 0.0, caret: bool = True, opacity: float = 1.0) -> None:
+        """Put `text` on the card with its first `shown` letters written. The rest are there and unseen, so the line keeps its place as it is written."""
+        written, to_come = html.escape(text[:shown]), html.escape(text[shown:])
+        mark = "<i class='caret'></i>" if caret else ""
+        self.state["card"] = (
+            f"<div style='opacity:{opacity:.3f}'><h1>{written}{mark}<span style='visibility:hidden'>{to_come}</span></h1>"
+            f"<p style='opacity:{under_opacity:.3f}'>{html.escape(under) or '&nbsp;'}</p></div>"
+        )
+
+    def write_headline(self, text: str, a_second: float = 60, backwards: bool = False) -> None:
+        """Write `text` letter by letter, or with `backwards` take it away from its end."""
+        frames = max(1, round(len(text) / a_second * self.fps))
+        for frame in range(1, frames + 1):
+            done = round(len(text) * frame / frames)
+            self.headline(text, len(text) - done if backwards else done)
+            self.draw()
+
+    def settle_headline(self, text: str, under: str, seconds: float) -> None:
+        """The line is written: the caret goes and what stands under it comes in, then both are held."""
+        coming = max(1, round(0.3 * self.fps))
+        for frame in range(1, coming + 1):
+            self.headline(text, len(text), under, ease(frame / coming), caret=False)
+            self.draw()
+        self.hold(seconds)
 
     def hold(self, seconds: float) -> None:
         for _ in range(max(1, round(seconds * self.fps))):
@@ -568,10 +598,25 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             # Opening.
             if live:
                 film.state["note"] = ""
-            film.state["card"] = "<h1>One language for the whole app.</h1><p>The screen, the server and the AI, in one Corvid file.</p>"
-            film.hold(1.0)
-            film.state["card"] = f"<h1>{sum(usual.values())} lines the usual way.</h1><p>{corvid_lines} in Corvid, for this whole board.</p>"
-            film.hold(2.5)
+            claim, under_claim = "One language for the whole app.", "The screen, the server and the AI, in one Corvid file."
+            film.headline(claim, 0)
+            film.hold(0.25)
+            film.write_headline(claim)
+            film.settle_headline(claim, under_claim, 1.1)
+            fading = max(1, round(0.25 * fps))
+            for frame in range(1, fading + 1):
+                film.headline(claim, len(claim), under_claim, 1.0, caret=False, opacity=1.0 - ease(frame / fading))
+                film.draw()
+            # The longer count is written, taken away, and the shorter one written in its place.
+            usual_way, in_corvid = f"{sum(usual.values())} lines the usual way.", f"{corvid_lines} lines in Corvid."
+            film.headline(usual_way, 0)
+            film.hold(0.15)
+            film.write_headline(usual_way)
+            film.hold(0.9)
+            film.write_headline(usual_way, a_second=120, backwards=True)
+            film.hold(0.1)
+            film.write_headline(in_corvid)
+            film.settle_headline(in_corvid, "The whole board, in one file.", 1.4)
             film.move(0.6, cardOpacity=0.0, windowOpacity=1.0, windowDrop=0.0, noteOpacity=1.0)
             film.hold(0.3)
 
