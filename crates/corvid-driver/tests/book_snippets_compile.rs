@@ -404,3 +404,29 @@ fn a_failing_example_is_held_to_the_error_it_names() {
     let fine = "agent main() -> Int:\n    return 1\n";
     assert!(fails_with(&code, fine).expect_err("it compiles").contains("COMPILED CLEAN"));
 }
+
+/// A block that declares a `server` looks like a program a reader can save
+/// and serve, so it is compiled, never skipped as a fragment. The browser
+/// chapter's first example did not serve as printed while it was a
+/// fragment: it had no `traces:` line, and nothing compiled it. The one
+/// fragment allowed a `server` is a file of a larger project, which says
+/// so by importing a file beside it.
+#[test]
+fn a_block_that_declares_a_server_is_compiled() {
+    let root = repo_root();
+    let mut skipped = Vec::new();
+    for chapter in GUARDED_CHAPTERS {
+        let text = fs::read_to_string(root.join(chapter)).unwrap_or_else(|e| panic!("cannot read {chapter}: {e}"));
+        for fence in corvid_fences(&text) {
+            let declares_a_server = fence.body.lines().any(|line| line.starts_with("server "));
+            let part_of_a_project = fence.body.lines().any(|line| line.starts_with("import \"./"));
+            if fence.tag == "corvid-fragment" && declares_a_server && !part_of_a_project {
+                skipped.push(format!(
+                    "{chapter}:{} declares a `server` in a `corvid-fragment`, which nothing compiles; make it a whole program and tag it `corvid interp`",
+                    fence.start_line
+                ));
+            }
+        }
+    }
+    assert!(skipped.is_empty(), "{}", skipped.join("\n"));
+}
