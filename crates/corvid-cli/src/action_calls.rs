@@ -153,33 +153,24 @@ fn json_input(
     json: &serde_json::Value,
     types_by_id: &HashMap<DefId, &IrType>,
 ) -> Result<Vec<Value>, serde_json::Value> {
-    let refusal = |error: &str, detail: String| serde_json::json!({ "error": error, "detail": detail });
+    use corvid_public_json::action_input_refusals as refusals;
     if let Some(ty) = &endpoint.whole_input {
-        return decode_public_json(json, ty, types_by_id, UnknownFields::Reject).map(|value| vec![value]).map_err(|e| {
-            let mut refused = e.to_json();
-            refused["error"] = serde_json::json!("invalid_body");
-            refused["detail"] = serde_json::json!(e.message());
-            refused
-        });
+        return decode_public_json(json, ty, types_by_id, UnknownFields::Reject)
+            .map(|value| vec![value])
+            .map_err(|e| refusals::whole_input_refused(e.to_json(), &e.message()));
     }
     let Some(object) = json.as_object() else {
-        return Err(refusal("invalid_input", "the input is a JSON object with one field per parameter".into()));
+        return Err(refusals::not_an_object());
     };
     if let Some(unknown) = object.keys().find(|key| !endpoint.params.iter().any(|(name, _)| name == *key)) {
-        return Err(refusal("invalid_input", format!("`{unknown}` is not a parameter of `{}`", endpoint.name)));
+        return Err(refusals::unknown_parameter(&endpoint.name, unknown));
     }
     endpoint
         .params
         .iter()
         .map(|(name, ty)| {
             let given = object.get(name).unwrap_or(&serde_json::Value::Null);
-            decode_public_json(given, ty, types_by_id, UnknownFields::Reject).map_err(|e| {
-                let mut refused = e.to_json();
-                refused["error"] = serde_json::json!("invalid_input");
-                refused["parameter"] = serde_json::json!(name);
-                refused["detail"] = serde_json::json!(format!("parameter `{name}`: {}", e.message()));
-                refused
-            })
+            decode_public_json(given, ty, types_by_id, UnknownFields::Reject).map_err(|e| refusals::parameter_refused(name, e.to_json(), &e.message()))
         })
         .collect()
 }
@@ -227,10 +218,7 @@ fn text_input(
         .iter()
         .find(|(_, ty)| corvid_types::text_parameters::query_field_shape(ty, &plain).is_none())
     {
-        return Err(TextInputRefusal::Unsupported(format!(
-            "parameter `{name}` of `{}` cannot come from a {source} value; send this action JSON",
-            endpoint.name
-        )));
+        return Err(TextInputRefusal::Unsupported(corvid_public_json::action_input_refusals::parameter_needs_json(&endpoint.name, name, source)));
     }
     endpoint
         .params
