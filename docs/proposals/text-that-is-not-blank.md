@@ -1,6 +1,6 @@
 # Text that is not blank
 
-**Status:** decided 2026-12-14; not built. Market readiness item 131, from the second AI tester. The book now shows the way that works today.
+**Status:** decided 2026-12-14. Built 2026-12-15, narrowed as the last section says. Market readiness item 131, from the second AI tester. The book now shows the way that works today.
 
 ## The problem
 
@@ -39,6 +39,17 @@ One declaration reaches the browser's check, the server's, the assistant's schem
 1. `and` between rules: grammar, the checker, the interpreter, messages. Grammar shared with the frontend: this proposal is the notice.
 2. `not_blank`: every tier listed above, and the migration planner's `CHECK`.
 3. The starters and the book's examples use it where a blank value would be a fault.
+
+## As built, 2026-12-15
+
+`not_blank` is built, alone and joined to a length in either order (`len_between(1, 80) and not_blank`), on a record's field, a variant's field, a table's column and a parameter. It is held wherever a value is made: in code, from a form, from a JSON body, from a model's answer and an assistant's call. A blank constant in the source is refused before anything runs. A form's field carries the rule to the browser, the contract and the action's schema carry it as a `pattern`, and the starter board and two of the examples use it.
+
+Narrowed for now, each refused by name and filed with market readiness item 131:
+
+- **A length and `not_blank` are the one pair of rules that can be joined.** This proposal's first slice was `and` between any two rules. A field still holds one rule; the joined pair is one rule that knows both. `between(1, 9) and valid_code` is a parse error that says so, never read as its first rule alone.
+- **A native build does not check `not_blank`.** It refuses a program that uses it, naming the field or parameter.
+- **A table's column is held by Corvid when a row is written**, as every rule on a column is, and not by a `CHECK` in the database. A row written to the database by something other than Corvid is not held.
+- **`not_blank` takes no `else` message.** It says what it refused in its own words; a calc is where an author's message goes.
 
 ## Non-scope
 
