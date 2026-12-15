@@ -1,0 +1,37 @@
+name: Something does not work
+description: A wrong result, a crash, a message that does not help, or a page of the docs that is not true.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The fastest way to a fix is a small program that shows the problem. Do not include keys or other secrets.
+  - type: textarea
+    id: ran
+    attributes:
+      label: What you ran
+      description: The program, as small as you can make it, and the command.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: saw
+    attributes:
+      label: What you saw
+      description: The output or the error, copied whole.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Corvid version and system
+      description: The output of `corvid --version`, and your system (for example Windows 11, macOS 15 on Apple silicon, Ubuntu 24.04).
+    validations:
+      required: true
