@@ -142,7 +142,10 @@ def record(cli: Path, out: Path, channel: str | None, pace: float) -> None:
                 raise RuntimeError(f"the goal did not become these cards: {missing}")
 
             caption(2)
-            page.get_by_role("region", name=ASKED_ABOUT, exact=True).get_by_role("button", name="Select", exact=True).click()
+            # A card's controls are shown when the card is pointed at.
+            asked_about = page.get_by_role("region", name=ASKED_ABOUT, exact=True)
+            asked_about.hover()
+            asked_about.get_by_role("button", name="Select", exact=True).click()
             screen.settle()
             caption(2)
             hold(1.5)

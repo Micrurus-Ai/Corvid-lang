@@ -12,6 +12,11 @@ name: try the board with a live model
 # The messages, the replies and whether the board ended as it should are
 # shown on the run's summary page and kept as the artifact `tried`. The
 # workflow publishes nothing and commits nothing.
+#
+# With `film` ticked it also films the board asking the same model
+# (scripts/record_board_film.py --live), which makes about four more calls,
+# and keeps the film as the artifact `board-film`. A film is made only
+# when asked for.
 
 on:
   workflow_dispatch:
@@ -19,6 +24,16 @@ on:
       model:
         description: The model the board asks, for example claude-sonnet-5-5
         required: true
+        type: string
+      film:
+        description: Also film the board asking this model
+        required: false
+        default: false
+        type: boolean
+      frames_a_second:
+        description: The film's frames a second
+        required: false
+        default: "60"
         type: string
 
 permissions:
@@ -32,7 +47,7 @@ jobs:
   try:
     name: the composer with ${{ inputs.model }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -70,4 +85,33 @@ jobs:
         with:
           name: tried
           path: tried.md
+          if-no-files-found: ignore
+
+      # The film is drawn with the fonts it names, so they are installed
+      # first; without them it would be filmed in the runner's fallback font.
+      - name: What the film is drawn with
+        if: inputs.film
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg fonts-inter fonts-ebgaramond fonts-jetbrains-mono
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install --with-deps chromium
+          fc-list | grep -i -c -E "inter|garamond|jetbrains"
+
+      - name: Film the board asking the model
+        if: inputs.film
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          FRAMES: ${{ inputs.frames_a_second }}
+        run: python3 scripts/record_board_film.py --cli target/debug/corvid --out board-film --live "$MODEL" --fps "$FRAMES" --scale 2
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.film && always()
+        with:
+          name: board-film
+          path: |
+            board-film/board-film.mp4
+            board-film/*.png
+            board-film/film.json
           if-no-files-found: ignore

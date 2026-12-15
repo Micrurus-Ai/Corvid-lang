@@ -28,8 +28,10 @@ Everything shown happened. The window holds the real application, driven
 in a real browser; the cursor presses the real controls; the third beat is
 the real output of `corvid check` on a copy of the starter with the field
 renamed. The model's answers are the recorded ones the starter ships with,
-and the film says so. The run fails if a beat did not do what its title
-says.
+and the film says so; with `--live MODEL` the board asks that model as it
+is filmed, the four cards its sentence names are the ones the model just
+planned, and the film names the model. The run fails if a beat did not do
+what its title says.
 
 The film is drawn one frame at a time, so it is as smooth and as sharp as
 the frame rate and size asked for, whatever the machine. `--frames-only`
@@ -44,6 +46,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -130,7 +133,7 @@ body{font-family:Inter,system-ui,sans-serif;color:#1d1c1a;-webkit-font-smoothing
 <div id="said"></div>
 <div id="camera"><div id="window"><div id="bar"><i></i><i></i><i></i><span id="address">Project board</span></div>
 <iframe id="app" src="/"></iframe><div id="code"></div></div></div>
-<div id="note">The model's answers are recorded.</div>
+<div id="note"></div>
 <div id="ripple"></div>
 <svg id="cursor" viewBox="0 0 28 28"><path d="M5 3l0 19 5.2-4.6 3.4 7.6 3.2-1.4-3.4-7.5 7-.5z" fill="#1d1c1a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
 <div id="card"></div>
@@ -144,7 +147,7 @@ window.film = (s) => {
   el('code').style.opacity = s.codeOpacity; el('code').style.display = s.codeOpacity > 0 ? 'block' : 'none';
   if (el('code').dataset.shown !== s.code) { el('code').innerHTML = s.code; el('code').dataset.shown = s.code; }
   el("said").innerHTML = s.said ? '&ldquo;<b></b>&rdquo;' : ''; if (s.said) el("said").firstElementChild.textContent = s.said; el("said").style.opacity = s.saidOpacity;
-  el("note").style.opacity = s.noteOpacity; el("address").textContent = s.address;
+  el("note").textContent = s.note; el("note").style.opacity = s.noteOpacity; el("address").textContent = s.address;
   el('cursor').style.transform = `translate(${s.cursorX}px, ${s.cursorY}px)`; el('cursor').style.opacity = s.cursorOpacity;
   el('ripple').style.transform = `translate(${s.rippleX}px, ${s.rippleY}px) scale(${0.35 + s.ripple * 0.9})`;
   el('ripple').style.opacity = s.ripple > 0 && s.ripple < 1 ? 1 - s.ripple : 0;
@@ -176,7 +179,7 @@ class Film:
             "title": "", "titleOpacity": 0.0, "centreX": STAGE_CENTRE[0], "centreY": STAGE_CENTRE[1], **WIDE,
             "windowOpacity": 0.0, "windowDrop": 40.0, "code": "", "codeOpacity": 0.0, "noteOpacity": 0.0,
             "cursorX": 1180.0, "cursorY": 900.0, "cursorOpacity": 0.0, "rippleX": 0.0, "rippleY": 0.0, "ripple": 0.0,
-            "said": "", "saidOpacity": 0.0, "card": "", "cardOpacity": 1.0, "address": "Project board",
+            "said": "", "saidOpacity": 0.0, "note": "The model's answers are recorded.", "card": "", "cardOpacity": 1.0, "address": "Project board",
         }
 
     @property
@@ -313,7 +316,7 @@ class Film:
     def settle(self) -> None:
         """Wait until no request is under way and the application's page has stopped changing; no frame is drawn meanwhile."""
         app = self.page.frames[-1]
-        deadline, quiet_since, last = time.monotonic() + 20, None, None
+        deadline, quiet_since, last = time.monotonic() + 120, None, None
         while time.monotonic() < deadline:
             self.page.wait_for_timeout(60)
             try:
@@ -471,7 +474,13 @@ def code_beat(source_lines: list[str], typed: int, check_lines: list[str], shown
     return text
 
 
-def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, encode: bool = True) -> int:
+def sentence_for(started: list[str], finished: list[str]) -> str:
+    """One message that says where four cards stand, naming each by its title."""
+    named = lambda titles: " and ".join(f'"{title}"' for title in titles)
+    return f"Start {named(started)}. {named(finished)} are done."
+
+
+def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, encode: bool = True, live: str | None = None) -> int:
     """Film the board into `out`, and say how many frames were drawn. With `encode` off the frames are drawn and every beat is held, and no film is written."""
     from playwright.sync_api import sync_playwright
 
@@ -490,7 +499,7 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
         check_lines = [line.rstrip() for line in first_place.splitlines() if line.strip() and "Help:" not in line]
         if found > 1:
             check_lines += ["", f"... and {found - 1} more places, each named the same way."]
-        planning = paragraphs(source, ["type PlannedCard:", "prompt plan(", "agent add_planned("])
+        planning = paragraphs(source, ["type NewCard:", "prompt plan(", "agent add_planned("])
         stepping = paragraphs(source, ["type CardMove:", "choice Step:", "prompt next_step(", "agent carried_out("])
         # Both sides by the comparison's one rule: a line that is not blank and not only a comment.
         usual = comparison.count()["usual"]
@@ -500,7 +509,14 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
         project = Path(first) / "board"
         board_harness.corvid(cli, project, "migrate", "up")
         board_harness.corvid(cli, project, "run", "src/main.cor", "--target", "interp")
-        served = subprocess.Popen([str(cli), "serve", "--dev-sign-in", "--listen", "127.0.0.1:0"], cwd=project, env=beats.environment(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        serving = beats.environment()
+        if live:
+            # The board asks the model named, with the key this process was given.
+            settings = project / "corvid.toml"
+            settings.write_text(settings.read_text(encoding="utf-8").replace('answers = "recorded"', 'answers = "live"'), encoding="utf-8")
+            serving = dict(os.environ, CORVID_MODEL=live)
+            serving.pop("CORVID_ANSWERS", None)
+        served = subprocess.Popen([str(cli), "serve", "--dev-sign-in", "--listen", "127.0.0.1:0"], cwd=project, env=serving, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         try:
             url = next(line.split("listening on ", 1)[1].strip() for line in served.stdout if line.startswith("corvid serve: listening on "))
             board = board_harness.Board(url)
@@ -518,8 +534,12 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             app = film.app
 
             # Opening.
+            if live:
+                film.state["note"] = f"Filmed with {live}, live."
             film.state["card"] = "<h1>One language for the whole app.</h1><p>The screen, the server and the AI, in one Corvid file.</p>"
-            film.hold(0.9)
+            film.hold(1.0)
+            film.state["card"] = f"<h1>{sum(usual.values())} lines the usual way.</h1><p>{corvid_lines} in Corvid, for this whole board.</p>"
+            film.hold(1.7)
             film.move(0.6, cardOpacity=0.0, windowOpacity=1.0, windowDrop=0.0, noteOpacity=1.0)
             film.hold(0.3)
 
@@ -533,39 +553,55 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             film.hold(0.3)
             film.camera(0.7)
             film.point_at(send, 0.5)
-            film.press(send, then=lambda: film.not_yet(beats.PLANNED))
+            seeded = set(board.cards())
+            planned: list[str] = []
+
+            def the_plan_landed() -> None:
+                planned.extend(title for title in board.cards() if title not in seeded)
+                film.not_yet(planned)
+
+            film.press(send, then=the_plan_landed)
             film.move(0.3, cursorOpacity=0.0)
-            film.arrive(beats.PLANNED, each=0.28)
+            film.arrive(planned, each=0.28)
             film.move(0.3, saidOpacity=0.0)
             film.hold(0.9)
             film.still(out / "beat-1.png")
-            film.show_program(TITLES[3], planning, (3, 6), out / "code-1.png")
+            film.show_program(TITLES[3], planning, (5, 9), out / "code-1.png")
             cards = board.cards()
-            missing = [title for title in beats.PLANNED if cards.get(title) != "Planned"]
-            if missing:
-                raise RuntimeError(f"the goal did not become these cards: {missing}")
+            if not 3 <= len(planned) <= 6 or any(cards.get(title) != "Planned" for title in planned):
+                raise RuntimeError(f"the goal did not become three to six planned cards: {planned}")
+            if not live and planned != beats.PLANNED:
+                raise RuntimeError(f"the recorded plan is no longer these cards: {beats.PLANNED}; it made {planned}")
 
             # 2. One sentence moves four cards, each through the action its button uses.
             film.title(TITLES[1])
             film.camera(0.75, composer, 1.55)
             film.point_at(composer, 0.55, across=0.74)
-            film.type_into(composer, starter_answers.MOVE_FOUR, per_second=30)
+            if live:
+                # The model's own cards: two to start, and one that is done beside the seeded plan.
+                four = {planned[0]: "InProgress", planned[1]: "InProgress", planned[2]: "Done", "Plan the release": "Done"}
+                said = sentence_for(planned[:2], [planned[2], "Plan the release"])
+                if len(said) > 200:
+                    raise RuntimeError(f"the sentence naming the model's cards is too long for the composer ({len(said)} characters); film again")
+            else:
+                four, said = starter_answers.FOUR, starter_answers.MOVE_FOUR
+            film.type_into(composer, said, per_second=30)
             film.hold(0.4)
             film.camera(0.7)
-            was = {title: film.place(title) for title in starter_answers.FOUR}
+            was = {title: film.place(title) for title in four}
             now: dict[str, list[float]] = {}
             film.point_at(send, 0.5)
-            film.press(send, then=lambda: now.update({title: film.lift(title, was[title]) for title in starter_answers.FOUR}))
+            film.press(send, then=lambda: now.update({title: film.lift(title, was[title]) for title in four}))
             film.move(0.3, cursorOpacity=0.0)
             film.hold(0.25)
-            film.travel({title: (was[title], now[title]) for title in starter_answers.FOUR})
+            film.travel({title: (was[title], now[title]) for title in four})
             film.move(0.3, saidOpacity=0.0)
             film.hold(1.5)
             film.still(out / "beat-2.png")
-            film.show_program(TITLES[4], stepping, (10, 17), out / "code-2.png")
+            film.show_program(TITLES[4], stepping, (10, 18), out / "code-2.png")
             film.show_usual_way(usual, corvid_lines, out / "usual-way.png")
             moved = board.cards()
-            astray = {title: moved.get(title) for title, column in starter_answers.FOUR.items() if moved.get(title) != column}
+            astray = {title: moved.get(title) for title, column in four.items() if moved.get(title) != column}
             if astray:
                 raise RuntimeError(f"the sentence did not move these cards where it said: {astray}")
 
@@ -619,9 +655,10 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--channel", help="an installed browser to use (`msedge`, `chrome`) in place of the one Playwright downloads")
     parser.add_argument("--fps", type=int, default=60, help="frames a second; a check uses a small number")
     parser.add_argument("--scale", type=float, default=2.0, help="how many pixels are drawn for each one in the film, before it is sized down; 2 is sharpest")
+    parser.add_argument("--live", metavar="MODEL", help="film the board asking this model, as CORVID_MODEL takes it, in place of its recorded answers; needs the provider's key in the environment and makes about four paid calls")
     parser.add_argument("--frames-only", action="store_true", help="draw every frame and hold every beat, and write no film; needs no `ffmpeg`. A check uses it")
     options = parser.parse_args(arguments)
-    drawn = record(options.cli.resolve(), options.out.resolve(), options.channel, options.fps, options.scale, encode=not options.frames_only)
+    drawn = record(options.cli.resolve(), options.out.resolve(), options.channel, options.fps, options.scale, encode=not options.frames_only, live=options.live)
     filmed = options.out / "board-film.mp4"
     stills = [options.out / f"beat-{beat}.png" for beat in (1, 2, 3)]
     if options.frames_only:
