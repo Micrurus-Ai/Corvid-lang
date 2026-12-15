@@ -1375,7 +1375,11 @@ impl<'a> Checker<'a> {
                     TypeErrorKind::UnknownMethod {
                         receiver: type_name,
                         method: method_name.name.clone(),
-                        suggestion: None,
+                        // The nearest method the type was given with `extend`.
+                        suggestion: self.methods.get(&recv_def_id).and_then(|declared| {
+                            crate::builtin_methods::closest_declared_method(declared.keys().map(String::as_str), &method_name.name)
+                                .map(str::to_string)
+                        }),
                         field_holds_function: holds_function,
                     },
                     method_name.span,

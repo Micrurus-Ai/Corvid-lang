@@ -1198,13 +1198,104 @@ pub const BUILTIN_METHOD_NAMES: &[&str] = &[
     "with_zone",
 ];
 
-/// The builtin method on `receiver` closest to `name` (at most two edits
-/// away), for a call to a method the receiver does not have.
+/// What other languages call a method Corvid has, as the name is written
+/// there without its underscores and in lower case, and the Corvid methods
+/// it may mean, the likeliest first. A person arriving from Python,
+/// JavaScript or Rust writes these from habit, and no count of edits leads
+/// from `len` to `length`.
+const NAMES_FROM_OTHER_LANGUAGES: &[(&str, &[&str])] = &[
+    ("len", &["length"]),
+    ("count", &["length"]),
+    ("size", &["length"]),
+    ("push", &["append"]),
+    ("pushback", &["append"]),
+    ("add", &["append"]),
+    ("includes", &["contains", "contains_key"]),
+    ("include", &["contains", "contains_key"]),
+    ("has", &["contains", "contains_key"]),
+    ("haskey", &["contains_key"]),
+    ("containskey", &["contains_key"]),
+    ("upper", &["to_upper"]),
+    ("uppercase", &["to_upper"]),
+    ("touppercase", &["to_upper"]),
+    ("lower", &["to_lower"]),
+    ("lowercase", &["to_lower"]),
+    ("tolowercase", &["to_lower"]),
+    ("strip", &["trim"]),
+    ("str", &["to_string"]),
+    ("tostr", &["to_string"]),
+    ("tostring", &["to_string"]),
+    ("int", &["parse_int", "to_int_truncated"]),
+    ("toint", &["parse_int", "to_int_truncated"]),
+    ("parseint", &["parse_int"]),
+    ("float", &["parse_float", "to_float"]),
+    ("parsefloat", &["parse_float"]),
+    ("reduce", &["fold"]),
+    ("where", &["filter"]),
+    ("select", &["filter"]),
+    ("collect", &["to_list"]),
+    ("sorted", &["sort"]),
+    ("reversed", &["reverse"]),
+    ("head", &["first"]),
+    ("delete", &["remove"]),
+    ("pop", &["remove"]),
+    ("discard", &["remove"]),
+    ("substr", &["substring", "slice"]),
+    ("some", &["any"]),
+    ("every", &["all"]),
+    ("unwrap", &["unwrap_or"]),
+    ("expect", &["unwrap_or"]),
+    ("orelse", &["unwrap_or"]),
+    ("getorelse", &["unwrap_or"]),
+    ("unwraporelse", &["unwrap_or"]),
+    ("unwrapordefault", &["unwrap_or"]),
+    ("stringify", &["to_json"]),
+    ("json", &["to_json"]),
+];
+
+/// The builtin method on `receiver` that a call to `name`, which the
+/// receiver does not have, most likely meant. A misspelling is found
+/// first (at most two edits away); then the name another language gives
+/// the method; then the one builtin `name` begins, as `len` begins
+/// `length`. Only a method the receiver has is ever named.
 pub fn closest_builtin_method(receiver: &Type, name: &str) -> Option<&'static str> {
-    BUILTIN_METHOD_NAMES
+    let has = |candidate: &&'static str| builtin_method(receiver, candidate).is_some();
+    let misspelled = BUILTIN_METHOD_NAMES
         .iter()
-        .filter(|candidate| builtin_method(receiver, candidate).is_some())
-        .map(|candidate| (corvid_ast::spelling::edit_distance(candidate, name), *candidate))
+        .copied()
+        .filter(|candidate| has(candidate))
+        .map(|candidate| (corvid_ast::spelling::edit_distance(candidate, name), candidate))
+        .filter(|(distance, _)| *distance <= 2)
+        .min()
+        .map(|(_, candidate)| candidate);
+    if misspelled.is_some() {
+        return misspelled;
+    }
+    let plain: String = name.chars().filter(|c| *c != '_').flat_map(char::to_lowercase).collect();
+    let elsewhere = NAMES_FROM_OTHER_LANGUAGES
+        .iter()
+        .find(|(theirs, _)| *theirs == plain)
+        .and_then(|(_, ours)| ours.iter().copied().find(|candidate| has(candidate)));
+    if elsewhere.is_some() {
+        return elsewhere;
+    }
+    // A short beginning could begin anything, so three characters at least,
+    // and only when one method alone begins that way.
+    if name.chars().count() < 3 {
+        return None;
+    }
+    let mut begun = BUILTIN_METHOD_NAMES.iter().copied().filter(|candidate| candidate.starts_with(name) && has(candidate));
+    match (begun.next(), begun.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
+}
+
+/// The name among `candidates` closest to `name` (at most two edits
+/// away), for a call to a method a declared type does not have.
+pub fn closest_declared_method<'a>(candidates: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a str> {
+    candidates
+        .map(|candidate| (corvid_ast::spelling::edit_distance(candidate, name), candidate))
         .filter(|(distance, _)| *distance <= 2)
         .min()
         .map(|(_, candidate)| candidate)
