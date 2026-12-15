@@ -108,6 +108,26 @@ editor_command() {
     return 1
 }
 
+# Whether `$1` is on a Windows drive as WSL shows it: `/mnt/c/...`, or
+# under the root WSL was told to mount drives at.
+on_a_windows_drive() {
+    case "$1" in
+        "${CORVID_WSL_DRIVES:-/mnt}"/?/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Under WSL the editor on PATH is often the Windows one. A Windows program
+# is given a Linux file as a network path and refuses it
+# (`ERR_UNC_HOST_NOT_ALLOWED`), so such an editor cannot be handed an
+# extension that sits in the Linux home. It can when the extension is on a
+# Windows drive too.
+editor_cannot_read() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || return 1
+    where="$(command -v "$1" 2>/dev/null)" || return 1
+    on_a_windows_drive "$where" && ! on_a_windows_drive "$2"
+}
+
 install_editor_support() {
     if [ "${CORVID_SKIP_EDITOR_EXTENSION:-0}" = "1" ]; then
         warn "Skipping editor support (CORVID_SKIP_EDITOR_EXTENSION=1)"
@@ -124,11 +144,18 @@ install_editor_support() {
     for name in code cursor codium windsurf; do
         editor="$(editor_command "$name")" || continue
         found=1
+        if editor_cannot_read "$editor" "$vsix"; then
+            warn "Skipping syntax highlighting for $name: it is the Windows editor, which cannot read a file in this Linux folder. In it, run \"Extensions: Install from VSIX...\" with $vsix"
+            continue
+        fi
         step "Installing Corvid syntax highlighting with $name"
-        if "$editor" --install-extension "$vsix" --force; then
+        # What the editor prints is kept off the installer's own lines and
+        # shown only when it fails.
+        if said="$("$editor" --install-extension "$vsix" --force 2>&1)"; then
             ok "$name will highlight .cor files automatically"
         else
             warn "$name extension installation failed; run: \"$editor\" --install-extension \"$vsix\" --force"
+            [ -z "$said" ] || printf '%s\n' "$said" | sed 's/^/    /'
         fi
     done
 

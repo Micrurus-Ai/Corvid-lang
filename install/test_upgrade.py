@@ -289,6 +289,40 @@ mkdir "$7"''',
             run(extra=["--uninstall"])
             assert "corvid" not in created.read_text(), created.read_text()
 
+        # Under WSL the `code` on PATH is often the Windows editor, which
+        # cannot read a file in the Linux home: it printed
+        # ERR_UNC_HOST_NOT_ALLOWED over the installer's lines and "failed".
+        # The installer skips it and says so, and does not run it.
+        if not darwin:
+            fresh = work / "new account under WSL"
+            windows_bin = work / "windows drives/c/Program Files/Microsoft VS Code/bin"
+            windows_bin.mkdir(parents=True)
+            log = work / "windows-code.log"
+            (windows_bin / "code").write_bytes(b'#!/bin/sh\necho "$*" > "$CODE_LOG"\necho ERR_UNC_HOST_NOT_ALLOWED >&2\nexit 1\n')
+            (windows_bin / "code").chmod(0o755)
+            fresh.mkdir()
+            root = fresh / ".corvid"
+            before = dict(env)
+            env.update(HOME=str(fresh), CORVID_HOME=str(root), CODE_LOG=str(log), CORVID_SKIP_EDITOR_EXTENSION="0",
+                       CORVID_NO_MODIFY_PROFILE="1", WSL_DISTRO_NAME="Ubuntu", CORVID_WSL_DRIVES=str(work / "windows drives"),
+                       PATH=str(mocks) + ":" + str(windows_bin) + ":/usr/bin:/bin:/usr/sbin:/sbin")
+            package("v1", extension=True)
+            output = run()
+            assert "Skipping syntax highlighting for code: it is the Windows editor" in output, output
+            assert "ERR_UNC_HOST_NOT_ALLOWED" not in output and "installation failed" not in output, output
+            assert not log.exists(), "the Windows editor was run: " + log.read_text()
+            # The same editor, with the extension on a Windows drive too, is used.
+            root = work / "windows drives/c/Users/dev/.corvid"
+            env["CORVID_HOME"] = str(root)
+            package("v1", extension=True)
+            output = run()
+            assert "Skipping syntax highlighting" not in output, output
+            # It fails here (the stand-in always does); what it printed is shown under the warning, not over a progress line.
+            assert "code extension installation failed" in output and "    ERR_UNC_HOST_NOT_ALLOWED" in output, output
+            assert log.read_text().strip().startswith("--install-extension "), log.read_text()
+            env.clear()
+            env.update(before)
+
         # On macOS, VS Code's command lives inside its app until the person
         # puts it on PATH; the installer finds it there.
         if darwin:

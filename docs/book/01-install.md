@@ -29,6 +29,12 @@ language server. The installer detects VS Code, Cursor, VSCodium, and
 Windsurf and installs the extension automatically, so `.cor` files are
 highlighted immediately. Set `CORVID_SKIP_EDITOR_EXTENSION=1` to opt out.
 
+Under WSL, the `code` on your path is usually the Windows editor, and a
+Windows program cannot read a file in your Linux home folder. The installer
+skips it and prints the extension's path; in the editor, run "Extensions:
+Install from VSIX..." with that path. If WSL mounts your Windows drives
+somewhere other than `/mnt`, set `CORVID_WSL_DRIVES` to that folder.
+
 Windows (PowerShell):
 
 ```powershell
