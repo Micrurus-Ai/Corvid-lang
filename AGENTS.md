@@ -2,6 +2,8 @@
 
 These rules apply to every piece of work in this repository, by every person and every AI agent. Where a rule can be checked by a machine, a test checks it; the rest are kept by convention and review.
 
+**Two questions decide everything here.** Does this let a developer build a whole application more simply and more powerfully than any other language? And how can it benefit from Corvid having the interface, the backend and AI in one language? Every decision, large or small, is made by asking both.
+
 This is the one copy. `CLAUDE.md` imports this file, so an agent that reads either reads these. To change a rule, change it here.
 
 **If you are contributing a small fix for the first time,** start with [`CONTRIBUTING.md`](CONTRIBUTING.md), "Your first contribution". The rules below apply to you where your change touches them; you do not need to know them all to fix a message or a page.
@@ -9,8 +11,8 @@ This is the one copy. `CLAUDE.md` imports this file, so an agent that reads eith
 ## The rules in one page
 
 1. **Judge every decision by one question:** does it let a developer build a whole application more simply and more powerfully than any other language? ([The goal](#the-goal))
-2. **Hold every feature to the most demanding user.** Exact semantics, loud failures, proof with every claim. ([Built for the hardest work](#built-for-the-hardest-work-on-earth))
-3. **Design across all three tiers.** Interface, backend and AI are one language; a feature designed for one tier alone wastes that. ([Use all three tiers](#use-all-three-tiers-in-every-step))
+2. **Base every decision on what all three tiers give you.** Ask each time: how can this benefit from Corvid having the interface, the backend and AI in one language? A feature designed for one tier alone throws away the advantage no other language has. ([Use all three tiers](#use-all-three-tiers-in-every-step))
+3. **Hold every feature to the most demanding user.** Exact semantics, loud failures, proof with every claim. ([Built for the hardest work](#built-for-the-hardest-work-on-earth))
 4. **Syntax is as simple as it can be.** A first-time reader understands it without the docs. ([Syntax](#syntax-as-simple-as-it-can-be))
 5. **No shortcuts.** ([No shortcuts](#no-shortcuts))
 6. **A consequential policy is declared in source, never defaulted.** ([No hidden defaults](#no-hidden-defaults-for-consequential-policy))
