@@ -1,6 +1,6 @@
 # The requester reads what their request returned
 
-**Status:** decided 2026-12-14; not built. Market readiness item 134, filed when the requester was let read their own approval ([proposal](the-requester-can-read-their-own-approval.md)).
+**Status:** decided 2026-12-14. Slice 1 is built; slice 2 is on the readiness list with item 134. Market readiness item 134, filed when the requester was let read their own approval ([proposal](the-requester-can-read-their-own-approval.md)).
 
 ## The problem
 
