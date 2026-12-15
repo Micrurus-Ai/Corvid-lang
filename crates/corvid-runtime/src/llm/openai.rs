@@ -216,9 +216,9 @@ async fn stream_chat_text(
             let event: Value = serde_json::from_str(data).map_err(|e| fail(format!("invalid stream event: {e}")))?;
             if let Some(error) = event.get("error") { Err(fail(format!("provider stream error: {error}")))?; }
             if event["usage"]["completion_tokens"].is_u64() { usage = Some(extract_usage(&event)); }
-            if let Some(text) = event["choices"][0]["delta"]["content"].as_str() {
+            if let Some(text) = message_text(&event["choices"][0]["delta"]["content"]) {
                 if !text.is_empty() {
-                    yield LlmStreamChunk { delta: text.into(), done: false, usage: None, confidence: None };
+                    yield LlmStreamChunk { delta: text.into_owned(), done: false, usage: None, confidence: None };
                 }
             }
         }
@@ -282,25 +282,56 @@ pub(super) fn tool_call_message(parsed: &Value) -> Result<Option<Value>, Runtime
     Ok(Some(json!({"role": "assistant", "content": message["content"], "tool_calls": calls})))
 }
 
+/// The text of a message's `content`, which a provider writes in one of
+/// two ways: a string, or a list of parts. A model that reasons before it
+/// answers (Mistral's large models, live check 2026-12-15) sends
+/// `[{"type": "thinking", ...}, {"type": "text", "text": "..."}]`. The
+/// answer is the `text` parts joined; the reasoning is not the answer and
+/// is left out. `None` when `content` is neither.
+pub(super) fn message_text(content: &Value) -> Option<std::borrow::Cow<'_, str>> {
+    match content {
+        Value::String(text) => Some(text.as_str().into()),
+        Value::Array(parts) => {
+            let mut text = String::new();
+            for part in parts {
+                match part {
+                    Value::String(piece) => text.push_str(piece),
+                    part if part.get("type").and_then(Value::as_str) == Some("text") => text.push_str(part.get("text")?.as_str()?),
+                    _ => {}
+                }
+            }
+            Some(text.into())
+        }
+        _ => None,
+    }
+}
+
 fn extract_response(parsed: &Value, expect_structured: bool) -> Result<LlmResponse, RuntimeError> {
+    extract_response_as("openai", parsed, expect_structured)
+}
+
+/// A chat completion's text answer, as `adapter` reads it: OpenAI itself
+/// and every server that speaks its API answer in the same shape, so there
+/// is one reading.
+pub(super) fn extract_response_as(adapter: &'static str, parsed: &Value, expect_structured: bool) -> Result<LlmResponse, RuntimeError> {
     let content = parsed
         .get("choices")
         .and_then(|c| c.as_array())
         .and_then(|arr| arr.first())
         .and_then(|c| c.get("message"))
         .and_then(|m| m.get("content"))
-        .and_then(|c| c.as_str())
+        .and_then(message_text)
         .ok_or_else(|| RuntimeError::AdapterFailed {
-            adapter: "openai".into(),
+            adapter: adapter.into(),
             message: "response missing `choices[0].message.content`".into(),
         })?;
 
     let usage = extract_usage(parsed);
 
     if expect_structured {
-        let value: Value = serde_json::from_str(content).map_err(|e| {
+        let value: Value = serde_json::from_str(&content).map_err(|e| {
             RuntimeError::AdapterFailed {
-                adapter: "openai".into(),
+                adapter: adapter.into(),
                 message: format!(
                     "structured response was not valid JSON: {e} (content: {content})"
                 ),
@@ -308,7 +339,7 @@ fn extract_response(parsed: &Value, expect_structured: bool) -> Result<LlmRespon
         })?;
         Ok(LlmResponse::new(value, usage))
     } else {
-        Ok(LlmResponse::new(Value::String(content.to_string()), usage))
+        Ok(LlmResponse::new(Value::String(content.into_owned()), usage))
     }
 }
 
@@ -471,6 +502,35 @@ mod tests {
         });
         let resp = extract_response(&parsed, false).unwrap();
         assert_eq!(resp.value, json!("hello world"));
+    }
+
+    /// A model that reasons first answers in parts: the reasoning, then
+    /// the text. The text is the answer (Mistral's large models, live
+    /// check 2026-12-15; read as a string only, the call failed with
+    /// "response missing `choices[0].message.content`").
+    #[test]
+    fn an_answer_in_parts_is_read_without_its_reasoning() {
+        let parsed = json!({
+            "choices": [{"message": {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": [{"type": "text", "text": "They want a refund decision."}]},
+                {"type": "text", "text": "{\"should_"},
+                {"type": "text", "text": "refund\": true}"}
+            ]}}]
+        });
+        assert_eq!(extract_response(&parsed, true).unwrap().value, json!({"should_refund": true}));
+        assert_eq!(extract_response(&parsed, false).unwrap().value, json!("{\"should_refund\": true}"));
+        // The same reading for a server that speaks OpenAI's API.
+        assert_eq!(extract_response_as("openai-compat", &parsed, true).unwrap().value, json!({"should_refund": true}));
+    }
+
+    #[test]
+    fn content_that_is_neither_text_nor_parts_is_refused_by_name() {
+        for content in [json!(null), json!(7), json!([{"type": "text"}])] {
+            let parsed = json!({"choices": [{"message": {"role": "assistant", "content": content}}]});
+            let refused = extract_response(&parsed, false).unwrap_err();
+            assert!(refused.to_string().contains("choices[0].message.content"), "{refused}");
+        }
+        assert_eq!(message_text(&json!([{"type": "thinking", "thinking": []}])).as_deref(), Some(""));
     }
 
     #[test]

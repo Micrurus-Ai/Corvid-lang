@@ -182,41 +182,16 @@ fn parse_spec(model: &str) -> Result<(&str, &str), RuntimeError> {
     Ok((base, model_name))
 }
 
-/// Same shape as `openai.rs::extract_response` since OpenAI-compat
-/// servers return the same structure by definition. Inlined here so
-/// `openai_compat` doesn't pull in an adapter-internal symbol from
-/// `openai`.
+/// The text answer of a server that speaks OpenAI's API: the same shape
+/// as OpenAI's own by definition, so it is read by the same function.
 fn extract_response_compat(
     parsed: &Value,
     expect_structured: bool,
 ) -> Result<LlmResponse, RuntimeError> {
-    let content = parsed
-        .get("choices")
-        .and_then(|c| c.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content"))
-        .and_then(|c| c.as_str())
-        .ok_or_else(|| RuntimeError::AdapterFailed {
-            adapter: "openai-compat".into(),
-            message: "response missing `choices[0].message.content`".into(),
-        })?;
-
-    let usage = crate::llm::openai::extract_usage(parsed);
-
-    if expect_structured {
-        let value: Value = serde_json::from_str(content).map_err(|e| {
-            RuntimeError::AdapterFailed {
-                adapter: "openai-compat".into(),
-                message: format!(
-                    "structured response was not valid JSON: {e} (content: {content})"
-                ),
-            }
-        })?;
-        Ok(LlmResponse::new(value, usage))
-    } else {
-        Ok(LlmResponse::new(Value::String(content.to_string()), usage))
-    }
+    // One reading, OpenAI's own: this was a second copy, and it would
+    // have gone on refusing an answer written in parts after the first
+    // learned to read one.
+    super::openai::extract_response_as("openai-compat", parsed, expect_structured)
 }
 
 #[cfg(test)]

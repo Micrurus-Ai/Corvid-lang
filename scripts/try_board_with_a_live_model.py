@@ -137,7 +137,7 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--model", required=True, help="the model `corvid serve` asks, as CORVID_MODEL takes it")
     parser.add_argument("--out", type=Path, help="also write the results there, as Markdown")
     options = parser.parse_args(arguments)
-    if not any(os.environ.get(name) for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY")):
+    if not any(os.environ.get(name) for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")):
         print("no provider key is set, so no model was called", file=sys.stderr)
         return 2
     tried = try_board(options.cli.resolve(), options.model)
