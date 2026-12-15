@@ -82,7 +82,7 @@ CORVID_SERVE_DATA_DIR=/var/lib/desk CORVID_CSRF_SECRET=... target/server/desk_se
   - [x] **NC-3c. The built server serves sign-in.** Done 2026-12-10, except the full login against a provider stub, filed on the roadmap for both servers. `/auth/{provider}/login`, `/callback`, `/logout` and `/session` run through the runner. Provider credentials are read from the environment at start, as serve reads them, and a missing one refuses to start. Tests: a full login against a local provider stub on both servers, and the new session used on a signed-in route.
 - [ ] **NC-4. `Caller` values and actions.** `CallerNotNative` is lifted, the action policy is checked natively, and `POST /actions/<name>` is served. Designed in "Actions in a built server (NC-4)" below, in three steps:
   - [x] **NC-4a. A `Caller` checked natively.** Built 2026-12-10; its end-to-end parity test comes with NC-4b, since a built server refuses a program with actions until it serves them. An action that takes a `Caller` checks its `requires` against it on entry, as the interpreter checks every call (B10), and a caller without the authority stops the run with `insufficient_authority`. A route runner build stops refusing `Caller` parameters.
-  - [ ] **NC-4b. `POST /actions/<name>`, and what a person sees of it.**
+  - [x] **NC-4b. `POST /actions/<name>`, and what a person sees of it.** Built 2026-12-15. What it found and settled is under "What building NC-4b settled" below.
     - A signed-in caller's JSON or form input, decoded by the rule the contract publishes, runs the action and answers as serve does.
     - Each signed-in call is recorded in the activity store (`corvid_runtime::activity`, `activity.sqlite` beside the sessions), from its request to its outcome, as serve records it.
     - The person's feed, `GET /__activity` and `GET /__activity/<id>`, is answered through the runner, from the same store. Its decisions move out of `serve_cmd/activity_log.rs` into the runtime, as the sign-in answers did in NC-3a.
@@ -106,7 +106,6 @@ An action that takes a `Caller` parameter has its `requires` checked against tha
 - **The endpoint runs through the route runner.** The wrapper treats each action as a route at `POST /actions/<name>`, with the action's policy and an input decoded by the action rule. The table carries whether the input is whole or one field per parameter. The input decoding is the public JSON decoding routes use, so the contract and both servers agree.
 - **What a person sees.** Under serve, every signed-in action call is recorded as an activity, which is the person's view of what they and their assistants did. A built server records the same entries in the same store and answers the same feed, so a deployment never runs an action its person cannot see (NC-4b).
 - **Refused at build, by name, until their own steps:**
-  - a reversible action, whose undo needs its changes recorded in native code (NC-4d);
   - a `durable` action (run receipts and resumption, durable action runs);
   - `retries answered for:` (idempotency keys and their store);
   - `@approval` on an action (NC-5);
@@ -114,6 +113,19 @@ An action that takes a `Caller` parameter has its `requires` checked against tha
 
   Each refusal names the feature, and `corvid serve` still runs the program.
 - **Not a built server's: `/mcp`.** An assistant reaches a deployed built server's actions through `/actions/<name>` with a grant (NC-4c). The `/mcp` endpoint, the confirmation flow for `assistants: confirm`, and the discovery document stay `corvid serve`'s until filed work brings them.
+
+**What building NC-4b settled.**
+- *A reversible action is not refused.* Undo restores table rows, and native code refuses every table operation, so a compiled action changes no row and its entry never offers an undo, as under serve for an action that wrote nothing. The refusal would have turned away every action that calls no tool. Undo in a built server (NC-4d) comes with native tables.
+- *What serve does for one call and a built server does not is refused for that call, by name.* An assistant's grant (`Authorization: Bearer`), a run receipt (`Prefer: respond-async`) and a page in answer to a browser's form are each answered `501` with a code of their own before the action runs. A program is not refused at build for them, because the same action is still called by a signed-in person's JSON client.
+- *The server ends the record of a run it stops.* A runner that is stopped for running past the server's time cannot end its own entry, and a person would read the call as still running. The runner names the entry to the server on standard error, and the server ends it, only while it is still pending, with the sentence it answered the caller.
+- *The compiled caller check never ran.* NC-4a's check looked for the caller parameter by its type, after a pass that gives a `Caller` a record of its own. Fixed by reading which parameters are callers from the program as checked. Nothing could reach the gap before this step.
+- Still to do, each refused by name today:
+  - [ ] An assistant's grant (NC-4c).
+  - [ ] A run receipt and the run's progress (`Prefer: respond-async`, `/runs/<run>`), for any action and for a durable one.
+  - [ ] `retries answered for:` and its store of answers.
+  - [ ] A page in answer to a browser's form, with the built server's pages for failures.
+  - [ ] `POST /__activity/<id>/undo` (NC-4d), `/mcp` and the confirmation routes.
+  - [ ] A form whose record holds a field no text can carry is refused at that field, before the refinements of the fields ahead of it are held; serve holds them in order. Both refuse the form; they can name different fields.
 
 **Alternatives considered.**
 - *Check the caller at each call site.* That needs one check per call, and it misses a call made through a stored function value.

@@ -1,7 +1,8 @@
 //! What a built server's route runner runs
 //! (`docs/proposals/native-route-handlers.md`): each route of the program,
 //! by its position, with how its path and query fields are read from
-//! request text. Codegen compiles the runner's table from it, and the driver
+//! request text, then each action, served at `POST /actions/<name>`
+//! (`docs/proposals/native-callers.md`). Codegen compiles the runner's table from it, and the driver
 //! writes the server's route list and its refusals from the same list, so
 //! the wrapper and the runner agree on every position.
 
@@ -37,6 +38,23 @@ pub struct RunnerRoute {
     ///: the runner checks the caller's credentials
     /// against it before the handler runs.
     pub policy: Option<RunnerPolicy>,
+    /// The action this entry serves, when it is one and not a route.
+    pub action: Option<RunnerAction>,
+}
+
+/// An action served at `POST /actions/<name>`: how its input is read, by
+/// the rule the contract publishes (`corvid_types::action_input`).
+#[derive(Debug, Clone)]
+pub struct RunnerAction {
+    pub name: String,
+    /// Whether the one input parameter, of a declared type, is the whole
+    /// input; otherwise the input is one field per parameter.
+    pub whole: bool,
+    /// The input parameters, in order, callers left out, each with how it is
+    /// written as a form field, or `None` when no text value carries it.
+    pub params: Vec<(String, Option<QueryFieldShape>)>,
+    /// The fields of the whole input's record, read from a form.
+    pub record: Vec<(String, Option<QueryFieldShape>)>,
 }
 
 /// A route's `requires`, as the runner checks it.
@@ -66,6 +84,8 @@ pub enum RunnerBody {
     /// `application/x-www-form-urlencoded`, its fields read as a query's
     /// are.
     Form(Vec<(String, QueryFieldShape)>),
+    /// An action's input: JSON or a form, as the call's media type says.
+    Action,
 }
 
 impl RunnerBody {
@@ -74,6 +94,7 @@ impl RunnerBody {
         match self {
             RunnerBody::Json => "json",
             RunnerBody::Form(_) => "form",
+            RunnerBody::Action => "action",
         }
     }
 }
@@ -85,9 +106,10 @@ impl RunnerRoute {
     }
 }
 
-/// The program's routes, in declaration order, or why each one native code
-/// cannot serve yet cannot, by its route: what `corvid build --target=server`
-/// refuses by name rather than serve differently from `corvid serve`.
+/// The program's routes, in declaration order, then its actions, or why
+/// each one native code cannot serve yet cannot, by its name: what `corvid
+/// build --target=server` refuses rather than serve differently from
+/// `corvid serve`.
 pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
     let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
@@ -100,17 +122,80 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
             Err(reason) => refused.push(format!("route `{label}`: {reason}")),
         }
     }
-    // `corvid serve` answers `POST /actions/<name>` for every action. A
-    // built server does not serve them yet, so it refuses the program by
-    // name rather than answer 404 where serve runs the action.
     for action in &ir.actions {
-        refused.push(format!("action `{}`: `POST /actions/{}` runs under `corvid serve` only for now", action.name, action.name));
+        match runner_action(ir, action, &plain) {
+            Ok(runner) => routes.push(runner),
+            Err(reason) => refused.push(format!("action `{}`: {reason}", action.name)),
+        }
+    }
+    // A caller who names an attempt (`Idempotency-Key`) is answered once
+    // from a store a built server does not keep yet.
+    if !ir.actions.is_empty() && ir.servers.iter().any(|server| server.retries_answered_ms.is_some()) {
+        refused.push("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now".into());
     }
     if refused.is_empty() {
         Ok(routes)
     } else {
         Err(refused)
     }
+}
+
+/// The action as the entry the runner serves at `POST /actions/<name>`, or
+/// what about it a built server does not do yet.
+fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
+    use corvid_types::action_input::{is_caller, whole_input_type, ACTIONS_PATH};
+    let agent = ir
+        .agents
+        .iter()
+        .find(|agent| agent.id == action.agent)
+        .ok_or_else(|| "internal compiler error: the action has no lowered body".to_string())?;
+    if action.approval.is_some() {
+        return Err("an action that asks for approval runs under `corvid serve` only for now".into());
+    }
+    if agent.params.iter().any(|param| is_caller(&param.ty)) && !action.policy.requires_auth() {
+        return Err("it reads its caller but requires no sign-in".into());
+    }
+    if matches!(agent.return_ty, Type::Stream(_)) {
+        return Err("an action that answers a stream runs under `corvid serve` only for now".into());
+    }
+    if !crate::native_json_encodable_type(&agent.return_ty, &ir.types) {
+        return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &agent.return_ty)));
+    }
+    let inputs: Vec<_> = agent.params.iter().filter(|param| !is_caller(&param.ty)).collect();
+    if let Some(param) = inputs.iter().find(|param| !crate::native_json_encodable_type(&param.ty, &ir.types)) {
+        return Err(format!("its input `{}`, `{}`, has no native JSON form", param.name, corvid_ir::type_name_among(&ir.types, &param.ty)));
+    }
+    let whole = whole_input_type(inputs.iter().map(|param| &param.ty));
+    let record = match whole {
+        Some(Type::Struct(id)) => ir.types.iter().find(|ty| ty.id == *id),
+        Some(Type::ImportedStruct(imported)) => ir.types.iter().find(|ty| ty.id == imported.def_id),
+        _ => None,
+    };
+    let record = record
+        .map(|record| record.fields.iter().map(|field| (field.name.clone(), query_field_shape(&field.ty, plain))).collect())
+        .unwrap_or_default();
+    let policy = action.policy.requires_auth().then(|| RunnerPolicy {
+        authenticated: action.policy.authenticated,
+        roles: action.policy.roles.clone(),
+        permissions: action.policy.permissions.clone(),
+    });
+    Ok(RunnerRoute {
+        method: "POST".into(),
+        path: format!("{ACTIONS_PATH}{}", action.name),
+        handler: agent.name.clone(),
+        page: false,
+        stream: false,
+        path_fields: Vec::new(),
+        query_fields: None,
+        body: Some(RunnerBody::Action),
+        policy,
+        action: Some(RunnerAction {
+            name: action.name.clone(),
+            whole: whole.is_some(),
+            params: inputs.iter().map(|param| (param.name.clone(), query_field_shape(&param.ty, plain))).collect(),
+            record,
+        }),
+    })
 }
 
 fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
@@ -172,7 +257,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None })
 }
 
 /// The fields of a record read from form-encoded text, a query or a form
@@ -220,6 +305,10 @@ pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentit
                     Some(RunnerBody::Form(fields)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
                     _ => None,
                 },
+                "action": route.action.as_ref().map(|action| {
+                    let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
+                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record) })
+                }),
             })
         })
         .collect();

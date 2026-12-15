@@ -154,7 +154,9 @@ fn compile_object(
     }
     // The VM enforces action policies for a supplied Caller at invocation.
     // Preserve that boundary for direct library builds as well as auto-dispatch.
-    for action in &ir.actions {
+    // A route runner hands an action only the caller its server verified,
+    // and the action holds that caller against its `requires` on entry.
+    for action in ir.actions.iter().filter(|_| route_runner.is_none()) {
         if let Some(agent) = ir.agents.iter().find(|agent| agent.id == action.agent) {
             if agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
                 return Err(CodegenError::not_supported(
@@ -193,12 +195,12 @@ fn compile_object(
     // says whether its operation returns a `Response`, which the rewrite
     // turns into a record.
     let connector_specs = corvid_runtime::connectors::connector_calls_json(ir);
-    let mut ir = ir.clone();
-    json_error_record::represent_json_error_as_record(&mut ir);
     // Which parameters are callers is read from the program as checked: the
     // passes below give a `Caller` a record of its own, which no longer
     // reads as one.
     let caller_params = route_parameter_record::caller_parameters(ir);
+    let mut ir = ir.clone();
+    json_error_record::represent_json_error_as_record(&mut ir);
     // `Response<Body>` becomes a record per body type, after `JsonError`
     // so a body holding one already names its record (native dispatch N4).
     response_record::represent_responses_as_records(&mut ir);

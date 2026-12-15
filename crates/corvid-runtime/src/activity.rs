@@ -259,6 +259,22 @@ impl ActivityStore {
         self.set(id, "execution", &to_json(execution))
     }
 
+    /// Ends entry `id` with `execution` only while it has not ended: a
+    /// server ends a call whose run was stopped from outside this way, and
+    /// never writes over what the run itself recorded. Answers whether it
+    /// ended the entry.
+    pub fn end_if_pending(&self, id: &str, execution: &Execution) -> Result<bool, RuntimeError> {
+        let Some(seq) = seq_of(id) else { return Ok(false) };
+        let conn = self.conn.lock().unwrap();
+        let ended = conn
+            .execute(
+                "update action_activity set execution = ?1 where seq = ?2 and execution = ?3",
+                params![to_json(execution), seq, to_json(&Execution::Pending)],
+            )
+            .map_err(store_error)?;
+        Ok(ended > 0)
+    }
+
     /// The entry's undo part, as the person reads it (AA-2).
     pub fn set_undo(&self, id: &str, undo: &serde_json::Value) -> Result<(), RuntimeError> {
         self.set(id, "undo", &undo.to_string())

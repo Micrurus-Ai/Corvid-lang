@@ -88,13 +88,33 @@ fn build_native_entry(
         Ok(mut ir) => {
             // A server whose program declares routes is served by them: its
             // binary is a route runner, and its handlers stay.
-            let serves_routes = product == NativeProduct::ServerEntry && ir.servers.iter().any(|server| !server.routes.is_empty());
-            // A program with actions and no routes is judged too: `corvid
-            // serve` serves its actions, and a built server would run its
-            // entry agent for every path instead, so it is refused by name.
-            let declares_actions = product == NativeProduct::ServerEntry && !ir.actions.is_empty();
-            let server_routes = if serves_routes || declares_actions {
-                match corvid_codegen_cl::route_runner::runner_routes(&ir) {
+            // A program with actions and no routes is one too: `corvid
+            // serve` serves its actions, so a built server does, and never
+            // runs its entry agent for every path instead.
+            let serves_routes = product == NativeProduct::ServerEntry && (ir.servers.iter().any(|server| !server.routes.is_empty()) || !ir.actions.is_empty());
+            let server_routes = if serves_routes {
+                // An action that runs only as a durable job (it can reach a
+                // `with batch` prompt) is called for a run receipt, which a
+                // built server does not give yet. The contract decides
+                // which actions those are, as it does for `corvid serve`.
+                let durable = if ir.actions.is_empty() {
+                    Vec::new()
+                } else {
+                    match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
+                        Ok(contract) => contract.durable_action_names(),
+                        Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), diagnostics }),
+                    }
+                };
+                let durable: Vec<String> = durable
+                    .iter()
+                    .map(|action| format!("action `{action}`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"))
+                    .collect();
+                let routes = match corvid_codegen_cl::route_runner::runner_routes(&ir) {
+                    Ok(routes) if durable.is_empty() => Ok(routes),
+                    Ok(_) => Err(durable),
+                    Err(refused) => Err(refused.into_iter().chain(durable).collect::<Vec<_>>()),
+                };
+                match routes {
                     Ok(routes) => routes,
                     Err(refused) => {
                         return Ok(NativeBuildOutput {
