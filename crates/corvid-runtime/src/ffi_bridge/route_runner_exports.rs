@@ -70,15 +70,15 @@ pub const ANSWER_LINE: &str = "corvid-answered: ";
 
 /// What the compiler knows about the program's routes, by position.
 #[derive(Deserialize)]
-struct RouteTable {
+pub(super) struct RouteTable {
     routes: Vec<RouteEntry>,
     /// The program's `identity` facts, when it declares the block.
     #[serde(default)]
-    identity: Option<IdentityEntry>,
+    pub(super) identity: Option<IdentityEntry>,
 }
 
 #[derive(Deserialize)]
-struct IdentityEntry {
+pub(super) struct IdentityEntry {
     role_permissions: HashMap<String, Vec<String>>,
     /// The program's whole `identity` block, which signing in reads
     ///.
@@ -88,14 +88,14 @@ struct IdentityEntry {
 
 /// A route's `requires`, as the table carries it.
 #[derive(Deserialize)]
-struct PolicyEntry {
-    authenticated: bool,
-    roles: Vec<String>,
-    permissions: Vec<String>,
+pub(super) struct PolicyEntry {
+    pub(super) authenticated: bool,
+    pub(super) roles: Vec<String>,
+    pub(super) permissions: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct RouteEntry {
+pub(super) struct RouteEntry {
     /// `METHOD /path/{param}`, for messages.
     route: String,
     path: Vec<TextField>,
@@ -105,6 +105,10 @@ struct RouteEntry {
     /// Who may call it.
     #[serde(default)]
     policy: Option<PolicyEntry>,
+    /// The action this entry serves at `POST /actions/<name>`, when it is
+    /// one and not a route.
+    #[serde(default)]
+    pub(super) action: Option<super::action_endpoint_exports::ActionEntry>,
 }
 
 #[derive(Deserialize)]
@@ -114,43 +118,52 @@ struct TextField {
 }
 
 #[derive(Deserialize)]
-struct QueryField {
-    name: String,
-    shape: QueryFieldShape,
+pub(super) struct QueryField {
+    pub(super) name: String,
+    pub(super) shape: QueryFieldShape,
 }
 
 /// The request this run serves.
-struct Request {
+pub(super) struct Request {
     route: usize,
     path: HashMap<String, String>,
     query: HashMap<String, Vec<String>>,
     table: RouteTable,
     /// The caller the route's policy verified, when it has one.
-    caller: Option<crate::route_policy::AuthorizedCaller>,
+    pub(super) caller: Option<crate::route_policy::AuthorizedCaller>,
+    /// The call, when the request is to an action.
+    pub(super) action: Option<super::action_endpoint_exports::ActionCall>,
+}
+
+impl Request {
+    /// The action the request calls, when its entry is one.
+    pub(super) fn action_entry(&self) -> Option<&super::action_endpoint_exports::ActionEntry> {
+        self.table.routes[self.route].action.as_ref()
+    }
 }
 
 static REQUEST: OnceLock<Request> = OnceLock::new();
 
-fn stop(message: String) -> ! {
+pub(super) fn stop(message: String) -> ! {
     eprintln!("corvid: {message}");
     std::process::exit(1)
 }
 
 /// Answer the request as `corvid serve` answers a refused one, and end the
 /// run.
-fn bad_request(kind: &str, detail: &str) -> ! {
+pub(super) fn bad_request(kind: &str, detail: &str) -> ! {
     answer_refused(&json!({ "error": kind, "detail": detail }))
 }
 
 /// Print a refused request's 400 body and end the run.
-fn answer_refused(body: &Value) -> ! {
+pub(super) fn answer_refused(body: &Value) -> ! {
     println!("{body}");
     use std::io::Write;
     let _ = std::io::stdout().flush();
     std::process::exit(BAD_REQUEST_EXIT)
 }
 
-fn request() -> &'static Request {
+pub(super) fn request() -> &'static Request {
     REQUEST.get().unwrap_or_else(|| stop("internal compiler error: a route runner read its request before selecting its route".into()))
 }
 
@@ -171,6 +184,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
+    // The person's activity feed, and the end of a call whose run was
+    // stopped from outside, are answered here too.
+    super::action_endpoint_exports::answer_outside_a_route(&table);
     let var = |name: &str| std::env::var(name).ok();
     let route = var("CORVID_ROUTE")
         .and_then(|text| text.parse::<usize>().ok())
@@ -183,8 +199,17 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
     ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
     let label = table.routes[route].route.clone();
-    let caller = table.routes[route].policy.as_ref().map(|policy| authorize(&table, policy, &label));
-    if REQUEST.set(Request { route, path, query, table, caller }).is_err() {
+    // An action's call is read whole before its caller is checked: a form
+    // may carry the CSRF token the check reads.
+    let action = table.routes[route].action.as_ref().map(|_| super::action_endpoint_exports::read_call());
+    let caller = table.routes[route].policy.as_ref().map(|policy| {
+        let credentials = match &action {
+            Some(call) => call.credentials(),
+            None => read_credentials(),
+        };
+        authorize(&table, policy, &label, credentials)
+    });
+    if REQUEST.set(Request { route, path, query, table, caller, action }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
     announce_run(&label);
@@ -273,25 +298,29 @@ fn answer_sign_in(table: &RouteTable) -> ! {
 /// The credentials a signed-in route's request carries, on the first line
 /// of standard input, ahead of any body: the server writes them there
 /// rather than in the environment, where other tools could read them.
-#[derive(Deserialize, Default)]
-struct Credentials {
+#[derive(Deserialize, Default, Clone)]
+pub(super) struct Credentials {
     #[serde(default)]
-    cookie: Option<String>,
+    pub(super) cookie: Option<String>,
     #[serde(default)]
-    csrf_header: Option<String>,
+    pub(super) csrf_header: Option<String>,
 }
 
-/// Check the request's caller against the route's `policy`, as `corvid
-/// serve` checks it (`corvid_runtime::route_policy`), or answer the
-/// refusal and end the run.
-fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str) -> crate::route_policy::AuthorizedCaller {
-    use crate::route_policy::{auth_store_in, cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
+/// The credentials on the first line of standard input.
+fn read_credentials() -> Credentials {
     let mut line = String::new();
     {
         use std::io::BufRead;
         std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request's credentials could not be read: {error}")));
     }
-    let credentials: Credentials = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the request's credentials do not read: {error}")));
+    serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the request's credentials do not read: {error}")))
+}
+
+/// Check the request's caller against the route's `policy`, as `corvid
+/// serve` checks it (`corvid_runtime::route_policy`), or answer the
+/// refusal and end the run.
+pub(super) fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials) -> crate::route_policy::AuthorizedCaller {
+    use crate::route_policy::{auth_store_in, cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
     let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
     let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a signed-in route checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
     let auth = crate::SessionAuthRuntime::open(auth_store_in(std::path::Path::new(data_dir.trim()))).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")));
@@ -308,13 +337,31 @@ fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str) -> crate::ro
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     match enforce_session(&auth, &role_permissions, csrf_secret.as_bytes(), &ir_policy, method, route_path, session_credentials, &trace, at) {
         Ok(caller) => caller,
-        Err(refusal) => {
-            println!("{}", refusal.public_json());
-            use std::io::Write;
-            let _ = std::io::stdout().flush();
-            std::process::exit(if refusal.status == 401 { UNAUTHENTICATED_EXIT } else { FORBIDDEN_EXIT })
-        }
+        Err(refusal) => answer_policy_refusal(refusal),
     }
+}
+
+/// Print a policy's refusal and end the run with its exit status.
+pub(super) fn answer_policy_refusal(refusal: crate::route_policy::PolicyRefusal) -> ! {
+    println!("{}", refusal.public_json());
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    std::process::exit(if refusal.status == 401 { UNAUTHENTICATED_EXIT } else { FORBIDDEN_EXIT })
+}
+
+/// Print an answer envelope, `status` with a JSON `body`, and end the run
+/// with [`ANSWER_EXIT`]: the server relays the status and the body.
+pub(super) fn answer_envelope(status: u16, body: Value) -> ! {
+    write_envelope(status, body);
+    std::process::exit(ANSWER_EXIT)
+}
+
+fn write_envelope(status: u16, body: Value) {
+    let answer = crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Json(body) };
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
+    let _ = out.flush();
 }
 
 /// The verified caller, as the handler's `actor` record, decoded through
@@ -358,7 +405,7 @@ fn announce_run(label: &str) {
 /// Every value under each name of form-encoded `text` (a query or a form
 /// body), in order, as `corvid serve` collects them; a bad escape is a 400
 /// of `kind`.
-fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>> {
+pub(super) fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>> {
     let mut given: HashMap<String, Vec<String>> = HashMap::new();
     for pair in text.split('&').filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
@@ -370,7 +417,7 @@ fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>> {
 
 /// The raw text the decoder refused at `place` (`id`, `tags[1]`), for the
 /// message.
-fn raw_at<'a>(texts: &'a HashMap<String, Vec<String>>, place: &str) -> Option<&'a str> {
+pub(super) fn raw_at<'a>(texts: &'a HashMap<String, Vec<String>>, place: &str) -> Option<&'a str> {
     let (field, index) = match place.split_once('[') {
         Some((field, rest)) => (field, rest.trim_end_matches(']').parse::<usize>().ok()),
         None => (place, None),
@@ -430,6 +477,52 @@ pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typei
         .unwrap_or_else(|(field, problem)| bad_request("invalid_path_param", &format!("{field}: {problem}")))
 }
 
+/// One field's public JSON from the form-encoded `given` texts under its
+/// name, by the request-text rule (`field_texts`). A text not of the
+/// field's shape is a 400 of `kind`, naming the field as from `source`.
+fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>>, source: &str, kind: &str) -> Value {
+    let refused = |name: &str, problem: &str| bad_request(kind, &field_text_refused(source, name, problem));
+    let texts = given.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
+    let text = |shape: QueryFieldShape| match shape {
+        QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
+    };
+    let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
+    match field_texts(texts, field.shape, source, &field.name) {
+        Ok(FieldTexts::One(raw)) => one(raw),
+        Ok(FieldTexts::Absent) => Value::Null,
+        Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
+        Err(problem) => bad_request(kind, &problem),
+    }
+}
+
+/// One value read from the form-encoded `given` texts under `field`'s
+/// name, decoded through the plan of its own type: an action's parameter
+/// sent as a form field. Refused as a record's field is.
+///
+/// # Safety
+/// As for `corvid_json_decode_typed`.
+pub(super) unsafe fn text_value(
+    field: &QueryField,
+    given: &HashMap<String, Vec<String>>,
+    source: &str,
+    kind: &str,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> i64 {
+    let value = field_json(field, given, source, kind);
+    match unsafe { super::typed_json::native_value_from_json_located(&value, plan, plan_len, typeinfos) } {
+        Ok(bits) => bits,
+        Err(error) => {
+            let place = format!("{}{}", field.name, error.path.trim_start_matches('.'));
+            let whole_list = matches!(field.shape, QueryFieldShape::Repeated(_)) && !place.contains('[');
+            let raw = if whole_list { None } else { raw_at(given, &place) };
+            let problem = if raw.is_some() || whole_list { decoded_text_refused(raw, &error) } else { error.message() };
+            bad_request(kind, &field_text_refused(source, &field.name, &problem))
+        }
+    }
+}
+
 /// The record whose `fields` are read from form-encoded `given` texts, by
 /// the request-text rule `corvid serve` reads a query or a form by
 /// (`field_texts`), decoded through its plan. A field not of its type is a
@@ -437,7 +530,7 @@ pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typei
 ///
 /// # Safety
 /// As for `corvid_json_decode_typed`.
-unsafe fn text_record(
+pub(super) unsafe fn text_record(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     source: &str,
@@ -447,20 +540,8 @@ unsafe fn text_record(
     typeinfos: *const *const c_void,
 ) -> i64 {
     let mut record = serde_json::Map::new();
-    let refused = |name: &str, problem: &str| bad_request(kind, &field_text_refused(source, name, problem));
     for field in fields {
-        let texts = given.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
-        let text = |shape: QueryFieldShape| match shape {
-            QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
-        };
-        let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
-        let value = match field_texts(texts, field.shape, source, &field.name) {
-            Ok(FieldTexts::One(raw)) => one(raw),
-            Ok(FieldTexts::Absent) => Value::Null,
-            Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
-            Err(problem) => bad_request(kind, &problem),
-        };
-        record.insert(field.name.clone(), value);
+        record.insert(field.name.clone(), field_json(field, given, source, kind));
     }
     let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));
     unsafe { decode_record(Value::Object(record), given, &repeated, plan, plan_len, typeinfos) }
@@ -529,6 +610,12 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
         (true, Value::String(text)) => text,
         (_, answer) => answer.to_string(),
     };
+    print_answer(&text);
+    0
+}
+
+/// Print a handled request's answer and tell the server it is complete.
+pub(super) fn print_answer(text: &str) {
     // The compiled `main` is not Rust's, so nothing flushes standard output
     // at exit: an answer without a final newline would be lost.
     use std::io::Write;
@@ -538,7 +625,6 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
     // The answer is complete: the server may answer now, while the run
     // finishes and sends its trace.
     eprintln!("{ANSWER_LINE}{}", text.len());
-    0
 }
 
 extern "C" {
@@ -561,6 +647,8 @@ static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// nothing.
 pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) -> Option<i32> {
     use std::sync::atomic::Ordering;
+    // An action's call that stops is ended on its person's record first.
+    super::action_endpoint_exports::call_stopped(typed);
     if STREAMING.load(Ordering::Acquire) {
         let body = match typed {
             Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
@@ -576,16 +664,7 @@ pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) 
     // that stop's status, code and sentence, as serve answers it, rather
     // than as a failure the mapping has no code for.
     let stop = typed.filter(|_| ROUTE_RUNNER.load(Ordering::Acquire))?;
-    let answer = crate::sign_in::answers::SignInAnswer {
-        status: stop.status(),
-        location: None,
-        set_cookies: Vec::new(),
-        body: crate::sign_in::answers::SignInBody::Json(json!({ "error": stop.code(), "detail": stop.detail() })),
-    };
-    use std::io::Write;
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
-    let _ = out.flush();
+    write_envelope(stop.status(), json!({ "error": stop.code(), "detail": stop.detail() }));
     Some(ANSWER_EXIT)
 }
 

@@ -220,6 +220,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
     let action_check_caller = declare_word_import("corvid_action_check_caller", 5)?;
     let route_answered = declare_word_import("corvid_route_answered", 5)?;
+    // An action served by the route runner:
+    // corvid_action_input(index, plan, len, typeinfos) -> value;
+    // corvid_action_begin() -> 0;
+    // corvid_action_answered(value, plan, len, typeinfos, declares_error) -> 0.
+    let action_input = declare_word_import("corvid_action_input", 4)?;
+    let action_begin = declare_word_import("corvid_action_begin", 0)?;
+    let action_answered = declare_word_import("corvid_action_answered", 5)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
     for _ in 0..6 {
@@ -1147,6 +1154,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         route_streamed,
         route_actor,
         route_answered,
+        action_input,
+        action_begin,
+        action_answered,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
         json_encode_typed: json_encode_typed_id,
@@ -1256,6 +1266,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         line_starts: Vec::new(),
         module_agents: Default::default(),
         action_policies: Default::default(),
+        caller_params: Default::default(),
         action_check_caller,
         line_known: Default::default(),
         library_arithmetic_failed: library_arithmetic_failed_id,
@@ -1266,7 +1277,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         // across all 106 parity fixtures + 9 verifier-audit classes,
         // with systematically lower RC op counts than the peephole-
         // optimized predecessor.
-        caller_params: Default::default(),
         //
         // Set `CORVID_DUP_DROP_PASS=0` to fall back to the legacy
         // scattered-emit codegen for A/B comparison. That fallback

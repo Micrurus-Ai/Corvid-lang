@@ -1,0 +1,437 @@
+//! `POST /actions/<name>` in a built server's route runner, and the
+//! person's record of each call (`docs/proposals/native-callers.md`).
+//!
+//! The server hands an action's call to the runner as it hands a route's:
+//! the entry's position in the environment, and on standard input one line
+//! of what the call's headers say ([`CallHead`]), then the body. The order
+//! is `corvid serve`'s: the action's `requires` first, then the input
+//! decoded through the action's types, then the call recorded for its
+//! person and the `action` event, then the body.
+//!
+//! - The input's shape is the one the contract publishes
+//!   (`corvid_types::action_input`): one parameter of a declared type is the
+//!   whole input, anything else is one field per parameter, as JSON or a
+//!   form. A refused input is answered in `corvid serve`'s words
+//!   (`corvid_public_json::action_input_refusals`).
+//! - A signed-in person's call is recorded in the activity store
+//!   (`activity.sqlite` under `CORVID_SERVE_DATA_DIR`), from its request to
+//!   how it ended, and the person reads it at `GET /__activity`
+//!   (`crate::activity_feed`).
+//! - What a built server does not do yet is refused by name before the
+//!   action runs: a grant's bearer token, a run receipt (`Prefer:
+//!   respond-async`), and a page in answer to a browser's form.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::{Mutex, OnceLock};
+
+use corvid_public_json::action_input_refusals as refusals;
+use corvid_public_json::request_text::field_cannot_be_text;
+use corvid_types::text_parameters::QueryFieldShape;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::route_runner_exports::{
+    answer_envelope, answer_policy_refusal, answer_refused, authorize, bad_request, form_pairs, print_answer, request, stop, text_record, text_value,
+    Credentials, PolicyEntry, QueryField, RouteTable,
+};
+use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
+
+/// The start of the line on standard error that names the call's entry in
+/// the activity store. The server keeps it, and ends that entry when it
+/// stops the run from outside.
+pub const ACTIVITY_LINE: &str = "corvid-activity: ";
+
+/// An action, as the runner's table carries it.
+#[derive(Deserialize)]
+pub(super) struct ActionEntry {
+    name: String,
+    /// Whether the one input parameter, of a declared type, is the whole
+    /// input.
+    whole: bool,
+    /// The input parameters, in order, callers left out.
+    params: Vec<TextParam>,
+    /// The fields of the whole input's record, read from a form.
+    #[serde(default)]
+    record: Vec<TextParam>,
+}
+
+/// A parameter or field by name, with how it is written as text; `None`
+/// when no single text value can carry its type.
+#[derive(Deserialize)]
+struct TextParam {
+    name: String,
+    shape: Option<QueryFieldShape>,
+}
+
+/// What the call's headers say, on the first line of standard input.
+#[derive(Deserialize, Default)]
+struct CallHead {
+    #[serde(flatten)]
+    credentials: Credentials,
+    #[serde(default)]
+    content_type: Option<String>,
+    #[serde(default)]
+    accept: Option<String>,
+    /// Whether the call carries an `Authorization: Bearer` token, a grant.
+    #[serde(default)]
+    bearer: bool,
+    /// Whether the call asks for a run receipt (`Prefer: respond-async`).
+    #[serde(default)]
+    respond_async: bool,
+    /// Whether the call carries an `Idempotency-Key`.
+    #[serde(default)]
+    idempotency_key: bool,
+}
+
+/// How an action's input was sent.
+#[derive(Clone, Copy, PartialEq)]
+enum Media {
+    Json,
+    Form,
+    Other,
+}
+
+/// One call to an action: what its headers say and its body.
+pub(super) struct ActionCall {
+    head: CallHead,
+    media: Media,
+    body: Vec<u8>,
+}
+
+impl ActionCall {
+    /// The credentials the action's `requires` is checked with. A form
+    /// carries its CSRF token in the reserved field when it sets no header.
+    pub(super) fn credentials(&self) -> Credentials {
+        let mut credentials = self.head.credentials.clone();
+        if self.media == Media::Form && credentials.csrf_header.is_none() {
+            credentials.csrf_header = std::str::from_utf8(&self.body)
+                .ok()
+                .and_then(|text| lenient_pairs(text).remove(corvid_types::action_input::CSRF_FORM_FIELD))
+                .and_then(|values| values.into_iter().next())
+                .filter(|token| !token.is_empty());
+        }
+        credentials
+    }
+}
+
+/// Form-encoded `text` by name, or nothing when it does not read: the CSRF
+/// check comes before the input is refused, as under `corvid serve`.
+fn lenient_pairs(text: &str) -> HashMap<String, Vec<String>> {
+    let mut given: HashMap<String, Vec<String>> = HashMap::new();
+    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let (Ok(key), Ok(value)) = (corvid_text::decode_form_component(key), corvid_text::decode_form_component(value)) else {
+            return HashMap::new();
+        };
+        given.entry(key).or_default().push(value);
+    }
+    given
+}
+
+fn read_line() -> String {
+    let mut line = String::new();
+    use std::io::BufRead;
+    std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request could not be read: {error}")));
+    line
+}
+
+/// Read the call from standard input: the line of its headers, then its
+/// body. What a built server does not answer yet is refused here, by name,
+/// before the caller is checked or the action runs.
+pub(super) fn read_call() -> ActionCall {
+    let head: CallHead = serde_json::from_str(read_line().trim()).unwrap_or_else(|error| stop(format!("the call's headers do not read: {error}")));
+    let mut body = Vec::new();
+    {
+        use std::io::Read;
+        std::io::stdin().read_to_end(&mut body).unwrap_or_else(|error| stop(format!("the call's body could not be read: {error}")));
+    }
+    let media_type = head.content_type.as_deref().and_then(|value| value.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
+    let media = match media_type.as_str() {
+        "application/json" => Media::Json,
+        "application/x-www-form-urlencoded" => Media::Form,
+        _ => Media::Other,
+    };
+    if head.bearer {
+        not_built("grants_not_built", "an assistant's grant calls an action under `corvid serve` only for now; a built server runs an action for a signed-in person");
+    }
+    let wants_page = media == Media::Form
+        && head.accept.as_deref().is_some_and(|accept| accept.split(',').any(|part| part.trim().starts_with("text/html")));
+    if wants_page {
+        not_built("page_answers_not_built", "a built server answers an action with JSON; a browser's form is answered with a page under `corvid serve` only for now");
+    }
+    ActionCall { head, media, body }
+}
+
+/// Refuse what `corvid serve` does and a built server does not yet, as
+/// `501` with the feature's own code, so a caller is never answered as if
+/// the call were something else.
+fn not_built(error: &str, detail: &str) -> ! {
+    answer_envelope(501, json!({ "error": error, "detail": detail }))
+}
+
+/// The call's input, read once.
+enum Input {
+    Json(Value),
+    Form(HashMap<String, Vec<String>>),
+}
+
+static INPUT: OnceLock<Input> = OnceLock::new();
+
+/// The inputs decoded so far, by parameter, in their public JSON form: what
+/// the person's record keeps.
+static INPUTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+/// Read the call's body as its media type says, refusing what the action
+/// cannot read before any parameter is decoded.
+fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
+    match call.media {
+        Media::Json => {
+            let json: Value = if call.body.is_empty() && entry.params.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_slice(&call.body).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()))
+            };
+            if !entry.whole {
+                let Some(object) = json.as_object() else { answer_refused(&refusals::not_an_object()) };
+                if let Some(unknown) = object.keys().find(|key| !entry.params.iter().any(|param| param.name == **key)) {
+                    answer_refused(&refusals::unknown_parameter(&entry.name, unknown));
+                }
+            }
+            Input::Json(json)
+        }
+        Media::Form => {
+            let text = std::str::from_utf8(&call.body).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
+            let mut given = form_pairs(text, "invalid_form");
+            // The CSRF field is the form's, not the action's input.
+            given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
+            if !entry.whole {
+                if let Some(param) = entry.params.iter().find(|param| param.shape.is_none()) {
+                    answer_envelope(415, refusals::unsupported_media_type(&refusals::parameter_needs_json(&entry.name, &param.name, "form")));
+                }
+            }
+            Input::Form(given)
+        }
+        Media::Other => answer_envelope(415, refusals::unsupported_media_type(refusals::EXPECTED_MEDIA_TYPES)),
+    }
+}
+
+/// The action's input parameter at `index` (callers left out), decoded
+/// through the plan of its type from the call's JSON or form.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the parameter's type.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let request = request();
+    let (Some(entry), Some(call)) = (request.action_entry(), request.action.as_ref()) else {
+        stop("internal compiler error: an action's input was read outside an action's call".into())
+    };
+    let param = entry.params.get(index as usize).unwrap_or_else(|| stop(format!("internal compiler error: `{}` has no input parameter {index}", entry.name)));
+    let bits = match INPUT.get_or_init(|| input(entry, call)) {
+        Input::Json(json) if entry.whole => match unsafe { super::typed_json::native_value_from_json_located(json, plan, plan_len, typeinfos) } {
+            Ok(bits) => bits,
+            Err(error) => answer_refused(&refusals::whole_input_refused(error.to_json(), &error.message())),
+        },
+        Input::Json(json) => {
+            let given = json.get(&param.name).unwrap_or(&Value::Null);
+            match unsafe { super::typed_json::native_value_from_json_located(given, plan, plan_len, typeinfos) } {
+                Ok(bits) => bits,
+                Err(error) => answer_refused(&refusals::parameter_refused(&param.name, error.to_json(), &error.message())),
+            }
+        }
+        Input::Form(given) if entry.whole => {
+            let fields: Vec<QueryField> = entry
+                .record
+                .iter()
+                .map(|field| match field.shape {
+                    Some(shape) => QueryField { name: field.name.clone(), shape },
+                    None => bad_request("invalid_form", &field_cannot_be_text("form", &field.name)),
+                })
+                .collect();
+            unsafe { text_record(&fields, given, "form", "invalid_form", plan, plan_len, typeinfos) }
+        }
+        Input::Form(given) => {
+            let shape = param.shape.unwrap_or_else(|| stop(format!("internal compiler error: `{}` was read from a form", param.name)));
+            let field = QueryField { name: param.name.clone(), shape };
+            unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) }
+        }
+    };
+    // What the record keeps is the decoded value in its public form, as
+    // every client reads it, not the text as it was sent.
+    let kept = unsafe { super::typed_json::native_value_to_json(bits, plan, plan_len, typeinfos) }.unwrap_or(Value::Null);
+    INPUTS.lock().unwrap().push((param.name.clone(), kept));
+    bits
+}
+
+/// The call's entry in the activity store, while the run has not ended it.
+static ACTIVITY: Mutex<Option<(ActivityStore, String)>> = Mutex::new(None);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as u64).unwrap_or(0)
+}
+
+/// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`.
+fn activity_store() -> Result<ActivityStore, String> {
+    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).ok_or("CORVID_SERVE_DATA_DIR is not set")?;
+    ActivityStore::open(std::path::Path::new(data_dir.trim()).join("activity.sqlite")).map_err(|error| error.to_string())
+}
+
+/// The input is decoded: admit the call. A signed-in person's call is
+/// recorded, its execution pending, and the `action` event is written, as
+/// `corvid serve` does before the body runs. Returns 0.
+#[no_mangle]
+pub extern "C" fn corvid_action_begin() -> i64 {
+    let request = request();
+    let (Some(entry), Some(call)) = (request.action_entry(), request.action.as_ref()) else {
+        stop("internal compiler error: an action began outside an action's call".into())
+    };
+    // An action with no input parameters still reads its body, so a body it
+    // cannot read is refused.
+    INPUT.get_or_init(|| input(entry, call));
+    if call.head.idempotency_key {
+        bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
+    }
+    if call.head.respond_async {
+        not_built("run_receipts_not_built", "a built server runs an action and answers with its result; a run receipt (`Prefer: respond-async`) is given under `corvid serve` only for now");
+    }
+    if let Some(caller) = &request.caller {
+        let inputs: serde_json::Map<String, Value> = INPUTS.lock().unwrap().iter().cloned().collect();
+        let recorded = activity_store().and_then(|store| {
+            let id = store
+                .record(&ActivityRequest {
+                    tenant_id: caller.actor.tenant_id.clone(),
+                    actor_id: caller.actor.id.clone(),
+                    action: entry.name.clone(),
+                    requested_by: RequestedBy::Person,
+                    inputs: Value::Object(inputs),
+                    requested_ms: now_ms(),
+                })
+                .map_err(|error| error.to_string())?;
+            Ok((store, id))
+        });
+        match recorded {
+            Ok((store, id)) => {
+                eprintln!("{ACTIVITY_LINE}{id}");
+                *ACTIVITY.lock().unwrap() = Some((store, id));
+            }
+            // The history must not stop the work, as under `corvid serve`.
+            Err(reason) => eprintln!("corvid: the activity store failed: {reason}"),
+        }
+    }
+    if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
+        runtime.emit_host_event(
+            "action",
+            json!({
+                "action": entry.name,
+                "actor": request.caller.as_ref().map(|caller| caller.actor.id.clone()),
+                "tenant": request.caller.as_ref().map(|caller| caller.actor.tenant_id.clone()),
+                "surface": "http",
+            }),
+        );
+    }
+    0
+}
+
+/// End the call's entry with `execution`, once.
+fn end_activity(execution: impl FnOnce() -> Execution) {
+    if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
+        if let Err(error) = store.set_execution(&id, &execution()) {
+            eprintln!("corvid: the activity store failed: {error}");
+        }
+    }
+}
+
+/// The action's answer: recorded on the call's entry, then printed for the
+/// server as a route's is. `declares_error` is 1 when the action answers a
+/// `Result`, whose `Err` is a failure the action declared. Returns 0.
+///
+/// # Safety
+/// `value` must be a live value of the plan's root type; `plan`, `plan_len`
+/// and `typeinfos` as for `corvid_json_decode_typed`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, declares_error: i64) -> i64 {
+    let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
+        .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
+    let declared_error = declares_error != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
+    end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
+    print_answer(&answer.to_string());
+    0
+}
+
+/// The run is stopping without an answer: end the call's entry with the
+/// sentence its caller is given, a declared limit's own or the general one.
+pub(super) fn call_stopped(typed: Option<crate::public_failure_text::TypedStop>) {
+    end_activity(|| {
+        let detail = match typed {
+            Some(stop) => stop.detail(),
+            None => crate::public_failure_text::HANDLER_FAILED.1.to_string(),
+        };
+        Execution::failed_to_answer(&detail, now_ms())
+    });
+}
+
+/// What the server asks of the runner outside any route: the person's
+/// feed, or the end of a call whose run it stopped. Each is answered here
+/// and ends the run; any other run returns.
+pub(super) fn answer_outside_a_route(table: &RouteTable) {
+    if let Ok(id) = std::env::var("CORVID_ACTIVITY_END") {
+        end_stopped_call(&id);
+    }
+    if std::env::var("CORVID_ACTIVITY_FEED").ok().as_deref() == Some("1") {
+        answer_feed(table);
+    }
+}
+
+/// End the entry `id` of a call whose run the server stopped (it ran past
+/// its time, or ended without answering), with the sentence the server
+/// answered its caller. An entry the run ended itself is left as it is.
+fn end_stopped_call(id: &str) -> ! {
+    let detail = std::env::var("CORVID_ACTIVITY_END_DETAIL").unwrap_or_else(|_| crate::public_failure_text::HANDLER_FAILED.1.to_string());
+    match activity_store().and_then(|store| store.end_if_pending(id, &Execution::failed_to_answer(&detail, now_ms())).map_err(|error| error.to_string())) {
+        Ok(_) => std::process::exit(0),
+        Err(reason) => {
+            eprintln!("corvid: the activity store failed: {reason}");
+            std::process::exit(1)
+        }
+    }
+}
+
+/// A feed request, as the server hands it over on one line of standard
+/// input: the entry asked for, when it is one, the raw query, and the
+/// caller's credentials.
+#[derive(Deserialize)]
+struct FeedRequest {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    query_string: String,
+    #[serde(flatten)]
+    credentials: Credentials,
+}
+
+/// Answer `GET /__activity` or `GET /__activity/<id>` for the signed-in
+/// person, from the answers `corvid serve` gives (`crate::activity_feed`),
+/// as one answer envelope.
+fn answer_feed(table: &RouteTable) -> ! {
+    use crate::activity_feed::{self, ListQuery};
+    let feed: FeedRequest = serde_json::from_str(read_line().trim()).unwrap_or_else(|error| stop(format!("the feed request does not read: {error}")));
+    // A program that signs no one in has no person to answer.
+    if table.identity.is_none() {
+        answer_policy_refusal(crate::route_policy::PolicyRefusal::UNAUTHENTICATED);
+    }
+    let signed_in = PolicyEntry { authenticated: true, roles: Vec::new(), permissions: Vec::new() };
+    let caller = authorize(table, &signed_in, "GET /__activity", feed.credentials);
+    let (tenant, actor) = (&caller.actor.tenant_id, &caller.actor.id);
+    let answer = match activity_store() {
+        Err(reason) => activity_feed::store_failure(crate::errors::RuntimeError::Other(reason)),
+        Ok(store) => match &feed.id {
+            Some(id) => activity_feed::get(&store, tenant, actor, id),
+            None => match ListQuery::from_values(&form_pairs(&feed.query_string, "invalid_query")) {
+                Ok(query) => activity_feed::list(&store, tenant, actor, &query),
+                Err(refused) => refused,
+            },
+        },
+    };
+    answer_envelope(answer.status, answer.body)
+}

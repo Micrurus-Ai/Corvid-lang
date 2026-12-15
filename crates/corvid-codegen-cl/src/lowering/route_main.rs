@@ -73,7 +73,7 @@ pub(super) fn emit_route_runner_main(
                 CodegenError::cranelift(format!("the handler of route `{}` is missing from the lowered program", route.label()), span)
             })?;
             let func_id = *func_ids_by_def.get(&agent.id).expect("every agent is declared before the route runner's main");
-            emit_route_run(&mut builder, module, runtime, agent, func_id, route.page)?;
+            emit_route_run(&mut builder, module, runtime, agent, func_id, route.page, route.action.is_some())?;
             let zero = builder.ins().iconst(I32, 0);
             builder.ins().return_(&[zero]);
         }
@@ -101,32 +101,54 @@ fn emit_route_run(
     agent: &IrAgent,
     func_id: FuncId,
     page: bool,
+    action: bool,
 ) -> Result<(), CodegenError> {
     let mut args = Vec::with_capacity(agent.params.len());
     let mut refcounted = Vec::with_capacity(agent.params.len());
-    for param in &agent.params {
-        let read = match param.name.as_str() {
-            "path" => runtime.route_path,
-            "query" => runtime.route_query,
-            "body" => runtime.route_body,
-            "actor" => runtime.route_actor,
-            other => {
-                return Err(CodegenError::not_supported(
-                    format!("a route handler's `{other}` argument in a built server"),
-                    param.span,
-                ))
-            }
-        };
+    // An action's input parameters are numbered with its callers left out,
+    // as the runner's table lists them.
+    let mut input = 0i64;
+    let callers = runtime.caller_params.get(&agent.id).cloned().unwrap_or_default();
+    for (position, param) in agent.params.iter().enumerate() {
         let words = plan_words(builder, module, runtime, &param.ty, param.span)?;
-        let read = module.declare_func_in_func(read, builder.func);
-        let call = builder.ins().call(read, &words);
-        let bits = builder.inst_results(call)[0];
+        let bits = if action && !callers.contains(&position) {
+            let index = builder.ins().iconst(I64, input);
+            input += 1;
+            let read = module.declare_func_in_func(runtime.action_input, builder.func);
+            let call = builder.ins().call(read, &[index, words[0], words[1], words[2]]);
+            builder.inst_results(call)[0]
+        } else {
+            let read = match param.name.as_str() {
+                // An action's caller parameter is the verified caller,
+                // whatever the action names it.
+                _ if action => runtime.route_actor,
+                "path" => runtime.route_path,
+                "query" => runtime.route_query,
+                "body" => runtime.route_body,
+                "actor" => runtime.route_actor,
+                other => {
+                    return Err(CodegenError::not_supported(
+                        format!("a route handler's `{other}` argument in a built server"),
+                        param.span,
+                    ))
+                }
+            };
+            let read = module.declare_func_in_func(read, builder.func);
+            let call = builder.ins().call(read, &words);
+            builder.inst_results(call)[0]
+        };
         args.push(match cl_type_for(&param.ty, param.span)? {
             I8 => builder.ins().ireduce(I8, bits),
             F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
             _ => bits,
         });
         refcounted.push(is_refcounted_type(&param.ty));
+    }
+    // The input is decoded: the call is admitted and recorded for its
+    // person before the body runs.
+    if action {
+        let begin = module.declare_func_in_func(runtime.action_begin, builder.func);
+        builder.ins().call(begin, &[]);
     }
     let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, &refcounted, true)?
         .ok_or_else(|| CodegenError::cranelift(format!("route handler `{}` answers nothing", agent.name), agent.span))?;
@@ -149,9 +171,16 @@ fn emit_route_run(
         _ => result,
     };
     let [plan, plan_len, table] = plan_words(builder, module, runtime, &agent.return_ty, agent.span)?;
-    let page = builder.ins().iconst(I64, i64::from(page));
-    let answered = module.declare_func_in_func(runtime.route_answered, builder.func);
-    builder.ins().call(answered, &[word, plan, plan_len, table, page]);
+    if action {
+        // An action's answer ends its call's record, then is printed.
+        let declares_error = builder.ins().iconst(I64, i64::from(matches!(agent.return_ty, Type::Result(..))));
+        let answered = module.declare_func_in_func(runtime.action_answered, builder.func);
+        builder.ins().call(answered, &[word, plan, plan_len, table, declares_error]);
+    } else {
+        let page = builder.ins().iconst(I64, i64::from(page));
+        let answered = module.declare_func_in_func(runtime.route_answered, builder.func);
+        builder.ins().call(answered, &[word, plan, plan_len, table, page]);
+    }
     let (shown_ty, shown) = super::entry::shown_result(builder, module, runtime, &agent.return_ty, result);
     super::entry::emit_trace_run_completed(builder, module, runtime, shown_ty, shown, agent.span)?;
     Ok(())

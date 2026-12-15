@@ -104,6 +104,8 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let answer_exit = corvid_runtime::ffi_bridge::ANSWER_EXIT;
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
+    let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
+    let feed_cache_control = format!("{:?}", corvid_runtime::activity_feed::CACHE_CONTROL);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     format!(
@@ -136,8 +138,9 @@ type HmacSha256 = Hmac<Sha256>;
 const HANDLER: &str = "{handler}";
 // The program's routes, in the order its route runner numbers them: method,
 // path pattern, whether the answer is a page, and how its body is read
-// (`json`, `form`, or empty for none), whether it answers a stream, and
-// whether it `requires` a signed-in caller.
+// (`json`, `form`, `action` for an action's input, or empty for none),
+// whether it answers a stream, and whether it `requires` a signed-in caller.
+// The program's actions follow its routes, each at `POST /actions/<name>`.
 const ROUTES: &[(&str, &str, bool, &str, bool, bool)] = &[{routes}];
 // The events a stream route answers with (`corvid_runtime::route_stream_events`).
 const STREAM_COMPLETED: &str = {stream_completed};
@@ -162,6 +165,11 @@ const RUN_LINE: &str = {run_line};
 // The start of the route runner's line on standard error that says its
 // answer is complete, with the answer's length.
 const ANSWER_LINE: &str = {answer_line};
+// The line on the runner's standard error that names an action call's entry
+// in the activity store, which this server ends when it stops the run.
+const ACTIVITY_LINE: &str = {activity_line};
+// What every answer of the person's activity feed is sent with.
+const FEED_CACHE_CONTROL: &str = {feed_cache_control};
 // A failure's public answer is a fixed sentence (the mapping in
 // `corvid_driver::public_failure`, shared with `corvid serve`); the
 // handler's own error text goes to this server's log, never a body.
@@ -593,7 +601,27 @@ async fn handle_app(
                 }});
                 format!("{{sign_in}}\n").into_bytes()
             }};
-            return sign_in_answer(state, method_text, path, request_id, started, payload).await;
+            return runner_answer(state, method_text, path, request_id, started, Run::SignIn(payload), false).await;
+        }}
+    }}
+    // The signed-in person's record of what their actions did, answered by
+    // the runner as `corvid serve` answers it.
+    if !ROUTES.is_empty() {{
+        if let Some(entry) = activity_feed_route(&path) {{
+            if method != Method::GET {{
+                return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+            }}
+            let payload = {{
+                let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+                let feed = serde_json::json!({{
+                    "id": entry,
+                    "query_string": query,
+                    "cookie": header("cookie"),
+                    "csrf_header": header("x-csrf-token"),
+                }});
+                format!("{{feed}}\n").into_bytes()
+            }};
+            return runner_answer(state, method_text, path, request_id, started, Run::Feed(payload), true).await;
         }}
     }}
     let matched = if ROUTES.is_empty() {{
@@ -646,10 +674,23 @@ async fn handle_app(
     // A signed-in route's credentials go to the runner on the first line of
     // its standard input, ahead of any body, never in its environment
     //.
-    let body = match matched.as_ref().filter(|(index, _)| ROUTES[*index].5) {{
+    // An action's call carries what its headers say there too: how its
+    // input is written, and what it asks for that the runner must answer.
+    let body = match matched.as_ref().filter(|(index, _)| ROUTES[*index].5 || ROUTES[*index].3 == "action") {{
         Some(_) => {{
             let header = |name: &str| request_headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
-            let credentials = serde_json::json!({{ "cookie": header("cookie"), "csrf_header": header("x-csrf-token") }});
+            let respond_async = request_headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()).any(|value| {{
+                value.split(',').any(|preference| preference.split(';').next().is_some_and(|token| token.trim().eq_ignore_ascii_case("respond-async")))
+            }});
+            let credentials = serde_json::json!({{
+                "cookie": header("cookie"),
+                "csrf_header": header("x-csrf-token"),
+                "content_type": header("content-type"),
+                "accept": header("accept"),
+                "bearer": header("authorization").is_some_and(|value| value.starts_with("Bearer ")),
+                "respond_async": respond_async,
+                "idempotency_key": request_headers.contains_key("idempotency-key"),
+            }});
             let mut payload = format!("{{credentials}}\n").into_bytes();
             payload.extend(body.unwrap_or_default());
             Some(payload)
@@ -997,15 +1038,29 @@ enum SignInEnvelopeBody {{
     Json(serde_json::Value),
 }}
 
-async fn sign_in_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, request: Vec<u8>) -> Response {{
-    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), Run::SignIn(request))).await {{
+/// The person's activity feed `path` names: the list, or one entry by id.
+fn activity_feed_route(path: &str) -> Option<Option<String>> {{
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match parts.as_slice() {{
+        ["__activity"] => Some(None),
+        ["__activity", id] => Some(Some(id.to_string())),
+        _ => None,
+    }}
+}}
+
+/// Answer a request the runner answers outside any route, a sign-in or the
+/// person's activity feed, from the envelope it prints. A feed's answer is
+/// `private`: one person's, never kept by a cache.
+async fn runner_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, run: Run, private: bool) -> Response {{
+    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
         Ok(output) => output,
         Err(err) => Err(HandlerError::Spawn(err.to_string())),
     }};
     let envelope = match output {{
         Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<SignInEnvelope>(out.stdout.trim()).map_err(|error| error.to_string()),
-        Ok(out) if out.code == Some(BAD_REQUEST_EXIT) => {{
-            return complete(state, &method_text, &path, 400, "application/json", out.stdout.trim().to_string(), request_id, started);
+        Ok(out) if refusal_status(out.code).is_some() => {{
+            let status = refusal_status(out.code).unwrap_or(400);
+            return complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started);
         }}
         Ok(out) => Err(out.stderr.trim().to_string()),
         Err(HandlerError::TimedOut(_)) => {{
@@ -1015,7 +1070,13 @@ async fn sign_in_answer(state: AppState, method_text: String, path: String, requ
         Err(HandlerError::Spawn(err)) => Err(err),
     }};
     match envelope {{
-        Ok(envelope) => relay_answer(state, &method_text, &path, request_id, started, envelope),
+        Ok(envelope) => {{
+            let mut response = relay_answer(state, &method_text, &path, request_id, started, envelope);
+            if private {{
+                response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static(FEED_CACHE_CONTROL));
+            }}
+            response
+        }}
         Err(reason) => {{
             log_failure(&request_id, &method_text, &path, "handler_failed", &reason);
             error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started)
@@ -1237,12 +1298,28 @@ enum HandlerError {{
 type MatchedRequest = (usize, String, String, Option<Vec<u8>>);
 
 /// What one run of the handler serves: the program's entry agent (a
-/// program with no routes), a matched route, or a sign-in request, handed
-/// over on standard input.
+/// program with no routes), a matched route or action, or a sign-in or
+/// activity feed request, handed over on standard input.
 enum Run {{
     Entry,
     Route(MatchedRequest),
     SignIn(Vec<u8>),
+    Feed(Vec<u8>),
+}}
+
+/// End the activity entry `id` of an action call whose run this server
+/// stopped, or that ended without answering, with the sentence its caller
+/// was answered. The runner leaves an entry its run ended as it is.
+fn end_activity(id: &str, detail: &str) {{
+    let ended = Command::new(HANDLER)
+        .env("CORVID_ACTIVITY_END", id)
+        .env("CORVID_ACTIVITY_END_DETAIL", detail)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status();
+    if !ended.is_ok_and(|status| status.success()) {{
+        eprintln!("corvid server: the activity entry {{id}} could not be ended");
+    }}
 }}
 
 fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerError> {{
@@ -1260,6 +1337,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         }}
         Run::SignIn(request) => {{
             command.env("CORVID_SIGN_IN", "1").stdin(Stdio::piped());
+            body = Some(request);
+        }}
+        Run::Feed(request) => {{
+            command.env("CORVID_ACTIVITY_FEED", "1").stdin(Stdio::piped());
             body = Some(request);
         }}
         Run::Entry => {{
@@ -1280,6 +1361,8 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let stdout_seen = Arc::new(Mutex::new(Vec::<u8>::new()));
     let stderr_seen = Arc::new(Mutex::new(String::new()));
     let answered = Arc::new(Mutex::new(None::<usize>));
+    // The activity entry of the action call this run serves, once named.
+    let activity = Arc::new(Mutex::new(None::<String>));
     let stdout_reader = {{
         let seen = stdout_seen.clone();
         let mut pipe = child.stdout.take();
@@ -1296,10 +1379,15 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let stderr_reader = {{
         let seen = stderr_seen.clone();
         let answered = answered.clone();
+        let activity = activity.clone();
         let pipe = child.stderr.take();
         std::thread::spawn(move || {{
             let Some(pipe) = pipe else {{ return }};
             for line in std::io::BufRead::lines(std::io::BufReader::new(pipe)).map_while(Result::ok) {{
+                if let Some(id) = line.strip_prefix(ACTIVITY_LINE) {{
+                    *activity.lock().unwrap() = Some(id.trim().to_string());
+                    continue;
+                }}
                 match line.strip_prefix(ANSWER_LINE).and_then(|length| length.trim().parse::<usize>().ok()) {{
                     Some(length) => *answered.lock().unwrap() = Some(length),
                     None => {{
@@ -1319,6 +1407,13 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                 let _ = stderr_reader.join();
                 let stdout = String::from_utf8_lossy(&stdout_seen.lock().unwrap()).into_owned();
                 let (run, stderr) = announced_run(stderr_seen.lock().unwrap().clone());
+                // A run that ended without answering leaves its call's
+                // entry to this server to end.
+                if !status.success() && status.code() != Some(ANSWER_EXIT) {{
+                    if let Some(id) = activity.lock().unwrap().take() {{
+                        end_activity(&id, HANDLER_FAILED_DETAIL);
+                    }}
+                }}
                 return Ok(HandlerOutput {{
                     status_success: status.success(),
                     code: status.code(),
@@ -1354,6 +1449,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                     let _ = child.wait();
                     let _ = stderr_reader.join();
                     let (run, _) = announced_run(stderr_seen.lock().unwrap().clone());
+                    if let Some(id) = activity.lock().unwrap().take() {{
+                        let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], timeout.as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
+                        end_activity(&id, &detail);
+                    }}
                     return Err(HandlerError::TimedOut(run));
                 }}
                 std::thread::sleep(Duration::from_millis(5));

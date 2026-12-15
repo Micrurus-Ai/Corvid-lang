@@ -85,6 +85,8 @@ struct Answer {
     content_type: String,
     /// The `Corvid-Run` header: the run that served the request.
     run: Option<String>,
+    /// The `Cache-Control` header, when the answer carries one.
+    cache_control: Option<String>,
     body: String,
 }
 
@@ -125,7 +127,7 @@ fn send(addr: &str, method: &str, path: &str, content_type: Option<&str>, body: 
         })
     };
     let content_type = header("content-type").unwrap_or_default().to_ascii_lowercase();
-    Answer { status, content_type, run: header("corvid-run"), body: body.to_string() }
+    Answer { status, content_type, run: header("corvid-run"), cache_control: header("cache-control"), body: body.to_string() }
 }
 
 /// JSON bodies compare as values, so key order does not matter.
@@ -291,43 +293,6 @@ server hooks:
 /// without a `server` block. A built server serves no action yet, so the
 /// build refuses the program, naming each action, rather than produce a
 /// server that answers 404, or its entry agent, where serve runs the action.
-#[test]
-fn a_program_with_actions_is_refused_at_build_naming_each_action() {
-    let with_routes = r#"
-action ping() -> String requires anyone:
-    return "pong"
-
-action echo(text: String) -> String requires anyone:
-    return text
-
-traces: none
-
-server hooks:
-    route GET "/hooks" -> json String:
-        return "ok"
-"#;
-    let actions_only = r#"
-action ping() -> String requires anyone:
-    return "pong"
-
-agent main() -> String:
-    return "hello"
-"#;
-    for (source, actions) in [(with_routes, vec!["ping", "echo"]), (actions_only, vec!["ping"])] {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = write_program(dir.path(), source);
-        let out = build_server(dir.path(), &path);
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(!out.status.success(), "the build should refuse a program with actions: {said}");
-        assert!(said.contains("cannot be built as a server yet"), "{said}");
-        for action in actions {
-            assert!(said.contains(&format!("action `{action}`: `POST /actions/{action}` runs under `corvid serve` only for now")), "{said}");
-        }
-        assert!(said.contains("corvid serve`, which runs every route and action"), "{said}");
-        assert!(!dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" }).exists(), "no server is built");
-    }
-}
-
 #[test]
 fn each_request_to_a_built_server_is_a_run_named_in_the_answer_and_rooted_at_its_route() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -698,19 +663,24 @@ server desk:
         return count(path.n)
 "#;
 
-/// A request with `headers`, as [`send`] sends one.
+/// A JSON request with `headers`, as [`send`] sends one.
 fn send_as(addr: &str, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Answer {
+    send_typed_as(addr, method, path, "application/json", body, headers)
+}
+
+/// A request whose body is sent as `content_type`, with `headers`.
+fn send_typed_as(addr: &str, method: &str, path: &str, content_type: &str, body: &str, headers: &[(String, String)]) -> Answer {
     let mut stream = TcpStream::connect(addr).expect("connect");
     stream.set_read_timeout(Some(Duration::from_secs(20))).expect("read timeout");
     let extra: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
-    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("write request");
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("write request");
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).expect("read answer");
     let raw = String::from_utf8_lossy(&raw).into_owned();
     let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
     let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
     let header = |wanted: &str| head.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim().to_string()));
-    Answer { status, content_type: header("content-type").unwrap_or_default().to_ascii_lowercase(), run: header("corvid-run"), body: body.to_string() }
+    Answer { status, content_type: header("content-type").unwrap_or_default().to_ascii_lowercase(), run: header("corvid-run"), cache_control: header("cache-control"), body: body.to_string() }
 }
 
 #[test]
@@ -883,4 +853,409 @@ fn a_built_server_that_signs_people_in_refuses_to_start_without_a_providers_cred
     assert!(!out.status.success(), "the server must not start");
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(said.contains("cannot sign people in") && said.contains("CORVID_OAUTH_GOOGLE_CLIENT_ID"), "{said}");
+}
+
+const BOARD: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+type Move:
+    card: Int
+    to: String
+
+action ping() -> String requires anyone:
+    return "pong"
+
+action rename(card: Int, title: String, by: Caller) -> String requires permission("board.edit"):
+    return title + " by " + by.id
+
+action move_card(move: Move, by: Caller) -> String requires permission("board.edit"):
+    return move.to + " by " + by.id
+
+action spend(amount: Int) -> Result<Int, String> requires authenticated:
+    if amount > 10:
+        return Err("too much")
+    return Ok(amount)
+
+action share(among: Int) -> Int requires authenticated:
+    return 10 / among
+
+action archive(card: Int, by: Caller) -> String requires permission("board.edit"):
+    return "archived by " + by.id
+
+action tidy(card: Int, by: Caller) -> String requires authenticated:
+    return archive(card, by)
+
+traces: none
+
+agent main() -> String:
+    return "board"
+"#;
+
+/// `corvid serve` and the built server of `source`, sharing the session
+/// and activity stores under `data`.
+fn both_servers(dir: &Path, source: &Path, data: &Path) -> ((ChildGuard, String), (ChildGuard, String)) {
+    both_servers_with(dir, source, data, &[])
+}
+
+/// [`both_servers`], each started with `env` too.
+fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)]) -> ((ChildGuard, String), (ChildGuard, String)) {
+    let built = build_server(dir, source);
+    assert!(built.status.success(), "server build failed:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
+    let secret = std::ffi::OsStr::new(serve_support::CSRF_SECRET);
+    let mut built_env = vec![
+        ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
+        ("CORVID_CSRF_SECRET", secret),
+        ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+        ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
+    ];
+    built_env.extend(env.iter().map(|(name, value)| (*name, std::ffi::OsStr::new(*value))));
+    let built = start_built_with(dir, &built_env);
+    let mut serve = Command::new(corvid_bin());
+    serve
+        .envs(env.iter().copied())
+        .arg("serve")
+        .arg(source)
+        .arg("--listen")
+        .arg("127.0.0.1:0")
+        .current_dir(dir)
+        .env("CORVID_SERVE_DATA_DIR", data)
+        .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
+    let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
+    ((ChildGuard(served), format!("127.0.0.1:{port}")), built)
+}
+
+/// An activity entry without what differs between two calls of one action:
+/// its id and its times.
+fn entry_without_times(entry: &serde_json::Value) -> serde_json::Value {
+    let mut entry = entry.clone();
+    let fields = entry.as_object_mut().expect("an entry is an object");
+    fields.remove("id");
+    fields.remove("requested_ms");
+    if let Some(execution) = fields.get_mut("execution").and_then(serde_json::Value::as_object_mut) {
+        execution.remove("at_ms");
+    }
+    entry
+}
+
+#[test]
+fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), BOARD);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let bob = serve_support::seed_actor_with(&data, "bob", None);
+    let token = ana.iter().find(|(name, _)| name == "X-CSRF-Token").map(|(_, value)| value.clone()).expect("a CSRF token");
+    let ana_without_csrf: Vec<(String, String)> = ana.iter().filter(|(name, _)| name != "X-CSRF-Token").cloned().collect();
+    let mut ana_retrying = ana.clone();
+    ana_retrying.push(("Idempotency-Key".into(), "attempt-1".into()));
+    let nobody: Vec<(String, String)> = Vec::new();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    const JSON: &str = "application/json";
+    const FORM: &str = "application/x-www-form-urlencoded";
+    let form_with_token = format!("card=3&title=From+a+form&corvid_csrf={token}");
+    // The path, how the body is sent, the body, the caller, the status, and
+    // whether the call is recorded for its person.
+    let cases: Vec<(&str, &str, &str, &[(String, String)], u16, bool)> = vec![
+        ("/actions/ping", JSON, "", &nobody, 200, false),
+        ("/actions/ping", JSON, r#"{"loud":true}"#, &nobody, 400, false),
+        ("/actions/ping", "text/plain", "ping", &nobody, 415, false),
+        ("/actions/rename", JSON, r#"{"card":3,"title":"Ship it"}"#, &nobody, 401, false),
+        ("/actions/rename", JSON, r#"{"card":3,"title":"Ship it"}"#, &bob, 403, false),
+        ("/actions/rename", JSON, r#"{"card":3,"title":"Ship it"}"#, &ana_without_csrf, 403, false),
+        ("/actions/rename", JSON, r#"{"card":3,"title":"Ship it"}"#, &ana, 200, true),
+        ("/actions/rename", JSON, r#"{"card":"three","title":"Ship it"}"#, &ana, 400, false),
+        ("/actions/rename", JSON, r#"{"card":3}"#, &ana, 400, false),
+        ("/actions/rename", JSON, r#"[3,"Ship it"]"#, &ana, 400, false),
+        ("/actions/rename", JSON, r#"{"card":3"#, &ana, 400, false),
+        ("/actions/rename", FORM, "card=3&title=From+a+form", &ana, 200, true),
+        ("/actions/rename", FORM, &form_with_token, &ana_without_csrf, 200, true),
+        ("/actions/rename", FORM, "card=three&title=From+a+form", &ana, 400, false),
+        ("/actions/rename", FORM, "title=From+a+form", &ana, 400, false),
+        ("/actions/rename", JSON, r#"{"card":3,"title":"Again"}"#, &ana_retrying, 400, false),
+        ("/actions/move_card", JSON, r#"{"card":3,"to":"Done"}"#, &ana, 200, true),
+        ("/actions/move_card", JSON, r#"{"card":3}"#, &ana, 400, false),
+        ("/actions/move_card", JSON, r#"{"card":3,"to":"Done","when":"now"}"#, &ana, 400, false),
+        ("/actions/move_card", FORM, "card=3&to=Doing", &ana, 200, true),
+        ("/actions/spend", JSON, r#"{"amount":5}"#, &ana, 200, true),
+        ("/actions/spend", JSON, r#"{"amount":50}"#, &ana, 200, true),
+        ("/actions/spend", JSON, r#"{"amount":5}"#, &bob, 200, false),
+        // An action called by another holds the caller against its own
+        // `requires`, whoever the first action admitted.
+        ("/actions/tidy", JSON, r#"{"card":3}"#, &bob, 403, false),
+        ("/actions/tidy", JSON, r#"{"card":3}"#, &ana, 200, true),
+        ("/actions/share", JSON, r#"{"among":0}"#, &ana, 500, true),
+    ];
+    for (path, content_type, body, headers, status, _) in &cases {
+        let served = send_typed_as(&served_addr, "POST", path, content_type, body, headers);
+        let built = send_typed_as(&built_addr, "POST", path, content_type, body, headers);
+        assert_eq!(served.status, *status, "`corvid serve` on {path} with {body}: {served:?}");
+        assert_eq!(built.status, served.status, "{path} with {body}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{path} with {body}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+
+    // The person's record: both servers answer the same feed, and each
+    // call the built server ran reads as the one `corvid serve` ran.
+    let served_feed = send_as(&served_addr, "GET", "/__activity?limit=200", "", &ana);
+    let built_feed = send_as(&built_addr, "GET", "/__activity?limit=200", "", &ana);
+    assert_eq!((served_feed.status, built_feed.status), (200, 200), "{served_feed:?} {built_feed:?}");
+    assert!(same_body(&served_feed, &built_feed), "corvid serve gave {served_feed:?}, the built server {built_feed:?}");
+    assert_eq!(built_feed.cache_control, served_feed.cache_control);
+    assert_eq!(built_feed.cache_control.as_deref(), Some("private, no-store"));
+    let feed: serde_json::Value = serde_json::from_str(&built_feed.body).unwrap();
+    let mut entries: Vec<serde_json::Value> = feed["activity"].as_array().unwrap().clone();
+    entries.reverse();
+    let recorded = cases.iter().filter(|case| case.5).count();
+    assert_eq!(entries.len(), 2 * recorded, "each of ana's admitted calls is recorded once by each server: {entries:#?}");
+    for pair in entries.chunks(2) {
+        assert_eq!(entry_without_times(&pair[0]), entry_without_times(&pair[1]), "corvid serve recorded {:#?}, the built server {:#?}", pair[0], pair[1]);
+        assert_ne!(pair[1]["execution"]["status"], "pending", "the built server ended its call's record: {:#?}", pair[1]);
+    }
+    let last = entries.last().unwrap();
+    assert_eq!(last["action"], "share");
+    assert_eq!(last["execution"]["status"], "failed", "{last:#?}");
+
+    let id = entries[1]["id"].as_str().unwrap();
+    let feed_cases: Vec<(String, &[(String, String)], u16)> = vec![
+        (format!("/__activity/{id}"), &ana, 200),
+        (format!("/__activity/{id}"), &bob, 404),
+        ("/__activity/a999999".into(), &ana, 404),
+        ("/__activity".into(), &nobody, 401),
+        ("/__activity?limit=1".into(), &ana, 200),
+        ("/__activity?limit=many".into(), &ana, 400),
+    ];
+    for (path, headers, status) in &feed_cases {
+        let served = send_as(&served_addr, "GET", path, "", headers);
+        let built = send_as(&built_addr, "GET", path, "", headers);
+        assert_eq!(served.status, *status, "`corvid serve` on {path}: {served:?}");
+        assert_eq!(built.status, served.status, "{path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{path}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+    // Bob's own call is his alone.
+    let bobs = send_as(&built_addr, "GET", "/__activity", "", &bob);
+    let bobs: serde_json::Value = serde_json::from_str(&bobs.body).unwrap();
+    let bobs = bobs["activity"].as_array().expect("a list");
+    assert_eq!(bobs.len(), 4, "{bobs:#?}");
+    // Newest first: the built server's record of the call `archive` refused.
+    assert_eq!((bobs[0]["action"].as_str(), bobs[0]["execution"]["status"].as_str()), (Some("tidy"), Some("failed")), "{bobs:#?}");
+    assert_eq!(entry_without_times(&bobs[0]), entry_without_times(&bobs[1]), "{bobs:#?}");
+}
+
+/// What `corvid serve` does for an action and a built server does not yet
+/// is refused by name before the action runs, never answered as something
+/// else.
+#[test]
+fn a_built_server_refuses_by_name_what_it_does_not_do_for_an_action_yet() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), BOARD);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_built, addr) = start_built_with(
+        dir.path(),
+        &[
+            ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
+            ("CORVID_CSRF_SECRET", std::ffi::OsStr::new(serve_support::CSRF_SECRET)),
+            ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+            ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
+        ],
+    );
+    let with = |name: &str, value: &str| {
+        let mut headers = ana.clone();
+        headers.push((name.to_string(), value.to_string()));
+        headers
+    };
+    let body = r#"{"card":3,"title":"Ship it"}"#;
+    for (headers, content_type, body, error) in [
+        (vec![("Authorization".to_string(), "Bearer a-grant".to_string())], "application/json", body, "grants_not_built"),
+        (with("Prefer", "respond-async"), "application/json", body, "run_receipts_not_built"),
+        (with("Accept", "text/html,application/xhtml+xml"), "application/x-www-form-urlencoded", "card=3&title=Ship+it", "page_answers_not_built"),
+    ] {
+        let answer = send_typed_as(&addr, "POST", "/actions/rename", content_type, body, &headers);
+        let said: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("{answer:?}"));
+        assert_eq!((answer.status, said["error"].as_str()), (501, Some(error)), "{answer:?}");
+        assert!(said["detail"].as_str().is_some_and(|detail| detail.contains("corvid serve")), "{answer:?}");
+    }
+    let feed = send_as(&addr, "GET", "/__activity", "", &ana);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&feed.body).unwrap(), serde_json::json!({ "activity": [] }), "a refused call ran nothing: {feed:?}");
+}
+
+#[test]
+fn an_action_a_built_server_cannot_serve_yet_is_refused_at_build_by_name() {
+    let source = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+
+agent tick() -> Stream<String>:
+    yield "one"
+
+action watch() -> Stream<String> requires anyone:
+    return tick()
+
+action ping() -> String requires anyone:
+    return "pong"
+
+prompt summarize(text: String) -> String:
+    with batch
+    "Summarize {text}."
+
+action digest(text: String) -> String requires authenticated:
+    return summarize(text)
+
+traces: none
+
+server board:
+    retries answered for: 1 hours
+
+    route GET "/hooks" -> json String:
+        return "ok"
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write_program(dir.path(), source);
+    let out = build_server(dir.path(), &path);
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success(), "the build should refuse: {said}");
+    assert!(said.contains("cannot be built as a server yet"), "{said}");
+    assert!(said.contains("action `watch`: an action that answers a stream runs under `corvid serve` only for now"), "{said}");
+    assert!(said.contains("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now"), "{said}");
+    assert!(said.contains("action `digest`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"), "{said}");
+    assert!(!said.contains("action `ping`"), "an action a built server serves is not refused: {said}");
+    assert!(!dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" }).exists(), "no server is built");
+}
+
+const PATIENCE: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+model priced:
+    input_cost_per_million: $150
+    output_cost_per_million: $150
+
+prompt answer(q: String) -> String:
+    "Answer {q}."
+
+prompt slow(q: String) -> String:
+    "Answer {q} slowly."
+
+@budget($0.50)
+agent spending_whole() -> String:
+    first = answer("one")
+    second = answer("two")
+    return first + second
+
+action spend() -> String requires authenticated:
+    return spending_whole()
+
+action hurry() -> String requires authenticated:
+    return try slow("x") timeout 50
+
+action wait() -> String requires authenticated:
+    return slow("x")
+
+traces: none
+
+agent main() -> String:
+    return "patience"
+"#;
+
+/// A call that does not answer is ended on its person's record with the
+/// sentence its caller was given: a limit the program declared, as `corvid
+/// serve` records it, and a run the built server stopped for running past
+/// the server's own time.
+#[test]
+fn a_built_server_ends_the_record_of_an_action_that_did_not_answer() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), PATIENCE);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let mut env: Vec<(&str, &str)> = MOCK_MODEL.to_vec();
+    env.push(("CORVID_HANDLER_TIMEOUT_MS", "1000"));
+    let ((_served, served_addr), (_built, built_addr)) = both_servers_with(dir.path(), &source, &data, &env);
+
+    for (path, code) in [("/actions/spend", "budget_exceeded"), ("/actions/hurry", "handler_timeout")] {
+        let served = send_as(&served_addr, "POST", path, "{}", &ana);
+        let built = send_as(&built_addr, "POST", path, "{}", &ana);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&served.body).unwrap()["error"], code, "`corvid serve` on {path}: {served:?}");
+        assert_eq!(built.status, served.status, "{path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{path}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+    // The built server stops a run that passes its own time, and ends the
+    // call's record itself: the runner was stopped before it could.
+    let stopped = send_as(&built_addr, "POST", "/actions/wait", "{}", &ana);
+    assert_eq!(stopped.status, 504, "{stopped:?}");
+    let detail = serde_json::from_str::<serde_json::Value>(&stopped.body).unwrap()["detail"].clone();
+
+    let feed = send_as(&built_addr, "GET", "/__activity", "", &ana);
+    let feed: serde_json::Value = serde_json::from_str(&feed.body).unwrap();
+    let entries = feed["activity"].as_array().expect("a list");
+    assert_eq!(entries.len(), 5, "{entries:#?}");
+    assert_eq!(entries[0]["action"], "wait");
+    assert_eq!(entries[0]["execution"]["status"], "failed", "{entries:#?}");
+    assert_eq!(entries[0]["execution"]["error"]["public"], detail, "the record carries the sentence the caller was given: {entries:#?}");
+    // Each declared limit reads the same from both servers.
+    for pair in entries[1..].chunks(2) {
+        assert_eq!(entry_without_times(&pair[0]), entry_without_times(&pair[1]), "the built server recorded {:#?}, corvid serve {:#?}", pair[0], pair[1]);
+        assert_eq!(pair[0]["execution"]["status"], "failed", "{pair:#?}");
+    }
+}
+
+/// A program that signs no one in has no person to show a feed to: both
+/// servers say so, and run its open actions.
+#[test]
+fn a_built_server_without_sign_in_runs_open_actions_and_has_no_feed() {
+    let source = r#"
+action ping() -> String requires anyone:
+    return "pong"
+
+action echo(text: String) -> String requires anyone:
+    return text
+
+traces: none
+
+agent main() -> String:
+    return "hello"
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write_program(dir.path(), source);
+    let built = build_server(dir.path(), &path);
+    assert!(built.status.success(), "server build failed:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
+    let (_built, built_addr) = start_built(dir.path());
+    let mut serve = Command::new(corvid_bin());
+    serve.arg("serve").arg(&path).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path());
+    let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
+    let _served = ChildGuard(served);
+    let served_addr = format!("127.0.0.1:{port}");
+    for (method, path, body, status) in [
+        ("POST", "/actions/ping", "", 200),
+        ("POST", "/actions/echo", r#"{"text":"hello"}"#, 200),
+        ("POST", "/actions/echo", r#"{"text":7}"#, 400),
+        ("GET", "/__activity", "", 401),
+        ("GET", "/__activity/a1", "", 401),
+        ("POST", "/actions/missing", "{}", 404),
+    ] {
+        let served = send_as(&served_addr, method, path, body, &[]);
+        let built = send_as(&built_addr, method, path, body, &[]);
+        assert_eq!(served.status, status, "`corvid serve` on {method} {path}: {served:?}");
+        assert_eq!(built.status, served.status, "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        if status != 404 {
+            assert!(same_body(&served, &built), "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        }
+    }
 }
