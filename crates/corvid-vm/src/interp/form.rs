@@ -30,14 +30,34 @@ pub(super) fn render(
     Ok(Value::String(html.into()))
 }
 
-/// `address_for("GET /search", values)`: the route's path, and its query
-/// written from `values` field by field in declared order, each value the
-/// text a form would send and the server reads back. This is the address
-/// a `GET` form for the same route submits to.
-pub(super) fn address(target: &str, values: Option<&Value>, types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
+/// `address_for("GET /notes/{id}", id, values)`: the route's path with each
+/// `{part}` filled from `given` in order, then its query written from the
+/// record that follows them, field by field in declared order. Each value
+/// is the text a form would send and the server reads back; a path part is
+/// encoded so that it stays one part.
+pub(super) fn address(target: &str, given: &[Value], types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
     let (_, path) = target.split_once(' ').ok_or_else(|| invalid_form(span))?;
-    let mut address = path.to_string();
-    if let Some(values) = values {
+    let mut given = given.iter();
+    let mut address = String::new();
+    for (index, segment) in path.split('/').enumerate() {
+        if index > 0 {
+            address.push('/');
+        }
+        if segment.starts_with('{') && segment.ends_with('}') {
+            let text = field_text(given.next().ok_or_else(|| invalid_form(span))?, span)?;
+            // An empty part would make another path: `/notes/` is not a note.
+            if text.is_empty() {
+                return Err(InterpError::new(
+                    InterpErrorKind::Other(format!("`address_for(\"{target}\", ...)` was given an empty `{}`, which would be the address of another page", &segment[1..segment.len() - 1])),
+                    span,
+                ));
+            }
+            address.push_str(&corvid_text::encode_url_component(&text));
+        } else {
+            address.push_str(segment);
+        }
+    }
+    if let Some(values) = given.next() {
         let Value::Struct(values) = values else { return Err(invalid_form(span)) };
         let record = types.get(&values.type_id()).ok_or_else(|| invalid_form(span))?;
         for (index, field) in record.fields.iter().enumerate() {
