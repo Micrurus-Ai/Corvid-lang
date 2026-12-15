@@ -1,6 +1,6 @@
 # What the front page claims, and the test behind each claim
 
-The README says "This README shows only what runs today." This page holds it to that. Each sentence under "Why developers choose Corvid" and each row of the comparison table is listed here with the test that shows it.
+The README says "This README shows only what runs today." This page holds it to that. Each sentence under "What you get" and each row of the comparison table is listed here with the test that shows it.
 
 The [launch check](../proposals/launch-check.md) reads this page and fails when:
 
@@ -20,7 +20,6 @@ The check cannot tell whether a test proves its claim. That is judged when a row
 | Corvid serves it to your page's form and as a JSON endpoint, and an AI assistant you allow calls that same action. | `crates/corvid-cli/tests/serve_actions.rs::an_action_without_a_server_block_is_served_and_reads_json_and_forms`; `crates/corvid-cli/tests/serve_actions.rs::an_assistant_sees_and_calls_only_what_its_person_may_and_the_person_confirms`; `crates/corvid-driver/tests/callers.rs::an_action_is_found_in_its_form_and_its_assistant_exposure` |
 | There is no separate agent API to build and keep in sync. | rhetoric: rests on the row above |
 | Declare what an assistant may read of a screen as a typed record. | `crates/corvid-cli/tests/the_board_tells_an_assistant_what_is_selected.rs::an_assistant_reads_the_cards_and_the_selected_card_as_typed_values` |
-| On the task board it receives the cards and the card you have selected as typed values. | `crates/corvid-cli/tests/the_board_tells_an_assistant_what_is_selected.rs::an_assistant_reads_the_cards_and_the_selected_card_as_typed_values` |
 | What the record does not name is not sent. | `crates/corvid-cli/tests/the_board_tells_an_assistant_what_is_selected.rs::an_assistant_reads_the_cards_and_the_selected_card_as_typed_values` |
 | A prompt is a typed function. | `crates/corvid-driver/tests/native_prompt_json.rs::structured_prompts_read_the_same_on_both_tiers` |
 | Ask for a `Priority` and you get a `Priority`, not a string to parse and hope. | `crates/corvid-driver/tests/native_prompt_json.rs::structured_prompts_read_the_same_on_both_tiers`; `crates/corvid-driver/tests/native_prompt_json.rs::a_reply_missing_a_field_is_refused_on_both_tiers` |
@@ -32,9 +31,7 @@ The check cannot tell whether a test proves its claim. That is judged when a row
 | Set a budget, and code that would exceed it does not compile. | `crates/corvid-driver/tests/priced_budget.rs::a_budget_below_the_priced_bound_does_not_compile` |
 | Where no limit is declared, the budget is enforced as the program runs. | `crates/corvid-driver/tests/priced_budget.rs::an_unknown_bound_is_left_to_the_run`; `crates/corvid-vm/src/tests/budgets.rs::spend_through_a_helper_counts_toward_the_callers_budget` |
 | Corvid generates a typed TypeScript client, and typed models for Python, Swift and Kotlin, from your code, one command each. | `crates/corvid-cli/tests/generate_sdk_command.rs::one_command_writes_typed_code_for_each_language` |
-| Change the server and Corvid lists every caller the change breaks. | `crates/corvid-cli/tests/contract_diff.rs::a_breaking_change_is_reported_with_its_callers_and_fails_the_step`; `crates/corvid-driver/tests/shared_actions.rs::renaming_an_input_reports_every_outside_caller_as_breaking` |
 | Tests, mocks, fixtures and AI evaluations are language features. | `crates/corvid-vm/src/interp/test_runner.rs::fixtures_and_mocks_execute_inside_test_runner`; `crates/corvid-cli/tests/test_eval_baseline.rs::evals_run_from_recorded_answers_and_are_reported_before_a_baseline_exists` |
-| A recorded production run can become a test. | `crates/corvid-cli/tests/offline_ai.rs::recorded_tool_conversation_and_source_mock_run_offline` |
 | When something is wrong, Corvid shows the line and explains why. | `crates/corvid-cli/tests/check_validates_imports.rs::imported_errors_use_the_offending_source` |
 | Where it knows the fix, it gives you the line to paste. | `crates/corvid-types/src/tests.rs::error_hint_suggests_the_approve_line`; `crates/corvid-driver/tests/identity_error_shows_a_block.rs::the_smallest_identity_block_compiles` |
 | Languages: Corvid | `crates/corvid-cli/tests/readme_example_runs.rs::the_lead_example_runs_as_the_readme_says_and_answers_what_it_shows` |
