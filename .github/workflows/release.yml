@@ -516,7 +516,11 @@ jobs:
       contents: write
     steps:
       # A stable or beta release publishes docs/releases/<tag>.md as its
-      # notes; nightlies have none.
+      # notes. A nightly has no such page, and was published with no
+      # description at all: on GitHub's feed it read "No description
+      # provided" (owner, 2026-12-15). It now says what it is, that it is
+      # not a release, and how to install it, and GitHub adds the list of
+      # what was merged since the build before.
       - uses: actions/checkout@v4
         if: needs.prepare.outputs.channel != 'nightly'
         with:
@@ -547,6 +551,34 @@ jobs:
       - name: Verify downloaded archives against the candidate checksums
         working-directory: dist
         run: sha256sum --check --strict SHA256SUMS.txt SBOM-SHA256SUMS.txt
+      - name: Say what a nightly is
+        if: needs.prepare.outputs.channel == 'nightly'
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+        run: |
+          mkdir -p notes
+          cat > notes/nightly.md <<EOF
+          An automatic build of \`main\` at \`$SHORT_SHA\`, for trying a fix or a new feature before the next release.
+
+          **This is not a release.** It has not been through the launch check, and it may change or break between one night and the next. The newest release is the one marked *Latest* on the [releases page](https://github.com/${{ github.repository }}/releases/latest).
+
+          **Install this build**
+
+          \`\`\`sh
+          # macOS and Linux
+          curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install/install.sh | CORVID_VERSION=$RELEASE_TAG sh
+
+          # Windows (PowerShell)
+          \$env:CORVID_VERSION = "$RELEASE_TAG"; irm https://raw.githubusercontent.com/${{ github.repository }}/main/install/install.ps1 | iex
+          \`\`\`
+
+          \`CORVID_VERSION=nightly\` installs whichever nightly is newest. Each archive's checksum is in \`SHA256SUMS.txt\` below.
+
+          Found a problem? [Open an issue](https://github.com/${{ github.repository }}/issues/new/choose) and give this build's name.
+          EOF
+          sed -i 's/^          //' notes/nightly.md
+          cat notes/nightly.md
       - name: Upload candidate archives to release
         uses: softprops/action-gh-release@v2
         with:
@@ -554,7 +586,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           prerelease: ${{ needs.prepare.outputs.prerelease }}
           name: ${{ needs.prepare.outputs.release_tag }}
-          body_path: ${{ needs.prepare.outputs.channel != 'nightly' && format('notes/docs/releases/{0}.md', needs.prepare.outputs.release_tag) || '' }}
+          body_path: ${{ needs.prepare.outputs.channel != 'nightly' && format('notes/docs/releases/{0}.md', needs.prepare.outputs.release_tag) || 'notes/nightly.md' }}
+          generate_release_notes: ${{ needs.prepare.outputs.channel == 'nightly' }}
           fail_on_unmatched_files: true
           files: |
             dist/corvid-*
