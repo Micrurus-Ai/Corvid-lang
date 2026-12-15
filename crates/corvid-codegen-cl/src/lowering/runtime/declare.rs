@@ -204,19 +204,21 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // args, argc, counted) -> stream; corvid_stream_yield(item) -> 0.
     let stream_generate = declare_word_import("corvid_stream_generate", 4)?;
     let stream_yield = declare_word_import("corvid_stream_yield", 1)?;
-    // A built server's route runner (native route handlers NR-1):
+    // A built server's route runner:
     // corvid_route_select(table) -> route; corvid_route_path(plan, len,
     // typeinfos) -> value; corvid_route_query(...) -> value;
-    // corvid_route_body(...) -> value (NR-2);
-    // corvid_route_streamed(stream, plan, len, typeinfos, counted) -> 0 (NR-4);
+    // corvid_route_body(...) -> value;
+    // corvid_route_streamed(stream, plan, len, typeinfos, counted) -> 0;
     // corvid_route_answered(value, plan, len, typeinfos, page) -> 0.
     let route_select = declare_word_import("corvid_route_select", 1)?;
     let route_path = declare_word_import("corvid_route_path", 3)?;
     let route_query = declare_word_import("corvid_route_query", 3)?;
     let route_body = declare_word_import("corvid_route_body", 3)?;
     let route_streamed = declare_word_import("corvid_route_streamed", 5)?;
-    // corvid_route_actor(plan, len, typeinfos) -> the verified caller (NC-2).
+    // corvid_route_actor(plan, len, typeinfos) -> the verified caller.
     let route_actor = declare_word_import("corvid_route_actor", 3)?;
+    // corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
+    let action_check_caller = declare_word_import("corvid_action_check_caller", 5)?;
     let route_answered = declare_word_import("corvid_route_answered", 5)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
@@ -1253,6 +1255,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         arith_held: Default::default(),
         line_starts: Vec::new(),
         module_agents: Default::default(),
+        action_policies: Default::default(),
+        action_check_caller,
         line_known: Default::default(),
         library_arithmetic_failed: library_arithmetic_failed_id,
         library_index_failed: library_index_failed_id,

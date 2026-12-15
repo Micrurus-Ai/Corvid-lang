@@ -71,3 +71,28 @@ The page stands in for the provider *and* for the invitation, since there is nob
 - `corvid auth grant` and invitations are not visible while the flag is on, because the store is in memory.
 - Safari does not keep a `Secure` cookie on `http://localhost`; the same is true of a real provider used locally. Chrome, Edge and Firefox do.
 - The page is not in the Application Contract: it is not part of the application.
+
+## Amendment, 2026-12-15: the cookie is not marked `Secure` over plain HTTP
+
+Found on macOS before 0.2.4. The session cookie was marked `Secure` under `--dev-sign-in`, as everywhere else. The page is served over plain HTTP on this computer; Chrome and Firefox return a `Secure` cookie to a loopback address anyway, and Safari does not. In Safari a local user signed in and was sent back to sign in, for ever. The guide told readers to use another browser, which is the wrong answer for the default browser of every Mac.
+
+While the flag is on, the cookie is not marked `Secure`, unless `CORVID_PUBLIC_URL` is an `https` address (a local TLS proxy), where it keeps the mark.
+
+Why this does not weaken anything: the mark tells a browser to send the cookie only over HTTPS, and there is no HTTPS here to send it over. The flag already means the server refuses to start unless it listens on this computer only, the page answers only requests addressed to this computer, and every user and session it makes lives in memory. `HttpOnly` and `SameSite` are untouched.
+
+Alternatives considered: telling Safari users to use another browser (the state before, and a tester who cannot sign in does not come back); serving development over HTTPS with a generated certificate (every browser then shows a warning page, which is worse for a first run); leaving the mark off for any loopback listener (that would change a real deployment behind a local proxy, which the flag does not).
+
+Not done here: a server run without the flag on plain HTTP on this computer, with real provider credentials, still marks the cookie `Secure`, and Safari will not return it. That is a declared posture (`session` in the `identity` block), not a default to change quietly.
+
+### Widened the same day: any server reached over plain HTTP on this computer
+
+The owner asked for the Safari problem to be fixed fully. Tying the rule to the flag left one case: a developer trying an application on this computer with a real provider's credentials, without the flag, met the same loop in Safari.
+
+The rule is now about how the server is reached, not about the flag. The cookie is not marked `Secure` when the server listens on an address of this computer **and** its public address is unset or is an `http` address of this computer. `corvid serve` prints a line saying so when it starts. In every other case the cookie is marked as the `identity` block declares.
+
+- **Decided once, from configuration.** The listen address and `CORVID_PUBLIC_URL`, read at start. Never from a request: behind a proxy a request's `Host` can be anything, and a common proxy default rewrites it to the upstream's own address.
+- **A deployment keeps the mark.** A server behind a proxy has its public address set to the `https` one, which sign-in needs anyway for a provider to send a person back. A server that listens on any other address keeps it whatever its public address.
+- **Said out loud.** The line at start names what was left off and how to get it back, so the posture is never taken silently.
+- **Still the developer's to refuse.** A program whose `identity` block declares `secure: false` already had no mark; one that wants the mark on this computer sets an `https` public address.
+
+What is given up: a server listening on this computer, behind a proxy that terminates TLS, with no public address set, would have its cookie unmarked. Its sign-in with a provider would already be failing for the same missing setting, and the line at start says what to set.

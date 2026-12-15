@@ -288,12 +288,16 @@ class Film:
         if locator is None:
             self.move(seconds, noteOpacity=1.0, **WIDE)
             return
+        cx, cy = self.aimed(locator)
+        self.move(seconds, cx=cx, cy=cy, s=scale, noteOpacity=0.0)
+
+    def aimed(self, locator) -> tuple[float, float]:
+        """The window's own point under the locator's centre, from where it is drawn now."""
         box = locator.bounding_box()
         s, state = self.state["s"], self.state
-        # The window's own point under the locator's centre, from where it is drawn now.
         cx = (box["x"] + box["width"] / 2 - (state["centreX"] - state["cx"] * s)) / s
         cy = (box["y"] + box["height"] / 2 - (state["centreY"] - state["cy"] * s)) / s
-        self.move(seconds, cx=cx, cy=cy, s=scale, noteOpacity=0.0)
+        return cx, cy
 
     def point_at(self, locator, seconds: float = 0.7, across: float = 0.5) -> None:
         box = locator.bounding_box()
@@ -465,6 +469,27 @@ class Film:
         self.state["address"] = "Project board"
         self.move(0.45, codeOpacity=0.0, noteOpacity=1.0)
 
+    # The third beat, in its three steps: the Card table is shown, the field
+    # is renamed in it, and `corvid check` is run and answers.
+
+    def show_table(self, source_lines: list[str], check_lines: list[str]) -> None:
+        self.state["code"] = code_beat(source_lines, -1, check_lines, 0, False)
+        self.state["codeFit"] = code_beat(source_lines, 4, check_lines, len(check_lines), True)
+        self.state["address"] = "board/src/main.cor"
+        self.move(0.5, codeOpacity=1.0, noteOpacity=0.0)
+        self.hold(0.6)
+
+    def rename_field(self, source_lines: list[str], check_lines: list[str]) -> None:
+        for typed in range(0, 5):
+            self.state["code"] = code_beat(source_lines, typed, check_lines, 0, False)
+            self.hold(0.16)
+        self.hold(0.5)
+
+    def check_renamed(self, source_lines: list[str], check_lines: list[str]) -> None:
+        for shown in range(0, len(check_lines) + 1):
+            self.state["code"] = code_beat(source_lines, 4, check_lines, shown, True)
+            self.hold(0.4 if shown == 0 else 0.09)
+
     def type_into(self, field, text: str, per_second: float = 24) -> None:
         field.fill("")
         self.state.update(said="", saidOpacity=0.0)
@@ -571,6 +596,71 @@ def code_beat(source_lines: list[str], typed: int, check_lines: list[str], shown
     return text
 
 
+def card_table(source: str) -> list[str]:
+    """The lines of the program's Card table, which the third beat renames a field in."""
+    at = source.index("table Card:")
+    return source[at:].split("\n\n", 1)[0].splitlines()[:9]
+
+
+def first_place(said: str) -> list[str]:
+    """Of what `corvid check` said: the first place it points at, whole, and a count of the rest."""
+    found = said.count("error:")
+    lines = [line.rstrip() for line in said.split("\n[E", 1)[0].splitlines() if line.strip() and "Help:" not in line]
+    if found > 1:
+        lines += ["", f"... and {found - 1} more places, each named the same way."]
+    return lines
+
+
+def serve_board(cli: Path, home: Path, live: str | None = None) -> tuple[subprocess.Popen, str]:
+    """Make the board in `home`, give it its first cards and serve it: the server, to be stopped by the caller, and its address."""
+    board_harness.corvid(cli, home, "new", "board")
+    project = home / "board"
+    board_harness.corvid(cli, project, "migrate", "up")
+    board_harness.corvid(cli, project, "run", "src/main.cor", "--target", "interp")
+    serving = beats.environment()
+    if live:
+        # The board asks the model named, with the key this process was given.
+        settings = project / "corvid.toml"
+        settings.write_text(settings.read_text(encoding="utf-8").replace('answers = "recorded"', 'answers = "live"'), encoding="utf-8")
+        serving = dict(os.environ, CORVID_MODEL=live)
+        serving.pop("CORVID_ANSWERS", None)
+    served = subprocess.Popen([str(cli), "serve", "--dev-sign-in", "--listen", "127.0.0.1:0"], cwd=project, env=serving, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        url = next(line.split("listening on ", 1)[1].strip() for line in served.stdout if line.startswith("corvid serve: listening on "))
+    except BaseException:
+        served.terminate()
+        raise
+    return served, url
+
+
+def open_stage(playwright, url: str, channel: str | None, scale: float, screen: tuple[int, int] = SCREEN, stage: str = STAGE):
+    """Sign a person in to the board at `url` and open the stage in a browser `screen` in size: the browser, the board as that person, and the page."""
+    board = board_harness.Board(url)
+    browser = playwright.chromium.launch(channel=channel)
+    context = browser.new_context(viewport={"width": screen[0], "height": screen[1]}, device_scale_factor=scale)
+    context.add_cookies([{"url": url, "name": name, "value": value, "httpOnly": name == "corvid_session"} for name, value in board.cookies.items()])
+    page = context.new_page()
+    # The stage is served from the application's own address, so the
+    # window inside it is the same site and keeps its sign-in.
+    page.route(url + "/__film", lambda route: route.fulfill(content_type="text/html", body=stage))
+    page.goto(url + "/__film")
+    return browser, board, page
+
+
+def encode_film(frames: Path, fps: int, film_path: Path, screen: tuple[int, int] = SCREEN) -> None:
+    """Make the film at `film_path` from the frames drawn, `screen` in size."""
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("the frames are drawn, but `ffmpeg` is not installed to make the film from them; install it, or pass --frames-only to check the beats without a film")
+    encoded = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(frames / "%05d.jpg"),
+         "-vf", f"scale={screen[0]}:{screen[1]}:flags=lanczos", "-c:v", "libx264", "-preset", "slow", "-crf", "16",
+         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(film_path)],
+        capture_output=True, text=True,
+    )
+    if encoded.returncode != 0:
+        raise RuntimeError(f"ffmpeg did not write the film:\n{encoded.stderr}")
+
+
 def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, encode: bool = True, live: str | None = None) -> int:
     """Film the board into `out`, and say how many frames were drawn. With `encode` off the frames are drawn and every beat is held, and no film is written."""
     from playwright.sync_api import sync_playwright
@@ -582,43 +672,17 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
     with TemporaryDirectory() as first, TemporaryDirectory() as second, sync_playwright() as playwright:
         said = beats.renamed_check(cli, Path(second))
         source = (Path(second) / "board/src/main.cor").read_text(encoding="utf-8").replace(beats.RENAMED_TO, beats.RENAMED_FROM)
-        at = source.index("table Card:")
-        source_lines = source[at:].split("\n\n", 1)[0].splitlines()[:9]
-        # The first place the compiler points at, whole, and a count of the rest.
-        found = said.count("error:")
-        first_place = said.split("\n[E", 1)[0]
-        check_lines = [line.rstrip() for line in first_place.splitlines() if line.strip() and "Help:" not in line]
-        if found > 1:
-            check_lines += ["", f"... and {found - 1} more places, each named the same way."]
+        source_lines = card_table(source)
+        check_lines = first_place(said)
         planning = paragraphs(source, ["type NewCard:", "prompt plan(", "agent add_planned("])
         stepping = paragraphs(source, ["type CardMove:", "choice Step:", "prompt next_step(", "agent carried_out("])
         # Both sides by the comparison's one rule: a line that is not blank and not only a comment.
         usual = comparison.count()["usual"]
         corvid_lines = sum(1 for line in source.splitlines() if line.strip() and not line.strip().startswith("#"))
 
-        board_harness.corvid(cli, Path(first), "new", "board")
-        project = Path(first) / "board"
-        board_harness.corvid(cli, project, "migrate", "up")
-        board_harness.corvid(cli, project, "run", "src/main.cor", "--target", "interp")
-        serving = beats.environment()
-        if live:
-            # The board asks the model named, with the key this process was given.
-            settings = project / "corvid.toml"
-            settings.write_text(settings.read_text(encoding="utf-8").replace('answers = "recorded"', 'answers = "live"'), encoding="utf-8")
-            serving = dict(os.environ, CORVID_MODEL=live)
-            serving.pop("CORVID_ANSWERS", None)
-        served = subprocess.Popen([str(cli), "serve", "--dev-sign-in", "--listen", "127.0.0.1:0"], cwd=project, env=serving, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        served, url = serve_board(cli, Path(first), live)
         try:
-            url = next(line.split("listening on ", 1)[1].strip() for line in served.stdout if line.startswith("corvid serve: listening on "))
-            board = board_harness.Board(url)
-            browser = playwright.chromium.launch(channel=channel)
-            context = browser.new_context(viewport={"width": SCREEN[0], "height": SCREEN[1]}, device_scale_factor=scale)
-            context.add_cookies([{"url": url, "name": name, "value": value, "httpOnly": name == "corvid_session"} for name, value in board.cookies.items()])
-            page = context.new_page()
-            # The stage is served from the application's own address, so the
-            # window inside it is the same site and keeps its sign-in.
-            page.route(url + "/__film", lambda route: route.fulfill(content_type="text/html", body=STAGE))
-            page.goto(url + "/__film")
+            browser, board, page = open_stage(playwright, url, channel, scale)
             film = Film(page, frames, fps)
             film.settle()
             page.evaluate("document.fonts.ready")
@@ -739,18 +803,9 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
 
             # 3. A renamed field, and every place that breaks.
             film.title(TITLES[2])
-            film.state["code"] = code_beat(source_lines, -1, check_lines, 0, False)
-            film.state["codeFit"] = code_beat(source_lines, 4, check_lines, len(check_lines), True)
-            film.state["address"] = "board/src/main.cor"
-            film.move(0.5, codeOpacity=1.0, noteOpacity=0.0)
-            film.hold(0.6)
-            for typed in range(0, 5):
-                film.state["code"] = code_beat(source_lines, typed, check_lines, 0, False)
-                film.hold(0.16)
-            film.hold(0.5)
-            for shown in range(0, len(check_lines) + 1):
-                film.state["code"] = code_beat(source_lines, 4, check_lines, shown, True)
-                film.hold(0.4 if shown == 0 else 0.09)
+            film.show_table(source_lines, check_lines)
+            film.rename_field(source_lines, check_lines)
+            film.check_renamed(source_lines, check_lines)
             film.hold(2.0)
             film.still(out / "beat-3.png")
 
@@ -765,17 +820,7 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
     if not encode:
         shutil.rmtree(frames, ignore_errors=True)
         return film.count
-    if shutil.which("ffmpeg") is None:
-        raise RuntimeError("the frames are drawn, but `ffmpeg` is not installed to make the film from them; install it, or pass --frames-only to check the beats without a film")
-    film_path = out / "board-film.mp4"
-    encoded = subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(frames / "%05d.jpg"),
-         "-vf", f"scale={SCREEN[0]}:{SCREEN[1]}:flags=lanczos", "-c:v", "libx264", "-preset", "slow", "-crf", "16",
-         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(film_path)],
-        capture_output=True, text=True,
-    )
-    if encoded.returncode != 0:
-        raise RuntimeError(f"ffmpeg did not write the film:\n{encoded.stderr}")
+    encode_film(frames, fps, out / "board-film.mp4")
     (out / "film.json").write_text(json.dumps({"frames": film.count, "fps": fps, "seconds": round(film.count / fps, 1)}), encoding="utf-8")
     shutil.rmtree(frames, ignore_errors=True)
     return film.count

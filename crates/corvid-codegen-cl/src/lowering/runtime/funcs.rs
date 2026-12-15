@@ -30,7 +30,7 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub grounded_sources_derive: FuncId,
     pub grounded_sources_attach: FuncId,
     /// `corvid_grounded_value_confidence(value) -> f64`: the confidence a
-    /// native grounded value's attestation carries (NC-7).
+    /// native grounded value's attestation carries.
     pub grounded_value_confidence: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
@@ -93,7 +93,7 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub stream_generate: FuncId,
     /// `corvid_stream_yield`: hands a streaming agent's item to its reader.
     pub stream_yield: FuncId,
-    /// A built server's route runner (native route handlers NR-1): the
+    /// A built server's route runner: the
     /// route the request was matched to, its `path` and `query` records,
     /// and the answer it prints.
     pub route_select: FuncId,
@@ -335,6 +335,11 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub line_starts: Vec<u32>,
     /// The agents whose spans are in another file (`IrFile::agent_sources`).
     pub module_agents: std::collections::HashSet<String>,
+    /// Each action agent's name and `requires`, as JSON, for the check an
+    /// action that takes a `Caller` makes on entry.
+    pub action_policies: HashMap<DefId, String>,
+    /// corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
+    pub action_check_caller: FuncId,
     /// Whether the agent being lowered has its spans in the root file,
     /// so a line can be read from `line_starts`.
     pub line_known: std::cell::Cell<bool>,

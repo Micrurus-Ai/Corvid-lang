@@ -68,8 +68,7 @@ pub(crate) fn lower_file(
     // A job runner's table of the program's agents, read from the program
     // as checked, before any agent was left out or lifted.
     job_runner_table: Option<&job_runner::RunnerTable>,
-    // A built server's routes, for its route runner (native route handlers
-    // NR-1).
+    // A built server's routes, for its route runner.
     route_runner: Option<(&[crate::route_runner::RunnerRoute], Option<&crate::route_runner::RunnerIdentity>)>,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
@@ -117,6 +116,13 @@ pub(crate) fn lower_file(
     let mut runtime = declare_runtime_funcs(module, overflow_func_id)?;
     runtime.line_starts = ir.line_starts.clone();
     runtime.module_agents = ir.agent_sources.keys().cloned().collect();
+    // An action that takes a `Caller` checks its `requires` on entry, as the
+    // interpreter checks every call.
+    runtime.action_policies = ir
+        .actions
+        .iter()
+        .map(|action| (action.agent, serde_json::json!({ "action": action.name, "roles": action.policy.roles, "permissions": action.policy.permissions }).to_string()))
+        .collect();
     // Library targets (cdylib/staticlib) dispatch tool calls through the
     // runtime registry; native binaries call the linked tool wrapper.
     runtime.tools_via_registry = tools_via_registry;

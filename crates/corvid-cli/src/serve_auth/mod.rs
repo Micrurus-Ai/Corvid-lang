@@ -11,9 +11,12 @@
 //! - [`routes`] — the axum handlers adapting the sign-in answers.
 //! - [`dev_sign_in`] — the local sign-in page of `corvid serve
 //!   --dev-sign-in`.
+//! - [`plain_http_here`] — whether the server is reached over plain HTTP on
+//!   this computer, where the session cookie is not marked `Secure`.
 
 pub use corvid_runtime::sign_in::context;
 pub mod dev_sign_in;
+pub mod plain_http_here;
 pub use corvid_runtime::sign_in::pkce;
 pub use corvid_runtime::sign_in::renewal;
 pub mod routes;
