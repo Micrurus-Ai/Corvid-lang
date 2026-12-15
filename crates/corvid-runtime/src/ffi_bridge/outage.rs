@@ -31,7 +31,7 @@ struct Held {
     /// failures LF-1). No `try` takes it.
     stop: Option<LibraryStop>,
     /// The declared limit it is, when it is one, which a served stream
-    /// answers with its own code (native route handlers NR-4b).
+    /// answers with its own code.
     typed: Option<crate::public_failure_text::TypedStop>,
 }
 
@@ -242,12 +242,11 @@ pub(crate) fn fail_stop_typed(message: String, stop: LibraryStop, typed: Option<
 }
 
 /// End the program on a failure nothing caught: a served stream answers it
-/// first, by its declared limit's code when it is one (native route
-/// handlers NR-4), and the message goes to standard error.
+/// first, by its declared limit's code when it is one, and the message goes to standard error.
 fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
-    super::route_runner_exports::answer_stop(typed);
+    let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
     eprintln!("{message}");
-    std::process::exit(1);
+    std::process::exit(status);
 }
 
 /// Integer arithmetic failed inside a library call (library failures LF-3):
@@ -420,7 +419,7 @@ impl ArmSlots {
 
 /// The line a held failure stops the program with, when one is held: a
 /// route runner that reads a stream itself, as a compiled loop does,
-/// answers the failure before it stops (native route handlers NR-4).
+/// answers the failure before it stops.
 pub(crate) fn held_message() -> Option<(String, Option<crate::public_failure_text::TypedStop>)> {
     if corvid_outage_flag.load(Ordering::Acquire) == 0 {
         return None;

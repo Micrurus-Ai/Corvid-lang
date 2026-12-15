@@ -1,5 +1,5 @@
-//! The calls a built server's route runner makes (native route handlers
-//! NR-1, `docs/proposals/native-route-handlers.md`).
+//! The calls a built server's route runner makes
+//! (`docs/proposals/native-route-handlers.md`).
 //!
 //! The server's wrapper matches each request to a route and runs the
 //! program's route runner once for it. The request is handed over in the
@@ -9,7 +9,7 @@
 //! - `CORVID_ROUTE_PATH`: a JSON object of the path's raw segments by name;
 //! - `CORVID_ROUTE_QUERY`: the raw query string;
 //! - standard input: the request's body, for a route that declares one
-//!   (native route handlers NR-2).
+//!  .
 //!
 //! The runtime reads each parameter record as `corvid serve` reads it:
 //! - every field's text becomes public JSON by its text shape
@@ -21,8 +21,7 @@
 //! the route, as `corvid serve` records a request (`ROUTE_REQUEST_EVENT`).
 //! Once the route is selected, the runner writes a line on standard error,
 //! [`RUN_LINE`] and the run's id, empty when the run records nothing; the
-//! server returns the id in the `Corvid-Run` header (native route handlers
-//! NR-3).
+//! server returns the id in the `Corvid-Run` header.
 //!
 //! A value that is not of its type is answered as serve answers it, a 400
 //! with `{"error", "detail"}` and the same words: the runner prints that body
@@ -45,17 +44,19 @@ use crate::abi::CorvidString;
 pub const BAD_REQUEST_EXIT: i32 = 3;
 
 /// The exit status of a request whose route's policy found no signed-in
-/// caller: the server answers 401 with what the runner printed (NC-2).
+/// caller: the server answers 401 with what the runner printed.
 pub const UNAUTHENTICATED_EXIT: i32 = 4;
 
 /// The exit status of a request whose caller the route's policy refused:
-/// the server answers 403 with what the runner printed (NC-2).
+/// the server answers 403 with what the runner printed.
 pub const FORBIDDEN_EXIT: i32 = 5;
 
-/// The exit status of a sign-in answer: the runner printed a
+/// The exit status of an answer envelope: the runner printed a
 /// `SignInAnswer` as one JSON envelope, whose status, `Location`,
-/// `Set-Cookie`s and body the server relays (native callers NC-3b).
-pub const SIGN_IN_EXIT: i32 = 6;
+/// `Set-Cookie`s and body the server relays. A sign-in route answers with
+/// one, and so does a route that stopped on a limit
+/// the program declared, with that stop's own code.
+pub const ANSWER_EXIT: i32 = 6;
 
 /// The start of the line on standard error that tells the server the run's
 /// id. The server takes it out of what it logs.
@@ -63,7 +64,7 @@ pub const RUN_LINE: &str = "corvid-run: ";
 
 /// The start of the line on standard error that tells the server the
 /// answer on standard output is complete, followed by its length in bytes
-/// (native route handlers NR-5). The server answers then, and the run's
+///. The server answers then, and the run's
 /// export at exit no longer delays it.
 pub const ANSWER_LINE: &str = "corvid-answered: ";
 
@@ -80,7 +81,7 @@ struct RouteTable {
 struct IdentityEntry {
     role_permissions: HashMap<String, Vec<String>>,
     /// The program's whole `identity` block, which signing in reads
-    /// (native callers NC-3).
+    ///.
     #[serde(default)]
     declaration: Option<corvid_ast::IdentityDecl>,
 }
@@ -101,7 +102,7 @@ struct RouteEntry {
     query: Option<Vec<QueryField>>,
     /// A form body's fields; a route whose body is not a form reads JSON.
     form: Option<Vec<QueryField>>,
-    /// Who may call it (native callers NC-2).
+    /// Who may call it.
     #[serde(default)]
     policy: Option<PolicyEntry>,
 }
@@ -163,7 +164,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     let table: RouteTable = serde_json::from_str(unsafe { table.as_str() })
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
     // A sign-in request, or the server's check at start, is answered here
-    // and ends the run (native callers NC-3).
+    // and ends the run.
     if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
         check_sign_in(&table);
     }
@@ -180,6 +181,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         None => HashMap::new(),
     };
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
+    ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
     let label = table.routes[route].route.clone();
     let caller = table.routes[route].policy.as_ref().map(|policy| authorize(&table, policy, &label));
     if REQUEST.set(Request { route, path, query, table, caller }).is_err() {
@@ -236,7 +238,7 @@ fn check_sign_in(table: &RouteTable) -> ! {
 
 /// Answer one sign-in request through the sign-in answers `corvid serve`
 /// gives (`corvid_runtime::sign_in::answers`), print the answer as one
-/// JSON envelope, and end the run with [`SIGN_IN_EXIT`].
+/// JSON envelope, and end the run with [`ANSWER_EXIT`].
 fn answer_sign_in(table: &RouteTable) -> ! {
     use crate::sign_in::answers;
     let mut line = String::new();
@@ -265,7 +267,7 @@ fn answer_sign_in(table: &RouteTable) -> ! {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(envelope.as_bytes());
     let _ = out.flush();
-    std::process::exit(SIGN_IN_EXIT)
+    std::process::exit(ANSWER_EXIT)
 }
 
 /// The credentials a signed-in route's request carries, on the first line
@@ -316,7 +318,7 @@ fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str) -> crate::ro
 }
 
 /// The verified caller, as the handler's `actor` record, decoded through
-/// its plan (native callers NC-2). It is built from the session alone,
+/// its plan. It is built from the session alone,
 /// never from anything else the request supplies.
 ///
 /// # Safety
@@ -534,7 +536,7 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
     let _ = out.write_all(text.as_bytes());
     let _ = out.flush();
     // The answer is complete: the server may answer now, while the run
-    // finishes and sends its trace (native route handlers NR-5).
+    // finishes and sends its trace.
     eprintln!("{ANSWER_LINE}{}", text.len());
     0
 }
@@ -550,25 +552,45 @@ static STREAMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// Whether the stream's terminal event is written; the first answer wins.
 static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Answer a stream route's stop before the program ends (native route
-/// handlers NR-4b): a declared limit the program reached, `typed`, with
-/// its own code and sentence, as `corvid serve` answers it, and any other
-/// failure as `handler_failed`. A run that is not streaming a route
-/// answers nothing.
-pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) {
+/// Answer a route's stop before the program ends: a declared limit the
+/// program reached, `typed`, with its own code and sentence, as `corvid
+/// serve` answers it. A stream answers it, or any other failure as
+/// `handler_failed`, with its `failed` event;
+/// another route answers a typed stop with an answer envelope, and gives
+/// the exit status the run ends with. A run that serves no route answers
+/// nothing.
+pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) -> Option<i32> {
     use std::sync::atomic::Ordering;
-    if !STREAMING.load(Ordering::Acquire) {
-        return;
+    if STREAMING.load(Ordering::Acquire) {
+        let body = match typed {
+            Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
+            None => {
+                let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
+                json!({ "error": error, "detail": detail })
+            }
+        };
+        end_stream(crate::route_stream_events::FAILED, &body.to_string());
+        return None;
     }
-    let body = match typed {
-        Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
-        None => {
-            let (error, detail) = crate::public_failure_text::HANDLER_FAILED;
-            json!({ "error": error, "detail": detail })
-        }
+    // A route's run that stops on a limit the program declared answers with
+    // that stop's status, code and sentence, as serve answers it, rather
+    // than as a failure the mapping has no code for.
+    let stop = typed.filter(|_| ROUTE_RUNNER.load(Ordering::Acquire))?;
+    let answer = crate::sign_in::answers::SignInAnswer {
+        status: stop.status(),
+        location: None,
+        set_cookies: Vec::new(),
+        body: crate::sign_in::answers::SignInBody::Json(json!({ "error": stop.code(), "detail": stop.detail() })),
     };
-    end_stream(crate::route_stream_events::FAILED, &body.to_string());
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
+    let _ = out.flush();
+    Some(ANSWER_EXIT)
 }
+
+/// Whether this run serves a route, set when the route is selected.
+static ROUTE_RUNNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Write the stream's terminal event, once.
 fn end_stream(event: &str, data: &str) {
@@ -582,12 +604,12 @@ fn end_stream(event: &str, data: &str) {
 }
 
 /// Answer the handler's stream as Server-Sent Events, as `corvid serve`
-/// answers a route that returns `Stream<T>` (native route handlers NR-4):
+/// answers a route that returns `Stream<T>`:
 /// each item is read as a compiled `for` reads it (`corvid_stream_next`),
 /// encoded through the item type's plan, and written as a `chunk` event the
 /// moment it arrives; the end is `completed`. A stream that stops writes
 /// `failed` with the public answer `corvid serve` gives the stop: a
-/// declared limit's own code (NR-4b), or `handler_failed`, and the run
+/// declared limit's own code, or `handler_failed`, and the run
 /// ends with the failure's message ([`answer_stop`]).
 /// The stream is not consumed: the caller releases it. Returns 0.
 ///

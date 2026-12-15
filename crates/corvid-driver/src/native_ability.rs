@@ -108,7 +108,7 @@ pub enum NotNativeReason {
     /// failures TE-3), with the reason from the shared outage plan.
     TryElseNotNative { reason: String },
     /// An agent takes a `Caller`. The interpreter checks a called
-    /// action's `requires` against the actor passed in (B10); native code
+    /// action's `requires` against the actor passed in; native code
     /// does not yet, so it refuses rather than skip the check.
     CallerNotNative { agent: String },
     /// A `verified` route's handler (verified webhooks, B16). `corvid
@@ -193,7 +193,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::CallerNotNative { agent } => write!(
                 f,
-                "`{agent}` takes a `Caller`, whose action policy the interpreter checks on every call; native code does not yet (shared actions B10, on the roadmap)"
+                "`{agent}` takes a `Caller`, whose action policy the interpreter checks on every call; native code does not yet (shared actions, on the roadmap)"
             ),
             Self::VerifiedRouteNotNative { path } => write!(
                 f,
@@ -394,8 +394,8 @@ pub(crate) fn native_refusal(ir: &IrFile, has_tools_lib: bool) -> Result<(), Nat
     native_refusal_judged(ir, has_tools_lib, false)
 }
 
-/// [`native_refusal`] for a built server's route runner (native callers
-/// NC-2): a route handler's `actor` is the caller the runner verified, so
+/// [`native_refusal`] for a built server's route runner:
+/// a route handler's `actor` is the caller the runner verified, so
 /// it is not refused. Any other `Caller` still is.
 pub(crate) fn native_refusal_for_route_runner(ir: &IrFile, has_tools_lib: bool) -> Result<(), NativeRefusal> {
     native_refusal_judged(ir, has_tools_lib, true)
@@ -483,11 +483,11 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             return Err(NotNativeReason::NotBlankRefinement { slot: format!("{}({})", agent.name, param.name) });
         }
     }
-    // A built server's route runner verifies a route handler's `actor`
-    // against the session store before the handler runs (native callers
-    // NC-2), so that parameter is not refused as an unchecked `Caller`.
-    let route_handlers: std::collections::HashSet<&str> =
-        if route_runner { ir.servers.iter().flat_map(|server| &server.routes).map(|route| route.handler_agent.as_str()).collect() } else { Default::default() };
+    // In a built server's route runner, a `Caller` is either a route
+    // handler's `actor`, verified against the session store before the
+    // handler runs, or an action's, held against the
+    // action's `requires` on entry, so none is refused there. Any
+    // other build still refuses one: its host could pass any caller.
     // The program native lowering compiles: failing `match` arms lifted
     // into agents of their own, so the outage plan judges the same IR.
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
@@ -559,8 +559,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         }
     }
     for agent in &ir.agents {
-        let verified_actor = |p: &corvid_ir::IrParam| route_handlers.contains(agent.name.as_str()) && p.name == "actor";
-        if agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty) && !verified_actor(p)) {
+        if !route_runner && agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
             return Err(NotNativeReason::CallerNotNative { agent: agent.name.clone() });
         }
         if agent.params.iter().map(|p| &p.ty).chain(std::iter::once(&agent.return_ty))
@@ -1250,7 +1249,7 @@ agent main() -> Float:
         );
         assert!(native_ability(&crate::compile_to_ir(&voted).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "an ensemble on a record runs natively");
         // `progressive` stages with a grounded argument run natively, the
-        // argument's confidence capping the stages' (NC-7).
+        // argument's confidence capping the stages'.
         let staged = format!(
             "{models}effect retrieval:\n    data: grounded\n\nprompt find(question: String) -> Grounded<String> uses retrieval:\n    \"Find {{question}}\"\n\nprompt answer(found: Grounded<String>) -> String:\n    progressive:\n        fast below 0.9\n        careful\n    \"Answer {{found}}\"\n\nagent main() -> String:\n    return answer(find(\"why\"))\n"
         );

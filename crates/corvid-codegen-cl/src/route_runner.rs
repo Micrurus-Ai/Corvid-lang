@@ -1,5 +1,5 @@
-//! What a built server's route runner runs (native route handlers NR-1,
-//! `docs/proposals/native-route-handlers.md`): each route of the program,
+//! What a built server's route runner runs
+//! (`docs/proposals/native-route-handlers.md`): each route of the program,
 //! by its position, with how its path and query fields are read from
 //! request text. Codegen compiles the runner's table from it, and the driver
 //! writes the server's route list and its refusals from the same list, so
@@ -25,7 +25,7 @@ pub struct RunnerRoute {
     /// Whether its answer is a page (`html`), sent as its text.
     pub page: bool,
     /// Whether its answer is a `Stream`, sent as Server-Sent Events
-    /// (native route handlers NR-4).
+    ///.
     pub stream: bool,
     /// The path's fields, by name, with how each is written.
     pub path_fields: Vec<(String, TextShape)>,
@@ -34,7 +34,7 @@ pub struct RunnerRoute {
     /// How the request's body is read, when the route declares one.
     pub body: Option<RunnerBody>,
     /// Who may call it, when the route `requires` a signed-in caller
-    /// (native callers NC-2): the runner checks the caller's credentials
+    ///: the runner checks the caller's credentials
     /// against it before the handler runs.
     pub policy: Option<RunnerPolicy>,
 }
@@ -54,11 +54,11 @@ pub struct RunnerPolicy {
 pub struct RunnerIdentity {
     pub role_permissions: std::collections::BTreeMap<String, Vec<String>>,
     /// The whole `identity` block, as JSON, which signing a person in reads
-    /// (native callers NC-3): its providers, provisioning and session.
+    ///: its providers, provisioning and session.
     pub declaration: serde_json::Value,
 }
 
-/// How a route's body is read (native route handlers NR-2).
+/// How a route's body is read.
 #[derive(Debug, Clone)]
 pub enum RunnerBody {
     /// Public JSON, decoded by the body type's plan.
@@ -99,6 +99,12 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
             Ok(runner) => routes.push(runner),
             Err(reason) => refused.push(format!("route `{label}`: {reason}")),
         }
+    }
+    // `corvid serve` answers `POST /actions/<name>` for every action. A
+    // built server does not serve them yet, so it refuses the program by
+    // name rather than answer 404 where serve runs the action.
+    for action in &ir.actions {
+        refused.push(format!("action `{}`: `POST /actions/{}` runs under `corvid serve` only for now", action.name, action.name));
     }
     if refused.is_empty() {
         Ok(routes)

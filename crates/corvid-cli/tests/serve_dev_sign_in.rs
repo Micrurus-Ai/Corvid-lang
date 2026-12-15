@@ -70,6 +70,12 @@ fn sign_in(app: &ServedApp, name: &str, roles: &[&str]) -> Vec<(String, String)>
     let (status, headers, body) =
         serve_support::request_as(app.port, "POST", "/auth/dev", "application/x-www-form-urlencoded", &form, &[]).expect("the page answers");
     assert_eq!(status, 302, "{body}");
+    // Over plain HTTP on this computer neither cookie is marked `Secure`:
+    // Safari would not return one, and the person would be sent back to
+    // sign in (found on macOS, 2026-12-15).
+    for (_, value) in headers.iter().filter(|(name, _)| name == "set-cookie") {
+        assert!(!value.split(';').any(|part| part.trim().eq_ignore_ascii_case("secure")), "a cookie Safari would not return: {value}");
+    }
     let cookie = |wanted: &str| {
         headers
             .iter()

@@ -1,8 +1,7 @@
 //! The codes and sentences of the public failure answers a native route
 //! runner writes itself. `corvid_driver::public_failure` maps a handler's
 //! error to its answer for both servers and builds these answers from
-//! here, so a route runner and `corvid serve` send the same words (native
-//! route handlers NR-4).
+//! here, so a route runner and `corvid serve` send the same words.
 
 /// A failure the mapping has no more specific code for.
 pub const HANDLER_FAILED: (&str, &str) = ("handler_failed", "the request handler failed; the server log has the details");
@@ -32,6 +31,9 @@ pub enum TypedStop {
     ConfidenceFloor { floor: f64 },
     /// A `try ... timeout` whose time ran out and nothing caught.
     Timeout { milliseconds: u64 },
+    /// An action called with a `Caller` that lacks what its `requires`
+    /// declares (shared actions).
+    InsufficientAuthority,
 }
 
 impl TypedStop {
@@ -39,6 +41,7 @@ impl TypedStop {
     pub fn status(&self) -> u16 {
         match self {
             TypedStop::Timeout { .. } => 504,
+            TypedStop::InsufficientAuthority => 403,
             _ => 500,
         }
     }
@@ -50,6 +53,7 @@ impl TypedStop {
             TypedStop::TokenLimit { .. } => "token_limit_exceeded",
             TypedStop::ConfidenceFloor { .. } => "confidence_below_floor",
             TypedStop::Timeout { .. } => "handler_timeout",
+            TypedStop::InsufficientAuthority => "insufficient_authority",
         }
     }
 
@@ -61,6 +65,7 @@ impl TypedStop {
             TypedStop::TokenLimit { limit } => format!("the stream reached its declared limit of {limit} tokens"),
             TypedStop::ConfidenceFloor { floor } => format!("the stream's confidence fell below its declared floor of {floor:.3}"),
             TypedStop::Timeout { milliseconds } => timeout_detail(u128::from(*milliseconds)),
+            TypedStop::InsufficientAuthority => "an action this request called requires authority the caller does not hold".to_string(),
         }
     }
 }
