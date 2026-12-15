@@ -132,7 +132,7 @@ fn collect_decl_contracts(decl: &Decl, claims: &mut DeclaredContractClaims) {
                         agent.name.name
                     )),
                     AgentAttribute::GroundedPure { .. } => claims.unsupported.push(format!(
-                        "agent `{}` declares `@grounded_pure`, but no signed cdylib guarantee id covers the provenance-propagation moat yet (slice 9 lands the proof; slice 11 registers the guarantee id)",
+                        "agent `{}` declares `@grounded_pure`, but a signed library cannot yet carry a guarantee for it: no guarantee is registered for provenance through pure functions. Build without signing, or remove `@grounded_pure` from the exported agent",
                         agent.name.name
                     )),
                 }

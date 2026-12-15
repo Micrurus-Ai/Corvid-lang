@@ -529,11 +529,11 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             span,
         )),
         Type::TraceId => Err(CodegenError::not_supported(
-            "`TraceId` - native codegen for replay expressions lands in Phase 21 slice 21-inv-E-4; use the interpreter tier (`corvid run --tier interp`) until then",
+            "`TraceId` - `replay` expressions are not compiled to native code yet; use the interpreter (`corvid run --tier interp`)",
             span,
         )),
         Type::DbHandle => Err(CodegenError::not_supported(
-            "`DbHandle` - the executing SQLite surface (`db_open` / `db_query` / `db_execute` from std/db.cor) is interpreter-only in 33S3; a future slice lands C-ABI opaque-pointer codegen so the handle can cross cdylib boundaries. Use the interpreter tier (`corvid run --tier interp`) until then.",
+            "`DbHandle` - the executing SQLite surface (`db_open` / `db_query` / `db_execute` from std/db.cor) runs on the interpreter only: a database handle is not compiled to native code yet. Use the interpreter (`corvid run --tier interp`).",
             span,
         )),
         Type::JsonValue => Err(CodegenError::not_supported(
@@ -570,11 +570,11 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             span,
         )),
         Type::Ranked(_) => Err(CodegenError::not_supported(
-            "`Ranked<T>` - a search result comes from a table search, and tables run on the interpreter until they compile natively (B09 P6); `corvid run` picks the interpreter for them.",
+            "`Ranked<T>` - a search result comes from a table search, and tables run on the interpreter until they compile natively; `corvid run` picks the interpreter for them.",
             span,
         )),
         Type::Conflict(_, _) => Err(CodegenError::not_supported(
-            "`Conflict<Row>` - a conflict comes from a table write, and tables run on the interpreter until they compile natively (B09 P6); `corvid run` picks the interpreter for them.",
+            "`Conflict<Row>` - a conflict comes from a table write, and tables run on the interpreter until they compile natively; `corvid run` picks the interpreter for them.",
             span,
         )),
         Type::Response(_) => Err(CodegenError::not_supported(

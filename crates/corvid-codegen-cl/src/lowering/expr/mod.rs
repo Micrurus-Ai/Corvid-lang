@@ -1989,7 +1989,7 @@ pub(super) fn lower_expr(
         }
         }
         IrExprKind::Replay { .. } => Err(CodegenError::not_supported(
-            "`replay` expressions require runtime pattern-dispatch over a recorded trace; native tier lowering lands in a follow-up to 21-inv-E-runtime. Use the interpreter tier (`corvid run --tier interp`) until then.",
+            "`replay` expressions require runtime pattern-dispatch over a recorded trace; they are not compiled to native code yet. Use the interpreter (`corvid run --tier interp`).",
             expr.span,
         )),
         IrExprKind::StreamSplitBy { .. }

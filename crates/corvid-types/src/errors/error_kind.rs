@@ -3,10 +3,10 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeErrorKind {
     /// A `match` doesn't cover every case of its scrutinee
-    /// (slice 45i).
+    ///.
     NonExhaustiveMatch { missing: String },
 
-    /// A `live` declaration (B14) that is not one table query of the
+    /// A `live` declaration that is not one table query of the
     /// row type it delivers, or whose name is unusable.
     LiveDeclarationInvalid { path: String, problem: String },
 
@@ -25,7 +25,7 @@ pub enum TypeErrorKind {
 
     /// The target of a place assignment (`x.field = v`, `xs[i] = v`,
     /// compound `+=`) is not assignable — e.g. its root is not a
-    /// local variable (slice 45b).
+    /// local variable.
     InvalidAssignTarget { reason: String },
 
     /// Wrong number of arguments in a call.
@@ -95,31 +95,31 @@ pub enum TypeErrorKind {
     /// `split_regex` with a pattern that can match the empty string.
     RegexSplitMatchesEmpty { pattern: String },
 
-    /// B06 — a number literal the checker reads as a `Decimal` that has
+    /// A number literal the checker reads as a `Decimal` that has
     /// no exact `Decimal` value (too many digits).
     InvalidDecimalLiteral { literal: String, problem: String },
 
-    /// B06 — `Decimal` and `Float` meeting in one operator.
+    /// `Decimal` and `Float` meeting in one operator.
     DecimalFloatMix { context: String },
 
-    /// B06 — `a / b` on `Decimal` values that is not rounded at once
+    /// `a / b` on `Decimal` values that is not rounded at once
     /// with a `round_<mode>(places)` call.
     DecimalDivisionNeedsRounding,
 
-    /// B06 — a literal `places` argument outside 0 to 28.
+    /// A literal `places` argument outside 0 to 28.
     DecimalPlacesOutOfRange { places: i64 },
 
-    /// B06 — a `Decimal` division or remainder by the literal zero.
+    /// A `Decimal` division or remainder by the literal zero.
     DecimalDivisionByZero,
 
-    /// B06 — a string literal in a `TimeZone` slot that names no IANA zone.
+    /// A string literal in a `TimeZone` slot that names no IANA zone.
     UnknownTimeZone { name: String, suggestion: Option<String> },
 
-    /// B06 — a string literal in a `Currency` or `Locale` slot that CLDR
+    /// A string literal in a `Currency` or `Locale` slot that CLDR
     /// does not know.
     UnknownCurrencyOrLocale { problem: String },
 
-    /// B06 — an operator that does not apply to the time types involved.
+    /// An operator that does not apply to the time types involved.
     TimeOperatorMismatch { left: String, right: String, hint: String },
 
     /// An operator other than `==` and `!=` with a `Bytes` operand, or
@@ -184,17 +184,17 @@ pub enum TypeErrorKind {
     InvalidWeakTargetType { got: String },
 
     /// A `Tensor` whose element type is not one a model file declares:
-    /// `Float32`, `Float64`, `Int64`, `Int32` or `Bool` (B51).
+    /// `Float32`, `Float64`, `Int64`, `Int32` or `Bool`.
     TensorElementUnknown { got: String },
 
     /// A call to an imported model whose arguments do not fit the inputs
-    /// the model file declares (B51).
+    /// the model file declares.
     ModelCallMismatch { model: String, problem: String },
 
-    /// An imported model that cannot be called as written (B51).
+    /// An imported model that cannot be called as written.
     ModelNotCallable { model: String, reason: String },
 
-    /// A prompt routed to an imported language model it cannot use (B51 N3).
+    /// A prompt routed to an imported language model it cannot use.
     LocalModelPrompt { prompt: String, model: String, problem: String },
 
     /// `Embedding<m>` whose argument is not a declared model that says
@@ -243,10 +243,10 @@ pub enum TypeErrorKind {
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
 
-    /// A fan-out's `at most` limit is not an `Int` from 1 to 256 (B46).
+    /// A fan-out's `at most` limit is not an `Int` from 1 to 256.
     FanOutLimit { problem: String },
 
-    /// A fan-out runs over something that is not a `List` (B46).
+    /// A fan-out runs over something that is not a `List`.
     FanOutList { got: String },
 
     /// `Weak::new(value)` only accepts heap-backed strong values.
@@ -291,26 +291,26 @@ pub enum TypeErrorKind {
     /// `yield` is only valid inside agent bodies.
     YieldOutsideAgent,
 
-    /// `break` or `continue` outside any enclosing loop (slice 45k).
+    /// `break` or `continue` outside any enclosing loop.
     LoopFlowOutsideLoop { keyword: String },
 
     /// A type-alias chain that never reaches a concrete type
-    /// (slice 45n): `type A = B` / `type B = A`.
+    ///: `type A = B` / `type B = A`.
     AliasCycle { name: String },
 
-    /// A `fn` body containing an effectful construct (slice 45r):
+    /// A `fn` body containing an effectful construct:
     /// tool/prompt/agent/fixture calls, `approve`, `ask`/`choose`,
     /// `replay`, or `yield`. A `fn` is statically effect-free.
     FnBodyNotPure { name: String, what: String },
 
-    /// A malformed `parallel:` arm (slice 46e).
+    /// A malformed `parallel:` arm.
     ParallelArmInvalid { arm: String, message: String },
 
-    /// A misused conversation-history parameter (slice 46c).
+    /// A misused conversation-history parameter.
     PromptHistoryInvalid { prompt: String, message: String },
 
     /// A model declaration field with an out-of-range value
-    /// (slice 46a): `temperature: 9.5`.
+    ///: `temperature: 9.5`.
     ModelFieldInvalid {
         model: String,
         field: String,
@@ -318,26 +318,26 @@ pub enum TypeErrorKind {
     },
 
     /// An `identity Name:` block with an invalid configuration
-    /// (slice 51g): no providers, a duplicate provider, an unsafe
+    ///: no providers, a duplicate provider, an unsafe
     /// cookie option without the explicit opt-out, or a malformed
     /// OIDC discovery URL.
     IdentityConfigInvalid { identity: String, message: String },
 
     /// An `identity Name:` block declares OAuth providers but does not
-    /// declare a first-login provisioning policy (slice 52e). There is
+    /// declare a first-login provisioning policy. There is
     /// NO silent default: a program must not back into open-registration
     /// (or any other tenancy posture) by omission, so the missing
     /// decision is a compile error naming the allowed values.
     FirstLoginPolicyRequired { identity: String },
 
     /// A route carries a `requires authenticated|role|permission`
-    /// policy (slice 51h) but the program declares no `identity`
+    /// policy but the program declares no `identity`
     /// block, so there is no way to authenticate a caller.
     RoutePolicyWithoutIdentity { server: String, path: String },
 
     /// A route `requires role("x")` / `requires permission("p")` names an
     /// authority (`kind` = "role" or "permission") that the identity
-    /// block's `roles:` never declares (slice 52f) — the requirement
+    /// block's `roles:` never declares — the requirement
     /// could never be satisfied, so it is almost certainly a typo.
     RoutePolicyUndeclaredAuthority {
         kind: &'static str,
@@ -362,10 +362,10 @@ pub enum TypeErrorKind {
     /// segment cannot be read as.
     RoutePathParamType { path: String, param: String, ty: String },
     /// An `action` whose `requires` names authorities, with no
-    /// `identity` block to authenticate against (B10).
+    /// `identity` block to authenticate against.
     ActionPolicyWithoutIdentity { action: String },
     /// An `action` requiring a role or permission the identity block
-    /// does not declare (B10).
+    /// does not declare.
     ActionPolicyUndeclaredAuthority { kind: &'static str, name: String, action: String },
     /// A route declared at the path an action is served at.
     ActionPathTaken { action: String, path: String },
@@ -376,7 +376,7 @@ pub enum TypeErrorKind {
     /// sign-in, so no caller is ever verified.
     ActionCallerWithoutSignIn { action: String, param: String },
     /// An action input named `corvid_csrf`, the hidden field that carries
-    /// a form's CSRF token (B10-2b-5): the two would collide in a form.
+    /// a form's CSRF token: the two would collide in a form.
     ActionInputReservedName { action: String, name: String },
     /// `by.token("...")` names a provider the identity block does not
     /// declare with `keep_token: scopes(...)` (user credentials C2), or does
@@ -406,18 +406,18 @@ pub enum TypeErrorKind {
     /// A browser renderer cannot consume the declared route in this view.
     InvalidStreamView { message: String },
 
-    /// A `connector Name:` block with an invalid configuration (slice
-    /// 52g): a non-absolute `base_url`, a malformed reliability value, a
+    /// A `connector Name:` block with an invalid configuration:
+    /// a non-absolute `base_url`, a malformed reliability value, a
     /// duplicate operation, a path placeholder naming no parameter, etc.
     ConnectorConfigInvalid { connector: String, message: String },
 
     /// A malformed `@retry(...)` / `@idempotency(...)` annotation
-    /// (slice 45q): zero attempts, key naming no parameter, or a
+    ///: zero attempts, key naming no parameter, or a
     /// key parameter of non-derivable type.
     AnnotationInvalid { annotation: String, message: String },
 
     /// A generic type application whose head is not a known
-    /// generic type (slice 45q): `Lst<Int>`, `option<T>`. Unknown
+    /// generic type: `Lst<Int>`, `option<T>`. Unknown
     /// heads used to silently resolve to `Type::Unknown`.
     UnknownGenericHead {
         name: String,
@@ -425,7 +425,7 @@ pub enum TypeErrorKind {
     },
 
     /// A malformed named struct literal or destructuring pattern
-    /// (slice 45n): unknown/duplicate/missing fields, non-record
+    ///: unknown/duplicate/missing fields, non-record
     /// targets, bare `..` in expression position.
     StructLiteralInvalid { type_name: String, message: String },
 
@@ -569,9 +569,9 @@ pub enum TypeErrorKind {
         call_kind: String,
     },
 
-    /// An agent marked `@grounded_pure` (Provenance Propagation
-    /// D6) launders a `Grounded<T>` value somewhere in its body
-    /// — either via a silent `Grounded<T> -> T` coercion (slice 7
+    /// An agent marked `@grounded_pure`
+    /// launders a `Grounded<T>` value somewhere in its body
+    /// — either via a silent `Grounded<T> -> T` coercion (a
     /// recorded site), an explicit `.unwrap_discarding_sources()`
     /// call, or a transitive call into a non-`@grounded_pure`
     /// agent that might launder internally. The proof obligation
@@ -637,7 +637,7 @@ pub enum TypeErrorKind {
         field: String,
         message: String,
     },
-    /// B06 — a duration literal that names no exact length: a calendar
+    /// A duration literal that names no exact length: a calendar
     /// unit, a fraction of a nanosecond, or a value out of range.
     DurationLiteralInvalid { message: String },
     /// A method call on a type that has no method of that name: neither a
@@ -651,19 +651,19 @@ pub enum TypeErrorKind {
     /// A whole-number literal beyond `Int`'s range where no `Decimal`, or
     /// `Float` that holds it exactly, is meant.
     IntLiteralOutOfRange { literal: String },
-    /// B01 — a type's JSON keys (`@json(key:)` / `@json(case:)`) are
+    /// A type's JSON keys (`@json(key:)` / `@json(case:)`) are
     /// empty or name one key twice.
     JsonKeyInvalid { type_name: String, message: String },
-    /// B09 P2 — a query part the database cannot run.
+    /// A query part the database cannot run.
     TableQueryNotTranslatable { message: String },
-    /// B09 P3 — `renamed from` or `retired` contradicts the table's
+    /// `renamed from` or `retired` contradicts the table's
     /// declared columns or another clause.
     TableColumnHistoryConflict { table: String, message: String },
-    /// B09 P7a — something an `atomic:` block cannot hold.
+    /// Something an `atomic:` block cannot hold.
     AtomicBlockRefused { message: String },
-    /// B09 — a table declares no `key` field.
+    /// A table declares no `key` field.
     TableKeyRequired { table: String },
-    /// B09 — a table's key is neither `Int` nor `String`.
+    /// A table's key is neither `Int` nor `String`.
     TableKeyType { table: String, key: String, found: String },
     /// A key the table numbers: `numbered` somewhere it cannot be. `why`
     /// finishes the sentence "`numbered` on `field` of table `T`: ...".
@@ -672,26 +672,26 @@ pub enum TypeErrorKind {
     /// one that is not. `written` is what the program wrote and `write`
     /// what it should write.
     TableRowMadeTheOtherWay { table: String, written: String, why: String, write: String },
-    /// B09 — a table declares `revision`, which every row carries.
+    /// A table declares `revision`, which every row carries.
     TableFieldReserved { table: String, field: String },
-    /// B09 — a `public` table; tables are private to their module.
+    /// A `public` table; tables are private to their module.
     TableNotPublic { table: String },
-    /// B09 — a table no `database` block lists.
+    /// A table no `database` block lists.
     TableOutsideDatabase { table: String },
-    /// B09 P11 — a table without `in` in a module with several databases.
+    /// A table without `in` in a module with several databases.
     TableDatabaseAmbiguous { table: String, databases: String },
-    /// B09 P11 — `in` names something that is not a database here.
+    /// `in` names something that is not a database here.
     TableDatabaseUnknown { table: String, database: String },
-    /// B09 P10 — a `unique` line that names a missing, repeated or
+    /// A `unique` line that names a missing, repeated or
     /// JSON-stored column, or restates the key or another line.
     TableUniqueRule { table: String, message: String },
-    /// B09 P8a — `order_by` on a column whose type has no order.
+    /// `order_by` on a column whose type has no order.
     TableOrderUnordered { column: String, type_name: String },
-    /// B09 — a `database` block omits a setting that has no default.
+    /// A `database` block omits a setting that has no default.
     DatabaseSettingRequired { database: String, setting: String, allowed: String },
-    /// B09 P4 — a database setting whose value this engine does not allow.
+    /// A database setting whose value this engine does not allow.
     DatabaseSettingInvalid { database: String, setting: String, message: String },
-    /// B09 — an engine the runtime cannot run yet, or does not know.
+    /// An engine the runtime cannot run yet, or does not know.
     DatabaseEngineUnavailable { database: String, engine: String, available: String },
 
     /// A `route:` arm inside a prompt points at a name that is not a
@@ -717,7 +717,7 @@ pub enum TypeErrorKind {
     GetRouteBody { server: String, path: String },
 
     /// A route declared with `HEAD` or `OPTIONS`, which the server
-    /// answers itself (B05: the methods exist for connector operations).
+    /// answers itself (the methods exist for connector operations).
     RouteMethodAnsweredByServer { server: String, method: String, path: String },
     /// `runs kept:` on a server is not a fixed, positive duration (durable
     /// action runs DR-1).
@@ -730,7 +730,7 @@ pub enum TypeErrorKind {
     /// `retries answered for:` outside 1 minute to 720 hours (RA-1).
     RetriesAnsweredInvalid { server: String, message: String },
 
-    /// A route's `verified <scheme>(...)` clause (verified webhooks, B16)
+    /// A route's `verified <scheme>(...)` clause
     /// that cannot be served: an unknown scheme, a missing or misplaced
     /// replay window, a window outside 30 seconds to 1 hour, or a route
     /// shape a provider's signed call cannot take.
@@ -2184,7 +2184,7 @@ impl TypeErrorKind {
                 "a Postgres connection string usually holds a password, so it comes from `env(\"NAME\")`, and its encryption is stated with `tls: required` or `tls: disabled`; a SQLite database is a file and has no connection to encrypt".into(),
             ),
             Self::DatabaseEngineUnavailable { .. } => Some(
-                "use `engine: sqlite`; Postgres and MySQL are on the roadmap (B09 P4 and P5)".into(),
+                "use `engine: sqlite`; Postgres and MySQL are not built for this yet".into(),
             ),
             Self::IntLiteralOutOfRange { .. } => Some(
                 "a `Decimal` holds a whole number of up to 38 digits exactly: declare the value as a `Decimal` (`total: Decimal = ...`)".into(),

@@ -467,10 +467,8 @@ impl fmt::Display for RuntimeError {
             ),
             Self::SurfaceNotImplemented { surface, function } => write!(
                 f,
-                "executing surface `{surface}` is registered but its implementation has not yet been wired — \
-                 `{function}` is reachable today only as a ffi_bridge stub. The runtime side ships in the \
-                 33S1/33S2/33S3 per-surface slices; calling this function before those land returns \
-                 SurfaceNotImplemented so the program fails closed rather than silently no-op."
+                "`{function}` (`{surface}`) is declared but not built in this runtime yet, so calling it fails \
+                 here; it does not quietly do nothing."
             ),
             Self::DatabaseFailed { database, message } => write!(f, "database `{database}`: {message}"),
             Self::LocalModelFailed { model, message } => write!(f, "model `{model}`: {message}"),
@@ -512,8 +510,8 @@ mod tests {
             "Display must mention the function name; got {rendered}"
         );
         assert!(
-            rendered.contains("33S1") || rendered.contains("33S2") || rendered.contains("33S3"),
-            "Display should reference the slice number that will wire the impl; got {rendered}"
+            rendered.contains("not built in this runtime yet") && !rendered.contains("33S"),
+            "Display says it is not built, and names no internal task; got {rendered}"
         );
     }
 

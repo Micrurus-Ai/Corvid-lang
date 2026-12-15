@@ -40,8 +40,6 @@ pub struct ClosureGap {
     /// The runtime capability it needs but the runtime does not yet
     /// provide, e.g. `streaming responses (Server-Sent Events)`.
     pub missing_capability: String,
-    /// The slice that lands the capability, e.g. `52c`.
-    pub provided_by: &'static str,
 }
 
 impl ClosureGap {
@@ -49,9 +47,9 @@ impl ClosureGap {
     pub fn message(&self) -> String {
         format!(
             "E5204 Contract not executable: {} needs {} — a runtime path for it \
-             does not exist yet (arrives in slice {}). The backend refuses to \
+             does not exist yet. The backend refuses to \
              start rather than advertise a surface it cannot serve.",
-            self.element, self.missing_capability, self.provided_by
+            self.element, self.missing_capability
         )
     }
 }
@@ -130,7 +128,6 @@ pub fn check_contract_closure(ir: &IrFile, caps: RuntimeCapabilities) -> Vec<Clo
             gaps.push(ClosureGap {
                 element: format!("action {} (`assistants:`)", action.name),
                 missing_capability: "assistant tool calls (an MCP endpoint and WebMCP tools)".to_string(),
-                provided_by: "B10-3b",
             });
         }
     }
@@ -141,7 +138,6 @@ pub fn check_contract_closure(ir: &IrFile, caps: RuntimeCapabilities) -> Vec<Clo
                     gaps.push(ClosureGap {
                         element: format!("live {}", route.path),
                         missing_capability: "live subscriptions over the WebSocket transport".to_string(),
-                        provided_by: "B14 RT-3",
                     });
                 }
                 continue;
@@ -155,7 +151,6 @@ pub fn check_contract_closure(ir: &IrFile, caps: RuntimeCapabilities) -> Vec<Clo
                 gaps.push(ClosureGap {
                     element: element.clone(),
                     missing_capability: "HTTP route execution".to_string(),
-                    provided_by: "52a",
                 });
             }
 
@@ -164,7 +159,6 @@ pub fn check_contract_closure(ir: &IrFile, caps: RuntimeCapabilities) -> Vec<Clo
                 gaps.push(ClosureGap {
                     element: element.clone(),
                     missing_capability: "streaming responses (Server-Sent Events)".to_string(),
-                    provided_by: "52c-1",
                 });
             }
             if !caps.pagination && matches!(route.response_ty, Type::Page(_)) {
@@ -172,7 +166,6 @@ pub fn check_contract_closure(ir: &IrFile, caps: RuntimeCapabilities) -> Vec<Clo
                     element: element.clone(),
                     missing_capability: "cursor-paginated responses (Page<Item> envelope)"
                         .to_string(),
-                    provided_by: "52c-2",
                 });
             }
 
@@ -187,7 +180,6 @@ pub fn check_contract_closure(ir: &IrFile, caps: RuntimeCapabilities) -> Vec<Clo
                     element: element.clone(),
                     missing_capability: "file uploads (multipart Upload<Format> parsing)"
                         .to_string(),
-                    provided_by: "52c-2",
                 });
             }
 
@@ -202,7 +194,6 @@ pub fn check_contract_closure(ir: &IrFile, caps: RuntimeCapabilities) -> Vec<Clo
                     missing_capability:
                         "authorization enforcement (authenticated actor + policy check)"
                             .to_string(),
-                    provided_by: "52f",
                 });
             }
         }
@@ -459,7 +450,6 @@ mod tests {
         let gaps = check_contract_closure(&ir, caps);
         assert_eq!(gaps.len(), 1);
         assert!(gaps[0].missing_capability.contains("authorization"));
-        assert_eq!(gaps[0].provided_by, "52f");
         // As of 52f the interpreter tier enforces it, so the gap closes.
         assert!(check_contract_closure(&ir, RuntimeCapabilities::interpreter_tier()).is_empty());
     }

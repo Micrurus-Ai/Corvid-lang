@@ -46,7 +46,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0111` | `TypeErrorKind::EvalUnknownApproval` | `assert approved <label>` references an approval label that does not match any dangerous tool label in the file. |
 | `E0112` | `TypeErrorKind::NonReplayableCall` | An agent marked `@replayable` calls a function that introduces nondeterminism the trace schema cannot capture. See `crate::determinism` for the catalog of nondeterministic builtins and `docs/phases/phase-21-determinism-sources.md` for which trace events must capture each source. |
 | `E0113` | `TypeErrorKind::NonDeterministicCall` | An agent marked `@deterministic` calls something the compiler cannot prove is pure: an LLM prompt, a tool, an approve block, a catalog-registered nondeterministic builtin, or another agent not itself marked `@deterministic`. `@deterministic` is strictly stronger than `@replayable` — it requires the agent body to be a pure function of its parameters, trace or no trace. |
-| `E0114` | `TypeErrorKind::GroundedPureLaundering` | An agent marked `@grounded_pure` (Provenance Propagation D6) launders a `Grounded<T>` value somewhere in its body — either via a silent `Grounded<T> -> T` coercion (slice 7 recorded site), an explicit `.unwrap_discarding_sources()` call, or a transitive call into a non-`@grounded_pure` agent that might launder internally. The proof obligation composes through the call graph the same way `@deterministic` does. |
+| `E0114` | `TypeErrorKind::GroundedPureLaundering` | An agent marked `@grounded_pure` launders a `Grounded<T>` value somewhere in its body — either via a silent `Grounded<T> -> T` coercion (a recorded site), an explicit `.unwrap_discarding_sources()` call, or a transitive call into a non-`@grounded_pure` agent that might launder internally. The proof obligation composes through the call graph the same way `@deterministic` does. |
 | `E0115` | `TypeErrorKind::TaintedDangerousArgument` | Slice 50i — UNTRUSTED content (a `data: untrusted` source or a prompt output derived from one) reached an approval-requiring call's arguments. The injection sink rule. |
 | `E0116` | `TypeErrorKind::ReplayTraceNotATraceId` | The `<expr>` in `replay <expr>:` didn't evaluate to `TraceId` (or `String`, which coerces to `TraceId` inside a replay context). |
 | `E0117` | `TypeErrorKind::ReplayArmTypeMismatch` | A replay arm body's type doesn't match the first arm's type, so the replay expression can't have a single result type. `context` points at whether this arm is a `when` or `else`. |
@@ -67,8 +67,8 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0208` | `TypeErrorKind::TypeMismatch` | An argument's type doesn't match the parameter's declared type. |
 | `E0209` | `TypeErrorKind::UngroundedReturn` | An agent returns `Grounded<T>` but the compiler cannot prove a provenance path from a `data: grounded` source feeds into the return value. |
 | `E0210` | `TypeErrorKind::ImpossibleConflictCase` | A pattern names a conflict case the matched value can never be: `Err(Changed(_))` on an `insert`, which only returns `Taken`. |
-| `E0211` | `TypeErrorKind::InvalidAssignTarget` | The target of a place assignment (`x.field = v`, `xs[i] = v`, compound `+=`) is not assignable — e.g. its root is not a local variable (slice 45b). |
-| `E0212` | `TypeErrorKind::TimeOperatorMismatch` | B06 — an operator that does not apply to the time types involved. |
+| `E0211` | `TypeErrorKind::InvalidAssignTarget` | The target of a place assignment (`x.field = v`, `xs[i] = v`, compound `+=`) is not assignable — e.g. its root is not a local variable. |
+| `E0212` | `TypeErrorKind::TimeOperatorMismatch` | An operator that does not apply to the time types involved. |
 | `E0213` | `TypeErrorKind::InvalidTryPropagate` | `expr?` was used on a value that is neither `Result` nor `Option`. |
 | `E0214` | `TypeErrorKind::TryPropagateReturnMismatch` | `expr?` was used in a function whose return type cannot absorb the propagated error/none branch. |
 | `E0215` | `TypeErrorKind::InvalidRetryTarget` | `try expr on error retry ...` was used on a value that is neither `Result` nor `Option`. |
@@ -77,14 +77,14 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0218` | `TypeErrorKind::InvalidWeakNewTarget` | `Weak::new(value)` only accepts heap-backed strong values. |
 | `E0219` | `TypeErrorKind::InvalidWeakUpgradeTarget` | `Weak::upgrade(value)` requires a weak reference. |
 | `E0220` | `TypeErrorKind::DirectPythonCallUnsupported` | A call to a Python function the import block declares no signature for. |
-| `E0221` | `TypeErrorKind::LoopFlowOutsideLoop` | `break` or `continue` outside any enclosing loop (slice 45k). |
-| `E0222` | `TypeErrorKind::AliasCycle` | A type-alias chain that never reaches a concrete type (slice 45n): `type A = B` / `type B = A`. |
-| `E0223` | `TypeErrorKind::FnBodyNotPure` | A `fn` body containing an effectful construct (slice 45r): tool/prompt/agent/fixture calls, `approve`, `ask`/`choose`, `replay`, or `yield`. A `fn` is statically effect-free. |
-| `E0224` | `TypeErrorKind::ParallelArmInvalid` | A malformed `parallel:` arm (slice 46e). |
+| `E0221` | `TypeErrorKind::LoopFlowOutsideLoop` | `break` or `continue` outside any enclosing loop. |
+| `E0222` | `TypeErrorKind::AliasCycle` | A type-alias chain that never reaches a concrete type : `type A = B` / `type B = A`. |
+| `E0223` | `TypeErrorKind::FnBodyNotPure` | A `fn` body containing an effectful construct: tool/prompt/agent/fixture calls, `approve`, `ask`/`choose`, `replay`, or `yield`. A `fn` is statically effect-free. |
+| `E0224` | `TypeErrorKind::ParallelArmInvalid` | A malformed `parallel:` arm. |
 | `E0226` | `TypeErrorKind::ActorFromInput` | A `Caller` where a request, a client or a model supplies the value. |
 | `E0227` | `TypeErrorKind::TryElseFallbackType` | `try ... else <fallback>` where the fallback's type is not the body's. |
 | `E0228` | `TypeErrorKind::TryElseAroundOnFailure` | `try ... else` around a connector operation that declares `on failure`: its outages already arrive as a value. |
-| `E0229` | `TypeErrorKind::AnnotationInvalid` | A malformed `@retry(...)` / `@idempotency(...)` annotation (slice 45q): zero attempts, key naming no parameter, or a key parameter of non-derivable type. |
+| `E0229` | `TypeErrorKind::AnnotationInvalid` | A malformed `@retry(...)` / `@idempotency(...)` annotation : zero attempts, key naming no parameter, or a key parameter of non-derivable type. |
 | `E0230` | `TypeErrorKind::AssertNotBool` | `assert <expr>` inside an eval must typecheck to Bool. |
 | `E0231` | `TypeErrorKind::InvalidConfidence` | Statistical assertion modifiers must stay in range. |
 | `E0232` | `TypeErrorKind::InvalidCustomDimension` | A custom dimension declared in `corvid.toml` under `[effect-system.dimensions.*]` failed validation. Rejects unknown composition rules, unknown value-types, malformed defaults, and collisions with built-in dimension names. |
@@ -96,13 +96,13 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0238` | `TypeErrorKind::AmbiguousExternOwnership` | The compiler cannot infer a sound ownership contract for an extern-visible boundary slot without an explicit annotation. |
 | `E0239` | `TypeErrorKind::ExternOwnershipMismatch` | A user-declared ownership annotation disagrees with the compiler's inference for the same extern-visible boundary slot. |
 | `E0240` | `TypeErrorKind::UnknownMethod` | A method call on a type that has no method of that name: neither a builtin method nor, for a record, one added with `extend`. `field_holds_function`: the record has a field of that name holding a function, which is called once bound to a name, not as a method. |
-| `E0241` | `TypeErrorKind::TensorElementUnknown` | A `Tensor` whose element type is not one a model file declares: `Float32`, `Float64`, `Int64`, `Int32` or `Bool` (B51). |
-| `E0242` | `TypeErrorKind::ModelCallMismatch` | A call to an imported model whose arguments do not fit the inputs the model file declares (B51). |
-| `E0243` | `TypeErrorKind::ModelNotCallable` | An imported model that cannot be called as written (B51). |
-| `E0244` | `TypeErrorKind::LocalModelPrompt` | A prompt routed to an imported language model it cannot use (B51 N3). |
+| `E0241` | `TypeErrorKind::TensorElementUnknown` | A `Tensor` whose element type is not one a model file declares: `Float32`, `Float64`, `Int64`, `Int32` or `Bool`. |
+| `E0242` | `TypeErrorKind::ModelCallMismatch` | A call to an imported model whose arguments do not fit the inputs the model file declares. |
+| `E0243` | `TypeErrorKind::ModelNotCallable` | An imported model that cannot be called as written. |
+| `E0244` | `TypeErrorKind::LocalModelPrompt` | A prompt routed to an imported language model it cannot use. |
 | `E0245` | `TypeErrorKind::ConfigUnreadable` | The project's `corvid.toml` could not be read or parsed. Every setting in it would otherwise be dropped without a word. |
-| `E0246` | `TypeErrorKind::FanOutLimit` | A fan-out's `at most` limit is not an `Int` from 1 to 256 (B46). |
-| `E0247` | `TypeErrorKind::FanOutList` | A fan-out runs over something that is not a `List` (B46). |
+| `E0246` | `TypeErrorKind::FanOutLimit` | A fan-out's `at most` limit is not an `Int` from 1 to 256. |
+| `E0247` | `TypeErrorKind::FanOutList` | A fan-out runs over something that is not a `List`. |
 | `E0248` | `TypeErrorKind::ProviderCacheUnusable` | `with provider_cache` on a prompt with no fixed text to cache, or one routed to a local model, which has no provider cache (AI breadth B6b). |
 | `E0249` | `TypeErrorKind::EmbeddingModelInvalid` | `Embedding<m>` whose argument is not a declared model that says `embeds: N` (embeddings E1). |
 | `E0250` | `TypeErrorKind::EffectConstraintViolation` | A dimensional effect constraint was violated. |
@@ -136,7 +136,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. |
 | `E0305` | `TypeErrorKind::ImportedDeclIsPrivate` | `alias.Name` references an imported file that exists, but the declaration `Name` in that file is `Private` (no `public` / `public(package)` modifier). The `lang-pub-toplevel` private-by-default rule means imports only see declarations their owner opted to expose. |
 | `E0306` | `TypeErrorKind::UnknownImportMember` | `alias.Name` references a name that isn't declared in the imported file at all (publicly or privately). |
-| `E0307` | `TypeErrorKind::UnknownGenericHead` | A generic type application whose head is not a known generic type (slice 45q): `Lst<Int>`, `option<T>`. Unknown heads used to silently resolve to `Type::Unknown`. |
+| `E0307` | `TypeErrorKind::UnknownGenericHead` | A generic type application whose head is not a known generic type: `Lst<Int>`, `option<T>`. Unknown heads used to silently resolve to `Type::Unknown`. |
 | `E0308` | `TypeErrorKind::ReservedTypeName` | A declaration reuses the name of a core scalar (`Int`, `Float`, `String`, `Bool`, `Nothing`), which always means the built-in, so the program's type could never be named. |
 | `E0320` | `ResolveErrorKind::ExtendTargetNotAType` | `extend T:` block targets a type that doesn't exist (or isn't a type — e.g., the user wrote `extend foo:` where `foo` is an agent name). |
 | `E0321` | `ResolveErrorKind::DuplicateMethod` | Two methods with the same name declared inside the same `extend T:` block (or split across multiple `extend T:` blocks for the same type). |
@@ -165,14 +165,14 @@ This page is generated from the compiler's diagnostic kinds by
 
 | Code | Error | Meaning |
 | --- | --- | --- |
-| `E0401` | `TypeErrorKind::NonExhaustiveMatch` | A `match` doesn't cover every case of its scrutinee (slice 45i). |
+| `E0401` | `TypeErrorKind::NonExhaustiveMatch` | A `match` doesn't cover every case of its scrutinee . |
 | `E0402` | `TypeErrorKind::RefinementOutOfRange` | A constant given to a refined field breaks its refinement: `Search("dune", 500)` where `limit: Int where between(1, 50)`. |
 | `E0403` | `TypeErrorKind::ParamRefinementInvalid` | A parameter refinement whose form does not fit the parameter's type, or whose bounds are inverted. |
 | `E0404` | `TypeErrorKind::RefinementInvalid` | Slice 50j — a field refinement whose form does not fit the field's type (or whose bounds are inverted). |
-| `E0405` | `TypeErrorKind::JsonKeyInvalid` | B01 — a type's JSON keys (`@json(key:)` / `@json(case:)`) are empty or name one key twice. |
+| `E0405` | `TypeErrorKind::JsonKeyInvalid` | A type's JSON keys (`@json(key:)` / `@json(case:)`) are empty or name one key twice. |
 | `E0406` | `TypeErrorKind::ArgumentOutOfRange` | A constant argument outside its parameter's refinement: `random_token(8)` where `bytes: Int where between(16, 1024)`. |
 | `E0407` | `TypeErrorKind::NoJsonForm` | `T.from_json(text)` or `value.to_json()` on a type that has no public JSON form, or whose JSON form would drop a guarantee (`Grounded` provenance, `Tainted` marking). |
-| `E0408` | `TypeErrorKind::StructLiteralInvalid` | A malformed named struct literal or destructuring pattern (slice 45n): unknown/duplicate/missing fields, non-record targets, bare `..` in expression position. |
+| `E0408` | `TypeErrorKind::StructLiteralInvalid` | A malformed named struct literal or destructuring pattern : unknown/duplicate/missing fields, non-record targets, bare `..` in expression position. |
 | `E0409` | `TypeErrorKind::RetiredJsonDecoderTool` | A tool declared as `decode_<Type>_from_json(text: String) -> Result<T, String>`, the retired convention `T.from_json` replaced. The runtime no longer decodes JSON for it. |
 
 ## E05xx: Scalars: decimals, time, currency, bytes, text
@@ -183,15 +183,15 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0502` | `TypeErrorKind::InvalidRegexPattern` | A regex pattern literal the regex parser rejects. |
 | `E0503` | `TypeErrorKind::InvalidRegexReplacement` | A `replace_regex` replacement literal that refers to a group the pattern does not have, or uses `$` in a way that is not a group reference. |
 | `E0504` | `TypeErrorKind::RegexSplitMatchesEmpty` | `split_regex` with a pattern that can match the empty string. |
-| `E0505` | `TypeErrorKind::InvalidDecimalLiteral` | B06 — a number literal the checker reads as a `Decimal` that has no exact `Decimal` value (too many digits). |
-| `E0506` | `TypeErrorKind::DecimalFloatMix` | B06 — `Decimal` and `Float` meeting in one operator. |
-| `E0507` | `TypeErrorKind::DecimalDivisionNeedsRounding` | B06 — `a / b` on `Decimal` values that is not rounded at once with a `round_<mode>(places)` call. |
-| `E0508` | `TypeErrorKind::DecimalPlacesOutOfRange` | B06 — a literal `places` argument outside 0 to 28. |
-| `E0509` | `TypeErrorKind::DecimalDivisionByZero` | B06 — a `Decimal` division or remainder by the literal zero. |
-| `E0510` | `TypeErrorKind::UnknownTimeZone` | B06 — a string literal in a `TimeZone` slot that names no IANA zone. |
-| `E0511` | `TypeErrorKind::UnknownCurrencyOrLocale` | B06 — a string literal in a `Currency` or `Locale` slot that CLDR does not know. |
+| `E0505` | `TypeErrorKind::InvalidDecimalLiteral` | A number literal the checker reads as a `Decimal` that has no exact `Decimal` value (too many digits). |
+| `E0506` | `TypeErrorKind::DecimalFloatMix` | `Decimal` and `Float` meeting in one operator. |
+| `E0507` | `TypeErrorKind::DecimalDivisionNeedsRounding` | `a / b` on `Decimal` values that is not rounded at once with a `round_<mode>(places)` call. |
+| `E0508` | `TypeErrorKind::DecimalPlacesOutOfRange` | A literal `places` argument outside 0 to 28. |
+| `E0509` | `TypeErrorKind::DecimalDivisionByZero` | A `Decimal` division or remainder by the literal zero. |
+| `E0510` | `TypeErrorKind::UnknownTimeZone` | A string literal in a `TimeZone` slot that names no IANA zone. |
+| `E0511` | `TypeErrorKind::UnknownCurrencyOrLocale` | A string literal in a `Currency` or `Locale` slot that CLDR does not know. |
 | `E0512` | `TypeErrorKind::BytesOperatorMismatch` | An operator other than `==` and `!=` with a `Bytes` operand, or `Bytes` compared with another type. |
-| `E0515` | `TypeErrorKind::DurationLiteralInvalid` | B06 — a duration literal that names no exact length: a calendar unit, a fraction of a nanosecond, or a value out of range. |
+| `E0515` | `TypeErrorKind::DurationLiteralInvalid` | A duration literal that names no exact length: a calendar unit, a fraction of a nanosecond, or a value out of range. |
 | `E0516` | `TypeErrorKind::FloatLiteralInexact` | An integer literal where a `Float` is meant that no `Float` holds exactly (beyond 2^53), so reading it as one would round it. |
 | `E0517` | `TypeErrorKind::HmacKeyType` | An HMAC key that is neither `Bytes` nor a `Secret`. |
 | `E0518` | `TypeErrorKind::IntLiteralOutOfRange` | A whole-number literal beyond `Int`'s range where no `Decimal`, or `Float` that holds it exactly, is meant. |
@@ -201,21 +201,21 @@ This page is generated from the compiler's diagnostic kinds by
 | Code | Error | Meaning |
 | --- | --- | --- |
 | `E0601` | `TypeErrorKind::SecretTableColumn` | A table column that holds a `Secret`. |
-| `E0603` | `TypeErrorKind::TableQueryNotTranslatable` | B09 P2 — a query part the database cannot run. |
-| `E0604` | `TypeErrorKind::TableColumnHistoryConflict` | B09 P3 — `renamed from` or `retired` contradicts the table's declared columns or another clause. |
-| `E0605` | `TypeErrorKind::AtomicBlockRefused` | B09 P7a — something an `atomic:` block cannot hold. |
-| `E0606` | `TypeErrorKind::TableKeyRequired` | B09 — a table declares no `key` field. |
-| `E0607` | `TypeErrorKind::TableKeyType` | B09 — a table's key is neither `Int` nor `String`. |
-| `E0608` | `TypeErrorKind::TableFieldReserved` | B09 — a table declares `revision`, which every row carries. |
-| `E0609` | `TypeErrorKind::TableNotPublic` | B09 — a `public` table; tables are private to their module. |
-| `E0610` | `TypeErrorKind::TableOutsideDatabase` | B09 — a table no `database` block lists. |
-| `E0611` | `TypeErrorKind::TableDatabaseAmbiguous` | B09 P11 — a table without `in` in a module with several databases. |
-| `E0612` | `TypeErrorKind::TableDatabaseUnknown` | B09 P11 — `in` names something that is not a database here. |
-| `E0613` | `TypeErrorKind::TableUniqueRule` | B09 P10 — a `unique` line that names a missing, repeated or JSON-stored column, or restates the key or another line. |
-| `E0614` | `TypeErrorKind::TableOrderUnordered` | B09 P8a — `order_by` on a column whose type has no order. |
-| `E0615` | `TypeErrorKind::DatabaseSettingRequired` | B09 — a `database` block omits a setting that has no default. |
-| `E0616` | `TypeErrorKind::DatabaseSettingInvalid` | B09 P4 — a database setting whose value this engine does not allow. |
-| `E0617` | `TypeErrorKind::DatabaseEngineUnavailable` | B09 — an engine the runtime cannot run yet, or does not know. |
+| `E0603` | `TypeErrorKind::TableQueryNotTranslatable` | A query part the database cannot run. |
+| `E0604` | `TypeErrorKind::TableColumnHistoryConflict` | `renamed from` or `retired` contradicts the table's declared columns or another clause. |
+| `E0605` | `TypeErrorKind::AtomicBlockRefused` | Something an `atomic:` block cannot hold. |
+| `E0606` | `TypeErrorKind::TableKeyRequired` | A table declares no `key` field. |
+| `E0607` | `TypeErrorKind::TableKeyType` | A table's key is neither `Int` nor `String`. |
+| `E0608` | `TypeErrorKind::TableFieldReserved` | A table declares `revision`, which every row carries. |
+| `E0609` | `TypeErrorKind::TableNotPublic` | A `public` table; tables are private to their module. |
+| `E0610` | `TypeErrorKind::TableOutsideDatabase` | A table no `database` block lists. |
+| `E0611` | `TypeErrorKind::TableDatabaseAmbiguous` | A table without `in` in a module with several databases. |
+| `E0612` | `TypeErrorKind::TableDatabaseUnknown` | `in` names something that is not a database here. |
+| `E0613` | `TypeErrorKind::TableUniqueRule` | A `unique` line that names a missing, repeated or JSON-stored column, or restates the key or another line. |
+| `E0614` | `TypeErrorKind::TableOrderUnordered` | `order_by` on a column whose type has no order. |
+| `E0615` | `TypeErrorKind::DatabaseSettingRequired` | A `database` block omits a setting that has no default. |
+| `E0616` | `TypeErrorKind::DatabaseSettingInvalid` | A database setting whose value this engine does not allow. |
+| `E0617` | `TypeErrorKind::DatabaseEngineUnavailable` | An engine the runtime cannot run yet, or does not know. |
 | `E0618` | `TypeErrorKind::TableNumberedMisplaced` | A key the table numbers: `numbered` somewhere it cannot be. `why` finishes the sentence "`numbered` on `field` of table `T`: ...". |
 | `E0619` | `TypeErrorKind::TableRowMadeTheOtherWay` | A key the table numbers: `insert` on a numbered table, or `add` on one that is not. `written` is what the program wrote and `write` what it should write. |
 | `E0650` | `table schema` | Two modules of the program declare a table with the same name. |
@@ -226,26 +226,26 @@ This page is generated from the compiler's diagnostic kinds by
 
 | Code | Error | Meaning |
 | --- | --- | --- |
-| `E0701` | `TypeErrorKind::LiveDeclarationInvalid` | A `live` declaration (B14) that is not one table query of the row type it delivers, or whose name is unusable. |
-| `E0703` | `TypeErrorKind::IdentityConfigInvalid` | An `identity Name:` block with an invalid configuration (slice 51g): no providers, a duplicate provider, an unsafe cookie option without the explicit opt-out, or a malformed OIDC discovery URL. |
-| `E0704` | `TypeErrorKind::RoutePolicyWithoutIdentity` | A route carries a `requires authenticated\|role\|permission` policy (slice 51h) but the program declares no `identity` block, so there is no way to authenticate a caller. |
-| `E0705` | `TypeErrorKind::RoutePolicyUndeclaredAuthority` | A route `requires role("x")` / `requires permission("p")` names an authority (`kind` = "role" or "permission") that the identity block's `roles:` never declares (slice 52f) — the requirement could never be satisfied, so it is almost certainly a typo. |
+| `E0701` | `TypeErrorKind::LiveDeclarationInvalid` | A `live` declaration that is not one table query of the row type it delivers, or whose name is unusable. |
+| `E0703` | `TypeErrorKind::IdentityConfigInvalid` | An `identity Name:` block with an invalid configuration : no providers, a duplicate provider, an unsafe cookie option without the explicit opt-out, or a malformed OIDC discovery URL. |
+| `E0704` | `TypeErrorKind::RoutePolicyWithoutIdentity` | A route carries a `requires authenticated\|role\|permission` policy but the program declares no `identity` block, so there is no way to authenticate a caller. |
+| `E0705` | `TypeErrorKind::RoutePolicyUndeclaredAuthority` | A route `requires role("x")` / `requires permission("p")` names an authority (`kind` = "role" or "permission") that the identity block's `roles:` never declares — the requirement could never be satisfied, so it is almost certainly a typo. |
 | `E0706` | `TypeErrorKind::ApprovalRequiresAuthentication` | A route or an action can reach an `approve` boundary but does not require an authenticated caller. Without a verified requester there is no honest actor or tenant to put on the durable approval record. `subject` names it: "route `/x`" or "action `x`". |
 | `E0707` | `TypeErrorKind::RouteUploadPolicyInvalid` | A route-level `@upload(...)` policy is missing, incomplete, or attached to a route whose body is not `Upload<Format>`. |
 | `E0708` | `TypeErrorKind::RoutePathParamType` | A typed path placeholder, `{board: Int}`, of a type a path segment cannot be read as. |
-| `E0709` | `TypeErrorKind::ActionPolicyWithoutIdentity` | An `action` whose `requires` names authorities, with no `identity` block to authenticate against (B10). |
-| `E0710` | `TypeErrorKind::ActionPolicyUndeclaredAuthority` | An `action` requiring a role or permission the identity block does not declare (B10). |
+| `E0709` | `TypeErrorKind::ActionPolicyWithoutIdentity` | An `action` whose `requires` names authorities, with no `identity` block to authenticate against. |
+| `E0710` | `TypeErrorKind::ActionPolicyUndeclaredAuthority` | An `action` requiring a role or permission the identity block does not declare. |
 | `E0711` | `TypeErrorKind::ActionPathTaken` | A route declared at the path an action is served at. |
 | `E0712` | `TypeErrorKind::AssistantsWithoutIdentity` | An action offered to assistants in a program with no identity block: no person could sign in to confirm its calls. |
 | `E0713` | `TypeErrorKind::ActionCallerWithoutSignIn` | An action reads its caller (a `Caller` parameter) but requires no sign-in, so no caller is ever verified. |
 | `E0714` | `TypeErrorKind::InvalidForm` | A browser form that does not match what it submits to; `message` names the mismatch. |
 | `E0715` | `TypeErrorKind::InvalidLiveBinding` | A browser binding to a `live` route that does not match its declaration; `message` names the mismatch. |
-| `E0716` | `TypeErrorKind::ActionInputReservedName` | An action input named `corvid_csrf`, the hidden field that carries a form's CSRF token (B10-2b-5): the two would collide in a form. |
+| `E0716` | `TypeErrorKind::ActionInputReservedName` | An action input named `corvid_csrf`, the hidden field that carries a form's CSRF token: the two would collide in a form. |
 | `E0717` | `TypeErrorKind::TokenNotKept` | `by.token("...")` names a provider the identity block does not declare with `keep_token: scopes(...)` (user credentials C2), or does not name it with a string literal. |
-| `E0718` | `TypeErrorKind::WebhookVerificationInvalid` | A route's `verified <scheme>(...)` clause (verified webhooks, B16) that cannot be served: an unknown scheme, a missing or misplaced replay window, a window outside 30 seconds to 1 hour, or a route shape a provider's signed call cannot take. |
+| `E0718` | `TypeErrorKind::WebhookVerificationInvalid` | A route's `verified <scheme>(...)` clause that cannot be served: an unknown scheme, a missing or misplaced replay window, a window outside 30 seconds to 1 hour, or a route shape a provider's signed call cannot take. |
 | `E0720` | `TypeErrorKind::DuplicateServerRoute` | A backend server declared the same method/path pair more than once. |
 | `E0721` | `TypeErrorKind::GetRouteBody` | A GET route declared a request body. |
-| `E0722` | `TypeErrorKind::RouteMethodAnsweredByServer` | A route declared with `HEAD` or `OPTIONS`, which the server answers itself (B05: the methods exist for connector operations). |
+| `E0722` | `TypeErrorKind::RouteMethodAnsweredByServer` | A route declared with `HEAD` or `OPTIONS`, which the server answers itself (the methods exist for connector operations). |
 | `E0723` | `TypeErrorKind::TracesPolicyInvalid` | A served program's `traces:` declaration (lineage L3) is missing, declared twice, or asks for recording not built yet. |
 | `E0725` | `TypeErrorKind::RouteQueryFieldType` | A route's `query` record with a field the server cannot read from a query string; `field` is empty when the query type is not a record at all. |
 | `E0729` | `TypeErrorKind::InvalidStreamView` | A browser renderer cannot consume the declared route in this view. |
@@ -258,7 +258,7 @@ This page is generated from the compiler's diagnostic kinds by
 
 | Code | Error | Meaning |
 | --- | --- | --- |
-| `E0801` | `TypeErrorKind::ConnectorConfigInvalid` | A `connector Name:` block with an invalid configuration (slice 52g): a non-absolute `base_url`, a malformed reliability value, a duplicate operation, a path placeholder naming no parameter, etc. |
+| `E0801` | `TypeErrorKind::ConnectorConfigInvalid` | A `connector Name:` block with an invalid configuration: a non-absolute `base_url`, a malformed reliability value, a duplicate operation, a path placeholder naming no parameter, etc. |
 | `E0802` | `TypeErrorKind::ResponseOutsideCaller` | A connector `Response` outside the program that made the call. |
 
 ## E09xx: Streams, prompts, tools and agents
@@ -266,8 +266,8 @@ This page is generated from the compiler's diagnostic kinds by
 | Code | Error | Meaning |
 | --- | --- | --- |
 | `E0902` | `TypeErrorKind::YieldOutsideAgent` | `yield` is only valid inside agent bodies. |
-| `E0903` | `TypeErrorKind::PromptHistoryInvalid` | A misused conversation-history parameter (slice 46c). |
-| `E0904` | `TypeErrorKind::ModelFieldInvalid` | A model declaration field with an out-of-range value (slice 46a): `temperature: 9.5`. |
+| `E0903` | `TypeErrorKind::PromptHistoryInvalid` | A misused conversation-history parameter. |
+| `E0904` | `TypeErrorKind::ModelFieldInvalid` | A model declaration field with an out-of-range value : `temperature: 9.5`. |
 | `E0905` | `TypeErrorKind::YieldReturnTypeMismatch` | A yielded value did not match the agent's declared `Stream<T>`. |
 | `E0906` | `TypeErrorKind::EvalUnknownTool` | `assert called <tool>` or `assert called A before B` references a name that does not resolve to a known callable. |
 | `E0907` | `TypeErrorKind::PromptCitationUnknownParam` | A prompt-level `cites <param> strictly` clause names a parameter that does not exist on the prompt. |
@@ -293,22 +293,22 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `E5204` | `startup refusal` | `corvid serve` refuses to start: a declared contract (such as a route's `requires`) has no runtime path that enforces it. |
 | `E5205` | `startup refusal` | `corvid serve` refuses to start: a connector's mode, host or credential is not allowed or not resolved. |
-| `E5210` | `TypeErrorKind::FirstLoginPolicyRequired` | An `identity Name:` block declares OAuth providers but does not declare a first-login provisioning policy (slice 52e). There is NO silent default: a program must not back into open-registration (or any other tenancy posture) by omission, so the missing decision is a compile error naming the allowed values. |
+| `E5210` | `TypeErrorKind::FirstLoginPolicyRequired` | An `identity Name:` block declares OAuth providers but does not declare a first-login provisioning policy. There is NO silent default: a program must not back into open-registration (or any other tenancy posture) by omission, so the missing decision is a compile error naming the allowed values. |
 
 ## W01xx: Warnings: effects and replay
 
 | Code | Error | Meaning |
 | --- | --- | --- |
-| `W0101` | `TypeWarningKind::ReplayUnreachableArm` | A replay arm duplicates an earlier arm's pattern; the later arm can never match. Phase 21 slice 21-inv-E-3. |
+| `W0101` | `TypeWarningKind::ReplayUnreachableArm` | A replay arm duplicates an earlier arm's pattern; the later arm can never match. |
 
 ## W02xx: Warnings: types
 
 | Code | Error | Meaning |
 | --- | --- | --- |
 | `W0201` | `TypeWarningKind::UnsafePythonImport` | `effects: unsafe` on a Python import is explicit but should be reviewed. |
-| `W0202` | `TypeWarningKind::InferenceNeedsAnnotation` | An unannotated binding whose initializer cannot determine its full type (slice 45q): `x = []` (element type Unknown) or `x = None` (payload type Unknown). Downstream checking weakens to Unknown-accepts-everything; an annotation restores full checking. |
+| `W0202` | `TypeWarningKind::InferenceNeedsAnnotation` | An unannotated binding whose initializer cannot determine its full type: `x = []` (element type Unknown) or `x = None` (payload type Unknown). Downstream checking weakens to Unknown-accepts-everything; an annotation restores full checking. |
 | `W0210` | `TypeWarningKind::RetiredCall` | A call to a declaration marked `@retired("…")` (retired declarations RD-1). It still works; the warning names the reason, so the program learns where to change and to what. |
-| `W0211` | `TypeWarningKind::FnKeywordDeprecated` | A function declared with `fn`, the spelling before `calc` (pure functions as a headline, Phase 1). It compiles for the warning period `docs/stability.md` gives: two releases and six months. |
+| `W0211` | `TypeWarningKind::FnKeywordDeprecated` | A function declared with `fn`, the spelling before `calc`. It compiles for the warning period `docs/stability.md` gives: two releases and six months. |
 | `W0212` | `TypeWarningKind::LambdaKeywordDeprecated` | A lambda written `fn (x) -> ...`, the spelling before `x -> ...`. It compiles for the same period. |
 | `W0213` | `constant evaluation` | A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run. |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. |
@@ -323,7 +323,7 @@ This page is generated from the compiler's diagnostic kinds by
 
 | Code | Error | Meaning |
 | --- | --- | --- |
-| `W0701` | `TypeWarningKind::IdentityInsecureSession` | An `identity` block explicitly weakened a session safe-default via `insecure_opt_out: true` (slice 51g). Allowed, but never silent: the weakened posture surfaces in review and audit. |
+| `W0701` | `TypeWarningKind::IdentityInsecureSession` | An `identity` block explicitly weakened a session safe-default via `insecure_opt_out: true`. Allowed, but never silent: the weakened posture surfaces in review and audit. |
 
 ## W09xx: Warnings: streams and schedules
 

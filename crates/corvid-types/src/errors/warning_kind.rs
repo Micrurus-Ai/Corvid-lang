@@ -9,7 +9,7 @@ pub enum TypeWarningKind {
     /// An agent declared `Stream<T>` but never actually yielded.
     StreamReturnWithoutYield { agent: String },
     /// A replay arm duplicates an earlier arm's pattern; the later
-    /// arm can never match. Phase 21 slice 21-inv-E-3.
+    /// arm can never match.
     ReplayUnreachableArm {
         pattern: String,
         first_arm_span: Span,
@@ -26,7 +26,7 @@ pub enum TypeWarningKind {
     /// against a job-coordinator project, before the runner shipped).
     ScheduleNotExecutable { agent: String, cron: String },
     /// An unannotated binding whose initializer cannot determine
-    /// its full type (slice 45q): `x = []` (element type Unknown)
+    /// its full type: `x = []` (element type Unknown)
     /// or `x = None` (payload type Unknown). Downstream checking
     /// weakens to Unknown-accepts-everything; an annotation
     /// restores full checking.
@@ -36,7 +36,7 @@ pub enum TypeWarningKind {
         hint: String,
     },
     /// An `identity` block explicitly weakened a session safe-default
-    /// via `insecure_opt_out: true` (slice 51g). Allowed, but never
+    /// via `insecure_opt_out: true`. Allowed, but never
     /// silent: the weakened posture surfaces in review and audit.
     IdentityInsecureSession { identity: String, reasons: String },
     /// A type the file declares or imports has the name of a built-in
@@ -49,8 +49,8 @@ pub enum TypeWarningKind {
     /// RD-1). It still works; the warning names the reason, so the program
     /// learns where to change and to what.
     RetiredCall { name: String, reason: String },
-    /// A function declared with `fn`, the spelling before `calc` (pure
-    /// functions as a headline, Phase 1). It compiles for the warning
+    /// A function declared with `fn`, the spelling before `calc`.
+    /// It compiles for the warning
     /// period `docs/stability.md` gives: two releases and six months.
     FnKeywordDeprecated { name: String },
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.

@@ -256,7 +256,7 @@ impl std::fmt::Display for NotNativeReason {
                 "program calls test fixture `{name}` - fixtures are interpreter-only test declarations and are not part of the native production tier"
             ),
             Self::ReplayPrimitiveNotNative => {
-                write!(f, "program uses `replay <trace>: when ... else ...` - native lowering of the replay language primitive lands in a follow-up to Phase 21 slice 21-inv-E-runtime; until then the interpreter tier runs it")
+                write!(f, "program uses `replay <trace>: when ... else ...` - `replay` is not compiled to native code yet; the interpreter runs it")
             }
             Self::HumanBoundaryNotNative => {
                 write!(f, "program uses `ask` or `choose` - human input boundaries are interpreter-only in this slice")

@@ -158,13 +158,3 @@ fn render_set(set: &BTreeSet<String>) -> String {
         format!("{{{}}}", set.iter().cloned().collect::<Vec<_>>().join(", "))
     }
 }
-
-#[allow(dead_code)]
-fn print_not_implemented_note() {
-    eprintln!(
-        "note: `corvid test --from-traces` is not yet available. The regression \
-         harness ships in Phase 21 slice 21-inv-G-harness (Dev B); this CLI will \
-         wire into it once landed. Trace load + schema validation + filtering + \
-         coverage preview succeeded above."
-    );
-}
