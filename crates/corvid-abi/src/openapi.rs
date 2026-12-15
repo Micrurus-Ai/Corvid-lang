@@ -389,6 +389,9 @@ fn write_bounds(schema: &mut Value, bounds: &crate::app_contract::ContractBounds
         if let Some(max) = bounds.max_length {
             map.insert(max_length.into(), json!(max));
         }
+        if let Some(pattern) = bounds.pattern.as_ref().filter(|_| !array) {
+            map.insert("pattern".into(), json!(pattern));
+        }
     }
 }
 

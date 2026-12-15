@@ -219,7 +219,16 @@ fn control(
     write!(html, "<label>{}", escape(&readable_label(field))).unwrap();
     // No `maxlength`: a browser counts UTF-16 units where Corvid counts
     // characters, so it would refuse text the server accepts.
+    // Text that must not be blank is held by the browser too: a field's
+    // `pattern` must be the whole of what is typed, so the one pattern is
+    // wrapped. A box of several lines has no `pattern`; the server's check
+    // is the one that decides either way.
     let text_rule = match rule {
+        Some(rule) if rule.refuses_blank() => format!(
+            " required minlength=\"{}\" pattern=\"[\\s\\S]*{}[\\s\\S]*\"",
+            rule.length_bounds().map_or(1, |(min, _)| min.max(1)),
+            corvid_ast::NOT_BLANK_PATTERN
+        ),
         Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => format!(" required minlength=\"{min}\""),
         _ => String::new(),
     };
@@ -231,7 +240,7 @@ fn control(
     // it, so the whole of it stays in view. A field's own rule says which:
     // one that allows more than `ONE_LINE` characters. The page's look
     // sizes the box to its text, and the page script sends on Enter.
-    let long = matches!(rule, Some(corvid_ast::Refinement::LenBetween { max, .. }) if *max > ONE_LINE);
+    let long = rule.and_then(corvid_ast::Refinement::length_bounds).is_some_and(|(_, max)| max > ONE_LINE);
     let text = |html: &mut String, held: Option<&str>| {
         if long {
             // The line end after the tag is dropped by a browser; without
@@ -360,11 +369,12 @@ fn collect_browser_fields(
                 let (schema, initial) = match value {
                     Value::String(s) => {
                         let mut schema = json!({"type":"string"});
-                        if let Some(corvid_ast::Refinement::LenBetween { min, max }) =
-                            field.refinement
-                        {
+                        if let Some((min, max)) = field.refinement.as_ref().and_then(corvid_ast::Refinement::length_bounds) {
                             schema["minLength"] = json!(min);
                             schema["maxLength"] = json!(max);
+                        }
+                        if field.refinement.as_ref().is_some_and(corvid_ast::Refinement::refuses_blank) {
+                            schema["pattern"] = json!(corvid_ast::NOT_BLANK_PATTERN);
                         }
                         (schema, json!(s.as_ref()))
                     }

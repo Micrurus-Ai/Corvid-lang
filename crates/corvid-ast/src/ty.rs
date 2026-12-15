@@ -354,6 +354,14 @@ mod refinement_words_tests {
         assert_eq!(words(Refinement::LenBetween { min: 1, max: 80 }, Measured::Characters), some("text of 1 to 80 characters"));
         assert_eq!(words(Refinement::LenBetween { min: 0, max: 1 }, Measured::Characters), some("text of at most 1 character"));
         assert_eq!(words(Refinement::LenBetween { min: 6, max: 6 }, Measured::Characters), some("text of exactly 6 characters"));
+        // Text that is not blank, alone and joined to a length.
+        assert_eq!(words(Refinement::NotBlank { length: None }, Measured::Characters), some("text that is not blank"));
+        assert_eq!(words(Refinement::NotBlank { length: Some((1, 80)) }, Measured::Characters), some("text of 1 to 80 characters that is not blank"));
+        assert_eq!(words(Refinement::NotBlank { length: None }, Measured::Items), None);
+        assert!(Refinement::LenBetween { min: 1, max: 80 }.admits_text("   "), "a length counts a space");
+        assert!(!Refinement::NotBlank { length: Some((1, 80)) }.admits_text("   ") && !Refinement::NotBlank { length: None }.admits_text(" 	
+"));
+        assert!(Refinement::NotBlank { length: Some((1, 80)) }.admits_text(" x ") && !Refinement::NotBlank { length: Some((1, 2)) }.admits_text("xyz"));
         assert_eq!(words(Refinement::LenBetween { min: 1, max: 2 }, Measured::Items), some("a list of 1 to 2 items"));
         assert_eq!(words(Refinement::LenBetween { min: 1, max: 1 }, Measured::Items), some("a list of exactly 1 item"));
         // A range that does not measure the value has no words.
@@ -437,6 +445,16 @@ pub enum Refinement {
     Between { min: i64, max: i64 },
     /// `where len_between(min, max)` — inclusive String char-count range.
     LenBetween { min: u64, max: u64 },
+    /// `where not_blank`: text with at least one character that is not
+    /// white space. `where len_between(min, max) and not_blank` joins it
+    /// to a length range, kept here as `length`
+    /// (`docs/proposals/text-that-is-not-blank.md`). A length range counts
+    /// a space as a character, so three spaces pass `len_between(1, 80)`;
+    /// this is the rule that refuses them.
+    NotBlank {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<(u64, u64)>,
+    },
     /// `where valid_sku` / `where valid_sku else "Use SKU-123456"`: a
     /// calc that takes the value and returns `Bool` (calc refinements,
     /// `docs/proposals/calc-refinements.md`).
@@ -447,6 +465,13 @@ pub enum Refinement {
     /// unchecked. What can run it asks [`Refinement::calc`] first.
     Calc(CalcRule),
 }
+
+/// Text that is not blank, as a pattern a schema or a browser can hold:
+/// it is found in any text that has a character other than white space.
+/// The one copy: the contract, the assistant's schema and a form's own
+/// check are all written from it, and `Refinement::admits_text` is what
+/// the server decides by.
+pub const NOT_BLANK_PATTERN: &str = r"\S";
 
 /// What a refinement measures on the value it refines: an `Int` itself,
 /// a `String`'s characters or a `List`'s items.
@@ -479,6 +504,8 @@ impl Refinement {
         match self {
             Self::Between { min, max } => format!("between({min}, {max})"),
             Self::LenBetween { min, max } => format!("len_between({min}, {max})"),
+            Self::NotBlank { length: None } => "not_blank".into(),
+            Self::NotBlank { length: Some((min, max)) } => format!("len_between({min}, {max}) and not_blank"),
             Self::Calc(rule) => rule.name.clone(),
         }
     }
@@ -504,7 +531,11 @@ impl Refinement {
             (Self::Between { min, max }, Measured::Number) => Some(format!("a number between {min} and {max}")),
             (Self::LenBetween { min, max }, Measured::Items) => Some(format!("a list of {}", range(*min, *max, "item", "items"))),
             (Self::LenBetween { min, max }, Measured::Characters) => Some(format!("text of {}", range(*min, *max, "character", "characters"))),
-            (Self::Between { .. }, _) | (Self::LenBetween { .. }, Measured::Number) | (Self::Calc(_), _) => None,
+            (Self::NotBlank { length: None }, Measured::Characters) => Some("text that is not blank".into()),
+            (Self::NotBlank { length: Some((min, max)) }, Measured::Characters) => {
+                Some(format!("text of {} that is not blank", range(*min, *max, "character", "characters")))
+            }
+            (Self::Between { .. }, _) | (Self::LenBetween { .. }, Measured::Number) | (Self::NotBlank { .. }, _) | (Self::Calc(_), _) => None,
         }
     }
 
@@ -513,7 +544,7 @@ impl Refinement {
     pub fn int_bounds(&self) -> Option<(i64, i64)> {
         match self {
             Self::Between { min, max } => Some((*min, *max)),
-            Self::LenBetween { .. } | Self::Calc(_) => None,
+            Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
         }
     }
 
@@ -521,6 +552,7 @@ impl Refinement {
     pub fn length_bounds(&self) -> Option<(u64, u64)> {
         match self {
             Self::LenBetween { min, max } => Some((*min, *max)),
+            Self::NotBlank { length } => *length,
             Self::Between { .. } | Self::Calc(_) => None,
         }
     }
@@ -529,7 +561,7 @@ impl Refinement {
     pub fn calc(&self) -> Option<&CalcRule> {
         match self {
             Self::Calc(rule) => Some(rule),
-            Self::Between { .. } | Self::LenBetween { .. } => None,
+            Self::Between { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } => None,
         }
     }
 
@@ -539,21 +571,30 @@ impl Refinement {
     pub fn admits_int(&self, value: i64) -> bool {
         match self {
             Self::Between { min, max } => (*min..=*max).contains(&value),
-            Self::LenBetween { .. } => true,
+            Self::LenBetween { .. } | Self::NotBlank { .. } => true,
             Self::Calc(_) => false,
         }
     }
 
     /// Whether a `String` satisfies this refinement, counting characters.
+    /// Text that must not be blank also holds a character that is not
+    /// white space.
     pub fn admits_text(&self, value: &str) -> bool {
-        self.admits_length(value.chars().count() as u64)
+        self.admits_length(value.chars().count() as u64) && (!self.refuses_blank() || !value.trim().is_empty())
+    }
+
+    /// Whether this refinement refuses text of only white space.
+    pub fn refuses_blank(&self) -> bool {
+        matches!(self, Self::NotBlank { .. })
     }
 
     /// Whether something of `length` (a `String`'s characters, a `List`'s
     /// items) satisfies this refinement: the one length rule both share.
     pub fn admits_length(&self, length: u64) -> bool {
         match self {
-            Self::LenBetween { min, max } => (*min..=*max).contains(&length),
+            Self::LenBetween { min, max } | Self::NotBlank { length: Some((min, max)) } => (*min..=*max).contains(&length),
+            // Text that is not blank holds a character at least.
+            Self::NotBlank { length: None } => length >= 1,
             Self::Between { .. } => true,
             Self::Calc(_) => false,
         }

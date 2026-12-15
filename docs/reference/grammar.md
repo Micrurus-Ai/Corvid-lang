@@ -137,11 +137,19 @@ field_list        ::= IDENT ':' type_ref refinement? (',' IDENT ':' type_ref ref
 # decoded: `between` an `Int` field's value, `len_between` a `String`'s
 # characters or a `List`'s items, both inclusive. It works the same on a record field
 # and a variant's payload field: `ColumnFull(limit: Int where between(1, 50))`.
+# `not_blank` is text with at least one character that is not white
+# space: a length counts a space as a character, so three spaces pass
+# `len_between(1, 80)`. It stands alone or is joined to a length with
+# `and`, in either order: `len_between(1, 80) and not_blank`. That is
+# the one pair of rules that can be joined today; any other is refused.
 # A calc that takes the value and returns `Bool` refines a field too:
 # `sku: String where valid_sku else "Use the format SKU-123456"`. The text
 # after `else` is what a person is told when a value is refused.
-refinement        ::= 'where' ('between' | 'len_between') '(' INT ',' INT ')'
+refinement        ::= 'where' 'between' '(' INT ',' INT ')'
+                    | 'where' length ('and' 'not_blank')?
+                    | 'where' 'not_blank' ('and' length)?
                     | 'where' IDENT ('else' STRING)?
+length            ::= 'len_between' '(' INT ',' INT ')'
 
 # Aliases are TRANSPARENT: `type CustomerId = String` makes
 # `CustomerId` the same type as `String` everywhere (no newtype

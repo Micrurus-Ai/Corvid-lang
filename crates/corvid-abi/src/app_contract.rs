@@ -457,6 +457,9 @@ pub struct ContractBounds {
     pub min_length: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_length: Option<u64>,
+    /// A pattern the text must contain, for `not_blank`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
 }
 
 impl ContractBounds {
@@ -467,6 +470,14 @@ impl ContractBounds {
             Some(Refinement::LenBetween { min, max }) => {
                 Self { min_length: Some(*min), max_length: Some(*max), ..Self::default() }
             }
+            // Text that is not blank holds a character at least, whatever
+            // its length range says, and one that is not white space.
+            Some(Refinement::NotBlank { length }) => Self {
+                min_length: Some(length.map_or(1, |(min, _)| min.max(1))),
+                max_length: length.map(|(_, max)| max),
+                pattern: Some(corvid_ast::NOT_BLANK_PATTERN.to_string()),
+                ..Self::default()
+            },
             // A calc rule states no bounds a schema can carry. The server
             // holds the rule; the contract names it and its message in
             // slice 3 of calc refinements.
