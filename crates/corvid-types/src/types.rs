@@ -545,7 +545,10 @@ impl Type {
             Type::Nothing => "Nothing".into(),
             Type::Struct(id) => struct_name(*id).unwrap_or_else(|| "struct".into()),
             Type::ImportedStruct(imported) => imported.name.clone(),
-            Type::Function { .. } => "function".into(),
+            // As the source writes it: `(String, Int) -> View`.
+            Type::Function { params, ret, .. } => {
+                format!("({}) -> {}", params.iter().map(name).collect::<Vec<_>>().join(", "), name(ret))
+            }
             Type::Tensor { element, shape } => corvid_models::tensor_type_text(*element, shape),
             Type::List(inner) => format!("List<{}>", name(inner)),
             Type::Map(k, v) => format!("Map<{}, {}>", name(k), name(v)),
