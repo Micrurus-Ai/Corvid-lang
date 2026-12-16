@@ -9,6 +9,8 @@
 pub const LOOK_NAME: &str = "page-look.css";
 /// The stylesheet.
 pub const LOOK_CSS: &str = include_str!("page-look.css");
+/// The address every Corvid server sends the stylesheet at.
+pub const LOOK_PATH: &str = "/target/wasm/page-look.css";
 /// The element that links a page to the stylesheet.
 pub const LOOK_LINK: &str = r#"<link rel="stylesheet" data-corvid-look href="/target/wasm/page-look.css">"#;
 
@@ -27,5 +29,16 @@ pub fn with_look(document: &mut String) {
     }
     if let Some(end) = document.find("</head>") {
         document.insert_str(end, LOOK_LINK);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_link_names_the_address_the_stylesheet_is_sent_at() {
+        assert!(LOOK_LINK.contains(&format!("href=\"{LOOK_PATH}\"")), "{LOOK_LINK}");
+        assert!(LOOK_PATH.ends_with(&format!("/{LOOK_NAME}")), "{LOOK_PATH}");
     }
 }
