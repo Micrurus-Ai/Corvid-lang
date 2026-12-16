@@ -31,6 +31,7 @@ pub mod exact_columns;
 mod indexes;
 mod migration;
 mod pool;
+mod presence;
 mod postgres;
 mod nearest;
 mod query;
@@ -54,6 +55,7 @@ pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, Near
 pub use nearest::{cosine_similarity, rank_nearest};
 pub use schema::{column_kind, create_table_sql, create_table_sql_on, is_sealed_column, untainted, ColumnKind, TableSchema};
 pub use postgres::{connection_config, VerifiedTls};
+pub use presence::TablePresence;
 use recorded::{call_name, json_row, row_json, value_json};
 use schema::{create_table_named, quote};
 
