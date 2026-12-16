@@ -107,11 +107,13 @@ async fn the_json_path_stores_and_reads_what_the_interpreter_does() {
             let stored = runtime.table_get(&target, vec![DbValue::Integer(number)]).await.expect("the database answers").expect("the row is there");
 
             // Reading: the JSON path gives the row the program got.
-            let read = json_from_row(&declared, stored.clone()).unwrap_or_else(|e| panic!("{agent} reads as JSON on {on}: {e}"));
+            // A failure names the agent and the engine and stops there: what a
+            // row holds does not belong in a test's output.
+            let Ok(read) = json_from_row(&declared, stored.clone()) else { panic!("{agent}'s row did not read as JSON on {on}") };
             assert_eq!(read, as_the_program_got_it, "{agent} read through JSON on {on}");
 
             // Writing: the JSON path would store what the interpreter stored.
-            let written = row_from_json(&declared, &as_the_program_got_it).unwrap_or_else(|e| panic!("{agent} writes from JSON on {on}: {e}"));
+            let Ok(written) = row_from_json(&declared, &as_the_program_got_it) else { panic!("{agent}'s row was not written from JSON on {on}") };
             assert_eq!(written, as_stored_from_json(&stored), "{agent} written from JSON on {on}");
         }
     }
