@@ -222,6 +222,9 @@ struct Resolver {
     /// Route-local side-table (slice 52a). Populated in
     /// `resolve_http_route_decl`.
     route_locals: HashMap<Span, RouteLocals>,
+    /// Whether the body being resolved is a route's. Only read to word
+    /// the error for `actor` where nobody is signed in.
+    in_route: bool,
 }
 
 impl Resolver {
@@ -238,6 +241,7 @@ impl Resolver {
             variant_owners: HashMap::new(),
             imported_variants: HashMap::new(),
             route_locals: HashMap::new(),
+            in_route: false,
         }
     }
 
@@ -916,7 +920,9 @@ impl Resolver {
         // Slice 52a: expose the route's request-local ids so IR lowering
         // can build a synthetic handler agent the runtime executes.
         self.route_locals.insert(route.span, route_locals);
+        self.in_route = true;
         self.resolve_block(&route.body);
+        self.in_route = false;
         self.pop_scope();
     }
 
@@ -1542,10 +1548,15 @@ impl Resolver {
             self.bindings.insert(id.span, b);
             return;
         }
-        self.errors.push(ResolveError {
-            kind: ResolveErrorKind::UndefinedName(id.name.clone()),
-            span: id.span,
-        });
+        // `actor` is a name Corvid gives a route that `requires` a
+        // signed-in person. Used anywhere else it is not a misspelling,
+        // and the message says where the person is.
+        let kind = if id.name == "actor" {
+            ResolveErrorKind::NoSignedInPerson { in_route: self.in_route }
+        } else {
+            ResolveErrorKind::UndefinedName(id.name.clone())
+        };
+        self.errors.push(ResolveError { kind, span: id.span });
     }
 
     // ---------------- scope helpers ----------------
