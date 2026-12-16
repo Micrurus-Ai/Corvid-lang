@@ -39,6 +39,22 @@ corvid test
 
 A failed comparison prints both sides under the assertion (`left:` and `right:`), for `==`, `!=` and the orderings. Write one `assert` per comparison: a combined `assert a == b and c` reports only that it was false.
 
+**Setup comes before the first `assert`.** Once a test has asserted something, every line after it must be an assertion too. This test is refused:
+
+```corvid-fragment
+test doubles:
+    first = double(2)
+    assert first == 4
+    second = double(3)      # refused: a line of setup after an assertion
+    assert second == 6
+```
+
+```text
+[E0060] error: every line after the first `assert` of this test must be an assertion, and setup between assertions is not supported yet; move this line above the first `assert`, or start another test
+```
+
+Do either of the two things it says: move `second = double(3)` above the first `assert`, or put the second check in a test of its own. The same holds for an `eval`. Setup between assertions is not built yet; it is listed in [what works today](../reference/what-works-today.md).
+
 ## Fixtures
 
 Fixtures are typed: a parameter list and a return type, called like

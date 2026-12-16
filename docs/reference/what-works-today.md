@@ -32,6 +32,7 @@ The [launch check](../proposals/launch-check.md) reads this page and fails when 
 | Replaying a recorded run without calling the model | Works | interpreter and native | `crates/corvid-cli/tests/offline_ai.rs::recorded_tool_conversation_and_source_mock_run_offline` |
 | A server built into one native program | Works for the routes native code can run; a route it cannot run is refused at build, by name | `corvid build` | `crates/corvid-cli/tests/native_routes.rs::the_built_server_answers_every_request_as_corvid_serve_does`; `crates/corvid-cli/tests/native_routes.rs::a_route_native_code_cannot_run_yet_is_refused_at_build_by_name` |
 | Sign-in, approvals and actions in a native server | Not yet | nowhere | not built: in progress as the native-callers work on the roadmap |
+| A line of setup between two assertions of one `test` or `eval` | Not yet; the compiler refuses it and says to move the line up or start another test | nowhere | `crates/corvid-syntax/tests/setup_comes_before_the_first_assert.rs::a_line_of_setup_after_an_assertion_is_refused_with_what_to_do` |
 | Corvid compiled for the browser: components, canvas drawing, offline editing | Preview | the browser, as WebAssembly | `crates/corvid-cli/tests/build_wasm.rs::cli_build_wasm_emits_module_loader_types_and_manifest` |
 
 ## What this means for an application like the starter board
