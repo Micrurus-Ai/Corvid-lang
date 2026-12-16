@@ -43,6 +43,12 @@ fn the_commands_the_missing_table_message_gives_work_as_written() {
     let plan = corvid(&project, &["migrate", "plan"]);
     assert!(plan.status.success(), "{}", said(&plan));
     assert!(project.join("migrations/001_create_ticket.sql").is_file(), "{}", said(&plan));
+    // The file is committed, so it names its source by its place in the
+    // project and never by where the project is on this machine.
+    let planned = std::fs::read_to_string(project.join("migrations/001_create_ticket.sql")).unwrap();
+    let first = planned.lines().next().unwrap();
+    assert!(first.contains("from src/main.cor."), "{first}");
+    assert!(!first.contains(tmp.path().to_str().unwrap()), "{first}");
 
     let up = corvid(&project, &["migrate", "up", "--details"]);
     assert!(up.status.success(), "{}", said(&up));
