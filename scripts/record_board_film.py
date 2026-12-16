@@ -100,9 +100,9 @@ body{font-family:Inter,system-ui,sans-serif;color:#ffffff;-webkit-font-smoothing
 #said b{font-weight:500;color:#ffffff}
 #camera{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
 #window{width:1480px;border-radius:14px;overflow:hidden;background:#0f0f0f;
-  box-shadow:0 0 0 1px rgba(255,255,255,.13),0 44px 90px rgba(0,0,0,.7)}
-#bar{height:44px;background:#161616;display:flex;align-items:center;gap:8px;padding:0 16px;box-sizing:border-box;border-bottom:1px solid rgba(255,255,255,.08)}
-#bar i{width:12px;height:12px;border-radius:50%;background:#333333;display:block}
+  box-shadow:0 0 0 1.5px rgba(255,255,255,.36),0 44px 90px rgba(0,0,0,.7)}
+#bar{height:44px;background:#1d1d1d;display:flex;align-items:center;gap:8px;padding:0 16px;box-sizing:border-box;border-bottom:1px solid rgba(255,255,255,.16)}
+#bar i{width:12px;height:12px;border-radius:50%;background:#4a4a4a;display:block}
 #bar span{margin:0 auto;transform:translateX(-30px);font:500 13px Inter,sans-serif;color:#8a8a8a;background:#0a0a0a;border-radius:7px;padding:5px 64px}
 #app{display:block;border:0;width:1480px;height:960px;background:#0a0a0a}
 #code{position:absolute;left:0;top:44px;width:1480px;height:960px;background:#0f0f0f;color:#ededed;box-sizing:border-box;padding:34px 56px;
