@@ -95,9 +95,9 @@ A unit test of the form's page (`browser_form.rs::a_typed_error_is_visible_and_e
 
 ## Slices
 
-1. The rule in `corvid-runtime`, `corvid serve` answering with it, the test, and the list above filled in. Approved 2026-12-16. **Until slice 3, a built server still answers `200`:** the change runs on `corvid serve`, and native is open.
+1. The rule in `corvid-runtime`, `corvid serve` answering with it, the test, and the list above filled in. Approved 2026-12-16. Built together with slice 3: the tests that compare the two servers refused one half without the other.
 2. The generated clients and the OpenAPI document.
-3. A built server, with the test that runs both. With the session that owns the native servers.
+3. A built server, with the test that runs both. **Done in the same pull request as slice 1 (2026-12-17), by the session that owns the native servers:** the code generator reads each action's status from the same function and the built server answers with it. `422` is held on both servers by three cases. `409` from a built server is not tested yet: native code refuses a conflict in an action's return type until that lands, and the case is added then.
 
 ## Out of scope
 

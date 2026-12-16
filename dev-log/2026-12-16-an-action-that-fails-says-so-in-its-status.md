@@ -10,4 +10,4 @@
 
 **Not tested.** Every test of the command and the driver in one run (the disk filled; CI runs them). A conflict from a real table through HTTP: the rule is held by type in a unit test. A browser driving a form whose action returns an error. The generated clients and OpenAPI, which are the next slice.
 
-**Both tiers.** Runs on the interpreter (`corvid serve`); native is open. A built server answers a returned error with `200` until it calls the same rule, which is slice 3, with the session that owns the native servers.
+**Both tiers.** Runs on `corvid serve` and on a built server, with the same status from the same function; the built server's half is in the same pull request (see the dev-log entry of 2026-12-17). The tests that compare the two servers failed when only `corvid serve` had changed, which is how the two halves came to land together. `409` from a built server waits for native code to accept a conflict in an action's return type.
