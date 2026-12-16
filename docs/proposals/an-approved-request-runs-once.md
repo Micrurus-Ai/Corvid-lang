@@ -42,11 +42,15 @@ The person decides, with the fact in front of them. Corvid does not guess.
 
 ### How a server knows another is gone
 
-Each server takes a name at start, made at random, and holds a lock on a file of that name under the data directory for as long as it lives. The operating system releases the lock when the process ends, however it ends. A decision in progress whose server's lock can be taken belongs to a server that is gone.
+Whoever decides is a **decider**: a value the caller makes and passes to the store. It takes a name at random and holds a lock on a file of that name under the data directory for as long as it lives. `corvid serve` makes one at start and keeps it. A built server, which runs one process per request, makes one in the process that decides, so a runner that is killed leaves a decision that reads as interrupted, which is true. A decider that ends cleanly removes its file.
+
+Whether a decider is alive is a function of the data directory and the name, callable from any process. The operating system releases the lock when the process ends, however it ends. A decision in progress whose server's lock can be taken belongs to a server that is gone.
 
 This is how held uploads already tell a live server's directory from a dead one's (`held_upload.rs`). The lock is lifted into one small module that both use, so there is one implementation.
 
 A decision in progress whose server is alive is answered as today: `409 decision_in_progress`.
+
+The two refusals, `decision_in_progress` and `decision_interrupted`, are written once in the runtime beside the reviewer's other refusals, for both servers.
 
 A row carrying this server's own name that this server is not deciding (it failed to give the row back, for example the store refused the write) is treated as interrupted too. The server's in-memory note of what it is deciding stays, for this one purpose.
 

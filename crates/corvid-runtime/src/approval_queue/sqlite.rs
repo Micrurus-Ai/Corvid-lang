@@ -90,6 +90,7 @@ impl ApprovalQueueRuntime {
                 );",
             )
             .map_err(sqlite_error)?;
+        self.conn.lock().unwrap().execute_batch(super::decision_in_progress::TABLE).map_err(sqlite_error)?;
         self.add_exact_cost_columns()
     }
 
