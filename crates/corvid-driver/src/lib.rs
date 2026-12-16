@@ -205,6 +205,18 @@ pub async fn run_with_runtime(
     run_ir_with_runtime(&ir, agent, args, runtime).await
 }
 
+/// The agents a person wrote in the program's own file, in order: not
+/// those of an imported module (`std:ui` alone has about two hundred), and
+/// not the ones the compiler makes for a route or a `live` declaration.
+/// These are the names a message offers; any agent can still be named.
+fn own_agents(ir: &IrFile) -> Vec<String> {
+    ir.agents
+        .iter()
+        .filter(|agent| !ir.agent_sources.contains_key(&agent.name) && !corvid_ir::lower::is_synthetic_agent_name(&agent.name))
+        .map(|agent| agent.name.clone())
+        .collect()
+}
+
 /// Like `run_with_runtime`, but takes already-lowered IR. Useful for
 /// embedding hosts that compile once and run many times.
 pub async fn run_ir_with_runtime(
@@ -219,10 +231,7 @@ pub async fn run_ir_with_runtime(
     let chosen_name = match agent {
         Some(name) => {
             if !ir.agents.iter().any(|a| a.name == name) {
-                return Err(RunError::UnknownAgent {
-                    name: name.to_string(),
-                    available: ir.agents.iter().map(|a| a.name.clone()).collect(),
-                });
+                return Err(RunError::UnknownAgent { name: name.to_string(), available: own_agents(ir) });
             }
             name.to_string()
         }
@@ -234,9 +243,7 @@ pub async fn run_ir_with_runtime(
                 if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
                     main.name.clone()
                 } else {
-                    return Err(RunError::AmbiguousAgent {
-                        available: ir.agents.iter().map(|a| a.name.clone()).collect(),
-                    });
+                    return Err(RunError::AmbiguousAgent { available: own_agents(ir), has_server: !ir.servers.is_empty() });
                 }
             }
         }
