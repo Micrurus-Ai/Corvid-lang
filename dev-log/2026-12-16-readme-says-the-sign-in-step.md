@@ -9,3 +9,5 @@
 **Not tested.** The steps by hand in a browser after the change; the wording is taken from what `corvid new board` prints and what the tester did.
 
 **Added the same day.** A second tester read "the whole file is 250 lines" and found 300 in the file `corvid new board` wrote. The 250 counts lines that are not blank or comments, as the comparison's script does; the README now says so in both places, with the 300.
+
+**Added from a fourth tester's report.** Three more sentences that were not true: the testing chapter showed `corvid test --filter refund`, a flag that does not exist (running one test by name is filed, not built); a second line of the browser chapter said to import `std/ui`; and the authentication guide's table called CSRF protection out of scope, while the server enforces it and the guarantee registry lists it as checked at run time.
