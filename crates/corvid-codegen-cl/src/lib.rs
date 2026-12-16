@@ -61,6 +61,7 @@ pub use assignment::{native_indexed_assignment, native_list_append, native_local
 pub use lowering::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod failure_record;
+mod imported_record;
 mod json_error_record;
 mod response_record;
 mod route_parameter_record;
@@ -200,6 +201,10 @@ fn compile_object(
     // reads as one.
     let caller_params = route_parameter_record::caller_parameters(ir);
     let mut ir = ir.clone();
+    // A record named from an imported file becomes the record it is in the
+    // merged program, first, so every pass and every lowering below reads
+    // one spelling of a record.
+    imported_record::represent_imported_records_as_records(&mut ir);
     json_error_record::represent_json_error_as_record(&mut ir);
     // `Response<Body>` becomes a record per body type, after `JsonError`
     // so a body holding one already names its record (native dispatch N4).
