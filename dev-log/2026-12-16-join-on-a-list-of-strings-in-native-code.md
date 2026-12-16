@@ -9,7 +9,7 @@
 
 **Not a design choice.** `join` is a commodity method with one meaning. Only a list of strings is native here; `join` is declared on no other list.
 
-**Found and listed.** With `join` in, `std:ui` is refused next for a `match` on a `Result` in `recover_view`. Native code runs no `match` expression on a `Result` yet, and that refusal does not say which pattern it met. Both are on the roadmap item, by name.
+**Found and listed.** With `join` in, `std:ui` is refused next in `recover_view`, for a `match` on a `Result` whose `Err` arm calls a function value. Native code runs a `match` on a `Result`; it does not run that arm, because its function values are only of the shape `(Int, ...) -> Int` or `-> Bool`, and this one takes a `String` and gives a record. The refusal names neither the arm nor the call. Both are on the roadmap item. (This entry first said native code runs no `match` on a `Result`, which was wrong; corrected the same day.)
 
 **Tested.** `a_list_of_strings_joins_with_its_separator` (`crates/corvid-codegen-cl/tests/parity/string.rs`) runs five programs on both tiers: three pieces, an empty separator, one piece, no pieces and a separator of several bytes, and a list built at run time and joined twice. It failed before ("`join` on `List<String>` in native code" not supported) and passes after.
 
