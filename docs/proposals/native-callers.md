@@ -165,7 +165,7 @@ A built server refuses a program with `@approval` at build. Its design:
 **Across the tiers.** The backend holds one queue and one held format. The interface's approver page reads it (under serve today, a built server when its pages are built). An assistant with a grant that calls an approval-gated action is answered `202` like a person, and its person or a reviewer decides; an assistant is never a reviewer, because the reviewer check accepts a session only.
 
 **Found, and filed.**
-- [ ] Two server processes on one data directory can each start a decision on the same approval: the claim is per process, in both servers. The queue's transition refuses the second record, but the held request may have run twice. Stronger: a claim in the approval store, with an owner and an expiry.
+- [ ] Two server processes on one data directory can each start a decision on the same approval: the claim is per process, in both servers. The queue's transition refuses the second record, but the held request may have run twice. Stronger: a claim taken in the approval store, in the transaction that reads the approval as pending, naming its owner; a claim whose owner died is shown as interrupted, never silently released. Issue #666.
 
 ## Not in scope
 
