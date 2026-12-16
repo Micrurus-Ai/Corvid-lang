@@ -105,7 +105,7 @@ pub(super) async fn answer_action(
             _ => {
                 return (
                     StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({ "error": "not_granted", "detail": format!("the grant does not cover `{}`", endpoint.name) })),
+                    Json(refusals::not_granted(&endpoint.name)),
                 )
                     .into_response();
             }

@@ -55,6 +55,9 @@ pub struct RunnerAction {
     pub params: Vec<(String, Option<QueryFieldShape>)>,
     /// The fields of the whole input's record, read from a form.
     pub record: Vec<(String, Option<QueryFieldShape>)>,
+    /// How the source offers the action to assistants, when it does: a
+    /// grant calls it only at `allow`.
+    pub assistants: Option<corvid_ast::AssistantMode>,
 }
 
 /// A route's `requires`, as the runner checks it.
@@ -194,6 +197,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             whole: whole.is_some(),
             params: inputs.iter().map(|param| (param.name.clone(), query_field_shape(&param.ty, plain))).collect(),
             record,
+            assistants: action.assistants.as_ref().map(|line| line.mode),
         }),
     })
 }
@@ -307,7 +311,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentit
                 },
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
-                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record) })
+                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants })
                 }),
             })
         })

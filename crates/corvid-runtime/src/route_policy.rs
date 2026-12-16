@@ -137,12 +137,47 @@ pub fn lacks_authority(action: &str, caller: &str, missing: &str) -> String {
     format!("action `{action}` requires {missing}, which caller `{caller}` does not hold")
 }
 
-/// A session caller, checked against `policy`:
+/// Who a session belongs to, for a request by `method`: steps 1 and 2 of
+/// every check that begins with a signed-in person.
 /// 1. the session cookie resolves, which checks expiry, revocation and the
 ///    person's tenant;
 /// 2. a state-changing `method` carries a matching CSRF double-submit
-///    token;
-/// 3. and 4. as [`authorize_actor`].
+///    token.
+///
+/// A route's `requires` and an approval's reviewer check both begin here,
+/// so a rule added to these steps reaches both. A refusal is audited under
+/// `route_path` and `summary`, which say what was being asked for.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_session(
+    auth: &SessionAuthRuntime,
+    csrf_secret: &[u8],
+    method: &str,
+    route_path: &str,
+    summary: &str,
+    credentials: SessionCredentials<'_>,
+    trace: &str,
+    at: u64,
+) -> Result<AuthActor, PolicyRefusal> {
+    let deny_401 = || {
+        let _ = auth.record_authorization_decision(route_path, None, None, summary, false, trace);
+        PolicyRefusal::UNAUTHENTICATED
+    };
+    let Some(token) = credentials.session else { return Err(deny_401()) };
+    let actor = match auth.resolve_session_cookie(token, trace, at) {
+        Ok(resolution) => resolution.actor,
+        Err(_) => return Err(deny_401()),
+    };
+    if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
+        && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
+    {
+        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, false, trace);
+        return Err(PolicyRefusal::CSRF_FAILED);
+    }
+    Ok(actor)
+}
+
+/// A session caller, checked against `policy`: steps 1 and 2 as
+/// [`verify_session`], then 3 and 4 as [`authorize_actor`].
 #[allow(clippy::too_many_arguments)]
 pub fn enforce_session(
     auth: &SessionAuthRuntime,
@@ -156,21 +191,7 @@ pub fn enforce_session(
     at: u64,
 ) -> Result<AuthorizedCaller, PolicyRefusal> {
     let summary = requirement_summary(policy);
-    let deny_401 = || {
-        let _ = auth.record_authorization_decision(route_path, None, None, &summary, false, trace);
-        PolicyRefusal::UNAUTHENTICATED
-    };
-    let Some(token) = credentials.session else { return Err(deny_401()) };
-    let actor = match auth.resolve_session_cookie(token, trace, at) {
-        Ok(resolution) => resolution.actor,
-        Err(_) => return Err(deny_401()),
-    };
-    if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
-        && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
-    {
-        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), &summary, false, trace);
-        return Err(PolicyRefusal::CSRF_FAILED);
-    }
+    let actor = verify_session(auth, csrf_secret, method, route_path, &summary, credentials, trace, at)?;
     authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace)
 }
 

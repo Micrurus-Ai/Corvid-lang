@@ -12,7 +12,6 @@ use corvid_driver::run_ir_with_runtime;
 use corvid_runtime::approval_authorization::ApprovalActorContext;
 
 use super::caller::{authorize_stored_actor, cookie_value, enforce_route_policy};
-use super::plain_answers::auth_error;
 use super::public_failure::{log_failure, public_failure};
 use super::reply::{approved_answer, reply_encoding};
 use super::{
@@ -20,23 +19,12 @@ use super::{
     held_requests, ServeState,
 };
 
-/// The permission a reviewer must hold to decide an approval (slice
-/// 52f-4b). Declared like any other permission in the identity block's
-/// `roles:` — there is NO magic reviewer role, and no anonymous fallback.
-pub(super) const APPROVALS_DECIDE_PERMISSION: &str = "approvals.decide";
+pub(super) use corvid_runtime::approval_reviewer::APPROVALS_DECIDE_PERMISSION;
 
-/// Enforce that the caller may decide an approval (slice 52f-4b). Returns
-/// the verified reviewer actor + the still-pending approval record, or a
-/// short-circuit `Response`:
-/// - `404` unknown approval id, `409` already-decided;
-/// - `401` no / invalid / expired / revoked session (no `serve-reviewer`
-///   fallback — an unauthenticated caller can never decide);
-/// - `403` CSRF failure, missing `approvals.decide` permission,
-///   cross-tenant approval, or self-approval (separation of duties).
-///
-/// Every outcome is recorded as a redacted `route.authz` audit event; the
-/// durable decision record itself is written by the queue transition the
-/// caller runs next.
+/// The verified reviewer of approval `id` and its still-pending record, or
+/// the answer to a caller who may not decide it. The decision and every
+/// answer are `corvid_runtime::approval_reviewer`'s; this reads the
+/// request's credentials for it, as `authorized_caller` does for a route.
 fn enforce_approval_reviewer(
     state: &ServeState,
     id: &str,
@@ -44,142 +32,23 @@ fn enforce_approval_reviewer(
     headers: &axum::http::HeaderMap,
 ) -> Result<(corvid_runtime::AuthActor, corvid_runtime::approval_queue::ApprovalQueueRecord), Response>
 {
-    use corvid_runtime::{
-        authorize_route, verify_csrf_double_submit, CsrfRequestMethod, RouteAuthzOutcome,
-        RoutePolicyRequirement,
-    };
+    use corvid_runtime::approval_reviewer::{reviewer_of, SignIn};
+    use corvid_runtime::route_policy::{SessionCredentials, CSRF_COOKIE, CSRF_HEADER};
 
-    // 404 / 409 first — an unknown or already-decided id needs no auth.
-    let record = match state.approval_queue.get(id) {
-        Ok(Some(record)) if record.status == "pending" => record,
-        Ok(Some(record)) => {
-            return Err((
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({
-                    "error": "approval_already_decided",
-                    "id": id,
-                    "status": record.status,
-                })),
-            )
-                .into_response());
-        }
-        Ok(None) => {
-            return Err((
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "error": "approval_not_found", "id": id })),
-            )
-                .into_response());
-        }
-        Err(e) => {
-            return Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "approval_queue_get_failed", "detail": e.to_string() })),
-            )
-                .into_response());
-        }
+    let ctx = state.auth_context.as_ref();
+    let sign_in = ctx.map(|ctx| SignIn { auth: &ctx.auth, role_permissions: &ctx.role_permissions, csrf_secret: &ctx.csrf_secret });
+    let session = ctx.and_then(|ctx| cookie_value(headers, &ctx.cookie.name));
+    let csrf_cookie = cookie_value(headers, CSRF_COOKIE);
+    let credentials = SessionCredentials {
+        session: session.as_deref(),
+        csrf_cookie: csrf_cookie.as_deref(),
+        csrf_header: headers.get(CSRF_HEADER).and_then(|value| value.to_str().ok()),
     };
-
-    // Authentication is mandatory — no identity block means no way to
-    // authenticate a reviewer, so no one may decide.
-    let Some(ctx) = &state.auth_context else {
-        return Err(auth_error(
-            StatusCode::UNAUTHORIZED,
-            "approval decisions require an authenticated reviewer",
-        ));
-    };
-    let route = format!("POST /__approvals/{id}");
-    let summary = format!("permission:{APPROVALS_DECIDE_PERMISSION}");
     let trace = format!("approval-authz-{}", crate::serve_auth::pkce::random_token());
-    let at = epoch_ms();
-    let deny_401 = || -> Response {
-        let _ = ctx
-            .auth
-            .record_authorization_decision(&route, None, None, &summary, false, &trace);
-        auth_error(StatusCode::UNAUTHORIZED, "authentication required")
-    };
-
-    // 1. Session.
-    let Some(token) = cookie_value(headers, &ctx.cookie.name) else {
-        return Err(deny_401());
-    };
-    let resolution = match ctx.auth.resolve_session_cookie(&token, &trace, at) {
-        Ok(resolution) => resolution,
-        Err(_) => return Err(deny_401()),
-    };
-    let actor = resolution.actor;
-    let deny_403 = |reason: &str| -> Response {
-        let _ = ctx.auth.record_authorization_decision(
-            &route,
-            Some(&actor.id),
-            Some(&actor.tenant_id),
-            &summary,
-            false,
-            &trace,
-        );
-        auth_error(StatusCode::FORBIDDEN, reason)
-    };
-
-    // 2. CSRF double-submit (approve/deny are mutations).
-    if CsrfRequestMethod::classify(method.as_str()) == CsrfRequestMethod::StateChanging {
-        let csrf_cookie = cookie_value(headers, "corvid_csrf");
-        let csrf_header = headers
-            .get("x-csrf-token")
-            .and_then(|value| value.to_str().ok());
-        if verify_csrf_double_submit(
-            CsrfRequestMethod::StateChanging,
-            csrf_header,
-            csrf_cookie.as_deref(),
-            &ctx.csrf_secret,
-        )
-        .is_err()
-        {
-            // Recorded as every other refusal here is; the answer adds what to do.
-            let _ = deny_403("csrf validation failed");
-            let body = serde_json::json!({ "error": "csrf validation failed", "detail": corvid_runtime::route_policy::CSRF_HOW_TO_SEND });
-            return Err((StatusCode::FORBIDDEN, [(axum::http::header::CONTENT_TYPE, "application/json")], body.to_string()).into_response());
-        }
-    }
-
-    // 3. Same-tenant reviewer.
-    if actor.tenant_id != record.tenant_id {
-        return Err(deny_403("cross-tenant approval"));
-    }
-
-    // 4. The route's source-declared reviewer role AND the ordinary
-    // `approvals.decide` permission. The old implementation checked
-    // only the permission and later copied `record.required_role` into
-    // the transition context, effectively fabricating role membership.
-    let roles = match ctx.auth.actor_roles(&actor.id) {
-        Ok(roles) => roles,
-        Err(_) => return Err(deny_403("authorization failed")),
-    };
-    if !roles.iter().any(|role| role == &record.required_role) {
-        return Err(deny_403("reviewer lacks the approval's required role"));
-    }
-    let requirement = RoutePolicyRequirement {
-        authenticated: true,
-        roles: Vec::new(),
-        permissions: vec![APPROVALS_DECIDE_PERMISSION.to_string()],
-    };
-    if let RouteAuthzOutcome::Denied(_) = authorize_route(&roles, &ctx.role_permissions, &requirement)
-    {
-        return Err(deny_403("reviewer lacks the approvals.decide permission"));
-    }
-
-    // 5. Separation of duties — a requester cannot approve their own request.
-    if actor.id == record.requester_actor_id {
-        return Err(deny_403("a requester cannot decide their own approval"));
-    }
-
-    let _ = ctx.auth.record_authorization_decision(
-        &route,
-        Some(&actor.id),
-        Some(&actor.tenant_id),
-        &summary,
-        true,
-        &trace,
-    );
-    Ok((actor, record))
+    reviewer_of(&state.approval_queue, sign_in, id, method.as_str(), credentials, &trace, epoch_ms()).map_err(|refusal| {
+        let status = StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::FORBIDDEN);
+        (status, [(axum::http::header::CONTENT_TYPE, "application/json")], refusal.public_json().to_string()).into_response()
+    })
 }
 
 /// Authenticate an approval-control-plane read. The authority is the

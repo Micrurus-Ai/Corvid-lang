@@ -17,9 +17,14 @@
 //!   (`activity.sqlite` under `CORVID_SERVE_DATA_DIR`), from its request to
 //!   how it ended, and the person reads it at `GET /__activity`
 //!   (`crate::activity_feed`).
+//! - An assistant presenting a person's grant (`Authorization: Bearer`) is
+//!   checked by the grant, through the check `corvid serve` makes
+//!   (`route_policy::enforce_grant`), and its call is recorded as the
+//!   assistant's.
 //! - What a built server does not do yet is refused by name before the
-//!   action runs: a grant's bearer token, a run receipt (`Prefer:
-//!   respond-async`), and a page in answer to a browser's form.
+//!   action runs: a grant that needs the person's confirmation, a run
+//!   receipt (`Prefer: respond-async`), and a page in answer to a browser's
+//!   form.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -32,8 +37,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::route_runner_exports::{
-    answer_envelope, answer_policy_refusal, answer_refused, authorize, bad_request, form_pairs, print_answer, request, stop, text_record, text_value,
-    Credentials, PolicyEntry, QueryField, RouteTable,
+    answer_envelope, answer_policy_refusal, answer_refused, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
+    session_store, stop, text_record, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
 };
 use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 
@@ -54,6 +59,9 @@ pub(super) struct ActionEntry {
     /// The fields of the whole input's record, read from a form.
     #[serde(default)]
     record: Vec<TextParam>,
+    /// How the source offers the action to assistants, when it does.
+    #[serde(default)]
+    assistants: Option<corvid_ast::AssistantMode>,
 }
 
 /// A parameter or field by name, with how it is written as text; `None`
@@ -73,9 +81,9 @@ struct CallHead {
     content_type: Option<String>,
     #[serde(default)]
     accept: Option<String>,
-    /// Whether the call carries an `Authorization: Bearer` token, a grant.
+    /// The `Authorization: Bearer` token the call carries, a person's grant.
     #[serde(default)]
-    bearer: bool,
+    bearer: Option<String>,
     /// Whether the call asks for a run receipt (`Prefer: respond-async`).
     #[serde(default)]
     respond_async: bool,
@@ -97,9 +105,16 @@ pub(super) struct ActionCall {
     head: CallHead,
     media: Media,
     body: Vec<u8>,
+    /// The grant the call was admitted under: its id and its label.
+    grant: Option<(String, String)>,
 }
 
 impl ActionCall {
+    /// Whether the call presents a grant in place of a session.
+    pub(super) fn presents_grant(&self) -> bool {
+        self.head.bearer.is_some()
+    }
+
     /// The credentials the action's `requires` is checked with. A form
     /// carries its CSRF token in the reserved field when it sets no header.
     pub(super) fn credentials(&self) -> Credentials {
@@ -152,15 +167,41 @@ pub(super) fn read_call() -> ActionCall {
         "application/x-www-form-urlencoded" => Media::Form,
         _ => Media::Other,
     };
-    if head.bearer {
-        not_built("grants_not_built", "an assistant's grant calls an action under `corvid serve` only for now; a built server runs an action for a signed-in person");
-    }
     let wants_page = media == Media::Form
         && head.accept.as_deref().is_some_and(|accept| accept.split(',').any(|part| part.trim().starts_with("text/html")));
     if wants_page {
         not_built("page_answers_not_built", "a built server answers an action with JSON; a browser's form is answered with a page under `corvid serve` only for now");
     }
-    ActionCall { head, media, body }
+    ActionCall { head, media, body, grant: None }
+}
+
+/// Admit an assistant presenting a person's grant, as `corvid serve` does.
+/// The call runs only where the grant, the source and the person all
+/// agree: the grant is live and names the action at `allow`, the source
+/// offers it with `assistants: allow`, and the person may call it now, read
+/// fresh. The caller is that person.
+pub(super) fn admit_grant(table: &RouteTable, entry: &ActionEntry, policy: Option<&PolicyEntry>, label: &str, call: &mut ActionCall) -> crate::route_policy::AuthorizedCaller {
+    use corvid_ast::AssistantMode;
+    use crate::DelegationMode;
+    let token = call.head.bearer.clone().unwrap_or_default();
+    // A program that signs no one in has no person a grant could act for.
+    let Some(identity) = &table.identity else { answer_policy_refusal(crate::route_policy::PolicyRefusal::UNAUTHENTICATED) };
+    let policy = policy.map(PolicyEntry::as_ir).unwrap_or(corvid_ir::IrRoutePolicy { authenticated: false, roles: Vec::new(), permissions: Vec::new() });
+    let route_path = label.split_once(' ').map_or(label, |(_, path)| path);
+    let (caller, grant) = crate::route_policy::enforce_grant(&session_store(), &identity.role_permissions, &policy, route_path, &token, authorization_trace, now_ms())
+        .unwrap_or_else(|refusal| answer_policy_refusal(refusal));
+    match (grant.mode_for(&entry.name), entry.assistants) {
+        (Some(DelegationMode::Allow), Some(AssistantMode::Allow)) => {}
+        // `corvid serve` asks the person through `/mcp`, which a built
+        // server does not serve yet.
+        (Some(_), Some(_)) => not_built(
+            "confirmations_not_built",
+            &format!("`{}` needs the person's confirmation for this grant, which is asked for under `corvid serve` only for now", entry.name),
+        ),
+        _ => answer_envelope(403, refusals::not_granted(&entry.name)),
+    }
+    call.grant = Some((grant.id, grant.label));
+    caller
 }
 
 /// Refuse what `corvid serve` does and a built server does not yet, as
@@ -267,10 +308,6 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
 /// The call's entry in the activity store, while the run has not ended it.
 static ACTIVITY: Mutex<Option<(ActivityStore, String)>> = Mutex::new(None);
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as u64).unwrap_or(0)
-}
-
 /// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`.
 fn activity_store() -> Result<ActivityStore, String> {
     let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).ok_or("CORVID_SERVE_DATA_DIR is not set")?;
@@ -303,7 +340,10 @@ pub extern "C" fn corvid_action_begin() -> i64 {
                     tenant_id: caller.actor.tenant_id.clone(),
                     actor_id: caller.actor.id.clone(),
                     action: entry.name.clone(),
-                    requested_by: RequestedBy::Person,
+                    requested_by: match &call.grant {
+                        Some((id, label)) => RequestedBy::Assistant { delegation: Some(id.clone()), label: Some(label.clone()) },
+                        None => RequestedBy::Person,
+                    },
                     inputs: Value::Object(inputs),
                     requested_ms: now_ms(),
                 })
@@ -320,15 +360,19 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         }
     }
     if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
-        runtime.emit_host_event(
-            "action",
-            json!({
-                "action": entry.name,
-                "actor": request.caller.as_ref().map(|caller| caller.actor.id.clone()),
-                "tenant": request.caller.as_ref().map(|caller| caller.actor.tenant_id.clone()),
-                "surface": "http",
-            }),
-        );
+        let mut event = json!({
+            "action": entry.name,
+            "actor": request.caller.as_ref().map(|caller| caller.actor.id.clone()),
+            "tenant": request.caller.as_ref().map(|caller| caller.actor.tenant_id.clone()),
+            "surface": "http",
+        });
+        if let Some((id, label)) = &call.grant {
+            event["surface"] = json!("assistant");
+            event["mode"] = json!("allow");
+            event["delegation"] = json!(id);
+            event["label"] = json!(label);
+        }
+        runtime.emit_host_event("action", event);
     }
     0
 }
