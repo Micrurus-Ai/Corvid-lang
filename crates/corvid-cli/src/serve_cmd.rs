@@ -672,6 +672,7 @@ pub(crate) fn cmd_serve(
             Some(dir) => corvid_runtime::approval_decider::ApprovalDecider::open(dir),
             None => corvid_runtime::approval_decider::ApprovalDecider::alone(),
         }
+        .map(Arc::new)
         .map_err(|why| anyhow::anyhow!("cannot name this server for approval decisions: {why}"))?,
         approvals_dir: data_dir.clone(),
         action_runs: Arc::default(),

@@ -68,7 +68,7 @@ pub(super) struct ServeState {
     pub(super) decision_claims: Arc<decision_claims::DecisionClaims>,
     /// Who this server is when it begins a decision in the approval
     /// queue's store, which other servers on the same data directory read.
-    pub(super) decider: corvid_runtime::approval_decider::ApprovalDecider,
+    pub(super) decider: Arc<corvid_runtime::approval_decider::ApprovalDecider>,
     /// The data directory the approval queue is kept in, where another
     /// server's decider is found alive or gone; `None` for a queue in
     /// this process's memory.
