@@ -341,7 +341,11 @@ pub(super) fn lower_expr(
         IrExprKind::ParallelFor { .. } => super::parallel::lower_fan_out(
             builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
         ),
-        IrExprKind::Lambda { .. } | IrExprKind::Decl { .. } if crate::native_callback_type(&expr.ty) =>
+        // A named function of any type native code passes; a lambda of the
+        // integer shape only, until lambdas are widened.
+        IrExprKind::Decl { .. } if crate::native_function_type(&expr.ty, NativeTypeQuestion::Lowering) =>
+            callback::create(builder, expr, env, func_ids_by_def, module, runtime),
+        IrExprKind::Lambda { .. } if crate::native_callback_type(&expr.ty) =>
             callback::create(builder, expr, env, func_ids_by_def, module, runtime),
         IrExprKind::Lambda { .. } => Err(CodegenError::not_supported(
             "lambdas run on the interpreter only",
@@ -1302,7 +1306,7 @@ pub(super) fn lower_expr(
             IrCallKind::Model { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::TranscribeHosted { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
-            IrCallKind::ClosureLocal { local_id, signature } if crate::native_callback_type(signature) => {
+            IrCallKind::ClosureLocal { local_id, signature } if crate::native_function_type(signature, NativeTypeQuestion::Lowering) => {
                 // In a library the call is hoisted and tested (LF-4b); its
                 // mark is this call's, not a later operation's.
                 runtime.outage_checked.set(false);
@@ -1312,10 +1316,15 @@ pub(super) fn lower_expr(
                 for arg in args {
                     operands.push(lower_expr(builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?);
                 }
-                let sig = builder.import_signature(callback::signature(module, args.len(), cl_type_for(&expr.ty, expr.span)?));
+                // Each counted argument is given to the code behind the
+                // value, which releases it; none is released here.
+                let sig = builder.import_signature(callback::signature(module, signature, expr.span)?);
                 let address = builder.ins().load(I64, MemFlags::trusted(), handle, 0);
                 let call = builder.ins().call_indirect(sig, address, &operands);
-                Ok(builder.inst_results(call)[0])
+                Ok(match builder.inst_results(call).first() {
+                    Some(result) => *result,
+                    None => builder.ins().iconst(I64, 0),
+                })
             }
             IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                 return Err(CodegenError::not_supported(

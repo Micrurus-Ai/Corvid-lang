@@ -62,7 +62,7 @@ corvid serve --dev-sign-in
 
 Open http://127.0.0.1:8080. On the sign-in page, type any name and tick `editor`, and the board is there.
 
-**No API key needed.** New projects run on recorded AI answers until you plug in a real model. When you do, set one key: Corvid calls Claude, OpenAI and Gemini, a local model through Ollama or loaded from a file, and any server that speaks OpenAI's API.
+**Starts with no API key.** A new project's AI step is answered from recorded answers, so it runs the same for everyone, offline. For answers to anything a person types, name a model: one on your own computer through Ollama, with no key (`corvid new` names it for you when Ollama is running), or Claude, OpenAI, Gemini, a model loaded from a file, or any server that speaks OpenAI's API.
 
 **The smallest program** is one command more:
 
