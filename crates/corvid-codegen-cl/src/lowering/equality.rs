@@ -83,7 +83,7 @@ impl LayoutTable<'_, '_> {
             Type::Map(_, value) if crate::native_string_map(ty) => {
                 (Layout::StringMap, vec![value.as_ref().clone()])
             }
-            Type::Function { .. } if crate::native_callback_type(ty) => (Layout::Identity, vec![]),
+            Type::Function { .. } if crate::native_function_type(ty, crate::NativeTypeQuestion::Lowering) => (Layout::Identity, vec![]),
             _ => {
                 return Err(CodegenError::not_supported(
                     format!("native equality for {}", ty.display_name()),
