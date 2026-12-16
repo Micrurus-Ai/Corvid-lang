@@ -20,6 +20,8 @@ HTTP/1.1 200 OK
 {"err":"a loan is 30 days at most"}
 ```
 
+(The program and the answer above are a sketch written for this page and were not run; the body is shown in short. The status is what the server gives: the code that answers an action marks a returned `Err` and sends it as an ordinary answer.)
+
 A program calling it has to read the body to learn that it failed. `fetch` reports success. A retry rule, a monitor and a log line that go by the status all record a success. The same server already answers `409` when a durable run is retried while running, `400` for a body that does not fit and `403` for a caller who may not: only the action's own "no" is a `200`.
 
 A person using a form is told properly today: the page shows the error. This is about every other caller.
