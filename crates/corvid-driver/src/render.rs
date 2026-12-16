@@ -150,13 +150,42 @@ pub enum Severity {
 /// the headline short and put detail on the label and help lines.
 fn short_headline(msg: &str) -> String {
     if msg.contains("type mismatch") { return msg.to_owned(); }
-    // Strip anything after a colon so the headline stays tight.
-    if let Some(idx) = msg.find(':') {
-        if idx < 80 {
-            return msg[..idx].to_string();
+    // Strip anything after a colon so the headline stays tight. A colon
+    // inside backticks is code the message quotes, not the end of a
+    // clause: "found `:`, expected `requires` ..." was cut to "found `".
+    let mut in_code = false;
+    let clause_ends = msg.char_indices().find_map(|(at, c)| {
+        if c == '`' {
+            in_code = !in_code;
+        }
+        (c == ':' && !in_code).then_some(at)
+    });
+    if let Some(idx) = clause_ends {
+        let headline = &msg[..idx];
+        // A headline that is only a name ("`Claim.insert`") says nothing
+        // by itself; the whole message is shown.
+        if idx < 80 && headline.trim().contains(' ') {
+            return headline.to_string();
         }
     }
     msg.to_string()
+}
+
+#[cfg(test)]
+mod headline_tests {
+    use super::short_headline;
+
+    #[test]
+    fn a_headline_ends_at_the_first_colon_outside_quoted_code() {
+        assert_eq!(short_headline("undefined name `actor`: not declared in this scope"), "undefined name `actor`");
+        // The colon here is the code the message quotes.
+        let quoted = "found `:`, expected `requires` naming who may call the action: `requires anyone` or `requires authenticated`";
+        assert_eq!(short_headline(quoted), "found `:`, expected `requires` naming who may call the action");
+        // A name alone is not a headline.
+        let named = "`Claim.insert`: the table numbers its own rows, so a row is added without one";
+        assert_eq!(short_headline(named), named);
+        assert_eq!(short_headline("no colon at all"), "no colon at all");
+    }
 }
 
 /// The part of `msg` the headline dropped, when the label does not show
