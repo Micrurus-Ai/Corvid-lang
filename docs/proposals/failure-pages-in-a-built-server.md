@@ -57,9 +57,11 @@ A person submits the form with `people` empty or `0`. Under both servers they se
 ## Slices
 
 - [x] **One copy of the browser's answers.** Done 2026-12-16. `browser_answers` and `page_look` in the runtime; `browser_form.rs`, `own_origin.rs` and `browser_asset.rs` adapt. Serve's page tests pass with no test changed.
-- [ ] **A built server gives them.** The runner's mode, the server's call, and `501 page_answers_not_built` removed for an action's form. `serve_failure_pages` runs against both servers.
+- [x] **A built server gives them.** Done 2026-12-16. The runner's mode (`CORVID_BROWSER_ANSWER`), the server's layer that asks it, and `501 page_answers_not_built` removed for an action's form. The server sends the stylesheet the pages link. `a_browser_is_answered_alike_by_both_servers` sends the requests of `serve_failure_pages`, and an action's form, to both servers and compares each answer whole.
 
 ## Out of scope
+
+- A page the program itself answers (an `html` route) is sent by a built server as the handler wrote it. `corvid serve` adds Corvid's look and the values the page declares (`ui.accent`, `ui.corners`, `ui.typeface`) to a page that brings no styling of its own. Filed: [backend and AI roadmap](../backend-ai-roadmap.md), "A built server's own pages carry no look".
 
 - The approver's page (`/__approvals` for a browser) in a built server: it comes with approvals there ([native callers](native-callers.md)), on top of this.
 - Pages a program's own `form_for` and `button_for` render after a post: refused at build today, by name, and they stay so here.

@@ -105,6 +105,10 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
+    let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
+    // Corvid's look for a page, sent at the address every built-in page links.
+    let look_path = format!("{:?}", corvid_runtime::page_look::LOOK_PATH);
+    let look_css = format!("{:?}", corvid_runtime::page_look::LOOK_CSS);
     let feed_cache_control = format!("{:?}", corvid_runtime::activity_feed::CACHE_CONTROL);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
@@ -168,6 +172,13 @@ const ANSWER_LINE: &str = {answer_line};
 // The line on the runner's standard error that names an action call's entry
 // in the activity store, which this server ends when it stops the run.
 const ACTIVITY_LINE: &str = {activity_line};
+// The line on the runner's standard error that says an action's answer is a
+// declared error it returned.
+const RETURNED_ERROR_LINE: &str = {returned_error_line};
+// Corvid's look for a page: where every built-in page links it, and the
+// stylesheet (`corvid_runtime::page_look`).
+const LOOK_PATH: &str = {look_path};
+const LOOK_CSS: &str = {look_css};
 // What every answer of the person's activity feed is sent with.
 const FEED_CACHE_CONTROL: &str = {feed_cache_control};
 // A failure's public answer is a fixed sentence (the mapping in
@@ -263,8 +274,10 @@ async fn main() -> std::io::Result<()> {{
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
         .route("/__ops", get(ops_show))
+        .route(LOOK_PATH, get(page_look))
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
+        .layer(middleware::from_fn(browser_pages))
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
@@ -277,6 +290,125 @@ async fn main() -> std::io::Result<()> {{
         .await
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err.to_string()))?;
     Ok(())
+}}
+
+/// Corvid's look, which every page this server makes itself links.
+async fn page_look() -> Response {{
+    ([(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")], LOOK_CSS).into_response()
+}}
+
+/// The action a request called, and whether its answer is a declared error
+/// the action returned, carried on the response for [`browser_pages`].
+#[derive(Clone)]
+struct AnsweredAction {{
+    name: String,
+    returned_error: bool,
+}}
+
+/// A browser's answer as the runner prints it
+/// (`corvid_runtime::browser_answers::BrowserAnswer`).
+#[derive(serde::Deserialize)]
+struct BrowserEnvelope {{
+    status: u16,
+    location: Option<String>,
+    page: Option<String>,
+}}
+
+/// A person's browser is answered with a page, as under `corvid serve`: a
+/// failure as a small page saying what the JSON said, where to sign in when
+/// nobody is signed in, and, for a form posted to an action, the way back
+/// or what happened. This server holds no page of its own: it asks the
+/// runner, which answers from `corvid_runtime::browser_answers`, and sends
+/// its own answer unchanged when the runner says to or cannot be asked.
+/// Only a request that lists `text/html` and did not simply succeed starts
+/// that second run.
+async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Response {{
+    // A first look only; the runner decides whether a page was asked for.
+    let lists_html = request.headers().get_all("accept").iter().filter_map(|value| value.to_str().ok()).any(|value| value.contains("text/html"));
+    if ROUTES.is_empty() || !lists_html {{
+        return next.run(request).await;
+    }}
+    // Read whole before the answer is awaited, so no borrow of the request
+    // is held across it.
+    let (method, path, accept, content_type, referer, host) = {{
+        let first = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+        // A header sent more than once is not read, as `corvid serve` reads
+        // the two that say where the request came from.
+        let only = |name: &str| {{
+            let mut values = request.headers().get_all(name).iter();
+            let value = values.next()?.to_str().ok()?;
+            values.next().is_none().then(|| value.to_string())
+        }};
+        (request.method().as_str().to_string(), request.uri().path().to_string(), first("accept"), first("content-type"), only("referer"), only("host"))
+    }};
+    let response = next.run(request).await;
+    let status = response.status().as_u16();
+    let action = response.extensions().get::<AnsweredAction>().cloned();
+    if action.is_none() && status < 400 {{
+        return response;
+    }}
+    let (parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {{
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }};
+    let request_id = parts.headers.get("x-corvid-request-id").and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
+    let answer_content_type = parts.headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_string);
+    let asked = serde_json::json!({{
+        "method": method,
+        "accept": accept,
+        "content_type": content_type,
+        "referer": referer,
+        "host": host,
+        "status": status,
+        "answer_content_type": answer_content_type,
+        "body": String::from_utf8_lossy(&bytes),
+        "action": action.as_ref().map(|action| action.name.as_str()),
+        "returned_error": action.as_ref().is_some_and(|action| action.returned_error),
+    }});
+    let payload = format!("{{asked}}\n").into_bytes();
+    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), Run::Browser(payload))).await {{
+        Ok(output) => output,
+        Err(err) => Err(HandlerError::Spawn(err.to_string())),
+    }};
+    let answer = match output {{
+        Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<BrowserEnvelope>(out.stdout.trim()).map(Some).map_err(|error| error.to_string()),
+        Ok(out) if out.status_success => Ok(None),
+        Ok(out) => Err(out.stderr.trim().to_string()),
+        Err(HandlerError::TimedOut(_)) => Err("the runner did not answer in time".to_string()),
+        Err(HandlerError::Spawn(err)) => Err(err),
+    }};
+    let answer = match answer {{
+        Ok(Some(answer)) => answer,
+        Ok(None) => return Response::from_parts(parts, axum::body::Body::from(bytes)),
+        Err(reason) => {{
+            // The answer the request already had is still true; it is sent,
+            // and the operator is told why no page was.
+            log_failure(&request_id, &method, &path, "browser_answer_failed", &reason);
+            return Response::from_parts(parts, axum::body::Body::from(bytes));
+        }}
+    }};
+    let status = StatusCode::from_u16(answer.status).unwrap_or(parts.status);
+    // The request's line in the log names the first answer's status; when
+    // the browser is sent another (back to its page, or to sign in), the
+    // log says that too.
+    if status != parts.status {{
+        eprintln!("{{{{\"event\":\"corvid.server.browser_answer\",\"request_id\":{{}},\"status\":{{}}}}}}", json_string(&request_id), status.as_u16());
+    }}
+    let mut response = match answer.page {{
+        Some(page) => (status, axum::response::Html(page)).into_response(),
+        None => status.into_response(),
+    }};
+    // What the first answer carried besides its body (the request's id, the
+    // run it names, a cookie) stays.
+    for (name, value) in &parts.headers {{
+        if name != axum::http::header::CONTENT_TYPE && name != axum::http::header::CONTENT_LENGTH {{
+            response.headers_mut().append(name.clone(), value.clone());
+        }}
+    }}
+    if let Some(location) = answer.location.and_then(|location| HeaderValue::from_str(&location).ok()) {{
+        response.headers_mut().insert(axum::http::header::LOCATION, location);
+    }}
+    response
 }}
 
 async fn backend_middleware(
@@ -640,6 +772,8 @@ async fn handle_app(
         }}
     }};
     let page = matched.as_ref().is_some_and(|(index, _)| ROUTES[*index].2);
+    // The action the request calls, when its entry is one.
+    let action = matched.as_ref().filter(|(index, _)| ROUTES[*index].3 == "action").and_then(|(index, _)| ROUTES[*index].1.strip_prefix("/actions/")).map(str::to_string);
     let body_kind = matched.as_ref().map_or("", |(index, _)| ROUTES[*index].3);
     if body_kind == "form" {{
         let media_type = request
@@ -686,7 +820,6 @@ async fn handle_app(
                 "cookie": header("cookie"),
                 "csrf_header": header("x-csrf-token"),
                 "content_type": header("content-type"),
-                "accept": header("accept"),
                 // A grant is one `Authorization` header, as `corvid serve` reads it.
                 "bearer": header("authorization")
                     .filter(|_| request_headers.get_all("authorization").iter().count() == 1)
@@ -721,6 +854,7 @@ async fn handle_app(
         Err(HandlerError::TimedOut(run)) => run.clone(),
         Err(HandlerError::Spawn(_)) => None,
     }};
+    let returned_error = matches!(&output, Ok(out) if out.returned_error);
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
@@ -783,6 +917,9 @@ async fn handle_app(
     }};
     if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
         response.headers_mut().insert("corvid-run", value);
+    }}
+    if let Some(name) = action {{
+        response.extensions_mut().insert(AnsweredAction {{ name, returned_error }});
     }}
     response
 }}
@@ -1217,6 +1354,9 @@ struct HandlerOutput {{
     /// The id of the run the route runner recorded, from its first line on
     /// standard error.
     run: Option<String>,
+    /// Whether the runner said its answer is a declared error an action
+    /// returned.
+    returned_error: bool,
 }}
 
 /// The run id a route runner announced on `stderr`, and the rest of what it
@@ -1301,13 +1441,15 @@ enum HandlerError {{
 type MatchedRequest = (usize, String, String, Option<Vec<u8>>);
 
 /// What one run of the handler serves: the program's entry agent (a
-/// program with no routes), a matched route or action, or a sign-in or
-/// activity feed request, handed over on standard input.
+/// program with no routes), a matched route or action, or a sign-in, an
+/// activity feed request or the question of what a browser is answered,
+/// handed over on standard input.
 enum Run {{
     Entry,
     Route(MatchedRequest),
     SignIn(Vec<u8>),
     Feed(Vec<u8>),
+    Browser(Vec<u8>),
 }}
 
 /// End the activity entry `id` of an action call whose run this server
@@ -1346,6 +1488,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
             command.env("CORVID_ACTIVITY_FEED", "1").stdin(Stdio::piped());
             body = Some(request);
         }}
+        Run::Browser(request) => {{
+            command.env("CORVID_BROWSER_ANSWER", "1").stdin(Stdio::piped());
+            body = Some(request);
+        }}
         Run::Entry => {{
             command.stdin(Stdio::null());
         }}
@@ -1366,6 +1512,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let answered = Arc::new(Mutex::new(None::<usize>));
     // The activity entry of the action call this run serves, once named.
     let activity = Arc::new(Mutex::new(None::<String>));
+    let returned_error = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stdout_reader = {{
         let seen = stdout_seen.clone();
         let mut pipe = child.stdout.take();
@@ -1383,12 +1530,17 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         let seen = stderr_seen.clone();
         let answered = answered.clone();
         let activity = activity.clone();
+        let returned_error = returned_error.clone();
         let pipe = child.stderr.take();
         std::thread::spawn(move || {{
             let Some(pipe) = pipe else {{ return }};
             for line in std::io::BufRead::lines(std::io::BufReader::new(pipe)).map_while(Result::ok) {{
                 if let Some(id) = line.strip_prefix(ACTIVITY_LINE) {{
                     *activity.lock().unwrap() = Some(id.trim().to_string());
+                    continue;
+                }}
+                if line.trim_end() == RETURNED_ERROR_LINE {{
+                    returned_error.store(true, Ordering::Release);
                     continue;
                 }}
                 match line.strip_prefix(ANSWER_LINE).and_then(|length| length.trim().parse::<usize>().ok()) {{
@@ -1423,6 +1575,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                     stdout,
                     stderr,
                     run,
+                    returned_error: returned_error.load(Ordering::Acquire),
                 }});
             }}
             Ok(None) => {{
@@ -1445,7 +1598,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                         // server.
                         finish_after_answer(ending);
                     }}
-                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run }});
+                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: returned_error.load(Ordering::Acquire) }});
                 }}
                 if started.elapsed() >= timeout {{
                     let _ = child.kill();
