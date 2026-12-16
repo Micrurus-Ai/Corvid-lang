@@ -88,11 +88,20 @@ pub(super) fn create(
             })?;
             captures.retain(|(id, _)| !params.iter().any(|p| p.local_id == *id));
             let mut locals = HashMap::new();
-            for (param, arg) in params.iter().zip(&arguments[1..]) {
+            // Each counted argument was given to this function. The body
+            // takes a reference of its own for every read, so the one
+            // given is released when the body is done, or skipped.
+            let mut given = Vec::new();
+            for ((param, ty), arg) in params.iter().zip(types).zip(&arguments[1..]) {
+                let layout = cl_type_for(ty, expr.span)?;
                 let var = Variable::from_u32(locals.len() as u32);
-                inner.declare_var(var, I64);
+                inner.declare_var(var, layout);
                 inner.def_var(var, *arg);
-                locals.insert(param.local_id, (var, I64));
+                locals.insert(param.local_id, (var, layout));
+                if is_refcounted_type(ty) {
+                    inner.declare_value_needs_stack_map(*arg);
+                    given.push(*arg);
+                }
             }
             for (index, (id, ty)) in captures.iter().enumerate() {
                 let layout = cl_type_for(ty, expr.span)?;
@@ -124,11 +133,18 @@ pub(super) fn create(
                 inner.ins().brif(held, skip, &[], run, &[]);
                 inner.switch_to_block(skip);
                 inner.seal_block(skip);
-                let zero = match cl_type_for(ret, expr.span)? {
-                    F64 => inner.ins().f64const(0.0),
-                    other => inner.ins().iconst(other, 0),
-                };
-                inner.ins().return_(&[zero]);
+                for value in &given {
+                    emit_release(&mut inner, module, runtime, *value);
+                }
+                if matches!(**ret, Type::Nothing) {
+                    inner.ins().return_(&[]);
+                } else {
+                    let zero = match cl_type_for(ret, expr.span)? {
+                        F64 => inner.ins().f64const(0.0),
+                        other => inner.ins().iconst(other, 0),
+                    };
+                    inner.ins().return_(&[zero]);
+                }
                 inner.switch_to_block(run);
                 inner.seal_block(run);
             }
@@ -149,7 +165,11 @@ pub(super) fn create(
                 runtime,
             );
             runtime.in_match_operand.set(enclosing);
-            Some(value?)
+            let value = value?;
+            for value in &given {
+                emit_release(&mut inner, module, runtime, *value);
+            }
+            (!matches!(**ret, Type::Nothing)).then_some(value)
         }
         _ => unreachable!(),
     };
