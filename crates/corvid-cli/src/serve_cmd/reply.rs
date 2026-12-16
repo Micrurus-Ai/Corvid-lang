@@ -150,31 +150,16 @@ pub(super) fn finish(
         },
         Err(RunError::Interp(e)) => {
             if let Some(approval_id) = approval_queued_id(&e.kind) {
-                let approval_id = approval_id.to_string();
+                use corvid_runtime::approval_answers::{poll_address, queued};
                 return (
                     StatusCode::ACCEPTED,
-                    [(
-                        axum::http::header::LOCATION,
-                        format!("/__approvals/{approval_id}"),
-                    )],
-                    Json(serde_json::json!({
-                        "approval_id": approval_id,
-                        "status": "pending",
-                        "poll": format!("/__approvals/{approval_id}"),
-                        "detail": "this write is approval-gated; a pending approval has been queued. Poll the `poll` URL for the decision.",
-                    })),
+                    [(axum::http::header::LOCATION, poll_address(approval_id))],
+                    Json(queued(approval_id)),
                 )
                     .into_response();
             }
             if is_approval_denied(&e.kind) {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({
-                        "error": "approval_required",
-                        "detail": "this write is approval-gated and the approver denied it.",
-                    })),
-                )
-                    .into_response();
+                return (StatusCode::FORBIDDEN, Json(corvid_runtime::approval_answers::required())).into_response();
             }
             failure_response(&route, &RunError::Interp(e))
         }

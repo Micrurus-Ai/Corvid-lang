@@ -111,6 +111,73 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
         })
 }
 
+/// How an arm's pattern is written, for a message: `Err(...)`, `None`, `_`.
+fn pattern_words(pattern: &IrPattern) -> &'static str {
+    match pattern {
+        IrPattern::Wildcard => "_",
+        IrPattern::Bind { .. } => "a name",
+        IrPattern::None_ => "None",
+        IrPattern::Some_(_) => "Some(...)",
+        IrPattern::Ok_(_) => "Ok(...)",
+        IrPattern::Err_(_) => "Err(...)",
+        IrPattern::Literal(_) => "a literal",
+        IrPattern::Variant { .. } => "a variant",
+        _ => "a pattern",
+    }
+}
+
+/// What in `expr` an arm cannot hold, in words: the innermost such
+/// expression, so the message names the call and not the sum it sits in.
+/// `None` when the arm can hold all of it.
+fn unsupported_words(expr: &IrExpr) -> Option<&'static str> {
+    if operand_supported(expr) {
+        return None;
+    }
+    let mut inner = None;
+    corvid_ir::for_each_child_expr(expr, &mut |child| {
+        if inner.is_none() {
+            inner = unsupported_words(child);
+        }
+    });
+    Some(inner.unwrap_or_else(|| expression_words(expr)))
+}
+
+/// What that expression is, in the words its author would use.
+fn expression_words(expr: &IrExpr) -> &'static str {
+    use corvid_ir::IrCallKind;
+    match &expr.kind {
+        IrExprKind::Call { kind: IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. }, .. } => "calls a function passed as a value",
+        IrExprKind::Lambda { .. } => "writes a function in place",
+        IrExprKind::Call { .. } => "makes a call",
+        IrExprKind::BuiltinMethod { .. } => "calls a method",
+        IrExprKind::Match { .. } => "holds another `match`",
+        IrExprKind::List { .. } | IrExprKind::MapLiteral { .. } => "builds a list or a map",
+        IrExprKind::Literal(IrLiteral::Nothing) => "gives nothing",
+        _ => "holds an expression",
+    }
+}
+
+/// Why native code does not run this `match`, for the program's author,
+/// or `None` when [`supports_match`] takes it. It names the arm and what
+/// in it is not run, so the author knows which line to change. `subject`
+/// is the matched type as the program names it.
+pub fn why_not_native(ty: &Type, subject: &str, arms: &[IrMatchArm]) -> Option<String> {
+    if supports_match(ty, arms) {
+        return None;
+    }
+    for arm in arms {
+        let named = pattern_words(&arm.pattern);
+        if !pattern_supported(&arm.pattern) {
+            return Some(format!("a `match` on `{subject}` with an arm (`{named}`) whose pattern native code does not run yet"));
+        }
+        let held = arm.guard.as_ref().and_then(unsupported_words).map(|words| ("guard", words)).or_else(|| unsupported_words(&arm.body).map(|words| ("body", words)));
+        if let Some((part, words)) = held {
+            return Some(format!("a `match` on `{subject}` whose `{named}` arm {words} in its {part}, which native code does not run in a `match` arm yet"));
+        }
+    }
+    Some(format!("a `match` on `{subject}` is not one native code runs yet"))
+}
+
 /// Whether `p` binds `id`: the one rule, `IrPattern::binds`, which also
 /// sees `At` and `Record` patterns.
 pub(crate) fn pattern_binds(p: &IrPattern, id: corvid_resolve::LocalId) -> bool {
