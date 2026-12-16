@@ -36,7 +36,9 @@ pub enum RunError {
     /// The IR contains no agents.
     NoAgents,
     /// The caller didn't pick an agent and there are several to choose from.
-    AmbiguousAgent { available: Vec<String> },
+    /// `available` holds the program's own agents, and `has_server` says
+    /// the program declares a server, which `corvid serve` runs.
+    AmbiguousAgent { available: Vec<String>, has_server: bool },
     /// The named agent doesn't exist in the IR.
     UnknownAgent { name: String, available: Vec<String> },
     /// The caller asked for default args but the agent expects parameters.
@@ -55,11 +57,15 @@ impl fmt::Display for RunError {
             Self::Io { path, error } => write!(f, "cannot read `{}`: {}", path.display(), error),
             Self::Compile(d) => write!(f, "{} compile error(s)", d.len()),
             Self::NoAgents => write!(f, "no agents declared in this file"),
-            Self::AmbiguousAgent { available } => write!(
-                f,
-                "multiple agents declared; pick one with --agent. available: {}",
-                available.join(", ")
-            ),
+            Self::AmbiguousAgent { available, has_server } => {
+                let serve = if *has_server { "this program declares a server, and `corvid serve` runs it. " } else { "" };
+                if available.is_empty() {
+                    write!(f, "{serve}It has no agent of its own for `corvid run` to run")
+                } else {
+                    let run_one = if *has_server { "To run one agent by itself" } else { "this program has several agents and none is named `main`. To run one" };
+                    write!(f, "{serve}{run_one}, name it with `--agent`. Its agents: {}", available.join(", "))
+                }
+            }
             Self::UnknownAgent { name, available } => write!(
                 f,
                 "no agent named `{name}`. available: {}",
