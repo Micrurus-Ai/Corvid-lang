@@ -25,7 +25,14 @@ So the compiler writes each method out as the loop it is (`list_transform_loop.r
 
 The loop runs over a copy of the list taken before the first call. The interpreter's does (`items = list.iter_cloned()`), so a function that adds to the list it is mapping sees the list as it was, on both.
 
-The integer helpers stay for a list of numbers with an integer function. Whether the loop is as fast is not measured; until it is, both exist, and the roadmap item says so.
+The integer helpers stay for a list of numbers with an integer function, because the loop is slower there. Measured on 2026-12-16 on an Apple M3, with a release build of the compiler: one program that builds a list of 100,000 numbers and then, 300 times, maps it, filters the result and folds what is kept, each with an integer lambda. Built once as it is (the helpers) and once with the loop forced for the same calls by a switch that existed only for the measurement. Ten runs of each binary, wall-clock for the whole process:
+
+| Build | Fastest | Slowest |
+| --- | --- | --- |
+| Integer helpers | 0.07 s | 0.08 s |
+| Compiler-written loop | 0.16 s | 0.23 s |
+
+Both give the same answer. The loop takes about 2.3 times as long. What it does that the helpers do not: it copies the list before the first call, grows its result one item at a time, and calls a lifted lambda's body as a function of its own. None of these was measured apart. So the helpers are kept, with this number as the reason, and the roadmap item names the loop's cost as work to do: size the result once, skip the copy when the function cannot reach the list, and let the lifted body be inlined.
 
 ## Found on the way
 
@@ -37,5 +44,6 @@ The integer helpers stay for a list of numbers with an integer function. Whether
 - Four programs added to `crates/corvid-codegen-cl/tests/parity/function_values.rs`, each run on the interpreter and as a built binary, comparing the answer and the allocation count: `map` and `filter` on a list of text with a lambda that holds text; `map` on a list of records with a named function and with a lambda; `any`, `all` and `fold` on a list of text; all of them on an empty list.
 - The whole parity suite, 361 tests, passes on the default ownership path. On the older path 343 pass and the 18 that fail are the refusals above, none of them from this change.
 - `list_methods_with_a_function_on_a_list_of_text_are_native` in `crates/corvid-driver/src/native_ability.rs`.
+- The measurement above: ten runs of each of two binaries, on one machine, on one day.
 - One program run through `corvid run --target native` and `--target interp` by hand: `ada!bo!1` on both.
-- Not tested: a function that changes the list while it is mapped (the copy is there for it; no test holds it). A function that fails part way through a `map`. A list of `Float` or `Bool` with a function. Speed against the integer helpers.
+- Not tested: a function that changes the list while it is mapped (the copy is there for it; no test holds it). A function that fails part way through a `map`. A list of `Float` or `Bool` with a function.
