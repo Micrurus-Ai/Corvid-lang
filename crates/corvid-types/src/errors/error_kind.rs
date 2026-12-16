@@ -1574,8 +1574,9 @@ impl TypeErrorKind {
             Self::TableNumberedMisplaced { table, field, why } => {
                 format!("`numbered` on `{field}` of table `{table}`: {why}")
             }
-            Self::TableRowMadeTheOtherWay { table, written, why, .. } => {
-                format!("`{written}`: {why} `{table}`")
+            // `why` is a whole sentence that names the table.
+            Self::TableRowMadeTheOtherWay { written, why, .. } => {
+                format!("`{written}`: {why}")
             }
             Self::TableFieldReserved { table, field } => {
                 format!("table `{table}` declares `{field}`, which every row already carries")
