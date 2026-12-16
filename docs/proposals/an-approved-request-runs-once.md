@@ -1,6 +1,6 @@
 # An approved request runs once
 
-**Status:** decided 2026-12-16. Built in three slices, listed at the end. Market readiness item 148, issue [#666](https://github.com/Micrurus-Ai/Corvid-lang/issues/666).
+**Status:** decided 2026-12-16. Built in three slices, listed at the end; the first two are built, and the third (a person sees it) is open. Market readiness item 148, issue [#666](https://github.com/Micrurus-Ai/Corvid-lang/issues/666).
 
 ## The problem
 
