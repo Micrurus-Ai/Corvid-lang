@@ -11,6 +11,8 @@ shape, or invariant. Read top-to-bottom rarely.
   triple-quoted strings.
 - [Core semantics](core-semantics.md) — registry-derived spec.
 - [Functions](functions.md) — every builtin method and stdlib call.
+- [Rules a field can carry](field-rules.md) — `between`,
+  `len_between`, `not_blank` and a rule of your own.
 - [Text and encoding](text-and-encoding.md) — base64, hex and URL
   encoding, and UUIDs.
 - [Exact decimals](decimal.md) — the `Decimal` type for money and
