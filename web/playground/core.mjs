@@ -126,3 +126,63 @@ export function standing(example, text) {
   }
   return example ? `Your edit of "${example.title}". Corvid checks it; it is not run here.` : "Your program. Corvid checks it; it is not run here.";
 }
+
+/**
+ * The examples a visitor meets first, in order, each with the few words on
+ * its tab and two plain sentences about it. The catalog's own description
+ * of an example is written for someone who knows Corvid and runs to a long
+ * paragraph; these are for someone who does not. Each names an example by
+ * the catalog's name, and one the catalog does not have is left out.
+ */
+export const START_HERE = [
+  {
+    name: "a-small-application",
+    label: "A whole application",
+    note: "A task board in one file: a table, a model call that returns a typed list, and three routes. Break it, and Corvid points at every place that no longer fits.",
+  },
+  {
+    name: "tables",
+    label: "A table",
+    note: "A table is a type whose rows are kept. Rows come back typed, so a renamed column is an error at every place that reads it, and no SQL is written.",
+  },
+  {
+    name: "shared-actions",
+    label: "One action, every caller",
+    note: "An action is declared once, with its input and who may call it. The page's form, the JSON API and an assistant you allow all use that one definition.",
+  },
+  {
+    name: "calc",
+    label: "A calculation",
+    note: "A `calc` only computes, so the compiler can run it. A call that can never succeed is an error before the program runs.",
+  },
+  {
+    name: "approve-gates",
+    label: "An approval",
+    note: "Something that cannot be undone needs a person's yes first. Leave the approval out, and the program does not compile.",
+  },
+  {
+    name: "route-authorization",
+    label: "Who may call",
+    note: "A route says who may call it. Corvid checks that before any of your code runs.",
+  },
+];
+
+/** The opening examples the catalog has, each with its tab's words. */
+export function startHere(catalog) {
+  const known = catalog?.examples ?? [];
+  return START_HERE.map((first) => ({ ...first, example: known.find((example) => example.name === first.name) })).filter((first) => first.example);
+}
+
+/**
+ * What the page says under an example's title: the short note for an
+ * opening example, and for any other the first sentence of the catalog's
+ * description, with the rest behind "More".
+ */
+export function noteFor(example) {
+  const first = START_HERE.find((known) => known.name === example?.name);
+  if (first) return { text: first.note, more: null };
+  const whole = String(example?.pitch ?? "");
+  const end = whole.search(/[.!?](\s|$)/);
+  if (end < 0 || end + 1 >= whole.trim().length) return { text: whole, more: null };
+  return { text: whole.slice(0, end + 1), more: whole.slice(end + 1).trim() };
+}
