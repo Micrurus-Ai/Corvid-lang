@@ -7,8 +7,7 @@
 
 use corvid_ir::{IrFile, IrTable};
 pub use corvid_runtime::tables::TablePresence;
-
-use super::tables::{column_kinds, table_target};
+use corvid_runtime::tables::DeclaredTable;
 
 /// Ask each of `tables`' databases whether it holds the table as
 /// declared. A database that cannot be asked is asked once, and reported
@@ -16,9 +15,9 @@ use super::tables::{column_kinds, table_target};
 pub async fn table_presence(ir: &IrFile, runtime: &corvid_runtime::Runtime, tables: &[IrTable]) -> TablePresence {
     let mut found = TablePresence::default();
     for table in tables {
-        let kinds = ir.types.iter().find(|ty| ty.id == table.def_id).map(column_kinds);
-        let target = match &kinds {
-            Some(kinds) => table_target(table, kinds, None),
+        let declared = ir.types.iter().find(|ty| ty.id == table.def_id).map(|record| DeclaredTable::from_ir(table, record));
+        let target = match &declared {
+            Some(declared) => declared.target(None),
             None => Err(format!("table `{}` has no record type", table.name)),
         };
         found.ask(runtime, &table.name, &table.database.name, target.as_ref().map_err(String::clone)).await;
