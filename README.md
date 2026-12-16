@@ -119,7 +119,22 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 
 ## Run the example above
 
-Save it as `main.cor`, create the table, and start the server:
+Save it as `main.cor`. It needs no API key: save two small files beside it, and the `triage` prompt is answered from a recorded answer.
+
+`corvid.toml`:
+
+```toml
+[models]
+answers = "recorded"
+```
+
+`answers/triage.jsonl`:
+
+```json
+{"asked":"Label this support message Low, Normal or Urgent: \"My invoice is wrong and payroll runs tomorrow\"","answer":"Urgent"}
+```
+
+Then create the table and start the server:
 
 ```console
 corvid migrate plan main.cor        # writes migrations/001_create_ticket.sql for you to review
@@ -127,7 +142,7 @@ corvid migrate up --program main.cor
 corvid serve main.cor
 ```
 
-The `triage` prompt calls a model, so set one first, for example `ANTHROPIC_API_KEY` and `CORVID_MODEL=claude-haiku-5-5`. The [quickstart](docs/book/02-quickstart.md) shows how to run with recorded answers instead.
+A message with no recorded answer is refused, and the server's log gives the line to add for it. To ask a real model instead, delete `corvid.toml` and set a key, for example `ANTHROPIC_API_KEY` and `CORVID_MODEL=claude-haiku-5-5`. [Recorded answers](docs/reference/recorded-answers.md) explains both.
 
 ## What you get
 
