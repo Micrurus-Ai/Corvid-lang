@@ -55,12 +55,12 @@ A question with no recorded answer stops the run. The message shows the exact qu
 ```text
 prompt `triage` has no recorded answer for what it asked. It asked:
     Triage this ticket: "the site is down"
-To answer it offline, add this line to `/home/you/desk/answers/triage.jsonl` with the answer you want:
+To answer it offline, add this line to `/home/you/desk/answers/triage.jsonl` after changing its answer. The answer shown is a placeholder (empty text, zero, or the first of each choice):
     {"asked":"Triage this ticket: \"the site is down\"","answer":{"priority":{"fields":[],"tag":"variant","type":"Priority","variant":"Urgent"},"score":0,"summary":"","tags":[]}}
 Or record a model's answer once with `corvid run --live --record`.
 ```
 
-Paste the line, edit the values, and run again. The template uses empty text, zeros, empty lists and the first variant of each sum type. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
+Paste the line, edit the values, and run again. The line is a template and not an answer: pasted as it is, it records empty text, zeros and first choices as if a model had said them. When the whole answer is one choice, the message names the choices to pick from. The template uses empty text, zeros, empty lists and the first variant of each sum type. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
 
 The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
 

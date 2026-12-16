@@ -67,6 +67,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/book/18-talking-to-the-outside-world.md",
     "docs/book/19-browser-views.md",
     "docs/book/20-tables.md",
+    "docs/book/21-your-first-app.md",
     "docs/guides/auth.md",
     "docs/guides/backend.md",
     "docs/guides/capabilities.md",
