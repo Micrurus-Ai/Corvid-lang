@@ -104,8 +104,10 @@ fn a_confirmed_request_that_failed_is_kept_apart_and_survives_a_restart() {
     assert_eq!(confirm, format!("/__confirmations/{waiting_id}/confirm"));
     assert!(pending["confirmation"]["expires_ms"].as_u64().is_some(), "{pending}");
 
+    // The confirmed request runs the action, which returns an error: the
+    // answer carries the action's status, as a direct call's does.
     let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
-    assert_eq!(status, 200);
+    assert_eq!(status, 422);
     let (status, history) = call(&served, "GET", "/__activity", json!(null), &ana);
     assert_eq!(status, 200, "{history}");
     let entries = history["activity"].as_array().unwrap();

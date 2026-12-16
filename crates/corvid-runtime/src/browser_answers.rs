@@ -143,7 +143,6 @@ pub fn returned_error_detail(json: &serde_json::Value) -> String {
 /// closure that reads the body only then.
 pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, returned_error: bool, action: &str, back: String) -> BrowserAnswer {
     let succeeded = (200..300).contains(&status);
-    let returned_error = returned_error && succeeded;
     if succeeded && status != 202 && !returned_error {
         return BrowserAnswer { status: 303, location: Some(back), page: None };
     }

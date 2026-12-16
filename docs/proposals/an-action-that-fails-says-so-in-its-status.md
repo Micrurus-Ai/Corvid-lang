@@ -75,7 +75,21 @@ This is a change of meaning under the stability page: a program that calls an ac
 
 ## Before approval: what it alters here
 
-The stability page asks that the change be run against every example, recipe and reference application in this repository before it is approved, and what it alters listed here. That run has not been done yet; it needs the change built on a branch. It will be added to this section, with each test or page that holds a `200` for a returned error named.
+Built on this branch and run on 2026-12-16, on Linux.
+
+**What was run.** The 21 test files of `corvid-cli` that drive an action over HTTP or through a form (117 tests), with the change in place and before any test was touched. Every one that held the old status would fail.
+
+**What it altered: one test.**
+
+| Test | What it held | Now |
+| --- | --- | --- |
+| `crates/corvid-cli/tests/serve_activity.rs::a_confirmed_request_that_failed_is_kept_apart_and_survives_a_restart` | A person confirms an assistant's request; the action then returns an error; the confirmation answered `200` | It answers `422`, the action's status, as a direct call does |
+
+A unit test of the form's page (`browser_form.rs::a_typed_error_is_visible_and_escaped_while_an_ordinary_record_redirects`) built its own `200` answer by hand; it now builds a `422` and holds that the page carries it. No example, recipe or reference application in the repository held a `200` for a returned error.
+
+**What was added.** `serve_actions.rs::an_action_that_returns_an_error_says_so_in_its_status` (a returned error is `422` with the same body; a success is `200`; a body that does not fit is still `400`), and unit tests of the rule (a conflict is `409`, any other error `422`, an action that cannot return an error has no such status).
+
+**What was not run, and why.** Every test of the command and the driver together: the build ran this machine's disk out before linking, so the run was narrowed to the files above. CI runs them all, and nothing merges before it has. The generated clients and the OpenAPI document are slice 2 and are unchanged here; until then a generated client still reads a returned error from the body, which is unchanged.
 
 ## Slices
 
