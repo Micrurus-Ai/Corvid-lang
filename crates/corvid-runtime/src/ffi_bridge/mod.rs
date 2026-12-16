@@ -76,6 +76,8 @@ mod generator_stream {
 mod route_runner_exports;
 mod action_caller_exports;
 mod action_endpoint_exports;
+mod approval_wait_exports;
+pub use approval_wait_exports::corvid_route_hold_argument;
 pub use action_endpoint_exports::ACTIVITY_LINE;
 pub use route_runner_exports::{ANSWER_LINE, BAD_REQUEST_EXIT, FORBIDDEN_EXIT, RUN_LINE, ANSWER_EXIT, UNAUTHENTICATED_EXIT};
 pub(crate) mod last_failure;

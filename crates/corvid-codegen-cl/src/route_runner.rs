@@ -40,6 +40,9 @@ pub struct RunnerRoute {
     pub policy: Option<RunnerPolicy>,
     /// The action this entry serves, when it is one and not a route.
     pub action: Option<RunnerAction>,
+    /// What the route declares with `@approval`: a request that reaches
+    /// `approve` is queued under it and held.
+    pub approval: Option<corvid_ast::ApprovalSpec>,
 }
 
 /// An action served at `POST /actions/<name>`: how its input is read, by
@@ -199,6 +202,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             record,
             assistants: action.assistants.as_ref().map(|line| line.mode),
         }),
+        approval: None,
     })
 }
 
@@ -211,9 +215,6 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     };
     if !matches!(route.method, HttpMethod::Get | HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch | HttpMethod::Delete) {
         return Err("a route's method must be `GET`, `POST`, `PUT`, `PATCH` or `DELETE`".into());
-    }
-    if route.approval_policy.is_some() {
-        return Err("a route behind `@approval` runs under `corvid serve` only for now".into());
     }
     if route.upload_format.is_some() || route.upload_policy.is_some() {
         return Err("an upload runs under `corvid serve` only for now".into());
@@ -233,6 +234,9 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         }
         _ => false,
     };
+    if stream && route.approval_policy.is_some() {
+        return Err("a route behind `@approval` that answers a stream runs under `corvid serve` only for now".into());
+    }
     if !page && !stream && !crate::native_json_encodable_type(&route.response_ty, &ir.types) {
         return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &route.response_ty)));
     }
@@ -261,7 +265,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone() })
 }
 
 /// The fields of a record read from form-encoded text, a query or a form
@@ -309,6 +313,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentit
                     Some(RunnerBody::Form(fields)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
                     _ => None,
                 },
+                "approval": route.approval.as_ref().map(|policy| serde_json::json!({ "handler": route.handler, "policy": policy })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
                     serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants })

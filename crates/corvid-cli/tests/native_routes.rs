@@ -1352,3 +1352,84 @@ fn a_built_server_runs_an_action_for_an_assistant_with_a_grant_as_corvid_serve_d
     assert_eq!((served.status, built.status), (401, 401), "corvid serve gave {served:?}, the built server {built:?}");
     assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
 }
+
+const REFUNDS: &str = r#"identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        helper: "tickets.use"
+        manager: "approvals.decide"
+
+type CloseRequest:
+    reason: String
+    amount: Decimal
+
+agent close_as_refunded(ticket: Int, reason: String, by: String) -> String:
+    approve CloseAsRefunded(ticket, reason)
+    return "Ticket " + ticket.to_string() + " refunded for " + by
+
+traces: none
+
+server helpdesk:
+    @approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+    route POST "/tickets/{ticket: Int}/refund" body CloseRequest -> json String requires authenticated:
+        return close_as_refunded(path.ticket, body.reason, actor.id)
+"#;
+
+/// A request to a route behind `@approval` is queued and held by a built
+/// server exactly as `corvid serve` queues and holds it: the same `202`,
+/// the same queue record, and a held request the other server can run.
+#[test]
+fn a_built_server_queues_an_approval_and_holds_its_request_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), REFUNDS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let hana = serve_support::seed_actor(&data, "hana", "helper");
+    let mo = serve_support::seed_actor(&data, "mo", "manager");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    let json = |answer: &Answer| serde_json::from_str::<serde_json::Value>(&answer.body).unwrap_or_else(|_| panic!("JSON, not {}", answer.body));
+    let body = r#"{"reason":"charged twice","amount":"12.50"}"#;
+
+    // The same request, queued by each server.
+    let queued = |addr: &str, ticket: u32| {
+        let answer = send_as(addr, "POST", &format!("/tickets/{ticket}/refund"), body, &hana);
+        assert_eq!(answer.status, 202, "{}", answer.body);
+        let receipt = json(&answer);
+        let id = receipt["approval_id"].as_str().expect("an approval id").to_string();
+        assert_eq!(receipt, serde_json::Value::from(corvid_runtime::approval_answers::queued(&id)), "the answer is the one both servers give");
+        id
+    };
+    let by_serve = queued(&served_addr, 7);
+    let by_built = queued(&built_addr, 9);
+
+    // A reviewer reads both in one queue, and they differ only in what the
+    // requests differ in.
+    let read = |id: &str| {
+        let answer = send_as(&served_addr, "GET", &format!("/__approvals/{id}"), "", &mo);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let mut record = json(&answer);
+        let fields = record.as_object_mut().expect("a record");
+        for differs in ["id", "created_ms", "updated_ms"] {
+            fields.remove(differs);
+        }
+        record
+    };
+    let (from_serve, from_built) = (read(&by_serve), read(&by_built));
+    assert_eq!(from_serve["arguments"], serde_json::json!([7, "charged twice"]));
+    assert_eq!(from_built["arguments"], serde_json::json!([9, "charged twice"]));
+    let without_arguments = |mut record: serde_json::Value| {
+        record.as_object_mut().unwrap().remove("arguments");
+        record
+    };
+    assert_eq!(without_arguments(from_serve), without_arguments(from_built), "one record, whichever server queued it");
+
+    // The request the built server held is one `corvid serve` can run: one
+    // store and one form. Approved there, it answers as the request would.
+    let approved = send_as(&served_addr, "POST", &format!("/__approvals/{by_built}/approve"), "", &mo);
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    let approved = json(&approved);
+    assert_eq!((approved["status"].as_str(), approved["result"].as_str()), (Some("approved"), Some("Ticket 9 refunded for hana")), "{approved}");
+}

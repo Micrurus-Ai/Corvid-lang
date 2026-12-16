@@ -21,6 +21,12 @@ pub use records::{
 use audit::insert_audit_tx;
 use sqlite::{read_approval_row, sqlite_error};
 
+/// The approval queue a server keeps in its data directory. `corvid
+/// approvals` opens this same file when no other is named.
+pub fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("approvals.sqlite")
+}
+
 pub struct ApprovalQueueRuntime {
     conn: Mutex<Connection>,
 }
