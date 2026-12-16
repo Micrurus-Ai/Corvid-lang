@@ -7,3 +7,5 @@
 **Tested.** The launch check as a pull request runs it; the README's excerpt and claims gates read this file.
 
 **Not tested.** The steps by hand in a browser after the change; the wording is taken from what `corvid new board` prints and what the tester did.
+
+**Added the same day.** A second tester read "the whole file is 250 lines" and found 300 in the file `corvid new board` wrote. The 250 counts lines that are not blank or comments, as the comparison's script does; the README now says so in both places, with the 300.
