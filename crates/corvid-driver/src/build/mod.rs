@@ -29,6 +29,16 @@ use server_render::{
     render_axum_server_source, render_server_cargo_toml, server_binary_path_for, server_package_name,
 };
 
+/// What a failed native build says. A program with no agent to start with
+/// is told so in that sentence alone; any other failure is the code
+/// generator's and is named as one.
+fn native_build_failure(error: corvid_codegen_cl::CodegenError) -> anyhow::Error {
+    match error.kind {
+        corvid_codegen_cl::CodegenErrorKind::NoEntryAgent(_) => anyhow::anyhow!("{error}"),
+        _ => anyhow::anyhow!("native codegen failed: {error}"),
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -218,7 +228,7 @@ fn build_native_entry(
                     corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
                 }
             }
-            .map_err(|e| anyhow::anyhow!("native codegen failed: {e}"))?;
+            .map_err(native_build_failure)?;
             carry_config_beside(source_path, &produced)?;
             // The models it imports travel beside it too (NL-2b).
             for placed in place_models_beside(source_path, &ir, &produced)? {
@@ -387,7 +397,7 @@ pub fn build_target_to_disk(
                     )
                 }
             }
-            .map_err(|e| anyhow::anyhow!("native codegen failed: {e}"))?;
+            .map_err(native_build_failure)?;
             // The models it imports travel beside it: a library opens them
             // beside its own file when it starts (NL-2b, NL-5).
             for placed in place_models_beside(source_path, &frontend.ir, &produced)? {
@@ -753,6 +763,35 @@ fn carry_config_beside(source_path: &Path, binary: &Path) -> anyhow::Result<()> 
 #[cfg(test)]
 mod carried_config_tests {
     use super::carry_config_beside;
+
+    /// A program with several agents and none named `main` cannot be built
+    /// into a program that starts. The build says so in one plain sentence
+    /// and lists the program's own agents: not those of a module it
+    /// imports. It listed every agent, behind the words "native codegen
+    /// does not yet support".
+    #[test]
+    fn a_build_with_no_main_lists_only_the_programs_own_agents() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(
+            project.path().join("helpers.cor"),
+            "public agent doubled(n: Int) -> Int:\n    return n + n\n\npublic agent tripled(n: Int) -> Int:\n    return n + n + n\n",
+        )
+        .unwrap();
+        let source = project.path().join("sums.cor");
+        std::fs::write(
+            &source,
+            "import \"./helpers\" as h\n\nagent first() -> Int:\n    return h.doubled(1)\n\nagent second() -> Int:\n    return h.tripled(1)\n",
+        )
+        .unwrap();
+        let said = match super::build_native_to_disk(&source, &[]) {
+            Ok(output) => panic!("a program with no `main` was built: {:?}", output.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(
+            said,
+            "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: first, second"
+        );
+    }
 
     #[test]
     fn the_projects_config_travels_beside_the_binary_and_a_dropped_one_is_removed() {

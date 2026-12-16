@@ -184,6 +184,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
+    // A browser's answer, when the server asks for one.
+    super::browser_answer_exports::answer_when_asked(&table);
     // The person's activity feed, and the end of a call whose run was
     // stopped from outside, are answered here too.
     super::action_endpoint_exports::answer_outside_a_route(&table);
@@ -247,7 +249,7 @@ struct SignInRequest {
 /// environment give, built as `corvid serve` builds it: from the durable
 /// store under `CORVID_SERVE_DATA_DIR`, with each provider's credentials
 /// read from the environment, refused by name when one is missing.
-fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::context::AuthContext, String> {
+pub(super) fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::context::AuthContext, String> {
     let identity = table
         .identity
         .as_ref()
@@ -363,6 +365,13 @@ pub(super) fn authorization_trace() -> String {
 
 pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as u64).unwrap_or(0)
+}
+
+impl IdentityEntry {
+    /// Whether the table carries the `identity` block signing in reads.
+    pub(super) fn signs_in(&self) -> bool {
+        self.declaration.is_some()
+    }
 }
 
 impl PolicyEntry {

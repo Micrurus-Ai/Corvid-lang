@@ -1,11 +1,14 @@
-// The playground page: an example list, an editor, and Corvid's checker.
+// The playground page: the examples to start with, an editor, and Corvid's
+// checker beside it.
 //
 // The checker runs in this page (WebAssembly). Nothing typed here is sent
 // anywhere. It checks a program; it does not run it.
 import init, { check, colouredWords, listExamples } from "./corvid_browser.js";
-import { asked, describe, examplesByCategory, recordedRun, standing, withEdit, withNames } from "./core.mjs";
+import { asked, describe, examplesByCategory, noteFor, recordedRun, standing, startHere, withEdit, withNames } from "./core.mjs";
 import { matching, paint, wordsOf } from "./paint.mjs";
 
+const first = document.getElementById("start");
+const all = document.getElementById("all");
 const list = document.getElementById("example");
 const find = document.getElementById("find");
 const title = document.getElementById("title");
@@ -14,6 +17,7 @@ const edits = document.getElementById("edits");
 const file = document.getElementById("file");
 const gutter = document.getElementById("gutter");
 const painted = document.getElementById("paint");
+const panes = painted.closest(".panes");
 const source = document.getElementById("source");
 const summary = document.getElementById("summary");
 const where = document.getElementById("standing");
@@ -33,6 +37,45 @@ function element(tag, className, text) {
   if (className) made.className = className;
   if (text !== undefined) made.textContent = text;
   return made;
+}
+
+/** The examples a visitor starts with, and the way to all of them. */
+function listStartingExamples() {
+  const tabs = startHere(catalog).map(({ example, label }) => {
+    const button = element("button", "", label);
+    button.type = "button";
+    button.setAttribute("aria-current", String(current?.name === example.name));
+    button.addEventListener("click", () => show(example));
+    return button;
+  });
+  const every = element("button", "all", `All ${catalog.examples.length} examples`);
+  every.type = "button";
+  every.setAttribute("aria-expanded", String(!all.hidden));
+  every.setAttribute("aria-controls", "all");
+  every.addEventListener("click", () => {
+    all.hidden = !all.hidden;
+    listStartingExamples();
+    if (!all.hidden) find.focus();
+  });
+  first.replaceChildren(...tabs, every);
+}
+
+/** A name written in backticks is shown as code; the rest is plain text. */
+function named(text) {
+  return withNames(text).map((part) => (part.name ? element("code", "", part.text) : part.text));
+}
+
+/** Two sentences about the example, with the rest behind one press. */
+function describeExample(example) {
+  const note = noteFor(example);
+  if (!note.more) {
+    pitch.replaceChildren(...named(note.text));
+    return;
+  }
+  const more = element("button", "", "More");
+  more.type = "button";
+  more.addEventListener("click", () => pitch.replaceChildren(...named(`${note.text} ${note.more}`)));
+  pitch.replaceChildren(...named(note.text), more);
 }
 
 /** The example list, narrowed to what the search box asks for. */
@@ -60,16 +103,18 @@ function listExamplesShown() {
 /** Open an example as it was written. */
 function show(example) {
   current = example;
+  panes.scrollTop = 0;
   title.textContent = example.title;
   file.textContent = `${example.name}.cor`;
-  pitch.replaceChildren(...withNames(example.pitch).map((part) => (part.name ? element("code", "", part.text) : part.text)));
+  describeExample(example);
   source.value = example.source;
   offerEdits(null);
+  listStartingExamples();
   listExamplesShown();
   answer();
 }
 
-/** One button per suggested edit, and one to put the example back. */
+/** The example as written, and one press for each suggested edit. */
 function offerEdits(made) {
   const offered = current?.edits ?? [];
   if (offered.length === 0) {
@@ -83,10 +128,17 @@ function offerEdits(made) {
     button.addEventListener("click", () => make(edit));
     return button;
   });
-  const back = element("button", "back", "Put it back");
+  // "As written" is pressed until an edit is, and again once the text in
+  // the box is the example's own.
+  const back = element("button", "back", "As written");
   back.type = "button";
+  back.setAttribute("aria-pressed", String(made === null && source.value === current.source));
   back.addEventListener("click", () => show(current));
-  edits.replaceChildren(element("span", "", "Try this"), ...buttons, back);
+  const choices = element("span", "choices");
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "Try this");
+  choices.append(back, ...buttons);
+  edits.replaceChildren(element("span", "", "Try this"), choices);
 }
 
 /** Make one suggested edit to the example as written. */
@@ -96,6 +148,15 @@ function make(edit) {
   source.value = changed;
   offerEdits(edit);
   answer();
+  showFirstWrongLine();
+}
+
+/** Bring the first line Corvid points at into view, inside the program's own box. */
+function showFirstWrongLine() {
+  const wrong = painted.querySelector(".wrong");
+  if (!wrong) return;
+  const top = wrong.getBoundingClientRect().top - painted.getBoundingClientRect().top;
+  panes.scrollTop = Math.max(0, top - panes.clientHeight / 2);
 }
 
 /** Ask the checker about what is in the editor, and show its answer. */
@@ -126,12 +187,16 @@ function answer() {
     ...said.problems.map((problem) => {
       const item = element("li");
       item.dataset.severity = problem.severity;
-      const place = element("button", "", `${problem.line}:${problem.column}`);
+      const place = element("button", "", `line ${problem.line}`);
       place.type = "button";
       place.title = `Go to line ${problem.line}`;
       place.addEventListener("click", () => goTo(problem.line, problem.column));
-      item.append(place, problem.message);
-      if (problem.help) item.append(element("p", "", problem.help));
+      item.append(place, ...named(problem.message));
+      if (problem.help) {
+        const help = element("p");
+        help.append(...named(problem.help));
+        item.append(help);
+      }
       return item;
     }),
   );
