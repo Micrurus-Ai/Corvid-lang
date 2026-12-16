@@ -39,6 +39,7 @@ pub mod public_failure_text;
 pub mod route_policy;
 pub mod sign_in;
 pub mod judged_guard;
+pub mod approval_answers;
 pub mod approval_authorization;
 pub mod approval_reviewer;
 pub mod queue_approver;
