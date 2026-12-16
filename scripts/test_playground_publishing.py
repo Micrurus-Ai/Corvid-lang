@@ -17,10 +17,15 @@ DEPLOY = WORKFLOW.split("\n  deploy:", 1)[1]
 
 
 class Publishing(unittest.TestCase):
-    def test_only_a_person_starts_it(self):
+    def test_a_merge_to_main_or_a_person_starts_it_and_nothing_else(self):
         triggers = WORKFLOW.split("\non:", 1)[1].split("\npermissions:", 1)[0]
         self.assertIn("workflow_dispatch:", triggers)
-        for other in ("push:", "pull_request:", "schedule:", "workflow_run:", "release:"):
+        # A push publishes only from main, and only when the playground changed.
+        self.assertIn("push:\n    branches: [main]\n    paths:", triggers)
+        for part in ("web/playground/**", "crates/corvid-browser/**", "crates/corvid-tour-catalog/**"):
+            self.assertIn(part, triggers)
+        # What is live was merged: no pull request, schedule or release publishes.
+        for other in ("pull_request:", "pull_request_target:", "schedule:", "workflow_run:", "release:"):
             self.assertNotIn(other, triggers)
 
     def test_only_the_deploy_job_may_publish_and_nothing_may_write_to_the_repository(self):
