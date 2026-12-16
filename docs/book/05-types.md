@@ -443,7 +443,9 @@ belong in `match`.
 
 ## Field refinements
 
-Record fields can declare VALUE constraints, not just shapes:
+Record fields can declare VALUE constraints, not just shapes. Every
+rule there is, in one table, is in the reference:
+[rules a field can carry](../reference/field-rules.md).
 
 ```corvid
 type Person:
