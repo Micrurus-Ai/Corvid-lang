@@ -1,6 +1,6 @@
 # A test has a database of its own
 
-**Status:** decided 2026-12-16. Built in the slices listed at the end. Market readiness item 157, under wrong results.
+**Status:** decided 2026-12-16. The first slice is built; the second (Postgres) is open. Market readiness item 157, under wrong results.
 
 ## The problem
 
@@ -28,7 +28,7 @@ Two things are wrong. A person's data is changed with nothing said. And the part
 
 - **Made from the source.** The database holds the tables the program declares, as `corvid migrate plan` would create them in an empty database: every column, key, `unique` rule and numbered key. No migration files are read, so a test runs before a migration is planned, and what it runs against is always what the source says.
 - **Empty at the start of every test.** A test adds what it needs. Tests do not see each other's rows and can run in any order.
-- **In memory.** Nothing is written to disk and nothing is left behind.
+- **Thrown away.** The database is a file in the system's temporary directory, made for the one test and removed after it. It is a file and not memory because an `atomic:` block opens a connection of its own, which a database in memory does not share.
 - **The same operations.** `add`, `get`, `save`, `delete`, `where`, `atomic:`, revisions and conflicts run as they do in the application, through the same code, on SQLite.
 
 Nothing is written in the test to ask for this. The example above passes on every run and the application's rows are as they were.
@@ -78,7 +78,7 @@ This changes what a correct program's tests do: a test that relied on rows alrea
 
 ## Slices
 
-1. **SQLite.** Under `corvid test`, a table operation opens the test's own in-memory database, made from the program's declarations and empty at the start of each test. A table on Postgres is refused by name. Tests: a test that adds a row leaves the application's file unchanged, byte for byte, and is not even opened; two tests each start from no rows; a numbered key starts at 1 in each; a conflict and an `atomic:` block behave as in the application; a Postgres table is refused with the message above. The testing chapter says so.
+1. **SQLite.** Under `corvid test`, a table operation opens the test's own database, made from the program's declarations and empty at the start of each test. A table on Postgres is refused by name. Tests: a test that adds a row leaves the application's file unchanged, byte for byte, and is not even opened; two tests each start from no rows; a numbered key starts at 1 in each; a conflict and an `atomic:` block behave as in the application; a Postgres table is refused with the message above. The testing chapter says so.
 2. **A test database for Postgres.** Declared in source, on a server the author names for tests; the widening of slice 1's refusal.
 
 ## Out of scope

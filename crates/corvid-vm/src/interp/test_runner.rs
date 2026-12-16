@@ -80,6 +80,9 @@ async fn run_test_decl(
         }))
     });
     let runtime = decided.as_ref().unwrap_or(runtime);
+    // Each test finds its tables with no rows, in a database of its own;
+    // under `corvid test` the application's is never opened.
+    runtime.start_a_test_with_empty_databases();
     let mut interp = Interpreter::new(ir, runtime).with_mocks();
     run_test_setup(&mut interp, test).await?;
 
