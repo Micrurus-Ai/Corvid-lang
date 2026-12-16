@@ -130,9 +130,18 @@ pub fn with_model_wiring(
 /// binary run on its own, or shipped, never answers from them.
 pub const RECORDED_ANSWERS_DIR_ENV: &str = "CORVID_RECORDED_ANSWERS_DIR";
 
-/// The recorded answers `corvid run` handed this native binary, if any.
+/// The variable `corvid run` hands a native binary the model the project
+/// names for questions nobody recorded (`[models] unrecorded`), beside
+/// [`RECORDED_ANSWERS_DIR_ENV`]. `corvid run` has checked the line before
+/// it sets this, and only it sets it.
+pub const UNRECORDED_MODEL_ENV: &str = "CORVID_UNRECORDED_MODEL";
+
+/// The recorded answers `corvid run` handed this native binary, if any,
+/// with the local model it named for what nobody recorded.
 pub fn recorded_answers_from_env() -> Option<Arc<crate::llm::recorded::RecordedAnswers>> {
-    std::env::var_os(RECORDED_ANSWERS_DIR_ENV).map(|dir| Arc::new(crate::llm::recorded::RecordedAnswers::new(std::path::PathBuf::from(dir))))
+    let dir = std::env::var_os(RECORDED_ANSWERS_DIR_ENV)?;
+    let unrecorded = std::env::var(UNRECORDED_MODEL_ENV).ok();
+    Some(Arc::new(crate::llm::recorded::RecordedAnswers::for_project(std::path::PathBuf::from(dir), unrecorded.as_deref())))
 }
 
 pub fn with_providers_from_env(mut builder: RuntimeBuilder) -> RuntimeBuilder {

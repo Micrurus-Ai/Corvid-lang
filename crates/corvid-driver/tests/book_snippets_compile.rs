@@ -84,6 +84,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/reference/cryptography.md",
     "docs/reference/decimal.md",
     "docs/reference/exported-abi.md",
+    "docs/reference/field-rules.md",
     "docs/reference/grammar.md",
     "docs/reference/invention-catalog.md",
     "docs/reference/inventions.md",

@@ -129,3 +129,17 @@ agent main() -> Int:
     assert!(took < std::time::Duration::from_millis(1050), "the arms did not wait at once: {took:?}");
     assert_no_leaks(&stderr, src);
 }
+
+/// An arm may call an agent that never reads the text it is passed. The
+/// agent ends that parameter itself, so the arm gives it a reference of its
+/// own and the parent's is still whole after the join. Before, the arm
+/// passed the parent's reference and the binary stopped on a value
+/// released twice.
+#[test]
+fn an_arm_whose_agent_ignores_its_argument_leaves_the_parents_value_whole() {
+    assert_parity(
+        "agent ignore(text: String) -> Int:\n    return 7\n\n\
+         agent main() -> Int:\n    word = \"a\" + \"b\"\n    parallel:\n        a = ignore(word)\n        b = ignore(word)\n    return a + b + word.length()\n",
+        16,
+    );
+}
