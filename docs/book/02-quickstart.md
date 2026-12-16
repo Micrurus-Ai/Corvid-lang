@@ -229,4 +229,4 @@ ok: src/main.cor — no errors
 
 The last command typechecks the refund example. To execute it you would also need a registered implementation for the refund tool.
 
-To keep data in a database, continue with [Tables](20-tables.md). To build a browser interface for a Corvid service, continue with [Browser views](19-browser-views.md).
+To build a whole small application next (a page with a form, data that is kept, sign-in, an approval and a test), continue with [Your first application](21-your-first-app.md). For more on keeping data, see [Tables](20-tables.md); for more on pages, [Browser views](19-browser-views.md).
