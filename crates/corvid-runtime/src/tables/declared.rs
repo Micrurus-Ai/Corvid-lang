@@ -1,0 +1,158 @@
+//! A declared table as plain data: what the source says about it, with
+//! nothing of the program that declared it.
+//!
+//! Every table operation addresses its table through a [`TableRef`]. The
+//! interpreter used to build one from the program's own types each time.
+//! A built program does not carry those types, so the description lives
+//! here, owned and written as JSON: the interpreter makes one from a
+//! declaration, the compiler writes the same one into a built program,
+//! and both address a table through [`DeclaredTable::target`].
+//!
+//! It names a database's key secrets and the environment variable of its
+//! location. It never holds either value.
+
+use corvid_ast::DatabaseLocation;
+use corvid_ir::{IrTable, IrType};
+use serde::{Deserialize, Serialize};
+
+use super::{column_kind, ColumnKind, TableEngine, TableRef, TableTransaction};
+
+/// One declared table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeclaredTable {
+    pub name: String,
+    /// The key's columns, in declaration order.
+    pub keys: Vec<String>,
+    /// Column names in declaration order, with `revision` last.
+    pub columns: Vec<String>,
+    /// How each column is stored, in [`Self::columns`] order.
+    pub kinds: Vec<ColumnKind>,
+    /// Each `unique` rule's columns.
+    pub unique: Vec<Vec<String>>,
+    /// `table Chunk grounded:`: a row read from it is grounded by itself.
+    pub grounded: bool,
+    pub database: DeclaredDatabase,
+}
+
+/// The `database` block a table lives in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeclaredDatabase {
+    pub name: String,
+    /// The engine as the source names it.
+    pub engine: String,
+    pub location: DatabaseLocation,
+    /// The `tls:` setting, for a networked engine.
+    pub tls: Option<String>,
+    /// The `connections:` setting, for a networked engine.
+    pub connections: Option<u32>,
+    /// The name of the secret holding the data key, never the key.
+    pub encryption_key_secret: Option<String>,
+    /// The name of the secret holding the key being rotated away from.
+    pub encryption_previous_secret: Option<String>,
+}
+
+impl DeclaredTable {
+    /// The table `table` declares, whose rows are `record`s.
+    pub fn from_ir(table: &IrTable, record: &IrType) -> Self {
+        Self {
+            name: table.name.clone(),
+            keys: table.keys.clone(),
+            columns: table.columns.clone(),
+            kinds: column_kinds(record),
+            unique: table.unique.clone(),
+            grounded: table.grounded,
+            database: DeclaredDatabase {
+                name: table.database.name.clone(),
+                engine: table.database.engine.clone(),
+                location: table.database.location.clone(),
+                tls: table.database.tls.clone(),
+                connections: table.database.connections,
+                encryption_key_secret: table.database.encryption_key_secret.clone(),
+                encryption_previous_secret: table.database.encryption_previous_secret.clone(),
+            },
+        }
+    }
+
+    /// The table as an operation sees it, on the engine its database
+    /// names, inside `transaction` if there is one.
+    pub fn target<'t>(&'t self, transaction: Option<&'t TableTransaction>) -> Result<TableRef<'t>, String> {
+        let database = &self.database;
+        let engine = TableEngine::from_declaration(&database.engine, database.tls.as_deref(), database.connections)
+            .ok_or_else(|| format!("database `{}` names engine `{}`, which the runtime does not run", database.name, database.engine))?;
+        Ok(TableRef {
+            name: &self.name,
+            database: &database.name,
+            keys: &self.keys,
+            columns: &self.columns,
+            kinds: &self.kinds,
+            unique: &self.unique,
+            location: &database.location,
+            engine,
+            transaction,
+            row_key: None,
+        })
+    }
+}
+
+/// How each of a record's fields is stored as a column, in declaration
+/// order.
+pub fn column_kinds(record: &IrType) -> Vec<ColumnKind> {
+    record.fields.iter().map(|field| column_kind(&field.ty).0).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DeclaredDatabase, DeclaredTable};
+    use crate::tables::{ColumnKind, TableEngine};
+    use corvid_ast::DatabaseLocation;
+
+    fn book(engine: &str, connections: Option<u32>) -> DeclaredTable {
+        DeclaredTable {
+            name: "Book".into(),
+            keys: vec!["isbn".into()],
+            columns: vec!["isbn".into(), "copies".into(), "cover".into(), "revision".into()],
+            kinds: vec![ColumnKind::Text, ColumnKind::Integer, ColumnKind::Embedding { dimension: 3 }, ColumnKind::Integer],
+            unique: vec![vec!["copies".into()]],
+            grounded: true,
+            database: DeclaredDatabase {
+                name: "shelf".into(),
+                engine: engine.into(),
+                location: DatabaseLocation::Env("SHELF_DATABASE".into()),
+                tls: Some("disabled".into()),
+                connections,
+                encryption_key_secret: Some("SHELF_KEY".into()),
+                encryption_previous_secret: None,
+            },
+        }
+    }
+
+    /// A built program reads back exactly what the compiler wrote.
+    #[test]
+    fn a_declared_table_reads_back_from_json_as_it_was_written() {
+        let table = book("postgres", Some(4));
+        let written = serde_json::to_string(&table).unwrap();
+        assert_eq!(serde_json::from_str::<DeclaredTable>(&written).unwrap(), table);
+        // The names of the secret and the variable, and nothing they hold.
+        assert!(written.contains("SHELF_KEY") && written.contains("SHELF_DATABASE"), "{written}");
+    }
+
+    #[test]
+    fn the_target_is_the_declaration_on_its_engine() {
+        let table = book("postgres", Some(4));
+        let target = table.target(None).unwrap();
+        assert_eq!((target.name, target.database), ("Book", "shelf"));
+        assert_eq!(target.keys, ["isbn".to_string()]);
+        assert_eq!(target.kinds, table.kinds);
+        assert_eq!(target.engine, TableEngine::Postgres { tls: false, connections: 4 });
+        assert!(target.transaction.is_none() && target.row_key.is_none());
+        assert_eq!(book("sqlite", None).target(None).unwrap().engine, TableEngine::Sqlite);
+    }
+
+    #[test]
+    fn an_engine_the_runtime_does_not_run_is_named() {
+        assert_eq!(
+            book("oracle", None).target(None).unwrap_err(),
+            "database `shelf` names engine `oracle`, which the runtime does not run"
+        );
+    }
+}

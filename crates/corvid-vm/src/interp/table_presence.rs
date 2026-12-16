@@ -8,7 +8,7 @@
 
 use corvid_ir::{IrFile, IrTable};
 
-use super::tables::{column_kinds, table_target};
+use corvid_runtime::tables::DeclaredTable;
 
 /// What was learned about a program's tables.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub async fn table_presence(ir: &IrFile, runtime: &corvid_runtime::Runtime, tabl
 
 async fn is_missing(ir: &IrFile, runtime: &corvid_runtime::Runtime, table: &IrTable) -> Result<bool, String> {
     let record = ir.types.iter().find(|ty| ty.id == table.def_id).ok_or_else(|| format!("table `{}` has no record type", table.name))?;
-    let kinds = column_kinds(record);
-    let target = table_target(table, &kinds, None)?;
+    let declared = DeclaredTable::from_ir(table, record);
+    let target = declared.target(None)?;
     runtime.table_is_missing(&target).await.map_err(|e| e.to_string())
 }
