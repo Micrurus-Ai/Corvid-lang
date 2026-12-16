@@ -221,10 +221,11 @@ A language that runs a feature in one place and refuses it in the other makes a 
 
 **How to apply**
 
-1. **Both, or the item stays open.** A slice may reach `main` on one of the two first, refusing by name on the other (see [Narrowing is temporary](#narrowing-is-temporary)). Its checklist item is not ticked, [what works today](docs/reference/what-works-today.md) says where it runs, and the report says "runs on the interpreter; native is open". It is ticked when both run it.
+1. **Build both halves together.** The interpreter's side and the native side are one piece of work, built one straight after the other, not one now and one filed for later. A pull request may carry one half, refusing by name on the other (see [Narrowing is temporary](#narrowing-is-temporary)); the next pull request from that session is the other half. A session does not start a new feature while one of its own has a half open.
+   **Until both run,** the checklist item is not ticked, [what works today](docs/reference/what-works-today.md) says where the feature runs, and the report says "runs on the interpreter; native is open".
 2. **One test, both places.** The proof is a test that runs the same program on the interpreter and as a built binary and compares what each gives: the value, the refusal, the trace. A feature with a test on one side only is not done.
 3. **Design for both before building either.** The proposal says how native code will run the feature. A design only an interpreter could run is reworked before it is built, not after. Logic both need lives where both can call it (see [Single source of truth](#single-source-of-truth)): a built program does not carry the interpreter.
-4. **Say who builds the second half.** When one session builds the interpreter's side and another the native side, the first opens the issue for the second and tells that session (see [Claim work before you start it](#claim-work-before-you-start-it)). The feature is one piece of work with two halves, not two features.
+4. **Say who builds the second half.** When one session builds the interpreter's side and another the native side, the first opens the issue for the second and tells that session (see [Claim work before you start it](#claim-work-before-you-start-it)). The feature is one piece of work with two halves, not two features, and it stays open with the session that began it until both run.
 5. **A tool is not a feature.** What exists to work on programs and not to run in them (the REPL, the playground's checker, the formatter, `corvid test`'s own reporting) runs where it runs. The rule is about what a program can do.
 6. **What was shipped before this rule** and runs in one place only is not un-shipped. Each such feature is on the list it belongs to as an open widening, and nothing new joins it as done.
 
@@ -403,5 +404,5 @@ Each rule was set by the owner. The dates are kept so a reader can tell which ru
 | 2026-12-01 | One file per log entry. |
 | 2026-12-09 | The at-a-glance table of inventions moved from the README to the feature catalog; the README leads with building a whole application. |
 | 2026-12-15 | `ROADMAP.md` became one page with the checklists underneath it; an outside contributor's commits are in their own name; this file rewritten for readers outside the project, with no rule changed; claim work before you start it; seven rules added that were practice and not yet written: a test with every fix, no secrets in the repository, nothing claimed before it is built, plain words for users, keep the stability promise, accessible by default, and say what was tested and what was not. |
-| 2026-12-16 | A feature is done when it runs on the interpreter and in native code, held by one test that runs both. |
+| 2026-12-16 | A feature is done when it runs on the interpreter and in native code, held by one test that runs both; the two halves are built together, not one filed for later. |
 | 2026-12-16 | A question for the owner does not stop the work: take the way that needs no answer; a pushed branch is brought up to date by a merge, never a rebase and force-push. |
