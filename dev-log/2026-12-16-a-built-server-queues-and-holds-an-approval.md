@@ -9,7 +9,7 @@
 - The file name of the approval queue is `approval_queue::approval_store_in`, which `corvid serve` now calls.
 - Refused at build, by name: an entry whose handler takes a `Secret` or an upload (`held_requests::unholdable_entry_points`, the check `corvid serve` makes at start), a route behind `@approval` that answers a stream, and `@approval` on an action.
 
-**A weakness removed.** A compiled `approve` in a route's request used the approver a command-line program uses, which asks on standard input. A runner's standard input is the request, so the approver read the request's body as its answer. A route's request is now never asked on standard input.
+**A fault that lifting the refusal alone would have opened.** A compiled `approve` uses the approver a command-line program uses, which asks on standard input. A runner's standard input is the request, so with only the build refusal lifted the approver would have read the request's body as its answer. Nothing could reach this before, because every route that can reach `approve` was refused at build. A route's request is never asked on standard input.
 
 **Three tiers.** One queue and one held form: the test has a built server queue a request and `corvid serve` approve and run it, with the caller, a path field and a body field all read back from what native code held.
 
