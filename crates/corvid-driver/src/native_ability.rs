@@ -829,7 +829,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             method: format!(
                 "`{}` on `{}`",
                 corvid_types::builtin_methods::builtin_method_name(&receiver.ty, *kind).map_or_else(|| method_name_of_kind(*kind), str::to_string),
-                receiver.ty.display_name()
+                corvid_ir::type_name_among(context.types, &receiver.ty)
             ),
         }),
         IrExprKind::Literal(_) | IrExprKind::Local { .. } | IrExprKind::Decl { .. } => Ok(()),
@@ -1171,6 +1171,20 @@ agent shown(result: Result<View, String>, render: (String) -> View) -> View:
             refused,
             "program has a `match` on `Result<View, String>` whose `Err(...)` arm calls a function passed as a value in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
         );
+    }
+
+    #[test]
+    fn a_method_native_code_does_not_run_names_a_record_as_declared() {
+        let ir = crate::compile_to_ir(r#"
+type Note:
+    text: String
+
+agent newest_first(notes: List<Note>) -> List<Note>:
+    notes.reverse()
+    return notes
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("reversing a list of records").to_string();
+        assert_eq!(refused, "program calls `reverse` on `List<Note>`, which native code does not run yet");
     }
 
     #[test]
