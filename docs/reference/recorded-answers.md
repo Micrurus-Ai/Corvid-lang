@@ -81,7 +81,9 @@ A recorded answer is still used first, so tests and a first run stay exact and f
 - Corvid does not look for a model and use it. The name is written in the project's file.
 - If Ollama is not running, a question nobody recorded fails as a model that cannot be reached, and `try ... else` catches it like any other.
 
-Not yet: `corvid new` writing the line when it finds a local model, and a model loaded from a file in place of Ollama.
+`corvid new` asks this computer once whether Ollama is running. If it is, the new project's `corvid.toml` carries the line with the first model Ollama lists, and the command says so; if not, the line is there as a comment. The message for a question nobody recorded offers the line too, when a model is running. Finding a model only ever writes or shows a line: nothing is used that the project's file does not name.
+
+Not yet: a model loaded from a file in place of Ollama, and a hosted model on this line.
 
 ### Handling a question nobody recorded
 

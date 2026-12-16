@@ -200,8 +200,14 @@ fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
     let answer = req.output_schema.map_or_else(|| serde_json::json!(""), |schema| answer_template(schema, schema, 0));
     let line = format!("{{\"asked\":{},\"answer\":{answer}}}", serde_json::Value::from(asked));
     let shown: String = asked.lines().map(|line| format!("    {line}\n")).collect();
+    // A model on this computer can answer what nobody recorded, once the
+    // project names it. Offered only when one is found, as the line to add.
+    let local = match super::local_models_found::first_local_model() {
+        Some(model) => format!("\nOr let a local model answer new questions: add this under [models] in corvid.toml:\n    unrecorded = \"{model}\""),
+        None => String::new(),
+    };
     format!(
-        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}To answer it offline, add this line to `{}` with the answer you want:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.",
+        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}To answer it offline, add this line to `{}` with the answer you want:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.{local}",
         req.prompt,
         file.display()
     )
