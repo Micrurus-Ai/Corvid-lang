@@ -16,7 +16,7 @@ use corvid_runtime::db::DbValue;
 use corvid_runtime::tables::{TableFilter, TableQuery, WriteConflict};
 use corvid_types::table_ops::QueryTextTest;
 
-use super::tables::{column_kinds, table_target};
+use corvid_runtime::tables::DeclaredTable;
 use super::Interpreter;
 
 /// What a rekey of one table found or did.
@@ -56,8 +56,8 @@ impl<'ir> Interpreter<'ir> {
         let ring = self.runtime.data_keyring(&table.database.name, current, Some(previous))?;
         let previous_id = ring.previous_id().ok_or("the keyring holds no previous key")?.to_string();
         let record = *self.types_by_id.get(&table.def_id).ok_or_else(|| format!("table `{}` has no record type", table.name))?;
-        let kinds = column_kinds(record);
-        let target = table_target(table, &kinds, None)?;
+        let declared = DeclaredTable::from_ir(table, record);
+        let target = declared.target(None)?;
         let runtime_error = |e: corvid_runtime::RuntimeError| format!("table `{}`: {e}", table.name);
 
         // A row is still under the previous key when any of its sealed
