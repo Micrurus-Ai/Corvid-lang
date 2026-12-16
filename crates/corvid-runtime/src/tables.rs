@@ -26,6 +26,7 @@ mod conflict;
 mod dialect;
 mod embedding_record;
 mod live;
+mod test_databases;
 mod live_order;
 pub mod exact_columns;
 mod indexes;
@@ -48,6 +49,7 @@ pub use dialect::TableEngine;
 pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, unique_prefix, QueryShape, TableIndex};
 pub use exact_columns::{parse_zoned_time_column_text, register_sqlite_collations, zoned_time_column_text};
 pub use transaction::TableTransaction;
+pub use test_databases::statements_for_an_empty_database;
 pub use embedding_record::{create_record_table_sql, plan_embedding_records, RECORD_TABLE as EMBEDDING_RECORD_TABLE};
 pub use migration::{plan_table_change, StoredColumn, TableChange};
 pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, NearestOrder, TableAggregate, TableFilter, TableQuery, MOST_LIST_VALUES};
@@ -92,6 +94,16 @@ pub type Row = Vec<DbValue>;
 #[derive(Default, Clone)]
 pub struct TableDatabases {
     connections: Arc<Mutex<HashMap<String, TableConnection>>>,
+    /// Under a test run, the databases of the test that is running.
+    tests: Arc<Mutex<Option<test_databases::TestDatabases>>>,
+}
+
+impl TableDatabases {
+    /// Drop every shared connection, so the next operation opens its
+    /// database again.
+    fn forget_connections(&self) {
+        self.connections.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
 }
 
 #[derive(Clone)]
@@ -117,7 +129,7 @@ pub fn resolve_location(location: &DatabaseLocation) -> Result<String, RuntimeEr
 
 impl Runtime {
     async fn table_connection(&self, table: &TableRef<'_>) -> Result<TableConnection, RuntimeError> {
-        let location = resolve_location(table.location)?;
+        let location = self.located(table.database, table.location, table.engine)?;
         let id = format!("{}:{location}", table.engine.name());
         if let Some(transaction) = table.transaction {
             if transaction.id != id {
