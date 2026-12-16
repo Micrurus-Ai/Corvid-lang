@@ -11,3 +11,5 @@
 **Added the same day.** A second tester read "the whole file is 250 lines" and found 300 in the file `corvid new board` wrote. The 250 counts lines that are not blank or comments, as the comparison's script does; the README now says so in both places, with the 300.
 
 **Added from a fourth tester's report.** Three more sentences that were not true: the testing chapter showed `corvid test --filter refund`, a flag that does not exist (running one test by name is filed, not built); a second line of the browser chapter said to import `std/ui`; and the authentication guide's table called CSRF protection out of scope, while the server enforces it and the guarantee registry lists it as checked at run time.
+
+**Added from a fifth tester's report.** `docs/README.md` opened by describing a language about dangerous AI actions, where the README says a whole application in one language; a newcomer read them as two products. Its first paragraph now says what the README says. The index below it still mixes users' pages with the project's own records, which is filed.
