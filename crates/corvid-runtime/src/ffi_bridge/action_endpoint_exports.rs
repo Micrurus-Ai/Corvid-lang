@@ -22,9 +22,10 @@
 //!   (`route_policy::enforce_grant`), and its call is recorded as the
 //!   assistant's.
 //! - What a built server does not do yet is refused by name before the
-//!   action runs: a grant that needs the person's confirmation, a run
-//!   receipt (`Prefer: respond-async`), and a page in answer to a browser's
-//!   form.
+//!   action runs: a grant that needs the person's confirmation, and a run
+//!   receipt (`Prefer: respond-async`).
+//! - A browser's form is answered with a page by the server, from this
+//!   answer (`browser_answer_exports`).
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -46,6 +47,12 @@ use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 /// the activity store. The server keeps it, and ends that entry when it
 /// stops the run from outside.
 pub const ACTIVITY_LINE: &str = "corvid-activity: ";
+
+/// The line on standard error that says the action's answer is a declared
+/// error it returned. The answer's status is a success either way; a
+/// browser's form is shown the error instead of being sent back to its
+/// page.
+pub const RETURNED_ERROR_LINE: &str = "corvid-returned-error";
 
 /// An action, as the runner's table carries it.
 #[derive(Deserialize)]
@@ -79,8 +86,6 @@ struct CallHead {
     credentials: Credentials,
     #[serde(default)]
     content_type: Option<String>,
-    #[serde(default)]
-    accept: Option<String>,
     /// The `Authorization: Bearer` token the call carries, a person's grant.
     #[serde(default)]
     bearer: Option<String>,
@@ -152,8 +157,7 @@ fn read_line() -> String {
 }
 
 /// Read the call from standard input: the line of its headers, then its
-/// body. What a built server does not answer yet is refused here, by name,
-/// before the caller is checked or the action runs.
+/// body.
 pub(super) fn read_call() -> ActionCall {
     let head: CallHead = serde_json::from_str(read_line().trim()).unwrap_or_else(|error| stop(format!("the call's headers do not read: {error}")));
     let mut body = Vec::new();
@@ -167,11 +171,6 @@ pub(super) fn read_call() -> ActionCall {
         "application/x-www-form-urlencoded" => Media::Form,
         _ => Media::Other,
     };
-    let wants_page = media == Media::Form
-        && head.accept.as_deref().is_some_and(|accept| accept.split(',').any(|part| part.trim().starts_with("text/html")));
-    if wants_page {
-        not_built("page_answers_not_built", "a built server answers an action with JSON; a browser's form is answered with a page under `corvid serve` only for now");
-    }
     ActionCall { head, media, body, grant: None }
 }
 
@@ -399,6 +398,10 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
     let declared_error = declares_error != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
+    // Said before the answer is complete, which is when the server answers.
+    if declared_error {
+        eprintln!("{RETURNED_ERROR_LINE}");
+    }
     print_answer(&answer.to_string());
     0
 }
