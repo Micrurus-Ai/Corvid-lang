@@ -113,6 +113,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let string_ends_with = declare_string_method("corvid_string_ends_with", &search_sig)?;
     let string_replace = declare_string_method("corvid_string_replace", &substring_sig)?;
     let string_split = declare_string_method("corvid_string_split", &substring_sig)?;
+    let list_join_strings = declare_string_method("corvid_list_join_strings", &concat_sig)?;
     let mut char_at_sig = module.make_signature();
     char_at_sig.params.push(AbiParam::new(I64));
     char_at_sig.params.push(AbiParam::new(I64));
@@ -1133,6 +1134,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         string_ends_with,
         string_replace,
         string_split,
+        list_join_strings,
         string_parse_int: string_parse_int_id,
         text_methods,
         decimal_operations,

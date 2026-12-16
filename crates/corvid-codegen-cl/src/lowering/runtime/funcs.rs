@@ -64,6 +64,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub string_ends_with: FuncId,
     pub string_replace: FuncId,
     pub string_split: FuncId,
+    /// `corvid_list_join_strings(list, separator) -> String`.
+    pub list_join_strings: FuncId,
     pub string_parse_int: FuncId,
     /// The B03 text encoders and decoders, by method.
     pub text_methods: Vec<(corvid_types::BuiltinMethodKind, FuncId)>,
