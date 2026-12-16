@@ -1,6 +1,6 @@
 # Tables in native code
 
-Status: proposed 2026-12-16, for review by the session that builds the native side before any code. Issue #735.
+Status: proposed 2026-12-16 and reviewed the same day by the session that builds the native side; its six points are in the text. Issue #735.
 
 ## What is wrong today
 
@@ -94,9 +94,13 @@ A table operation never traps. Each outcome is one of two things, and it is the 
 | A stored value is not what the declaration says | a carried failure naming the column and what was found |
 | A refined field's rule does not hold (`copies` outside `between(0, 1000)`) | a carried failure with the refinement's own sentence, as for any native record |
 | `take` with a negative count | a carried failure, the runtime's `refuse_negative_take` sentence |
-| An `atomic:` block inside another | a carried failure, "an `atomic:` block runs inside another one" |
+| An `atomic:` block inside another | refused by the checker, so a built program never meets it; `corvid_atomic_begin` still refuses a second open transaction with the interpreter's sentence, as a carried failure |
 
-"A carried failure" here is the mechanism native code already has for a failed prompt or tool call: the call returns, the failure travels to the caller, a server answers 500 with the public failure text and a program ends with the message. **For the reviewer:** name the exact entry point a table call should use to raise it, so the proposal can say it by name.
+"A carried failure" here is the mechanism native code already has for a failed prompt or tool call: the call returns, the failure travels to the caller, a server answers 500 with the public failure text and a program ends with the message. A table entry point raises it with `ffi_bridge::outage::fail_error(message, &RuntimeError, call)`, with the step's name as `call` (`table:Book.get`, the name the step is recorded under), and returns a placeholder value. It does not use `held_or_trap`, which traps outside a library call. (Answered in review, 2026-12-16.)
+
+**The conflict values need a native form first.** `Conflict<T>` has no native layout today, and a native `match` does not run `Err(Changed(current))`. That is its own slice, before writes, on the native side.
+
+**A stored value that breaks a refinement fails where the record is built.** A row written before a rule was tightened can hold `copies = 5000` under `between(0, 1000)`. In a built program the record is built by `native_value_from_json`, so that is where it must fail, as a carried failure with the refinement's sentence, and the interpreter must give the same. Test: `a_stored_value_that_breaks_its_rule_fails_the_read_both_ways`, which writes the row with plain SQL and reads it with `get` and with `where` on both. What the interpreter does with such a row today is checked in slice 1, before the test is written against it.
 
 ### 4. `where` with a lambda
 
@@ -116,16 +120,19 @@ Native code emits, for a block that touches a table:
 2. The body. Each table call inside finds the open transaction itself; the code generator passes nothing.
 3. On each way out of the block:
    - the body reached its end: `corvid_atomic_commit()`;
-   - the body left early (`return`, `break`, `continue`): `corvid_atomic_rollback()`, then the jump. This is what the interpreter does: only a block that reaches its end commits;
    - a carried failure inside: `corvid_atomic_rollback()`, and the body's failure is the one reported. A rollback that itself fails does not replace it, because nothing was committed.
 
-The open transaction is held with the running agent's frame, not in a process-wide place: two requests in a built server each have their own. A block that touches no table emits none of this.
+There is no third way out. The checker already refuses, inside an `atomic:` block and inside any agent the block calls: a `return`, a `break` or `continue` that leaves the block, another `atomic:` block, `approve`, `yield`, `parallel:`, `parallel for`, `try ... else`, and any tool, prompt, Python or imported call. Native code builds only checked programs, so it meets none of them and refuses nothing of its own here. In particular nothing runs side by side inside a block, so one transaction is never used from two arms.
+
+**Where the open transaction lives.** In the bridge's per-run slots, the ones `swap_arm_slots` moves, so it follows the run and not the thread: two requests in a built server each have their own, and an agent called inside the block writes inside it, as the interpreter's callee inherits `table_transaction`. A block that touches no table emits none of this.
+
+**A second line behind the emitted rollbacks.** When a handler or `main` returns to the runtime with a transaction still open in its slots, the runtime rolls it back and reports it loudly, naming the database: that is a code generator bug, never a state a program can reach, and it must not leave a connection holding a transaction. Held by a test that opens one through the entry points and returns without closing it.
 
 A `Result` that is `Err` inside the block is a value, not a failure: the block still commits unless the program leaves it. That is the interpreter's behavior and stays.
 
 ### 6. The test that runs both
 
-One helper, `the_same_both_ways(source, calls)`: it runs each call on the interpreter and in a built binary, each against its own empty SQLite file created by the same migration, and compares the answers and the recorded table steps. **For the reviewer:** if the function-values tests already have such a helper, this uses it; if not, the first slice adds it where both sessions' tests can call it.
+One helper, `the_same_both_ways(source, calls)`, new in `crates/corvid-driver/tests/`: it runs each call on the interpreter and in a built binary, each against its own empty SQLite file created by the same migration, and compares the answers and the recorded table steps. It also runs the binary with the leak detector and requires allocations to equal releases, as the code generator's own `assert_parity` does. (That helper is private to `corvid-codegen-cl/tests/parity.rs`, takes no database and compares one number, so it is not reused; answered in review, 2026-12-16.)
 
 Existing tests that take it, one or more per slice:
 
@@ -151,7 +158,7 @@ All of it is in `crates/corvid-vm/src/interp/tables.rs` today, tied to the inter
 
 ## What native code adds
 
-- **In the binary:** a table of `DeclaredTable`s and one of `DeclaredQuery`s, written by the compiler as data, read once at start.
+- **In the binary:** a table of `DeclaredTable`s and one of `DeclaredQuery`s. Each is one serde type in `corvid-runtime`, written as JSON by the compiler and read once at start; the interpreter builds the same type from the IR, so there is no second description to drift. A `DeclaredTable` carries the *name* of a database's key secret and of its location's environment variable, never a value: a binary holds no secret, and the value is read from the environment when the program runs, as today.
 - **Runtime entry points**, each taking the table's or query's number, the lent value with its type plan, and returning a counted value: `corvid_table_get`, `corvid_table_insert`, `corvid_table_add`, `corvid_table_save`, `corvid_table_delete`, `corvid_table_query`, `corvid_table_aggregate`, `corvid_atomic_begin`, `corvid_atomic_commit`, `corvid_atomic_rollback`.
 - **In the code generator:** lowering of `IrExprKind::TableOp`, `IrExprKind::TableQuery` and the atomic statement to those calls, and `native_ability.rs` no longer refusing them, except the three narrowings above, each with its own sentence.
 
@@ -177,11 +184,12 @@ Each lands with the test that runs both. Order agreed with the reviewer's expect
 
 1. **The moves** (no behavior change): `DeclaredTable`; row and JSON; the live key; the measurement. Interpreter only, by construction.
 2. **Read one row:** `get` in native code, and the helper that runs both ways.
-3. **Write:** `insert`, `add`, `save`, `delete`, with each conflict and each refined field held.
-4. **Queries:** `where`, `order_by`, `take`, then aggregates.
-5. **`atomic:`.**
-6. **A built server checks its tables before it listens** (#730).
-7. **The three widenings**, each its own slice: sealed `Secret` columns; `Embedding` columns and `nearest`; a `grounded` table's `get`.
+3. **Conflict values in native code:** a native form for `Conflict<T>`, and `match` on `Err(Taken(holder))`, `Err(Changed(current))` and `Err(Deleted)`. The native session's; writes wait on it.
+4. **Write:** `insert`, `add`, `save`, `delete`, with each conflict and each refined field held.
+5. **Queries:** `where`, `order_by`, `take`, then aggregates.
+6. **`atomic:`**, with the runtime's second line for a transaction left open.
+7. **A built server checks its tables before it listens** (#730).
+8. **The three widenings**, each its own slice: sealed `Secret` columns; `Embedding` columns and `nearest`; a `grounded` table's `get`.
 
 Slices 1 and the runtime entry points are the session's that wrote this; the code generator and `native_ability.rs` are the native session's. Neither starts on the other's files without a message.
 
