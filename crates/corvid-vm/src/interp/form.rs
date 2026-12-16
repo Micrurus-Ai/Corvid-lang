@@ -241,16 +241,16 @@ fn control(
     // characters, so it would refuse text the server accepts.
     // Text that must not be blank is held by the browser too: a field's
     // `pattern` must be the whole of what is typed, so the one pattern is
-    // wrapped. A box of several lines has no `pattern`; the server's check
-    // is the one that decides either way.
-    let text_rule = match rule {
-        Some(rule) if rule.refuses_blank() => format!(
-            " required minlength=\"{}\" pattern=\"[\\s\\S]*{}[\\s\\S]*\"",
-            rule.length_bounds().map_or(1, |(min, _)| min.max(1)),
-            corvid_ast::NOT_BLANK_PATTERN
+    // wrapped. A box of several lines has no `pattern`, which HTML defines
+    // on a one-line field only; the server's check is the one that decides
+    // either way.
+    let (text_rule, one_line_pattern) = match rule {
+        Some(rule) if rule.refuses_blank() => (
+            format!(" required minlength=\"{}\"", rule.length_bounds().map_or(1, |(min, _)| min.max(1))),
+            format!(" pattern=\"[\\s\\S]*{}[\\s\\S]*\"", corvid_ast::NOT_BLANK_PATTERN),
         ),
-        Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => format!(" required minlength=\"{min}\""),
-        _ => String::new(),
+        Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => (format!(" required minlength=\"{min}\""), String::new()),
+        _ => (String::new(), String::new()),
     };
     let number_rule = match rule {
         Some(corvid_ast::Refinement::Between { min, max }) => format!(" min=\"{min}\" max=\"{max}\""),
@@ -267,9 +267,9 @@ fn control(
             // it, text that itself starts with one would lose it.
             write!(html, "<textarea rows=\"1\" {GROWS}{text_rule} name=\"{name}\">\n{}</textarea>", escape(held.unwrap_or_default())).unwrap()
         } else if let Some(held) = held {
-            write!(html, "<input{text_rule} name=\"{name}\" value=\"{}\">", escape(held)).unwrap()
+            write!(html, "<input{text_rule}{one_line_pattern} name=\"{name}\" value=\"{}\">", escape(held)).unwrap()
         } else {
-            write!(html, "<input{text_rule} name=\"{name}\">").unwrap()
+            write!(html, "<input{text_rule}{one_line_pattern} name=\"{name}\">").unwrap()
         }
     };
     let truth = ["true".to_string(), "false".to_string()];
