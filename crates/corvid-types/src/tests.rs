@@ -17,6 +17,7 @@ mod try_else;
 mod uncertain_answers;
 mod failure_values;
 mod text_methods;
+mod function_value_calls;
 mod bytes;
 mod hmac;
 mod secrets;
