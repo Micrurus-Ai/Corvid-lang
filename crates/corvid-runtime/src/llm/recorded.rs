@@ -179,11 +179,44 @@ fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
     let answer = req.output_schema.map_or_else(|| serde_json::json!(""), |schema| answer_template(schema, schema, 0));
     let line = format!("{{\"asked\":{},\"answer\":{answer}}}", serde_json::Value::from(asked));
     let shown: String = asked.lines().map(|line| format!("    {line}\n")).collect();
+    // A choice's placeholder is its first variant, which reads as a real
+    // answer; pasted as it was, a keyboard was recorded as `Travel`. The
+    // choices are named so the reader picks one.
+    let choices = match req.output_schema.map(|schema| choice_names(schema, schema)) {
+        Some(names) if names.len() > 1 => format!(", the first of {}", names.join(", ")),
+        _ => " (empty text, zero, or the first of each choice)".to_string(),
+    };
     format!(
-        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}To answer it offline, add this line to `{}` with the answer you want:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.",
+        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}To answer it offline, add this line to `{}` after changing its answer. The answer shown is a placeholder{choices}:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.",
         req.prompt,
         file.display()
     )
+}
+
+/// The names an answer of `schema` chooses between, when the whole answer
+/// is one choice: an `enum` of names, or alternatives that each fix a
+/// `variant`. Empty for any other shape.
+fn choice_names(schema: &serde_json::Value, root: &serde_json::Value) -> Vec<String> {
+    use serde_json::Value;
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        return reference.strip_prefix("#/").and_then(|path| root.pointer(&format!("/{path}"))).map_or_else(Vec::new, |found| choice_names(found, root));
+    }
+    if let Some(names) = schema.get("enum").and_then(Value::as_array) {
+        return names.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    }
+    for alternatives in ["oneOf", "anyOf"] {
+        if let Some(each) = schema.get(alternatives).and_then(Value::as_array) {
+            let names: Vec<String> = each
+                .iter()
+                .filter_map(|one| one.pointer("/properties/variant/const").or_else(|| one.get("const")).and_then(Value::as_str))
+                .map(str::to_string)
+                .collect();
+            if names.len() == each.len() {
+                return names;
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// A value of the shape `schema` describes, with empty text, zeros and
@@ -250,6 +283,23 @@ mod tests {
             sampling: SamplingParams::default(),
             messages: &[],
         }
+    }
+
+    /// The line to paste holds a placeholder, and says so. For a choice the
+    /// placeholder is the first variant, which reads as a real answer, so
+    /// the choices are named.
+    #[test]
+    fn the_line_to_paste_says_its_answer_is_a_placeholder_and_names_a_choices_variants() {
+        let choice = serde_json::json!({ "enum": ["Travel", "Meals", "Equipment", "Other"] });
+        let mut asked_for_a_choice = request("categorise", "Put this in a category: x");
+        asked_for_a_choice.output_schema = Some(&choice);
+        let said = missing_answer(&asked_for_a_choice, "Put this in a category: x", Path::new("answers/categorise.jsonl"));
+        assert!(said.contains("after changing its answer"), "{said}");
+        assert!(said.contains("a placeholder, the first of Travel, Meals, Equipment, Other:"), "{said}");
+        assert!(said.contains(r#""answer":"Travel"}"#), "the line can still be read once changed: {said}");
+
+        let text = missing_answer(&request("summarize", "Summarize: x"), "Summarize: x", Path::new("answers/summarize.jsonl"));
+        assert!(text.contains("a placeholder (empty text, zero, or the first of each choice):"), "{text}");
     }
 
     /// A long-running server answers from the file as it is now: an

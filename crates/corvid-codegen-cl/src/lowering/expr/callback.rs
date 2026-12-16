@@ -95,7 +95,13 @@ pub(super) fn create(
                 inner.switch_to_block(run);
                 inner.seal_block(run);
             }
-            lower_expr(
+            // The ownership pass does not walk a lambda's body, so no
+            // read in it has a reference set aside: each read of a held
+            // value takes its own, as a read in a `match` arm does. A
+            // held list passed to an agent is then the agent's to end,
+            // and the lambda still holds its own for the next call.
+            let enclosing = runtime.in_match_operand.replace(true);
+            let value = lower_expr(
                 &mut inner,
                 body,
                 ret,
@@ -104,7 +110,9 @@ pub(super) fn create(
                 functions,
                 module,
                 runtime,
-            )?
+            );
+            runtime.in_match_operand.set(enclosing);
+            value?
         }
         _ => unreachable!(),
     };
