@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod conflict;
+mod declared;
 mod dialect;
 mod embedding_record;
 mod live;
@@ -44,6 +45,7 @@ mod transaction;
 pub(crate) use shared_commits::new_instance_id;
 pub use shared_commits::{listener_name, LISTENER_NAME};
 pub use conflict::WriteConflict;
+pub use declared::{column_kinds, DeclaredDatabase, DeclaredTable};
 pub use live::{apply_live_changes, live_changes, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
 pub use dialect::TableEngine;
