@@ -38,6 +38,7 @@ pub use untrusted::untainted_operation;
 pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
 pub mod grounded_option;
 pub use grounded_option::{grounded_option, unsupported_grounded_option_use};
+mod list_transform_loop;
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;

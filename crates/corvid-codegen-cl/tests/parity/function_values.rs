@@ -224,3 +224,42 @@ fn a_function_read_from_a_list_is_called_in_a_match_arm() {
         7,
     );
 }
+
+/// `map` and `filter` on a list of text with a lambda that holds text.
+#[test]
+fn map_and_filter_run_on_a_list_of_text() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    mark = \"!\" + \"?\"\n    names = [\"a\" + \"b\", \"c\", \"de\" + \"f\"]\n    loud = names.map(name -> name + mark)\n    long = names.filter(name -> name.length() > 1)\n    return loud[0] + loud[1] + loud[2] + \"|\" + long[0] + long[1] + \"|\" + long.length().to_string() + names.length().to_string() == \"ab!?c!?def!?|abdef|23\"\n",
+        true,
+    );
+}
+
+/// `map` from records to text and to numbers, with a named function.
+#[test]
+fn map_runs_on_a_list_of_records() {
+    assert_parity(
+        "type Pair:\n    name: String\n    count: Int\n\n\
+         calc named(pair: Pair) -> String:\n    return pair.name\n\n\
+         agent main() -> Int:\n    pairs = [Pair(\"p\" + \"q\", 2), Pair(\"r\", 5)]\n    names = pairs.map(named)\n    counts = pairs.map(pair -> pair.count)\n    return names[0].length() + names.length() + counts[1] + pairs.length()\n",
+        11,
+    );
+}
+
+/// `any` and `all` stop at the first answer that settles them; `fold`
+/// builds text from a list of text.
+#[test]
+fn any_all_and_fold_run_on_a_list_of_text() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    names = [\"a\" + \"b\", \"c\"]\n    joined = names.fold(\">\" + \"\", (so_far, name) -> so_far + name)\n    some = names.any(name -> name == \"c\")\n    every = names.all(name -> name.length() > 1)\n    none = names.any(name -> name == \"z\")\n    return joined == \">abc\" and some and not every and not none\n",
+        true,
+    );
+}
+
+/// The same methods on an empty list.
+#[test]
+fn list_methods_with_a_function_run_on_an_empty_list() {
+    assert_parity(
+        "agent main() -> Int:\n    names: List<String> = []\n    loud = names.map(name -> name + \"!\")\n    kept = names.filter(name -> name == \"a\")\n    total = names.fold(7, (so_far, name) -> so_far + name.length())\n    return loud.length() + kept.length() + total\n",
+        7,
+    );
+}
