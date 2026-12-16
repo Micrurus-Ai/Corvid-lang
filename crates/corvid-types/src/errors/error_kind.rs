@@ -865,7 +865,7 @@ pub const SMALLEST_IDENTITY_BLOCK: &str = "The smallest one:
             first_login: open
             tenant: fixed(\"main\")
 
-`first_login: open` lets anyone who signs in become a user; to admit only people you invite, write `first_login: invited` with `tenant: from_invitation`. To try the app on this computer without registering with a provider, run `corvid serve --dev-sign-in`.";
+`first_login: open` lets anyone who signs in become a user; to admit only people you invite, write `first_login: invited` with `tenant: from_invitation`. To try the app on this computer without registering with a provider, run `corvid serve --dev-sign-in`: you sign in on a local page, and the provider the block names is never contacted.";
 
 impl TypeErrorKind {
     /// This error's code (`E0208`), declared here rather than inferred
