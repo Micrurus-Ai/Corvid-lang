@@ -1222,19 +1222,16 @@ calc counted(numbers: Map<Int, Int>) -> Int:
     #[test]
     fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
         let ir = crate::compile_to_ir(r#"
-type View:
-    html: String
-
-agent shown(result: Result<View, String>, render: (String) -> View) -> View:
+agent listed(result: Result<List<String>, String>) -> List<String>:
     recovered = match result:
-        Ok(content) -> content
-        Err(reason) -> render(reason)
+        Ok(names) -> names
+        Err(reason) -> [reason]
     return recovered
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("the arm calls a function value").to_string();
+        let refused = native_ability(&ir).expect_err("the arm builds a list").to_string();
         assert_eq!(
             refused,
-            "program has a `match` on `Result<View, String>` whose `Err(...)` arm calls a function passed as a value in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
+            "program has a `match` on `Result<List<String>, String>` whose `Err(...)` arm builds a list or a map in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
         );
     }
 
