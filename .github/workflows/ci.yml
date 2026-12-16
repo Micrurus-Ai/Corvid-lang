@@ -412,18 +412,30 @@ jobs:
     # parity command uses the WASM/Wasmtime harness so Windows remains
     # clear of the pre-existing native whoami linker baseline.
     name: 33 platform parity (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # The macOS check runs on the project's own Mac (the runner labelled
+    # `corvid-mac`), because GitHub's macOS runners were cancelling this
+    # job after hours in the queue. The job keeps the name
+    # `33 platform parity (macos-latest)`, which main requires. To go back
+    # to GitHub's runner, remove the `include` entry below.
+    runs-on: ${{ matrix.runner || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: macos-latest
+            runner: corvid-mac
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      # The project's own Mac keeps its build folder between runs, and
+      # restoring a cache there would write into the home folder of the
+      # person who owns it.
       - name: Cache cargo registry + target
+        if: ${{ !matrix.runner }}
         uses: actions/cache@v4
         with:
           path: |
