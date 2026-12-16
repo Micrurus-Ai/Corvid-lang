@@ -1,6 +1,8 @@
 # An action that fails says so in its status
 
-Status: proposed 2026-12-16. **Needs the owner's approval in writing before it is built**: it changes what a correct program does (see [what may change](../stability.md), "Meaning"). Readiness item 162.
+Status: **approved by the owner on 2026-12-16**, shipped in the next release the first way below, (A). It changes what a correct program does (see [what may change](../stability.md), "Meaning"), which is why it needed that approval. Readiness item 162.
+
+**The approval, as given.** Asked "Approve or decline finding 162 (#750)", among four questions, the owner answered "do all". No way of shipping was named, so it ships the recommended way, (A); (B) stays open to the owner until the release is tagged.
 
 ## What is wrong today
 
@@ -68,7 +70,7 @@ The rule is one function in `corvid-runtime`, taking the action's declared error
 
 This is a change of meaning under the stability page: a program that calls an action and checks only the status will now see a failure where it saw a success. Corvid has not launched and the stability page allows a change of meaning with the owner's approval, its own heading in the release notes, and the old and new behaviour side by side.
 
-**Two ways to ship it. The owner chooses:**
+**Two ways to ship it. The owner approved the change on 2026-12-16 without naming one; (A), the recommended one, is taken:**
 
 - **(A) In 0.2.5, with its heading in the release notes.** Recommended. Nobody has built on 0.2.4 beyond the testers, every tester who saw this reported it as a fault, and the launch has not happened. After launch the same change would cost a full warning period.
 - **(B) Warn first.** 0.2.5 prints a warning at compile time on every action that declares a `Result` ("from the next release an `Err` is answered `409` or `422`"), and the release after changes it.
@@ -93,7 +95,7 @@ A unit test of the form's page (`browser_form.rs::a_typed_error_is_visible_and_e
 
 ## Slices
 
-1. The rule in `corvid-runtime`, `corvid serve` answering with it, the test, and the list above filled in. Stops for the owner's approval before merging.
+1. The rule in `corvid-runtime`, `corvid serve` answering with it, the test, and the list above filled in. Approved 2026-12-16. **Until slice 3, a built server still answers `200`:** the change runs on `corvid serve`, and native is open.
 2. The generated clients and the OpenAPI document.
 3. A built server, with the test that runs both. With the session that owns the native servers.
 
