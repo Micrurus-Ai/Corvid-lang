@@ -61,6 +61,7 @@ mod approve_reach;
 mod action_runs;
 mod durable_runs;
 mod granted_approval;
+mod begun_decision;
 mod decision_claims;
 mod durable_settings;
 pub(crate) mod held_requests;
@@ -667,6 +668,13 @@ pub(crate) fn cmd_serve(
         held_requests,
         approved_results,
         decision_claims: Arc::default(),
+        decider: match &data_dir {
+            Some(dir) => corvid_runtime::approval_decider::ApprovalDecider::open(dir),
+            None => corvid_runtime::approval_decider::ApprovalDecider::alone(),
+        }
+        .map(Arc::new)
+        .map_err(|why| anyhow::anyhow!("cannot name this server for approval decisions: {why}"))?,
+        approvals_dir: data_dir.clone(),
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
