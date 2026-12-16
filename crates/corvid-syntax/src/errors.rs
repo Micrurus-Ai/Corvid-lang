@@ -43,6 +43,9 @@ pub enum ParseErrorKind {
     /// A line that is not an assertion after the first assertion of a
     /// `test` or `eval`. `declaration` is that keyword.
     SetupAfterAssertion { declaration: String },
+    /// A line indented further than the line above it, where no block
+    /// starts.
+    UnexpectedIndent,
 }
 
 impl ParseErrorKind {
@@ -61,6 +64,7 @@ impl ParseErrorKind {
             Self::ReturnInMatchArm => "E0058",
             Self::BlockInMatchArm => "E0059",
             Self::SetupAfterAssertion { .. } => "E0060",
+            Self::UnexpectedIndent => "E0061",
         }
     }
 }
@@ -69,6 +73,10 @@ impl fmt::Display for ParseErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnexpectedEof => write!(f, "unexpected end of input"),
+            Self::UnexpectedIndent => write!(
+                f,
+                "this line is indented further than the line above it, and no block starts there; a block starts only after a line that ends with `:`"
+            ),
             Self::UnexpectedToken { got, expected } => {
                 write!(f, "found {got}, expected {expected}")
             }
@@ -118,8 +126,11 @@ pub enum LexErrorKind {
     /// A tab character was used for indentation.
     TabIndentation,
 
-    /// A dedent doesn't land on any previous indent level.
-    InconsistentDedent,
+    /// A line indented less than its block, by an amount no block around
+    /// it has. `found` is the line's indentation in spaces, `inner` that
+    /// of the nearest block indented further, `outer` that of the nearest
+    /// one indented less.
+    InconsistentDedent { found: usize, inner: usize, outer: usize },
 
     /// A number literal couldn't be parsed.
     InvalidNumber(String),
@@ -150,8 +161,15 @@ impl fmt::Display for LexErrorKind {
             Self::TabIndentation => {
                 write!(f, "tab character used for indentation (use spaces)")
             }
-            Self::InconsistentDedent => {
-                write!(f, "dedent does not match any outer indent level")
+            Self::InconsistentDedent { found, inner, outer } => {
+                let spaces = |count: &usize| if *count == 1 { "1 space".to_string() } else { format!("{count} spaces") };
+                write!(
+                    f,
+                    "this line is indented by {}, which matches no block around it; line it up with the block indented by {}, or with the one indented by {}",
+                    spaces(found),
+                    spaces(inner),
+                    spaces(outer)
+                )
             }
             Self::InvalidNumber(s) => write!(f, "invalid number literal `{s}`"),
         }
