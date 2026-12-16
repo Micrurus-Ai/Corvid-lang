@@ -56,7 +56,7 @@ A person submits the form with `people` empty or `0`. Under both servers they se
 
 ## Slices
 
-- [ ] **One copy of the browser's answers.** `browser_answers` in the runtime; `browser_form.rs` adapts. `serve_failure_pages` and the form tests pass unchanged, before and after.
+- [x] **One copy of the browser's answers.** Done 2026-12-16. `browser_answers` and `page_look` in the runtime; `browser_form.rs`, `own_origin.rs` and `browser_asset.rs` adapt. Serve's page tests pass with no test changed.
 - [ ] **A built server gives them.** The runner's mode, the server's call, and `501 page_answers_not_built` removed for an action's form. `serve_failure_pages` runs against both servers.
 
 ## Out of scope
