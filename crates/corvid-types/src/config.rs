@@ -114,6 +114,10 @@ impl JobsConfig {
 pub struct ModelsConfig {
     /// `"recorded"` or `"live"`; read by [`ModelsConfig::source`].
     pub answers: Option<String>,
+    /// The model asked when a question has no recorded answer; read by
+    /// [`ModelsConfig::unrecorded_model`]. Left out, such a question has
+    /// no answer.
+    pub unrecorded: Option<String>,
     /// Native model inference N5: `[models.backends]`, the engine that runs
     /// each imported model, by the name the program imports it as. A model
     /// with no entry runs on its pure-Rust backend; no other is ever picked
@@ -159,6 +163,32 @@ impl ModelsConfig {
                 "`[models] answers = \"{other}\"` is not a source; write `\"recorded\"` to answer from `answers/`, or `\"live\"` to ask the configured model"
             )),
         }
+    }
+}
+
+/// What a model named in `unrecorded` starts with: a model on this
+/// computer, asked through Ollama. It costs nothing to ask, which is why
+/// it is the one kind a fallback may name.
+pub const LOCAL_MODEL_PREFIX: &str = "ollama:";
+
+impl ModelsConfig {
+    /// The model that answers what nobody recorded, if the project names
+    /// one, or why the line cannot stand. Corvid never picks a model by
+    /// finding one: the name is written in `corvid.toml`.
+    pub fn unrecorded_model(&self) -> Result<Option<&str>, String> {
+        let Some(model) = self.unrecorded.as_deref() else { return Ok(None) };
+        if self.source()? != AnswerSource::Recorded {
+            return Err(format!(
+                "`[models] unrecorded = \"{model}\"` names the model for questions with no recorded answer, and this project does not answer from recorded answers; write `answers = \"recorded\"`, or remove the `unrecorded` line"
+            ));
+        }
+        let name = model.strip_prefix(LOCAL_MODEL_PREFIX).unwrap_or("");
+        if name.trim().is_empty() {
+            return Err(format!(
+                "`[models] unrecorded = \"{model}\"` is not a model on this computer; write `unrecorded = \"ollama:<name>\"` with a model Ollama has, such as `ollama:llama3.2`. A hosted model is not accepted here yet, because it would spend money on every new question"
+            ));
+        }
+        Ok(Some(model))
     }
 }
 
@@ -834,5 +864,43 @@ allow = ["api.example.com"]
         assert_eq!(parsed.run.target.as_deref(), Some("native"));
         assert_eq!(parsed.io.root.as_deref(), Some("."));
         assert_eq!(parsed.http.allow, vec!["api.example.com".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod unrecorded_model_tests {
+    use super::ModelsConfig;
+
+    fn models(answers: Option<&str>, unrecorded: Option<&str>) -> ModelsConfig {
+        ModelsConfig { answers: answers.map(str::to_string), unrecorded: unrecorded.map(str::to_string), ..Default::default() }
+    }
+
+    /// The model for questions nobody recorded is one the project names,
+    /// on this computer, beside recorded answers. Anything else is said
+    /// when the program starts, with what to write.
+    #[test]
+    fn the_model_for_unrecorded_questions_is_local_named_and_beside_recorded_answers() {
+        assert_eq!(models(Some("recorded"), None).unrecorded_model(), Ok(None));
+        assert_eq!(models(Some("recorded"), Some("ollama:llama3.2")).unrecorded_model(), Ok(Some("ollama:llama3.2")));
+
+        // A hosted model would spend money on a line that reads as a fallback.
+        let hosted = models(Some("recorded"), Some("claude-haiku-5-5")).unrecorded_model().unwrap_err();
+        assert!(hosted.contains("unrecorded = \"ollama:<name>\"") && hosted.contains("spend money"), "{hosted}");
+        // A prefix with no name names no model.
+        assert!(models(Some("recorded"), Some("ollama:")).unrecorded_model().is_err());
+
+        // With every question going to the model already, the line has nothing to do.
+        for answers in [Some("live"), None] {
+            let said = models(answers, Some("ollama:llama3.2")).unrecorded_model().unwrap_err();
+            assert!(said.contains("does not answer from recorded answers") && said.contains("answers = \"recorded\""), "{said}");
+        }
+    }
+
+    /// The key is read from `corvid.toml` as written.
+    #[test]
+    fn the_key_is_read_from_the_projects_file() {
+        let read: ModelsConfig = toml::from_str("answers = \"recorded\"\nunrecorded = \"ollama:llama3.2\"\n").unwrap();
+        assert_eq!(read.unrecorded_model(), Ok(Some("ollama:llama3.2")));
+        assert!(toml::from_str::<ModelsConfig>("unrecoded = \"ollama:llama3.2\"\n").is_err(), "a misspelt key is refused");
     }
 }

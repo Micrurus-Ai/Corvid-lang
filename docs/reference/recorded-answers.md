@@ -64,6 +64,25 @@ Paste the line, edit the values, and run again. The template uses empty text, ze
 
 The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
 
+## A local model for what nobody recorded
+
+Recorded answers cover the questions someone recorded. For anything else, such as what a person types into a form, name a model on your own computer:
+
+```toml
+[models]
+answers = "recorded"
+unrecorded = "ollama:llama3.2"
+```
+
+A recorded answer is still used first, so tests and a first run stay exact and free. A question with no recorded answer is asked of the model named, through [Ollama](https://ollama.com) running on this computer, with no key. The answer has the prompt's type either way.
+
+- The model is one Ollama has: `ollama:<name>`. A hosted model is not accepted on this line yet, because it would spend money on every new question; the program refuses to start and says so.
+- The line belongs beside `answers = "recorded"`. With `answers = "live"` every question already goes to the model, and the line is refused.
+- Corvid does not look for a model and use it. The name is written in the project's file.
+- If Ollama is not running, a question nobody recorded fails as a model that cannot be reached, and `try ... else` catches it like any other.
+
+Not yet: `corvid new` writing the line when it finds a local model, and a model loaded from a file in place of Ollama.
+
 ### Handling a question nobody recorded
 
 A running application meets questions you did not record: a help desk gets a ticket nobody has seen. For a project that answers from recorded answers, the recordings are its model, so a question outside them is a model that could not answer, and [`try ... else`](../book/12-errors.md#falling-back-when-the-outside-world-fails) catches it:

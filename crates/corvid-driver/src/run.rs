@@ -960,10 +960,19 @@ pub fn load_recorded_answers(
         Ok(value) => corvid_types::config::ModelsConfig { answers: Some(value), ..Default::default() },
         Err(_) => found.as_ref().map(|(_, config)| config.models.clone()).unwrap_or_default(),
     };
+    // Checked before the source: a model named for unrecorded questions
+    // in a project that does not answer from recordings is a mistake to
+    // say, not a line to ignore.
+    let unrecorded = declared.unrecorded_model()?.map(str::to_string);
     if declared.source()? != corvid_types::config::AnswerSource::Recorded {
         return Ok(None);
     }
-    Ok(Some(std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::new(answers_dir_for(source_path)))))
+    let answers = corvid_runtime::llm::recorded::RecordedAnswers::new(answers_dir_for(source_path));
+    Ok(Some(std::sync::Arc::new(match unrecorded {
+        // The model is one on this computer, asked through Ollama.
+        Some(model) => answers.with_unrecorded(model, std::sync::Arc::new(corvid_runtime::llm::ollama::OllamaAdapter::new())),
+        None => answers,
+    })))
 }
 
 /// B21: where a project's recorded answers live: `answers/` beside

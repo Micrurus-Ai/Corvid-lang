@@ -33,6 +33,9 @@ pub struct RecordedAnswers {
     /// again when it has changed, so an answer added while a server runs
     /// is served on the next call.
     loaded: Mutex<HashMap<String, LoadedAnswers>>,
+    /// The model the project names for a question nobody recorded, and
+    /// the adapter that asks it. `None`: such a question has no answer.
+    unrecorded: Option<(String, std::sync::Arc<dyn LlmAdapter>)>,
 }
 
 /// One prompt's answers and the state of the file they were read from.
@@ -55,7 +58,15 @@ fn file_state(path: &Path) -> FileState {
 impl RecordedAnswers {
     /// Answers read from `dir`, one `<prompt>.jsonl` per prompt.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), loaded: Mutex::new(HashMap::new()) }
+        Self { dir: dir.into(), loaded: Mutex::new(HashMap::new()), unrecorded: None }
+    }
+
+    /// Ask `model`, through `adapter`, whatever has no recorded answer
+    /// (`[models] unrecorded` in `corvid.toml`). A recorded answer still
+    /// wins, so a test and a first run stay exact.
+    pub fn with_unrecorded(mut self, model: impl Into<String>, adapter: std::sync::Arc<dyn LlmAdapter>) -> Self {
+        self.unrecorded = Some((model.into(), adapter));
+        self
     }
 
     /// The file a prompt's answers are kept in.
@@ -162,6 +173,16 @@ impl LlmAdapter for RecordedAnswers {
                     engine: None,
                     device: None,
                 }),
+                // Nobody recorded this question. The project may name a
+                // model for it; the model is asked as a live call is, and
+                // its answer says which model gave it.
+                None if self.unrecorded.is_some() => {
+                    let (model, adapter) = self.unrecorded.as_ref().expect("checked above");
+                    let asked_of_model = LlmRequestRef { model: model.as_str(), ..*req };
+                    let mut answered = adapter.call(&asked_of_model).await?;
+                    answered.engine.get_or_insert_with(|| model.clone());
+                    Ok(answered)
+                }
                 None => Err(RuntimeError::NoRecordedAnswer { prompt: req.prompt.to_string(), message: missing_answer(req, &asked, &Self::file_for(&self.dir, req.prompt)) }),
             }
         })
@@ -250,6 +271,54 @@ mod tests {
             sampling: SamplingParams::default(),
             messages: &[],
         }
+    }
+
+    /// A stand-in for a model: it answers every question with its own
+    /// name and the model it was asked for.
+    struct StandIn;
+
+    impl LlmAdapter for StandIn {
+        fn name(&self) -> &str {
+            "stand-in"
+        }
+        fn handles(&self, _model: &str) -> bool {
+            true
+        }
+        fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
+            Box::pin(async move {
+                Ok(LlmResponse {
+                    value: serde_json::json!(format!("{} answered {}", req.model, req.rendered)),
+                    usage: TokenUsage::default(),
+                    confidence: None,
+                    calibration: None,
+                    chunk_boundaries: None,
+                    engine: None,
+                    device: None,
+                })
+            })
+        }
+    }
+
+    /// With a model named for what nobody recorded: a recorded answer
+    /// still wins, a new question goes to that model under its own name,
+    /// and the answer says which model gave it. Without one, a new
+    /// question has no answer, as before.
+    #[tokio::test]
+    async fn a_model_named_for_unrecorded_questions_answers_them_and_a_recording_still_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("label.jsonl"), "{\"asked\":\"Label: tent\",\"answer\":\"Gear\"}\n").unwrap();
+        let answers = RecordedAnswers::new(dir.path()).with_unrecorded("ollama:llama3.2", std::sync::Arc::new(StandIn));
+
+        let recorded = answers.call(&request("label", "Label: tent")).await.unwrap();
+        assert_eq!(recorded.value, serde_json::json!("Gear"));
+        assert_eq!(recorded.engine, None, "a recorded answer names no model");
+
+        let asked = answers.call(&request("label", "Label: kayak")).await.unwrap();
+        assert_eq!(asked.value, serde_json::json!("ollama:llama3.2 answered Label: kayak"));
+        assert_eq!(asked.engine.as_deref(), Some("ollama:llama3.2"));
+
+        let alone = RecordedAnswers::new(dir.path());
+        assert!(matches!(alone.call(&request("label", "Label: kayak")).await, Err(RuntimeError::NoRecordedAnswer { .. })));
     }
 
     /// A long-running server answers from the file as it is now: an

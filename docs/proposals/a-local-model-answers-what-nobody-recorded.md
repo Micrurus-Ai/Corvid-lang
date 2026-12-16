@@ -1,6 +1,6 @@
 # A local model answers what nobody recorded
 
-**Status:** decided 2026-12-16 with the owner (use a local model when one is running, and say plainly what "no key" means). Built in the slices at the end. Market readiness: the finding all five AI testers shared.
+**Status:** decided 2026-12-16 with the owner; the first slice is built (use a local model when one is running, and say plainly what "no key" means). Built in the slices at the end. Market readiness: the finding all five AI testers shared.
 
 ## The problem
 
@@ -84,7 +84,7 @@ Only a local model through Ollama is accepted in `unrecorded`. The widening is a
 
 ## Slices
 
-1. **The key.** `unrecorded` in `[models]`, checked at start; a question with no recorded answer goes to the model named; the trace says which. Tests against a stand-in for Ollama's own protocol: a recorded answer wins; an unrecorded question is answered by the model, typed; a model that is not local is refused at start with what is allowed; `answers = "live"` with the key is refused.
+1. **The key.** `unrecorded` in `[models]`, checked at start; a question with no recorded answer goes to the model named; the trace says which. Tests with a stand-in model, and one through the real `corvid` against a stand-in speaking Ollama's protocol: a recorded answer wins; an unrecorded question is answered by the model, typed; a model that is not local is refused at start with what is allowed; `answers = "live"` with the key is refused.
 2. **`corvid new` and the message.** Detection, the line written or commented, the sentence printed; the message for an unrecorded question offers the line when a model is found. Tests with a stand-in listening on a port of its own, and with nothing listening.
 3. **The words.** The README, the quickstart, the recorded-answers page and the new "Your first application" chapter say what "no key" means. The front-page claim's test is updated with it.
 
