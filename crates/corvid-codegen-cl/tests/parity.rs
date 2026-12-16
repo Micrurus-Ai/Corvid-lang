@@ -90,6 +90,8 @@ mod comparison_literals;
 mod unwrap_or;
 #[path = "parity/conflicts.rs"]
 mod conflicts;
+#[path = "parity/function_values.rs"]
+mod function_values;
 #[path = "parity/outages.rs"]
 mod outages;
 #[path = "parity/tensors.rs"]

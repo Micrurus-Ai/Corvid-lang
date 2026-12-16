@@ -133,6 +133,9 @@ pub enum NotNativeReason {
     PlaceAssignmentNotNative,
     UnsupportedEquality,
     CallbackNotNative,
+    /// A function used or called as a value whose type native code does
+    /// not pass: `ty` is the type as the program reads it.
+    FunctionValueNotNative { ty: String },
     PromptToolsRequireInterpreter,
     UnsupportedMap,
     /// A `match` native code does not run; `why` names the arm and what
@@ -283,6 +286,10 @@ impl std::fmt::Display for NotNativeReason {
                 "prompt `{name}` sends or reads a `{type_name}`, which has no native JSON form; the auto-dispatcher runs the interpreter tier"
             ),
             Self::CallbackNotNative => write!(f, "this callback signature or body requires the interpreter"),
+            Self::FunctionValueNotNative { ty } => write!(
+                f,
+                "program uses a function of type `{ty}` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+            ),
             Self::PlaceAssignmentNotNative => {
                 write!(f, "program uses place assignment (`x.field = v` / `xs[i] = v` / compound `op=`) - runs on the interpreter only; the auto-dispatcher runs the interpreter tier")
             }
@@ -837,6 +844,15 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 corvid_ir::type_name_among(context.types, &receiver.ty)
             ),
         }),
+        // A named function used as a value is asked the question the code
+        // generator asks before it makes one, so a type native code does
+        // not pass is refused here, where it is used.
+        IrExprKind::Decl { .. }
+            if matches!(expr.ty, Type::Function { .. })
+                && !corvid_codegen_cl::native_function_type(&expr.ty, NativeTypeQuestion::Program) =>
+        {
+            Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, &expr.ty) })
+        }
         IrExprKind::Literal(_) | IrExprKind::Local { .. } | IrExprKind::Decl { .. } => Ok(()),
         IrExprKind::Call {
             kind,
@@ -859,8 +875,11 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     return Err(NotNativeReason::ModelImport { file: name.clone() });
                 }
                 IrCallKind::EnumConstructor { .. } => {}
-                IrCallKind::ClosureLocal { signature, .. } if corvid_codegen_cl::native_callback_type(signature) => {}
-                IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
+                IrCallKind::ClosureLocal { signature, .. } if corvid_codegen_cl::native_function_type(signature, NativeTypeQuestion::Program) => {}
+                IrCallKind::ClosureLocal { signature, .. } => {
+                    return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
+                }
+                IrCallKind::ClosureValue { .. } => {
                     return Err(NotNativeReason::CallbackNotNative)
                 }
                 // A connector operation is a runtime-owned call; it needs
@@ -1192,22 +1211,65 @@ agent main() -> String:
         native_ability(&ir).expect("a conflict built and matched is native");
     }
 
+    /// A named function passed as a value, taking text and returning a
+    /// record, and called in a `match` arm: the shape `std:ui`'s
+    /// `recover_view` has. Native code runs it.
     #[test]
-    fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
+    fn a_named_function_passed_as_a_value_is_native() {
         let ir = crate::compile_to_ir(r#"
 type View:
     html: String
 
-agent shown(result: Result<View, String>, render: (String) -> View) -> View:
+calc shown(reason: String) -> View:
+    return View("<p>" + reason + "</p>")
+
+calc recover(result: Result<View, String>, render_error: (String) -> View) -> View:
     recovered = match result:
         Ok(content) -> content
-        Err(reason) -> render(reason)
+        Err(reason) -> render_error(reason)
     return recovered
+
+agent main() -> String:
+    return recover(Err("gone"), shown).html
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("the arm calls a function value").to_string();
+        native_ability(&ir).expect("a named function as a value is native");
+    }
+
+    /// A function value of a type native code does not pass is refused
+    /// where it is used, by its type. Before, the check let a named
+    /// function through whatever its type and the build failed later.
+    #[test]
+    fn a_function_value_of_a_type_native_code_does_not_pass_is_refused_by_its_type() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> Int:
+    return run(counted)
+
+calc run(f: (Map<Int, Int>) -> Int) -> Int:
+    return f({1: 2})
+
+calc counted(numbers: Map<Int, Int>) -> Int:
+    return numbers.length()
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("a map keyed by numbers is not native").to_string();
         assert_eq!(
             refused,
-            "program has a `match` on `Result<View, String>` whose `Err(...)` arm calls a function passed as a value in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
+            "program uses a function of type `(Map<Int, Int>) -> Int` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+        );
+    }
+
+    #[test]
+    fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
+        let ir = crate::compile_to_ir(r#"
+agent listed(result: Result<List<String>, String>) -> List<String>:
+    recovered = match result:
+        Ok(names) -> names
+        Err(reason) -> [reason]
+    return recovered
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("the arm builds a list").to_string();
+        assert_eq!(
+            refused,
+            "program has a `match` on `Result<List<String>, String>` whose `Err(...)` arm builds a list or a map in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
         );
     }
 

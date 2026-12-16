@@ -597,7 +597,7 @@ pub fn is_refcounted_type(ty: &Type) -> bool {
 
 pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
     match ty {
-        Type::Function { .. } => crate::native_callback_type(ty),
+        Type::Function { .. } => crate::native_function_type(ty, question),
         Type::String
         // B06 — a native `Decimal`, time, currency or locale value is a
         // String holding its canonical text.
@@ -736,7 +736,7 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // A search result comes from a table search, on the interpreter
         // too.
         Type::Ranked(_) => false,
-        Type::Function { .. } => crate::native_callback_type(ty),
+        Type::Function { .. } => crate::native_function_type(ty, question),
         Type::Nothing
         | Type::RouteParams(_)
         | Type::Stream(_)
