@@ -198,6 +198,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             update_snapshots,
             live,
             update_baseline,
+            only,
             from_traces,
             from_traces_source,
             replay_model,
@@ -230,6 +231,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                     update_snapshots,
                     live,
                     update_baseline,
+                    only.as_deref(),
                 )
             }
         }

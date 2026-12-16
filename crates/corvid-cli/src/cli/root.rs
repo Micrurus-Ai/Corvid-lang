@@ -318,9 +318,14 @@ pub enum Command {
         #[arg(long, value_name = "FILE")]
         out: Option<PathBuf>,
     },
-    /// Run verification suites.
+    /// Run a program's tests.
     ///
-    /// Targets:
+    /// `corvid test` in a project runs the tests of `src/main.cor`;
+    /// `corvid test file.cor` runs that file's. To run some of them,
+    /// `corvid test --only refund` runs the tests with `refund` in
+    /// their name.
+    ///
+    /// Older verification targets, in place of a file:
     ///   `dimensions`    algebraic-law proptest over every custom dimension
     ///                   declared in corvid.toml
     ///   `spec`          recompile every .cor example in docs/internals/effect-spec/
@@ -351,6 +356,10 @@ pub enum Command {
         /// For `adversarial`: model to drive the generator.
         #[arg(long, default_value = "opus")]
         model: String,
+        /// Run only the tests whose names contain this text. The file's
+        /// evals are left out of such a run.
+        #[arg(long, value_name = "TEXT", conflicts_with_all = ["from_traces", "update_baseline"])]
+        only: Option<String>,
         /// For `.cor` test files: rewrite existing snapshots when values change.
         #[arg(long)]
         update_snapshots: bool,

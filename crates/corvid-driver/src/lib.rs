@@ -175,8 +175,8 @@ pub use eval_runner::{
     CorvidEvalReport, EvalRunnerError,
 };
 pub use test_runner::{
-    render_test_report, run_checks_at_path, run_tests_at_path, run_tests_at_path_with_options, test_options,
-    BaselineOutcome, CorvidTestReport, TestRunnerError,
+    render_test_report, run_checks_at_path, run_checks_at_path_only, run_tests_at_path, run_tests_at_path_with_options,
+    test_options, BaselineOutcome, CorvidTestReport, OnlyRun, TestRunnerError,
 };
 
 
