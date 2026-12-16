@@ -16,7 +16,7 @@ Not in the language: `auth Name:`, `tenant Org { ... }` and
 One `identity` block says how people sign in to the application and what
 they may do. The smallest one that compiles:
 
-```corvid-fragment
+```corvid
 identity office:
     provider google
     provisioning:
@@ -44,7 +44,7 @@ The name after `identity` is yours. Each line under it:
 A provider can keep the person's token, so the program can act for them at
 that provider. Write it as a block under the provider:
 
-```corvid-fragment
+```corvid skip
     provider github:
         keep_token: scopes("repo")
 ```
