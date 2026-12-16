@@ -60,6 +60,7 @@ pub use assignment::{native_indexed_assignment, native_list_append, native_local
 
 pub use lowering::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
+mod conflict_record;
 mod failure_record;
 mod json_error_record;
 mod response_record;
@@ -211,6 +212,8 @@ fn compile_object(
     text_chunk_record::represent_text_chunk_as_record(&mut ir);
     // A caught `Failure` and its `FailureKind` (failure values FV-2).
     failure_record::represent_failure_as_record(&mut ir);
+    // A `Conflict<Row>` becomes a sum type per row type.
+    conflict_record::represent_conflicts_as_sum_types(&mut ir);
     route_parameter_record::represent_route_parameters_as_records(&mut ir);
     // `total += price` on a `Decimal` or time local becomes the rebinding
     // `total = total + price`, which ownership and lowering already handle.

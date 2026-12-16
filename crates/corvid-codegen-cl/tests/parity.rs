@@ -88,6 +88,8 @@ mod refinements;
 mod comparison_literals;
 #[path = "parity/unwrap_or.rs"]
 mod unwrap_or;
+#[path = "parity/conflicts.rs"]
+mod conflicts;
 #[path = "parity/outages.rs"]
 mod outages;
 #[path = "parity/tensors.rs"]

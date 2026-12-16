@@ -974,7 +974,7 @@ pub const CONFLICT_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::M
 /// It sits just below the lowest band of native record ids, so no
 /// record any band hands out can share it; `reserved_type_id_tests`
 /// checks every id and band against every other.
-pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(MODEL_OUTPUTS_RECORD_IDS.start - 1);
+pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(CONFLICT_RECORD_IDS.start - 1);
 
 /// Every type id reserved for a compiler-known record, by name. A new
 /// compiler-known record takes the next free id below these and joins
@@ -1006,11 +1006,18 @@ pub const RESPONSE_RECORD_IDS: std::ops::Range<u32> = (u32::MAX - 5 - 65_536)..(
 /// `Response` band.
 pub const MODEL_OUTPUTS_RECORD_IDS: std::ops::Range<u32> = (u32::MAX - 5 - 65_536 - 5 - 4_096)..(u32::MAX - 5 - 65_536 - 5);
 
+/// The ids native code gives the sum type it holds a `Conflict<Row>` as,
+/// one per distinct row type: the interpreter holds every table's under
+/// [`CONFLICT_TYPE_ID`], but a native variant's field has one fixed type.
+/// The band sits just below the `model.Outputs` band.
+pub const CONFLICT_RECORD_IDS: std::ops::Range<u32> =
+    (MODEL_OUTPUTS_RECORD_IDS.start - 5 - 4_096)..(MODEL_OUTPUTS_RECORD_IDS.start - 5);
+
 /// Every band of ids native code hands out, by what it holds. A new band
 /// joins this list, and the test beside it fails if it overlaps another
 /// band, a reserved id or lowering's fallback id.
-pub const RECORD_ID_BANDS: [(&str, std::ops::Range<u32>); 2] =
-    [("Response", RESPONSE_RECORD_IDS), ("model.Outputs", MODEL_OUTPUTS_RECORD_IDS)];
+pub const RECORD_ID_BANDS: [(&str, std::ops::Range<u32>); 3] =
+    [("Response", RESPONSE_RECORD_IDS), ("model.Outputs", MODEL_OUTPUTS_RECORD_IDS), ("Conflict", CONFLICT_RECORD_IDS)];
 
 #[cfg(test)]
 mod reserved_type_id_tests {

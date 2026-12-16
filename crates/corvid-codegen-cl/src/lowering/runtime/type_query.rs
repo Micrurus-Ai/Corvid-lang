@@ -645,6 +645,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         // `compile_to_object` rewrites `TextChunk` as a record (see
         // `text_chunk_record`).
         Type::TextChunk => question == NativeTypeQuestion::Program,
+        // `compile_to_object` rewrites a conflict as a sum type (see
+        // `conflict_record`).
+        Type::Conflict(_, _) => question == NativeTypeQuestion::Program,
         _ => false,
     }
 }
@@ -727,9 +730,9 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // them. False routes any program mentioning them away from the
         // native backend, mirroring `DbHandle`.
         Type::Upload(_) | Type::Page(_) => false,
-        // A conflict comes from a table write, which runs on the
-        // interpreter until tables compile natively (B09 P6).
-        Type::Conflict(_, _) => false,
+        // `compile_to_object` rewrites a conflict as a sum type over its
+        // row (see `conflict_record`).
+        Type::Conflict(row, _) => question == NativeTypeQuestion::Program && is_native_value_type_for(row, question),
         // A search result comes from a table search, on the interpreter
         // too.
         Type::Ranked(_) => false,

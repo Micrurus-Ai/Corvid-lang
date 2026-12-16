@@ -1170,6 +1170,28 @@ agent main() -> Int:
         native_ability(&ir).expect("a lookup with a fallback is native");
     }
 
+    /// A conflict a program builds, carries in a `Result` and reads with
+    /// a `match` is native. One that comes from a table write is still
+    /// refused, for the table.
+    #[test]
+    fn a_conflict_built_and_matched_is_native() {
+        let ir = crate::compile_to_ir(r#"
+type Book:
+    title: String
+
+calc told(result: Result<Book, Conflict<Book>>) -> String:
+    return match result:
+        Ok(saved) -> saved.title
+        Err(Changed(current)) -> current.title
+        Err(Deleted) -> "removed"
+        Err(Taken(holder)) -> holder.title
+
+agent main() -> String:
+    return told(Err(Taken(Book("Emma"))))
+"#).expect("a valid program");
+        native_ability(&ir).expect("a conflict built and matched is native");
+    }
+
     #[test]
     fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
         let ir = crate::compile_to_ir(r#"
