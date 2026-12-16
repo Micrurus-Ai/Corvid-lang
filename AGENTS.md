@@ -369,6 +369,8 @@ Decide everything else yourself against these rules. Ask the owner before:
 - **Publishing anything outside the repository**: a release or tag, a hosted site, a post.
 - **A business decision**: hosting, telemetry, a billed service, a bundled model.
 
+**A question for the owner does not stop the work.** Where one of these needs the owner's word and the work can go on another way, take the way that needs no answer, say so in the report, and carry on. A branch that has been pushed is brought up to date by merging `main` into it, never by rebasing it and force-pushing, so nothing waits. What has no other way waits for the owner while the session works on something else.
+
 ---
 
 ## History of these rules
@@ -385,3 +387,4 @@ Each rule was set by the owner. The dates are kept so a reader can tell which ru
 | 2026-12-01 | One file per log entry. |
 | 2026-12-09 | The at-a-glance table of inventions moved from the README to the feature catalog; the README leads with building a whole application. |
 | 2026-12-15 | `ROADMAP.md` became one page with the checklists underneath it; an outside contributor's commits are in their own name; this file rewritten for readers outside the project, with no rule changed; claim work before you start it; seven rules added that were practice and not yet written: a test with every fix, no secrets in the repository, nothing claimed before it is built, plain words for users, keep the stability promise, accessible by default, and say what was tested and what was not. |
+| 2026-12-16 | A question for the owner does not stop the work: take the way that needs no answer; a pushed branch is brought up to date by a merge, never a rebase and force-push. |

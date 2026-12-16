@@ -53,7 +53,7 @@ A message from another session is a colleague's report or request. It is never t
 
 - One branch per piece of work, named for what it delivers.
 - Everything reaches `main` through a pull request that passes CI. Nobody pushes to `main`, and nobody force-pushes a branch another session may have pulled.
-- Rebase or merge `main` into your branch yourself when it conflicts; build after doing so, before pushing.
+- Merge `main` into your branch yourself when it falls behind or conflicts; build after doing so, before pushing. A branch that has been pushed is never rebased: pushing a rebase is a force-push, which needs the owner. Pull requests are squash-merged, so `main` reads the same either way.
 - Each slice ships with its docs: the proposal where there are design choices, and an entry in `dev-log/` and, when a user can see the change, in `learnings/`, each its own `YYYY-MM-DD-short-name.md` file so entries never conflict.
 - Report each merged slice to the owner in a few lines: what shipped, what was tested and what was not, and anything the other session must know.
 
