@@ -137,6 +137,14 @@ pub fn synthetic_live_agent_name(path: &str) -> String {
     format!("__live__{mangled}")
 }
 
+/// Whether `name` is an agent the compiler made for a route or a `live`
+/// declaration, by the two names above. No program can declare one: a
+/// name a person writes does not start with two underscores and a word
+/// the compiler keeps.
+pub fn is_synthetic_agent_name(name: &str) -> bool {
+    name.starts_with("__route__") || name.starts_with("__live__")
+}
+
 pub fn synthetic_route_agent_name(method: corvid_ast::HttpMethod, path: &str) -> String {
     let mangled: String = path
         .chars()
