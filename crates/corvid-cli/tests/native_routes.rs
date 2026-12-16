@@ -87,6 +87,8 @@ struct Answer {
     run: Option<String>,
     /// The `Cache-Control` header, when the answer carries one.
     cache_control: Option<String>,
+    /// The `Location` header, when the answer sends its caller elsewhere.
+    location: Option<String>,
     body: String,
 }
 
@@ -127,7 +129,7 @@ fn send(addr: &str, method: &str, path: &str, content_type: Option<&str>, body: 
         })
     };
     let content_type = header("content-type").unwrap_or_default().to_ascii_lowercase();
-    Answer { status, content_type, run: header("corvid-run"), cache_control: header("cache-control"), body: body.to_string() }
+    Answer { status, content_type, run: header("corvid-run"), cache_control: header("cache-control"), location: header("location"), body: body.to_string() }
 }
 
 /// JSON bodies compare as values, so key order does not matter.
@@ -680,7 +682,7 @@ fn send_typed_as(addr: &str, method: &str, path: &str, content_type: &str, body:
     let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
     let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
     let header = |wanted: &str| head.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim().to_string()));
-    Answer { status, content_type: header("content-type").unwrap_or_default().to_ascii_lowercase(), run: header("corvid-run"), cache_control: header("cache-control"), body: body.to_string() }
+    Answer { status, content_type: header("content-type").unwrap_or_default().to_ascii_lowercase(), run: header("corvid-run"), cache_control: header("cache-control"), location: header("location"), body: body.to_string() }
 }
 
 #[test]
@@ -1049,6 +1051,130 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
     assert_eq!(entry_without_times(&bobs[0]), entry_without_times(&bobs[1]), "{bobs:#?}");
 }
 
+const SHARES: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+type Split:
+    people: Int
+
+action spend(amount: Int) -> Result<Int, String> requires authenticated:
+    if amount > 10:
+        return Err("too much <for now>")
+    return Ok(amount)
+
+action share(among: Int) -> Int requires authenticated:
+    return 10 / among
+
+traces: none
+
+server shares:
+    route GET "/" -> html:
+        return "<h1>Shares</h1>"
+
+    route POST "/split" form Split -> html:
+        return (100 / body.people).to_string()
+
+    route GET "/each/{people: Int}" -> json Int:
+        return 100 / path.people
+
+    route GET "/mine" -> json String requires authenticated:
+        return "yours, " + actor.id
+
+    route POST "/keep" form Split -> html requires authenticated:
+        return body.people.to_string()
+"#;
+
+/// A person's browser, which lists `text/html`, is answered by a built
+/// server as by `corvid serve`: a failure is a small page that says what
+/// the JSON said, with the way back; nobody signed in is shown where to
+/// sign in; a form posted to an action goes back to its page, or is shown
+/// what happened. A caller that did not ask for a page keeps the JSON.
+/// Every answer is compared whole: status, content type, `Location` and
+/// body.
+#[test]
+fn a_browser_is_answered_alike_by_both_servers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), SHARES);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    const FORM: &str = "application/x-www-form-urlencoded";
+    const JSON: &str = "application/json";
+    let browser = vec![
+        ("Accept".to_string(), "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".to_string()),
+        ("Referer".to_string(), "http://localhost/?from=form".to_string()),
+    ];
+    let script = vec![("Accept".to_string(), "*/*".to_string())];
+    let signed_in = |headers: &[(String, String)]| [headers, &ana[..]].concat();
+    let elsewhere = vec![browser[0].clone(), ("Referer".to_string(), "http://elsewhere.example/steal".to_string())];
+
+    // What is asked, then the status, where the answer sends the browser,
+    // and words its body holds.
+    type Case<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, Vec<(String, String)>, u16, Option<&'a str>, &'a [&'a str]);
+    let cases: Vec<Case> = vec![
+        // A route's failure, and input its types refuse, as a page.
+        ("a form whose route fails", "POST", "/split", FORM, "people=0", browser.clone(), 500, None, &["<!doctype html>", "<h1>Internal Server Error</h1>", "<a href=\"/?from=form\">Back</a>"]),
+        ("a form the route refuses", "POST", "/split", FORM, "people=many", browser.clone(), 400, None, &["<h1>Bad Request</h1>", "`people`"]),
+        ("a link to a route that fails", "GET", "/each/0", JSON, "", browser.clone(), 500, None, &["<h1>Internal Server Error</h1>"]),
+        ("a link the route refuses", "GET", "/each/many", JSON, "", browser.clone(), 400, None, &["<h1>Bad Request</h1>"]),
+        // Failures the server makes with no handler run.
+        ("a path nothing answers", "GET", "/nothing-here", JSON, "", browser.clone(), 404, None, &["<h1>Not Found</h1>", "<a href=\"/?from=form\">Back</a>"]),
+        ("a method the path does not take", "POST", "/each/4", JSON, "", browser.clone(), 405, None, &["<h1>Method Not Allowed</h1>"]),
+        // The way back is only ever this server's own page.
+        ("a failure reached from another site", "GET", "/each/0", JSON, "", elsewhere, 500, None, &["<a href=\"/\">Back</a>"]),
+        // Nobody signed in: loading a page goes to the one way to sign in;
+        // a posted form is told where.
+        ("a page nobody is signed in for", "GET", "/mine", JSON, "", browser.clone(), 303, Some("/auth/google/login"), &[]),
+        ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login\""]),
+        // A form posted to an action.
+        ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
+        ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 200, None, &["<h1>spend returned an error</h1>", "too much &lt;for now&gt;"]),
+        ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>share did not run</h1>"]),
+        ("an action's form it refuses", "POST", "/actions/spend", FORM, "amount=many", signed_in(&browser), 400, None, &["<h1>spend did not run</h1>", "`amount`"]),
+        ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>spend did not run</h1>"]),
+        // Successes that are not an action's form are untouched.
+        ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),
+        ("a link to a route that answers", "GET", "/each/4", JSON, "", browser.clone(), 200, None, &["25"]),
+        ("a signed-in page", "GET", "/mine", JSON, "", signed_in(&browser), 200, None, &["yours, ana"]),
+        // A caller that did not ask for a page keeps the JSON.
+        ("a script's failed post", "POST", "/split", FORM, "people=0", script.clone(), 500, None, &["\"error\""]),
+        ("a script's action form", "POST", "/actions/spend", FORM, "amount=30", signed_in(&script), 200, None, &["\"err\""]),
+        ("a caller that names no type", "GET", "/nothing-here", JSON, "", Vec::new(), 404, None, &["\"error\""]),
+        ("a script nobody is signed in for", "GET", "/mine", JSON, "", script.clone(), 401, None, &["\"error\""]),
+    ];
+    for (what, method, path, content_type, body, headers, status, location, words) in &cases {
+        let served = send_typed_as(&served_addr, method, path, content_type, body, headers);
+        let built = send_typed_as(&built_addr, method, path, content_type, body, headers);
+        assert_eq!((served.status, served.location.as_deref()), (*status, *location), "{what}: `corvid serve` gave {served:?}");
+        for word in *words {
+            assert!(served.body.contains(word), "{what}: `corvid serve` does not say `{word}`: {served:?}");
+        }
+        assert_eq!(
+            (built.status, &built.content_type, &built.location),
+            (served.status, &served.content_type, &served.location),
+            "{what}: corvid serve gave {served:?}, the built server {built:?}"
+        );
+        assert!(same_body(&served, &built), "{what}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+
+    // The look every one of those pages links is sent by both.
+    let look = corvid_runtime::page_look::LOOK_PATH;
+    let page = send_typed_as(&built_addr, "POST", "/split", FORM, "people=0", &browser);
+    assert!(page.body.contains(&format!("href=\"{look}\"")), "{page:?}");
+    let served = request(&served_addr, "GET", look);
+    let built = request(&built_addr, "GET", look);
+    assert_eq!((served.status, served.content_type.as_str()), (200, "text/css; charset=utf-8"), "{:?}", served.status);
+    assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "the stylesheet");
+    assert_eq!(built.body, corvid_runtime::page_look::LOOK_CSS);
+}
+
 /// What `corvid serve` does for an action and a built server does not yet
 /// is refused by name before the action runs, never answered as something
 /// else.
@@ -1076,10 +1202,7 @@ fn a_built_server_refuses_by_name_what_it_does_not_do_for_an_action_yet() {
         headers
     };
     let body = r#"{"card":3,"title":"Ship it"}"#;
-    for (headers, content_type, body, error) in [
-        (with("Prefer", "respond-async"), "application/json", body, "run_receipts_not_built"),
-        (with("Accept", "text/html,application/xhtml+xml"), "application/x-www-form-urlencoded", "card=3&title=Ship+it", "page_answers_not_built"),
-    ] {
+    for (headers, content_type, body, error) in [(with("Prefer", "respond-async"), "application/json", body, "run_receipts_not_built")] {
         let answer = send_typed_as(&addr, "POST", "/actions/rename", content_type, body, &headers);
         let said: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("{answer:?}"));
         assert_eq!((answer.status, said["error"].as_str()), (501, Some(error)), "{answer:?}");

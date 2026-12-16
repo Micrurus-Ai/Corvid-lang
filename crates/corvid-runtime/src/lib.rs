@@ -103,6 +103,7 @@ pub mod data_keys;
 pub mod held_upload;
 pub mod process_lock;
 pub mod approval_decider;
+pub mod approval_decision;
 pub mod private_file;
 pub mod llm;
 pub mod model_declarations;
