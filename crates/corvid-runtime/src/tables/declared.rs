@@ -27,6 +27,9 @@ pub struct DeclaredTable {
     pub columns: Vec<String>,
     /// How each column is stored, in [`Self::columns`] order.
     pub kinds: Vec<ColumnKind>,
+    /// Whether each column's field is an `Option`, in [`Self::columns`]
+    /// order: an absent value is then a null column.
+    pub nullable: Vec<bool>,
     /// Each `unique` rule's columns.
     pub unique: Vec<Vec<String>>,
     /// `table Chunk grounded:`: a row read from it is grounded by itself.
@@ -59,6 +62,7 @@ impl DeclaredTable {
             keys: table.keys.clone(),
             columns: table.columns.clone(),
             kinds: column_kinds(record),
+            nullable: record.fields.iter().map(|field| column_kind(&field.ty).1).collect(),
             unique: table.unique.clone(),
             grounded: table.grounded,
             database: DeclaredDatabase {
@@ -112,6 +116,7 @@ mod tests {
             keys: vec!["isbn".into()],
             columns: vec!["isbn".into(), "copies".into(), "cover".into(), "revision".into()],
             kinds: vec![ColumnKind::Text, ColumnKind::Integer, ColumnKind::Embedding { dimension: 3 }, ColumnKind::Integer],
+            nullable: vec![false, false, true, false],
             unique: vec![vec!["copies".into()]],
             grounded: true,
             database: DeclaredDatabase {
