@@ -29,7 +29,9 @@ pub fn column_from_json(kind: ColumnKind, nullable: bool, json: &J) -> Result<Db
     if nullable && json.is_null() {
         return Ok(DbValue::Null);
     }
-    let found = || format!("{json} where the column holds {}", kind.type_name());
+    // The refusal says what kind of value came, never the value: a row's
+    // contents do not belong in an error that may be logged or shown.
+    let found = || format!("{} where the column holds {}", kind_of(json), kind.type_name());
     Ok(match kind {
         ColumnKind::Integer => DbValue::Integer(json.as_i64().ok_or_else(found)?),
         ColumnKind::Real => DbValue::Float(json.as_f64().ok_or_else(found)?),
@@ -50,6 +52,18 @@ pub fn column_from_json(kind: ColumnKind, nullable: bool, json: &J) -> Result<Db
             }
         }
     })
+}
+
+/// What kind of JSON value this is, in a refusal's words.
+fn kind_of(json: &J) -> &'static str {
+    match json {
+        J::Null => "nothing",
+        J::Bool(_) => "a Bool",
+        J::Number(_) => "a number",
+        J::String(_) => "text",
+        J::Array(_) => "a list",
+        J::Object(_) => "a record",
+    }
 }
 
 /// The public JSON of the field a column of `kind` stored as `column`.
@@ -189,10 +203,19 @@ mod tests {
         assert_eq!(json_from_column(ColumnKind::Real, false, DbValue::Integer(2)).unwrap(), json!(2.0));
     }
 
+    /// A refusal names the kind of value that came, and never the value.
+    #[test]
+    fn a_refusal_does_not_repeat_the_value_it_refused() {
+        let said = column_from_json(ColumnKind::Integer, false, &json!("a customer's card number")).unwrap_err();
+        assert!(!said.contains("card number"), "{said}");
+        assert_eq!(column_from_json(ColumnKind::Text, false, &json!(null)).unwrap_err(), "nothing where the column holds String");
+        assert_eq!(column_from_json(ColumnKind::Boolean, false, &json!([1])).unwrap_err(), "a list where the column holds Bool");
+    }
+
     #[test]
     fn a_value_of_the_wrong_kind_is_named() {
-        assert_eq!(column_from_json(ColumnKind::Integer, false, &json!("seven")).unwrap_err(), "\"seven\" where the column holds Int");
-        assert!(column_from_json(ColumnKind::Decimal, false, &json!("a lot")).unwrap_err().starts_with("\"a lot\" where the column holds Decimal: "));
+        assert_eq!(column_from_json(ColumnKind::Integer, false, &json!("seven")).unwrap_err(), "text where the column holds Int");
+        assert!(column_from_json(ColumnKind::Decimal, false, &json!("a lot")).unwrap_err().starts_with("text where the column holds Decimal: "));
         assert_eq!(
             json_from_column(ColumnKind::Integer, false, DbValue::Text("seven".into())).unwrap_err(),
             "the database holds Text(\"seven\") where the declaration says Int"
@@ -235,7 +258,7 @@ mod tests {
         assert_eq!(row_from_json(&book(), &json!({"isbn": "978-0"})).unwrap_err(), "a `Book` row has no `copies`");
         assert_eq!(
             row_from_json(&book(), &json!({"isbn": 9, "copies": 2, "note": null, "revision": 1})).unwrap_err(),
-            "column `isbn` of table `Book`: 9 where the column holds String"
+            "column `isbn` of table `Book`: a number where the column holds String"
         );
         assert_eq!(json_from_row(&book(), vec![DbValue::Null]).unwrap_err(), "a `Book` row has 4 columns and the database gave 1");
     }
