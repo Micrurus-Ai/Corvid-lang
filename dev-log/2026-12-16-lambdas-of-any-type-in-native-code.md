@@ -25,6 +25,10 @@ An integer lambda is lowered in place as before. `native_lambda_locals` in the c
 - **Lift, not a second lowering.** The other way was to teach the lambda's lowering to retain and release every kind of value. That is a second copy of the ownership rules, and the ownership pass does not walk a lambda's body, so it would be a copy with no analysis behind it. Lifting gives one rule.
 - **A lambda's own parameters are not the enclosing function's.** The analysis where the lambda is made now leaves them out of the body's reads (`dataflow/cfg.rs`). Before, a lifted body's call read them as locals of the enclosing function, which scheduled a release for a name that function never had.
 
+## What the proposal asked for and this does not do
+
+The proposal's second step ends with retiring the separate list of what an integer lambda may contain, after measuring. That is not done: an integer lambda is still lowered in place by that list, and only the lambdas it does not cover are lifted. Lifting an integer lambda adds a call on every use, inside `map` and `filter` loops, and nothing here measured that. The step stays open on the list until it is measured and either retired or kept with the number.
+
 ## Found on the way
 
 - **A lambda bound to a name with no type written has unknown types.** `loud = text -> text + mark` runs on the interpreter, which needs no types. Native code needs them. It is refused, and the refusal now says what to write; the first wording named the type as `(<unknown>) -> <unknown>`. Stronger would be the checker working the type out from the calls of the name. To be filed on the backend and AI list under the function values item, with this slice's tick, once the proposal's change that adds the item is on main.
