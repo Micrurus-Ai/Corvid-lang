@@ -102,9 +102,13 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = GraphFormat::Text)]
         format: GraphFormat,
     },
-    /// Format Corvid source files. Defaults to project sources and tests.
+    /// Format Corvid source files, rewriting them in place.
+    ///
+    /// With no files named, formats the project's sources and tests.
+    /// To see what would change and change nothing, add `--check`: it
+    /// lists the files and fails when there are any.
     Fmt {
-        /// Report files that need formatting and leave them untouched.
+        /// List the files that need formatting and leave them untouched.
         #[arg(long)]
         check: bool,
         files: Vec<PathBuf>,
