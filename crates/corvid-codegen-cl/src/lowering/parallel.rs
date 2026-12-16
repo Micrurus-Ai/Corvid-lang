@@ -166,13 +166,16 @@ fn define_arm_entry(
         let value = inner.ins().load(layout, MemFlags::trusted(), env, (index * 8) as i32);
         if is_refcounted_type(&arg.ty) {
             inner.declare_value_needs_stack_map(value);
-            // The parent keeps its own reference until the join, so a
-            // parameter the agent owns gets one of its own, as any agent
-            // call gives it; a borrowed one is passed as it is.
+            // The parent keeps its own reference until the join, so the
+            // agent gets one of its own wherever it ends the parameter
+            // itself. With the ownership pass on that is every parameter:
+            // an agent moves each into what it returns or drops it, one it
+            // never reads included, whatever was inferred for a direct
+            // caller. Without the pass a borrowed one is left as it came.
             let borrowed = borrows
                 .and_then(|sig| sig.get(index))
                 .is_some_and(|slot| matches!(slot, corvid_ir::ParamBorrow::Borrowed));
-            if !borrowed {
+            if !borrowed || runtime.dup_drop_enabled {
                 emit_retain(&mut inner, module, runtime, value);
             }
         }
