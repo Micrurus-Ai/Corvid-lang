@@ -27,7 +27,7 @@
 //! handler immediately surfaces a polling id. The synchronous `Approver`
 //! trait shape is preserved by routing the queued state through a new
 //! `RuntimeError::ApprovalQueued { approval_id }` variant (see
-//! `crate::serve_approval`); existing approver impls (StdinApprover /
+//! `corvid_runtime::queue_approver`); existing approver impls (StdinApprover /
 //! ProgrammaticApprover) never produce this variant and need no change.
 //!
 //! Routes that match neither shape (path params, query types) answer
@@ -233,7 +233,7 @@ pub(crate) fn cmd_serve(
     // `approve` boundary creates a pending entry in the in-memory
     // approval queue via `QueueApprover` and surfaces the queued
     // state as `RuntimeError::ApprovalQueued`. `finish` then answers
-    // 202 + approval id. See `crate::serve_approval` for the rationale.
+    // 202 + approval id. See `corvid_runtime::queue_approver` for the rationale.
     // Slice 52f: durable when a data dir is configured, in-memory
     // otherwise. A persisted queue survives a restart, so a dangerous
     // action queued for approval is not lost when the server bounces.
