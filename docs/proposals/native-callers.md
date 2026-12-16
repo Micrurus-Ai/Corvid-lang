@@ -90,7 +90,7 @@ CORVID_SERVE_DATA_DIR=/var/lib/desk CORVID_CSRF_SECRET=... target/server/desk_se
     The features below are refused at build by name until their own steps.
   - [x] **NC-4c. Assistants' grants.** Built 2026-12-16; a grant that needs the person's confirmation is `501 confirmations_not_built`, since `/mcp` is not served. A bearer grant calls an action its source offers with `assistants: allow`, through `route_policy::enforce_grant`, as `/actions/<name>` does under serve, and its activity names the assistant that asked.
   - [ ] **NC-4d. Undo.** A reversible action's run records the rows it changes (`change_log`) in native code. `POST /__activity/<id>/undo` restores them, refusing a row changed since, as serve does.
-- [ ] **NC-5. `@approval`.** The 202 answer, the durable queue and the `/__approvals` routes. The reviewer check (`enforce_approval_reviewer`) still carries its own copy of session resolution and the CSRF check, and moves onto `route_policy` here.
+- [ ] **NC-5. `@approval`.** The 202 answer, the durable queue and the `/__approvals` routes. The reviewer check moved into the runtime on 2026-12-16 (`approval_reviewer::reviewer_of`, on `route_policy::verify_session`), with every answer under `corvid serve` unchanged; the built server's part is still to do.
 
 ## Actions in a built server (NC-4)
 

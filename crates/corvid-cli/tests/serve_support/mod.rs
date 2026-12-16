@@ -20,11 +20,17 @@ pub fn seed_actor(data: &Path, actor: &str, role: &str) -> Vec<(String, String)>
 
 /// [`seed_actor`], with no role when `role` is `None`.
 pub fn seed_actor_with(data: &Path, actor: &str, role: Option<&str>) -> Vec<(String, String)> {
+    seed_session(data, actor, "public", role, 9_000_000_000_000)
+}
+
+/// Sign `actor` in, in `tenant`, with a session that expires at
+/// `expires_ms`; the headers a request from them carries.
+pub fn seed_session(data: &Path, actor: &str, tenant: &str, role: Option<&str>, expires_ms: u64) -> Vec<(String, String)> {
     use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
     let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
     auth.upsert_actor(AuthActor {
         id: actor.into(),
-        tenant_id: "public".into(),
+        tenant_id: tenant.into(),
         display_name: actor.into(),
         actor_kind: "user".into(),
         auth_method: "oauth".into(),
@@ -43,10 +49,10 @@ pub fn seed_actor_with(data: &Path, actor: &str, role: Option<&str>) -> Vec<(Str
     auth.create_session(SessionCreate {
         id: format!("session-{actor}"),
         actor_id: actor.into(),
-        tenant_id: "public".into(),
+        tenant_id: tenant.into(),
         raw_token: token.clone(),
         issued_ms: 1,
-        expires_ms: 9_000_000_000_000,
+        expires_ms,
         csrf_binding_id: binding.clone(),
     })
     .unwrap();
@@ -55,6 +61,12 @@ pub fn seed_actor_with(data: &Path, actor: &str, role: Option<&str>) -> Vec<(Str
         ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
         ("X-CSRF-Token".to_string(), csrf),
     ]
+}
+
+/// End every session `actor` has, as a sign-out or a role change does.
+pub fn revoke_sessions(data: &Path, actor: &str) {
+    let auth = corvid_runtime::SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
+    auth.revoke_actor_sessions(actor, 2).unwrap();
 }
 
 /// One request; its status, its headers (lowercased names) and its body as

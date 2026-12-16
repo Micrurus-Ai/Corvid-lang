@@ -1,0 +1,164 @@
+//! Who may decide a waiting approval over HTTP, and how a caller who may
+//! not is answered.
+//!
+//! Every Corvid server decides `POST /__approvals/<id>/approve` and
+//! `/deny` by [`reviewer_of`], so the servers cannot decide differently.
+//! Its session and CSRF steps are [`route_policy::verify_session`], the
+//! steps a route's `requires` takes: a rule added there reaches a reviewer
+//! too. What only an approval needs is checked here: the reviewer is in
+//! the approval's tenant, holds the role its source asks for and the
+//! [`APPROVALS_DECIDE_PERMISSION`], and is not the person who asked.
+//!
+//! Every outcome is written to the audit record. The decision itself is
+//! recorded by the queue transition the server runs next.
+
+use std::collections::HashMap;
+
+use crate::approval_queue::{ApprovalQueueRecord, ApprovalQueueRuntime};
+use crate::route_policy::{self, PolicyRefusal, SessionCredentials};
+use crate::{authorize_route, AuthActor, RouteAuthzOutcome, RoutePolicyRequirement, SessionAuthRuntime};
+
+/// The permission a reviewer must hold to decide an approval. It is
+/// declared like any other, in the identity block's `roles:`. There is no
+/// built-in reviewer role and no anonymous fallback.
+pub const APPROVALS_DECIDE_PERMISSION: &str = "approvals.decide";
+
+/// A program's sign-in, as the reviewer check reads it.
+#[derive(Clone, Copy)]
+pub struct SignIn<'a> {
+    pub auth: &'a SessionAuthRuntime,
+    pub role_permissions: &'a HashMap<String, Vec<String>>,
+    pub csrf_secret: &'a [u8],
+}
+
+/// A request to decide an approval that is not carried out, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReviewerRefusal {
+    /// No approval has this id.
+    NotFound { id: String },
+    /// The approval is no longer pending; `status` is how it ended.
+    AlreadyDecided { id: String, status: String },
+    /// The queue could not be read.
+    QueueFailed { detail: String },
+    /// The program declares no sign-in, so nobody can be a reviewer.
+    NoSignIn,
+    /// The session or its CSRF token was refused, as a route refuses it.
+    Session(PolicyRefusal),
+    /// A signed-in person who may not decide this approval.
+    NotAllowed(&'static str),
+}
+
+impl ReviewerRefusal {
+    /// The HTTP status the refusal is answered with.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NotFound { .. } => 404,
+            Self::AlreadyDecided { .. } => 409,
+            Self::QueueFailed { .. } => 500,
+            Self::NoSignIn => 401,
+            Self::Session(refusal) => refusal.status,
+            Self::NotAllowed(_) => 403,
+        }
+    }
+
+    /// The JSON body the refusal is answered with, by every server.
+    pub fn public_json(&self) -> serde_json::Value {
+        match self {
+            Self::NotFound { id } => serde_json::json!({ "error": "approval_not_found", "id": id }),
+            Self::AlreadyDecided { id, status } => serde_json::json!({ "error": "approval_already_decided", "id": id, "status": status }),
+            Self::QueueFailed { detail } => serde_json::json!({ "error": "approval_queue_get_failed", "detail": detail }),
+            Self::NoSignIn => serde_json::json!({ "error": "approval decisions require an authenticated reviewer" }),
+            Self::Session(refusal) => refusal.public_json(),
+            Self::NotAllowed(reason) => serde_json::json!({ "error": reason }),
+        }
+    }
+}
+
+/// The verified reviewer of approval `id` and its still-pending record, or
+/// the refusal.
+///
+/// An unknown or already decided id is answered first, before the caller
+/// is known. Then, in order:
+/// 1. and 2. the session and, for a request that changes something, its
+///    CSRF token, by [`route_policy::verify_session`];
+/// 3. the reviewer is in the approval's tenant;
+/// 4. they hold the role the approval's source asks for, and
+///    [`APPROVALS_DECIDE_PERMISSION`];
+/// 5. they are not the person who made the request.
+#[allow(clippy::too_many_arguments)]
+pub fn reviewer_of(
+    queue: &ApprovalQueueRuntime,
+    sign_in: Option<SignIn<'_>>,
+    id: &str,
+    method: &str,
+    credentials: SessionCredentials<'_>,
+    trace: &str,
+    at: u64,
+) -> Result<(AuthActor, ApprovalQueueRecord), ReviewerRefusal> {
+    let record = match queue.get(id) {
+        Ok(Some(record)) if record.status == "pending" => record,
+        Ok(Some(record)) => return Err(ReviewerRefusal::AlreadyDecided { id: id.to_string(), status: record.status }),
+        Ok(None) => return Err(ReviewerRefusal::NotFound { id: id.to_string() }),
+        Err(error) => return Err(ReviewerRefusal::QueueFailed { detail: error.to_string() }),
+    };
+    let Some(SignIn { auth, role_permissions, csrf_secret }) = sign_in else { return Err(ReviewerRefusal::NoSignIn) };
+    let route = format!("POST /__approvals/{id}");
+    let summary = format!("permission:{APPROVALS_DECIDE_PERMISSION}");
+
+    let actor = route_policy::verify_session(auth, csrf_secret, method, &route, &summary, credentials, trace, at).map_err(ReviewerRefusal::Session)?;
+    let audit = |allowed: bool| {
+        let _ = auth.record_authorization_decision(&route, Some(&actor.id), Some(&actor.tenant_id), &summary, allowed, trace);
+    };
+    let refuse = |reason: &'static str| {
+        audit(false);
+        ReviewerRefusal::NotAllowed(reason)
+    };
+
+    if actor.tenant_id != record.tenant_id {
+        return Err(refuse("cross-tenant approval"));
+    }
+    // The role is checked against what the person holds now. It is never
+    // taken from the record, which would be granting it to whoever asks.
+    let roles = match auth.actor_roles(&actor.id) {
+        Ok(roles) => roles,
+        Err(_) => return Err(refuse("authorization failed")),
+    };
+    if !roles.iter().any(|role| role == &record.required_role) {
+        return Err(refuse("reviewer lacks the approval's required role"));
+    }
+    let requirement = RoutePolicyRequirement { authenticated: true, roles: Vec::new(), permissions: vec![APPROVALS_DECIDE_PERMISSION.to_string()] };
+    if let RouteAuthzOutcome::Denied(_) = authorize_route(&roles, role_permissions, &requirement) {
+        return Err(refuse("reviewer lacks the approvals.decide permission"));
+    }
+    // Separation of duties.
+    if actor.id == record.requester_actor_id {
+        return Err(refuse("a requester cannot decide their own approval"));
+    }
+    audit(true);
+    Ok((actor, record))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_refusal_has_one_status_and_one_body() {
+        let id = "apr-1".to_string();
+        let cases = [
+            (ReviewerRefusal::NotFound { id: id.clone() }, 404, serde_json::json!({ "error": "approval_not_found", "id": "apr-1" })),
+            (
+                ReviewerRefusal::AlreadyDecided { id, status: "denied".into() },
+                409,
+                serde_json::json!({ "error": "approval_already_decided", "id": "apr-1", "status": "denied" }),
+            ),
+            (ReviewerRefusal::NoSignIn, 401, serde_json::json!({ "error": "approval decisions require an authenticated reviewer" })),
+            (ReviewerRefusal::Session(PolicyRefusal::UNAUTHENTICATED), 401, serde_json::json!({ "error": "authentication required" })),
+            (ReviewerRefusal::NotAllowed("cross-tenant approval"), 403, serde_json::json!({ "error": "cross-tenant approval" })),
+        ];
+        for (refusal, status, body) in cases {
+            assert_eq!(refusal.status(), status, "{refusal:?}");
+            assert_eq!(refusal.public_json(), body, "{refusal:?}");
+        }
+    }
+}
