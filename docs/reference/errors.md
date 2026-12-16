@@ -161,6 +161,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0339` | `model import` | An imported model file could not be opened: it is missing, not a model Corvid reads, invalid, or its backend was not built into this corvid. |
 | `E0340` | `model import` | An imported model file does not match its pinned `hash:sha256:`. |
 | `E0341` | `model declaration` | Two files of the program declare different models under one name; a model is known by its name across the program. |
+| `E0342` | `ResolveErrorKind::NoSignedInPerson` | `actor` is used where nobody is known to be signed in. `actor` is the signed-in person inside a route that `requires` one. A route that does not, lets anyone in, so there is no person to name; `in_route` says the name is in such a route. Anywhere else, an action or an agent that wants to know who called it takes a parameter of type `Caller`. |
 
 ## E04xx: JSON and records
 

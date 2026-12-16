@@ -315,7 +315,7 @@ pub fn typeinfo_data_for_refcounted_payload(
         Type::Tensor { .. } | Type::Embedding(_) => Some(runtime.tensor_typeinfo),
         // Native streamed prompts NS-2 — a stream is the runtime's own object.
         Type::Stream(_) if crate::native_stream_type(ty) => Some(runtime.stream_typeinfo),
-        Type::Function { .. } if crate::native_callback_type(ty) => Some(runtime.callback_typeinfo),
+        Type::Function { .. } if crate::native_function_type(ty, crate::NativeTypeQuestion::Lowering) => Some(runtime.callback_typeinfo),
         Type::Struct(def_id) => runtime.struct_typeinfos.get(def_id).copied(),
         Type::List(inner_inner) => runtime.list_typeinfos.get(&(**inner_inner)).copied(),
         Type::Result(_, _) => runtime.result_typeinfos.get(ty).copied(),
