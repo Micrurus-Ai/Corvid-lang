@@ -479,6 +479,21 @@ pub fn native_stream_type(ty: &corvid_types::Type) -> bool {
     native_stream_item(ty).is_some()
 }
 
+/// Whether native code runs `unwrap_or` on this receiver: a plain `Option`
+/// or `Result` native code holds. One that carries sources or is untrusted
+/// (`Grounded<Option<T>>`, `Tainted<...>`) is not such a receiver and is
+/// refused by name.
+pub fn native_unwrap_or(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::{BuiltinMethodKind, Type};
+    match (kind, receiver) {
+        (BuiltinMethodKind::OptionUnwrapOr, Type::Option(_)) => is_native_option_type_for(receiver, question),
+        (BuiltinMethodKind::ResultUnwrapOr, Type::Result(ok, err)) => {
+            is_native_value_type_for(ok, question) && is_native_value_type_for(err, question)
+        }
+        _ => false,
+    }
+}
+
 /// Integer callbacks share one native ABI: environment handle followed by arguments.
 pub fn native_callback_type(ty: &corvid_types::Type) -> bool {
     use corvid_types::Type;
