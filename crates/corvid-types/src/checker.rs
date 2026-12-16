@@ -693,6 +693,12 @@ struct Checker<'a> {
     /// roles (slice 52f). A `requires permission("...")` clause must
     /// reference one of these.
     identity_permissions: std::collections::HashSet<String>,
+
+    /// The roles whose own permissions include `approvals.decide`. The
+    /// role an `@approval(role: ...)` names must be one of these: a
+    /// reviewer needs that role and that permission, so a role without
+    /// it leaves a request nobody holding only that role can decide.
+    roles_that_decide_approvals: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1163,6 +1169,17 @@ impl<'a> Checker<'a> {
                     _ => None,
                 })
                 .flat_map(|id| id.roles.iter().flat_map(|r| r.permissions.iter().cloned()))
+                .collect(),
+            roles_that_decide_approvals: file
+                .decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Identity(id) => Some(id),
+                    _ => None,
+                })
+                .flat_map(|id| id.roles.iter())
+                .filter(|role| role.permissions.iter().any(|permission| permission == "approvals.decide"))
+                .map(|role| role.name.clone())
                 .collect(),
         }
     }
