@@ -31,6 +31,8 @@
 pub mod abi;
 pub mod activity;
 pub mod activity_feed;
+pub mod browser_answers;
+pub mod page_look;
 pub mod adversarial;
 pub mod conversation;
 pub mod prompt_stream;
