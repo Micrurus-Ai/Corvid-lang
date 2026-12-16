@@ -155,9 +155,6 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         .iter()
         .find(|agent| agent.id == action.agent)
         .ok_or_else(|| "internal compiler error: the action has no lowered body".to_string())?;
-    if action.approval.is_some() {
-        return Err("an action that asks for approval runs under `corvid serve` only for now".into());
-    }
     if agent.params.iter().any(|param| is_caller(&param.ty)) && !action.policy.requires_auth() {
         return Err("it reads its caller but requires no sign-in".into());
     }
@@ -202,7 +199,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             record,
             assistants: action.assistants.as_ref().map(|line| line.mode),
         }),
-        approval: None,
+        approval: action.approval.clone(),
     })
 }
 

@@ -1370,6 +1370,10 @@ agent close_as_refunded(ticket: Int, reason: String, by: String) -> String:
     approve CloseAsRefunded(ticket, reason)
     return "Ticket " + ticket.to_string() + " refunded for " + by
 
+@approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+action refund(ticket: Int, reason: String, by: Caller) -> String requires authenticated:
+    return close_as_refunded(ticket, reason, by.id)
+
 traces: none
 
 server helpdesk:
@@ -1432,4 +1436,26 @@ fn a_built_server_queues_an_approval_and_holds_its_request_as_corvid_serve_does(
     assert_eq!(approved.status, 200, "{}", approved.body);
     let approved = json(&approved);
     assert_eq!((approved["status"].as_str(), approved["result"].as_str()), (Some("approved"), Some("Ticket 9 refunded for hana")), "{approved}");
+
+    // An action behind `@approval` waits the same way, and its person reads
+    // the call as waiting on the approval, whichever server took it.
+    let asked = |addr: &str, ticket: u32| {
+        let answer = send_as(addr, "POST", "/actions/refund", &format!(r#"{{"ticket":{ticket},"reason":"never arrived"}}"#), &hana);
+        assert_eq!(answer.status, 202, "{}", answer.body);
+        json(&answer)["approval_id"].as_str().expect("an approval id").to_string()
+    };
+    let (by_serve, by_built) = (asked(&served_addr, 11), asked(&built_addr, 11));
+    let feed = json(&send_as(&served_addr, "GET", "/__activity", "", &hana));
+    let waiting = |approval: &str| {
+        let entries = feed["activity"].as_array().unwrap_or_else(|| panic!("a feed, not {feed}"));
+        let entry = entries.iter().find(|entry| entry["approval"]["id"] == approval).unwrap_or_else(|| panic!("an entry waiting on {approval} in {feed}"));
+        let mut entry = entry_without_times(entry);
+        entry["approval"].as_object_mut().unwrap().remove("id");
+        entry
+    };
+    assert_eq!(waiting(&by_serve), waiting(&by_built), "one record of a waiting call");
+    assert_eq!(waiting(&by_built)["approval"]["status"], "pending");
+    // Approved under `corvid serve`, the call the built server recorded ends.
+    let approved = json(&send_as(&served_addr, "POST", &format!("/__approvals/{by_built}/approve"), "", &mo));
+    assert_eq!((approved["status"].as_str(), approved["result"].as_str()), (Some("approved"), Some("Ticket 11 refunded for hana")), "{approved}");
 }

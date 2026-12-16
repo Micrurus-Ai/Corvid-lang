@@ -1,6 +1,6 @@
 //! A route runner's request that reaches `approve`.
 //!
-//! Under `corvid serve`, a request to a route behind `@approval` runs until
+//! Under `corvid serve`, a request to a route or action behind `@approval` runs until
 //! its `approve`. The approval is then queued for a reviewer, the request
 //! is held, and the caller is answered `202` with the address to poll. A
 //! built server's runner does the same here, into the same queue and the
@@ -98,6 +98,8 @@ pub(super) fn answer(failure: RuntimeError) -> RuntimeError {
             if let Err(error) = HeldRequestStore::open(&data_dir()).and_then(|store| store.hold(&approval_id, &handler, arguments)) {
                 eprintln!("corvid: could not hold the request for approval `{approval_id}`: {error}");
             }
+            // An action's call is recorded for its person as waiting.
+            super::action_endpoint_exports::waits_for_approval(&approval_id);
             super::route_runner_exports::answer_envelope_at(
                 202,
                 Some(crate::approval_answers::poll_address(&approval_id)),
