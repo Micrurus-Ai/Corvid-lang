@@ -10,8 +10,7 @@ Corvid ships four declaration forms:
 - **`eval`** — model-quality checks; trace-aware assertion support.
   Run via `corvid eval`.
 - **`fixture`** — typed, reusable test helpers (params + return type).
-- **`mock`** — tool/prompt replacement for tests (see the known
-  defect below).
+- **`mock`** — tool/prompt replacement for tests.
 
 ## Writing a unit test
 
@@ -100,7 +99,7 @@ corvid eval --swap-model <model>   # diff behavior against the baseline
 
 ## Quality assertions
 
-Two assertion forms for prompt-quality regressions (slice 46h):
+Two assertion forms for prompt-quality regressions:
 
 ```corvid-fragment
 eval description_quality:

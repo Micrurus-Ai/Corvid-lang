@@ -91,7 +91,7 @@ Forms in a native build, a full styling language and taking browser-side Corvid 
 
 ### 6. Private testing: the gate
 
-- The AI tester again, on the release that has all of the above. *That release is 0.2.3, published 2026-12-13 with every launch-check gate held and none waived. It installs from the public installer and a new project runs with no key.*
+- The AI tester again, on the release that has all of the above. *That release is 0.2.3, published 2026-12-13 with every launch-check gate held and none waived. It installs from the public installer and a new project runs with no key.* *Run again on 0.2.4 on 2026-12-16 ([summary](outsider-test/ai-tester-2026-12-16.md)): all six parts work, with triage reduced to recorded messages when there is no key. What it found is items 149 to 156 of the readiness list; 149, the README's first example with no key, is fixed before the five developers start.*
 - Five developers who have never seen Corvid. **Each builds a small application of their own choosing** within what Corvid is launched as, from the public documentation, with no help. The owner finds them.
 - **The gate: at least four of five finish.** If not, what stopped them is fixed and the round is run again with new people. The launch waits.
 

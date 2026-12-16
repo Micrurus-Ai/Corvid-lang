@@ -353,6 +353,21 @@ HTTP/1.1 200 OK
 {"result":"Ticket 1 refunded","status":"approved"}
 ```
 
+### On an action, behind a button
+
+The policy goes on an action the same way, and then a page can offer it as a button. The action says who may ask, and `@approval` says who decides:
+
+```corvid-fragment
+@approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+action refund_ticket(id: Int) -> String requires permission("tickets.use"):
+    return close_as_refunded(id)
+
+calc ticket_row(ticket: Ticket) -> View:
+    return ui.section("ticket", ticket.customer, [View(button_for(refund_ticket, ticket.id, "Close as refunded"))])
+```
+
+A helper who presses the button is told the request is waiting for approval, and a manager decides it on `/__approvals` as above. The compiler asks for the policy by name on any action that can reach an `approve`.
+
 Pending approvals are kept in memory unless `CORVID_SERVE_DATA_DIR` names a directory. Without it a restart loses them, and the server says so when it starts.
 
 Write the `approve` with the values a reviewer needs to decide: which record, how much, why. They are what the page shows.
