@@ -1,6 +1,6 @@
 # One answer for every refused value
 
-Status: proposed 2026-12-16. Readiness items 166 and 168, found by three testers on 0.2.4. Slice 1 adds to what a refusal carries and changes nothing a program reads today, so it is built without waiting. Slice 3 retires the old keys and is a change of meaning: **it needs the owner's approval in writing before it is built**, and nothing in this page schedules it before 1.0.
+Status: proposed 2026-12-16; read and agreed by the session that owns native code the same day. Readiness items 166 and 168, found by three testers on 0.2.4. Slice 1 adds to what a refusal carries and changes nothing a program reads today, so it is built without waiting. Slice 3 retires the old keys and is a change of meaning: **it needs the owner's approval in writing before it is built**, and nothing in this page schedules it before 1.0.
 
 ## What is wrong today
 
@@ -78,6 +78,16 @@ That makes slice 1 an addition under [what may change](../stability.md), not a c
 ## Native code
 
 Designed for both from the start. The list is made in `corvid-public-json` and the runtime, which a built server links; nothing in it needs the interpreter. A built server's route runner already answers `invalid_body`, `invalid_form` and `invalid_query` through the same decoder, so it gets `refused` by calling the same function. A calc rule of one's own is not run by native code yet, and a program with one is refused by `corvid build` by name; when native code runs such rules, its refusals join the list through the same function. One test sends the same bad request to `corvid serve` and to a built server and compares the two answers.
+
+### Settled with the session that owns native code (2026-12-16)
+
+A built server collects every refused field too; no narrowing is needed. It decodes through the same decoder, with its own builder of values, and the decoder already tells the builder to discard what it built before a failure. Three conditions keep that true:
+
+1. **Everything built after the first refusal is discarded.** The whole value is refused in the end, so each value the collecting decoder builds for a later field is handed back to the builder. A test proves it on a built server: a body with several refused fields, some after fields that decode to a string, a nested record or a list, run with the allocation counter on, requiring allocations to equal releases.
+2. **A refusal that comes back from the builder is one of the decoder's own.** In native code a refined field is refused where the record is built, not in the decoder's type check. The collecting path records it, discards and goes on.
+3. **The limit of 50 stops the building, not only the reporting.** Past it the decoder stops reading fields, so a hostile body cannot make a server allocate and discard a million values.
+
+The test that already compares the two servers' refusals holds today's sentences. Slice 1 leaves it untouched: its passing unchanged is the proof that slice 1 is an addition.
 
 ## Slices
 
