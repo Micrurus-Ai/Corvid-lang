@@ -43,5 +43,10 @@ mod tests {
         assert_eq!(ir.type_name(&Type::List(Box::new(note.clone()))), "List<Note>");
         assert_eq!(ir.type_name(&Type::Option(Box::new(Type::Int))), "Option<Int>");
         assert_eq!(note.display_name(), "struct", "without declarations a record is unnamed");
+        // A function type reads as the source writes it, its records named.
+        let render = Type::Function { params: vec![Type::String, Type::Int], ret: Box::new(note.clone()), effect: corvid_ast::Effect::Safe };
+        assert_eq!(ir.type_name(&render), "(String, Int) -> Note");
+        let nothing = Type::Function { params: vec![], ret: Box::new(Type::Nothing), effect: corvid_ast::Effect::Safe };
+        assert_eq!(nothing.display_name(), "() -> Nothing");
     }
 }
