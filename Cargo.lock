@@ -1504,6 +1504,7 @@ dependencies = [
  "ed25519-dalek",
  "futures",
  "hmac 0.12.1",
+ "http",
  "inventory",
  "jsonwebtoken",
  "libloading 0.8.9",

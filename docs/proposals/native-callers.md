@@ -90,7 +90,11 @@ CORVID_SERVE_DATA_DIR=/var/lib/desk CORVID_CSRF_SECRET=... target/server/desk_se
     The features below are refused at build by name until their own steps.
   - [x] **NC-4c. Assistants' grants.** Built 2026-12-16; a grant that needs the person's confirmation is `501 confirmations_not_built`, since `/mcp` is not served. A bearer grant calls an action its source offers with `assistants: allow`, through `route_policy::enforce_grant`, as `/actions/<name>` does under serve, and its activity names the assistant that asked.
   - [ ] **NC-4d. Undo.** A reversible action's run records the rows it changes (`change_log`) in native code. `POST /__activity/<id>/undo` restores them, refusing a row changed since, as serve does.
-- [ ] **NC-5. `@approval`.** The 202 answer, the durable queue and the `/__approvals` routes. The reviewer check moved into the runtime on 2026-12-16 (`approval_reviewer::reviewer_of`, on `route_policy::verify_session`), with every answer under `corvid serve` unchanged; the built server's part is still to do.
+- [ ] **NC-5. `@approval`.** The 202 answer, the durable queue and the `/__approvals` routes. Designed in "Approvals in a built server (NC-5)" below, in four steps:
+  - [x] **NC-5a. One reviewer check.** Done 2026-12-16. Who may decide an approval is `approval_reviewer::reviewer_of` in the runtime, on `route_policy::verify_session`, the session and CSRF steps a route takes. Every answer under `corvid serve` is unchanged.
+  - [x] **NC-5b. Queueing and holding, in the runtime.** Done 2026-12-16. The approver that queues (`queue_approver`), the `202` and `403 approval_required` answers (`approval_answers`), and the held-request store (`held_requests`) are in `corvid-runtime`. Serve adapts. No behavior change.
+  - [ ] **NC-5c. Deciding, in the runtime.** What `/__approvals`, `/__approvals/<id>`, `/approve` and `/deny` answer moves into `corvid-runtime`, taking "run the held request" from the server that calls it. The one-call approver and the kept results move with it. Serve adapts. No behavior change.
+  - [ ] **NC-5d. The built server serves approvals.** The build refusals for `@approval` are lifted. The runner queues, holds, lists, reads, denies and runs an approved request. `a_route_and_an_approval_refuse_alike` and serve's approval tests run against both servers.
 
 ## Actions in a built server (NC-4)
 
@@ -132,6 +136,36 @@ An action that takes a `Caller` parameter has its `requires` checked against tha
 - *Check the caller at each call site.* That needs one check per call, and it misses a call made through a stored function value.
 - *A distinct native `Caller` type.* `Caller` already is the actor record, and a second shape would need a second decoder and a second check.
 - *Refuse every program with actions until all of the above ships.* That leaves the defining advantage unusable in a built server for longest. A plain signed-in action, the common case, ships first, and the rest is refused by name.
+
+## Approvals in a built server (NC-5)
+
+Under `corvid serve`, a request to a route or action behind `@approval` runs until it reaches `approve Label(args)`. Then:
+- the approval is written to the durable queue with what the source declared (`role`, `risk`, `data`, `expires_ms`, `max_cost_usd`, `irreversible`), the requester and their tenant, and the arguments a reviewer will be shown;
+- the request is held: its handler's name and its arguments as public JSON, beside the queue;
+- the caller is answered `202` with the approval's id and the address to poll.
+
+A reviewer reads the queue at `/__approvals`, and approves or denies. Approving checks the requester can still make the request, runs the held request under an approver that says yes to the one call the reviewer was shown, once, and records the approval only after the run succeeds. The requester reads the outcome, and what the request returned, at the address they were given.
+
+A built server refuses a program with `@approval` at build. Its design:
+
+- **One queue, one held-request store, one format, for both servers.** A built server writes `approvals.sqlite` and `held_requests.sqlite` in `CORVID_SERVE_DATA_DIR` exactly as serve does: the handler's name, and its arguments as the public JSON of their declared types. So a request held by one server can be approved by the other, as a session or a grant made under one is read by the other today. A deployment that moves from `corvid serve` to a built server keeps its waiting approvals.
+- **The runner holds what it decoded.** A runner for an approval-gated entry encodes its handler's arguments to public JSON after decoding them and before the handler runs, through the encoders an answer uses. When `approve` is reached, the runtime queues the approval, writes the held request, answers `202` and ends the run. The compiled `approve` no longer ends such a run with a trap.
+- **A caller the route does not know is refused, as under serve.** Without a verified caller there is no requester to hold the request for. The approver refuses, and the answer is `403 approval_required`.
+- **An approved request runs in a runner of its own.** For `POST /__approvals/<id>/approve`, the runner checks the reviewer, reads the held request, decodes its arguments from the held JSON by the handler's current parameter types, and runs the handler under the one-call approver. A changed program refuses the run (`409 held_request_changed`), as under serve. The requester's authority is read fresh first, from the store, and never from the held arguments.
+- **One decision at a time.** Serve keeps a claim per approval id in its process. A built server runs one process per request, so the server process keeps the claim, around the runner it starts. Two server processes on one data directory are not held apart by either server today; that is filed below.
+- **The deciding answers are one copy.** Listing, reading, denying, the refusals before a run, and what an approved run answers move into the runtime (NC-5c). The server gives it one thing: how to run the held request. Serve runs it in the interpreter; the built server's runner calls its compiled handler.
+- **Refused at build, by name:** an approval-gated entry with a `Secret` or an upload among its handler's arguments, which serve refuses to start with for the same reason: it cannot be held.
+- **Refused for one request, by name, until built:** the approver's page. A browser that asks `/__approvals` for a page, or posts a decision as a form, is answered `501 page_answers_not_built`, the answer an action's form post already gets. A program reads and decides as JSON.
+
+**Alternatives considered.**
+- *Hold the raw request (path, query, body) and replay it through the runner.* Less code in the runner, since the second run is the first run again. Rejected: it is a second held format. A request held under serve could not be approved by a built server, and the two stores would drift. It would also keep the request's text, where the typed arguments are what the reviewer was shown.
+- *Queue in the runner, decide under `corvid serve` or `corvid approvals` only.* Ships sooner. Rejected as the design: the `202` names an address the built server would not answer. It is not offered as a step either, since a deployment would queue approvals nobody can decide where they were queued.
+- *Run the approved request inside the server process.* The server has no compiled handlers; the runner has them all.
+
+**Across the tiers.** The backend holds one queue and one held format. The interface's approver page reads it (under serve today, a built server when its pages are built). An assistant with a grant that calls an approval-gated action is answered `202` like a person, and its person or a reviewer decides; an assistant is never a reviewer, because the reviewer check accepts a session only.
+
+**Found, and filed.**
+- [ ] Two server processes on one data directory can each start a decision on the same approval: the claim is per process, in both servers. The queue's transition refuses the second record, but the held request may have run twice. Stronger: a claim taken in the approval store, in the transaction that reads the approval as pending, naming its owner; a claim whose owner died is shown as interrupted, never silently released. Issue #666.
 
 ## Not in scope
 

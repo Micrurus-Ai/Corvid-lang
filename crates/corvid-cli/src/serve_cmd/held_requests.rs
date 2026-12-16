@@ -4,16 +4,15 @@
 //! When a request reaches `approve`, its approval is queued and the request
 //! itself, its agent and arguments, is held here until a reviewer decides.
 //! With a serve data directory the held request is written beside the
-//! approval queue (`held_requests.sqlite`) as each argument's lossless
-//! encoding (`corvid_vm::value_to_json`), and read back against the agent's
-//! current parameter types, so an approval decided after a restart still
-//! runs the request it approved. Without one it stays in memory, as the
-//! approval queue does.
+//! approval queue as each argument's lossless encoding
+//! (`corvid_vm::value_to_json`), and read back against the agent's current
+//! parameter types, so an approval decided after a restart still runs the
+//! request it approved. Without one it stays in memory, as the approval
+//! queue does.
 //!
-//! An argument that cannot be written faithfully is refused when it would
-//! be held, never stored as something else: a `Secret` (whose encoding is
-//! the redaction marker) or a held upload (whose encoding is its size and
-//! digest).
+//! The store itself, and what cannot be held in it, are
+//! `corvid_runtime::held_requests`, which every Corvid server uses. This
+//! file turns the interpreter's values into what is stored, and back.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,9 +20,11 @@ use std::sync::Mutex;
 
 use corvid_ir::{IrAgent, IrType};
 use corvid_resolve::DefId;
+use corvid_runtime::held_requests::{unstorable, HeldRequestStore};
 use corvid_types::Type;
 use corvid_vm::Value;
-use rusqlite::{params, Connection, OptionalExtension};
+
+pub(crate) use corvid_runtime::held_requests::{forget, unholdable_entry_points};
 
 /// One request held for its approval.
 #[derive(Clone, Debug)]
@@ -64,7 +65,7 @@ pub(super) enum CannotRestore {
 
 pub(super) struct HeldRequests {
     memory: Mutex<HashMap<String, HeldRequest>>,
-    disk: Option<Mutex<Connection>>,
+    disk: Option<HeldRequestStore>,
 }
 
 impl HeldRequests {
@@ -74,7 +75,7 @@ impl HeldRequests {
 
     /// The store in `dir`, beside the approval queue.
     pub(super) fn open(dir: &Path) -> Result<Self, String> {
-        Ok(Self { memory: Mutex::default(), disk: Some(Mutex::new(open_store(&held_store_in(dir))?)) })
+        Ok(Self { memory: Mutex::default(), disk: Some(HeldRequestStore::open(dir)?) })
     }
 
     /// Hold `args` for `agent` under `approval_id`.
@@ -92,15 +93,7 @@ impl HeldRequests {
             }
         }
         let encoded: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
-        disk.lock()
-            .unwrap()
-            .execute(
-                "insert or replace into held_requests (approval_id, agent, args_json, last_handler_error, created_ms)
-                 values (?1, ?2, ?3, null, ?4)",
-                params![approval_id, agent.name, serde_json::Value::Array(encoded).to_string(), corvid_runtime::tracing::now_ms() as i64],
-            )
-            .map_err(|error| CannotHold::Store(error.to_string()))?;
-        Ok(())
+        disk.hold(approval_id, &agent.name, encoded).map_err(CannotHold::Store)
     }
 
     /// The request held under `approval_id`, its arguments read back
@@ -114,24 +107,14 @@ impl HeldRequests {
         let Some(disk) = &self.disk else {
             return self.memory.lock().unwrap().get(approval_id).cloned().map(Ok);
         };
-        let row: Option<(String, String, Option<String>)> = match disk
-            .lock()
-            .unwrap()
-            .query_row(
-                "select agent, args_json, last_handler_error from held_requests where approval_id = ?1",
-                params![approval_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()
-        {
-            Ok(row) => row,
-            Err(error) => return Some(Err(CannotRestore::Store(error.to_string()))),
+        let held = match disk.get(approval_id) {
+            Ok(held) => held?,
+            Err(error) => return Some(Err(CannotRestore::Store(error))),
         };
-        let (agent_name, args_json, last_handler_error) = row?;
-        Some(restore(&agent_name, &args_json, agents, types).map(|args| HeldRequest {
-            agent: agent_name,
+        Some(restore(&held.agent, held.arguments, agents, types).map(|args| HeldRequest {
+            agent: held.agent,
             args,
-            last_handler_error,
+            last_handler_error: held.last_handler_error,
         }))
     }
 
@@ -143,12 +126,7 @@ impl HeldRequests {
                     held.last_handler_error = Some(detail.to_string());
                 }
             }
-            Some(disk) => {
-                let _ = disk.lock().unwrap().execute(
-                    "update held_requests set last_handler_error = ?2 where approval_id = ?1",
-                    params![approval_id, detail],
-                );
-            }
+            Some(disk) => disk.set_error(approval_id, detail),
         }
     }
 
@@ -157,18 +135,7 @@ impl HeldRequests {
     pub(super) fn last_error(&self, approval_id: &str) -> Option<String> {
         match &self.disk {
             None => self.memory.lock().unwrap().get(approval_id).and_then(|held| held.last_handler_error.clone()),
-            Some(disk) => disk
-                .lock()
-                .unwrap()
-                .query_row(
-                    "select last_handler_error from held_requests where approval_id = ?1",
-                    params![approval_id],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()
-                .ok()
-                .flatten()
-                .flatten(),
+            Some(disk) => disk.last_error(approval_id),
         }
     }
 
@@ -178,70 +145,17 @@ impl HeldRequests {
             None => {
                 self.memory.lock().unwrap().remove(approval_id);
             }
-            Some(disk) => {
-                let _ = disk.lock().unwrap().execute("delete from held_requests where approval_id = ?1", params![approval_id]);
-            }
+            Some(disk) => disk.remove(approval_id),
         }
     }
 }
 
-/// The held-request store serve keeps in its data directory, beside the
-/// approval queue (`serve_cmd::approval_store_in`).
-pub(crate) fn held_store_in(data_dir: &Path) -> std::path::PathBuf {
-    data_dir.join("held_requests.sqlite")
-}
-
-fn open_store(path: &Path) -> Result<Connection, String> {
-    let conn = Connection::open(path).map_err(|error| format!("open `{}`: {error}", path.display()))?;
-    conn.execute_batch(
-            "create table if not exists held_requests (
-                 approval_id text primary key,
-                 agent text not null,
-                 args_json text not null,
-                 last_handler_error text,
-                 created_ms integer not null
-             );",
-        )
-        .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
-    Ok(conn)
-}
-
-/// Drop the request held for `approval_id`, when `corvid approvals deny`
-/// or `expire` decides its approval outside serve (durable held requests
-/// HR-3): a decided approval never runs, so its request is not kept. The
-/// store is the one beside `approvals_store`; when there is none, nothing
-/// was held on disk.
-pub(crate) fn forget(approvals_store: &Path, approval_id: &str) -> Result<(), String> {
-    let Some(dir) = approvals_store.parent() else { return Ok(()) };
-    let path = held_store_in(dir);
-    if !path.exists() {
-        return Ok(());
-    }
-    open_store(&path)?
-        .execute("delete from held_requests where approval_id = ?1", params![approval_id])
-        .map(|_| ())
-        .map_err(|error| format!("forget the held request `{approval_id}`: {error}"))
-}
-
-/// Why a value of `ty` cannot be written to the store, if it cannot.
-fn unstorable(ty: &Type) -> Option<&'static str> {
-    if ty.mentions(&|ty| matches!(ty, Type::Secret)) {
-        Some("a `Secret` is never written to the approval store")
-    } else if ty.mentions(&|ty| matches!(ty, Type::Upload(_))) {
-        Some("an upload is not kept beside the approval store")
-    } else {
-        None
-    }
-}
-
-fn restore(agent_name: &str, args_json: &str, agents: &[IrAgent], types: &[IrType]) -> Result<Vec<Value>, CannotRestore> {
+fn restore(agent_name: &str, stored: Vec<serde_json::Value>, agents: &[IrAgent], types: &[IrType]) -> Result<Vec<Value>, CannotRestore> {
     let changed = |why: String| CannotRestore::Changed(why);
     let agent = agents
         .iter()
         .find(|agent| agent.name == agent_name)
         .ok_or_else(|| changed(format!("the program no longer has `{agent_name}`")))?;
-    let stored: Vec<serde_json::Value> =
-        serde_json::from_str(args_json).map_err(|error| CannotRestore::Store(format!("the held arguments are unreadable: {error}")))?;
     if stored.len() != agent.params.len() {
         return Err(changed(format!("`{agent_name}` now takes {} arguments, not {}", agent.params.len(), stored.len())));
     }
@@ -271,50 +185,5 @@ fn decode(name: &str, ty: &Type, json: serde_json::Value, types_by_id: &HashMap<
             Ok(Value::Struct(corvid_vm::StructValue::new(DefId(0), name, values)))
         }
         (ty, json) => corvid_vm::json_to_value(json, ty, types_by_id).map_err(|error| error.to_string()),
-    }
-}
-
-/// Every approval-gated entry point whose request could not be held on
-/// disk, as a sentence naming it and the parameter. Serve refuses to start
-/// with a data directory while any is left, so a request is never queued
-/// for an approval it could not survive a restart with.
-pub(super) fn unholdable_entry_points(ir: &corvid_ir::IrFile) -> Vec<String> {
-    let mut refusals = Vec::new();
-    let mut check = |entry: String, agent: Option<&IrAgent>| {
-        let Some(agent) = agent else { return };
-        for param in &agent.params {
-            if let Some(reason) = unstorable(&param.ty) {
-                refusals.push(format!(
-                    "{entry} can wait for approval, but its `{}` cannot be held across a restart: {reason}",
-                    param.name
-                ));
-            }
-        }
-    };
-    for action in ir.actions.iter().filter(|action| action.approval.is_some()) {
-        check(format!("action `{}`", action.name), ir.agents.iter().find(|agent| agent.id == action.agent));
-    }
-    for server in &ir.servers {
-        for route in server.routes.iter().filter(|route| route.approval_policy.is_some()) {
-            check(
-                format!("route `{} {}`", route.method.as_str(), route.path),
-                ir.agents.iter().find(|agent| agent.name == route.handler_agent),
-            );
-        }
-    }
-    refusals
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_secret_or_an_upload_anywhere_in_a_parameter_cannot_be_held() {
-        assert!(unstorable(&Type::Secret).is_some());
-        assert!(unstorable(&Type::Option(Box::new(Type::Secret))).is_some());
-        assert!(unstorable(&Type::Upload(Box::new(Type::Bytes))).is_some());
-        assert!(unstorable(&Type::List(Box::new(Type::Int))).is_none());
-        assert!(unstorable(&Type::actor()).is_none(), "the caller is held and re-read");
     }
 }

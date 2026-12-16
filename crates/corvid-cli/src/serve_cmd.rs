@@ -27,7 +27,7 @@
 //! handler immediately surfaces a polling id. The synchronous `Approver`
 //! trait shape is preserved by routing the queued state through a new
 //! `RuntimeError::ApprovalQueued { approval_id }` variant (see
-//! `crate::serve_approval`); existing approver impls (StdinApprover /
+//! `corvid_runtime::queue_approver`); existing approver impls (StdinApprover /
 //! ProgrammaticApprover) never produce this variant and need no change.
 //!
 //! Routes that match neither shape (path params, query types) answer
@@ -61,6 +61,7 @@ mod approve_reach;
 mod action_runs;
 mod durable_runs;
 mod granted_approval;
+mod begun_decision;
 mod decision_claims;
 mod durable_settings;
 pub(crate) mod held_requests;
@@ -233,7 +234,7 @@ pub(crate) fn cmd_serve(
     // `approve` boundary creates a pending entry in the in-memory
     // approval queue via `QueueApprover` and surfaces the queued
     // state as `RuntimeError::ApprovalQueued`. `finish` then answers
-    // 202 + approval id. See `crate::serve_approval` for the rationale.
+    // 202 + approval id. See `corvid_runtime::queue_approver` for the rationale.
     // Slice 52f: durable when a data dir is configured, in-memory
     // otherwise. A persisted queue survives a restart, so a dangerous
     // action queued for approval is not lost when the server bounces.
@@ -667,6 +668,13 @@ pub(crate) fn cmd_serve(
         held_requests,
         approved_results,
         decision_claims: Arc::default(),
+        decider: match &data_dir {
+            Some(dir) => corvid_runtime::approval_decider::ApprovalDecider::open(dir),
+            None => corvid_runtime::approval_decider::ApprovalDecider::alone(),
+        }
+        .map(Arc::new)
+        .map_err(|why| anyhow::anyhow!("cannot name this server for approval decisions: {why}"))?,
+        approvals_dir: data_dir.clone(),
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
