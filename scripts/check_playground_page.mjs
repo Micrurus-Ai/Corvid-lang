@@ -130,8 +130,28 @@ const found = colours.matching(catalog.examples, "TABLE");
 expect(found.length > 0 && found.length < catalog.examples.length && found.some((example) => example.name === "tables"), `searching "TABLE" finds ${found.map((example) => example.name).join(", ")}`);
 expect(colours.matching(catalog.examples, "  ").length === catalog.examples.length && colours.matching(catalog.examples, "zzzz").length === 0, "an empty search or one with no match is wrong");
 
+// The examples the page opens on are ones the catalog has, in the order
+// written, the first of them the example the page opens with, and each
+// with a note a newcomer can read: two sentences or so, not a paragraph.
+const firstOnes = core.startHere(catalog);
+const absent = core.START_HERE.filter((first) => !firstOnes.some((found) => found.name === first.name)).map((first) => first.name);
+expect(absent.length === 0, `the catalog lacks ${absent.join(", ")}`);
+expect(firstOnes[0]?.example === core.openingExample(catalog), "the first tab is not the example the page opens on");
+for (const first of core.START_HERE) {
+  const words = first.note.split(/\s+/).length;
+  expect(words <= 40 && first.label.length <= 28, `the note for ${first.name} has ${words} words and its tab reads "${first.label}"`);
+  expect(core.noteFor({ name: first.name }).more === null, `the note for ${first.name} hides part of itself`);
+}
+// Any other example opens on its first sentence, with nothing lost.
+for (const example of catalog.examples.filter((known) => !core.START_HERE.some((first) => first.name === known.name))) {
+  const note = core.noteFor(example);
+  const whole = note.more === null ? note.text : `${note.text} ${note.more}`;
+  const one = (text) => text.replace(/\s+/g, " ").trim();
+  expect(one(whole) === one(example.pitch), `the note for ${example.name} is not its description`);
+}
+
 const index = await readFile(path.resolve(dir, "index.html"), "utf8");
-for (const id of ["example", "find", "title", "source", "paint", "gutter", "pitch", "edits", "summary", "problems", "standing", "run", "recorded", "steps"]) {
+for (const id of ["start", "all", "example", "find", "title", "source", "paint", "gutter", "pitch", "edits", "summary", "problems", "standing", "run", "recorded", "steps"]) {
   expect(index.includes(`id="${id}"`), `the page has no element \`${id}\``);
 }
 expect(index.includes("It does not run it"), "the page does not say that it checks and does not run");
