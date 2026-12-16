@@ -82,7 +82,7 @@ agent main(s: Status) -> String:
 ```
 
 ```text
-error: non-exhaustive match: missing variant(s) `Denied`
+error: non-exhaustive match: missing `Denied(_)`
     Help: add the missing arm(s), or a final `_ -> ...` catch-all
 ```
 

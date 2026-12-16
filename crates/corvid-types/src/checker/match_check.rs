@@ -526,6 +526,22 @@ impl<'a> Checker<'a> {
         if self.rows_cover(&rows, std::slice::from_ref(scrut_ty)) {
             return;
         }
+        // What is missing is named as an arm would write it: `Some(Other)`,
+        // not `Some(_)`, when only that case of the payload is left out. A
+        // type with unboundedly many values has no such name, and falls to
+        // the reasons below.
+        let unmatched = self.unmatched_patterns(&rows, scrut_ty);
+        if !unmatched.is_empty() && unmatched.iter().all(|pattern| pattern != "_") {
+            let named: Vec<String> = unmatched.iter().map(|pattern| format!("`{pattern}`")).collect();
+            let missing = match named.as_slice() {
+                [one] => one.clone(),
+                [first, second] => format!("{first} and {second}"),
+                [most @ .., last] => format!("{} and {last}", most.join(", ")),
+                [] => unreachable!("checked non-empty above"),
+            };
+            self.errors.push(TypeError::new(TypeErrorKind::NonExhaustiveMatch { missing }, span));
+            return;
+        }
         let missing: Option<String> = match scrut_ty {
             Type::Struct(_) | Type::ImportedStruct(_) => {
                 let Some((ty_decl, _)) = self.type_decl_of(scrut_ty) else {
