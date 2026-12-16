@@ -72,8 +72,25 @@ fn a_role_that_cannot_decide_is_one_error_that_says_so() {
     let found = policy_errors(&desk("        manager: \"tickets.use\"", POLICY, APPROVES));
     assert_eq!(found.len(), 1, "{found:#?}");
     let (message, help) = &found[0];
-    assert_eq!(message, "no role in the identity block grants `approvals.decide`, so the approval route `/refund` asks for could never be decided");
-    assert!(help.contains("write `manager: \"approvals.decide\"`"), "{help}");
+    assert_eq!(message, "the approval policy on route `/refund` names the reviewer role `manager`, and role `manager` does not grant `approvals.decide`, so the approval could never be decided");
+    assert!(help.contains("add `approvals.decide` to the permissions of role `manager`"), "{help}");
+
+    // Doing what the help says makes the program compile.
+    assert!(policy_errors(&desk("        manager: \"tickets.use, approvals.decide\"", POLICY, APPROVES)).is_empty());
+}
+
+/// It is the named role that must be able to decide. That another role
+/// can was once enough: a policy naming `manager` compiled, requests were
+/// queued, and every manager who tried to approve was refused for lacking
+/// the permission. An AI tester building its own application met it
+/// (2026-12-16).
+#[test]
+fn another_role_that_can_decide_does_not_make_the_named_one_able_to() {
+    let roles = "        manager: \"tickets.use\"
+        auditor: \"approvals.decide\"";
+    let found = policy_errors(&desk(roles, POLICY, APPROVES));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].0.contains("role `manager` does not grant `approvals.decide`"), "{}", found[0].0);
 }
 
 #[test]

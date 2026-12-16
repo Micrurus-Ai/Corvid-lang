@@ -112,7 +112,9 @@ test("a suggested edit is refused, and can be put back", async ({ page }) => {
   await expect(summary(page)).toHaveText(/^No errors/);
   await expect(standing(page)).toContainText("as written");
   expect(await source(page).inputValue()).toBe(written);
-  await expect(page.locator("#edits button[aria-pressed=true]")).toHaveCount(0);
+  // No edit is pressed, and "As written" is.
+  await expect(page.locator("#edits button:not(.back)[aria-pressed=true]")).toHaveCount(0);
+  await expect(page.locator("#edits button.back")).toHaveAttribute("aria-pressed", "true");
   expect(broken).toEqual([]);
 });
 
@@ -138,6 +140,10 @@ test("the recorded run is beside the example as written, and never beside an edi
 
 test("the search box narrows the list, and pressing an example opens it", async ({ page }) => {
   await open(page);
+  // The whole list is one press away from the examples the page opens on.
+  await expect(page.locator("#all")).toBeHidden();
+  await page.locator("#start button.all").click();
+  await expect(page.locator("#all")).toBeVisible();
   const all = await page.locator("#example button").count();
   await page.locator("#find").fill("table");
   const found = page.locator("#example button");
@@ -218,4 +224,41 @@ test.describe("in the dark", () => {
     expect(seen.text).toBeGreaterThan(0.7);
     expect(seen.typed).toBeGreaterThan(0.7);
   });
+});
+
+test("the page opens on a few examples, each one press away, with a short note", async ({ page }) => {
+  const broken = await open(page);
+  const tabs = page.locator("#start button:not(.all)");
+  expect(await tabs.count()).toBe(6);
+  await expect(page.locator("#start button[aria-current=true]")).toHaveText("A whole application");
+  // A note a newcomer can read: two sentences, not the catalog's paragraph.
+  const words = (await page.locator("#pitch").innerText()).split(/\s+/).length;
+  expect(words).toBeLessThan(45);
+
+  await tabs.filter({ hasText: "A table" }).click();
+  await expect(page.locator("#file")).toHaveText("tables.cor");
+  await expect(page.locator("#start button[aria-current=true]")).toHaveText("A table");
+  await expect(summary(page)).toHaveText(/^No errors/);
+  await expect(page.locator("#start button.all")).toContainText("examples");
+  expect(broken).toEqual([]);
+});
+
+test("an example outside the opening ones shows its first sentence, and the rest on request", async ({ page }) => {
+  await open(page, "/?example=parallel-cancellation");
+  const pitch = page.locator("#pitch");
+  const short = await pitch.innerText();
+  await pitch.getByRole("button", { name: "More" }).click();
+  const whole = await pitch.innerText();
+  expect(whole.length).toBeGreaterThan(short.length);
+  await expect(pitch.getByRole("button", { name: "More" })).toHaveCount(0);
+});
+
+test("what Corvid says is beside the program on a wide screen", async ({ page }) => {
+  await open(page);
+  const boxes = await page.evaluate(() => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+    return { program: box(".panes"), answer: box(".answer") };
+  });
+  expect(boxes.answer.left).toBeGreaterThanOrEqual(boxes.program.right - 1);
+  expect(Math.abs(boxes.answer.top - boxes.program.top)).toBeLessThan(2);
 });

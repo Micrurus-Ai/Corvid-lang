@@ -1562,29 +1562,142 @@ pub struct SuggestedEdit {
 }
 
 /// The suggested edits, by topic name. A topic with none is not listed.
-pub const SUGGESTED_EDITS: &[(&str, &[SuggestedEdit])] = &[(
-    "a-small-application",
-    &[
-        SuggestedEdit {
-            says: "Add a card to a column that does not exist",
-            find: "Card.add(new.title, Planned)",
-            replace: "Card.add(new.title, Finished)",
-            shows: "Finished",
-        },
-        SuggestedEdit {
-            says: "Return text where the route promises a number",
-            find: "return plan_goal(body.goal)",
-            replace: "return \"planned\"",
-            shows: "Int",
-        },
-        SuggestedEdit {
-            says: "Rename a field that other code reads",
-            find: "type NewCard:\n    title: String where len_between(1, 80)",
-            replace: "type NewCard:\n    name: String where len_between(1, 80)",
-            shows: "title",
-        },
-    ],
-)];
+/// Each is said in a few words, as it is the text of a button: the six
+/// topics a visitor meets first have two or three each.
+pub const SUGGESTED_EDITS: &[(&str, &[SuggestedEdit])] = &[
+    (
+        "a-small-application",
+        &[
+            SuggestedEdit {
+                says: "Use a column that does not exist",
+                find: "Card.add(new.title, Planned)",
+                replace: "Card.add(new.title, Finished)",
+                shows: "Finished",
+            },
+            SuggestedEdit {
+                says: "Return text for a number",
+                find: "return plan_goal(body.goal)",
+                replace: "return \"planned\"",
+                shows: "Int",
+            },
+            SuggestedEdit {
+                says: "Rename a field",
+                find: "type NewCard:\n    title: String where len_between(1, 80)",
+                replace: "type NewCard:\n    name: String where len_between(1, 80)",
+                shows: "title",
+            },
+        ],
+    ),
+    (
+        "tables",
+        &[
+            SuggestedEdit {
+                says: "Rename a column",
+                find: "    owner: String\n    title: String",
+                replace: "    owner: String\n    name: String",
+                shows: "title",
+            },
+            SuggestedEdit {
+                says: "Filter by a column that is not there",
+                find: "s.owner == owner",
+                replace: "s.keeper == owner",
+                shows: "keeper",
+            },
+            SuggestedEdit {
+                says: "Forget a shelf may be missing",
+                find: "        None -> \"there is no such shelf\"\n",
+                replace: "",
+                shows: "None",
+            },
+        ],
+    ),
+    (
+        "shared-actions",
+        &[
+            SuggestedEdit {
+                says: "Fill the form with a column that is not there",
+                find: "MoveCard(card, Done, 0)",
+                replace: "MoveCard(card, Archived, 0)",
+                shows: "Archived",
+            },
+            SuggestedEdit {
+                says: "Leave out who may call it",
+                find: "-> Moved requires permission(\"board.edit\"):",
+                replace: "-> Moved:",
+                shows: "requires",
+            },
+            SuggestedEdit {
+                says: "Ask for a permission no role grants",
+                find: "-> Int requires permission(\"board.edit\"):",
+                replace: "-> Int requires permission(\"board.admin\"):",
+                shows: "board.admin",
+            },
+        ],
+    ),
+    (
+        "calc",
+        &[
+            SuggestedEdit {
+                says: "Return text for a number",
+                find: "    return total / people",
+                replace: "    return \"half\"",
+                shows: "Int",
+            },
+            SuggestedEdit {
+                says: "Order 500 of something",
+                find: "return Order(sku, quantity)",
+                replace: "return Order(sku, 500)",
+                shows: "99",
+            },
+            SuggestedEdit {
+                says: "Use a rule that is not yes or no",
+                find: "where valid_sku else",
+                replace: "where share else",
+                shows: "share",
+            },
+        ],
+    ),
+    (
+        "approve-gates",
+        &[
+            SuggestedEdit {
+                says: "Remove the approval",
+                find: "    approve IssueRefund(id)\n",
+                replace: "",
+                shows: "issue_refund",
+            },
+            SuggestedEdit {
+                says: "Approve something else",
+                find: "approve IssueRefund(id)",
+                replace: "approve SendEmail(id)",
+                shows: "issue_refund",
+            },
+        ],
+    ),
+    (
+        "route-authorization",
+        &[
+            SuggestedEdit {
+                says: "Ask for a role nobody has",
+                find: "requires role(\"admin\")",
+                replace: "requires role(\"owner\")",
+                shows: "owner",
+            },
+            SuggestedEdit {
+                says: "Ask for a permission no role grants",
+                find: "permission(\"refund:write\")",
+                replace: "permission(\"refund:delete\")",
+                shows: "refund:delete",
+            },
+            SuggestedEdit {
+                says: "Read the caller on a public route",
+                find: " requires role(\"admin\") and permission(\"refund:write\"):",
+                replace: ":",
+                shows: "actor",
+            },
+        ],
+    ),
+];
 
 /// The edits suggested for the topic `name`; none when it has none.
 pub fn suggested_edits(name: &str) -> &'static [SuggestedEdit] {

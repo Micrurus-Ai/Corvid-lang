@@ -6,50 +6,41 @@
 <meta name="color-scheme" content="light dark">
 <title>Corvid Playground</title>
 <!-- The icon is part of the page, so a browser never asks the host for one. -->
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d1d1f'/%3E%3Cpath d='M21.5 11.2a7 7 0 1 0 0 9.6' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20width%3D%22279%22%20height%3D%22279%22%20viewBox%3D%220%200%20279%20279%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Ccircle%20cx%3D%22139.15%22%20cy%3D%22139.15%22%20r%3D%22139.15%22%20fill%3D%22white%22%2F%3E%3Cpath%20d%3D%22M232.852%2036.5582C258.333%2059.8989%20276.436%2094.0154%20278.215%20128.895C279.429%20167.249%20268.406%20203.909%20242.12%20232.438C239.823%20234.867%20237.491%20237.245%20235.097%20239.578C234.562%20240.158%20234.027%20240.738%20233.475%20241.336C219.148%20256.528%20198.837%20266.542%20179.097%20272.578C177.84%20272.966%20177.84%20272.966%20176.558%20273.361C147.162%20282.003%20115.533%20279.091%2087.0966%20268.578C86.7424%20257.126%2087.3494%20246.757%2090.0966%20235.578C90.6714%20233.188%2091.2456%20230.797%2091.8192%20228.406C92.7607%20224.487%2093.7084%20220.569%2094.671%20216.655C94.9687%20215.443%2095.2664%20214.23%2095.5731%20212.981C95.8421%20211.893%2096.111%20210.804%2096.3881%20209.683C99.8862%20194.352%2099.4903%20179.252%2091.3349%20165.539C85.9097%20156.948%2077.9796%20151.842%2068.0966%20149.578C65.0882%20149.111%2062.1356%20148.819%2059.0966%20148.578C59.4266%20147.588%2059.7566%20146.598%2060.0966%20145.578C61.0402%20145.431%2061.0402%20145.431%2062.0028%20145.281C62.8588%20145.132%2063.7147%20144.982%2064.5966%20144.828C65.8495%20144.619%2065.8495%20144.619%2067.1278%20144.406C74.2304%20142.425%2079.6476%20138.684%2085.0966%20133.828C85.7054%20133.298%2086.3143%20132.768%2086.9416%20132.222C90.1998%20129.359%2093.2965%20126.413%2096.2841%20123.266C103.296%20116.058%20111.94%20110.771%20122.147%20110.277C123.568%20110.258%20124.989%20110.254%20126.409%20110.266C127.157%20110.271%20127.904%20110.277%20128.675%20110.283C142.024%20110.575%20151.475%20116.203%20160.647%20125.711C167.728%20134%20173.665%20143.246%20179.472%20152.453C183.172%20158.287%20187.133%20163.886%20191.222%20169.453C191.796%20170.238%20192.37%20171.023%20192.961%20171.832C199.003%20180.835%20199.003%20180.835%20207.097%20187.578C206.71%20186.658%20206.323%20185.737%20205.925%20184.789C196.101%20161.068%20189.674%20133.761%20199.538%20108.953C206.105%2094.8146%20215.893%2084.8157%20230.522%2079.2579C234.721%2078.1492%20238.793%2078.2486%20243.097%2078.5782C243.097%2077.9182%20243.097%2077.2582%20243.097%2076.5782C242.127%2076.6607%20241.158%2076.7432%20240.159%2076.8282C230.261%2076.7884%20220.516%2069.1532%20213.842%2062.5033C210.765%2059.3697%20207.717%2056.2088%20204.686%2053.0306C191.878%2039.6527%20177.37%2029.8366%20158.284%2029.2657C142.122%2029.6144%20130.437%2036.5621%20119.097%2047.5782C118.455%2048.1467%20117.813%2048.7152%20117.151%2049.3009C109.554%2056.2783%20103.979%2065.175%2098.0966%2073.5782C96.9208%2075.2514%2095.745%2076.9246%2094.5692%2078.5978C90.5314%2084.3536%2086.5032%2090.1161%2082.4901%2095.8893C69.008%20115.276%2054.2582%20133.36%2038.0966%20150.578C37.1781%20151.56%2037.1781%20151.56%2036.2411%20152.563C32.1532%20156.796%2027.6735%20160.473%2023.0888%20164.156C20.9662%20165.874%2018.8709%20167.606%2016.7919%20169.375C16.2481%20169.836%2015.7044%20170.297%2015.1442%20170.772C13.604%20172.081%2012.067%20173.394%2010.5302%20174.707C8.09658%20176.578%208.09658%20176.578%206.09658%20176.578C5.44777%20174.037%204.80245%20171.496%204.15908%20168.953C3.97668%20168.24%203.79428%20167.528%203.60635%20166.793C3.4291%20166.091%203.25185%20165.388%203.06924%20164.664C2.82572%20163.706%202.82572%20163.706%202.57729%20162.728C-4.70783%20130.147%204.07242%2094.3256%2021.1005%2066.2774C23.0241%2063.3148%2025.0204%2060.4356%2027.0966%2057.5782C27.6754%2056.7751%2028.2542%2055.972%2028.8505%2055.1446C51.4609%2025.4043%2084.3176%206.93647%20121.097%201.57822C122.261%201.38293%20122.261%201.38293%20123.448%201.18369C162.59%20-4.48356%20203.775%2010.6703%20232.852%2036.5582Z%22%20fill%3D%22%23010101%22%2F%3E%3Ccircle%20cx%3D%22125.5%22%20cy%3D%22135.5%22%20r%3D%2212.5%22%20fill%3D%22white%22%2F%3E%3Ccircle%20cx%3D%22157.5%22%20cy%3D%2261.5%22%20r%3D%2212.5%22%20fill%3D%22black%22%2F%3E%3Ccircle%20cx%3D%22157.5%22%20cy%3D%2261.5%22%20r%3D%222.5%22%20fill%3D%22white%22%2F%3E%3Ccircle%20cx%3D%22125.5%22%20cy%3D%22135.5%22%20r%3D%222.5%22%20fill%3D%22black%22%2F%3E%3C%2Fsvg%3E">
 <style>
-  /* One accent, hairlines, and type that carries the page. */
+  /* Black, white and greys. Nothing is said by a colour alone: an error is
+     a filled mark with a cross and its words, a pass is an outlined mark
+     with a tick. */
   :root {
     --page: #ffffff;
-    --ink: #1d1d1f;
-    --soft: #6e6e73;
-    --faint: #86868b;
-    --hair: rgb(0 0 0 / 10%);
-    --wash: #f5f5f7;
-    --accent: #0066cc;
-    --good: #1a7f4b;
-    --bad: #d70015;
-    --bad-wash: rgb(215 0 21 / 7%);
-    --code: #fbfbfd;
-    --code-ink: #1d1d1f;
-    --k: #9b2393;
-    --t: #0b4f79;
-    --s: #c41a16;
-    --n: #1c00cf;
-    --c: #707f8c;
+    --ink: #000000;
+    --soft: #444444;
+    --faint: #767676;
+    --hair: rgb(0 0 0 / 8%);
+    --line: rgb(0 0 0 / 14%);
+    --wash: #f5f5f5;
+    --card: #ffffff;
+    --code: #fcfcfc;
+    --mark: rgb(0 0 0 / 6%);
+    --dots: rgb(0 0 0 / 9%);
+    --shadow: 0 0 0 1px rgb(0 0 0 / 6%), 0 2px 4px rgb(0 0 0 / 4%), 0 30px 60px -20px rgb(0 0 0 / 22%);
     --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --mono: "SF Mono", ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --page: #000000;
-      --ink: #f5f5f7;
-      --soft: #a1a1a6;
-      --faint: #86868b;
-      --hair: rgb(255 255 255 / 14%);
-      --wash: #1d1d1f;
-      --accent: #2997ff;
-      --good: #30d158;
-      --bad: #ff453a;
-      --bad-wash: rgb(255 69 58 / 14%);
-      --code: #111113;
-      --code-ink: #f5f5f7;
-      --k: #fc5fa3;
-      --t: #5dd8ff;
-      --s: #fc6a5d;
-      --n: #d0bf69;
-      --c: #6c7986;
+      --ink: #ffffff;
+      --soft: #c2c2c2;
+      --faint: #8f8f8f;
+      --hair: rgb(255 255 255 / 9%);
+      --line: rgb(255 255 255 / 18%);
+      --wash: #141414;
+      --card: #090909;
+      --code: #060606;
+      --mark: rgb(255 255 255 / 10%);
+      --dots: rgb(255 255 255 / 12%);
+      --shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 30px 70px -20px rgb(0 0 0);
     }
   }
   * { box-sizing: border-box; }
@@ -58,202 +49,226 @@
     margin: 0;
     background: var(--page);
     color: var(--ink);
-    font: 400 17px/1.47 var(--sans);
+    font: 400 16px/1.6 var(--sans);
     letter-spacing: -.011em;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
+  a { color: inherit; text-underline-offset: 3px; }
   button, input, textarea { font: inherit; letter-spacing: inherit; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
+  [hidden] { display: none !important; }
 
   header {
     align-items: center;
-    background: color-mix(in srgb, var(--page) 80%, transparent);
-    backdrop-filter: saturate(180%) blur(20px);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    background: color-mix(in srgb, var(--page) 74%, transparent);
+    backdrop-filter: saturate(180%) blur(18px);
+    -webkit-backdrop-filter: saturate(180%) blur(18px);
     border-bottom: 1px solid var(--hair);
     display: flex;
     font-size: 14px;
-    gap: 12px;
-    height: 48px;
-    padding: 0 max(22px, calc((100vw - 1180px) / 2));
+    gap: 10px;
+    height: 52px;
+    padding: 0 max(22px, calc((100vw - 1080px) / 2));
     position: sticky;
     top: 0;
     z-index: 5;
   }
-  .name { font: 600 17px/1 var(--display); letter-spacing: -.02em; }
+  .mark { flex: none; height: 28px; width: 28px; }
+  .name { font-size: 16px; font-weight: 650; letter-spacing: -.02em; }
   .where { color: var(--faint); }
   .grow { flex: 1; }
-  header a { color: var(--ink); }
+  header a { color: var(--soft); margin-inline-end: 12px; text-decoration: none; }
+  header a:hover { color: var(--ink); }
+  header a.install { background: var(--ink); border-radius: 999px; color: var(--page); font-weight: 600; margin: 0; padding: 6px 14px; }
 
-  .frame { margin: 0 auto; max-width: 1180px; padding: 0 22px; }
+  .hero { padding: 60px 22px 28px; text-align: center; }
+  .hero .first { border: 1px solid var(--line); border-radius: 999px; color: var(--soft); display: inline-block; font-size: 12.5px; font-weight: 500; margin: 0 0 22px; padding: 4px 12px; }
+  .hero h1 { font-size: clamp(34px, 5vw, 60px); font-weight: 700; letter-spacing: -.04em; line-height: 1.08; margin: 0 auto 18px; }
+  .hero .lede { color: var(--soft); font-size: clamp(17px, 2vw, 20px); letter-spacing: -.015em; line-height: 1.45; margin: 0 auto; max-width: 40ch; }
 
-  .hero { padding: 64px 0 48px; }
-  .hero h1 { font: 600 clamp(36px, 5vw, 56px)/1.07 var(--display); letter-spacing: -.035em; margin: 0; max-width: 20ch; text-wrap: balance; }
-  .hero p { color: var(--soft); font: 400 clamp(19px, 2vw, 21px)/1.38 var(--display); letter-spacing: -.015em; margin: 18px 0 0; max-width: 46ch; }
+  /* The opening examples, and the way to all of them. */
+  #start { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 30px auto 0; max-width: 1080px; padding: 0 22px; }
+  #start button { background: none; border: 1px solid transparent; border-radius: 999px; color: var(--soft); cursor: pointer; font-size: 14px; padding: 7px 13px; transition: background .16s, color .16s; }
+  #start button:hover { background: var(--wash); color: var(--ink); }
+  #start button[aria-current="true"] { background: var(--ink); color: var(--page); font-weight: 600; }
+  #start button.all { color: var(--faint); }
+  #start button.all[aria-expanded="true"] { background: var(--wash); color: var(--ink); }
 
-  main { border-top: 1px solid var(--hair); display: grid; gap: 0 56px; grid-template-columns: 232px minmax(0, 1fr); padding-top: 40px; }
-
-  aside { align-self: start; font-size: 14px; max-height: calc(100vh - 88px); overflow-y: auto; padding-bottom: 40px; position: sticky; top: 72px; scrollbar-width: thin; }
-  #find {
-    background: var(--wash);
-    border: 0;
-    border-radius: 8px;
-    color: var(--ink);
-    font-size: 14px;
-    padding: 7px 11px;
-    width: 100%;
-  }
+  #all { margin: 18px auto 0; max-width: 980px; padding: 0 22px; }
+  #all .box { background: var(--card); border-radius: 16px; box-shadow: var(--shadow); padding: 18px 20px 20px; }
+  #find { background: var(--wash); border: 0; border-radius: 9px; color: var(--ink); font-size: 14px; padding: 8px 12px; width: 100%; }
   #find::placeholder { color: var(--faint); }
-  #example h2 { color: var(--faint); font: 600 11px/1.4 var(--sans); letter-spacing: .04em; margin: 26px 0 6px; padding: 0 9px; text-transform: uppercase; }
-  #example button {
-    background: none;
-    border: 0;
-    border-radius: 7px;
-    color: var(--soft);
-    cursor: pointer;
-    display: block;
-    line-height: 1.35;
-    margin: 0 0 1px;
-    padding: 6px 9px;
-    text-align: start;
-    transition: background .15s, color .15s;
-    width: 100%;
-  }
+  #example { column-gap: 28px; columns: 3 220px; font-size: 14px; margin-top: 6px; max-height: 44vh; overflow-y: auto; scrollbar-width: thin; }
+  #example h2 { break-after: avoid; color: var(--faint); font: 600 11px/1.4 var(--sans); letter-spacing: .05em; margin: 18px 0 4px; padding: 0 9px; text-transform: uppercase; }
+  #example button { background: none; border: 0; border-radius: 7px; break-inside: avoid; color: var(--soft); cursor: pointer; display: block; line-height: 1.35; padding: 6px 9px; text-align: start; transition: background .15s, color .15s; width: 100%; }
   #example button:hover { background: var(--wash); color: var(--ink); }
   #example button[aria-current="true"] { background: var(--wash); color: var(--ink); font-weight: 600; }
   #example p { color: var(--faint); padding: 0 9px; }
 
-  article { min-width: 0; padding-bottom: 96px; }
-  #title { font: 600 32px/1.12 var(--display); letter-spacing: -.028em; margin: 0; }
-  #pitch { color: var(--soft); margin: 12px 0 0; max-width: 62ch; }
-  code { background: var(--wash); border-radius: 5px; color: var(--ink); font: 500 .84em var(--mono); letter-spacing: 0; padding: .12em .38em; }
-
-  #edits { align-items: center; display: flex; flex-wrap: wrap; font-size: 14px; gap: 8px; margin: 28px 0 0; }
-  #edits:empty { display: none; }
-  #edits span { color: var(--faint); margin-inline-end: 4px; }
-  #edits button {
-    background: var(--wash);
-    border: 0;
-    border-radius: 980px;
-    color: var(--ink);
-    cursor: pointer;
-    padding: 7px 15px;
-    transition: background .15s, color .15s;
+  .stage { padding: 22px 22px 0; position: relative; }
+  .stage::before {
+    background-image: radial-gradient(var(--dots) 1px, transparent 1px);
+    background-size: 22px 22px;
+    content: "";
+    inset: 0;
+    mask-image: radial-gradient(70% 70% at 50% 45%, #000 30%, transparent 78%);
+    -webkit-mask-image: radial-gradient(70% 70% at 50% 45%, #000 30%, transparent 78%);
+    pointer-events: none;
+    position: absolute;
   }
-  #edits button:hover { background: color-mix(in srgb, var(--wash) 88%, var(--ink)); }
-  #edits button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
-  #edits button.back { background: none; color: var(--accent); padding-inline: 6px; }
-  #edits button.back:hover { text-decoration: underline; }
+  .window { background: var(--card); border-radius: 18px; box-shadow: var(--shadow); margin: 0 auto; max-width: 980px; overflow: hidden; position: relative; }
+  .bar { align-items: center; border-bottom: 1px solid var(--hair); display: flex; flex-wrap: wrap; gap: 10px 14px; min-height: 50px; padding: 9px 14px 9px 16px; }
+  .lights { display: flex; gap: 6px; }
+  .lights i { border: 1px solid var(--line); border-radius: 50%; height: 10px; width: 10px; }
+  #file { color: var(--faint); font: 12.5px/1 var(--mono); letter-spacing: 0; }
 
-  .editor { background: var(--code); border: 1px solid var(--hair); border-radius: 14px; color: var(--code-ink); margin-top: 28px; overflow: hidden; }
-  #file { border-bottom: 1px solid var(--hair); color: var(--faint); display: block; font: 12px/1 var(--mono); letter-spacing: 0; padding: 13px 18px; }
-  .panes { display: grid; grid-template-columns: auto minmax(0, 1fr); max-height: 68vh; overflow: auto; scrollbar-width: thin; }
-  #gutter, #paint, #source { font: 13px/1.62 var(--mono); letter-spacing: 0; margin: 0; padding: 16px 0; tab-size: 4; white-space: pre; }
-  #gutter { color: var(--faint); opacity: .7; padding-inline: 18px 16px; text-align: end; user-select: none; }
-  #gutter b { color: var(--bad); font-weight: 600; opacity: 1; }
+  /* One press each: the example as written, or one change to it. */
+  #edits { align-items: center; display: flex; flex: 1 1 100%; font-size: 13px; gap: 10px; margin: 0; }
+  #edits:empty { display: none; }
+  #edits > span:first-child { color: var(--faint); flex: none; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  #edits .choices { background: var(--wash); border-radius: 9px; display: flex; flex-wrap: wrap; padding: 3px; }
+  #edits button { background: none; border: 0; border-radius: 7px; color: var(--soft); cursor: pointer; font-weight: 500; padding: 5px 12px; text-align: start; transition: background .16s, color .16s; }
+  #edits button:hover { color: var(--ink); }
+  #edits button[aria-pressed="true"] { background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 8%); color: var(--ink); }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(250px, 1fr); }
+  .panes { background: var(--code); display: grid; grid-template-columns: auto minmax(0, 1fr); max-height: 62vh; min-height: 250px; overflow: auto; scrollbar-width: thin; }
+  #gutter, #paint, #source { font: 13.5px/1.75 var(--mono); letter-spacing: 0; margin: 0; padding: 18px 0; tab-size: 4; white-space: pre; }
+  #gutter { color: var(--faint); padding-inline: 18px 16px; text-align: end; user-select: none; }
+  #gutter b { color: var(--ink); font-weight: 700; }
   .text { display: grid; }
   #paint, #source { grid-area: 1 / 1; padding-inline: 0 24px; }
   #paint { pointer-events: none; }
-  #paint .wrong { background: var(--bad-wash); box-shadow: -3px 0 0 var(--bad); display: inline-block; min-width: 100%; }
-  #source { background: none; border: 0; caret-color: var(--accent); color: transparent; outline: none; overflow: hidden; resize: none; width: 100%; }
-  #source::selection { background: color-mix(in srgb, var(--accent) 24%, transparent); }
-  .keyword { color: var(--k); }
-  .type { color: var(--t); }
-  .constant, .number { color: var(--n); }
-  .string { color: var(--s); }
-  .comment { color: var(--c); }
+  #paint .wrong { background: var(--mark); box-shadow: -3px 0 0 var(--ink); display: inline-block; min-width: 100%; }
+  #source { background: none; border: 0; caret-color: var(--ink); color: transparent; outline: none; overflow: hidden; resize: none; width: 100%; }
+  #source::selection { background: color-mix(in srgb, var(--ink) 18%, transparent); }
+  /* Code without colour: weight for the language's words, grey for what is
+     written in quotes, numbers and comments. Weight alone would change a
+     letter's width in some faces, so the language's words stay regular
+     where the face is not one of fixed width; every face named is. */
+  .keyword { font-weight: 700; }
+  .string, .number, .constant { color: var(--soft); }
+  .comment { color: var(--faint); font-style: italic; }
 
-  .answer { margin-top: 28px; min-height: 52px; }
-  #summary { align-items: center; display: flex; font: 600 17px/1.3 var(--display); gap: 9px; letter-spacing: -.015em; margin: 0; }
-  #summary::before { background: currentColor; border-radius: 50%; content: ""; flex: none; height: 8px; width: 8px; }
-  #summary[data-ok="true"] { color: var(--good); }
-  #summary[data-ok="false"] { color: var(--bad); }
-  #standing { color: var(--faint); font-size: 14px; margin: 4px 0 0 17px; }
-  #problems { border-top: 1px solid var(--hair); list-style: none; margin: 18px 0 0; padding: 0; }
+  .answer { border-inline-start: 1px solid var(--hair); max-height: 62vh; overflow: auto; padding: 22px 24px; scrollbar-width: thin; }
+  #summary { align-items: center; border: 1px solid var(--ink); border-radius: 999px; display: inline-flex; font-size: 12.5px; font-weight: 600; gap: 7px; margin: 0 0 14px; padding: 4px 11px; }
+  #summary[data-ok="true"]::before { content: "\2713"; }
+  #summary[data-ok="false"] { background: var(--ink); color: var(--page); }
+  #summary[data-ok="false"]::before { content: "\2715"; }
+  #standing { color: var(--faint); font-size: 14px; margin: 0; }
+  #problems { list-style: none; margin: 14px 0 0; padding: 0; }
   #problems:empty { display: none; }
-  #problems li { border-bottom: 1px solid var(--hair); display: grid; gap: 2px 14px; grid-template-columns: auto minmax(0, 1fr); padding: 13px 0; }
-  #problems button { align-self: start; background: none; border: 0; color: var(--accent); cursor: pointer; font: 500 13px/1.7 var(--mono); letter-spacing: 0; padding: 0; }
-  #problems button:hover { text-decoration: underline; }
-  #problems p { color: var(--soft); font-size: 14px; grid-column: 2; margin: 0; }
-  .run { margin-top: 40px; }
-  .run h3 { font: 600 17px/1.3 var(--display); letter-spacing: -.015em; margin: 0; }
+  #problems li { border-top: 1px solid var(--hair); font-size: 15px; font-weight: 600; letter-spacing: -.012em; line-height: 1.4; padding: 14px 0; }
+  #problems button { background: none; border: 0; color: var(--faint); cursor: pointer; display: block; font: 500 12px/1.6 var(--mono); letter-spacing: 0; margin-bottom: 2px; padding: 0; }
+  #problems button:hover { color: var(--ink); text-decoration: underline; }
+  #problems p { color: var(--soft); font-size: 14px; font-weight: 400; margin: 6px 0 0; }
+
+  .about { margin: 30px auto 0; max-width: 980px; padding: 0 22px; position: relative; text-align: center; }
+  #title { font-size: 24px; font-weight: 650; letter-spacing: -.025em; line-height: 1.2; margin: 0 0 8px; }
+  #pitch { color: var(--soft); font-size: 17px; line-height: 1.55; margin: 0 auto; max-width: 56ch; }
+  #pitch button { background: none; border: 0; color: var(--ink); cursor: pointer; padding: 0 0 0 4px; text-decoration: underline; text-underline-offset: 3px; }
+  code { background: var(--wash); border-radius: 5px; color: var(--ink); font: 500 .86em var(--mono); letter-spacing: 0; padding: .1em .36em; }
+
+  .run { margin: 44px auto 0; max-width: 980px; padding: 0 22px; }
+  .run h3 { font-size: 17px; font-weight: 650; letter-spacing: -.015em; margin: 0; }
   #recorded { color: var(--faint); font-size: 14px; margin: 4px 0 0; max-width: 62ch; }
-  #steps { border-top: 1px solid var(--hair); list-style: none; margin: 18px 0 0; padding: 0; }
+  #steps { border-top: 1px solid var(--hair); list-style: none; margin: 16px 0 0; padding: 0; }
   #steps li { border-bottom: 1px solid var(--hair); padding: 14px 0; }
   #steps p { margin: 0 0 8px; }
-  #steps code { color: var(--soft); display: block; font: 13px/1.62 var(--mono); letter-spacing: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-  #steps code.reply { color: var(--good); }
-  #steps code.reply[data-refused="true"] { color: var(--bad); }
-  .note { color: var(--faint); font-size: 13px; line-height: 1.5; margin: 40px 0 0; max-width: 62ch; }
+  #steps code { background: none; color: var(--soft); display: block; font: 13px/1.62 var(--mono); overflow-wrap: anywhere; padding: 0; white-space: pre-wrap; }
+  #steps code.reply { color: var(--ink); }
+  #steps code.reply[data-refused="true"]::before { content: "refused  "; font-weight: 700; }
 
-  @media (max-width: 900px) {
-    .hero { padding: 48px 0 36px; }
-    main { grid-template-columns: minmax(0, 1fr); padding-top: 24px; }
-    aside { border-bottom: 1px solid var(--hair); margin-bottom: 32px; max-height: 232px; padding-bottom: 16px; position: static; }
-    #title { font-size: 28px; }
+  .three { border-top: 1px solid var(--hair); display: grid; grid-template-columns: repeat(3, 1fr); margin: 64px auto 0; max-width: 980px; padding: 0 22px 64px; }
+  .three div { padding: 24px 26px 0 0; }
+  .three div + div { border-inline-start: 1px solid var(--hair); padding-inline-start: 26px; }
+  .three b { display: block; font-size: 15px; letter-spacing: -.015em; margin-bottom: 4px; }
+  .three span { color: var(--soft); font-size: 14.5px; }
+  footer { border-top: 1px solid var(--hair); color: var(--faint); font-size: 13px; padding: 22px; text-align: center; }
+
+  @media (max-width: 860px) {
+    .hero { padding: 40px 22px 20px; }
+    .split, .three { grid-template-columns: minmax(0, 1fr); }
+    .answer { border-inline-start: 0; border-top: 1px solid var(--hair); max-height: none; }
+    .three div + div { border-inline-start: 0; padding-inline-start: 0; }
+    #edits { align-items: flex-start; flex-direction: column; gap: 6px; }
+    header a:not(.install) { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
 <header>
+  <svg class="mark" aria-hidden="true" viewBox="0 0 279 279" xmlns="http://www.w3.org/2000/svg"><circle cx="139.15" cy="139.15" r="139.15" fill="var(--page)"/><path d="M232.852 36.5582C258.333 59.8989 276.436 94.0154 278.215 128.895C279.429 167.249 268.406 203.909 242.12 232.438C239.823 234.867 237.491 237.245 235.097 239.578C234.562 240.158 234.027 240.738 233.475 241.336C219.148 256.528 198.837 266.542 179.097 272.578C177.84 272.966 177.84 272.966 176.558 273.361C147.162 282.003 115.533 279.091 87.0966 268.578C86.7424 257.126 87.3494 246.757 90.0966 235.578C90.6714 233.188 91.2456 230.797 91.8192 228.406C92.7607 224.487 93.7084 220.569 94.671 216.655C94.9687 215.443 95.2664 214.23 95.5731 212.981C95.8421 211.893 96.111 210.804 96.3881 209.683C99.8862 194.352 99.4903 179.252 91.3349 165.539C85.9097 156.948 77.9796 151.842 68.0966 149.578C65.0882 149.111 62.1356 148.819 59.0966 148.578C59.4266 147.588 59.7566 146.598 60.0966 145.578C61.0402 145.431 61.0402 145.431 62.0028 145.281C62.8588 145.132 63.7147 144.982 64.5966 144.828C65.8495 144.619 65.8495 144.619 67.1278 144.406C74.2304 142.425 79.6476 138.684 85.0966 133.828C85.7054 133.298 86.3143 132.768 86.9416 132.222C90.1998 129.359 93.2965 126.413 96.2841 123.266C103.296 116.058 111.94 110.771 122.147 110.277C123.568 110.258 124.989 110.254 126.409 110.266C127.157 110.271 127.904 110.277 128.675 110.283C142.024 110.575 151.475 116.203 160.647 125.711C167.728 134 173.665 143.246 179.472 152.453C183.172 158.287 187.133 163.886 191.222 169.453C191.796 170.238 192.37 171.023 192.961 171.832C199.003 180.835 199.003 180.835 207.097 187.578C206.71 186.658 206.323 185.737 205.925 184.789C196.101 161.068 189.674 133.761 199.538 108.953C206.105 94.8146 215.893 84.8157 230.522 79.2579C234.721 78.1492 238.793 78.2486 243.097 78.5782C243.097 77.9182 243.097 77.2582 243.097 76.5782C242.127 76.6607 241.158 76.7432 240.159 76.8282C230.261 76.7884 220.516 69.1532 213.842 62.5033C210.765 59.3697 207.717 56.2088 204.686 53.0306C191.878 39.6527 177.37 29.8366 158.284 29.2657C142.122 29.6144 130.437 36.5621 119.097 47.5782C118.455 48.1467 117.813 48.7152 117.151 49.3009C109.554 56.2783 103.979 65.175 98.0966 73.5782C96.9208 75.2514 95.745 76.9246 94.5692 78.5978C90.5314 84.3536 86.5032 90.1161 82.4901 95.8893C69.008 115.276 54.2582 133.36 38.0966 150.578C37.1781 151.56 37.1781 151.56 36.2411 152.563C32.1532 156.796 27.6735 160.473 23.0888 164.156C20.9662 165.874 18.8709 167.606 16.7919 169.375C16.2481 169.836 15.7044 170.297 15.1442 170.772C13.604 172.081 12.067 173.394 10.5302 174.707C8.09658 176.578 8.09658 176.578 6.09658 176.578C5.44777 174.037 4.80245 171.496 4.15908 168.953C3.97668 168.24 3.79428 167.528 3.60635 166.793C3.4291 166.091 3.25185 165.388 3.06924 164.664C2.82572 163.706 2.82572 163.706 2.57729 162.728C-4.70783 130.147 4.07242 94.3256 21.1005 66.2774C23.0241 63.3148 25.0204 60.4356 27.0966 57.5782C27.6754 56.7751 28.2542 55.972 28.8505 55.1446C51.4609 25.4043 84.3176 6.93647 121.097 1.57822C122.261 1.38293 122.261 1.38293 123.448 1.18369C162.59 -4.48356 203.775 10.6703 232.852 36.5582Z" fill="var(--ink)"/><circle cx="125.5" cy="135.5" r="12.5" fill="var(--page)"/><circle cx="157.5" cy="61.5" r="12.5" fill="var(--ink)"/><circle cx="157.5" cy="61.5" r="2.5" fill="var(--page)"/><circle cx="125.5" cy="135.5" r="2.5" fill="var(--ink)"/></svg>
   <span class="name">Corvid</span>
   <span class="where">Playground</span>
   <span class="grow"></span>
-  <a href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">Install</a>
+  <a href="https://github.com/Micrurus-Ai/Corvid-lang/blob/main/docs/book/21-your-first-app.md">Docs</a>
+  <a href="https://github.com/Micrurus-Ai/Corvid-lang">GitHub</a>
+  <a class="install" href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">Install</a>
 </header>
 
-<div class="frame">
-  <section class="hero">
-    <h1>Change a program. See what Corvid says.</h1>
-    <p>Corvid's checker runs here, in your browser, and answers as you type.</p>
-  </section>
+<section class="hero">
+  <p class="first">Runs in your browser. Nothing is sent anywhere.</p>
+  <h1>Change one line.<br>See what Corvid catches.</h1>
+  <p class="lede">A whole application, its page, its data and its AI, checked before it runs.</p>
+</section>
 
-  <main>
-    <aside aria-label="Examples">
-      <input id="find" type="search" placeholder="Search examples" aria-label="Search examples" autocomplete="off">
-      <nav id="example"></nav>
-    </aside>
+<nav id="start" aria-label="Start here"></nav>
 
-    <article>
-      <h2 id="title">Loading the checker…</h2>
-      <p id="pitch"></p>
+<section id="all" aria-label="All examples" hidden>
+  <div class="box">
+    <input id="find" type="search" placeholder="Search examples" aria-label="Search examples" autocomplete="off">
+    <nav id="example" aria-label="Examples"></nav>
+  </div>
+</section>
+
+<section class="stage">
+  <div class="window">
+    <div class="bar">
+      <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="file">main.cor</span>
       <p id="edits"></p>
-
-      <!-- What Corvid says sits above the program, so the answer to an
-           edit is seen without scrolling past the program. -->
+    </div>
+    <div class="split">
+      <section class="panes" aria-label="Program">
+        <pre id="gutter" aria-hidden="true"></pre>
+        <div class="text">
+          <pre id="paint" aria-hidden="true"></pre>
+          <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Program"></textarea>
+        </div>
+      </section>
+      <!-- What Corvid says sits beside the program, so the answer to an
+           edit is seen with the line it is about. -->
       <section class="answer" aria-label="What Corvid says">
         <p id="summary" role="status" aria-live="polite" data-ok="true">Loading</p>
         <p id="standing"></p>
         <ol id="problems"></ol>
       </section>
+    </div>
+  </div>
 
-      <section class="editor" aria-label="Program">
-        <span id="file">main.cor</span>
-        <div class="panes">
-          <pre id="gutter" aria-hidden="true"></pre>
-          <div class="text">
-            <pre id="paint" aria-hidden="true"></pre>
-            <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Program"></textarea>
-          </div>
-        </div>
-      </section>
+  <div class="about">
+    <h2 id="title">Loading the checker…</h2>
+    <p id="pitch"></p>
+  </div>
+</section>
 
-      <!-- Shown only for an example as written: it is a recording, and
-           never the result of what a visitor typed. -->
-      <section class="run" id="run" aria-label="Recorded run" hidden>
-        <h3>When it runs</h3>
-        <p id="recorded"></p>
-        <ol id="steps"></ol>
-      </section>
+<!-- Shown only for an example as written: it is a recording, and never
+     the result of what a visitor typed. -->
+<section class="run" id="run" aria-label="Recorded run" hidden>
+  <h3>When it runs</h3>
+  <p id="recorded"></p>
+  <ol id="steps"></ol>
+</section>
 
-      <p class="note">Nothing you type is sent anywhere. Corvid checks the program. It does not run it: to run one, <a href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">install Corvid</a>, which takes about a minute.</p>
-    </article>
-  </main>
-</div>
+<section class="three">
+  <div><b>One language</b><span>The page, the server, the database and the AI are checked together.</span></div>
+  <div><b>Errors that say what to do</b><span>Each one names the line, and many give the line to write.</span></div>
+  <div><b>Run it in a minute</b><span>Corvid checks the program here. It does not run it: to run one, <a href="https://github.com/Micrurus-Ai/Corvid-lang#try-it-in-one-minute">install Corvid</a>.</span></div>
+</section>
+<footer>Corvid. Build the whole app in one language.</footer>
 
 <script type="module" src="./playground.mjs"></script>
 </body>

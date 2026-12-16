@@ -8,7 +8,11 @@ name: publish playground
 # the main site at corvid-lang.org is hosted elsewhere and is not touched.
 # Pages needs no secret: the workflow's own token publishes.
 #
-# Publishing is started by hand and by nothing else. The playground is
+# A change to the playground that reaches `main` publishes it (the owner's
+# decision, 2026-12-16): the page, the checker's bindings, the examples, or
+# the scripts that build and check them. It can also be started by hand.
+# Nothing else starts it: not a pull request, a schedule or a release, so
+# what is live is always something that was merged. The playground is
 # built from the commit the workflow is run on and checked exactly as the
 # pull-request job checks it, before anything is published. After
 # publishing, the live address is fetched and must serve the page that was
@@ -16,6 +20,18 @@ name: publish playground
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'web/playground/**'
+      - 'crates/corvid-browser/**'
+      - 'crates/corvid-tour-catalog/**'
+      - 'scripts/build_playground.sh'
+      - 'scripts/build_playground_bindings.sh'
+      - 'scripts/check_playground_bindings.mjs'
+      - 'scripts/check_playground_page.mjs'
+      - 'scripts/serve_static_files.mjs'
+      - '.github/workflows/publish-playground.yml'
 
 # The build reads the repository. Only the deploy job may publish.
 permissions:

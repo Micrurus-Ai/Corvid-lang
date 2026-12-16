@@ -152,13 +152,17 @@ impl<'a> Lexer<'a> {
             self.indent_stack.push(indent);
             self.emit_structural(TokKind::Indent, Span::new(start, self.pos));
         } else if indent < current {
+            // The nearest block indented further than this line: the
+            // last one it leaves.
+            let mut inner = current;
             while *self.indent_stack.last().unwrap() > indent {
-                self.indent_stack.pop();
+                inner = self.indent_stack.pop().expect("indent stack never empty");
                 self.emit_structural(TokKind::Dedent, Span::new(self.pos, self.pos));
             }
-            if *self.indent_stack.last().unwrap() != indent {
+            let outer = *self.indent_stack.last().unwrap();
+            if outer != indent {
                 self.errors.push(LexError {
-                    kind: LexErrorKind::InconsistentDedent,
+                    kind: LexErrorKind::InconsistentDedent { found: indent, inner, outer },
                     span: Span::new(start, self.pos),
                 });
             }

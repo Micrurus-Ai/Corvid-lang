@@ -27,7 +27,7 @@ on `picker.ColorPicker` to open the installed source that matches the lock.
 
 From the repository root, run `python -B scripts/verify_component_tooling.py --cli target/debug/corvid.exe --channel msedge` with Python Playwright and Edge installed. It exercises the locked picker with scripting enabled and disabled, then triggers a nested checkout failure, checks the reported Corvid line and retries after rebuilding the fix.
 
-A view can be an ordinary Corvid function. Import `std/ui` in a scaffolded project and return a `View` to reuse a control. Pass a list of views to a container to set their order.
+A view can be an ordinary Corvid function. Import `"std:ui"` and return a `View` to reuse a control. Pass a list of views to a container to set their order.
 
 ```corvid-fragment
 # src/main.cor
@@ -355,7 +355,7 @@ calc board() -> View:
     return ui.grid([column("Planned", [ui.text("Design navigation")]), column("Done", [ui.text("Create project")])])
 ```
 
-Import `"./std/ui" as ui` in a scaffolded project. A `View` contains an HTML fragment in its `html: String` field.
+Import `"std:ui" as ui`. A `View` contains an HTML fragment in its `html: String` field.
 
 | Function | Result |
 | --- | --- |
@@ -560,7 +560,7 @@ server shop:
 
 ## Serving a form and its result
 
-A route declared with `-> html` returns a Corvid `String`. The server sends it as an HTML document. Use a typed query record to validate submitted values before the result page renders.
+A route declared with `-> html` returns a Corvid `String`. The server sends it as an HTML document. Use a typed query record to validate submitted values before the result page renders. The rules a field can carry, such as `between(1, 50)` below, are listed in [the reference](../reference/field-rules.md).
 
 ```corvid-fragment
 # src/search.cor

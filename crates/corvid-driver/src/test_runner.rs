@@ -115,6 +115,12 @@ pub async fn run_checks_at_path(
             });
         }
     };
+    // A test never opens the application's database: every table operation
+    // of the run goes to a database made for the test from the program's
+    // declarations. The program compiled above, so its tables are read.
+    if let Ok(schemas) = crate::table_schema::table_schemas(&source, path) {
+        runtime.give_tests_their_own_databases(schemas);
+    }
     let mut tests = run_all_tests_with_options(&ir, runtime, options.clone()).await;
     let mut evals = if ir.evals.is_empty() {
         Vec::new()

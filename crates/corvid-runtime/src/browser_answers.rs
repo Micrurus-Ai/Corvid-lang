@@ -20,7 +20,7 @@
 use reqwest::Url;
 
 /// A browser's answer: a status, and a redirect or a page.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BrowserAnswer {
     pub status: u16,
     pub location: Option<String>,
@@ -159,6 +159,61 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
     BrowserAnswer { status, location: None, page: Some(page(&heading, &detail, &back)) }
 }
 
+/// What a server knows of the request it is answering, as plain text.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Asked<'a> {
+    /// Whether the request loads a page (`GET`) and does not post one.
+    pub loading_a_page: bool,
+    pub accept: Option<&'a str>,
+    pub content_type: Option<&'a str>,
+    pub referer: Option<&'a str>,
+    pub host: Option<&'a str>,
+}
+
+/// The answer a server was about to send.
+#[derive(Debug, Clone, Copy)]
+pub struct Answered<'a> {
+    pub status: u16,
+    pub content_type: Option<&'a str>,
+    pub body: &'a str,
+    /// The action the request called, when it called one, and whether the
+    /// answer is a declared error the action returned.
+    pub action: Option<(&'a str, bool)>,
+}
+
+/// The answer a browser gets in place of `answered`, or `None` to send
+/// `answered` as it is. A request that did not ask for a page is never
+/// changed. A form posted to an action gets [`action_form`]'s answer.
+/// Any other failure whose body is JSON becomes [`failure_page`], or
+/// [`sign_in`]'s answer when nobody is signed in and `ways` has a way.
+///
+/// `corvid serve` makes these same calls in this order from its own
+/// adapter (`serve_cmd/browser_form.rs`), which reads an answer's body
+/// only once it knows a page will show it. The two are held equal by
+/// `a_browser_is_answered_alike_by_both_servers` in
+/// `crates/corvid-cli/tests/native_routes.rs`.
+pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], public_base: Option<&str>) -> Option<BrowserAnswer> {
+    if !accepts_page(asked.accept) {
+        return None;
+    }
+    let back = || back_path(asked.referer, asked.host, public_base);
+    let json = || serde_json::from_str(answered.body).unwrap_or(serde_json::Value::Null);
+    if let Some((action, returned_error)) = answered.action {
+        if is_form(asked.content_type) {
+            return Some(action_form(answered.status, json, returned_error, action, back()));
+        }
+    }
+    if !(400..600).contains(&answered.status) || !is_json(answered.content_type) {
+        return None;
+    }
+    if answered.status == 401 {
+        if let Some(answer) = sign_in(ways, asked.loading_a_page) {
+            return Some(answer);
+        }
+    }
+    Some(BrowserAnswer { status: answered.status, location: None, page: Some(failure_page(answered.status, &json(), &back())) })
+}
+
 /// The server's own origin: the configured public base URL, or, without
 /// one, the request's `Host` (refused when it carries credentials). The
 /// one rule every check that compares a request's origin uses.
@@ -254,5 +309,50 @@ mod tests {
         assert!(accepts_page(Some("text/html,application/xhtml+xml")));
         assert!(!accepts_page(Some("application/json")) && !accepts_page(Some("*/*")) && !accepts_page(None));
         assert!(is_form(Some("application/x-www-form-urlencoded; charset=utf-8")) && !is_form(Some("application/json")));
+    }
+
+    #[test]
+    fn only_a_request_that_asked_for_a_page_is_answered_one() {
+        let failed = Answered { status: 500, content_type: Some("application/json"), body: r#"{"error":"handler_failed","detail":"It <broke>."}"#, action: None };
+        let browser = Asked { accept: Some("text/html,*/*;q=0.8"), host: Some("app.test"), referer: Some("http://app.test/list?page=2"), ..Asked::default() };
+        assert_eq!(for_browser(&Asked { accept: Some("*/*"), ..browser }, &failed, &[], None), None);
+        let page = for_browser(&browser, &failed, &[], None).expect("a page");
+        assert_eq!((page.status, &page.location), (500, &None));
+        let html = page.page.expect("a page");
+        assert!(html.contains("It &lt;broke&gt;.") && html.contains("href=\"/list?page=2\""), "{html}");
+        // A success, and a failure that is not JSON, are sent as they are.
+        assert_eq!(for_browser(&browser, &Answered { status: 200, ..failed }, &[], None), None);
+        assert_eq!(for_browser(&browser, &Answered { content_type: Some("text/html; charset=utf-8"), ..failed }, &[], None), None);
+    }
+
+    #[test]
+    fn nobody_signed_in_is_shown_where_to_sign_in() {
+        let refused = Answered { status: 401, content_type: Some("application/json"), body: r#"{"error":"unauthenticated"}"#, action: None };
+        let loading = Asked { loading_a_page: true, accept: Some("text/html"), ..Asked::default() };
+        let ways = ["/auth/google/login".to_string()];
+        let there = for_browser(&loading, &refused, &ways, None).expect("a redirect");
+        assert_eq!((there.status, there.location.as_deref()), (303, Some("/auth/google/login")));
+        // An app with no way to sign in shows the plain failure.
+        let plain = for_browser(&loading, &refused, &[], None).expect("a page");
+        assert_eq!(plain.status, 401);
+        assert!(plain.page.is_some_and(|page| page.contains("<h1>Unauthorized</h1>")));
+    }
+
+    #[test]
+    fn a_form_posted_to_an_action_goes_back_or_says_what_happened() {
+        let form = Asked { accept: Some("text/html"), content_type: Some("application/x-www-form-urlencoded"), host: Some("app.test"), referer: Some("http://app.test/board"), ..Asked::default() };
+        let ran = Answered { status: 200, content_type: Some("application/json"), body: r#"{"tag":"err","err":"Too late"}"#, action: Some(("rename", false)) };
+        let back = for_browser(&form, &ran, &[], None).expect("a redirect");
+        assert_eq!((back.status, back.location.as_deref()), (303, Some("/board")));
+        let returned = for_browser(&form, &Answered { action: Some(("rename", true)), ..ran }, &[], None).expect("a page");
+        assert_eq!(returned.status, 200);
+        assert!(returned.page.is_some_and(|page| page.contains("rename returned an error") && page.contains("Too late")));
+        // Nobody signed in: the form's page says so; it is not sent away.
+        let refused = Answered { status: 401, body: r#"{"error":"unauthenticated"}"#, ..ran };
+        let said = for_browser(&form, &refused, &["/auth/google/login".to_string()], None).expect("a page");
+        assert_eq!((said.status, said.location), (401, None));
+        assert!(said.page.is_some_and(|page| page.contains("rename did not run")));
+        // The same action called with JSON by a page's script keeps its JSON.
+        assert_eq!(for_browser(&Asked { content_type: Some("application/json"), accept: Some("*/*"), ..form }, &ran, &[], None), None);
     }
 }
