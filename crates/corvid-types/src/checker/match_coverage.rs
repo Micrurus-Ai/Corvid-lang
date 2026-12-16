@@ -46,11 +46,41 @@ impl<'a> Checker<'a> {
         self.matrix_covers(rows, types)
     }
 
+    /// The patterns of `ty` that `rows` (one pattern each) leave unmatched,
+    /// one for each constructor of `ty` with a value no row takes, written
+    /// as an arm would be: `None`, `Some(Other)`, `Err(Changed(_))`. Empty
+    /// when the rows cover the type. A type with unboundedly many values
+    /// that no row takes whole gives `_`.
+    pub(super) fn unmatched_patterns(&mut self, rows: &[Vec<&Pattern>], ty: &Type) -> Vec<String> {
+        let rows: Vec<Vec<Cell<'_>>> = rows.iter().map(|row| row.iter().map(|p| Cell::Pattern(p)).collect()).collect();
+        if rows.iter().any(|row| self.takes_anything(row[0])) {
+            return Vec::new();
+        }
+        let Some(constructors) = self.constructors(ty) else { return vec!["_".into()] };
+        let mut unmatched = Vec::new();
+        for constructor in &constructors {
+            let specialised: Vec<Vec<Cell<'_>>> = rows.iter().filter_map(|row| payload_for(row[0], constructor)).collect();
+            if let Some(payload) = self.matrix_unmatched(specialised, &constructor.fields) {
+                unmatched.push(written(constructor, &payload));
+            }
+        }
+        unmatched
+    }
+
     fn matrix_covers(&mut self, rows: Vec<Vec<Cell<'_>>>, types: &[Type]) -> bool {
+        self.matrix_unmatched(rows, types).is_none()
+    }
+
+    /// One combination of values of `types` that no row matches, a
+    /// pattern for each, or `None` when the rows match every combination.
+    /// The same walk as coverage, kept as one function so that what is
+    /// reported missing is exactly what made the match incomplete.
+    fn matrix_unmatched(&mut self, rows: Vec<Vec<Cell<'_>>>, types: &[Type]) -> Option<Vec<String>> {
         let Some((first, rest)) = types.split_first() else {
             // Nothing left to match: covered if any row reached here.
-            return !rows.is_empty();
+            return rows.is_empty().then(Vec::new);
         };
+        let anything_then = |rest: Vec<String>| std::iter::once("_".to_string()).chain(rest).collect::<Vec<_>>();
         // A column every row takes whole needs no taking apart: whatever
         // its value, each row goes on to the next column. Taking it apart
         // anyway never ends for a type that contains itself (a customer
@@ -58,7 +88,7 @@ impl<'a> Checker<'a> {
         // inside it.
         if rows.iter().all(|row| self.takes_anything(row[0])) {
             let remaining: Vec<Vec<Cell<'_>>> = rows.into_iter().map(|row| row[1..].to_vec()).collect();
-            return self.matrix_covers(remaining, rest);
+            return self.matrix_unmatched(remaining, rest).map(anything_then);
         }
         match self.constructors(first) {
             // Unboundedly many values: only rows that take anything here
@@ -66,9 +96,9 @@ impl<'a> Checker<'a> {
             None => {
                 let remaining: Vec<Vec<Cell<'_>>> =
                     rows.into_iter().filter(|row| self.takes_anything(row[0])).map(|row| row[1..].to_vec()).collect();
-                self.matrix_covers(remaining, rest)
+                self.matrix_unmatched(remaining, rest).map(anything_then)
             }
-            Some(constructors) => constructors.iter().all(|constructor| {
+            Some(constructors) => constructors.iter().find_map(|constructor| {
                 let specialised: Vec<Vec<Cell<'_>>> = rows
                     .iter()
                     .filter_map(|row| {
@@ -83,7 +113,9 @@ impl<'a> Checker<'a> {
                     .collect();
                 let mut columns = constructor.fields.clone();
                 columns.extend_from_slice(rest);
-                self.matrix_covers(specialised, &columns)
+                let mut unmatched = self.matrix_unmatched(specialised, &columns)?;
+                let after = unmatched.split_off(constructor.fields.len());
+                Some(std::iter::once(written(constructor, &unmatched)).chain(after).collect())
             }),
         }
     }
@@ -137,6 +169,22 @@ impl<'a> Checker<'a> {
             }
             _ => return None,
         })
+    }
+}
+
+/// A constructor with the payload nothing matched, as an arm would write
+/// it: `None`, `Some(Other)`, `false`. A record names only the fields
+/// that matter, `{ kind: Other, .. }`, or is `_` when none does.
+fn written(constructor: &Constructor, payload: &[String]) -> String {
+    match &constructor.kind {
+        ConstructorKind::Named(name) if payload.is_empty() => name.clone(),
+        ConstructorKind::Named(name) => format!("{name}({})", payload.join(", ")),
+        ConstructorKind::Bool(value) => value.to_string(),
+        ConstructorKind::Record(names) => {
+            let fields: Vec<String> =
+                names.iter().zip(payload).filter(|(_, pattern)| pattern.as_str() != "_").map(|(name, pattern)| format!("{name}: {pattern}")).collect();
+            if fields.is_empty() { "_".into() } else { format!("{{ {}, .. }}", fields.join(", ")) }
+        }
     }
 }
 
