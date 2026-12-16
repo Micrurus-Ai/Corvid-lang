@@ -406,10 +406,7 @@ pub fn native_entry_refusal(ir: &IrFile) -> Option<String> {
 
 fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
     if ir.agents.is_empty() {
-        return Err(CodegenError::not_supported(
-            "no agents declared — compiled binaries need an entry agent",
-            span_zero(),
-        ));
+        return Err(CodegenError::no_entry_agent(no_entry_agent_message(&[])));
     }
     if ir.agents.len() == 1 {
         return Ok(&ir.agents[0]);
@@ -417,17 +414,22 @@ fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
     if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
         return Ok(main);
     }
-    Err(CodegenError::not_supported(
+    Err(CodegenError::no_entry_agent(no_entry_agent_message(&ir.own_agent_names())))
+}
+
+/// What a build says when a program has several agents and none is named
+/// `main`. `own` is the program's own agents (`IrFile::own_agent_names`):
+/// the ones a person wrote in its file, never an imported module's or the
+/// compiler's.
+fn no_entry_agent_message(own: &[String]) -> String {
+    if own.is_empty() {
+        "this program has no agent of its own for a built program to start with; write an agent named `main`".to_string()
+    } else {
         format!(
-            "multiple agents declared and none is named `main`; available: {}",
-            ir.agents
-                .iter()
-                .map(|a| a.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        span_zero(),
-    ))
+            "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: {}",
+            own.join(", ")
+        )
+    }
 }
 
 /// Build-time fingerprint of the sources this native backend is built
