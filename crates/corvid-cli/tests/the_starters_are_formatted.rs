@@ -25,6 +25,6 @@ fn a_new_project_needs_no_formatting() {
 #[test]
 fn the_help_says_fmt_rewrites_and_how_to_only_check() {
     let (_, help) = corvid(std::path::Path::new("."), &["fmt", "--help"]);
-    assert!(help.contains("rewriting them in place"), "{help}");
+    assert!(help.contains("rewritten in place"), "{help}");
     assert!(help.contains("--check") && help.contains("change nothing"), "{help}");
 }
