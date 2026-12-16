@@ -1,6 +1,6 @@
 # A refused form comes back, and says what to do
 
-**Status:** proposed 2026-12-16, sent to the macOS session because both servers answer through `corvid_runtime::browser_answers`. Market readiness item 151, with 167.
+**Status:** decided 2026-12-16 with the macOS session, which read it from a built server's side; its five points are settled in "What a page is made from". Both servers answer through `corvid_runtime::browser_answers`. Market readiness item 151, with 167.
 
 ## The problem
 
@@ -43,6 +43,15 @@ What is taken out of a message a person reads: the position (`[0..0]`), the type
 
 **Naming the permission.** A refusal says which permission is missing only to a signed-in person, and names only what the action itself declares in `requires`, which is in the published contract already. It does not say which roles grant it.
 
+### What a page is made from
+
+A built server makes its page in a step of its own, after the handler, from the request's method and headers, the first answer's status and JSON body, the action's name, and what the program declares. It has no interpreter and no error object. So **every word on these pages comes from the answer's JSON and the program's declarations**, on both servers, through one function. Nothing is read from an error that only `corvid serve` holds.
+
+- **The sentence for a refused value.** From the JSON as it is today, in this order: the `message` field when the answer has one (a rule of the program's own: it holds the author's sentence alone, with `field` and `rule` beside it); otherwise `path`, `expected` and `found` (a built-in rule), said as "Value eur must be a number between 1 and 2000. This is 0."; otherwise the `detail`, with a leading position and "form param" taken off. The third case is a form's own shape, which readiness item 166 folds into the first two.
+- **The permission that is missing.** The `403` body says only "insufficient authority". The page is given what the action declares in `requires`, as a new field beside the answer (`Answered` in the shared code). `corvid serve` fills it from the action's declaration and a built server from its route table, which is made from the same declaration.
+- **The action's name as a label.** The function that says `add_item` as "Add item" lives in `corvid-runtime`, where both servers can call it. A built server does not link the interpreter, so nothing a page calls may live there. The form's drawing calls the same function for a field's label.
+- **Who may decide an approval.** "Open approvals" is shown to someone who may decide. The page is told so by a yes or no passed in, which `corvid serve` answers with the reviewer check it already has. A built server refuses `@approval` at build today and passes no.
+
 ### Slice 2: the form comes back
 
 A refused form post to an action is answered with a page that holds **the form again**: the same form `form_for(action, ...)` draws, with what the person typed in each field, and the message under the field it is about. Focus goes to the first refused field, and the message is tied to its field so a screen reader says it.
@@ -53,6 +62,10 @@ A refused form post to an action is answered with a page that holds **the form a
 - With the page's script on, nothing changes for now: the script already shows a refusal without leaving the page. This is what a person sees with no script, and what a tester sees with `curl`.
 
 Every refused field is shown, not only the first. That depends on readiness item 168 (all refusals in one answer) and is built with it; until then the form comes back with the one message.
+
+### What stays narrow in slice 2
+
+A built server does not draw forms yet: `corvid build` refuses a program that uses `form_for`. So a form posted to a built server by hand gets slice 1's page, where `corvid serve` brings the form back. That is a narrowing, named here and in the reference, and held by name in the test that sends the same requests to both servers: the one request is expected to differ, and says why. The widening, drawing an action's form in a built server's runner, is on the backend list under the built server and is the macOS session's to build.
 
 ## What is not chosen, and why
 
@@ -78,7 +91,7 @@ No JSON changes, no status changes and no address changes. The words on four pag
 ## Who builds what
 
 - **Desktop:** both slices in `corvid_runtime::browser_answers` and the form's drawing in the interpreter, with the tests for `corvid serve`.
-- **Mac:** nothing to build. The 21-request test that holds both servers to the same answers gets its expected words changed in the same pull request. Slice 2 gives `action_form` one more argument (the form to show, when there is one); a built server passes none until forms are built there, and gets slice 1's page.
+- **Mac:** the widening of slice 2 for a built server, later. For slice 1 nothing: the test that sends the same requests to both servers gets its expected words changed in the same pull request, and `Answered` gains the declared `requires`, filled by both servers. Slice 2 gives the page one more input, the form to show when there is one.
 
 ## Slices
 
