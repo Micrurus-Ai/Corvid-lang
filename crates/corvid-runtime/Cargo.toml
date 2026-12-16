@@ -58,6 +58,9 @@ subtle = "2.6"
 ed25519-dalek = "3"
 pdf-extract = "0.12.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking", "stream", "multipart"] }
+# The status words and `Host` reading a browser's answers use; the version
+# reqwest and axum already bring.
+http = "1"
 dotenvy = "0.15"
 corvid-ast = { workspace = true }
 corvid-ir = { workspace = true }
