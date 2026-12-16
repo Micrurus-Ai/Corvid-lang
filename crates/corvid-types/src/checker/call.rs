@@ -1335,6 +1335,18 @@ impl<'a> Checker<'a> {
 
         let recv_def_id = match recv_ty {
             Type::Struct(id) => id,
+            // The receiver's own type is not known because an error was
+            // already reported for it (a field that does not exist, an
+            // undefined name). "`<unknown>` has no method" would be a
+            // second error for the same mistake, about a type the author
+            // never wrote. With no error reported yet, the type is unknown
+            // for a reason nobody has been told, and the error stands.
+            Type::Unknown if !self.errors.is_empty() => {
+                for a in args {
+                    let _ = self.check_expr(a);
+                }
+                return Type::Unknown;
+            }
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::UnknownMethod {
