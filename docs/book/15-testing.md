@@ -10,8 +10,7 @@ Corvid ships four declaration forms:
 - **`eval`** — model-quality checks; trace-aware assertion support.
   Run via `corvid eval`.
 - **`fixture`** — typed, reusable test helpers (params + return type).
-- **`mock`** — tool/prompt replacement for tests (see the known
-  defect below).
+- **`mock`** — tool/prompt replacement for tests.
 
 ## Writing a unit test
 
@@ -36,7 +35,6 @@ Run:
 
 ```sh
 corvid test
-corvid test --filter refund        # only tests whose name matches
 ```
 
 A failed comparison prints both sides under the assertion (`left:` and `right:`), for `==`, `!=` and the orderings. Write one `assert` per comparison: a combined `assert a == b and c` reports only that it was false.
@@ -63,6 +61,15 @@ test handles_sample_amount:
 ## Files and the outside world
 
 A test runs with the project's `corvid.toml`, as `corvid run` does: the file root (`[io] root`), the HTTP allowlist, the embedder and the MCP servers are the same. Tests are not sandboxed, so a test that calls `io_write_text` writes under the project's file root. A project with no `[io] root` refuses file calls in a test as in a run, and the call answers an `Err` that names the setting.
+
+Tables are the exception: **a test has a database of its own.** A test never opens the application's database. Each test finds the tables the program declares, with no rows, and what it adds is gone when it ends, so tests do not see each other's rows and a numbered key starts at 1 in each. It needs no migration: the tables are made from the declarations. Test the part of a program that writes without a second thought:
+
+```corvid-fragment
+test lending_adds_a_loan:
+    assert lend("Tent") == 1
+```
+
+Not yet: a table in a Postgres database. A test that reaches one is refused and says so; it is never run against the application's database. A database opened by hand with `std.db`'s `db_open` is a file like any other, and a test writes to it.
 
 ## Trace-bound tests
 
@@ -100,7 +107,7 @@ corvid eval --swap-model <model>   # diff behavior against the baseline
 
 ## Quality assertions
 
-Two assertion forms for prompt-quality regressions (slice 46h):
+Two assertion forms for prompt-quality regressions:
 
 ```corvid-fragment
 eval description_quality:

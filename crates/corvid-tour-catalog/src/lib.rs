@@ -154,7 +154,7 @@ tool echo_stream(m: String) -> Stream<String>
         spec: "docs/reference/tables.md",
         roadmap: "B09 typed persistence (P1 to P4, P7a, P7b)",
         test: "crates/corvid-driver/tests/tables_e2e.rs + crates/corvid-driver/tests/tables_query.rs + crates/corvid-driver/tests/tables_atomic.rs + crates/corvid-cli/tests/tables_migrate.rs + crates/corvid-types/src/checker/tables.rs tests",
-        non_scope: "SQLite and Postgres through the interpreter only; comparisons inside JSON-stored columns, MySQL and the native target are later B09 slices; table operations replay from the trace.",
+        non_scope: "SQLite and Postgres through the interpreter only; comparisons inside JSON-stored columns, MySQL and the native target are not built yet; table operations replay from the trace.",
         source: r#"database library:
     engine: sqlite
     location: env("LIBRARY_DATABASE")
@@ -187,7 +187,7 @@ agent store(renamed: Shelf) -> String:
         spec: "docs/proposals/shared-actions.md",
         roadmap: "docs/backend-ai-roadmap.md",
         test: "crates/corvid-cli/tests/serve_actions.rs",
-        non_scope: "Pending confirmations survive a grant's revocation until B11-4 drops them; `corvid act --server --token-file` and workers carrying a grant are B11-5; native builds refuse a program with a `Caller` parameter for now.",
+        non_scope: "Pending confirmations still survive a grant's revocation; `corvid act --server --token-file` and workers carrying a grant are not built yet; native builds refuse a program with a `Caller` parameter for now.",
         source: r#"identity users:
     provider google
     provisioning:
@@ -815,7 +815,7 @@ agent api_key() -> Result<String, String>:
         spec: "docs/reference/cryptography.md#secrets",
         roadmap: "B04 cryptography, slices 2 to 4",
         test: "crates/corvid-types/src/tests/secrets.rs + crates/corvid-vm/src/tests/secrets.rs + crates/corvid-vm/src/tests/hmac.rs + crates/corvid-driver/tests/secret_values.rs + crates/corvid-driver/tests/webhook_verification.rs + crates/corvid-vm/src/tests/passwords.rs + crates/corvid-driver/tests/tokens_and_passwords.rs + crates/corvid-runtime/src/secret_arguments.rs tests",
-        non_scope: "Native code does everything with a secret except pass it to a tool of the program's own, which runs on the interpreter because native tool calls record their arguments without redaction. Environment-backed secrets only (no vault). A tool's own logging of the text it receives is outside the program's control. A route response cannot show a freshly issued key yet (deliver it through a tool); an encrypted table column is tracked in B09.",
+        non_scope: "Native code does everything with a secret except pass it to a tool of the program's own, which runs on the interpreter because native tool calls record their arguments without redaction. Environment-backed secrets only (no vault). A tool's own logging of the text it receives is outside the program's control. A route response cannot show a freshly issued key yet (deliver it through a tool); an encrypted table column is not built yet.",
         source: r#"import "std:secrets" use secret
 import "std:crypto" use random_token, hash_password, owasp_2023
 
@@ -1039,7 +1039,7 @@ agent status_of(url: String) -> Int uses http_read:
         spec: "docs/reference/inventions.md#the-complete-application-runtime",
         roadmap: "Phase 52 contract closure (52b) + authorization enforcement (52f)",
         test: "crates/corvid-driver/src/contract_closure.rs tests + crates/corvid-cli/tests/serve_smoke.rs::serve_enforces_a_requires_authenticated_route_instead_of_refusing_to_start",
-        non_scope: "Closure asserts a runtime path EXISTS for every advertised element; it grew in lockstep with the runtime (each Phase 52 slice flipped one capability on) and the interpreter tier is now complete. The refuse-to-start mechanism still guards any future capability (and the native tier); it does not itself implement the capabilities — it refuses to start until each lands, so the backend can never advertise more than it delivers.",
+        non_scope: "Closure asserts a runtime path EXISTS for every advertised element; it grew in lockstep with the runtime (each capability was turned on when its runtime path was built) and the interpreter tier is now complete. The refuse-to-start mechanism still guards any future capability (and the native tier); it does not itself implement the capabilities — it refuses to start until each lands, so the backend can never advertise more than it delivers.",
         source: r#"identity users:
     provider google
     provisioning:

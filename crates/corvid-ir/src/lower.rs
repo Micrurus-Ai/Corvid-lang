@@ -137,6 +137,29 @@ pub fn synthetic_live_agent_name(path: &str) -> String {
     format!("__live__{mangled}")
 }
 
+/// Whether `name` is an agent the compiler made for a route or a `live`
+/// declaration, by the two names above. No program can declare one: a
+/// name a person writes does not start with two underscores and a word
+/// the compiler keeps.
+pub fn is_synthetic_agent_name(name: &str) -> bool {
+    name.starts_with("__route__") || name.starts_with("__live__")
+}
+
+impl IrFile {
+    /// The agents a person wrote in the program's own file, in order: not
+    /// those of an imported module (`std:ui` alone has about two hundred),
+    /// and not the ones the compiler makes for a route or a `live`
+    /// declaration. The names a message offers when it lists a program's
+    /// agents, for `corvid run` and for a native build alike.
+    pub fn own_agent_names(&self) -> Vec<String> {
+        self.agents
+            .iter()
+            .filter(|agent| !self.agent_sources.contains_key(&agent.name) && !is_synthetic_agent_name(&agent.name))
+            .map(|agent| agent.name.clone())
+            .collect()
+    }
+}
+
 pub fn synthetic_route_agent_name(method: corvid_ast::HttpMethod, path: &str) -> String {
     let mangled: String = path
         .chars()

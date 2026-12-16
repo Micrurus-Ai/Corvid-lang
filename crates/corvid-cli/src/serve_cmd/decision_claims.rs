@@ -8,10 +8,10 @@
 //! for its approval first and holds it until the decision is recorded; a
 //! second decision meanwhile is told one is in progress.
 //!
-//! The claim lives in this server process. Two servers sharing one data
-//! directory are not covered by it; the queue's own transition refuses a
-//! decision that finds the approval no longer pending, which keeps the
-//! record right there but cannot undo a request that already ran.
+//! The claim lives in this server process. What holds two servers on one
+//! data directory apart is the decision begun in the approval queue's own
+//! store (`begun_decision.rs`); this note is taken first, and is what tells
+//! a decision this server is making from one it began and never ended.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};

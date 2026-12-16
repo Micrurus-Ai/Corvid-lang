@@ -205,6 +205,12 @@ pub async fn run_with_runtime(
     run_ir_with_runtime(&ir, agent, args, runtime).await
 }
 
+/// The names a message offers: [`IrFile::own_agent_names`]. Any agent can
+/// still be named.
+fn own_agents(ir: &IrFile) -> Vec<String> {
+    ir.own_agent_names()
+}
+
 /// Like `run_with_runtime`, but takes already-lowered IR. Useful for
 /// embedding hosts that compile once and run many times.
 pub async fn run_ir_with_runtime(
@@ -219,10 +225,7 @@ pub async fn run_ir_with_runtime(
     let chosen_name = match agent {
         Some(name) => {
             if !ir.agents.iter().any(|a| a.name == name) {
-                return Err(RunError::UnknownAgent {
-                    name: name.to_string(),
-                    available: ir.agents.iter().map(|a| a.name.clone()).collect(),
-                });
+                return Err(RunError::UnknownAgent { name: name.to_string(), available: own_agents(ir) });
             }
             name.to_string()
         }
@@ -234,9 +237,7 @@ pub async fn run_ir_with_runtime(
                 if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
                     main.name.clone()
                 } else {
-                    return Err(RunError::AmbiguousAgent {
-                        available: ir.agents.iter().map(|a| a.name.clone()).collect(),
-                    });
+                    return Err(RunError::AmbiguousAgent { available: own_agents(ir), has_server: !ir.servers.is_empty() });
                 }
             }
         }

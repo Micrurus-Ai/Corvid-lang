@@ -307,13 +307,27 @@ impl<'a> Parser<'a> {
             other => Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
                     got: describe_token(other),
-                    expected: "a top-level declaration (agent, tool, prompt, server, eval, test, fixture, mock, type, session, memory, import, extend, effect, @annotation)".into(),
+                    expected: what_starts_a_declaration(other),
                 },
                 span: self.peek_span(),
             }),
         }
     }
 
+}
+
+/// What a line at the top of a file may start with, for the error at a word
+/// that starts none. The words a program is most often made of come first.
+/// A word another language starts a function with is told Corvid's two.
+fn what_starts_a_declaration(found: &TokKind) -> String {
+    let another_languages_function = matches!(found, TokKind::Ident(word) if matches!(word.as_str(), "def" | "function" | "func" | "fun"));
+    if another_languages_function {
+        return "a declaration. A function is written `calc` when it only computes, or `agent` when it does something".into();
+    }
+    "a declaration, such as `agent`, `calc`, `action`, `prompt`, `tool`, `type`, `choice`, `table`, `database`, `identity`, `server`, `test` or `import`".into()
+}
+
+impl<'a> Parser<'a> {
     /// `@retired("why, and what to use instead")` and its line (RD-1). The
     /// reason is required: a retirement without one leaves the reader stuck.
     fn parse_retirement(&mut self) -> Result<corvid_ast::Retirement, ParseError> {

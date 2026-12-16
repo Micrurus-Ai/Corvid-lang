@@ -1,11 +1,13 @@
 # Corvid documentation
 
-Corvid is a programming language where dangerous AI actions either
-compile with a proof or do not compile at all. The compiler reads
-`approve`, `Grounded<T>`, effect rows, and budget annotations the
-way other compilers read types, and it refuses to emit a binary if
-a tool call that should be gated by an approval is reachable
-without one.
+Corvid is a general-purpose language for building a whole application,
+interface, backend, database and AI, in one language. A person and an AI
+assistant use the application through the same typed actions. Effects,
+approval, replay and budgets are what make it safe to hand those actions
+to an assistant.
+
+New here? Start with the [README](../README.md), then the
+[quickstart](book/02-quickstart.md).
 
 The docs follow the [Diataxis](https://diataxis.fr/) shape:
 tutorials, how-to guides, reference, explanation. Use whichever
