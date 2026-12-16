@@ -3,6 +3,11 @@
 //! before its migrations were applied used to listen, and answer the
 //! first request that touched a table with a failure. It refuses to start
 //! instead, naming each table and the commands that create it.
+//!
+//! The same for a table that is there and behind its declaration: a
+//! column added in the source whose migration was not applied. That
+//! program used to start, answer reads, and fail its first write with
+//! the engine's own words and no mention of a migration.
 
 use corvid_ir::{IrFile, IrTable};
 use corvid_runtime::tables::CREATE_TABLES_HINT;
@@ -20,7 +25,10 @@ pub(super) async fn refuse_missing_tables(ir: &IrFile, runtime: &Runtime, tables
             "warning: database `{database}` could not be asked whether its tables exist ({reason}); requests that use it fail until it can be reached"
         );
     }
-    match refusal(&found.missing) {
+    if let Some(refusal) = refusal(&found.missing) {
+        anyhow::bail!(refusal);
+    }
+    match behind_refusal(&found.behind) {
         Some(refusal) => anyhow::bail!(refusal),
         None => Ok(()),
     }
@@ -42,9 +50,35 @@ fn refusal(missing: &[(String, String)]) -> Option<String> {
     Some(format!("`corvid serve` did not start: {what}{join}{CREATE_TABLES_HINT}"))
 }
 
+/// The refusal for these `(table, database, column)` triples, each a column
+/// the source declares and the stored table does not have, or `None`.
+fn behind_refusal(behind: &[(String, String, String)]) -> Option<String> {
+    let named = |(table, database, column): &(String, String, String)| format!("table `{table}` of database `{database}` has no column `{column}` yet");
+    let what = match behind {
+        [] => return None,
+        [only] => format!("{}; ", named(only)),
+        several => {
+            let lines: Vec<String> = several.iter().map(|one| format!("\n  {}", named(one))).collect();
+            format!("{} tables are behind what the program declares:{}\n", several.len(), lines.concat())
+        }
+    };
+    Some(format!("`corvid serve` did not start: {what}{CREATE_TABLES_HINT}"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::refusal;
+    use super::{behind_refusal, refusal};
+
+    #[test]
+    fn a_table_behind_its_declaration_is_named_with_its_column_and_the_commands() {
+        assert_eq!(behind_refusal(&[]), None);
+        let one = |table: &str, column: &str| (table.to_string(), "shelf".to_string(), column.to_string());
+        assert_eq!(
+            behind_refusal(&[one("Item", "note")]).unwrap(),
+            "`corvid serve` did not start: table `Item` of database `shelf` has no column `note` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"
+        );
+        assert!(behind_refusal(&[one("Item", "note"), one("Loan", "due")]).unwrap().starts_with("`corvid serve` did not start: 2 tables are behind what the program declares:\n  table `Item`"));
+    }
 
     #[test]
     fn the_refusal_names_each_table_its_database_and_the_commands() {
