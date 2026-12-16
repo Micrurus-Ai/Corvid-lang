@@ -30,12 +30,13 @@ This is the one copy. `CLAUDE.md` imports this file, so an agent that reads eith
 18. **What a user reads is plain.** ([Plain words](#what-a-user-reads-is-plain))
 19. **Do not break what people built.** ([Stability](#do-not-break-what-people-built))
 20. **What Corvid generates for a person is accessible by default.** ([Accessible by default](#accessible-by-default))
+21. **A feature is done when it runs on the interpreter and in native code.** ([Both before done](#done-means-the-interpreter-and-native-code))
 
 ## Contents
 
 - **What we are building:** [1. The goal](#the-goal)
 - **How to decide:** [2. The hardest work](#built-for-the-hardest-work-on-earth) · [3. All three tiers](#use-all-three-tiers-in-every-step) · [4. Syntax](#syntax-as-simple-as-it-can-be) · [5. No shortcuts](#no-shortcuts) · [6. No hidden defaults](#no-hidden-defaults-for-consequential-policy) · [7. Single source of truth](#single-source-of-truth) · [8. Narrowing is temporary](#narrowing-is-temporary)
-- **How to build:** [9. Make what you find stronger](#make-what-you-find-stronger) · [10. One responsibility per file](#one-responsibility-per-file) · [11. Shipping something new](#shipping-something-new) · [12. Naming](#naming) · [A test with every fix](#a-fix-comes-with-its-test) · [Secrets](#never-commit-or-print-a-secret) · [Claims](#nothing-is-claimed-before-it-is-built) · [Plain words](#what-a-user-reads-is-plain) · [Stability](#do-not-break-what-people-built) · [Accessible by default](#accessible-by-default) · [Honest work](#say-what-was-tested-and-what-was-not)
+- **How to build:** [9. Make what you find stronger](#make-what-you-find-stronger) · [10. One responsibility per file](#one-responsibility-per-file) · [11. Shipping something new](#shipping-something-new) · [Both before done](#done-means-the-interpreter-and-native-code) · [12. Naming](#naming) · [A test with every fix](#a-fix-comes-with-its-test) · [Secrets](#never-commit-or-print-a-secret) · [Claims](#nothing-is-claimed-before-it-is-built) · [Plain words](#what-a-user-reads-is-plain) · [Stability](#do-not-break-what-people-built) · [Accessible by default](#accessible-by-default) · [Honest work](#say-what-was-tested-and-what-was-not)
 - **How work proceeds:** [Decide, then build](#decide-by-these-rules-then-build) · [Claim work first](#claim-work-before-you-start-it) · [The roadmap and its order](#the-roadmap-and-its-order) · [Records](#records) · [Commits](#commits) · [What needs the owner](#what-needs-the-owner)
 - [History of these rules](#history-of-these-rules)
 
@@ -212,6 +213,22 @@ Before such a slice is complete, it includes:
 
 Do not ship a hidden invention. If a feature is important enough to make Corvid extraordinary, it is important enough to be discoverable, runnable and tested.
 
+## Done means the interpreter and native code
+
+**A feature is done when the same program runs it on the interpreter (`corvid run`, `corvid serve`, `corvid test`) and in native code (`corvid build`), with the same result.** Until then it is not marked done, on any list or in any report.
+
+A language that runs a feature in one place and refuses it in the other makes a developer choose between the feature and shipping a built program. Corvid is one language: what it can do, it can do wherever it runs.
+
+**How to apply**
+
+1. **Build both halves together.** The interpreter's side and the native side are one piece of work, built one straight after the other, not one now and one filed for later. A pull request may carry one half, refusing by name on the other (see [Narrowing is temporary](#narrowing-is-temporary)); the next pull request from that session is the other half. A session does not start a new feature while one of its own has a half open.
+   **Until both run,** the checklist item is not ticked, [what works today](docs/reference/what-works-today.md) says where the feature runs, and the report says "runs on the interpreter; native is open".
+2. **One test, both places.** The proof is a test that runs the same program on the interpreter and as a built binary and compares what each gives: the value, the refusal, the trace. A feature with a test on one side only is not done.
+3. **Design for both before building either.** The proposal says how native code will run the feature. A design only an interpreter could run is reworked before it is built, not after. Logic both need lives where both can call it (see [Single source of truth](#single-source-of-truth)): a built program does not carry the interpreter.
+4. **Say who builds the second half.** When one session builds the interpreter's side and another the native side, the first opens the issue for the second and tells that session (see [Claim work before you start it](#claim-work-before-you-start-it)). The feature is one piece of work with two halves, not two features, and it stays open with the session that began it until both run.
+5. **A tool is not a feature.** What exists to work on programs and not to run in them (the REPL, the playground's checker, the formatter, `corvid test`'s own reporting) runs where it runs. The rule is about what a program can do.
+6. **What was shipped before this rule** and runs in one place only is not un-shipped. Each such feature is on the list it belongs to as an open widening, and nothing new joins it as done.
+
 ## Naming
 
 **Every new or renamed item communicates its purpose to a developer reading it for the first time.** Follow the [naming rule](CONTRIBUTING.md#professional-naming) for branches, code, documentation and examples, and apply it when reviewing a change before merge. Name a thing for what it delivers; keep task codes and phase numbers out of names.
@@ -369,6 +386,8 @@ Decide everything else yourself against these rules. Ask the owner before:
 - **Publishing anything outside the repository**: a release or tag, a hosted site, a post.
 - **A business decision**: hosting, telemetry, a billed service, a bundled model.
 
+**A question for the owner does not stop the work.** Where one of these needs the owner's word and the work can go on another way, take the way that needs no answer, say so in the report, and carry on. A branch that has been pushed is brought up to date by merging `main` into it, never by rebasing it and force-pushing, so nothing waits. What has no other way waits for the owner while the session works on something else.
+
 ---
 
 ## History of these rules
@@ -385,3 +404,5 @@ Each rule was set by the owner. The dates are kept so a reader can tell which ru
 | 2026-12-01 | One file per log entry. |
 | 2026-12-09 | The at-a-glance table of inventions moved from the README to the feature catalog; the README leads with building a whole application. |
 | 2026-12-15 | `ROADMAP.md` became one page with the checklists underneath it; an outside contributor's commits are in their own name; this file rewritten for readers outside the project, with no rule changed; claim work before you start it; seven rules added that were practice and not yet written: a test with every fix, no secrets in the repository, nothing claimed before it is built, plain words for users, keep the stability promise, accessible by default, and say what was tested and what was not. |
+| 2026-12-16 | A feature is done when it runs on the interpreter and in native code, held by one test that runs both; the two halves are built together, not one filed for later. |
+| 2026-12-16 | A question for the owner does not stop the work: take the way that needs no answer; a pushed branch is brought up to date by a merge, never a rebase and force-push. |
