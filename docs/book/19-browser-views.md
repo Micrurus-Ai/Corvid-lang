@@ -560,7 +560,7 @@ server shop:
 
 ## Serving a form and its result
 
-A route declared with `-> html` returns a Corvid `String`. The server sends it as an HTML document. Use a typed query record to validate submitted values before the result page renders.
+A route declared with `-> html` returns a Corvid `String`. The server sends it as an HTML document. Use a typed query record to validate submitted values before the result page renders. The rules a field can carry, such as `between(1, 50)` below, are listed in [the reference](../reference/field-rules.md).
 
 ```corvid-fragment
 # src/search.cor

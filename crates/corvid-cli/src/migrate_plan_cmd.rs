@@ -25,6 +25,21 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use std::path::Path;
 
+/// The source as the migration file names it: its place under the
+/// directory the command ran in, with `/` between parts, or its file name
+/// when it is somewhere else. A migration is committed, so it never
+/// carries where the project is on one machine, which holds a person's
+/// home directory and user name.
+fn shown_source(source: &Path) -> String {
+    let under_here = std::env::current_dir().ok().and_then(|here| source.strip_prefix(here).ok().map(Path::to_path_buf));
+    let shown = match under_here {
+        Some(relative) => relative,
+        None if source.is_absolute() => source.file_name().map(Into::into).unwrap_or_default(),
+        None => source.to_path_buf(),
+    };
+    shown.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
 pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>) -> Result<u8> {
     let text = std::fs::read_to_string(source).with_context(|| format!("cannot read `{}`", source.display()))?;
     let schemas = match corvid_driver::table_schemas(&text, source) {
@@ -296,7 +311,7 @@ fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], histo
     history.run(&index_sql).context("the planned indexes do not build on the migrated schema")?;
     let sql = format!(
         "-- Planned by `corvid migrate plan` from {}. Review before `corvid migrate up`.\n\n{sql}{index_sql}",
-        source.display()
+        shown_source(source)
     );
 
     // The plan must bring the history to the declarations exactly;

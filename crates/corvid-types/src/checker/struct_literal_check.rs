@@ -46,6 +46,7 @@ impl<'a> Checker<'a> {
                     field: field.name.name.clone(),
                     refinement: refinement.describe(),
                     value: shown,
+                    in_test: self.in_test_body,
                 },
                 value.span(),
             ));
