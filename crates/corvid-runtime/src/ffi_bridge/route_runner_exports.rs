@@ -136,6 +136,11 @@ pub(super) struct Request {
 }
 
 impl Request {
+    /// `METHOD /path`, the route the request was matched to.
+    fn label(&self) -> &str {
+        &self.table.routes[self.route].route
+    }
+
     /// The action the request calls, when its entry is one.
     pub(super) fn action_entry(&self) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.table.routes[self.route].action.as_ref()
@@ -647,11 +652,32 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
     let text = match (page != 0, answer) {
-        (true, Value::String(text)) => text,
+        (true, Value::String(mut document)) => {
+            // Corvid's look, for a page that brings none of its own, with
+            // the values the page declares. A value Corvid cannot use is
+            // not put back to the default: the page is not sent, as under
+            // `corvid serve`.
+            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document) {
+                eprintln!("corvid: {}: {why}", request().label());
+                answer_text(500, format!("This page could not be shown: {why}."));
+            }
+            document
+        }
         (_, answer) => answer.to_string(),
     };
     print_answer(&text);
     0
+}
+
+/// Print an answer envelope whose body is plain text, and end the run with
+/// [`ANSWER_EXIT`].
+fn answer_text(status: u16, text: String) -> ! {
+    let answer = crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Text(text.into()) };
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
+    let _ = out.flush();
+    std::process::exit(ANSWER_EXIT)
 }
 
 /// Print a handled request's answer and tell the server it is complete.

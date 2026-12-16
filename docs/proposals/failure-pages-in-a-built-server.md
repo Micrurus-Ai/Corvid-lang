@@ -61,7 +61,7 @@ A person submits the form with `people` empty or `0`. Under both servers they se
 
 ## Out of scope
 
-- A page the program itself answers (an `html` route) is sent by a built server as the handler wrote it. `corvid serve` adds Corvid's look and the values the page declares (`ui.accent`, `ui.corners`, `ui.typeface`) to a page that brings no styling of its own. Filed: [backend and AI roadmap](../backend-ai-roadmap.md), "A built server's own pages carry no look".
+- Corvid's look on a page the program itself answers (an `html` route) was out of scope here and found missing; it followed the same day (issue #681): the route runner adds it as `corvid serve` does.
 
 - The approver's page (`/__approvals` for a browser) in a built server: it comes with approvals there ([native callers](native-callers.md)), on top of this.
 - Pages a program's own `form_for` and `button_for` render after a post: refused at build today, by name, and they stay so here.

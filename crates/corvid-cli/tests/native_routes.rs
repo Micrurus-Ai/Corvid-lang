@@ -1175,6 +1175,64 @@ fn a_browser_is_answered_alike_by_both_servers() {
     assert_eq!(built.body, corvid_runtime::page_look::LOOK_CSS);
 }
 
+// The pages are written out, with the marks `std:ui`'s `ui.accent` and
+// `ui.corners` write, because `std:ui` itself is not built as native code
+// yet (its `join` on a list of strings is refused at build).
+const LOOKS: &str = r##"traces: none
+
+server pages:
+    route GET "/plain" -> html:
+        return "<!doctype html><html><head><title>Plain</title></head><body><h1>Plain</h1></body></html>"
+
+    route GET "/ours" -> html:
+        return "<!doctype html><html><head><title>Ours</title></head><body><span hidden data-corvid-look=\"accent\" data-value=\"#7c3aed\"></span><span hidden data-corvid-look=\"corners\" data-value=\"6\"></span><span hidden data-corvid-look=\"typeface\" data-value=\"IBM Plex Sans\"></span><h1>Ours</h1></body></html>"
+
+    route GET "/own" -> html:
+        return "<!doctype html><html><head><style>h1 { color: teal }</style></head><body><h1>Own</h1></body></html>"
+
+    route GET "/not-a-colour" -> html:
+        return "<!doctype html><html><head><title>Bad</title></head><body><span hidden data-corvid-look=\"accent\" data-value=\"purple-ish\"></span></body></html>"
+
+    route GET "/too-round" -> html:
+        return "<!doctype html><html><head><title>Bad</title></head><body><span hidden data-corvid-look=\"corners\" data-value=\"400\"></span></body></html>"
+"##;
+
+/// A page the program answers carries Corvid's look from a built server as
+/// from `corvid serve`: the stylesheet's link, and the values the page
+/// declares. A page with styling of its own is left as written. A value
+/// Corvid cannot use fails the request by name; the page is not sent with
+/// the default in its place.
+#[test]
+fn a_built_server_gives_a_page_the_look_corvid_serve_gives_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), LOOKS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    let link = format!("href=\"{}\"", corvid_runtime::page_look::LOOK_PATH);
+    for (path, status, words) in [
+        ("/plain", 200, vec![link.as_str(), "<h1>Plain</h1>"]),
+        ("/ours", 200, vec![link.as_str(), "--accent:#7c3aed", "--radius:6px", "IBM Plex Sans"]),
+        ("/own", 200, vec!["h1 { color: teal }"]),
+        ("/not-a-colour", 500, vec!["This page could not be shown", "`ui.accent(\"purple-ish\")`"]),
+        ("/too-round", 500, vec!["`ui.corners(400)`"]),
+    ] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!(served.status, status, "{path}: `corvid serve` gave {served:?}");
+        for word in words {
+            assert!(served.body.contains(word), "{path}: `corvid serve` does not say `{word}`: {served:?}");
+        }
+        assert_eq!(
+            (built.status, &built.content_type, &built.body),
+            (served.status, &served.content_type, &served.body),
+            "{path}: the built server answers as `corvid serve` does"
+        );
+    }
+    let own = request(&built_addr, "GET", "/own");
+    assert!(!own.body.contains(&link), "a page with its own styling keeps it: {own:?}");
+}
+
 /// What `corvid serve` does for an action and a built server does not yet
 /// is refused by name before the action runs, never answered as something
 /// else.
