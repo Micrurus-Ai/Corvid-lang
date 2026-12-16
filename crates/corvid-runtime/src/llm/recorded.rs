@@ -61,6 +61,24 @@ impl RecordedAnswers {
         Self { dir: dir.into(), loaded: Mutex::new(HashMap::new()), unrecorded: None }
     }
 
+    /// A project's answers in `dir`, with the model on this computer it
+    /// names for what nobody recorded (`[models] unrecorded`), if it names
+    /// one. The interpreter and a built program both make their answers
+    /// here, so the two ask the same model the same way.
+    pub fn for_project(dir: impl Into<PathBuf>, unrecorded: Option<&str>) -> Self {
+        let answers = Self::new(dir);
+        match unrecorded {
+            // The model is one on this computer, asked through Ollama.
+            Some(model) => answers.with_unrecorded(model, std::sync::Arc::new(super::ollama::OllamaAdapter::new())),
+            None => answers,
+        }
+    }
+
+    /// The model asked what nobody recorded, as the project names it.
+    pub fn unrecorded_model(&self) -> Option<&str> {
+        self.unrecorded.as_ref().map(|(model, _)| model.as_str())
+    }
+
     /// Ask `model`, through `adapter`, whatever has no recorded answer
     /// (`[models] unrecorded` in `corvid.toml`). A recorded answer still
     /// wins, so a test and a first run stay exact.

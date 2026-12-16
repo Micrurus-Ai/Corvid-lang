@@ -673,8 +673,13 @@ fn run_via_native_tier(
     crate::build::place_models_beside(path, ir, &binary)?;
     // The project's recorded answers, when it chose them (first run offline
     // F3b): the binary answers from them as the interpreter does.
-    if load_recorded_answers(path).map_err(anyhow::Error::msg)?.is_some() {
+    if let Some(answers) = load_recorded_answers(path).map_err(anyhow::Error::msg)? {
         connector_env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(path).display().to_string()));
+        // And the model on this computer it names for what nobody
+        // recorded, so the binary asks it as the interpreter does.
+        if let Some(model) = answers.unrecorded_model() {
+            connector_env.push((corvid_runtime::llm::providers::UNRECORDED_MODEL_ENV, model.to_string()));
+        }
     }
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
@@ -967,12 +972,10 @@ pub fn load_recorded_answers(
     if declared.source()? != corvid_types::config::AnswerSource::Recorded {
         return Ok(None);
     }
-    let answers = corvid_runtime::llm::recorded::RecordedAnswers::new(answers_dir_for(source_path));
-    Ok(Some(std::sync::Arc::new(match unrecorded {
-        // The model is one on this computer, asked through Ollama.
-        Some(model) => answers.with_unrecorded(model, std::sync::Arc::new(corvid_runtime::llm::ollama::OllamaAdapter::new())),
-        None => answers,
-    })))
+    Ok(Some(std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::for_project(
+        answers_dir_for(source_path),
+        unrecorded.as_deref(),
+    ))))
 }
 
 /// B21: where a project's recorded answers live: `answers/` beside

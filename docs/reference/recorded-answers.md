@@ -79,6 +79,7 @@ A recorded answer is still used first, so tests and a first run stay exact and f
 - The model is one Ollama has: `ollama:<name>`. A hosted model is not accepted on this line yet, because it would spend money on every new question; the program refuses to start and says so.
 - The line belongs beside `answers = "recorded"`. With `answers = "live"` every question already goes to the model, and the line is refused.
 - Corvid does not look for a model and use it. The name is written in the project's file.
+- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, answers from neither: it asks the model its own configuration names.
 - If Ollama is not running, a question nobody recorded fails as a model that cannot be reached, and `try ... else` catches it like any other.
 
 `corvid new` asks this computer once whether Ollama is running. If it is, the new project's `corvid.toml` carries the line with the first model Ollama lists, and the command says so; if not, the line is there as a comment. The message for a question nobody recorded offers the line too, when a model is running. Finding a model only ever writes or shows a line: nothing is used that the project's file does not name.

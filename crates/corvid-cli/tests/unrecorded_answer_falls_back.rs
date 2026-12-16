@@ -167,15 +167,19 @@ const UNRECORDED: &str = "name = \"desk\"\nversion = \"0.1.0\"\n\n[models]\nansw
 /// only (2026-12-16).
 #[test]
 fn a_local_model_named_in_the_project_answers_what_nobody_recorded() {
-    let dir = project("agent main() -> String:\n    return name(triage(\"The site is down\")) + \"; \" + name(triage(\"My printer is on fire\"))\n");
-    std::fs::write(dir.path().join("corvid.toml"), UNRECORDED).unwrap();
-    let (address, asked) = local_model(r#"{"variant": "Low"}"#);
+    // The same program on the interpreter and as a built binary: the
+    // feature is one thing, wherever the program runs.
+    for target in ["interp", "native"] {
+        let dir = project("agent main() -> String:\n    return name(triage(\"The site is down\")) + \"; \" + name(triage(\"My printer is on fire\"))\n");
+        std::fs::write(dir.path().join("corvid.toml"), UNRECORDED).unwrap();
+        let (address, asked) = local_model(r#"{"variant": "Low"}"#);
 
-    let ran = corvid(dir.path()).args(["run", "--target", "interp"]).env("OLLAMA_BASE_URL", &address).output().unwrap();
-    let (out, err) = (String::from_utf8_lossy(&ran.stdout).to_string(), String::from_utf8_lossy(&ran.stderr).to_string());
-    assert!(ran.status.success(), "{out}\n{err}");
-    assert!(out.contains("Urgent; Low"), "the recorded answer, then the local model's: {out}\n{err}");
-    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "only the question nobody recorded reached the model");
+        let ran = corvid(dir.path()).args(["run", "--target", target]).env("OLLAMA_BASE_URL", &address).output().unwrap();
+        let (out, err) = (String::from_utf8_lossy(&ran.stdout).to_string(), String::from_utf8_lossy(&ran.stderr).to_string());
+        assert!(ran.status.success(), "on {target}: {out}\n{err}");
+        assert!(out.contains("Urgent; Low"), "on {target}, the recorded answer, then the local model's: {out}\n{err}");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "on {target}, only the question nobody recorded reached the model");
+    }
 }
 
 /// The line names a model on this computer and nothing else: a hosted
@@ -185,8 +189,10 @@ fn a_local_model_named_in_the_project_answers_what_nobody_recorded() {
 fn a_hosted_model_named_for_unrecorded_questions_is_refused_before_anything_runs() {
     let dir = project("agent main() -> String:\n    return name(triage(\"The site is down\"))\n");
     std::fs::write(dir.path().join("corvid.toml"), UNRECORDED.replace("ollama:llama3.2", "claude-haiku-5-5")).unwrap();
-    let ran = run(dir.path());
-    let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
-    assert!(!ran.status.success(), "{said}");
-    assert!(said.contains("unrecorded = \"ollama:<name>\"") && said.contains("spend money"), "{said}");
+    for target in ["interp", "native"] {
+        let ran = corvid(dir.path()).args(["run", "--target", target]).output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(!ran.status.success(), "on {target}: {said}");
+        assert!(said.contains("unrecorded = \"ollama:<name>\"") && said.contains("spend money"), "on {target}: {said}");
+    }
 }
