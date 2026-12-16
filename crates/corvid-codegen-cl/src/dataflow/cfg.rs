@@ -579,8 +579,13 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                     .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
             );
         }
+        // Making a lambda only reads what it holds: it takes a reference
+        // of its own for each held value, and its body runs later, in
+        // its own function. So every read in the body is borrowed here,
+        // whatever it sits in: a held list the body passes to an agent is
+        // not handed over where the lambda is made.
         IrExprKind::Lambda { body, .. } => {
-            out.extend(collect_reads(body, false));
+            out.extend(collect_reads(body, false).into_iter().map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }));
         }
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, v) in fields {
