@@ -14,7 +14,7 @@ use corvid_types::Type;
 use corvid_vm::{decode_public_json, UnknownFields};
 
 use crate::request_text::urlencoded_record;
-use crate::serve_approval::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
+use corvid_runtime::queue_approver::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
 
 use super::caller::{enforce_route_policy, stub_actor_value, EnforcedRouteActor};
 use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_body};

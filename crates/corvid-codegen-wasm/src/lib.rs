@@ -588,7 +588,7 @@ fn collect_expr_imports(
             }
             match kind {
                 IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. } | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => Err(WasmCodegenError::unsupported(format!(
-                    "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
+                    "the model `{name}` runs on the interpreter only; a model does not run in the browser yet. Call it from a route the server runs"
                 ))),
                 IrCallKind::EnumConstructor { .. } => Err(WasmCodegenError::unsupported(
                     "sum-type variants run on the interpreter only".to_string(),
@@ -1225,7 +1225,7 @@ fn emit_expr(
         } => match kind {
             IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. } | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => {
                 return Err(WasmCodegenError::unsupported(format!(
-                    "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
+                    "the model `{name}` runs on the interpreter only; a model does not run in the browser yet. Call it from a route the server runs"
                 )));
             }
             IrCallKind::EnumConstructor { .. } => {

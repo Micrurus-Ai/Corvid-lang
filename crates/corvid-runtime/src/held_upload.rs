@@ -27,6 +27,7 @@
 //! - **Read once.** The SHA-256 a trace records is computed while the
 //!   file is written, so a large file is never read again to digest it.
 
+use crate::process_lock::CannotHold;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -54,13 +55,10 @@ impl UploadDir {
         sweep(base);
         let dir = base.join(random_name()?);
         private_dir(&dir)?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join(LOCK_FILE))
-            .map_err(|e| format!("cannot create `{}`: {e}", dir.join(LOCK_FILE).display()))?;
-        lock.try_lock().map_err(|e| format!("cannot lock `{}`: {e}", dir.display()))?;
+        let lock = crate::process_lock::hold(&dir.join(LOCK_FILE)).map_err(|e| match e {
+            CannotHold::Create(e) => format!("cannot create `{}`: {e}", dir.join(LOCK_FILE).display()),
+            CannotHold::Lock(e) => format!("cannot lock `{}`: {e}", dir.display()),
+        })?;
         Ok(UploadDir { dir, _lock: lock })
     }
 
@@ -186,17 +184,13 @@ fn sweep(base: &Path) {
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-        let gone = match OpenOptions::new().write(true).open(dir.join(LOCK_FILE)) {
-            Ok(lock) => lock.try_lock().is_ok(),
-            Err(e) => e.kind() == io::ErrorKind::NotFound,
-        };
-        if gone {
+        if crate::process_lock::is_free(&dir.join(LOCK_FILE)) {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }
 
-fn random_name() -> Result<String, String> {
+pub(crate) fn random_name() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     corvid_crypto::fill_random(&mut bytes).map_err(|e| format!("cannot draw a random file name: {e}"))?;
     Ok(corvid_hex::encode(&bytes))

@@ -46,6 +46,13 @@ pub enum ReviewerRefusal {
     Session(PolicyRefusal),
     /// A signed-in person who may not decide this approval.
     NotAllowed(&'static str),
+    /// Another decision on the approval is being made now, by this server
+    /// or another one sharing its store.
+    DecisionInProgress { id: String },
+    /// A decision on the approval was begun by a process that is gone,
+    /// `since_ms` ago by the clock, so its request may have run. Approving
+    /// is refused; a denial closes it.
+    DecisionInterrupted { id: String, since_ms: u64 },
 }
 
 impl ReviewerRefusal {
@@ -58,6 +65,7 @@ impl ReviewerRefusal {
             Self::NoSignIn => 401,
             Self::Session(refusal) => refusal.status,
             Self::NotAllowed(_) => 403,
+            Self::DecisionInProgress { .. } | Self::DecisionInterrupted { .. } => 409,
         }
     }
 
@@ -70,6 +78,17 @@ impl ReviewerRefusal {
             Self::NoSignIn => serde_json::json!({ "error": "approval decisions require an authenticated reviewer" }),
             Self::Session(refusal) => refusal.public_json(),
             Self::NotAllowed(reason) => serde_json::json!({ "error": reason }),
+            Self::DecisionInProgress { id } => serde_json::json!({
+                "error": "decision_in_progress",
+                "id": id,
+                "detail": "another decision on this approval is being made now; read the approval again to see how it ended",
+            }),
+            Self::DecisionInterrupted { id, since_ms } => serde_json::json!({
+                "error": "decision_interrupted",
+                "id": id,
+                "since_ms": since_ms,
+                "detail": "a server stopped while deciding this approval, so its request may have run. Check whether it did. Then deny this approval to close it, and send the request again if it did not run.",
+            }),
         }
     }
 }

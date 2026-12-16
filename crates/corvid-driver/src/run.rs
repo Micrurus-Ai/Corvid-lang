@@ -36,7 +36,9 @@ pub enum RunError {
     /// The IR contains no agents.
     NoAgents,
     /// The caller didn't pick an agent and there are several to choose from.
-    AmbiguousAgent { available: Vec<String> },
+    /// `available` holds the program's own agents, and `has_server` says
+    /// the program declares a server, which `corvid serve` runs.
+    AmbiguousAgent { available: Vec<String>, has_server: bool },
     /// The named agent doesn't exist in the IR.
     UnknownAgent { name: String, available: Vec<String> },
     /// The caller asked for default args but the agent expects parameters.
@@ -55,11 +57,15 @@ impl fmt::Display for RunError {
             Self::Io { path, error } => write!(f, "cannot read `{}`: {}", path.display(), error),
             Self::Compile(d) => write!(f, "{} compile error(s)", d.len()),
             Self::NoAgents => write!(f, "no agents declared in this file"),
-            Self::AmbiguousAgent { available } => write!(
-                f,
-                "multiple agents declared; pick one with --agent. available: {}",
-                available.join(", ")
-            ),
+            Self::AmbiguousAgent { available, has_server } => {
+                let serve = if *has_server { "this program declares a server, and `corvid serve` runs it. " } else { "" };
+                if available.is_empty() {
+                    write!(f, "{serve}It has no agent of its own for `corvid run` to run")
+                } else {
+                    let run_one = if *has_server { "To run one agent by itself" } else { "this program has several agents and none is named `main`. To run one" };
+                    write!(f, "{serve}{run_one}, name it with `--agent`. Its agents: {}", available.join(", "))
+                }
+            }
             Self::UnknownAgent { name, available } => write!(
                 f,
                 "no agent named `{name}`. available: {}",
@@ -667,8 +673,13 @@ fn run_via_native_tier(
     crate::build::place_models_beside(path, ir, &binary)?;
     // The project's recorded answers, when it chose them (first run offline
     // F3b): the binary answers from them as the interpreter does.
-    if load_recorded_answers(path).map_err(anyhow::Error::msg)?.is_some() {
+    if let Some(answers) = load_recorded_answers(path).map_err(anyhow::Error::msg)? {
         connector_env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(path).display().to_string()));
+        // And the model on this computer it names for what nobody
+        // recorded, so the binary asks it as the interpreter does.
+        if let Some(model) = answers.unrecorded_model() {
+            connector_env.push((corvid_runtime::llm::providers::UNRECORDED_MODEL_ENV, model.to_string()));
+        }
     }
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
@@ -954,10 +965,17 @@ pub fn load_recorded_answers(
         Ok(value) => corvid_types::config::ModelsConfig { answers: Some(value), ..Default::default() },
         Err(_) => found.as_ref().map(|(_, config)| config.models.clone()).unwrap_or_default(),
     };
+    // Checked before the source: a model named for unrecorded questions
+    // in a project that does not answer from recordings is a mistake to
+    // say, not a line to ignore.
+    let unrecorded = declared.unrecorded_model()?.map(str::to_string);
     if declared.source()? != corvid_types::config::AnswerSource::Recorded {
         return Ok(None);
     }
-    Ok(Some(std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::new(answers_dir_for(source_path)))))
+    Ok(Some(std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::for_project(
+        answers_dir_for(source_path),
+        unrecorded.as_deref(),
+    ))))
 }
 
 /// B21: where a project's recorded answers live: `answers/` beside

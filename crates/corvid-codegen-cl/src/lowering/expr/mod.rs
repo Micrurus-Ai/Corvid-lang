@@ -13,6 +13,7 @@ mod refinement;
 mod scalar_call;
 mod try_propagate;
 mod try_retry;
+mod unwrap_or;
 pub(super) use binop::{
     lower_binop_strict, lower_binop_wrapping, lower_short_circuit, lower_unop, lower_unop_wrapping,
 };
@@ -377,6 +378,9 @@ pub(super) fn lower_expr(
                 builder.ins().call(set, &[map, key, value]);
             }
             Ok(map)
+        }
+        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Lowering) && args.len() == 1 => {
+            unwrap_or::lower_unwrap_or(builder, expr, receiver, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_scalar_to_string(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;

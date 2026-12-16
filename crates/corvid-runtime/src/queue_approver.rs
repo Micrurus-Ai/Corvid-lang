@@ -43,11 +43,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use corvid_runtime::approval_queue::{
+use crate::approval_queue::{
     ApprovalContractRecord, ApprovalCreate, ApprovalQueueRuntime,
 };
-use corvid_runtime::approvals::{ApprovalDecision, ApprovalRequest, Approver};
-use corvid_runtime::RuntimeError;
+use crate::approvals::{ApprovalDecision, ApprovalRequest, Approver};
+use crate::RuntimeError;
 use futures::future::BoxFuture;
 use futures::FutureExt;
 

@@ -6,10 +6,11 @@ use crate::approval_policy::validate_approval_contract_policy_at;
 use crate::errors::RuntimeError;
 use crate::tracing::now_ms;
 use rusqlite::Connection;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use std::sync::Mutex;
 
 mod audit;
+mod decision_in_progress;
 mod records;
 mod sqlite;
 
@@ -18,7 +19,10 @@ pub use records::{
     ApprovalQueueRecord,
 };
 
+pub use decision_in_progress::{DecisionBegin, DecisionInProgress};
+
 use audit::insert_audit_tx;
+use decision_in_progress::settle_tx;
 use sqlite::{read_approval_row, sqlite_error};
 
 pub struct ApprovalQueueRuntime {
@@ -221,6 +225,7 @@ impl ApprovalQueueRuntime {
             "approved",
             reason,
             at_ms,
+            None,
         )
     }
 
@@ -356,6 +361,7 @@ impl ApprovalQueueRuntime {
             status_after,
             reason,
             now_ms(),
+            None,
         )
     }
 
@@ -370,13 +376,18 @@ impl ApprovalQueueRuntime {
         status_after: &str,
         reason: Option<&str>,
         at_ms: u64,
+        // The decider that began this decision, for one that was begun.
+        begun_by: Option<&str>,
     ) -> Result<ApprovalQueueRecord, RuntimeError> {
         validate_value("approval id", id)?;
         validate_value("tenant id", tenant_id)?;
         let existing = self.require_pending(id, tenant_id)?;
         authorize_approval_transition(&existing, actor, transition, at_ms)?;
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(sqlite_error)?;
+        // Taken for writing at once: the check for a decision in progress
+        // and the write are one step for every process sharing the store.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sqlite_error)?;
+        settle_tx(&tx, id, begun_by)?;
         let changed = tx
             .execute(
                 "update approval_queue
@@ -422,14 +433,21 @@ impl ApprovalQueueRuntime {
         validate_value("actor id", actor_id)?;
         let existing = self.require_pending(id, tenant_id)?;
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(sqlite_error)?;
-        tx.execute(
-            "update approval_queue
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sqlite_error)?;
+        settle_tx(&tx, id, None)?;
+        let changed = tx
+            .execute(
+                "update approval_queue
              set status = 'expired', approver_actor_id = ?3, updated_ms = ?4
              where id = ?1 and tenant_id = ?2 and status = 'pending'",
-            params![id, tenant_id, actor_id, at_ms as i64],
-        )
-        .map_err(sqlite_error)?;
+                params![id, tenant_id, actor_id, at_ms as i64],
+            )
+            .map_err(sqlite_error)?;
+        // A decision was recorded between the check above and this write.
+        // Without this an expiry that changed nothing was audited as made.
+        if changed != 1 {
+            return Err(RuntimeError::Other(format!("approval `{id}` is no longer pending")));
+        }
         insert_audit_tx(
             &tx,
             id,

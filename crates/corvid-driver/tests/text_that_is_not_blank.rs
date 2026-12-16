@@ -68,6 +68,37 @@ async fn it_stands_alone_in_either_order_and_on_a_parameter() {
     assert!(written.iter().any(|m| m.contains("`title` is \"   \", outside `not_blank`, in this call to `titled`")), "{written:?}");
 }
 
+/// A form's one-line field holds the rule in the browser with a
+/// `pattern`. A box of several lines carried the same attribute, which
+/// HTML does not define on a `textarea`; it keeps `required` and its least
+/// length, and the server's check decides.
+#[tokio::test]
+async fn a_form_holds_it_with_a_pattern_on_one_line_and_not_on_a_box_of_several() {
+    let source = [
+        "type Note:",
+        "    title: String where len_between(1, 80) and not_blank",
+        "    body: String where len_between(1, 2000) and not_blank",
+        "",
+        "action save(note: Note) -> String requires anyone:",
+        "    return note.title",
+        "",
+        "agent main() -> String:",
+        "    return form_for(save, \"Save\")",
+        "",
+    ]
+    .join("\n");
+    let form = ran(&source).await.expect("the form is drawn");
+    let control = |label: &str| -> String {
+        let after = form.split(&format!("<label>{label}")).nth(1).unwrap_or_else(|| panic!("no {label}: {form}"));
+        after.split("</label>").next().unwrap().to_string()
+    };
+    let (title, body) = (control("Title"), control("Body"));
+    assert!(title.starts_with("<input required minlength=\"1\" pattern=\""), "{title}");
+    assert!(body.starts_with("<textarea "), "{body}");
+    assert!(body.contains(" required minlength=\"1\" name=\"body\""), "{body}");
+    assert!(!body.contains("pattern"), "a box of several lines has no pattern: {body}");
+}
+
 #[test]
 fn a_blank_constant_is_refused_before_anything_runs() {
     let written = errors(&format!("{TICKET}agent main() -> String:\n    return Ticket(\"   \").subject\n"));

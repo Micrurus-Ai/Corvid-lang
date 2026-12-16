@@ -10,13 +10,15 @@
 //! to the language, the commands or the README that makes the front page
 //! untrue fails here.
 //!
-//! Two things differ from what a visitor does, and only these two:
+//! One thing differs from what a visitor does:
 //! - the server is told `--listen 127.0.0.1:0`, so tests run in parallel;
 //!   the README's `localhost:8080` is held to the command's default by
 //!   [`the_requests_go_to_the_address_serve_listens_on_by_default`];
-//! - the model is a stand-in that answers `triage` with the label the
-//!   README shows. The README says the example needs a model; which label
-//!   a real model gives is not something a test can hold.
+//! - nothing else. The README says the example needs no API key and
+//!   gives two files to save beside the program; the test saves those
+//!   two files as the README prints them and sets no key and no model.
+//!   A stand-in model answered here until 2026-12-16, and hid that a
+//!   visitor with no key got `500` from the first request.
 
 mod serve_support;
 
@@ -100,6 +102,13 @@ fn the_lead_example_runs_as_the_readme_says_and_answers_what_it_shows() {
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), program).unwrap();
+    // The two files the README says to save beside it, as it prints them.
+    for (name, tag) in [("corvid.toml", "toml"), ("answers/triage.jsonl", "json")] {
+        assert!(readme.contains(&format!("`{name}`:")), "the README names the file `{name}`");
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("{}\n", block_after(&readme, "## Run the example above", tag))).unwrap();
+    }
     for command in before {
         assert_eq!(command[0], "corvid", "{command:?}");
         let ran = corvid(dir.path()).args(&command[1..]).output().unwrap();
@@ -112,17 +121,8 @@ fn the_lead_example_runs_as_the_readme_says_and_answers_what_it_shows() {
         );
     }
 
-    // The label the README shows the model giving, taken from its reply:
-    // "Ticket 1 is Urgent".
-    let label = shown[0].reply.as_str().and_then(|reply| reply.rsplit(' ').next()).expect("the first reply ends with the label").to_string();
     let mut command = corvid(dir.path());
-    command
-        .args(&serve[1..])
-        .args(["--listen", "127.0.0.1:0"])
-        .env("CORVID_MODEL", "stand-in-model")
-        .env("CORVID_TEST_MOCK_LLM", "1")
-        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "triage": label }).to_string())
-        .stderr(Stdio::piped());
+    command.args(&serve[1..]).args(["--listen", "127.0.0.1:0"]).stderr(Stdio::piped());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
     let replies: Vec<_> = shown.iter().map(|request| serve_support::request(port, "POST", &request.path, &request.body, &[])).collect();
     let _ = child.kill();

@@ -1419,6 +1419,41 @@ agent refund_bot(ticket: Ticket) -> Decision:
         assert!(matches!(err, RunError::AmbiguousAgent { .. }));
     }
 
+    /// `corvid run` in a program with a server listed every agent, the
+    /// compiler's own `__route__GET___` and about two hundred functions of
+    /// `std:ui`, and never said that `corvid serve` runs the program.
+    #[tokio::test]
+    async fn run_in_a_program_with_a_server_says_so_and_lists_only_its_own_agents() {
+        let src = "import \"std:ui\" as ui\n\nagent greeting() -> String:\n    return \"hello\"\n\nagent home() -> String:\n    return ui.page(\"Home\", [ui.h1(greeting())])\n\ntraces: none\n\nserver site:\n    route GET \"/\" -> html:\n        return home()\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("site.cor");
+        std::fs::write(&path, src).unwrap();
+        let rt = Runtime::builder().build();
+        let err = run_with_runtime(&path, None, vec![], &rt).await.unwrap_err();
+        let said = err.to_string();
+        assert_eq!(
+            said,
+            "this program declares a server, and `corvid serve` runs it. To run one agent by itself, name it with `--agent`. Its agents: greeting, home"
+        );
+
+        let err = run_with_runtime(&path, Some("nobody"), vec![], &rt).await.unwrap_err();
+        assert_eq!(err.to_string(), "no agent named `nobody`. available: greeting, home");
+    }
+
+    #[tokio::test]
+    async fn run_among_several_agents_with_no_server_names_them() {
+        let src = "agent a() -> Int:\n    return 1\nagent b() -> Int:\n    return 2\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("two.cor");
+        std::fs::write(&path, src).unwrap();
+        let rt = Runtime::builder().build();
+        let err = run_with_runtime(&path, None, vec![], &rt).await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "this program has several agents and none is named `main`. To run one, name it with `--agent`. Its agents: a, b"
+        );
+    }
+
     #[tokio::test]
     async fn run_picks_main_when_present() {
         let src = "agent helper() -> Int:\n    return 1\nagent main() -> Int:\n    return 99\n";

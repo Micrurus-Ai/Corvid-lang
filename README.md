@@ -43,7 +43,7 @@ calc move_button(card: Card, to: Column, position: Int, label: String) -> View:
 - **`prompt plan`** is the AI call. It returns a list of cards, not text to parse.
 - **`move_button`** is the interface. The button is made from the action, so it cannot send what the action does not take.
 
-[The whole file](examples/project_board/src/main.cor) is 250 lines. `corvid new board` gives it to you, ready to run.
+[The whole file](examples/project_board/src/main.cor) is 250 lines of code, 300 with its blank lines and comments. `corvid new board` gives it to you, ready to run.
 
 ## Try it in one minute
 
@@ -60,9 +60,9 @@ cd board
 corvid serve --dev-sign-in
 ```
 
-Open http://127.0.0.1:8080 and the board is there.
+Open http://127.0.0.1:8080. On the sign-in page, type any name and tick `editor`, and the board is there.
 
-**No API key needed.** New projects run on recorded AI answers until you plug in a real model. When you do, set one key: Corvid calls Claude, OpenAI and Gemini, a local model through Ollama or loaded from a file, and any server that speaks OpenAI's API.
+**Starts with no API key.** A new project's AI step is answered from recorded answers, so it runs the same for everyone, offline. For answers to anything a person types, name a model: one on your own computer through Ollama, with no key (`corvid new` names it for you when Ollama is running), or Claude, OpenAI, Gemini, a model loaded from a file, or any server that speaks OpenAI's API.
 
 **The smallest program** is one command more:
 
@@ -119,7 +119,22 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 
 ## Run the example above
 
-Save it as `main.cor`, create the table, and start the server:
+Save it as `main.cor`. It needs no API key: save two small files beside it, and the `triage` prompt is answered from a recorded answer.
+
+`corvid.toml`:
+
+```toml
+[models]
+answers = "recorded"
+```
+
+`answers/triage.jsonl`:
+
+```json
+{"asked":"Label this support message Low, Normal or Urgent: \"My invoice is wrong and payroll runs tomorrow\"","answer":"Urgent"}
+```
+
+Then create the table and start the server:
 
 ```console
 corvid migrate plan main.cor        # writes migrations/001_create_ticket.sql for you to review
@@ -127,7 +142,7 @@ corvid migrate up --program main.cor
 corvid serve main.cor
 ```
 
-The `triage` prompt calls a model, so set one first, for example `ANTHROPIC_API_KEY` and `CORVID_MODEL=claude-haiku-5-5`. The [quickstart](docs/book/02-quickstart.md) shows how to run with recorded answers instead.
+A message with no recorded answer is refused, and the server's log gives the line to add for it. To ask a real model instead, delete `corvid.toml` and set a key, for example `ANTHROPIC_API_KEY` and `CORVID_MODEL=claude-haiku-5-5`. [Recorded answers](docs/reference/recorded-answers.md) explains both.
 
 ## What you get
 
@@ -145,7 +160,7 @@ The `triage` prompt calls a model, so set one first, for example `ANTHROPIC_API_
 
 ## The same feature, two ways
 
-We built the board's assistant box both ways. The usual way is 396 lines of TypeScript in seven files. The whole board in Corvid, which also signs people in and keeps a history with undo, is 250 lines in one file. [Both are in the repository](benches/comparisons/board_composer/), with the script that counts them.
+We built the board's assistant box both ways. The usual way is 396 lines of TypeScript in seven files. The whole board in Corvid, which also signs people in and keeps a history with undo, is 250 lines in one file. Both counts leave out blank lines and comments. [Both are in the repository](benches/comparisons/board_composer/), with the script that counts them.
 
 | | Typical stack | Corvid |
 | --- | --- | --- |

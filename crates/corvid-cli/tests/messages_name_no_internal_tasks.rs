@@ -19,9 +19,13 @@ use std::path::{Path, PathBuf};
 /// message, each with why. Filed on the readiness list (item 99) to be
 /// brought under the rule.
 const NOT_MESSAGES: &[(&str, &str)] = &[
-    ("corvid-tour-catalog/src/lib.rs", "each tour's `roadmap` field, which `corvid tour` does not print"),
     ("corvid-guarantees/src/", "the guarantee registry records the piece of work a guarantee came from"),
 ];
+
+/// A tour's `roadmap` field records the work the tour came from, and
+/// `corvid tour` does not print it. Its other fields are printed and are
+/// held to the rule.
+const NOT_PRINTED: (&str, &str) = ("corvid-tour-catalog/src/lib.rs", "roadmap: ");
 
 fn crates() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("crates/").to_path_buf()
@@ -57,6 +61,12 @@ fn has_a_task_and_part(text: &str) -> bool {
             && bytes[at + 2].is_ascii_digit()
             && (text[at + 3..].starts_with(" P") && bytes.get(at + 5).is_some_and(u8::is_ascii_digit) || text[at + 3..].starts_with(" RT-") || bytes[at + 3] == b'-' && bytes[at + 4].is_ascii_digit())
     })
+}
+
+/// `B37`, `B09`: a task's bare code, a capital B and two digits.
+fn is_a_bare_task_code(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    bytes.len() == 3 && bytes[0] == b'B' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit()
 }
 
 /// `33Q4`, `33R5b`, `33S0`: two digits, a capital, a digit, then digits
@@ -115,6 +125,8 @@ fn internal_name(text: &str) -> Option<&'static str> {
         Some("a task and its part")
     } else if has_a_tasks_part(text) {
         Some("a task's part")
+    } else if text.split(|c: char| !c.is_ascii_alphanumeric()).any(is_a_bare_task_code) {
+        Some("a task's code")
     } else {
         None
     }
@@ -152,6 +164,9 @@ fn no_string_outside_tests_names_an_internal_task() {
             if code.starts_with("//") || code.starts_with("#[doc") || code.starts_with("#![doc") {
                 continue;
             }
+            if shown.contains(NOT_PRINTED.0) && code.starts_with(NOT_PRINTED.1) {
+                continue;
+            }
             for string in quoted(line) {
                 if let Some(what) = internal_name(string) {
                     found.push(format!("{shown}:{}: {what}: {}", number + 1, string.trim()));
@@ -176,6 +191,8 @@ fn the_names_refused_are_the_ones_that_were_shown() {
         "a caught failure has no native form yet (failure values FV-2)",
         "native calls of those are planned (NL-3d)",
         "bundled via the 33Q4 presence-conditional COPY",
+        "local models in the browser are a placement decision (B37)",
+        "an encrypted table column is tracked in B09.",
     ] {
         assert!(internal_name(shown).is_some(), "not refused: {shown}");
     }
@@ -192,6 +209,8 @@ fn the_names_refused_are_the_ones_that_were_shown() {
         "the issue COR-12",
         "10MB at most",
         "an ID-token claim",
+        "the colour #B10000",
+        "paper of size B5",
     ] {
         assert_eq!(internal_name(plain), None, "refused: {plain}");
     }

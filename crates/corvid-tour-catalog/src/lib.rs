@@ -154,7 +154,7 @@ tool echo_stream(m: String) -> Stream<String>
         spec: "docs/reference/tables.md",
         roadmap: "B09 typed persistence (P1 to P4, P7a, P7b)",
         test: "crates/corvid-driver/tests/tables_e2e.rs + crates/corvid-driver/tests/tables_query.rs + crates/corvid-driver/tests/tables_atomic.rs + crates/corvid-cli/tests/tables_migrate.rs + crates/corvid-types/src/checker/tables.rs tests",
-        non_scope: "SQLite and Postgres through the interpreter only; comparisons inside JSON-stored columns, MySQL and the native target are later B09 slices; table operations replay from the trace.",
+        non_scope: "SQLite and Postgres through the interpreter only; comparisons inside JSON-stored columns, MySQL and the native target are not built yet; table operations replay from the trace.",
         source: r#"database library:
     engine: sqlite
     location: env("LIBRARY_DATABASE")
@@ -187,7 +187,7 @@ agent store(renamed: Shelf) -> String:
         spec: "docs/proposals/shared-actions.md",
         roadmap: "docs/backend-ai-roadmap.md",
         test: "crates/corvid-cli/tests/serve_actions.rs",
-        non_scope: "Pending confirmations survive a grant's revocation until B11-4 drops them; `corvid act --server --token-file` and workers carrying a grant are B11-5; native builds refuse a program with a `Caller` parameter for now.",
+        non_scope: "Pending confirmations still survive a grant's revocation; `corvid act --server --token-file` and workers carrying a grant are not built yet; native builds refuse a program with a `Caller` parameter for now.",
         source: r#"identity users:
     provider google
     provisioning:
@@ -815,7 +815,7 @@ agent api_key() -> Result<String, String>:
         spec: "docs/reference/cryptography.md#secrets",
         roadmap: "B04 cryptography, slices 2 to 4",
         test: "crates/corvid-types/src/tests/secrets.rs + crates/corvid-vm/src/tests/secrets.rs + crates/corvid-vm/src/tests/hmac.rs + crates/corvid-driver/tests/secret_values.rs + crates/corvid-driver/tests/webhook_verification.rs + crates/corvid-vm/src/tests/passwords.rs + crates/corvid-driver/tests/tokens_and_passwords.rs + crates/corvid-runtime/src/secret_arguments.rs tests",
-        non_scope: "Native code does everything with a secret except pass it to a tool of the program's own, which runs on the interpreter because native tool calls record their arguments without redaction. Environment-backed secrets only (no vault). A tool's own logging of the text it receives is outside the program's control. A route response cannot show a freshly issued key yet (deliver it through a tool); an encrypted table column is tracked in B09.",
+        non_scope: "Native code does everything with a secret except pass it to a tool of the program's own, which runs on the interpreter because native tool calls record their arguments without redaction. Environment-backed secrets only (no vault). A tool's own logging of the text it receives is outside the program's control. A route response cannot show a freshly issued key yet (deliver it through a tool); an encrypted table column is not built yet.",
         source: r#"import "std:secrets" use secret
 import "std:crypto" use random_token, hash_password, owasp_2023
 
@@ -1039,7 +1039,7 @@ agent status_of(url: String) -> Int uses http_read:
         spec: "docs/reference/inventions.md#the-complete-application-runtime",
         roadmap: "Phase 52 contract closure (52b) + authorization enforcement (52f)",
         test: "crates/corvid-driver/src/contract_closure.rs tests + crates/corvid-cli/tests/serve_smoke.rs::serve_enforces_a_requires_authenticated_route_instead_of_refusing_to_start",
-        non_scope: "Closure asserts a runtime path EXISTS for every advertised element; it grew in lockstep with the runtime (each Phase 52 slice flipped one capability on) and the interpreter tier is now complete. The refuse-to-start mechanism still guards any future capability (and the native tier); it does not itself implement the capabilities — it refuses to start until each lands, so the backend can never advertise more than it delivers.",
+        non_scope: "Closure asserts a runtime path EXISTS for every advertised element; it grew in lockstep with the runtime (each capability was turned on when its runtime path was built) and the interpreter tier is now complete. The refuse-to-start mechanism still guards any future capability (and the native tier); it does not itself implement the capabilities — it refuses to start until each lands, so the backend can never advertise more than it delivers.",
         source: r#"identity users:
     provider google
     provisioning:
@@ -1562,29 +1562,142 @@ pub struct SuggestedEdit {
 }
 
 /// The suggested edits, by topic name. A topic with none is not listed.
-pub const SUGGESTED_EDITS: &[(&str, &[SuggestedEdit])] = &[(
-    "a-small-application",
-    &[
-        SuggestedEdit {
-            says: "Add a card to a column that does not exist",
-            find: "Card.add(new.title, Planned)",
-            replace: "Card.add(new.title, Finished)",
-            shows: "Finished",
-        },
-        SuggestedEdit {
-            says: "Return text where the route promises a number",
-            find: "return plan_goal(body.goal)",
-            replace: "return \"planned\"",
-            shows: "Int",
-        },
-        SuggestedEdit {
-            says: "Rename a field that other code reads",
-            find: "type NewCard:\n    title: String where len_between(1, 80)",
-            replace: "type NewCard:\n    name: String where len_between(1, 80)",
-            shows: "title",
-        },
-    ],
-)];
+/// Each is said in a few words, as it is the text of a button: the six
+/// topics a visitor meets first have two or three each.
+pub const SUGGESTED_EDITS: &[(&str, &[SuggestedEdit])] = &[
+    (
+        "a-small-application",
+        &[
+            SuggestedEdit {
+                says: "Use a column that does not exist",
+                find: "Card.add(new.title, Planned)",
+                replace: "Card.add(new.title, Finished)",
+                shows: "Finished",
+            },
+            SuggestedEdit {
+                says: "Return text for a number",
+                find: "return plan_goal(body.goal)",
+                replace: "return \"planned\"",
+                shows: "Int",
+            },
+            SuggestedEdit {
+                says: "Rename a field",
+                find: "type NewCard:\n    title: String where len_between(1, 80)",
+                replace: "type NewCard:\n    name: String where len_between(1, 80)",
+                shows: "title",
+            },
+        ],
+    ),
+    (
+        "tables",
+        &[
+            SuggestedEdit {
+                says: "Rename a column",
+                find: "    owner: String\n    title: String",
+                replace: "    owner: String\n    name: String",
+                shows: "title",
+            },
+            SuggestedEdit {
+                says: "Filter by a column that is not there",
+                find: "s.owner == owner",
+                replace: "s.keeper == owner",
+                shows: "keeper",
+            },
+            SuggestedEdit {
+                says: "Forget a shelf may be missing",
+                find: "        None -> \"there is no such shelf\"\n",
+                replace: "",
+                shows: "None",
+            },
+        ],
+    ),
+    (
+        "shared-actions",
+        &[
+            SuggestedEdit {
+                says: "Fill the form with a column that is not there",
+                find: "MoveCard(card, Done, 0)",
+                replace: "MoveCard(card, Archived, 0)",
+                shows: "Archived",
+            },
+            SuggestedEdit {
+                says: "Leave out who may call it",
+                find: "-> Moved requires permission(\"board.edit\"):",
+                replace: "-> Moved:",
+                shows: "requires",
+            },
+            SuggestedEdit {
+                says: "Ask for a permission no role grants",
+                find: "-> Int requires permission(\"board.edit\"):",
+                replace: "-> Int requires permission(\"board.admin\"):",
+                shows: "board.admin",
+            },
+        ],
+    ),
+    (
+        "calc",
+        &[
+            SuggestedEdit {
+                says: "Return text for a number",
+                find: "    return total / people",
+                replace: "    return \"half\"",
+                shows: "Int",
+            },
+            SuggestedEdit {
+                says: "Order 500 of something",
+                find: "return Order(sku, quantity)",
+                replace: "return Order(sku, 500)",
+                shows: "99",
+            },
+            SuggestedEdit {
+                says: "Use a rule that is not yes or no",
+                find: "where valid_sku else",
+                replace: "where share else",
+                shows: "share",
+            },
+        ],
+    ),
+    (
+        "approve-gates",
+        &[
+            SuggestedEdit {
+                says: "Remove the approval",
+                find: "    approve IssueRefund(id)\n",
+                replace: "",
+                shows: "issue_refund",
+            },
+            SuggestedEdit {
+                says: "Approve something else",
+                find: "approve IssueRefund(id)",
+                replace: "approve SendEmail(id)",
+                shows: "issue_refund",
+            },
+        ],
+    ),
+    (
+        "route-authorization",
+        &[
+            SuggestedEdit {
+                says: "Ask for a role nobody has",
+                find: "requires role(\"admin\")",
+                replace: "requires role(\"owner\")",
+                shows: "owner",
+            },
+            SuggestedEdit {
+                says: "Ask for a permission no role grants",
+                find: "permission(\"refund:write\")",
+                replace: "permission(\"refund:delete\")",
+                shows: "refund:delete",
+            },
+            SuggestedEdit {
+                says: "Read the caller on a public route",
+                find: " requires role(\"admin\") and permission(\"refund:write\"):",
+                replace: ":",
+                shows: "actor",
+            },
+        ],
+    ),
+];
 
 /// The edits suggested for the topic `name`; none when it has none.
 pub fn suggested_edits(name: &str) -> &'static [SuggestedEdit] {

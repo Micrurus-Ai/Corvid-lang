@@ -27,7 +27,7 @@ on `picker.ColorPicker` to open the installed source that matches the lock.
 
 From the repository root, run `python -B scripts/verify_component_tooling.py --cli target/debug/corvid.exe --channel msedge` with Python Playwright and Edge installed. It exercises the locked picker with scripting enabled and disabled, then triggers a nested checkout failure, checks the reported Corvid line and retries after rebuilding the fix.
 
-A view can be an ordinary Corvid function. Import `std/ui` in a scaffolded project and return a `View` to reuse a control. Pass a list of views to a container to set their order.
+A view can be an ordinary Corvid function. Import `"std:ui"` and return a `View` to reuse a control. Pass a list of views to a container to set their order.
 
 ```corvid-fragment
 # src/main.cor
@@ -355,7 +355,7 @@ calc board() -> View:
     return ui.grid([column("Planned", [ui.text("Design navigation")]), column("Done", [ui.text("Create project")])])
 ```
 
-Import `"./std/ui" as ui` in a scaffolded project. A `View` contains an HTML fragment in its `html: String` field.
+Import `"std:ui" as ui`. A `View` contains an HTML fragment in its `html: String` field.
 
 | Function | Result |
 | --- | --- |
@@ -560,7 +560,7 @@ server shop:
 
 ## Serving a form and its result
 
-A route declared with `-> html` returns a Corvid `String`. The server sends it as an HTML document. Use a typed query record to validate submitted values before the result page renders.
+A route declared with `-> html` returns a Corvid `String`. The server sends it as an HTML document. Use a typed query record to validate submitted values before the result page renders. The rules a field can carry, such as `between(1, 50)` below, are listed in [the reference](../reference/field-rules.md).
 
 ```corvid-fragment
 # src/search.cor
@@ -622,7 +622,18 @@ calc board_page(card: Card) -> String:
 
 To open a form with nothing filled in, leave the values out: `form_for(move_card, "Move")` or `form_for("POST /save", "Save")`. Text starts empty; a number, a `Bool` and a choice of variants must be filled in before the browser sends the form, and a choice opens on no variant, so nothing is picked on the person's behalf. Use it for a form that creates something, and the form with values for editing what exists. The server checks what arrives against the record's types and `where` refinements either way. A blank form is drawn from a record declared in the same module; one whose record, or a field's type, is imported is refused by name for now.
 
-`form_for(move_card, ...)` needs an action whose input is one record, and posts to `/actions/move_card`. `button_for(action, value, label)` is a single button that posts `value` as the action's whole input, in hidden fields: either the action's one input record, or its one input of a form type, such as `archive_card(card: Int)`. Both forms carry a hidden `corvid_csrf` field. The page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script, the field stays empty and a signed-in action refuses the post. `corvid_csrf` is reserved, so no action input may use that name. A form submitted without the page script gets a page back: `303` to the page it came from when the action succeeds, or a page naming the refused field or the error, with a link back.
+`form_for(move_card, ...)` needs an action whose input is one record, and posts to `/actions/move_card`. `button_for(action, value, label)` is a single button that posts `value` as the action's input, in hidden fields: either the action's one input record, or its one input of a form type, such as `archive_card(card: Int)`. Both forms carry a hidden `corvid_csrf` field. The page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script, the field stays empty and a signed-in action refuses the post. `corvid_csrf` is reserved, so no action input may use that name. A form submitted without the page script gets a page back: `303` to the page it came from when the action succeeds, or a page naming the refused field or the error, with a link back.
+
+Every action says who may call it, after its return type. There is no default, and leaving it out is an error that lists the four forms:
+
+| Written | Who may call |
+| --- | --- |
+| `requires anyone` | Anyone, signed in or not. Use it for a public form, such as a contact form. |
+| `requires authenticated` | Any signed-in person. |
+| `requires role("manager")` | A signed-in person with that role. |
+| `requires permission("board.edit")` | A signed-in person whose role grants that permission. |
+
+A program can call an action too, with JSON at the same address. An action with one parameter of a record type takes the record as its whole input: an action `submit_ticket(new: NewTicket)` is sent the record's own fields, `{"name": "Anna", "message": "The site is down"}`, with no `new` around them. Any other action takes an object with one field per parameter: `archive_card(card: Int)` is sent `{"card": 4}`, not a bare `4`.
 
 The separate preview route accepts the same record as JSON. Posting `{"term":"meeting","limit":2}` to `/preview` returns its rendered page.
 

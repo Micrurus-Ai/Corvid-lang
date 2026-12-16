@@ -16,6 +16,7 @@ pub mod declared_model;
 pub mod gemini;
 pub mod local_model;
 pub mod mock;
+pub mod local_models_found;
 pub mod ollama;
 pub mod openai;
 mod openai_batch;
