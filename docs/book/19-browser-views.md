@@ -355,7 +355,7 @@ calc board() -> View:
     return ui.grid([column("Planned", [ui.text("Design navigation")]), column("Done", [ui.text("Create project")])])
 ```
 
-Import `"./std/ui" as ui` in a scaffolded project. A `View` contains an HTML fragment in its `html: String` field.
+Import `"std:ui" as ui`. A `View` contains an HTML fragment in its `html: String` field.
 
 | Function | Result |
 | --- | --- |

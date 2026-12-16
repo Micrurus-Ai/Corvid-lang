@@ -60,7 +60,7 @@ cd board
 corvid serve --dev-sign-in
 ```
 
-Open http://127.0.0.1:8080 and the board is there.
+Open http://127.0.0.1:8080. On the sign-in page, type any name and tick `editor`, and the board is there.
 
 **No API key needed.** New projects run on recorded AI answers until you plug in a real model. When you do, set one key: Corvid calls Claude, OpenAI and Gemini, a local model through Ollama or loaded from a file, and any server that speaks OpenAI's API.
 
