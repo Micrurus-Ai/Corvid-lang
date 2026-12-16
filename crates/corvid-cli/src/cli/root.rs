@@ -75,7 +75,14 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     /// Scaffold a new Corvid project.
+    ///
+    /// `corvid new board` makes a whole application to start from: a
+    /// board of cards with pages, stored data, sign-in and an assistant,
+    /// in one file, ready to serve. Any other name makes a small project
+    /// of that name.
     New {
+        /// The project's name and its folder. The name `board` makes the
+        /// board application.
         name: String,
         /// Start with a web page, a GET route and a rendering test.
         #[arg(long)]
