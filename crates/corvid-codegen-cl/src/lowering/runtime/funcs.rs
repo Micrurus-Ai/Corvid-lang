@@ -364,14 +364,6 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_library_index_failed(index, length)`.
     pub library_index_failed: FuncId,
     pub literal_counter: std::cell::Cell<u64>,
-    /// When true, codegen-level scattered
-    /// `emit_retain` / `emit_release` sites are skipped because the
-    /// dataflow-driven pass in `crate::dup_drop` has already inserted
-    /// the equivalent `IrStmt::Dup` / `IrStmt::Drop` ops into the IR.
-    /// Set from `CORVID_DUP_DROP_PASS` in `lower_file`. Default true
-    /// (pass is active); set to false to fall back to pre-17b-1b.6c
-    /// behavior for A/B debugging.
-    pub dup_drop_enabled: bool,
     pub in_match_operand: std::cell::Cell<bool>,
     pub next_variable: std::cell::Cell<u32>,
     /// `corvid_agent_enter(name)` and `corvid_agent_leave()`: a compiled
