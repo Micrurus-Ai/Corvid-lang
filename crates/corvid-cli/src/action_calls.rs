@@ -200,8 +200,6 @@ pub(crate) enum TextInputRefusal {
     /// A parameter no single text value can carry, such as a record beside
     /// other parameters: send this action JSON.
     Unsupported(String),
-    /// A value that does not read as its type, naming the field.
-    Refused(String),
     /// A value a rule of the program's own refuses: the refusal's body,
     /// with the field, the rule and the author's message, as JSON input
     /// gets it. A form's page shows the message alone.

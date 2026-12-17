@@ -101,7 +101,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             }
             match decode_text_input(endpoint, &given, &types_by_id, "flag", crate::action_calls::Rules { ir: &ir, runtime: None }) {
                 Ok(inputs) => inputs,
-                Err(TextInputRefusal::Unsupported(detail) | TextInputRefusal::Refused(detail)) => {
+                Err(TextInputRefusal::Unsupported(detail)) => {
                     eprintln!("error: {detail}");
                     return Ok(1);
                 }
