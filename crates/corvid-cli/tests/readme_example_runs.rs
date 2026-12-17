@@ -125,8 +125,23 @@ fn the_lead_example_runs_as_the_readme_says_and_answers_what_it_shows() {
     command.args(&serve[1..]).args(["--listen", "127.0.0.1:0"]).stderr(Stdio::piped());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
     let replies: Vec<_> = shown.iter().map(|request| serve_support::request(port, "POST", &request.path, &request.body, &[])).collect();
+    // A ticket opened after one is deleted gets a number of its own. The
+    // example once numbered a ticket by counting the rows, so after a
+    // delete the count named a ticket that still existed and the next one
+    // could not be saved (a tester's finding, 2026-12-17).
+    let open = || serve_support::request(port, "POST", &shown[0].path, &shown[0].body, &[]).expect("the request completes");
+    let second = open();
+    assert_eq!(second.0, 200, "{second:?}");
+    let database = rusqlite::Connection::open(dir.path().join("desk.sqlite")).expect("the example's database");
+    let table: String = database
+        .query_row("SELECT name FROM sqlite_master WHERE type = 'table' AND lower(name) LIKE '%ticket%'", [], |row| row.get(0))
+        .expect("the tickets table");
+    database.execute(&format!("DELETE FROM \"{table}\" WHERE id = 1"), []).expect("ticket 1 is deleted");
+    let after_delete = open();
     let _ = child.kill();
     let _ = child.wait();
+    assert_eq!(after_delete.0, 200, "{after_delete:?}");
+    assert!(after_delete.2.as_str().is_some_and(|said| said.starts_with("Ticket 3 ")), "a new number, not one in use: {after_delete:?}");
 
     let (status, _, said) = replies[0].clone().expect("the first request completes");
     assert_eq!((status, &said), (200, &shown[0].reply), "the request the README shows succeeding");
