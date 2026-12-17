@@ -277,14 +277,24 @@ impl Lifter<'_> {
                         _ => return,
                     };
                     let span = expr.span;
-                    // A lambda that captures nothing is written into the loop.
+                    // A lambda is written into the loop; the locals it reads
+                    // from around it are passed to the loop beside it.
+                    let captured: Vec<(LocalId, String, corvid_types::Type)> = match &function.kind {
+                        IrExprKind::Lambda { .. } => free_locals(function).into_iter().map(|(id, (name, ty))| (id, name, ty)).collect(),
+                        _ => Vec::new(),
+                    };
                     let inline = match &function.kind {
-                        IrExprKind::Lambda { params, body } if free_locals(function).is_empty() => Some((params.as_slice(), body.as_ref())),
+                        IrExprKind::Lambda { params, body } => Some(crate::list_transform_loop::Inline { params: params.as_slice(), body: body.as_ref(), captured: &captured }),
                         _ => None,
                     };
                     if let Some((params, body)) = crate::list_transform_loop::written_out(*kind, &receiver.ty, start, &function.ty, &expr.ty, inline, span) {
                         let mut given = vec![std::mem::replace(receiver.as_mut(), nothing(span))];
                         given.append(args);
+                        given.extend(captured.iter().map(|(local_id, name, ty)| IrExpr {
+                            kind: IrExprKind::Local { local_id: *local_id, name: name.clone() },
+                            ty: ty.clone(),
+                            span,
+                        }));
                         let ty = expr.ty.clone();
                         let (def_id, callee_name) = self.add(params, ty.clone(), body, owner, span);
                         expr.kind = Call { kind: IrCallKind::Agent { def_id }, callee_name, args: given };

@@ -15,10 +15,12 @@
 //! that adds to the list it is mapping sees the list as it was. The loop
 //! takes no copy of its own on top of that one.
 //!
-//! A lambda that captures nothing is written into the loop: its parameters
-//! are bound to the item (and `fold`'s running value) and its body stands
-//! where the call would be, so no call is made per item. Any other function
-//! is called through the value passed.
+//! A lambda is written into the loop: its parameters are bound to the item
+//! (and `fold`'s running value) and its body stands where the call would
+//! be, so no call is made per item. The locals it reads from around it are
+//! passed to the loop as parameters of their own, under the same names, so
+//! the body reads them as it did. Any other function is called through the
+//! value passed.
 
 use corvid_ast::{Span, UnaryOp};
 use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrLambdaParam, IrLiteral, IrParam, IrStmt};
@@ -43,15 +45,24 @@ const RESULT: LocalId = LocalId(BASE + 4);
 ///
 /// The parameters are the list, then `fold`'s starting value, then the
 /// function: the order the method's own receiver and arguments come in.
-/// `inline` is the lambda passed, when it captures nothing: its parameters
-/// and body, written into the loop in place of the call.
+/// `inline` is the lambda passed: its parameters and body, written into the
+/// loop in place of the call, and the locals it captures, which become the
+/// loop's last parameters.
+/// A lambda written into the loop.
+pub(crate) struct Inline<'a> {
+    pub params: &'a [IrLambdaParam],
+    pub body: &'a IrExpr,
+    /// The locals the body reads from around it: id, name and type.
+    pub captured: &'a [(LocalId, String, Type)],
+}
+
 pub(crate) fn written_out(
     kind: BuiltinMethodKind,
     receiver: &Type,
     start: Option<&Type>,
     function: &Type,
     result: &Type,
-    inline: Option<(&[IrLambdaParam], &IrExpr)>,
+    inline: Option<Inline<'_>>,
     span: Span,
 ) -> Option<(Vec<IrParam>, IrBlock)> {
     let Type::List(element) = receiver else { return None };
@@ -61,19 +72,19 @@ pub(crate) fn written_out(
     }
     let local = |id: LocalId, name: &str, ty: &Type| IrExpr { kind: IrExprKind::Local { local_id: id, name: name.to_string() }, ty: ty.clone(), span };
     let param = |id: LocalId, name: &str, ty: &Type| IrParam { name: name.to_string(), local_id: id, ty: ty.clone(), refinement: None, span };
-    let inline = inline.filter(|(params, _)| params.len() == takes.len());
+    let inline = inline.filter(|inline| inline.params.len() == takes.len());
     // The function applied to `args`, then `then` built from its value: a
     // lambda written in binds its parameters first; any other is called.
     let applied = |args: Vec<IrExpr>, then: &dyn Fn(IrExpr) -> IrStmt| -> Vec<IrStmt> {
-        let (mut stmts, value) = match inline {
-            Some((params, body)) => {
+        let (mut stmts, value) = match &inline {
+            Some(Inline { params, body, .. }) => {
                 let bind = params
                     .iter()
                     .zip(args)
                     .zip(takes.iter())
                     .map(|((param, value), ty)| IrStmt::Let { local_id: param.local_id, name: param.name.clone(), ty: ty.clone(), value, span })
                     .collect();
-                (bind, body.clone())
+                (bind, (*body).clone())
             }
             None => (
                 Vec::new(),
@@ -138,5 +149,8 @@ pub(crate) fn written_out(
         _ => return None,
     };
     params.push(param(FUNCTION, "function", function));
+    if let Some(inline) = &inline {
+        params.extend(inline.captured.iter().map(|(id, name, ty)| param(*id, name, ty)));
+    }
     Some((params, block(body)))
 }
