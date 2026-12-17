@@ -83,6 +83,24 @@ impl<'ir> Interpreter<'ir> {
             .map_err(|e| InterpError::new(InterpErrorKind::Marshal(e), span))
     }
 
+    /// A prompt's whole answer as a model is shown it, read as
+    /// [`answer_type`]: a typed stream's answer is its list of items, not one
+    /// item. The vote, the adversarial check and escalation each read a
+    /// whole answer this way; [`Self::model_json`] reads one streamed item.
+    pub(super) fn answer_model_json(&self, value: &Value, return_ty: &Type, span: Span) -> Result<serde_json::Value, InterpError> {
+        to_model_json(value, &answer_type(return_ty), &self.types_by_id)
+            .map_err(|e| InterpError::new(InterpErrorKind::Marshal(e), span))
+    }
+
+    /// A prompt's whole answer read from JSON: unwrapped by [`answer_json`]
+    /// and read as [`answer_type`]. A typed stream's answer is
+    /// `{"items": [...]}`, read as its list. Every path that reads a whole
+    /// answer (a reply, a test's override, an ensemble member's, an
+    /// adversarial step's) reads it here.
+    pub(super) fn whole_answer_value(&self, return_ty: &Type, json: serde_json::Value) -> Result<Value, String> {
+        answer_json(return_ty, json).and_then(|json| from_model_json(json, &answer_type(return_ty), &self.types_by_id))
+    }
+
     /// A typed stream's answer as the stream it is (typed prompt streams
     /// TS-2): one chunk per item, in order. The call's cost and tokens ride
     /// the last item, as a streamed answer's ride its final chunk. A
@@ -243,7 +261,7 @@ impl<'ir> Interpreter<'ir> {
         };
 
         let rendered = self.render_prompt_text(prompt, arg_values, span)?;
-        let partial = self.model_json(&result.value, &prompt.return_ty, span)?;
+        let partial = self.answer_model_json(&result.value, &prompt.return_ty, span)?;
         // The continuation text and the upgrade's record are the
         // runtime's, which native code escalates through too (native
         // streamed prompts NS-5b).

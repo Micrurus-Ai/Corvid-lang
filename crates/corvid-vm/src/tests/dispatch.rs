@@ -1512,6 +1512,58 @@ agent run(q: String) -> String:
     assert_eq!(first, second);
 }
 
+/// A prompt that streams typed items and declares an ensemble: each
+/// member's whole answer is the list of items, the vote picks the list
+/// the most members gave, and the loop reads it item by item. The vote
+/// read each answer as one item, and failed with "the value is List
+/// where its type says Step" (#856).
+#[tokio::test]
+async fn a_streamed_ensemble_of_typed_items_votes_on_whole_answers() {
+    let src = r#"
+type Step:
+    text: String
+
+model a:
+    capability: basic
+
+model b:
+    capability: standard
+
+model c:
+    capability: expert
+
+prompt plan(goal: String) -> Stream<Step>:
+    ensemble [a, b, c] vote majority
+    """Plan {goal}"""
+
+agent run(goal: String) -> String:
+    out = ""
+    for step in plan(goal):
+        out = out + step.text
+    return out
+"#;
+    let ir = ir_of(src);
+    let agreed = json!({ "items": [{ "text": "pack" }, { "text": ", go" }] });
+    let rt = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("a").reply("plan", agreed.clone())))
+        .llm(Arc::new(MockAdapter::new("b").reply("plan", agreed)))
+        .llm(Arc::new(MockAdapter::new("c").reply("plan", json!({ "items": [{ "text": "stay" }] }))))
+        .model(RegisteredModel::new("a").capability("basic"))
+        .model(RegisteredModel::new("b").capability("standard"))
+        .model(RegisteredModel::new("c").capability("expert"))
+        .default_model("a")
+        .build();
+
+    let value = run_agent(&ir, "run", vec![Value::String(Arc::from("a trip"))], &rt).await.expect("the vote's answer streams");
+    // The items carry the vote's confidence (two of three agreed), as an
+    // ensemble's answer does, so the text built from them carries it too.
+    let text = match value {
+        Value::Grounded(grounded) => grounded.inner.get(),
+        other => other,
+    };
+    assert_eq!(text, Value::String(Arc::from("pack, go")), "the two agreeing members' list, item by item");
+}
+
 #[tokio::test]
 async fn ensemble_dispatch_uses_majority_winner_and_emits_vote() {
     let src = r#"

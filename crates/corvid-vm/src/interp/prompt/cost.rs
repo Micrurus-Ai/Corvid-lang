@@ -312,8 +312,7 @@ impl<'ir> Interpreter<'ir> {
                 })
                 .await?;
             if let StepAction::Override(val) = action {
-                let result_ty = &super::answer_type(&prompt.return_ty);
-                let value = super::answer_json(&prompt.return_ty, val).and_then(|val| super::from_model_json(val, result_ty, &self.types_by_id)).map_err(|e| {
+                let value = self.whole_answer_value(&prompt.return_ty, val).map_err(|e| {
                     InterpError::new(
                         InterpErrorKind::Marshal(format!("prompt `{callee_name}` override: {e}")),
                         span,
@@ -322,7 +321,7 @@ impl<'ir> Interpreter<'ir> {
                 let confidence =
                     super::super::effect_compose::prompt_effective_confidence(prompt, &value);
                 let tokens = super::super::effect_compose::estimate_tokens(
-                    &self.model_json(&value, result_ty, span)?.to_string(),
+                    &self.answer_model_json(&value, &prompt.return_ty, span)?.to_string(),
                 );
                 let model_name = selected_model
                     .clone()
@@ -352,8 +351,6 @@ impl<'ir> Interpreter<'ir> {
                 });
             }
         }
-
-        let result_ty = &super::answer_type(&prompt.return_ty);
 
         let output_schema = crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id);
         let sampling = self.resolve_sampling(prompt, selected_model.as_deref().unwrap_or(""));
@@ -430,7 +427,7 @@ impl<'ir> Interpreter<'ir> {
                 })
                 .await?;
             if let StepAction::Override(val) = action {
-                let value = super::answer_json(&prompt.return_ty, val).and_then(|val| super::from_model_json(val, result_ty, &self.types_by_id)).map_err(|e| {
+                let value = self.whole_answer_value(&prompt.return_ty, val).map_err(|e| {
                     InterpError::new(
                         InterpErrorKind::Marshal(format!("prompt `{callee_name}` override: {e}")),
                         span,
@@ -439,7 +436,7 @@ impl<'ir> Interpreter<'ir> {
                 let confidence =
                     super::super::effect_compose::prompt_effective_confidence(prompt, &value);
                 let tokens = super::super::effect_compose::estimate_tokens(
-                    &self.model_json(&value, result_ty, span)?.to_string(),
+                    &self.answer_model_json(&value, &prompt.return_ty, span)?.to_string(),
                 );
                 let cost = self.prompt_call_cost(
                     prompt,
