@@ -8,10 +8,11 @@ Corvid is built by more than one session at a time: one on Windows (called **Des
 
 ## Before you start anything
 
-1. **Look.** Open pull requests (`gh pr list`), and issues that carry a claim (`gh issue list --label "claimed: desktop"`, `--label "claimed: mac"`). If what you are about to do is there, it is taken.
-2. **Claim.** Find the issue for the work, or open one that says in a sentence what will be built. Put your label on it: `claimed: desktop` or `claimed: mac`. An outside contributor says so in a comment on the issue instead.
-3. **Open the pull request early**, as a draft, once the branch has a first commit. Its title says what it delivers. A branch nobody can see is work nobody knows about.
-4. **If it touches the other session's area or a shared file** (both listed below), send that session a message first, saying which files, and wait for its answer when the change is more than a line.
+1. **Check the nightly once per session.** Run `gh run list --workflow release.yml --event schedule --status completed --limit 1 --json databaseId,createdAt,conclusion,url`. If it failed or was cancelled, open the run URL and check for an existing issue before reporting the failed jobs and run link to the release owner. A successful reporting job alone does not mean a release was published. An empty result or a failed lookup means the status is unknown.
+2. **Look.** Open pull requests (`gh pr list`), and issues that carry a claim (`gh issue list --label "claimed: desktop"`, `--label "claimed: mac"`). If what you are about to do is there, it is taken.
+3. **Claim.** Find the issue for the work, or open one that says in a sentence what will be built. Put your label on it: `claimed: desktop` or `claimed: mac`. An outside contributor says so in a comment on the issue instead.
+4. **Open the pull request early**, as a draft, once the branch has a first commit. Its title says what it delivers. A branch nobody can see is work nobody knows about.
+5. **If it touches the other session's area or a shared file** (both listed below), send that session a message first, saying which files, and wait for its answer when the change is more than a line.
 
 When the work merges, the pull request closes the issue (`Closes #N`). When you stop without finishing, take your label off and say on the issue where it stands, so someone else can pick it up.
 
