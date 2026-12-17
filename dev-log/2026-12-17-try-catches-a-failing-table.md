@@ -13,10 +13,9 @@ A table operation's database can fail with an outage (`DatabaseFailed`), which t
 
 ## Tested
 
-- `native_table_reads.rs::a_try_catches_a_failing_read_on_the_interpreter_and_built`: a database never migrated, a `try` around an agent that reads and a `try` around the read itself; the interpreter and the built binary give the same fallbacks, and the binary frees what it made. Before the change it failed: the program was refused natively ("whose failure native code cannot catch yet"). It replaces the test that held that refusal.
+- `native_table_reads.rs::a_try_catches_a_failing_read_on_the_interpreter_and_built`: a database never migrated, a `try` around an agent that reads, a `try` around the read itself, and a `try` around an agent that writes; the interpreter and the built binary give the same fallbacks, and the binary frees what it made. Before the change it failed: the program was refused natively ("whose failure native code cannot catch yet"). It replaces the test that held that refusal.
 - `native_table_reads.rs` 6, `native_table_writes.rs` 4 (every write is now hoisted and tested), `corvid-codegen-cl --lib` 71, `corvid-types` table tests 29, the parity suite 372, native ability 57, the corpus (diverges only on the deliberate fixture). macOS, cargo 1.98, SQLite.
 
 ## Not tested
 
 - Postgres, which CI's Postgres job runs.
-- A `try` around a write whose database fails: the write path is hoisted by the same arm as `get`, but no test makes a write fail.

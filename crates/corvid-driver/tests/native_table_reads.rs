@@ -139,17 +139,19 @@ async fn a_row_read_with_get_is_the_same_on_the_interpreter_and_built() {
 }
 
 /// Reads a table whose database was never migrated, so the read fails with
-/// a database outage: a `try` around an agent that reads, and a `try`
-/// around the read itself, each give their fallback.
+/// a database outage: a `try` around an agent that reads, a `try` around
+/// the read itself, and a `try` around an agent that writes, each give
+/// their fallback.
 const READ_UNDER_TRY: &str = "agent shown(id: Int) -> String:\n    return match Shelf.get(id):\n        Some(s) -> s.title\n        None -> \"absent\"\n\n\
 agent direct(id: Int) -> String:\n    found = try Shelf.get(id) else None\n    return match found:\n        Some(s) -> s.title\n        None -> \"nothing read\"\n\n\
-agent main() -> String:\n    return (try shown(1) else \"the shelf could not be read\") + \" | \" + direct(2)\n";
+agent put() -> String:\n    return match Shelf.insert(Shelf(9, \"Maps\", true, None, [], 1.00)):\n        Ok(kept) -> kept.title\n        Err(_) -> \"conflict\"\n\n\
+agent main() -> String:\n    return (try shown(1) else \"the shelf could not be read\") + \" | \" + direct(2) + \" | \" + (try put() else \"the shelf could not be written\")\n";
 
 /// A database that fails is an outage a `try` catches, on the interpreter
 /// and in a built binary alike, and the binary frees what it made.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_try_catches_a_failing_read_on_the_interpreter_and_built() {
-    let expected = "the shelf could not be read | nothing read";
+    let expected = "the shelf could not be read | nothing read | the shelf could not be written";
     let program = |database: &TestDatabase| shelf(&database.settings(), READ_UNDER_TRY);
     for interpreter_db in TestDatabase::every_engine().await {
         let label = interpreter_db.label();
