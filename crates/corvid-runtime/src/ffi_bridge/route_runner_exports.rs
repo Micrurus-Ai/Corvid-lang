@@ -151,11 +151,6 @@ pub(super) struct Request {
 }
 
 impl Request {
-    /// `METHOD /path`, the route the request was matched to.
-    fn label(&self) -> &str {
-        &self.table.routes[self.route].route
-    }
-
     /// The action the request calls, when its entry is one.
     pub(super) fn action_entry(&self) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.table.routes[self.route].action.as_ref()
