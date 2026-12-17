@@ -851,6 +851,11 @@ pub enum TypeErrorKind {
         inferred: String,
         reason: String,
     },
+
+    /// A `mock` names something a mock cannot replace. A mock replaces a
+    /// tool or a prompt, declared in the test's file or imported by name
+    /// with `use`. `target` is the name written; `what` says what it is.
+    NotAMockTarget { target: String, what: String },
 }
 
 /// The smallest `identity` block that compiles, and how to try it with no
@@ -1053,6 +1058,7 @@ impl TypeErrorKind {
             Self::AdversarialStageParamType { .. } => "E0235",
             Self::AdversarialStageReturnType { .. } => "E0236",
             Self::AdversarialAdjudicatorMissingContradictionField { .. } => "E0915",
+            Self::NotAMockTarget { .. } => "E0916",
             Self::ReplayTraceNotATraceId { .. } => "E0116",
             Self::ReplayArmTypeMismatch { .. } => "E0117",
             Self::NonScalarInExternC { .. } => "E0237",
@@ -1758,6 +1764,7 @@ impl TypeErrorKind {
                     "extern \"c\" agent `{agent}` declares {declared} in {position}, but the compiler inferred {inferred}: {reason}"
                 )
             }
+            Self::NotAMockTarget { target, what } => format!("a mock cannot replace `{target}`: {what}"),
         }
     }
 
@@ -2372,6 +2379,9 @@ impl TypeErrorKind {
             ),
             Self::ConnectorConfigInvalid { .. } => Some(
                 "`base_url` must be an absolute `http(s)://` URL; `timeout: <n>s` (1 to 3600) and `redirects: never | same_host | allowed_hosts` are required; each operation path must start with `/` and its `{placeholders}` must name declared parameters; reliability values (`retry`, `rate_limit`, `circuit_breaker`) must be non-zero.".into(),
+            ),
+            Self::NotAMockTarget { .. } => Some(
+                "a mock replaces a tool or a prompt: one declared in this file, or one imported by name with `use`, as in `import \"./ai\" use lookup` and then `mock lookup(...)`".into(),
             ),
         }
     }

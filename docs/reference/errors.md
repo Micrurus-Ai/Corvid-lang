@@ -29,6 +29,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0059` | `ParseErrorKind::BlockInMatchArm` | A match arm whose body is an indented block of statements. |
 | `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. |
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. |
+| `E0062` | `ParseErrorKind::MockOfModuleMember` | A `mock` that names a tool or prompt through a module imported whole, `mock ai.lookup(...)`. Not built yet: the name is imported with `use` and the mock names it. `module` and `member` are the two halves written. |
 
 ## E01xx: Effects, approval and secrets
 
@@ -281,6 +282,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0913` | `TypeErrorKind::RouteGuardNotBool` | A `route:` arm's guard expression is not a Bool. |
 | `E0914` | `TypeErrorKind::ModelOutputFormatMismatch` | A prompt routed to a model whose declared output format cannot produce the prompt's return type. |
 | `E0915` | `TypeErrorKind::AdversarialAdjudicatorMissingContradictionField` | The `adjudicate` stage's return type is not a struct, or the struct it returns has no `contradiction: Bool` field. The runtime reads this field to decide whether to emit `TraceEvent::AdversarialContradiction`. |
+| `E0916` | `TypeErrorKind::NotAMockTarget` | A `mock` names something a mock cannot replace. A mock replaces a tool or a prompt, declared in the test's file or imported by name with `use`. `target` is the name written; `what` says what it is. |
 
 ## E10xx: Builds and targets
 

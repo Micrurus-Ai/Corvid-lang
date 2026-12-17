@@ -26,6 +26,7 @@ mod comparison_literals;
 mod passwords;
 mod signatures;
 mod parameter_refinements;
+mod mock_targets;
 
 fn check(src: &str) -> Checked {
     let tokens = lex(src).expect("lex failed");
