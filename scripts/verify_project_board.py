@@ -99,7 +99,8 @@ def trial(cli, browser, root, renamed):
 
         missing = {"card": 999, "to": {"variant": "Done", "fields": []}, "position": 4, "revision": 1}
         status, result = request(url + path, editor, missing)
-        assert status == 200 and result["tag"] == "err" and "Deleted" in json.dumps(result), result
+        # An action that returns its error answers 409 for a conflict.
+        assert status == 409 and result["tag"] == "err" and "Deleted" in json.dumps(result), result
         assert request(url + path, editor, dict(missing, card=1, position=501))[0] == 400
 
         def propose(revision, to="Done", position=4):
@@ -168,8 +169,9 @@ def trial(cli, browser, root, renamed):
 
             with stale.expect_response(lambda r: r.url == url + path) as conflict:
                 stale_button.press("Enter")
-            assert conflict.value.ok and conflict.value.json()["tag"] == "err"
-            expect(stale.locator("#move-outcome")).to_contain_text("Move refused")
+            assert conflict.value.status == 409 and conflict.value.json()["tag"] == "err"
+            # The page says why, from the action's error.
+            expect(stale.locator("#move-outcome")).to_contain_text("Move refused: Changed")
             assert row()[3] == original_revision + 1
             stale.close()
 
