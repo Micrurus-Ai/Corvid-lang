@@ -176,7 +176,10 @@ Settled with the session that owns native code, modelled on `corvid_runtime_call
 - **An internal compiler error, never a failure a program can catch:** a table number no table has, or an operation before registration.
 - **Refused by name, by the compiler** (`corvid_ir::table_not_native`, the rule): a grounded table, and a column holding a `Secret`, an `Embedding` or a `Grounded` value anywhere inside it. `corvid_register_tables` refuses what it can see of the same as an internal compiler error: a grounded table, a sealed column and an embedding. A built program carries no types, so a `Grounded` value inside a column is the compiler's alone to see. `Uncertain` in a column is refused by the checker for every program.
 
-**Built:** registration and `get` (2026-12-17). The writes, queries and aggregates follow in the same shape.
+- **Field rules on `add`.** `add` takes its values one by one and no record is built, on either tier. Each tier's caller holds each value against its field's rule before the call, with the check it uses for every other refined value: the interpreter's `hold_field`, and the code generator's `hold_refinement`, both reading the one `corvid_ast::Refinement` and saying the same sentence. The runtime's `add` takes the values as given.
+- **Around a write**, both tiers go through the same runtime code: the commit names the row by `DeclaredTable::live_key`, and a reversible run records the change with `DeclaredTable::record_write`. Both were moved out of the interpreter for this, with no change in behavior. The proposal had them called inside the runtime's own write functions; they are called by each tier's caller of those functions instead, which keeps one copy without changing the write functions' signatures.
+
+**Built:** registration and `get` (2026-12-17), then `insert`, `add`, `save` and `delete` (the same day). Queries and aggregates follow in the same shape.
 
 ## Three tiers
 
