@@ -1,0 +1,43 @@
+"""Offline checks for the contributor launch command."""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import launch_check
+
+
+class BookRuns(unittest.TestCase):
+    def check(self, source, status):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            book = root / "docs/book"
+            book.mkdir(parents=True)
+            (book / "chapter.md").write_text(source, encoding="utf-8")
+            with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), patch(
+                "subprocess.run", return_value=subprocess.CompletedProcess([], status)
+            ) as run:
+                gate = launch_check.gate_book_runs(root, Path("corvid"))
+                return gate, run
+
+    def test_a_runtime_failure_fails_the_check_and_names_the_example(self):
+        gate, run = self.check("Example\n```corvid\nagent main() -> Int:\n    return 1\n```\n", 1)
+        self.assertFalse(gate.passed)
+        self.assertIn("chapter.md:2", gate.detail)
+        self.assertNotIn("OPENAI_API_KEY", run.call_args.kwargs["env"])
+
+    def test_a_fragment_is_not_a_program(self):
+        gate, run = self.check("```corvid-fragment\nagent main()\n```\n", 0)
+        self.assertFalse(gate.passed)
+        run.assert_not_called()
+
+    def test_each_complete_entry_is_run(self):
+        gate, run = self.check("```corvid\nagent main() -> Int:\n    return 1\n```\n" * 2, 0)
+        self.assertTrue(gate.passed)
+        self.assertEqual(2, run.call_count)
+
+
+if __name__ == "__main__":
+    unittest.main()
