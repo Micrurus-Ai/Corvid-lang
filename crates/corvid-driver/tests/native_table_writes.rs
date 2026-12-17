@@ -20,6 +20,7 @@ fn board(settings: &str, main: &str) -> String {
          table Shelf in board:\n    key shelf: Int\n    title: String\n    tags: List<String>\n\n\
          table Card in board:\n    key id: Int numbered\n    title: String\n    points: Int where between(0, 10)\n    unique title\n\n\
          table Note in board:\n    key id: Int numbered\n    text: String\n\n\
+         table Edit in board:\n    key proposal: String\n    key shelf: Int\n    title: String\n\n\
          agent inserted(row: Shelf) -> String:\n    return match Shelf.insert(row):\n        Ok(stored) -> \"inserted r\" + stored.revision.to_string()\n        Err(Taken(holder)) -> \"taken by \" + holder.title\n\n\
          agent saved(row: Shelf) -> String:\n    return match Shelf.save(row):\n        Ok(stored) -> \"saved r\" + stored.revision.to_string()\n        Err(conflict) -> described(conflict)\n\n\
          agent deleted(row: Shelf) -> String:\n    return match Shelf.delete(row):\n        Ok(gone) -> \"deleted \" + gone.title\n        Err(conflict) -> described(conflict)\n\n\
@@ -35,10 +36,17 @@ const EVERY_WRITE: &str = "agent main() -> String:\n    first = inserted(Shelf(1
 /// with whether it succeeded and what it said on stderr, each on its own
 /// new database of `database`'s engine.
 async fn both_ways(main: &str) -> (Result<String, String>, (bool, String, String)) {
+    both_ways_after(main, "").await
+}
+
+/// [`both_ways`], with `sql` run on each new database after its migration:
+/// rows the program did not write.
+async fn both_ways_after(main: &str, sql: &str) -> (Result<String, String>, (bool, String, String)) {
     let interpreted = {
         let database = TestDatabase::sqlite();
         let source = board(&database.settings(), main);
         database.create_tables(&source).await;
+        run_sql(&database, sql);
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("main.cor");
         std::fs::write(&path, &source).expect("write");
@@ -54,6 +62,7 @@ async fn both_ways(main: &str) -> (Result<String, String>, (bool, String, String
     let database = TestDatabase::sqlite();
     let source = board(&database.settings(), main);
     database.create_tables(&source).await;
+    run_sql(&database, sql);
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("main.cor");
     std::fs::write(&path, &source).expect("write");
@@ -68,6 +77,14 @@ async fn both_ways(main: &str) -> (Result<String, String>, (bool, String, String
     database.finish().await;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (interpreted, (output.status.success(), stdout, String::from_utf8_lossy(&output.stderr).to_string()))
+}
+
+fn run_sql(database: &TestDatabase, sql: &str) {
+    if sql.is_empty() {
+        return;
+    }
+    let TestDatabase::Sqlite { path, .. } = database else { panic!("these tests run on SQLite") };
+    rusqlite::Connection::open(path).expect("open").execute_batch(sql).expect("the rows are written");
 }
 
 fn count(stderr: &str, name: &str) -> i64 {
@@ -97,4 +114,40 @@ async fn a_value_outside_its_rule_is_stopped_before_add_writes_it_on_both() {
     assert!(refused.contains(sentence), "the interpreter said: {refused}");
     assert!(!succeeded, "the built binary stops: printed {printed}");
     assert!(stderr.contains(sentence), "the built binary said: {stderr}");
+}
+
+/// A table keyed by two columns: `get` takes both values, a repeated key
+/// is `Taken`, and a save and a delete are checked on the whole key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_of_two_columns_is_the_same_on_the_interpreter_and_built() {
+    let main = "agent put(row: Edit) -> String:\n    return match Edit.insert(row):\n        Ok(stored) -> \"added \" + stored.proposal + \"/\" + stored.shelf.to_string()\n        Err(Taken(holder)) -> \"taken by \" + holder.title\n\n\
+agent find(proposal: String, shelf: Int) -> String:\n    return match Edit.get(proposal, shelf):\n        Some(edit) -> edit.title + \" r\" + edit.revision.to_string()\n        None -> \"none\"\n\n\
+agent main() -> String:\n    a = put(Edit(\"p1\", 2, \"Persuasion\"))\n    b = put(Edit(\"p1\", 1, \"Odyssey\"))\n    again = put(Edit(\"p1\", 1, \"Other\"))\n    found = find(\"p1\", 1) + \" | \" + find(\"p1\", 2) + \" | \" + find(\"p2\", 1)\n    renamed = match Edit.save(Edit(\"p1\", 1, \"Iliad\", 1)):\n        Ok(saved) -> \"saved r\" + saved.revision.to_string()\n        Err(_) -> \"conflict\"\n    gone = match Edit.delete(Edit(\"p1\", 2, \"Persuasion\", 1)):\n        Ok(row) -> \"deleted \" + row.title\n        Err(_) -> \"kept\"\n    return a + \" | \" + b + \" | \" + again + \" | \" + found + \" | \" + renamed + \" | \" + gone + \" | \" + find(\"p1\", 1) + \" | \" + find(\"p1\", 2)\n";
+    let expected = "added p1/2 | added p1/1 | taken by Odyssey | Odyssey r1 | Persuasion r1 | none | saved r2 | deleted Persuasion | Iliad r2 | none";
+    let (interpreted, (succeeded, printed, stderr)) = both_ways(main).await;
+    assert_eq!(interpreted.as_deref(), Ok(expected), "the interpreter's answer");
+    assert!(succeeded, "stderr={stderr}");
+    assert_eq!(printed, expected, "the built binary's answer");
+    assert_eq!(count(&stderr, "ALLOCS"), count(&stderr, "RELEASES"), "{stderr}");
+}
+
+/// A row stored before its field's rule was tightened, here written with
+/// plain SQL, is read on both tiers alike.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_value_that_breaks_its_rule_reads_the_same_both_ways() {
+    let main = "agent main() -> String:\n    return match Card.get(7):\n        Some(card) -> card.title + \" \" + card.points.to_string()\n        None -> \"absent\"\n";
+    let sql = "INSERT INTO \"Card\" (id, title, points, revision) VALUES (7, 'Old', 50, 1);";
+    let (interpreted, (succeeded, printed, stderr)) = both_ways_after(main, sql).await;
+    match &interpreted {
+        Ok(answer) => {
+            assert!(succeeded, "the interpreter answered {answer}, the built binary stopped: {stderr}");
+            assert_eq!(&printed, answer, "the built binary's answer");
+        }
+        Err(refused) => {
+            assert!(!succeeded, "the interpreter refused ({refused}), the built binary printed {printed}");
+            let sentence = refused.split("] ").last().unwrap_or(refused);
+            assert!(stderr.contains(sentence), "the interpreter said {refused}, the built binary {stderr}");
+        }
+    }
+    eprintln!("both tiers: {interpreted:?}");
 }
