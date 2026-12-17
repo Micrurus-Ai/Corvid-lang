@@ -1095,6 +1095,7 @@ const SHARES: &str = r#"identity users:
         tenant: fixed("public")
     roles:
         editor: "board.edit"
+        viewer: "board.read"
 
 type Split:
     people: Int
@@ -1106,6 +1107,9 @@ action spend(amount: Int) -> Result<Int, String> requires authenticated:
 
 action share(among: Int) -> Int requires authenticated:
     return 10 / among
+
+action settle(amount: Int) -> Int requires permission("board.edit"):
+    return amount
 
 traces: none
 
@@ -1150,6 +1154,9 @@ fn a_browser_is_answered_alike_by_both_servers() {
     ];
     let script = vec![("Accept".to_string(), "*/*".to_string())];
     let signed_in = |headers: &[(String, String)]| [headers, &ana[..]].concat();
+    // Signed in, with a role that does not grant what `settle` needs.
+    let vic = serve_support::seed_actor(&data, "vic", "viewer");
+    let without_the_permission = [&browser[..], &vic[..]].concat();
     let elsewhere = vec![browser[0].clone(), ("Referer".to_string(), "http://elsewhere.example/steal".to_string())];
 
     // What is asked, then the status, where the answer sends the browser,
@@ -1172,10 +1179,13 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login\""]),
         // A form posted to an action.
         ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
-        ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>spend returned an error</h1>", "too much &lt;for now&gt;"]),
-        ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>share did not run</h1>"]),
-        ("an action's form it refuses", "POST", "/actions/spend", FORM, "amount=many", signed_in(&browser), 400, None, &["<h1>spend did not run</h1>", "`amount`"]),
-        ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>spend did not run</h1>"]),
+        ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
+        ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>Share did not run</h1>"]),
+        ("an action's form it refuses", "POST", "/actions/spend", FORM, "amount=many", signed_in(&browser), 400, None, &["<h1>Spend: one thing to fix</h1>", "<p>Amount"]),
+        ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>Sign in to continue</h1>", "Spend needs you to be signed in."]),
+        // The page names the permission the action needs, which both
+        // servers read from the action's `requires`.
+        ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission `board.edit`, which your account does not have."]),
         // Successes that are not an action's form are untouched.
         ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),
         ("a link to a route that answers", "GET", "/each/4", JSON, "", browser.clone(), 200, None, &["25"]),
@@ -1268,6 +1278,50 @@ fn a_built_server_gives_a_page_the_look_corvid_serve_gives_it() {
     }
     let own = request(&built_addr, "GET", "/own");
     assert!(!own.body.contains(&link), "a page with its own styling keeps it: {own:?}");
+}
+
+const UI_PAGES: &str = r#"import "std:ui" as ui
+
+traces: none
+
+server pages:
+    route GET "/plain" -> html:
+        return ui.page("Plain", [ui.h1("Plain"), ui.paragraph([ui.text("No styling "), ui.text("was written.")])])
+
+    route GET "/own" -> html:
+        return ui.styled_page("en", "Own", "body { color: rebeccapurple }", [ui.text("The author's look.")])
+
+    route GET "/none" -> html:
+        return ui.styled_page("en", "None", "", [ui.text("No look at all.")])
+"#;
+
+/// A page written with Corvid's own interface library, `std:ui`, is built
+/// into a server and answered exactly as `corvid serve` answers it: the
+/// same status, type and page, with Corvid's look or the author's own.
+#[test]
+fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), UI_PAGES);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    for (path, words) in [
+        ("/plain", vec!["<h1>Plain</h1>", "No styling ", "was written."]),
+        ("/own", vec!["rebeccapurple", "The author's look."]),
+        ("/none", vec!["No look at all."]),
+    ] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!(served.status, 200, "{path}: `corvid serve` gave {served:?}");
+        for word in words {
+            assert!(served.body.contains(word), "{path}: `corvid serve` does not say `{word}`: {served:?}");
+        }
+        assert_eq!(
+            (built.status, &built.content_type, &built.body),
+            (served.status, &served.content_type, &served.body),
+            "{path}: the built server answers as `corvid serve` does"
+        );
+    }
 }
 
 /// What `corvid serve` does for an action and a built server does not yet

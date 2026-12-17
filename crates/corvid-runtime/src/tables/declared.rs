@@ -98,6 +98,51 @@ impl DeclaredTable {
     }
 }
 
+impl DeclaredTable {
+    /// Record a write in a reversible run's change log. `before` is the
+    /// row's public JSON as it was (`None` for an insert); `stored` is
+    /// the row the write left, or for a delete the row deleted. The one
+    /// place a write is recorded, whichever tier made it.
+    ///
+    /// A table with a sealed column is never recorded: its rows' public
+    /// form hides the secret, so restoring from it would write the
+    /// redaction over the real value. A change to one leaves the log
+    /// unrestorable.
+    pub fn record_write(
+        &self,
+        log: &crate::change_log::ChangeLog,
+        kind: crate::change_log::ChangeKind,
+        before: Option<serde_json::Value>,
+        stored: &serde_json::Value,
+    ) -> Result<(), String> {
+        if self.kinds.iter().any(|kind| matches!(kind, ColumnKind::Sealed)) {
+            log.mark_unrestorable(format!("table `{}` has `Secret` columns, which undo cannot restore", self.name));
+            return Ok(());
+        }
+        let after = stored
+            .get(corvid_ast::TableDecl::REVISION_FIELD)
+            .and_then(serde_json::Value::as_i64)
+            .ok_or_else(|| format!("a `{}` row has no revision", self.name))?;
+        let key = serde_json::from_str(&self.live_key(stored)?).map_err(|e| e.to_string())?;
+        log.record(crate::change_log::RowChange {
+            database: self.database.name.clone(),
+            table: self.name.clone(),
+            key,
+            kind,
+            before,
+            after,
+        });
+        Ok(())
+    }
+
+    /// The key a live subscription, a commit and a change log name a row
+    /// of this table by, from the row's public JSON
+    /// ([`super::live::live_key_text`]).
+    pub fn live_key(&self, row: &serde_json::Value) -> Result<String, String> {
+        super::live::live_key_of(row, &self.keys).ok_or_else(|| format!("a `{}` row lacks one of its key fields {:?}", self.name, self.keys))
+    }
+}
+
 /// How each of a record's fields is stored as a column, in declaration
 /// order.
 pub fn column_kinds(record: &IrType) -> Vec<ColumnKind> {

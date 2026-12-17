@@ -70,9 +70,10 @@ A refused value from a request is answered `400`, naming the field.
 
 ## What is not built yet
 
-- A native build (`corvid build`) checks `between` and `len_between`. It
-  refuses, by name, to build a program that uses `not_blank` or a calc
-  of your own; run such a program with `corvid run` or `corvid serve`.
+- A native build (`corvid build`) checks `between`, `len_between` and
+  `not_blank`, with the same sentence as `corvid run`. It refuses, by
+  name, to build a program that uses a calc of your own; run such a
+  program with `corvid run` or `corvid serve`.
 - A calc of your own is still being built place by place. The
   [types chapter](../book/05-types.md#a-calc-as-the-rule) lists where a
   value held by one cannot go yet. Where it cannot, the program is
