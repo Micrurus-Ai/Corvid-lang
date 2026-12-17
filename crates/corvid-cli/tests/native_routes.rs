@@ -768,6 +768,77 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
     assert_eq!(sse_events(&feed.body).first().map(|(_, data)| data.clone()), Some(serde_json::json!("hello ana")), "{feed:?}");
 }
 
+/// A program whose open routes ask who is signed in, if anyone.
+const FRONT_DOOR: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+traces: none
+
+server front:
+    route GET "/" -> json String requires anyone:
+        return match actor:
+            Some(person) -> "signed in as " + person.id
+            None -> "nobody"
+
+    route POST "/wave" -> json String requires anyone:
+        return match actor:
+            Some(person) -> "wave from " + person.id
+            None -> "wave from nobody"
+"#;
+
+/// On a route that lets anyone in, `actor` says who is signed in, if
+/// anyone, on both servers: nobody, a signed-in person, and a signed-in
+/// person whose changing request carries no CSRF token, which both refuse.
+#[test]
+fn a_built_server_tells_an_open_route_who_is_signed_in_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), FRONT_DOOR);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let ana_without_csrf: Vec<(String, String)> = ana.iter().filter(|(name, _)| name != "X-CSRF-Token").cloned().collect();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    let nobody: Vec<(String, String)> = Vec::new();
+    let cases: [(&str, &str, &[(String, String)], u16, Option<&str>); 5] = [
+        ("GET", "/", &nobody, 200, Some("nobody")),
+        ("GET", "/", &ana, 200, Some("signed in as ana")),
+        ("POST", "/wave", &nobody, 200, Some("wave from nobody")),
+        ("POST", "/wave", &ana, 200, Some("wave from ana")),
+        ("POST", "/wave", &ana_without_csrf, 403, None),
+    ];
+    for (method, path, headers, status, said) in cases {
+        let served = send_as(&served_addr, method, path, "", headers);
+        let built = send_as(&built_addr, method, path, "", headers);
+        assert_eq!(served.status, status, "`corvid serve` on {method} {path}: {served:?}");
+        assert_eq!(built.status, served.status, "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        if let Some(said) = said {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&built.body).ok(), Some(serde_json::json!(said)), "{method} {path}: {built:?}");
+        }
+    }
+}
+
+/// A program that signs nobody in serves its open routes to everyone, and
+/// its built server starts without a session store, as `corvid serve`
+/// does: there is no session to read.
+#[test]
+fn a_built_server_that_signs_nobody_in_lets_everyone_through_its_open_routes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), "traces: none\n\nserver open:\n    route GET \"/\" -> json String requires anyone:\n        return \"hello\"\n");
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_built_server, built_addr) = start_built_with::<&str>(dir.path(), &[]);
+    let answer = request(&built_addr, "GET", "/");
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&answer.body).ok(), Some(serde_json::json!("hello")), "{answer:?}");
+}
+
 #[test]
 fn a_built_server_with_signed_in_routes_refuses_to_start_without_its_session_store() {
     let dir = tempfile::tempdir().expect("tempdir");
