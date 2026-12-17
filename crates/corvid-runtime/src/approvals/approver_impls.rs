@@ -22,6 +22,23 @@ use futures::future::BoxFuture;
 
 use crate::errors::RuntimeError;
 
+tokio::task_local! {
+    static DECLARED_RISK: String;
+}
+
+/// The active action's display text. A helper can be called under
+/// different policies, even concurrently with the same arguments.
+pub fn declared_risk() -> Option<String> {
+    DECLARED_RISK.try_with(Clone::clone).ok()
+}
+
+pub async fn with_declared_risk<F: std::future::Future>(risk: Option<String>, body: F) -> F::Output {
+    match risk {
+        Some(risk) => DECLARED_RISK.scope(risk, body).await,
+        None => body.await,
+    }
+}
+
 use super::{
     emit_wait_profile, ApprovalDecision, ApprovalRequest, Approver, BENCH_APPROVAL_WAIT_NS,
 };
@@ -85,7 +102,10 @@ impl Approver for StdinApprover {
         Box::pin(async move {
             // Run the blocking IO on a Tokio blocking thread so we don't
             // park the async runtime while waiting on the user.
-            let card = req.card();
+            let mut card = req.card();
+            if let Some(risk) = declared_risk() {
+                card.risk = super::ApprovalRisk::Declared(risk);
+            }
             let decision = tokio::task::spawn_blocking(move || -> Result<ApprovalDecision, RuntimeError> {
                 let stdout = std::io::stdout();
                 let mut handle = stdout.lock();
