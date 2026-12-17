@@ -57,6 +57,16 @@ pub fn scaffold_new_in(parent: &Path, name: &str) -> anyhow::Result<PathBuf> {
         anyhow::bail!("directory `{}` already exists", root.display());
     }
     std::fs::create_dir_all(root.join("src"))?;
+    // A model Ollama has on this computer is named in the new project's
+    // file, so questions nobody recorded are answered by it. Finding one
+    // only writes a line the developer reads; with none, the line is
+    // there as a comment.
+    let unrecorded = match corvid_runtime::llm::local_models_found::first_local_model() {
+        Some(model) => format!(
+            "# A question with no recorded answer is asked of this model, which Ollama\n# runs on this computer with no key. Remove the line to answer from\n# recordings only.\nunrecorded = \"{model}\"\n"
+        ),
+        None => "# To answer questions nobody recorded with a model on this computer (through\n# Ollama, with no key), uncomment this line and name a model Ollama has:\n# unrecorded = \"ollama:llama3.2\"\n".to_string(),
+    };
     std::fs::write(
         root.join("corvid.toml"),
         format!(
@@ -77,7 +87,7 @@ allow = []
 # provider's key (such as ANTHROPIC_API_KEY) to ask a model; record new
 # answers with `corvid run --live --record`.
 answers = "recorded"
-"#
+{unrecorded}"#
         ),
     )?;
     std::fs::write(root.join(".gitignore"), "/target\n__pycache__/\n*.pyc\n")?;

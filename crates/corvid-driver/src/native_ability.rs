@@ -812,6 +812,11 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
         }
+        IrExprKind::BuiltinMethod { kind, receiver, args }
+            if corvid_codegen_cl::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Program) && args.len() == 1 => {
+            scan_expr(receiver, current_return_ty, context)?;
+            scan_expr(&args[0], current_return_ty, context)
+        }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListAppend, receiver, args }
             if args.len() == 1 && corvid_codegen_cl::native_list_append(&receiver.ty, &args[0].ty) => {
             scan_expr(receiver, current_return_ty, context)?;
@@ -1189,6 +1194,17 @@ agent main() -> Int:
         let ir = crate::compile_to_ir(source).expect("an action answering an uncertain value");
         let refusal = native_refusal(&ir, false).expect_err("not native yet");
         assert_eq!(refusal.describe(&ir, source), refusal.reason.to_string());
+    }
+
+    /// `unwrap_or` on a plain `Option` and a plain `Result` is native.
+    #[test]
+    fn unwrap_or_is_native_on_a_plain_option_and_result() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> Int:
+    rows = {"a": [1, 2]}
+    return rows["a"].unwrap_or([]).length() + "7".parse_int().unwrap_or(0)
+"#).expect("a valid program");
+        native_ability(&ir).expect("a lookup with a fallback is native");
     }
 
     /// A named function passed as a value, taking text and returning a

@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod conflict;
+mod declared;
 mod dialect;
 mod embedding_record;
 mod live;
@@ -32,6 +33,7 @@ pub mod exact_columns;
 mod indexes;
 mod migration;
 mod pool;
+mod presence;
 mod postgres;
 mod nearest;
 mod query;
@@ -43,6 +45,7 @@ mod transaction;
 pub(crate) use shared_commits::new_instance_id;
 pub use shared_commits::{listener_name, LISTENER_NAME};
 pub use conflict::WriteConflict;
+pub use declared::{column_kinds, DeclaredDatabase, DeclaredTable};
 pub use live::{apply_live_changes, live_changes, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
 pub use dialect::TableEngine;
@@ -56,6 +59,7 @@ pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, Near
 pub use nearest::{cosine_similarity, rank_nearest};
 pub use schema::{column_kind, create_table_sql, create_table_sql_on, is_sealed_column, untainted, ColumnKind, TableSchema};
 pub use postgres::{connection_config, VerifiedTls};
+pub use presence::TablePresence;
 use recorded::{call_name, json_row, row_json, value_json};
 use schema::{create_table_named, quote};
 
@@ -271,6 +275,30 @@ impl Runtime {
             Ok(_) => Ok(false),
             Err(error) if is_missing_table(&error) => Ok(true),
             Err(error) => Err(named(table, error)),
+        }
+    }
+
+    /// The first column `table` declares that its stored table does not
+    /// have, if any: a column added in the source whose migration was not
+    /// applied. `None` when every declared column is there, and when the
+    /// table itself is missing, which [`Self::table_is_missing`] reports.
+    ///
+    /// A server asks before it listens, as it asks for a missing table: a
+    /// program started ahead of its migration used to answer reads and
+    /// fail the first write with the engine's own words. Reads no row.
+    pub async fn table_lacks_column(&self, table: &TableRef<'_>) -> Result<Option<String>, RuntimeError> {
+        // Each column is asked for through the table's alias. SQLite reads
+        // a bare quoted name it cannot find as a piece of text, and would
+        // answer with no error; a name with its table in front it refuses.
+        let columns: Vec<String> = table.columns.iter().map(|column| format!("stored.{}", quote(column))).collect();
+        let sql = format!("SELECT {} FROM {} AS stored LIMIT 0", columns.join(", "), quote(table.name));
+        match self.table_select_unnamed(table, &sql, &[]).await {
+            Ok(_) => Ok(None),
+            Err(error) if is_missing_table(&error) => Ok(None),
+            Err(error) => match missing_column(&error.to_string(), table.columns) {
+                Some(column) => Ok(Some(column)),
+                None => Err(named(table, error)),
+            },
         }
     }
 
@@ -673,6 +701,27 @@ fn is_missing_table(error: &RuntimeError) -> bool {
     !matches!(error, RuntimeError::DatabaseFailed { .. }) && error.to_string().contains("no such table")
 }
 
+/// The declared column an engine's failure says is not there: SQLite's
+/// `no such column: note`, Postgres's `column "note" does not exist`.
+/// Only a name the table declares is taken, so nothing else in the
+/// engine's text is ever read as one.
+fn missing_column(engine_said: &str, declared: &[String]) -> Option<String> {
+    // The name the engine points at: what follows SQLite's phrase, or what
+    // stands between Postgres's `column` and `does not exist`. The rest of
+    // the text may quote the whole statement, with every column in it.
+    let pointed_at = match engine_said.split_once("no such column:") {
+        Some((_, after)) => after,
+        None => engine_said.split_once("does not exist")?.0.rsplit_once("column")?.1,
+    };
+    let name = pointed_at
+        .split_whitespace()
+        .next()?
+        .rsplit('.')
+        .next()?
+        .trim_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
+    declared.iter().find(|column| column.as_str() == name).cloned()
+}
+
 /// A table operation's failure, with its database named, and a missing
 /// table told the commands that create it.
 fn named(table: &TableRef<'_>, error: RuntimeError) -> RuntimeError {
@@ -686,4 +735,24 @@ fn named(table: &TableRef<'_>, error: RuntimeError) -> RuntimeError {
         text
     };
     RuntimeError::DatabaseFailed { database: table.database.to_string(), message }
+}
+
+#[cfg(test)]
+mod missing_column_tests {
+    use super::missing_column;
+
+    /// The column named is the one the engine points at, never another
+    /// that happens to be in the text, and never a name the table does
+    /// not declare.
+    #[test]
+    fn the_column_an_engine_points_at_is_read_from_its_own_words() {
+        let declared = ["id".to_string(), "subject".to_string(), "note".to_string(), "revision".to_string()];
+        let sqlite = "std.db sqlite error: no such column: stored.note in SELECT stored.\"id\", stored.\"subject\", stored.\"note\" FROM \"Ticket\" AS stored LIMIT 0 at offset 37";
+        assert_eq!(missing_column(sqlite, &declared).as_deref(), Some("note"));
+        let postgres = "db error: ERROR: column stored.note does not exist";
+        assert_eq!(missing_column(postgres, &declared).as_deref(), Some("note"));
+        assert_eq!(missing_column("db error: ERROR: column \"note\" does not exist", &declared).as_deref(), Some("note"));
+        assert_eq!(missing_column("no such column: stored.other", &declared), None);
+        assert_eq!(missing_column("database is locked", &declared), None);
+    }
 }

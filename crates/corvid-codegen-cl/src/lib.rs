@@ -407,10 +407,7 @@ pub fn native_entry_refusal(ir: &IrFile) -> Option<String> {
 
 fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
     if ir.agents.is_empty() {
-        return Err(CodegenError::not_supported(
-            "no agents declared — compiled binaries need an entry agent",
-            span_zero(),
-        ));
+        return Err(CodegenError::no_entry_agent(no_entry_agent_message(&[])));
     }
     if ir.agents.len() == 1 {
         return Ok(&ir.agents[0]);
@@ -418,17 +415,22 @@ fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
     if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
         return Ok(main);
     }
-    Err(CodegenError::not_supported(
+    Err(CodegenError::no_entry_agent(no_entry_agent_message(&ir.own_agent_names())))
+}
+
+/// What a build says when a program has several agents and none is named
+/// `main`. `own` is the program's own agents (`IrFile::own_agent_names`):
+/// the ones a person wrote in its file, never an imported module's or the
+/// compiler's.
+fn no_entry_agent_message(own: &[String]) -> String {
+    if own.is_empty() {
+        "this program has no agent of its own for a built program to start with; write an agent named `main`".to_string()
+    } else {
         format!(
-            "multiple agents declared and none is named `main`; available: {}",
-            ir.agents
-                .iter()
-                .map(|a| a.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        span_zero(),
-    ))
+            "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: {}",
+            own.join(", ")
+        )
+    }
 }
 
 /// Build-time fingerprint of the sources this native backend is built
@@ -478,6 +480,21 @@ pub fn native_stream_item(ty: &corvid_types::Type) -> Option<&corvid_types::Type
 /// Whether `ty` is a stream native code runs ([`native_stream_item`]).
 pub fn native_stream_type(ty: &corvid_types::Type) -> bool {
     native_stream_item(ty).is_some()
+}
+
+/// Whether native code runs `unwrap_or` on this receiver: a plain `Option`
+/// or `Result` native code holds. One that carries sources or is untrusted
+/// (`Grounded<Option<T>>`, `Tainted<...>`) is not such a receiver and is
+/// refused by name.
+pub fn native_unwrap_or(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::{BuiltinMethodKind, Type};
+    match (kind, receiver) {
+        (BuiltinMethodKind::OptionUnwrapOr, Type::Option(_)) => is_native_option_type_for(receiver, question),
+        (BuiltinMethodKind::ResultUnwrapOr, Type::Result(ok, err)) => {
+            is_native_value_type_for(ok, question) && is_native_value_type_for(err, question)
+        }
+        _ => false,
+    }
 }
 
 /// Integer callbacks share one native ABI: environment handle followed by arguments.

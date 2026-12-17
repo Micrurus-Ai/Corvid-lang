@@ -55,14 +55,36 @@ A question with no recorded answer stops the run. The message shows the exact qu
 ```text
 prompt `triage` has no recorded answer for what it asked. It asked:
     Triage this ticket: "the site is down"
-To answer it offline, add this line to `/home/you/desk/answers/triage.jsonl` with the answer you want:
+To answer it offline, add this line to `/home/you/desk/answers/triage.jsonl` after changing its answer. The answer shown is a placeholder (empty text, zero, or the first of each choice):
     {"asked":"Triage this ticket: \"the site is down\"","answer":{"priority":{"fields":[],"tag":"variant","type":"Priority","variant":"Urgent"},"score":0,"summary":"","tags":[]}}
 Or record a model's answer once with `corvid run --live --record`.
 ```
 
-Paste the line, edit the values, and run again. The template uses empty text, zeros, empty lists and the first variant of each sum type. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
+Paste the line, edit the values, and run again. The line is a template and not an answer: pasted as it is, it records empty text, zeros and first choices as if a model had said them. When the whole answer is one choice, the message names the choices to pick from. The template uses empty text, zeros, empty lists and the first variant of each sum type. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
 
 The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
+
+## A local model for what nobody recorded
+
+Recorded answers cover the questions someone recorded. For anything else, such as what a person types into a form, name a model on your own computer:
+
+```toml
+[models]
+answers = "recorded"
+unrecorded = "ollama:llama3.2"
+```
+
+A recorded answer is still used first, so tests and a first run stay exact and free. A question with no recorded answer is asked of the model named, through [Ollama](https://ollama.com) running on this computer, with no key. The answer has the prompt's type either way.
+
+- The model is one Ollama has: `ollama:<name>`. A hosted model is not accepted on this line yet, because it would spend money on every new question; the program refuses to start and says so.
+- The line belongs beside `answers = "recorded"`. With `answers = "live"` every question already goes to the model, and the line is refused.
+- Corvid does not look for a model and use it. The name is written in the project's file.
+- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, answers from neither: it asks the model its own configuration names.
+- If Ollama is not running, a question nobody recorded fails as a model that cannot be reached, and `try ... else` catches it like any other.
+
+`corvid new` asks this computer once whether Ollama is running. If it is, the new project's `corvid.toml` carries the line with the first model Ollama lists, and the command says so; if not, the line is there as a comment. The message for a question nobody recorded offers the line too, when a model is running. Finding a model only ever writes or shows a line: nothing is used that the project's file does not name.
+
+Not yet: a model loaded from a file in place of Ollama, and a hosted model on this line.
 
 ### Handling a question nobody recorded
 

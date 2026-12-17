@@ -7,7 +7,7 @@
 use crate::Type;
 
 /// How a field's values are stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ColumnKind {
     Integer,
     Real,

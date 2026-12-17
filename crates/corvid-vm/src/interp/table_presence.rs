@@ -1,47 +1,26 @@
 //! Whether a program's declared tables are in their databases.
 //!
-//! A table is declared in source and created by a migration, so a program
-//! can be started against a database its migrations were never applied
-//! to. `corvid serve` asks here before it listens, and refuses to start
-//! with each missing table named, instead of answering its first request
-//! with a failure.
+//! The questions, the answers and the words of a refusal are the
+//! runtime's ([`corvid_runtime::tables::TablePresence`]), so that every
+//! server asks and refuses alike. Here each declared table is described
+//! as the runtime sees it, which takes the program's own types.
 
 use corvid_ir::{IrFile, IrTable};
+pub use corvid_runtime::tables::TablePresence;
+use corvid_runtime::tables::DeclaredTable;
 
-use super::tables::{column_kinds, table_target};
-
-/// What was learned about a program's tables.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TablePresence {
-    /// Each `(table, database)` its database answered for and does not
-    /// hold, in the order given.
-    pub missing: Vec<(String, String)>,
-    /// Each `(database, reason)` that could not be asked. Nothing is known
-    /// about the tables in it.
-    pub unreachable: Vec<(String, String)>,
-}
-
-/// Ask each of `tables`' databases whether it holds the table. A database
-/// that cannot be asked is asked once, and reported with its reason.
+/// Ask each of `tables`' databases whether it holds the table as
+/// declared. A database that cannot be asked is asked once, and reported
+/// with its reason.
 pub async fn table_presence(ir: &IrFile, runtime: &corvid_runtime::Runtime, tables: &[IrTable]) -> TablePresence {
     let mut found = TablePresence::default();
     for table in tables {
-        let database = &table.database.name;
-        if found.unreachable.iter().any(|(unreachable, _)| unreachable == database) {
-            continue;
-        }
-        match is_missing(ir, runtime, table).await {
-            Ok(true) => found.missing.push((table.name.clone(), database.clone())),
-            Ok(false) => {}
-            Err(reason) => found.unreachable.push((database.clone(), reason)),
-        }
+        let declared = ir.types.iter().find(|ty| ty.id == table.def_id).map(|record| DeclaredTable::from_ir(table, record));
+        let target = match &declared {
+            Some(declared) => declared.target(None),
+            None => Err(format!("table `{}` has no record type", table.name)),
+        };
+        found.ask(runtime, &table.name, &table.database.name, target.as_ref().map_err(String::clone)).await;
     }
     found
-}
-
-async fn is_missing(ir: &IrFile, runtime: &corvid_runtime::Runtime, table: &IrTable) -> Result<bool, String> {
-    let record = ir.types.iter().find(|ty| ty.id == table.def_id).ok_or_else(|| format!("table `{}` has no record type", table.name))?;
-    let kinds = column_kinds(record);
-    let target = table_target(table, &kinds, None)?;
-    runtime.table_is_missing(&target).await.map_err(|e| e.to_string())
 }

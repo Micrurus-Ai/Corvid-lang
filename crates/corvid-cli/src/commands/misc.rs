@@ -24,6 +24,14 @@ use crate::routing_report::{
     build_report, render_report as render_routing_report, RoutingReportOptions,
 };
 
+/// The model the project at `root` names for questions nobody recorded,
+/// read from its `corvid.toml` by the function a run reads it with.
+fn named_local_model(root: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("corvid.toml")).ok()?;
+    let config: corvid_types::CorvidConfig = toml::from_str(&text).ok()?;
+    config.models.unrecorded_model().ok().flatten().map(str::to_string)
+}
+
 pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<u8> {
     let root = if with_python_tools {
         corvid_driver::scaffold_new_with_python(name).context("failed to scaffold project")?
@@ -72,6 +80,11 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
             println!("\nIts database and starting cards were not set up: {why}");
         }
         None => println!("created new Corvid project at `{}`", root.display()),
+    }
+    // Say so when the new project names a local model: which model
+    // answers a person is never a thing found out later.
+    if let Some(model) = named_local_model(&root) {
+        println!("\nA local model is running here ({model}). Questions nobody recorded are answered by it: see `unrecorded` in corvid.toml. Recorded answers are still used first.");
     }
     println!("\nNext steps:");
     println!("  cd {name}");
