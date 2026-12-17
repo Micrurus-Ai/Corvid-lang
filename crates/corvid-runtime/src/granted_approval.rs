@@ -10,23 +10,27 @@
 //! to every one of them. Under this approver, anything but the approved
 //! call is refused and remembered, and the server reports that the
 //! request did not run as shown.
+//!
+//! Both servers re-run a held request under it: `corvid serve` through the
+//! interpreter, and a built server's runner through the handler it was
+//! compiled with.
 
-use corvid_runtime::approvals::{ApprovalDecision, ApprovalRequest, Approver};
-use corvid_runtime::RuntimeError;
+use crate::approvals::{ApprovalDecision, ApprovalRequest, Approver};
+use crate::RuntimeError;
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use std::sync::Mutex;
 
 /// What the re-run asked for that the reviewer did not approve.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum NotGranted {
+pub enum NotGranted {
     /// An `approve` with another name or other arguments.
     Other { label: String, arguments: Vec<serde_json::Value> },
     /// The approved call again, after it was already answered once.
     Again,
 }
 
-pub(super) struct GrantedApprover {
+pub struct GrantedApprover {
     label: String,
     arguments: Vec<serde_json::Value>,
     state: Mutex<Grant>,
@@ -40,17 +44,17 @@ struct Grant {
 
 impl GrantedApprover {
     /// Grant the one call `label(arguments)`, as the queue stored it.
-    pub(super) fn new(label: String, arguments: Vec<serde_json::Value>) -> Self {
+    pub fn new(label: String, arguments: Vec<serde_json::Value>) -> Self {
         Self { label, arguments, state: Mutex::new(Grant::default()) }
     }
 
     /// The first thing the re-run asked for that was not granted.
-    pub(super) fn not_granted(&self) -> Option<NotGranted> {
+    pub fn not_granted(&self) -> Option<NotGranted> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).not_granted.clone()
     }
 
     /// Whether the approved call was reached and answered.
-    pub(super) fn used(&self) -> bool {
+    pub fn used(&self) -> bool {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).used
     }
 }

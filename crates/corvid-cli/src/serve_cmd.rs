@@ -60,7 +60,8 @@ mod approvals_page;
 mod approve_reach;
 mod action_runs;
 mod durable_runs;
-mod granted_approval;
+/// The one-call approver a held request re-runs under, the runtime's.
+use corvid_runtime::granted_approval;
 mod begun_decision;
 mod decision_claims;
 mod durable_settings;
