@@ -14,4 +14,4 @@
 
 **Tested.** The new test, and the three existing script tests that read the workflows (66 passed). Every workflow file parses as YAML. Each new action major's release notes were read for breaking changes: `download-artifact@v8` now fails on a digest mismatch, which is stricter, and the one download here is a zipped artifact by name; `setup-python@v7` removed `pip-install`, which no workflow uses; the self-hosted Mac runner is on 2.339.1, above the 2.327.1 the Node 24 actions need.
 
-**Not tested yet.** Whether the merge queue actually runs each long check in full and holds ALLGREEN. The proof is a test pull request whose long check fails on purpose and must be taken out of the queue; that runs after this lands, since the queue reads the workflows from main.
+**Not tested yet.** Whether the merge queue actually runs each long check in full and holds ALLGREEN. The merge queue runs the workflows of the commit it tests, so this pull request's own pass through the queue is the first proof that the long checks run there in full. The second proof is a test pull request whose long check fails on purpose and must be taken out of the queue.
