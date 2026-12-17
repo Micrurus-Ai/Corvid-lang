@@ -110,8 +110,12 @@ pub enum Command {
         format: GraphFormat,
     },
     /// Format Corvid source files. Defaults to project sources and tests.
+    ///
+    /// The files are rewritten in place. To see what would change and
+    /// change nothing, add `--check`: it lists the files and fails when
+    /// there are any.
     Fmt {
-        /// Report files that need formatting and leave them untouched.
+        /// List the files that need formatting and leave them untouched.
         #[arg(long)]
         check: bool,
         files: Vec<PathBuf>,
