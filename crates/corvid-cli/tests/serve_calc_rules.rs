@@ -151,6 +151,8 @@ fn an_actions_input_is_held_to_its_rules() {
     assert_eq!(status, 400, "{refused}");
     assert_eq!((refused["error"].as_str(), refused["field"].as_str(), refused["rule"].as_str()), (Some("invalid_input"), Some("Order.sku"), Some("valid_sku")), "{refused}");
     assert_eq!(refused["message"], "Use the format SKU-123456", "{refused}");
+    // No place in the source: the value came from a call, which has none.
+    assert!(refused["detail"].as_str().is_some_and(|detail| detail.starts_with("`Order.sku`")), "{refused}");
 
     // One of several parameters.
     let (status, _, answer) = call("label", json!({"sku": "A", "order": good}));
@@ -165,6 +167,7 @@ fn an_actions_input_is_held_to_its_rules() {
     let (status, _, refused) = form("sku=bad&pairs=2");
     assert_eq!(status, 400, "{refused}");
     assert!(refused["detail"].as_str().is_some_and(|detail| detail.contains("Use the format SKU-123456")), "{refused}");
+    assert!(!refused.to_string().contains("[0..0]"), "{refused}");
 }
 
 /// `corvid act` holds the input before it runs the action.
@@ -181,4 +184,5 @@ fn corvid_act_refuses_an_input_a_rule_refuses() {
     assert!(ok && said.contains("SKU-123456"), "{said}");
     let (ok, said) = act(r#"{"sku": "bad", "pairs": 2}"#);
     assert!(!ok && said.contains("Use the format SKU-123456") && said.contains("Order.sku"), "{said}");
+    assert!(!said.contains("[0..0]"), "a person reading the terminal is shown no place in the source: {said}");
 }
