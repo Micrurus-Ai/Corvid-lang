@@ -66,8 +66,9 @@ corvid run
 
 The run stops and shows the question it has no recorded answer for, with a line to paste that answers it. It never guesses an answer or quietly calls a model. You have two ways forward:
 
-- paste that line into `answers/summarize.jsonl` and write the answer you want in it (the [recorded answers reference](../reference/recorded-answers.md) has the format for every type); or
-- record a real model's answer, as in Step 3.
+- paste that line into `answers/summarize.jsonl` and write the answer you want in it (the [recorded answers reference](../reference/recorded-answers.md) has the format for every type);
+- record a real model's answer, as in Step 3; or
+- let a model on your own computer answer whatever nobody recorded, with no key: add `unrecorded = "ollama:<name>"` under `[models]` in `corvid.toml`, naming a model [Ollama](https://ollama.com) has. When Ollama is running, the message gives the line with a model's name in it, and `corvid new` writes it into a new project. A recorded answer is still used first. See [a local model for what nobody recorded](../reference/recorded-answers.md#a-local-model-for-what-nobody-recorded).
 
 A running application will meet questions nobody recorded. To keep going instead of stopping, give the call a fallback with `try ... else`: see [handling a question nobody recorded](../reference/recorded-answers.md#handling-a-question-nobody-recorded).
 
@@ -229,4 +230,4 @@ ok: src/main.cor — no errors
 
 The last command typechecks the refund example. To execute it you would also need a registered implementation for the refund tool.
 
-To keep data in a database, continue with [Tables](20-tables.md). To build a browser interface for a Corvid service, continue with [Browser views](19-browser-views.md).
+To build a whole small application next (a page with a form, data that is kept, sign-in, an approval and a test), continue with [Your first application](21-your-first-app.md). For more on keeping data, see [Tables](20-tables.md); for more on pages, [Browser views](19-browser-views.md).

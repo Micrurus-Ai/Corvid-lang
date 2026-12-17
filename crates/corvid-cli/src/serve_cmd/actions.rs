@@ -67,7 +67,15 @@ async fn run_action(
     // `303` to that page on success, or a page naming the refusal.
     if super::browser_form::wants_page(&headers) {
         let base = state.auth_context.as_ref().and_then(|ctx| ctx.public_base_url.as_deref());
-        return super::browser_form::page_answer(answer, &headers, base, &endpoint.name).await;
+        // What the program declares about the action, for the page: the
+        // permissions its `requires` names, and the ways to sign in.
+        let permissions: &[String] =
+            state.ir.actions.iter().find(|declared| declared.name == endpoint.name).map_or(&[], |declared| &declared.policy.permissions);
+        let ways = super::browser_form::ways_to_sign_in(&state);
+        // Whether the person may decide approvals is not passed yet: "Open
+        // approvals" is shown by neither server until both can answer it.
+        let facts = corvid_runtime::browser_answers::ActionFacts { permissions, ways: &ways, may_decide: false };
+        return super::browser_form::page_answer(answer, &headers, base, &endpoint.name, &facts).await;
     }
     answer
 }
@@ -343,7 +351,7 @@ async fn run_with(
     }
     state.runtime.emit_host_event("action", event);
     let route = format!("POST {}", endpoint.path);
-    let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone());
+    let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone(), &args);
     let runtime = match progress {
         Some(progress) => runtime.with_run_progress(progress),
         None => runtime,
@@ -381,6 +389,12 @@ async fn run_with(
     let mut response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
+        // The action ran and refused: the status says so, from the type
+        // it declares it returns, and the body is the value it returned.
+        let declared = state.ir.agents.iter().find(|agent| agent.name == endpoint.agent).map(|agent| &agent.return_ty);
+        if let Some(status) = declared.and_then(corvid_runtime::action_status::of_returned_error).and_then(|status| StatusCode::from_u16(status).ok()) {
+            *response.status_mut() = status;
+        }
     }
     JobRun::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
 }
@@ -418,7 +432,8 @@ fn decode_input(
             given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
             decode_text_input(endpoint, &given, types_by_id, "form", rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
-                TextInputRefusal::Refused(detail) => bad_request("invalid_form", &detail),
+                TextInputRefusal::RefusedFields(refused) => (StatusCode::BAD_REQUEST, Json(refused.body("invalid_form"))).into_response(),
+                TextInputRefusal::RuleRefused(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
             })
         }
         _ => Err(unsupported(refusals::EXPECTED_MEDIA_TYPES)),

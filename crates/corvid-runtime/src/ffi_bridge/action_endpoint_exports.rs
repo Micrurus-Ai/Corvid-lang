@@ -22,9 +22,10 @@
 //!   (`route_policy::enforce_grant`), and its call is recorded as the
 //!   assistant's.
 //! - What a built server does not do yet is refused by name before the
-//!   action runs: a grant that needs the person's confirmation, a run
-//!   receipt (`Prefer: respond-async`), and a page in answer to a browser's
-//!   form.
+//!   action runs: a grant that needs the person's confirmation, and a run
+//!   receipt (`Prefer: respond-async`).
+//! - A browser's form is answered with a page by the server, from this
+//!   answer (`browser_answer_exports`).
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -38,7 +39,7 @@ use serde_json::{json, Value};
 
 use super::route_runner_exports::{
     answer_envelope, answer_policy_refusal, answer_refused, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
-    session_store, stop, text_record, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
+    session_store, stop, field_json, text_record, text_refused_entry, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
 };
 use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 
@@ -46,6 +47,12 @@ use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 /// the activity store. The server keeps it, and ends that entry when it
 /// stops the run from outside.
 pub const ACTIVITY_LINE: &str = "corvid-activity: ";
+
+/// The start of the line on standard error that says the action's answer
+/// is a declared error it returned, followed by the status the server
+/// answers it with (`crate::action_status`). A browser's form is shown the
+/// error instead of being sent back to its page.
+pub const RETURNED_ERROR_LINE: &str = "corvid-returned-error: ";
 
 /// An action, as the runner's table carries it.
 #[derive(Deserialize)]
@@ -64,6 +71,13 @@ pub(super) struct ActionEntry {
     assistants: Option<corvid_ast::AssistantMode>,
 }
 
+impl ActionEntry {
+    /// The action's name, as the source declares it.
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 /// A parameter or field by name, with how it is written as text; `None`
 /// when no single text value can carry its type.
 #[derive(Deserialize)]
@@ -79,8 +93,6 @@ struct CallHead {
     credentials: Credentials,
     #[serde(default)]
     content_type: Option<String>,
-    #[serde(default)]
-    accept: Option<String>,
     /// The `Authorization: Bearer` token the call carries, a person's grant.
     #[serde(default)]
     bearer: Option<String>,
@@ -152,8 +164,7 @@ fn read_line() -> String {
 }
 
 /// Read the call from standard input: the line of its headers, then its
-/// body. What a built server does not answer yet is refused here, by name,
-/// before the caller is checked or the action runs.
+/// body.
 pub(super) fn read_call() -> ActionCall {
     let head: CallHead = serde_json::from_str(read_line().trim()).unwrap_or_else(|error| stop(format!("the call's headers do not read: {error}")));
     let mut body = Vec::new();
@@ -167,11 +178,6 @@ pub(super) fn read_call() -> ActionCall {
         "application/x-www-form-urlencoded" => Media::Form,
         _ => Media::Other,
     };
-    let wants_page = media == Media::Form
-        && head.accept.as_deref().is_some_and(|accept| accept.split(',').any(|part| part.trim().starts_with("text/html")));
-    if wants_page {
-        not_built("page_answers_not_built", "a built server answers an action with JSON; a browser's form is answered with a page under `corvid serve` only for now");
-    }
     ActionCall { head, media, body, grant: None }
 }
 
@@ -270,15 +276,24 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
     };
     let param = entry.params.get(index as usize).unwrap_or_else(|| stop(format!("internal compiler error: `{}` has no input parameter {index}", entry.name)));
     let bits = match INPUT.get_or_init(|| input(entry, call)) {
-        Input::Json(json) if entry.whole => match unsafe { super::typed_json::native_value_from_json_located(json, plan, plan_len, typeinfos) } {
+        Input::Json(json) if entry.whole => match unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) } {
             Ok(bits) => bits,
-            Err(error) => answer_refused(&refusals::whole_input_refused(error.to_json(), &error.message())),
+            Err(error) => answer_refused(&refusals::whole_input_refused_every(&error)),
         },
         Input::Json(json) => {
             let given = json.get(&param.name).unwrap_or(&Value::Null);
-            match unsafe { super::typed_json::native_value_from_json_located(given, plan, plan_len, typeinfos) } {
+            match unsafe { super::typed_json::native_value_from_json_every_refusal(given, plan, plan_len, typeinfos) } {
                 Ok(bits) => bits,
-                Err(error) => answer_refused(&refusals::parameter_refused(&param.name, error.to_json(), &error.message())),
+                // Held, so every parameter is read and every refused one is
+                // answered together when the call begins, as `corvid serve`
+                // answers. The handler is never called, so the placeholder
+                // is never read.
+                Err(error) => {
+                    let mut refused = REFUSED.lock().unwrap();
+                    let (_, every) = refused.get_or_insert_with(|| (refusals::parameter_refused(&param.name, error.to_json(), &error.message()), Vec::new()));
+                    every.extend(refusals::refused_under(&param.name, &error));
+                    return 0;
+                }
             }
         }
         Input::Form(given) if entry.whole => {
@@ -295,6 +310,17 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
         Input::Form(given) => {
             let shape = param.shape.unwrap_or_else(|| stop(format!("internal compiler error: `{}` was read from a form", param.name)));
             let field = QueryField { name: param.name.clone(), shape };
+            // A text not of the parameter's type is held, as a refused JSON
+            // parameter is, so every parameter is read and every refused
+            // one is answered together when the call begins.
+            if let Err(sentence) = field_json(&field, given, "form") {
+                let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
+                let entry = text_refused_entry(&param.name, given, "form", &sentence, &type_name);
+                let mut refused = REFUSED.lock().unwrap();
+                let (_, every) = refused.get_or_insert_with(|| (json!({ "error": "invalid_form", "detail": sentence }), Vec::new()));
+                every.push(entry);
+                return 0;
+            }
             unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) }
         }
     };
@@ -304,6 +330,10 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
     INPUTS.lock().unwrap().push((param.name.clone(), kept));
     bits
 }
+
+/// The first refused parameter's answer and every refused field, held
+/// while the remaining parameters are read.
+static REFUSED: Mutex<Option<(Value, Vec<Value>)>> = Mutex::new(None);
 
 /// The call's entry in the activity store, while the run has not ended it.
 static ACTIVITY: Mutex<Option<(ActivityStore, String)>> = Mutex::new(None);
@@ -326,6 +356,13 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     // An action with no input parameters still reads its body, so a body it
     // cannot read is refused.
     INPUT.get_or_init(|| input(entry, call));
+    if let Some((mut body, mut every)) = REFUSED.lock().unwrap().take() {
+        every.truncate(corvid_public_json::MOST_REFUSED);
+        if !every.is_empty() {
+            body["refused"] = Value::Array(every);
+        }
+        answer_refused(&body);
+    }
     if call.head.idempotency_key {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
@@ -399,18 +436,23 @@ pub(super) fn waits_for_approval(approval_id: &str) {
 }
 
 /// The action's answer: recorded on the call's entry, then printed for the
-/// server as a route's is. `declares_error` is 1 when the action answers a
-/// `Result`, whose `Err` is a failure the action declared. Returns 0.
+/// server as a route's is. `error_status` is the status an `Err` the
+/// action returns is answered with (`crate::action_status`), from the type
+/// it declares it returns, or 0 when it cannot return one. Returns 0.
 ///
 /// # Safety
 /// `value` must be a live value of the plan's root type; `plan`, `plan_len`
 /// and `typeinfos` as for `corvid_json_decode_typed`.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, declares_error: i64) -> i64 {
+pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, error_status: i64) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
-    let declared_error = declares_error != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
+    let declared_error = error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
+    // Said before the answer is complete, which is when the server answers.
+    if declared_error {
+        eprintln!("{RETURNED_ERROR_LINE}{error_status}");
+    }
     print_answer(&answer.to_string());
     0
 }

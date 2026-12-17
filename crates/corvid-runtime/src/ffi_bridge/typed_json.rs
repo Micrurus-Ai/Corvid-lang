@@ -138,6 +138,42 @@ pub(crate) unsafe fn native_value_from_json_located(
     corvid_public_json::decode(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
+/// [`native_value_from_json_located`], reading on past a refused field so
+/// the error names every refused field (its `also`), up to
+/// `corvid_public_json::MOST_REFUSED`, as `corvid serve` reads a request's
+/// JSON. Every value built for a refused record is released.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn native_value_from_json_every_refusal(
+    json: &J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> Result<i64, JsonDecodeError> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::decode_every_refusal(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+}
+
+/// The declared fields of the record the plan reads, with their rules, and
+/// the display name of the plan's type: what a refused request text names
+/// as the rule it broke, as `corvid serve` names it.
+///
+/// # Safety
+/// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn plan_declared(plan: *const u8, plan_len: i64) -> (Vec<corvid_ir::IrField>, String) {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let id = match &plan.root {
+        corvid_types::Type::Struct(id) => Some(*id),
+        corvid_types::Type::ImportedStruct(record) => Some(record.def_id),
+        _ => None,
+    };
+    let fields = id.and_then(|id| plan.types.iter().find(|ty| ty.id == id)).map(|ty| ty.fields.clone()).unwrap_or_default();
+    (fields, plan.root.display_name())
+}
+
 /// A model's reply to a native prompt, read as the plan's root type with
 /// the public mapping, as the interpreter's prompt reads it
 /// (`corvid_public_json::model_reply`, then the decoder ignoring
@@ -358,6 +394,20 @@ pub(crate) unsafe fn record_field_names(plan: *const u8, plan_len: i64) -> Optio
     let corvid_types::Type::Struct(id) = &plan.root else { return None };
     let types = plan.types_by_id();
     types.get(id).map(|record| record.fields.iter().map(|field| field.name.clone()).collect())
+}
+
+/// `answer`, public JSON the runtime made, decoded by `plan` into a native
+/// value: its bits, holding one reference, the caller's. For an answer
+/// that is not a tool's: no `Secret` is built, and a field the plan's
+/// type does not declare is refused, so a mismatch is loud.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, JsonDecodeError> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::decode(answer, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
 /// Plans live in the program's read-only data, so their address

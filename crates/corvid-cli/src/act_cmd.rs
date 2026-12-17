@@ -101,8 +101,22 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             }
             match decode_text_input(endpoint, &given, &types_by_id, "flag", crate::action_calls::Rules { ir: &ir, runtime: None }) {
                 Ok(inputs) => inputs,
-                Err(TextInputRefusal::Unsupported(detail) | TextInputRefusal::Refused(detail)) => {
+                Err(TextInputRefusal::Unsupported(detail)) => {
                     eprintln!("error: {detail}");
+                    return Ok(1);
+                }
+                // Every refused flag, one line each.
+                Err(TextInputRefusal::RefusedFields(refused)) => {
+                    for entry in &refused.refused {
+                        eprintln!("error: `--{}` {}", entry["path"].as_str().unwrap_or(""), entry["message"].as_str().unwrap_or(""));
+                    }
+                    if refused.refused.is_empty() {
+                        eprintln!("error: {}", refused.detail);
+                    }
+                    return Ok(1);
+                }
+                Err(TextInputRefusal::RuleRefused(body)) => {
+                    eprintln!("error: {}", body["detail"].as_str().unwrap_or("a value was refused"));
                     return Ok(1);
                 }
             }

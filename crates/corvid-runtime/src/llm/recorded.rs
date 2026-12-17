@@ -33,6 +33,9 @@ pub struct RecordedAnswers {
     /// again when it has changed, so an answer added while a server runs
     /// is served on the next call.
     loaded: Mutex<HashMap<String, LoadedAnswers>>,
+    /// The model the project names for a question nobody recorded, and
+    /// the adapter that asks it. `None`: such a question has no answer.
+    unrecorded: Option<(String, std::sync::Arc<dyn LlmAdapter>)>,
 }
 
 /// One prompt's answers and the state of the file they were read from.
@@ -55,7 +58,33 @@ fn file_state(path: &Path) -> FileState {
 impl RecordedAnswers {
     /// Answers read from `dir`, one `<prompt>.jsonl` per prompt.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), loaded: Mutex::new(HashMap::new()) }
+        Self { dir: dir.into(), loaded: Mutex::new(HashMap::new()), unrecorded: None }
+    }
+
+    /// A project's answers in `dir`, with the model on this computer it
+    /// names for what nobody recorded (`[models] unrecorded`), if it names
+    /// one. The interpreter and a built program both make their answers
+    /// here, so the two ask the same model the same way.
+    pub fn for_project(dir: impl Into<PathBuf>, unrecorded: Option<&str>) -> Self {
+        let answers = Self::new(dir);
+        match unrecorded {
+            // The model is one on this computer, asked through Ollama.
+            Some(model) => answers.with_unrecorded(model, std::sync::Arc::new(super::ollama::OllamaAdapter::new())),
+            None => answers,
+        }
+    }
+
+    /// The model asked what nobody recorded, as the project names it.
+    pub fn unrecorded_model(&self) -> Option<&str> {
+        self.unrecorded.as_ref().map(|(model, _)| model.as_str())
+    }
+
+    /// Ask `model`, through `adapter`, whatever has no recorded answer
+    /// (`[models] unrecorded` in `corvid.toml`). A recorded answer still
+    /// wins, so a test and a first run stay exact.
+    pub fn with_unrecorded(mut self, model: impl Into<String>, adapter: std::sync::Arc<dyn LlmAdapter>) -> Self {
+        self.unrecorded = Some((model.into(), adapter));
+        self
     }
 
     /// The file a prompt's answers are kept in.
@@ -162,6 +191,16 @@ impl LlmAdapter for RecordedAnswers {
                     engine: None,
                     device: None,
                 }),
+                // Nobody recorded this question. The project may name a
+                // model for it; the model is asked as a live call is, and
+                // its answer says which model gave it.
+                None if self.unrecorded.is_some() => {
+                    let (model, adapter) = self.unrecorded.as_ref().expect("checked above");
+                    let asked_of_model = LlmRequestRef { model: model.as_str(), ..*req };
+                    let mut answered = adapter.call(&asked_of_model).await?;
+                    answered.engine.get_or_insert_with(|| model.clone());
+                    Ok(answered)
+                }
                 None => Err(RuntimeError::NoRecordedAnswer { prompt: req.prompt.to_string(), message: missing_answer(req, &asked, &Self::file_for(&self.dir, req.prompt)) }),
             }
         })
@@ -179,11 +218,50 @@ fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
     let answer = req.output_schema.map_or_else(|| serde_json::json!(""), |schema| answer_template(schema, schema, 0));
     let line = format!("{{\"asked\":{},\"answer\":{answer}}}", serde_json::Value::from(asked));
     let shown: String = asked.lines().map(|line| format!("    {line}\n")).collect();
+    // A model on this computer can answer what nobody recorded, once the
+    // project names it. Offered only when one is found, as the line to add.
+    let local = match super::local_models_found::first_local_model() {
+        Some(model) => format!("\nOr let a local model answer new questions: add this under [models] in corvid.toml:\n    unrecorded = \"{model}\""),
+        None => String::new(),
+    };
+    // A choice's placeholder is its first variant, which reads as a real
+    // answer; pasted as it was, a keyboard was recorded as `Travel`. The
+    // choices are named so the reader picks one.
+    let choices = match req.output_schema.map(|schema| choice_names(schema, schema)) {
+        Some(names) if names.len() > 1 => format!(", the first of {}", names.join(", ")),
+        _ => " (empty text, zero, or the first of each choice)".to_string(),
+    };
     format!(
-        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}To answer it offline, add this line to `{}` with the answer you want:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.",
+        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}To answer it offline, add this line to `{}` after changing its answer. The answer shown is a placeholder{choices}:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.{local}",
         req.prompt,
         file.display()
     )
+}
+
+/// The names an answer of `schema` chooses between, when the whole answer
+/// is one choice: an `enum` of names, or alternatives that each fix a
+/// `variant`. Empty for any other shape.
+fn choice_names(schema: &serde_json::Value, root: &serde_json::Value) -> Vec<String> {
+    use serde_json::Value;
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        return reference.strip_prefix("#/").and_then(|path| root.pointer(&format!("/{path}"))).map_or_else(Vec::new, |found| choice_names(found, root));
+    }
+    if let Some(names) = schema.get("enum").and_then(Value::as_array) {
+        return names.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    }
+    for alternatives in ["oneOf", "anyOf"] {
+        if let Some(each) = schema.get(alternatives).and_then(Value::as_array) {
+            let names: Vec<String> = each
+                .iter()
+                .filter_map(|one| one.pointer("/properties/variant/const").or_else(|| one.get("const")).and_then(Value::as_str))
+                .map(str::to_string)
+                .collect();
+            if names.len() == each.len() {
+                return names;
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// A value of the shape `schema` describes, with empty text, zeros and
@@ -250,6 +328,71 @@ mod tests {
             sampling: SamplingParams::default(),
             messages: &[],
         }
+    }
+
+    /// A stand-in for a model: it answers every question with its own
+    /// name and the model it was asked for.
+    struct StandIn;
+
+    impl LlmAdapter for StandIn {
+        fn name(&self) -> &str {
+            "stand-in"
+        }
+        fn handles(&self, _model: &str) -> bool {
+            true
+        }
+        fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
+            Box::pin(async move {
+                Ok(LlmResponse {
+                    value: serde_json::json!(format!("{} answered {}", req.model, req.rendered)),
+                    usage: TokenUsage::default(),
+                    confidence: None,
+                    calibration: None,
+                    chunk_boundaries: None,
+                    engine: None,
+                    device: None,
+                })
+            })
+        }
+    }
+
+    /// With a model named for what nobody recorded: a recorded answer
+    /// still wins, a new question goes to that model under its own name,
+    /// and the answer says which model gave it. Without one, a new
+    /// question has no answer, as before.
+    #[tokio::test]
+    async fn a_model_named_for_unrecorded_questions_answers_them_and_a_recording_still_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("label.jsonl"), "{\"asked\":\"Label: tent\",\"answer\":\"Gear\"}\n").unwrap();
+        let answers = RecordedAnswers::new(dir.path()).with_unrecorded("ollama:llama3.2", std::sync::Arc::new(StandIn));
+
+        let recorded = answers.call(&request("label", "Label: tent")).await.unwrap();
+        assert_eq!(recorded.value, serde_json::json!("Gear"));
+        assert_eq!(recorded.engine, None, "a recorded answer names no model");
+
+        let asked = answers.call(&request("label", "Label: kayak")).await.unwrap();
+        assert_eq!(asked.value, serde_json::json!("ollama:llama3.2 answered Label: kayak"));
+        assert_eq!(asked.engine.as_deref(), Some("ollama:llama3.2"));
+
+        let alone = RecordedAnswers::new(dir.path());
+        assert!(matches!(alone.call(&request("label", "Label: kayak")).await, Err(RuntimeError::NoRecordedAnswer { .. })));
+    }
+
+    /// The line to paste holds a placeholder, and says so. For a choice the
+    /// placeholder is the first variant, which reads as a real answer, so
+    /// the choices are named.
+    #[test]
+    fn the_line_to_paste_says_its_answer_is_a_placeholder_and_names_a_choices_variants() {
+        let choice = serde_json::json!({ "enum": ["Travel", "Meals", "Equipment", "Other"] });
+        let mut asked_for_a_choice = request("categorise", "Put this in a category: x");
+        asked_for_a_choice.output_schema = Some(&choice);
+        let said = missing_answer(&asked_for_a_choice, "Put this in a category: x", Path::new("answers/categorise.jsonl"));
+        assert!(said.contains("after changing its answer"), "{said}");
+        assert!(said.contains("a placeholder, the first of Travel, Meals, Equipment, Other:"), "{said}");
+        assert!(said.contains(r#""answer":"Travel"}"#), "the line can still be read once changed: {said}");
+
+        let text = missing_answer(&request("summarize", "Summarize: x"), "Summarize: x", Path::new("answers/summarize.jsonl"));
+        assert!(text.contains("a placeholder (empty text, zero, or the first of each choice):"), "{text}");
     }
 
     /// A long-running server answers from the file as it is now: an

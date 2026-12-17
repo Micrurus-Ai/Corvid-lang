@@ -6,6 +6,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # The three default kinds, and a draft marked ready, which runs
+    # everything a draft skipped (changed-code.yml).
+    types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue tests the pull requests it holds together before
+  # they reach main.
+  merge_group:
 
 # At most one run at a time on main, and only the newest push waiting: a
 # push that arrives while one is waiting replaces it, since the newest
@@ -22,10 +28,21 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # Whether this run has anything but documentation in it. See
+  # changed-code.yml: a pull request that changes only documentation
+  # skips the jobs that do not read documentation.
+  changes:
+    name: What changed
+    uses: ./.github/workflows/changed-code.yml
+
   dependency-advisories:
     # The audit is defined once, in dependency-advisories.yml, which also
-    # runs it daily on its own.
+    # runs it daily on its own. On a pull request it runs when a file it
+    # reads changed (changed-code.yml), since nothing else changes its
+    # answer between the daily runs.
     name: Dependency advisories
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.dependencies != 'false' }}
     uses: ./.github/workflows/dependency-advisories.yml
 
   # The workspace's tests, split across three runners (2026-12-06). Run as
@@ -263,6 +280,8 @@ jobs:
     # this job is what proves the Postgres engine, including that
     # `tls: required` refuses a server offering no TLS.
     name: Tables on PostgreSQL (with pgvector)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -304,6 +323,8 @@ jobs:
     # llama.cpp as an opt-in GGUF backend (Native model inference N5c). It
     # compiles llama.cpp with CMake, which the runner has.
     name: llama.cpp backend (--features llama-cpp)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -323,6 +344,8 @@ jobs:
     # PyPI, pinned, and named to the tests; Corvid itself downloads nothing.
     # Both backends must give the same outputs.
     name: ONNX Runtime backend (--features onnxruntime)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -347,6 +370,8 @@ jobs:
     # leave off, so the feature is tested here on every push and pull
     # request, not only by the release workflow.
     name: Local models (--features onnx,tokenizer,gguf,whisper and local-models)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -377,6 +402,8 @@ jobs:
 
   windows-runtime-record:
     name: Windows runtime record/replay guard
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -406,24 +433,55 @@ jobs:
       - name: cargo check for Windows on Arm (the runtime and the command line)
         run: cargo check --locked --target aarch64-pc-windows-msvc -p corvid-native-runtime -p corvid-cli
 
+  # The three platform-parity checks for a pull request that changes only
+  # documentation. The job below is a matrix; a matrix job that is skipped
+  # as a whole reports one check under its unexpanded name, and main
+  # requires the three names. This twin has the same names and one step,
+  # and runs only when the job below does not.
+  platform-parity-for-documentation:
+    name: 33 platform parity (${{ matrix.os }})
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'false' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Nothing to check for a change to documentation alone
+        run: echo "This pull request changes only documentation; the installer, doctor and parity harness read none of it."
+
   platform-parity:
     # Phase 33I: the installer, doctor, and cross-platform parity
     # harness must stay green on every supported desktop OS. The
     # parity command uses the WASM/Wasmtime harness so Windows remains
     # clear of the pre-existing native whoami linker baseline.
     name: 33 platform parity (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # The macOS check runs on the project's own Mac (the runner labelled
+    # `corvid-mac`), because GitHub's macOS runners were cancelling this
+    # job after hours in the queue. The job keeps the name
+    # `33 platform parity (macos-latest)`, which main requires. To go back
+    # to GitHub's runner, remove the `include` entry below.
+    runs-on: ${{ matrix.runner || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: macos-latest
+            runner: corvid-mac
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      # The project's own Mac keeps its build folder between runs, and
+      # restoring a cache there would write into the home folder of the
+      # person who owns it.
       - name: Cache cargo registry + target
+        if: ${{ !matrix.runner }}
         uses: actions/cache@v4
         with:
           path: |
@@ -790,7 +848,8 @@ jobs:
     # either side.
     name: 23 wasm browser demo (headless Chromium)
     runs-on: ubuntu-latest
-    needs: workspace-tests
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -849,7 +908,8 @@ jobs:
     # once hung for six hours on the runner's default Node, and held every
     # later run on `main` behind it. A hang now fails in half an hour.
     timeout-minutes: 30
-    needs: workspace-tests
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -952,7 +1012,8 @@ jobs:
     # caught without this matrix entry.
     name: python-features
     runs-on: ubuntu-latest
-    needs: workspace-tests
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1000,7 +1061,8 @@ jobs:
     # RESULTS.md is stale.
     name: 33 moat provenance preservation rate
     runs-on: ubuntu-latest
-    needs: workspace-tests
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1037,7 +1099,8 @@ jobs:
     # CI fails the build.
     name: 33 moat governance line-count
     runs-on: ubuntu-latest
-    needs: workspace-tests
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1066,7 +1129,8 @@ jobs:
     # RESULTS.md is stale (re-run the runner locally before merging).
     name: 33 moat compile-time rejection rate
     runs-on: ubuntu-latest
-    needs: workspace-tests
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1130,7 +1194,8 @@ jobs:
     # byte-for-byte against the committed file.
     name: 33 moat replay determinism rate
     runs-on: ubuntu-latest
-    needs: workspace-tests
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1181,7 +1246,8 @@ jobs:
     # the property under test here — the audit-LOC count is).
     name: 33 moat time-to-audit
     runs-on: ubuntu-latest
-    needs: workspace-tests
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
 

@@ -872,6 +872,12 @@ pub enum IrEvalAssert {
         label: String,
         span: Span,
     },
+    /// `assert <call> stops at <label>`.
+    StopsAt {
+        call: IrExpr,
+        label: String,
+        span: Span,
+    },
     Cost {
         op: BinaryOp,
         /// Exact (exact money XM-3b).
@@ -907,6 +913,7 @@ impl IrEvalAssert {
             | IrEvalAssert::Snapshot { span, .. }
             | IrEvalAssert::Called { span, .. }
             | IrEvalAssert::Approved { span, .. }
+            | IrEvalAssert::StopsAt { span, .. }
             | IrEvalAssert::Cost { span, .. }
             | IrEvalAssert::Similar { span, .. }
             | IrEvalAssert::Judged { span, .. }

@@ -96,6 +96,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare string_char_len: {e}"), Span::new(0, 0))
         })?;
 
+    let text_is_blank_id = module
+        .declare_function(TEXT_IS_BLANK_SYMBOL, Linkage::Import, &char_len_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare text_is_blank: {e}"), Span::new(0, 0)))?;
+
     let mut substring_sig = char_len_sig.clone();
     substring_sig.params.extend([AbiParam::new(I64), AbiParam::new(I64)]);
     let mut declare_string_method = |name: &str, sig: &cranelift_codegen::ir::Signature| {
@@ -113,6 +117,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let string_ends_with = declare_string_method("corvid_string_ends_with", &search_sig)?;
     let string_replace = declare_string_method("corvid_string_replace", &substring_sig)?;
     let string_split = declare_string_method("corvid_string_split", &substring_sig)?;
+    let list_join_strings = declare_string_method("corvid_list_join_strings", &concat_sig)?;
     let mut char_at_sig = module.make_signature();
     char_at_sig.params.push(AbiParam::new(I64));
     char_at_sig.params.push(AbiParam::new(I64));
@@ -223,7 +228,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // An action served by the route runner:
     // corvid_action_input(index, plan, len, typeinfos) -> value;
     // corvid_action_begin() -> 0;
-    // corvid_action_answered(value, plan, len, typeinfos, declares_error) -> 0.
+    // corvid_action_answered(value, plan, len, typeinfos, error_status) -> 0.
     let action_input = declare_word_import("corvid_action_input", 4)?;
     let action_begin = declare_word_import("corvid_action_begin", 0)?;
     // corvid_route_hold_argument(value, plan, len, typeinfos) -> 0.
@@ -251,6 +256,24 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let runtime_call_id = module
         .declare_function("corvid_runtime_call", Linkage::Import, &runtime_call_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare runtime_call: {e}"), Span::new(0, 0)))?;
+    // corvid_table_get(table, args, arg_count, plan, plan_len, typeinfos,
+    // payload) -> tag: one row read by its key, decoded by the runtime.
+    let mut table_get_sig = module.make_signature();
+    for _ in 0..7 {
+        table_get_sig.params.push(AbiParam::new(I64));
+    }
+    table_get_sig.returns.push(AbiParam::new(I64));
+    // The four writes take the same arguments, the row or its values.
+    let declare_table_op = |module: &mut ObjectModule, name: &str| {
+        module
+            .declare_function(name, Linkage::Import, &table_get_sig)
+            .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
+    };
+    let table_get_id = declare_table_op(module, "corvid_table_get")?;
+    let table_insert_id = declare_table_op(module, "corvid_table_insert")?;
+    let table_add_id = declare_table_op(module, "corvid_table_add")?;
+    let table_save_id = declare_table_op(module, "corvid_table_save")?;
+    let table_delete_id = declare_table_op(module, "corvid_table_delete")?;
     // corvid_json_encode_tool_argument(name, value, plan, plan_len,
     // typeinfos, revealed) -> String (native dispatch N3c).
     let mut tool_argument_sig = module.make_signature();
@@ -530,6 +553,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let agent_leave_id = module
         .declare_function("corvid_agent_leave", Linkage::Import, &module.make_signature())
         .map_err(|e| CodegenError::cranelift(format!("declare agent_leave: {e}"), Span::new(0, 0)))?;
+    let register_tables_id = module
+        .declare_function("corvid_register_tables", Linkage::Import, &register_connectors_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_tables: {e}"), Span::new(0, 0)))?;
     let register_models_id = module
         .declare_function("corvid_register_models", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_models: {e}"), Span::new(0, 0)))?;
@@ -1135,6 +1161,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         string_ends_with,
         string_replace,
         string_split,
+        list_join_strings,
         string_parse_int: string_parse_int_id,
         text_methods,
         decimal_operations,
@@ -1162,12 +1189,21 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         action_answered,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
+        register_tables: register_tables_id,
+        table_get: table_get_id,
+        table_insert: table_insert_id,
+        table_add: table_add_id,
+        table_save: table_save_id,
+        table_delete: table_delete_id,
+        tables: Default::default(),
+        tables_run_here: false,
         json_encode_typed: json_encode_typed_id,
         json_encode_shown_to_a_model,
         json_encode_tool_argument,
         json_encode_recorded,
         string_char_len: string_char_len_id,
         string_char_at: string_char_at_id,
+        text_is_blank: text_is_blank_id,
         alloc_typed: alloc_typed_id,
         list_destroy: list_destroy_id,
         list_trace: list_trace_id,
@@ -1270,6 +1306,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         module_agents: Default::default(),
         action_policies: Default::default(),
         caller_params: Default::default(),
+        returned_error_statuses: Default::default(),
         action_check_caller,
         line_known: Default::default(),
         library_arithmetic_failed: library_arithmetic_failed_id,

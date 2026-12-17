@@ -88,6 +88,9 @@ pub struct QueueApprover {
     /// inside the same nanosecond is bounded above by `AtomicU64`'s
     /// monotonic step).
     next: AtomicU64,
+    /// The request this run holds, as the server names it: the same
+    /// request asked again while its approval waits joins that approval.
+    request: Option<String>,
 }
 
 impl QueueApprover {
@@ -101,7 +104,15 @@ impl QueueApprover {
             requester,
             policy,
             next: AtomicU64::new(0),
+            request: None,
         }
+    }
+
+    /// This approver, for a run that holds `request`: the action or
+    /// route, the input as sent and the person, as one text.
+    pub fn for_request(mut self, request: String) -> Self {
+        self.request = Some(request);
+        self
     }
 
     fn mint_approval_id(&self) -> String {
@@ -148,8 +159,8 @@ impl Approver for QueueApprover {
                 risk_level: self.policy.risk_level.clone(),
                 trace_id: format!("serve-trace-{approval_id}"),
             };
-            match self.queue.create_with_arguments(create, &req.args) {
-                Ok(_record) => Err(RuntimeError::ApprovalQueued { approval_id }),
+            match self.queue.create_or_join(create, &req.args, self.request.as_deref()) {
+                Ok((record, _joined)) => Err(RuntimeError::ApprovalQueued { approval_id: record.id }),
                 Err(e) => Err(RuntimeError::ApprovalFailed(format!(
                     "approval queue create failed: {e}"
                 ))),

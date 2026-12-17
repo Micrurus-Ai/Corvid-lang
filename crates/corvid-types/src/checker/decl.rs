@@ -1052,6 +1052,9 @@ impl<'a> Checker<'a> {
                     path: path.clone(),
                 });
                 self.bind_route_local_by_name(&route.body, "actor", actor_type());
+            } else {
+                // `requires anyone`: whoever is signed in, if anyone.
+                self.bind_route_local_by_name(&route.body, "actor", Type::Option(Box::new(actor_type())));
             }
         }
 
@@ -1141,11 +1144,15 @@ impl<'a> Checker<'a> {
                         spec.span,
                         "approval.policy_clause_static_check",
                     ));
-                } else if !self.identity_permissions.contains("approvals.decide") {
+                } else if !self.roles_that_decide_approvals.contains(role) {
+                    // The named role itself must grant the permission. It
+                    // used to be enough that some role did, so a policy
+                    // naming a role that cannot decide compiled, queued
+                    // requests, and refused everyone who tried to approve.
                     self.errors.push(TypeError::with_guarantee(
                         invalid(
-                            format!("no role in the identity block grants `approvals.decide`, so the approval {subject} asks for could never be decided"),
-                            format!("give the reviewer role the permission; {roles_line}"),
+                            format!("the approval policy on {subject} names the reviewer role `{role}`, and role `{role}` does not grant `approvals.decide`, so the approval could never be decided"),
+                            format!("add `approvals.decide` to the permissions of role `{role}` under `roles:` in the identity block, or name a role that has it"),
                         ),
                         spec.span,
                         "approval.policy_clause_static_check",

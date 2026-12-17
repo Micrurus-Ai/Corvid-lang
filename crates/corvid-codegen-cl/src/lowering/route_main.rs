@@ -126,6 +126,15 @@ fn emit_route_run(
                 "path" => runtime.route_path,
                 "query" => runtime.route_query,
                 "body" => runtime.route_body,
+                // Under `requires anyone`, `actor` is whoever is signed in,
+                // if anyone; a built server does not pass that yet
+                // (docs/proposals/a-public-page-knows-who-is-signed-in.md).
+                "actor" if matches!(param.ty, corvid_types::Type::Option(_)) => {
+                    return Err(CodegenError::not_supported(
+                        "`actor` in a route that `requires anyone`, in a built server",
+                        param.span,
+                    ))
+                }
                 "actor" => runtime.route_actor,
                 other => {
                     return Err(CodegenError::not_supported(
@@ -180,9 +189,11 @@ fn emit_route_run(
     let [plan, plan_len, table] = plan_words(builder, module, runtime, &agent.return_ty, agent.span)?;
     if action {
         // An action's answer ends its call's record, then is printed.
-        let declares_error = builder.ins().iconst(I64, i64::from(matches!(agent.return_ty, Type::Result(..))));
+        // The status its returned error is answered with, or 0 when it
+        // cannot return one.
+        let error_status = builder.ins().iconst(I64, i64::from(runtime.returned_error_statuses.get(&agent.id).copied().unwrap_or(0)));
         let answered = module.declare_func_in_func(runtime.action_answered, builder.func);
-        builder.ins().call(answered, &[word, plan, plan_len, table, declares_error]);
+        builder.ins().call(answered, &[word, plan, plan_len, table, error_status]);
     } else {
         let page = builder.ins().iconst(I64, i64::from(page));
         let answered = module.declare_func_in_func(runtime.route_answered, builder.func);

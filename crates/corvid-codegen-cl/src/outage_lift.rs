@@ -264,9 +264,27 @@ impl Lifter<'_> {
             MapLiteral { keys, values } => {
                 keys.iter_mut().chain(values.iter_mut()).for_each(|e| self.expr(e, owner))
             }
-            BuiltinMethod { receiver, args, .. } => {
+            BuiltinMethod { receiver, args, kind } => {
                 self.expr(receiver, owner);
                 args.iter_mut().for_each(|a| self.expr(a, owner));
+                // `map`, `filter`, `any`, `all` and `fold` with a function
+                // native code does not hand to the runtime's integer
+                // helpers become a call of the loop each one is.
+                if !crate::native_integer_list_transform(*kind, &receiver.ty, args) {
+                    let (start, function) = match args.as_slice() {
+                        [function] => (None, function),
+                        [start, function] => (Some(&start.ty), function),
+                        _ => return,
+                    };
+                    let span = expr.span;
+                    if let Some((params, body)) = crate::list_transform_loop::written_out(*kind, &receiver.ty, start, &function.ty, &expr.ty, span) {
+                        let mut given = vec![std::mem::replace(receiver.as_mut(), nothing(span))];
+                        given.append(args);
+                        let ty = expr.ty.clone();
+                        let (def_id, callee_name) = self.add(params, ty.clone(), body, owner, span);
+                        expr.kind = Call { kind: IrCallKind::Agent { def_id }, callee_name, args: given };
+                    }
+                }
             }
             TryRetry { body, fallback, .. } => {
                 self.expr(body, owner);
@@ -289,6 +307,19 @@ impl Lifter<'_> {
                 let ty = body.ty.clone();
                 let call = std::mem::replace(body.as_mut(), IrExpr { kind: Literal(corvid_ir::IrLiteral::Nothing), ty: ty.clone(), span });
                 **body = IrExpr { kind: Outage(corvid_ir::IrOutage::Checked(Box::new(call))), ty, span };
+            }
+            // Any other lambda body native code cannot lower in place (it
+            // is more than integer arithmetic) becomes one call of an agent
+            // taking the lambda's parameters and the names it holds. The
+            // ownership pass does not walk a lambda's body; it walks the
+            // agent's like any other, so the body's counted values are
+            // retained and released by the one rule every function has
+            // (see docs/proposals/function-values-in-native-code.md).
+            Lambda { body, .. }
+                if !matches!(body.kind, Outage(corvid_ir::IrOutage::Checked(_)))
+                    && crate::native_lambda_locals(body).is_none() =>
+            {
+                self.lift(body, owner);
             }
             // A fan-out's body becomes one call of an agent taking the
             // item and the locals the body reads, which the runtime runs
@@ -313,12 +344,6 @@ impl Lifter<'_> {
 
     fn lift(&mut self, body: &mut IrExpr, owner: &Owner) {
         let free = free_locals(body);
-        while self.used.contains(&self.next_id) {
-            self.next_id -= 1;
-        }
-        let id = DefId(self.next_id);
-        self.used.insert(self.next_id);
-        let name = lifted_arm_name(&owner.name, id.0);
         let span = body.span;
         let params: Vec<IrParam> = free
             .iter()
@@ -333,16 +358,27 @@ impl Lifter<'_> {
             })
             .collect();
         let ty = body.ty.clone();
-        let lifted_body = std::mem::replace(
-            body,
-            IrExpr { kind: IrExprKind::Call { kind: IrCallKind::Agent { def_id: id }, callee_name: name.clone(), args }, ty: ty.clone(), span },
-        );
+        let lifted_body = std::mem::replace(body, nothing(span));
+        let block = IrBlock { stmts: vec![IrStmt::Return { value: Some(lifted_body), span }], span };
+        let (def_id, callee_name) = self.add(params, ty.clone(), block, owner, span);
+        *body = IrExpr { kind: IrExprKind::Call { kind: IrCallKind::Agent { def_id }, callee_name, args }, ty, span };
+    }
+
+    /// Adds an agent the compiler makes to the program, with an id no
+    /// declaration uses, and gives back its id and name for the call.
+    fn add(&mut self, params: Vec<IrParam>, return_ty: corvid_types::Type, body: IrBlock, owner: &Owner, span: corvid_ast::Span) -> (DefId, String) {
+        while self.used.contains(&self.next_id) {
+            self.next_id -= 1;
+        }
+        let id = DefId(self.next_id);
+        self.used.insert(self.next_id);
+        let name = lifted_arm_name(&owner.name, id.0);
         self.lifted.push(IrAgent {
             id,
-            name,
+            name: name.clone(),
             extern_abi: None,
             params,
-            return_ty: ty,
+            return_ty,
             cost_budget: None,
             wrapping_arithmetic: owner.wrapping_arithmetic,
             is_replayable: false,
@@ -350,10 +386,11 @@ impl Lifter<'_> {
             retry_max_attempts: None,
             retry_backoff_ms: None,
             idempotency_key_param: None,
-            body: IrBlock { stmts: vec![IrStmt::Return { value: Some(lifted_body), span }], span },
+            body,
             span,
             borrow_sig: None,
         });
+        (id, name)
     }
 }
 
@@ -392,6 +429,12 @@ fn pattern_binds(pattern: &IrPattern, out: &mut HashSet<LocalId>) {
 }
 
 /// The name of the agent an arm of `owner` is lifted into.
+/// A placeholder left where an expression was taken out, until the call
+/// that stands for it is written in.
+fn nothing(span: corvid_ast::Span) -> IrExpr {
+    IrExpr { kind: IrExprKind::Literal(corvid_ir::IrLiteral::Nothing), ty: corvid_types::Type::Nothing, span }
+}
+
 fn lifted_arm_name(owner: &str, id: u32) -> String {
     format!("__corvid_{owner}_arm_{id}")
 }

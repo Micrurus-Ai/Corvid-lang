@@ -66,6 +66,13 @@ pub(super) struct ServeState {
     /// The approvals a reviewer's decision is being made on right now, so
     /// a held request runs for one decision only.
     pub(super) decision_claims: Arc<decision_claims::DecisionClaims>,
+    /// Who this server is when it begins a decision in the approval
+    /// queue's store, which other servers on the same data directory read.
+    pub(super) decider: Arc<corvid_runtime::approval_decider::ApprovalDecider>,
+    /// The data directory the approval queue is kept in, where another
+    /// server's decider is found alive or gone; `None` for a queue in
+    /// this process's memory.
+    pub(super) approvals_dir: Option<std::path::PathBuf>,
     /// Action runs a caller follows with `Prefer: respond-async` (live
     /// fan-out progress FP-2), by run ID.
     pub(super) action_runs: action_runs::Runs,

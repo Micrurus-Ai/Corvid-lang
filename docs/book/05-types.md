@@ -307,8 +307,8 @@ agent snapshot() -> String:
 
 Use `table[key]` or `table.get(key)` for a typed lookup. Both return
 `Option<V>` for a `Map<String, V>`. The native target supports integer,
-string and local record values, as well as lists and options of those
-values. A snapshot from `values()` keeps the same element type.
+string and record values (a record of the program's own file or of an
+imported one), as well as lists and options of those values. A snapshot from `values()` keeps the same element type.
 
 ```corvid
 agent count(totals: Map<String, Int>, key: String) -> Int:
@@ -443,7 +443,9 @@ belong in `match`.
 
 ## Field refinements
 
-Record fields can declare VALUE constraints, not just shapes:
+Record fields can declare VALUE constraints, not just shapes. Every
+rule there is, in one table, is in the reference:
+[rules a field can carry](../reference/field-rules.md).
 
 ```corvid
 type Person:
@@ -560,8 +562,8 @@ A length and `not_blank` are the one pair of rules that can be joined
 today. For any other rule of your own, write a calc
 (`sku: String where valid_sku else "Use the format SKU-123456"`), which
 is where your own message goes; `not_blank` says what it refused in its
-own words. A native build does not check `not_blank` yet and refuses a
-program that uses it, by name.
+own words. A built program checks it as `corvid run` does, with the
+same sentence.
 
 A calc rule is being built tier by tier, and where a tier cannot run
 the rule yet it refuses the program and says so; it never skips the

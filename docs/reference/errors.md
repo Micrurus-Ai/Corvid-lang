@@ -16,7 +16,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0002` | `LexErrorKind::TabIndentation` | A tab character was used for indentation. |
 | `E0003` | `LexErrorKind::UnexpectedChar` | A character we don't recognize (e.g. `!` alone, `$`, non-ASCII symbol). |
 | `E0004` | `LexErrorKind::InvalidEscape` | A `\x` escape where `x` is not a known escape character. |
-| `E0005` | `LexErrorKind::InconsistentDedent` | A dedent doesn't land on any previous indent level. |
+| `E0005` | `LexErrorKind::InconsistentDedent` | A line indented less than its block, by an amount no block around it has. `found` is the line's indentation in spaces, `inner` that of the nearest block indented further, `outer` that of the nearest one indented less. |
 | `E0006` | `LexErrorKind::InvalidNumber` | A number literal couldn't be parsed. |
 | `E0051` | `ParseErrorKind::ChainedComparison` | `a < b < c` — chained comparison, disallowed in v0.1. |
 | `E0052` | `ParseErrorKind::UnclosedParen` | Something inside parentheses didn't close. |
@@ -28,6 +28,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0058` | `ParseErrorKind::ReturnInMatchArm` | `pattern -> return x`: a match arm gives a value, and `return` belongs before the `match`. |
 | `E0059` | `ParseErrorKind::BlockInMatchArm` | A match arm whose body is an indented block of statements. |
 | `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. |
+| `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. |
 
 ## E01xx: Effects, approval and secrets
 
@@ -43,7 +44,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0108` | `TypeErrorKind::ApprovalPolicyInvalid` | An approval-capable route or action omitted or contradicted its complete source-declared queue/reviewer policy. |
 | `E0109` | `TypeErrorKind::UnapprovedHighTrustCall` | A tool whose composed effect row carries `trust: supervisor_required` or `trust: human_required` was called without a matching prior `approve` — the approve requirement is DERIVED from the trust tier, same machinery as `dangerous`. The variant names the deriving effect and tier so the author can see which declaration created the obligation. |
 | `E0110` | `TypeErrorKind::ApprovalReachabilityViolation` | An externally reachable route, schedule, or exported agent can reach a dangerous tool without a matching approval contract in lexical scope. |
-| `E0111` | `TypeErrorKind::EvalUnknownApproval` | `assert approved <label>` references an approval label that does not match any dangerous tool label in the file. |
+| `E0111` | `TypeErrorKind::EvalUnknownApproval` | `assert approved <label>` or `assert <call> stops at <label>` names an approval label that does not match any dangerous tool label in the file. |
 | `E0112` | `TypeErrorKind::NonReplayableCall` | An agent marked `@replayable` calls a function that introduces nondeterminism the trace schema cannot capture. See `crate::determinism` for the catalog of nondeterministic builtins and `docs/phases/phase-21-determinism-sources.md` for which trace events must capture each source. |
 | `E0113` | `TypeErrorKind::NonDeterministicCall` | An agent marked `@deterministic` calls something the compiler cannot prove is pure: an LLM prompt, a tool, an approve block, a catalog-registered nondeterministic builtin, or another agent not itself marked `@deterministic`. `@deterministic` is strictly stronger than `@replayable` — it requires the agent body to be a pure function of its parameters, trace or no trace. |
 | `E0114` | `TypeErrorKind::GroundedPureLaundering` | An agent marked `@grounded_pure` launders a `Grounded<T>` value somewhere in its body — either via a silent `Grounded<T> -> T` coercion (a recorded site), an explicit `.unwrap_discarding_sources()` call, or a transitive call into a non-`@grounded_pure` agent that might launder internally. The proof obligation composes through the call graph the same way `@deterministic` does. |
@@ -160,6 +161,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0339` | `model import` | An imported model file could not be opened: it is missing, not a model Corvid reads, invalid, or its backend was not built into this corvid. |
 | `E0340` | `model import` | An imported model file does not match its pinned `hash:sha256:`. |
 | `E0341` | `model declaration` | Two files of the program declare different models under one name; a model is known by its name across the program. |
+| `E0342` | `ResolveErrorKind::NoSignedInPerson` | `actor` is used where nobody is known to be signed in. `actor` is the signed-in person inside a route that `requires` one, and whoever is signed in, if anyone, inside a route that says `requires anyone`. A route with no `requires` line has no person to name; `in_route` says the name is in such a route. Anywhere else, an action or an agent that wants to know who called it takes a parameter of type `Caller`. |
 
 ## E04xx: JSON and records
 

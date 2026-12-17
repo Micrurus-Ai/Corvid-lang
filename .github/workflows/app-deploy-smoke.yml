@@ -25,6 +25,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # The three default kinds, and a draft marked ready, which runs
+    # everything a draft skipped (changed-code.yml).
+    types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue tests the pull requests it holds together before
+  # they reach main.
+  merge_group:
 
 # At most one run at a time on main, and only the newest push waiting: a
 # push that arrives while one is waiting replaces it, since the newest
@@ -41,8 +47,17 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # Whether this run has anything but documentation in it. See
+  # changed-code.yml: a pull request that changes only documentation
+  # skips the jobs that do not read documentation.
+  changes:
+    name: What changed
+    uses: ./.github/workflows/changed-code.yml
+
   serve-smoke:
     name: corvid serve smoke (5 reference apps)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +120,8 @@ jobs:
 
   manifest-validation:
     name: deploy manifests are well-formed
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

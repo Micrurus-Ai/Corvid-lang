@@ -673,8 +673,13 @@ fn run_via_native_tier(
     crate::build::place_models_beside(path, ir, &binary)?;
     // The project's recorded answers, when it chose them (first run offline
     // F3b): the binary answers from them as the interpreter does.
-    if load_recorded_answers(path).map_err(anyhow::Error::msg)?.is_some() {
+    if let Some(answers) = load_recorded_answers(path).map_err(anyhow::Error::msg)? {
         connector_env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(path).display().to_string()));
+        // And the model on this computer it names for what nobody
+        // recorded, so the binary asks it as the interpreter does.
+        if let Some(model) = answers.unrecorded_model() {
+            connector_env.push((corvid_runtime::llm::providers::UNRECORDED_MODEL_ENV, model.to_string()));
+        }
     }
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
@@ -683,8 +688,11 @@ fn run_via_native_tier(
     if std::env::var_os("CORVID_TRACE_PATH").is_none() {
         let trace_dir = trace_dir_for(path);
         std::fs::create_dir_all(&trace_dir).map_err(|e| anyhow::anyhow!("create `{}`: {e}", trace_dir.display()))?;
-        let trace_path = trace_dir.join(format!("{}.jsonl", corvid_runtime::fresh_run_id()));
+        // One id names the file and the run, as on the interpreter.
+        let run_id = corvid_runtime::fresh_run_id();
+        let trace_path = trace_dir.join(format!("{run_id}.jsonl"));
         connector_env.push(("CORVID_TRACE_PATH", trace_path.display().to_string()));
+        connector_env.push((corvid_runtime::TRACE_RUN_ID_ENV, run_id));
         // The trace names the program it is a run of, as an interpreter
         // run's does, so `corvid replay <trace>` finds it.
         connector_env.push((corvid_runtime::TRACE_SOURCE_ENV, source_for_trace(path, &trace_dir)));
@@ -960,10 +968,17 @@ pub fn load_recorded_answers(
         Ok(value) => corvid_types::config::ModelsConfig { answers: Some(value), ..Default::default() },
         Err(_) => found.as_ref().map(|(_, config)| config.models.clone()).unwrap_or_default(),
     };
+    // Checked before the source: a model named for unrecorded questions
+    // in a project that does not answer from recordings is a mistake to
+    // say, not a line to ignore.
+    let unrecorded = declared.unrecorded_model()?.map(str::to_string);
     if declared.source()? != corvid_types::config::AnswerSource::Recorded {
         return Ok(None);
     }
-    Ok(Some(std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::new(answers_dir_for(source_path)))))
+    Ok(Some(std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::for_project(
+        answers_dir_for(source_path),
+        unrecorded.as_deref(),
+    ))))
 }
 
 /// B21: where a project's recorded answers live: `answers/` beside

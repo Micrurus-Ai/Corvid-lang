@@ -86,6 +86,12 @@ mod text_scalar_maps;
 mod refinements;
 #[path = "parity/comparison_literals.rs"]
 mod comparison_literals;
+#[path = "parity/unwrap_or.rs"]
+mod unwrap_or;
+#[path = "parity/conflicts.rs"]
+mod conflicts;
+#[path = "parity/function_values.rs"]
+mod function_values;
 #[path = "parity/outages.rs"]
 mod outages;
 #[path = "parity/tensors.rs"]

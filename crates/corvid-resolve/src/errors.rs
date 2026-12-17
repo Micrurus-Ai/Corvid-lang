@@ -14,6 +14,15 @@ pub enum ResolveErrorKind {
     /// An identifier was used but never declared in any enclosing scope.
     UndefinedName(String),
 
+    /// `actor` is used where nobody is known to be signed in. `actor` is
+    /// the signed-in person inside a route that `requires` one, and
+    /// whoever is signed in, if anyone, inside a route that says
+    /// `requires anyone`. A route with no `requires` line has no person
+    /// to name; `in_route` says the name is in such a route. Anywhere
+    /// else, an action or an agent that wants to know who called it takes
+    /// a parameter of type `Caller`.
+    NoSignedInPerson { in_route: bool },
+
     /// A capitalized name stands alone in a `match` pattern and is not a
     /// variant in scope. Such a name tests for a variant; it never binds
     /// the value, because a misspelled or unimported variant that bound
@@ -110,6 +119,7 @@ impl ResolveErrorKind {
             Self::UnknownReplayTool { .. } => "E0325",
             Self::UnknownReplayApproval { .. } => "E0326",
             Self::ReplayPatternKindMismatch { .. } => "E0327",
+            Self::NoSignedInPerson { .. } => "E0342",
         }
     }
 }
@@ -118,6 +128,14 @@ impl fmt::Display for ResolveErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UndefinedName(name) => write!(f, "undefined name `{name}`"),
+            Self::NoSignedInPerson { in_route: true } => write!(
+                f,
+                "`actor` is the signed-in person, and this route says nothing about who may open it: write `requires authenticated` (or `requires permission(\"...\")`) for a page only signed-in people may open, and `actor` is whoever called it; or `requires anyone` for a page everyone may open, and `actor` is `Some(person)` when someone is signed in and `None` when nobody is"
+            ),
+            Self::NoSignedInPerson { in_route: false } => write!(
+                f,
+                "`actor` is the signed-in person, and only a route that `requires` one has it: an action or an agent that wants to know who called it takes a parameter of type `Caller`, as in `by: Caller`"
+            ),
             Self::ImportedVariantClash { variant, type_name, module, other } => write!(
                 f,
                 "importing `{type_name}` from `{module}` brings its variant `{variant}`, and `{variant}` is also {other}. A file has one meaning for a variant's name: import only one of the two with `use`, or rename one where it is declared"

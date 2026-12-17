@@ -1,0 +1,307 @@
+# Your first application
+
+This chapter builds one small application from an empty directory: a page with a list and a form, input that is checked, data that is kept, one step done by a model, sign-in, an action that waits for a second person, and a test. It is the shortest way from the [quickstart](02-quickstart.md) to something a person can use. Each part names the chapter that goes deeper.
+
+The application is a lending shelf for an office: what can be borrowed, a form to add something, a model that sorts each thing into a kind, a "Remove" button for the shelf's keeper, and a write-off that a keeper must approve.
+
+## Start the project
+
+```sh
+corvid new shelf --web
+cd shelf
+```
+
+Replace `src/main.cor` with the program at the end of this chapter, or type it part by part as you read. Delete `answers/summarize.jsonl`, which belongs to the starter program.
+
+## 1. What is kept: a database and a table
+
+```corvid-fragment
+database shelf:
+    engine: sqlite
+    location: "shelf.sqlite"
+
+choice Kind:
+    Book
+    Tool
+    Cable
+    Other
+
+table Item:
+    key id: Int numbered
+    name: String where len_between(2, 60) and not_blank
+    owner_email: String
+    value_eur: Int where between(1, 2000)
+    kind: Option<Kind>
+```
+
+A `table` is a type whose rows are stored. `key id: Int numbered` lets the table number each new row. A `choice` is a value that is one of the names listed. `Option<Kind>` is a kind or nothing.
+
+The words after `where` are rules. A value that breaks one is refused wherever it comes from: a form, a JSON request, or your own code.
+
+Create the table with two commands. The first writes a file of SQL for you to read; the second applies it.
+
+```sh
+corvid migrate plan
+corvid migrate up
+```
+
+Run both again whenever you change a table. More in [Tables](20-tables.md).
+
+## 2. What a person sends: a type with rules
+
+```corvid-fragment
+calc looks_like_email(s: String) -> Bool:
+    return s.contains_regex("^[^@ ]+@[^@ ]+[.][^@ ]+$")
+
+type NewItem:
+    name: String where len_between(2, 60) and not_blank
+    owner_email: String where looks_like_email else "Write an email address, like ana@example.com"
+    value_eur: Int where between(1, 2000)
+```
+
+`NewItem` is what the form will send: the fields a person fills in, without the ones the program supplies. A `calc` is a function that only computes. Any `calc` that takes the value and returns a `Bool` can be a rule, and the text after `else` is what the person is told. The rules a field can carry are in [Types](05-types.md).
+
+## 3. One step by a model
+
+```corvid-fragment
+prompt classify(name: String) -> Kind:
+    "An office lends this item to colleagues. Is it a Book, a Tool, a Cable or Other: {name}"
+
+agent kind_of(name: String) -> Option<Kind>:
+    return try Some(classify(name)) else None
+```
+
+A `prompt` is a function a model answers. It returns a `Kind`, so the answer is one of the four names or the call fails; there is no text to parse.
+
+**With no API key**, a new project answers prompts from recorded answers in `answers/`. Record one by adding a line to `answers/classify.jsonl`:
+
+```json
+{"asked":"An office lends this item to colleagues. Is it a Book, a Tool, a Cable or Other: \"Cordless drill\"","answer":"Tool"}
+```
+
+A question nobody recorded has no answer. `try ... else None` says what to do then: store the item with no kind. Without it the request fails, and the server's log shows the question and the line to add. A recorded answer is read without restarting the server.
+
+**With a key**, a model answers anything a person types. Set `ANTHROPIC_API_KEY` (or another provider's) and `CORVID_MODEL`, and remove `answers = "recorded"` from `corvid.toml`. More in [recorded answers](../reference/recorded-answers.md) and [Prompts](11-prompts.md).
+
+## 4. What can be done: actions
+
+```corvid-fragment
+action add_item(new: NewItem) -> Item requires anyone:
+    return Item.add(new.name, new.owner_email, new.value_eur, kind_of(new.name))
+
+action remove_item(id: Int) -> Result<Item, Conflict<Item>> requires permission("shelf.remove"):
+    return match Item.get(id):
+        Some(found) -> Item.delete(found)
+        None -> Err(Deleted)
+```
+
+An `action` is something the application lets a caller do. It is defined once and used by the page's form, by a program that posts JSON to `/actions/add_item`, by `corvid act add_item` on the command line, and by an AI assistant you allow. Every action says who may call it, after its return type:
+
+| Written | Who may call |
+| --- | --- |
+| `requires anyone` | Anyone, signed in or not |
+| `requires authenticated` | Any signed-in person |
+| `requires role("keeper")` | A signed-in person with that role |
+| `requires permission("shelf.remove")` | A signed-in person whose role grants that permission |
+
+Leaving it out is an error: there is no default.
+
+## 5. Who people are: the identity block
+
+An action that needs a signed-in person needs the program to say how people sign in and what they may do.
+
+```corvid-fragment
+identity office:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("office")
+    roles:
+        member: "shelf.view"
+        keeper: "shelf.view, shelf.remove, approvals.decide"
+```
+
+| Line | What it decides |
+| --- | --- |
+| `provider google` | Who checks a person's password. Corvid never sees it. |
+| `first_login: invited` | Who may sign in the first time: `invited` (only people you invited) or `open` (anyone with an account at the provider). There is no default, so an application is never open by accident. |
+| `tenant: fixed("office")` | Which organisation's data a person belongs to. One fixed name for an application with one organisation. |
+| `roles:` | Each role and the permissions it grants, as names of your own. `requires permission("shelf.remove")` asks for one of these names. `approvals.decide` is the one name Corvid knows: it lets a role approve what others ask for. |
+
+**On your own computer you need no provider.** Start the server with `--dev-sign-in` and it adds a page where you sign in as any name with any of the declared roles. It works only on this computer.
+
+Inside a route that `requires` a signed-in person, `actor` is that person: `actor.display_name`, `actor.permissions`. An action that wants to know who called it takes a parameter of type `Caller`, which Corvid fills in. A route with no `requires` has no `actor`. A route that says `requires anyone` lets everyone in, and its `actor` is `Some(person)` when someone is signed in and `None` when nobody is, so a public page can greet a signed-in person or offer a sign-in link. More in the [authentication guide](../guides/auth.md).
+
+## 6. Something a second person must approve
+
+```corvid-fragment
+agent written_off(id: Int) -> String:
+    approve WriteOff(id)
+    return match Item.get(id):
+        None -> "There is no such item"
+        Some(found) -> match Item.delete(found):
+            Ok(gone) -> gone.name + " was written off"
+            Err(_) -> "Someone changed the item first"
+
+@approval(role: "keeper", risk: "write-off", data: "shelf item", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+action write_off(id: Int) -> String requires permission("shelf.view"):
+    return written_off(id)
+```
+
+`approve WriteOff(id)` marks the point that needs a person. The lines after it do not run until someone with the role named in `@approval` says yes, and nobody approves their own request. A member who asks is told the request is waiting; a keeper decides it on the page `/__approvals`. The role named must grant `approvals.decide`. More in [Approve](08-approve.md).
+
+## 7. The page
+
+```corvid-fragment
+calc item_row(item: Item, can_remove: Bool) -> List<View>:
+    cells = [ui.inline_text(item.name), ui.inline_text(kind_name(item.kind)), ui.inline_text(item.owner_email), ui.inline_text(item.value_eur.to_string() + " EUR")]
+    if can_remove:
+        cells.append(View(button_for(remove_item, item.id, "Remove")))
+    else:
+        cells.append(View(button_for(write_off, item.id, "Ask to write off")))
+    return cells
+```
+
+`form_for(add_item, "Add to shelf")` draws the form for an action: one field for each field of `NewItem`, with the rules a browser can check itself. `button_for(remove_item, item.id, "Remove")` is one button that calls an action with a value. Neither needs HTML, and renaming a field of `NewItem` is a compile error at the form.
+
+A page is a list of views: `ui.h1`, `ui.table`, `ui.section`, `ui.link`. A `route` serves it. The public page is at `/`; the keeper's page asks for a signed-in person and so can read `actor`. More in [Browser views](19-browser-views.md#serving-a-form-and-its-result).
+
+## 8. A test
+
+```corvid-fragment
+test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
+    assert kind_name(kind_of("Cordless drill")) == "Tool"
+    assert kind_name(kind_of("something nobody recorded")) == "Not sorted yet"
+```
+
+`corvid test` runs every `test`. A failed comparison prints both sides. A test has a database of its own, so a test that adds a row never touches the application's data. More in [Testing](15-testing.md).
+
+## Run it
+
+```sh
+corvid check
+corvid test
+corvid migrate plan
+corvid migrate up
+corvid serve --dev-sign-in
+```
+
+Open http://127.0.0.1:8080. Add something with the form. Then open `/keeper`: you are sent to sign in. Type a name, tick `keeper`, and the page has a "Remove" button. Sign in under another name as `member` in a second browser, ask to write something off, and approve it as the keeper at `/__approvals`.
+
+## The whole program
+
+```corvid interp
+import "std:ui" as ui
+import "std:ui" use View
+
+identity office:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("office")
+    roles:
+        member: "shelf.view"
+        keeper: "shelf.view, shelf.remove, approvals.decide"
+
+database shelf:
+    engine: sqlite
+    location: "shelf.sqlite"
+
+choice Kind:
+    Book
+    Tool
+    Cable
+    Other
+
+table Item:
+    key id: Int numbered
+    name: String where len_between(2, 60) and not_blank
+    owner_email: String
+    value_eur: Int where between(1, 2000)
+    kind: Option<Kind>
+
+calc looks_like_email(s: String) -> Bool:
+    return s.contains_regex("^[^@ ]+@[^@ ]+[.][^@ ]+$")
+
+type NewItem:
+    name: String where len_between(2, 60) and not_blank
+    owner_email: String where looks_like_email else "Write an email address, like ana@example.com"
+    value_eur: Int where between(1, 2000)
+
+prompt classify(name: String) -> Kind:
+    "An office lends this item to colleagues. Is it a Book, a Tool, a Cable or Other: {name}"
+
+agent kind_of(name: String) -> Option<Kind>:
+    return try Some(classify(name)) else None
+
+action add_item(new: NewItem) -> Item requires anyone:
+    return Item.add(new.name, new.owner_email, new.value_eur, kind_of(new.name))
+
+action remove_item(id: Int) -> Result<Item, Conflict<Item>> requires permission("shelf.remove"):
+    return match Item.get(id):
+        Some(found) -> Item.delete(found)
+        None -> Err(Deleted)
+
+agent written_off(id: Int) -> String:
+    approve WriteOff(id)
+    return match Item.get(id):
+        None -> "There is no such item"
+        Some(found) -> match Item.delete(found):
+            Ok(gone) -> gone.name + " was written off"
+            Err(_) -> "Someone changed the item first"
+
+@approval(role: "keeper", risk: "write-off", data: "shelf item", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+action write_off(id: Int) -> String requires permission("shelf.view"):
+    return written_off(id)
+
+calc kind_name(kind: Option<Kind>) -> String:
+    return match kind:
+        Some(Book) -> "Book"
+        Some(Tool) -> "Tool"
+        Some(Cable) -> "Cable"
+        Some(Other) -> "Other"
+        None -> "Not sorted yet"
+
+calc item_row(item: Item, can_remove: Bool) -> List<View>:
+    cells = [ui.inline_text(item.name), ui.inline_text(kind_name(item.kind)), ui.inline_text(item.owner_email), ui.inline_text(item.value_eur.to_string() + " EUR")]
+    if can_remove:
+        cells.append(View(button_for(remove_item, item.id, "Remove")))
+    else:
+        cells.append(View(button_for(write_off, item.id, "Ask to write off")))
+    return cells
+
+agent shelf_page(can_remove: Bool) -> String:
+    rows: List<List<View>> = []
+    for item in Item.all().order_by(row -> row.name):
+        rows.append(item_row(item, can_remove))
+    columns = ["Item", "Kind", "Owner", "Replacement value", "On the shelf"]
+    listing = ui.table("On the shelf", columns, rows)
+    adding = ui.section("add", "Add something to the shelf", [View(form_for(add_item, "Add to shelf"))])
+    links = ui.paragraph([ui.link("Keeper's view (sign in)", "/keeper")])
+    return ui.page_in_language("en", "Lending shelf", [ui.h1("Lending shelf"), listing, adding, links])
+
+traces: none
+
+server lending_shelf:
+    route GET "/" -> html:
+        return shelf_page(false)
+
+    route GET "/keeper" -> html requires permission("shelf.view"):
+        return shelf_page(actor.permissions.contains("shelf.remove"))
+
+test an_address_without_a_domain_is_not_an_email:
+    assert looks_like_email("ana@example.com")
+    assert looks_like_email("ana@example") == false
+
+test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
+    assert kind_name(kind_of("Cordless drill")) == "Tool"
+    assert kind_name(kind_of("something nobody recorded")) == "Not sorted yet"
+```
+
+## Not yet
+
+- The page a person sees when a form is refused names the action and does not show the form again.
+- A page anyone may open cannot tell whether someone is signed in, which is why the keeper has a page of their own.
+- A field's label is its name; `value_eur` is shown as "Value eur".
+
+Each is on the list of what is being built.

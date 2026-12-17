@@ -124,6 +124,33 @@ fn an_action_without_a_server_block_is_served_and_reads_json_and_forms() {
     assert_eq!((status, &reply), (200, &json!("pong")));
 }
 
+const LENDING: &str = r#"action lend(days: Int) -> Result<String, String> requires anyone:
+    if days > 30:
+        return Err("a loan is 30 days at most")
+    return Ok("lent for " + days.to_string() + " days")
+"#;
+
+/// An action that returns `Err` ran, and refused: the status says so, and
+/// the body is the value it returned, as it was when the status was 200.
+/// An AI tester's program had to read the body to learn a call failed.
+#[test]
+fn an_action_that_returns_an_error_says_so_in_its_status() {
+    let app = serve(LENDING, |_| {});
+
+    let (status, lent) = post_json(&app, "/actions/lend", &json!({"days": 7}), &[]);
+    assert_eq!(status, 200, "{lent}");
+    assert_eq!(lent["ok"], json!("lent for 7 days"), "{lent}");
+
+    let (status, refused) = post_json(&app, "/actions/lend", &json!({"days": 90}), &[]);
+    assert_eq!(status, 422, "the action's own rule refused a well formed request: {refused}");
+    assert_eq!(refused["err"], json!("a loan is 30 days at most"), "the body is the value returned: {refused}");
+
+    // A body that does not fit the input is still a 400: that is a
+    // different refusal, before the action runs.
+    let (status, unread) = post_json(&app, "/actions/lend", &json!({"days": "many"}), &[]);
+    assert_eq!(status, 400, "{unread}");
+}
+
 #[test]
 fn an_input_the_types_refuse_is_a_400_naming_the_field() {
     let app = serve(BOARD, |_| {});
@@ -348,6 +375,57 @@ fn an_assistant_sees_and_calls_only_what_its_person_may_and_the_person_confirms(
     assert_eq!((status, declined["status"].as_str()), (200, Some("declined")));
 }
 
+/// What `corvid serve` lists when it starts, up to its `/openapi.json` line.
+fn start_up_list(source: &str) -> String {
+    use std::io::BufRead;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("main.cor");
+    std::fs::write(&src, source).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .arg("serve")
+        .arg(&src)
+        .arg("--listen")
+        .arg("127.0.0.1:0")
+        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+        .current_dir(dir.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("start corvid serve");
+    let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut listed = Vec::new();
+    for line in lines.map_while(Result::ok) {
+        let last = line.contains("/openapi.json");
+        listed.push(line);
+        if last {
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    listed.join("\n")
+}
+
+/// The start-up list says what can wait for approval, an action as well
+/// as a route, and lists the approval addresses only for a program whose
+/// requests can wait for one (readiness items 156 and 175).
+#[test]
+fn the_start_up_list_says_what_can_wait_for_approval() {
+    let listed = start_up_list(APPROVED);
+    assert!(
+        listed.lines().any(|line| line.contains("/actions/wipe_column") && line.contains("can wait for approval")),
+        "an action that can wait for approval is marked: {listed}"
+    );
+    assert!(listed.contains("/__approvals"), "{listed}");
+
+    let listed = start_up_list(BOARD);
+    assert!(!listed.contains("/__approvals"), "a program with no approvals lists no approval addresses: {listed}");
+    assert!(!listed.contains("can wait for approval"), "{listed}");
+    assert!(listed.contains("/actions/move_card"), "{listed}");
+}
+
 const APPROVED: &str = r#"identity users:
     provider google
     provisioning:
@@ -520,10 +598,11 @@ fn a_browser_form_carries_its_token_in_a_field_and_returns_to_its_page() {
 
     let no_token = raw_request(app.port, "/actions/archive", "card=3&corvid_csrf=", &browser("http://localhost/board"));
     assert!(no_token.starts_with("HTTP/1.1 403"), "an empty field fails closed: {no_token}");
-    assert!(no_token.contains("archive did not run") && no_token.contains("href=\"/board\""), "a page with a way back: {no_token}");
+    assert!(no_token.contains("Archive did not run") && no_token.contains("href=\"/board\""), "a page with a way back: {no_token}");
 
     let refused = raw_request(app.port, "/actions/archive", &format!("card=three&corvid_csrf={csrf}"), &browser("http://localhost/board"));
-    assert!(refused.starts_with("HTTP/1.1 400") && refused.contains("card"), "the page names the refused field: {refused}");
+    assert!(refused.starts_with("HTTP/1.1 400") && refused.contains("<p>Card"), "the page names the refused field as its form labels it: {refused}");
+    assert!(refused.contains("Archive: one thing to fix"), "{refused}");
 
     // A form that does not ask for a page gets the action's own answer.
     let (status, body) = request(app.port, "POST", "/actions/archive", "application/x-www-form-urlencoded", &format!("card=3&corvid_csrf={csrf}"), &cookie)

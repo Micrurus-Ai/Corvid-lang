@@ -87,6 +87,8 @@ struct Answer {
     run: Option<String>,
     /// The `Cache-Control` header, when the answer carries one.
     cache_control: Option<String>,
+    /// The `Location` header, when the answer sends its caller elsewhere.
+    location: Option<String>,
     body: String,
 }
 
@@ -127,7 +129,7 @@ fn send(addr: &str, method: &str, path: &str, content_type: Option<&str>, body: 
         })
     };
     let content_type = header("content-type").unwrap_or_default().to_ascii_lowercase();
-    Answer { status, content_type, run: header("corvid-run"), cache_control: header("cache-control"), body: body.to_string() }
+    Answer { status, content_type, run: header("corvid-run"), cache_control: header("cache-control"), location: header("location"), body: body.to_string() }
 }
 
 /// JSON bodies compare as values, so key order does not matter.
@@ -202,6 +204,8 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         ("GET", "/orders/seven", 400),
         ("GET", "/orders/7?status=late&status=early", 400),
         ("GET", "/orders/7?tag=a&tag=b&tag=c", 400),
+        // Every refused field of a query is named in one answer.
+        ("GET", "/orders/7?status=late&status=early&tag=a&tag=b&tag=c", 400),
         ("GET", "/", 200),
         ("GET", "/missing", 404),
         ("POST", "/orders/7", 405),
@@ -222,17 +226,23 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
 
     const JSON: Option<&str> = Some("application/json");
     const FORM: Option<&str> = Some("application/x-www-form-urlencoded");
-    let bodies: [(&str, &str, Option<&str>, &str, u16); 12] = [
+    let bodies: [(&str, &str, Option<&str>, &str, u16); 15] = [
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":["green"]}"#, 200),
         ("POST", "/orders", None, r#"{"item":"tea","quantity":2,"tags":[]}"#, 200),
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":"two","tags":[]}"#, 400),
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":11,"tags":[]}"#, 400),
+        // Every refused field is named in one answer.
+        ("POST", "/orders", JSON, r#"{"item":7,"quantity":"two","tags":[]}"#, 400),
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":[],"price":3}"#, 400),
         ("POST", "/orders", JSON, r#"{"item":"tea""#, 400),
         ("PUT", "/orders/7/form", FORM, "item=caf%C3%A9+au+lait&quantity=3", 200),
         ("PUT", "/orders/7/form", FORM, "item=tea&quantity=two", 400),
         ("PUT", "/orders/7/form", FORM, "item=tea&quantity=12", 400),
         ("PUT", "/orders/7/form", FORM, "item=tea&item=coffee&quantity=1", 400),
+        // Every refused field of a form is named in one answer: one
+        // missing and one outside its rule, and two of the wrong type.
+        ("PUT", "/orders/7/form", FORM, "quantity=12", 400),
+        ("PUT", "/orders/7/form", FORM, "item=tea&item=coffee&quantity=two", 400),
         ("PUT", "/orders/7/form", JSON, r#"{"item":"tea","quantity":1}"#, 415),
         ("DELETE", "/orders/7", None, "", 200),
     ];
@@ -243,6 +253,19 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         assert_eq!(built.status, served.status, "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
         assert!(same_body(&served, &built), "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
     }
+    let form = send(&built_addr, "PUT", "/orders/7/form", FORM, "quantity=12");
+    let form: serde_json::Value = serde_json::from_str(&form.body).expect("a JSON refusal");
+    let named: Vec<&str> = form["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+    assert_eq!(named, ["item", "quantity"], "{form}");
+    // A list its rule refused as a whole is found as what was measured.
+    let query = request(&built_addr, "GET", "/orders/7?status=late&status=early&tag=a&tag=b&tag=c");
+    let query: serde_json::Value = serde_json::from_str(&query.body).expect("a JSON refusal");
+    let tag = query["refused"].as_array().expect("every refused field").iter().find(|entry| entry["path"] == "tag").expect("the tag is refused").clone();
+    assert_eq!(tag["found"], "a list of 3 items", "{query}");
+    let every = send(&built_addr, "POST", "/orders", JSON, r#"{"item":7,"quantity":"two","tags":[]}"#);
+    let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
+    let paths: Vec<&str> = every["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["item", "quantity"], "{every}");
     // A path with routes for some methods: one it declares runs, another is 405.
     assert_eq!(request(&built_addr, "GET", "/orders").body, r#""every order""#);
     for addr in [&served_addr, &built_addr] {
@@ -680,7 +703,7 @@ fn send_typed_as(addr: &str, method: &str, path: &str, content_type: &str, body:
     let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
     let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok()).expect("status line");
     let header = |wanted: &str| head.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim().to_string()));
-    Answer { status, content_type: header("content-type").unwrap_or_default().to_ascii_lowercase(), run: header("corvid-run"), cache_control: header("cache-control"), body: body.to_string() }
+    Answer { status, content_type: header("content-type").unwrap_or_default().to_ascii_lowercase(), run: header("corvid-run"), cache_control: header("cache-control"), location: header("location"), body: body.to_string() }
 }
 
 #[test]
@@ -881,6 +904,11 @@ action spend(amount: Int) -> Result<Int, String> requires authenticated:
         return Err("too much")
     return Ok(amount)
 
+action claim(card: Int) -> Result<Move, Conflict<Move>> requires authenticated:
+    if card > 2:
+        return Err(Taken(Move(card, "Done")))
+    return Ok(Move(card, "Doing"))
+
 action share(among: Int) -> Int requires authenticated:
     return 10 / among
 
@@ -974,20 +1002,27 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
         ("/actions/rename", JSON, r#"{"card":3,"title":"Ship it"}"#, &ana, 200, true),
         ("/actions/rename", JSON, r#"{"card":"three","title":"Ship it"}"#, &ana, 400, false),
         ("/actions/rename", JSON, r#"{"card":3}"#, &ana, 400, false),
+        // Every refused parameter is named in one answer.
+        ("/actions/rename", JSON, r#"{"card":"three","title":7}"#, &ana, 400, false),
         ("/actions/rename", JSON, r#"[3,"Ship it"]"#, &ana, 400, false),
         ("/actions/rename", JSON, r#"{"card":3"#, &ana, 400, false),
         ("/actions/rename", FORM, "card=3&title=From+a+form", &ana, 200, true),
         ("/actions/rename", FORM, &form_with_token, &ana_without_csrf, 200, true),
         ("/actions/rename", FORM, "card=three&title=From+a+form", &ana, 400, false),
         ("/actions/rename", FORM, "title=From+a+form", &ana, 400, false),
+        // Every refused parameter of a form is named in one answer.
+        ("/actions/rename", FORM, "card=three", &ana, 400, false),
         ("/actions/rename", JSON, r#"{"card":3,"title":"Again"}"#, &ana_retrying, 400, false),
         ("/actions/move_card", JSON, r#"{"card":3,"to":"Done"}"#, &ana, 200, true),
         ("/actions/move_card", JSON, r#"{"card":3}"#, &ana, 400, false),
         ("/actions/move_card", JSON, r#"{"card":3,"to":"Done","when":"now"}"#, &ana, 400, false),
         ("/actions/move_card", FORM, "card=3&to=Doing", &ana, 200, true),
         ("/actions/spend", JSON, r#"{"amount":5}"#, &ana, 200, true),
-        ("/actions/spend", JSON, r#"{"amount":50}"#, &ana, 200, true),
+        ("/actions/spend", JSON, r#"{"amount":50}"#, &ana, 422, true),
         ("/actions/spend", JSON, r#"{"amount":5}"#, &bob, 200, false),
+        // An action whose error is a conflict is answered 409 by both.
+        ("/actions/claim", JSON, r#"{"card":1}"#, &ana, 200, true),
+        ("/actions/claim", JSON, r#"{"card":3}"#, &ana, 409, true),
         // An action called by another holds the caller against its own
         // `requires`, whoever the first action admitted.
         ("/actions/tidy", JSON, r#"{"card":3}"#, &bob, 403, false),
@@ -1001,6 +1036,10 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
         assert_eq!(built.status, served.status, "{path} with {body}: corvid serve gave {served:?}, the built server {built:?}");
         assert!(same_body(&served, &built), "{path} with {body}: corvid serve gave {served:?}, the built server {built:?}");
     }
+    let every = send_typed_as(&built_addr, "POST", "/actions/rename", JSON, r#"{"card":"three","title":7}"#, &ana);
+    let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
+    let paths: Vec<&str> = every["refused"].as_array().expect("every refused parameter").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["card", "title"], "{every}");
 
     // The person's record: both servers answer the same feed, and each
     // call the built server ran reads as the one `corvid serve` ran.
@@ -1049,6 +1088,242 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
     assert_eq!(entry_without_times(&bobs[0]), entry_without_times(&bobs[1]), "{bobs:#?}");
 }
 
+const SHARES: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+        viewer: "board.read"
+
+type Split:
+    people: Int
+
+action spend(amount: Int) -> Result<Int, String> requires authenticated:
+    if amount > 10:
+        return Err("too much <for now>")
+    return Ok(amount)
+
+action share(among: Int) -> Int requires authenticated:
+    return 10 / among
+
+action settle(amount: Int) -> Int requires permission("board.edit"):
+    return amount
+
+traces: none
+
+server shares:
+    route GET "/" -> html:
+        return "<h1>Shares</h1>"
+
+    route POST "/split" form Split -> html:
+        return (100 / body.people).to_string()
+
+    route GET "/each/{people: Int}" -> json Int:
+        return 100 / path.people
+
+    route GET "/mine" -> json String requires authenticated:
+        return "yours, " + actor.id
+
+    route POST "/keep" form Split -> html requires authenticated:
+        return body.people.to_string()
+"#;
+
+/// A person's browser, which lists `text/html`, is answered by a built
+/// server as by `corvid serve`: a failure is a small page that says what
+/// the JSON said, with the way back; nobody signed in is shown where to
+/// sign in; a form posted to an action goes back to its page, or is shown
+/// what happened. A caller that did not ask for a page keeps the JSON.
+/// Every answer is compared whole: status, content type, `Location` and
+/// body.
+#[test]
+fn a_browser_is_answered_alike_by_both_servers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), SHARES);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    const FORM: &str = "application/x-www-form-urlencoded";
+    const JSON: &str = "application/json";
+    let browser = vec![
+        ("Accept".to_string(), "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".to_string()),
+        ("Referer".to_string(), "http://localhost/?from=form".to_string()),
+    ];
+    let script = vec![("Accept".to_string(), "*/*".to_string())];
+    let signed_in = |headers: &[(String, String)]| [headers, &ana[..]].concat();
+    // Signed in, with a role that does not grant what `settle` needs.
+    let vic = serve_support::seed_actor(&data, "vic", "viewer");
+    let without_the_permission = [&browser[..], &vic[..]].concat();
+    let elsewhere = vec![browser[0].clone(), ("Referer".to_string(), "http://elsewhere.example/steal".to_string())];
+
+    // What is asked, then the status, where the answer sends the browser,
+    // and words its body holds.
+    type Case<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, Vec<(String, String)>, u16, Option<&'a str>, &'a [&'a str]);
+    let cases: Vec<Case> = vec![
+        // A route's failure, and input its types refuse, as a page.
+        ("a form whose route fails", "POST", "/split", FORM, "people=0", browser.clone(), 500, None, &["<!doctype html>", "<h1>Internal Server Error</h1>", "<a href=\"/?from=form\">Back</a>"]),
+        ("a form the route refuses", "POST", "/split", FORM, "people=many", browser.clone(), 400, None, &["<h1>Bad Request</h1>", "`people`"]),
+        ("a link to a route that fails", "GET", "/each/0", JSON, "", browser.clone(), 500, None, &["<h1>Internal Server Error</h1>"]),
+        ("a link the route refuses", "GET", "/each/many", JSON, "", browser.clone(), 400, None, &["<h1>Bad Request</h1>"]),
+        // Failures the server makes with no handler run.
+        ("a path nothing answers", "GET", "/nothing-here", JSON, "", browser.clone(), 404, None, &["<h1>Not Found</h1>", "<a href=\"/?from=form\">Back</a>"]),
+        ("a method the path does not take", "POST", "/each/4", JSON, "", browser.clone(), 405, None, &["<h1>Method Not Allowed</h1>"]),
+        // The way back is only ever this server's own page.
+        ("a failure reached from another site", "GET", "/each/0", JSON, "", elsewhere, 500, None, &["<a href=\"/\">Back</a>"]),
+        // Nobody signed in: loading a page goes to the one way to sign in;
+        // a posted form is told where.
+        ("a page nobody is signed in for", "GET", "/mine", JSON, "", browser.clone(), 303, Some("/auth/google/login"), &[]),
+        ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login\""]),
+        // A form posted to an action.
+        ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
+        ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
+        ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>Share did not run</h1>"]),
+        ("an action's form it refuses", "POST", "/actions/spend", FORM, "amount=many", signed_in(&browser), 400, None, &["<h1>Spend: one thing to fix</h1>", "<p>Amount"]),
+        ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>Sign in to continue</h1>", "Spend needs you to be signed in."]),
+        // The page names the permission the action needs, which both
+        // servers read from the action's `requires`.
+        ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission `board.edit`, which your account does not have."]),
+        // Successes that are not an action's form are untouched.
+        ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),
+        ("a link to a route that answers", "GET", "/each/4", JSON, "", browser.clone(), 200, None, &["25"]),
+        ("a signed-in page", "GET", "/mine", JSON, "", signed_in(&browser), 200, None, &["yours, ana"]),
+        // A caller that did not ask for a page keeps the JSON.
+        ("a script's failed post", "POST", "/split", FORM, "people=0", script.clone(), 500, None, &["\"error\""]),
+        ("a script's action form", "POST", "/actions/spend", FORM, "amount=30", signed_in(&script), 422, None, &["\"err\""]),
+        ("a caller that names no type", "GET", "/nothing-here", JSON, "", Vec::new(), 404, None, &["\"error\""]),
+        ("a script nobody is signed in for", "GET", "/mine", JSON, "", script.clone(), 401, None, &["\"error\""]),
+    ];
+    for (what, method, path, content_type, body, headers, status, location, words) in &cases {
+        let served = send_typed_as(&served_addr, method, path, content_type, body, headers);
+        let built = send_typed_as(&built_addr, method, path, content_type, body, headers);
+        assert_eq!((served.status, served.location.as_deref()), (*status, *location), "{what}: `corvid serve` gave {served:?}");
+        for word in *words {
+            assert!(served.body.contains(word), "{what}: `corvid serve` does not say `{word}`: {served:?}");
+        }
+        assert_eq!(
+            (built.status, &built.content_type, &built.location),
+            (served.status, &served.content_type, &served.location),
+            "{what}: corvid serve gave {served:?}, the built server {built:?}"
+        );
+        assert!(same_body(&served, &built), "{what}: corvid serve gave {served:?}, the built server {built:?}");
+    }
+
+    // The look every one of those pages links is sent by both.
+    let look = corvid_runtime::page_look::LOOK_PATH;
+    let page = send_typed_as(&built_addr, "POST", "/split", FORM, "people=0", &browser);
+    assert!(page.body.contains(&format!("href=\"{look}\"")), "{page:?}");
+    let served = request(&served_addr, "GET", look);
+    let built = request(&built_addr, "GET", look);
+    assert_eq!((served.status, served.content_type.as_str()), (200, "text/css; charset=utf-8"), "{:?}", served.status);
+    assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "the stylesheet");
+    assert_eq!(built.body, corvid_runtime::page_look::LOOK_CSS);
+}
+
+// The pages are written out, with the marks `std:ui`'s `ui.accent` and
+// `ui.corners` write, because `std:ui` itself is not built as native code
+// yet (its `join` on a list of strings is refused at build).
+const LOOKS: &str = r##"traces: none
+
+server pages:
+    route GET "/plain" -> html:
+        return "<!doctype html><html><head><title>Plain</title></head><body><h1>Plain</h1></body></html>"
+
+    route GET "/ours" -> html:
+        return "<!doctype html><html><head><title>Ours</title></head><body><span hidden data-corvid-look=\"accent\" data-value=\"#7c3aed\"></span><span hidden data-corvid-look=\"corners\" data-value=\"6\"></span><span hidden data-corvid-look=\"typeface\" data-value=\"IBM Plex Sans\"></span><h1>Ours</h1></body></html>"
+
+    route GET "/own" -> html:
+        return "<!doctype html><html><head><style>h1 { color: teal }</style></head><body><h1>Own</h1></body></html>"
+
+    route GET "/not-a-colour" -> html:
+        return "<!doctype html><html><head><title>Bad</title></head><body><span hidden data-corvid-look=\"accent\" data-value=\"purple-ish\"></span></body></html>"
+
+    route GET "/too-round" -> html:
+        return "<!doctype html><html><head><title>Bad</title></head><body><span hidden data-corvid-look=\"corners\" data-value=\"400\"></span></body></html>"
+"##;
+
+/// A page the program answers carries Corvid's look from a built server as
+/// from `corvid serve`: the stylesheet's link, and the values the page
+/// declares. A page with styling of its own is left as written. A value
+/// Corvid cannot use fails the request by name; the page is not sent with
+/// the default in its place.
+#[test]
+fn a_built_server_gives_a_page_the_look_corvid_serve_gives_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), LOOKS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    let link = format!("href=\"{}\"", corvid_runtime::page_look::LOOK_PATH);
+    for (path, status, words) in [
+        ("/plain", 200, vec![link.as_str(), "<h1>Plain</h1>"]),
+        ("/ours", 200, vec![link.as_str(), "--accent:#7c3aed", "--radius:6px", "IBM Plex Sans"]),
+        ("/own", 200, vec!["h1 { color: teal }"]),
+        ("/not-a-colour", 500, vec!["This page could not be shown", "`ui.accent(\"purple-ish\")`"]),
+        ("/too-round", 500, vec!["`ui.corners(400)`"]),
+    ] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!(served.status, status, "{path}: `corvid serve` gave {served:?}");
+        for word in words {
+            assert!(served.body.contains(word), "{path}: `corvid serve` does not say `{word}`: {served:?}");
+        }
+        assert_eq!(
+            (built.status, &built.content_type, &built.body),
+            (served.status, &served.content_type, &served.body),
+            "{path}: the built server answers as `corvid serve` does"
+        );
+    }
+    let own = request(&built_addr, "GET", "/own");
+    assert!(!own.body.contains(&link), "a page with its own styling keeps it: {own:?}");
+}
+
+const UI_PAGES: &str = r#"import "std:ui" as ui
+
+traces: none
+
+server pages:
+    route GET "/plain" -> html:
+        return ui.page("Plain", [ui.h1("Plain"), ui.paragraph([ui.text("No styling "), ui.text("was written.")])])
+
+    route GET "/own" -> html:
+        return ui.styled_page("en", "Own", "body { color: rebeccapurple }", [ui.text("The author's look.")])
+
+    route GET "/none" -> html:
+        return ui.styled_page("en", "None", "", [ui.text("No look at all.")])
+"#;
+
+/// A page written with Corvid's own interface library, `std:ui`, is built
+/// into a server and answered exactly as `corvid serve` answers it: the
+/// same status, type and page, with Corvid's look or the author's own.
+#[test]
+fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), UI_PAGES);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    for (path, words) in [
+        ("/plain", vec!["<h1>Plain</h1>", "No styling ", "was written."]),
+        ("/own", vec!["rebeccapurple", "The author's look."]),
+        ("/none", vec!["No look at all."]),
+    ] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!(served.status, 200, "{path}: `corvid serve` gave {served:?}");
+        for word in words {
+            assert!(served.body.contains(word), "{path}: `corvid serve` does not say `{word}`: {served:?}");
+        }
+        assert_eq!(
+            (built.status, &built.content_type, &built.body),
+            (served.status, &served.content_type, &served.body),
+            "{path}: the built server answers as `corvid serve` does"
+        );
+    }
+}
+
 /// What `corvid serve` does for an action and a built server does not yet
 /// is refused by name before the action runs, never answered as something
 /// else.
@@ -1076,10 +1351,7 @@ fn a_built_server_refuses_by_name_what_it_does_not_do_for_an_action_yet() {
         headers
     };
     let body = r#"{"card":3,"title":"Ship it"}"#;
-    for (headers, content_type, body, error) in [
-        (with("Prefer", "respond-async"), "application/json", body, "run_receipts_not_built"),
-        (with("Accept", "text/html,application/xhtml+xml"), "application/x-www-form-urlencoded", "card=3&title=Ship+it", "page_answers_not_built"),
-    ] {
+    for (headers, content_type, body, error) in [(with("Prefer", "respond-async"), "application/json", body, "run_receipts_not_built")] {
         let answer = send_typed_as(&addr, "POST", "/actions/rename", content_type, body, &headers);
         let said: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("{answer:?}"));
         assert_eq!((answer.status, said["error"].as_str()), (501, Some(error)), "{answer:?}");

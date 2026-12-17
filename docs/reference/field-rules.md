@@ -1,0 +1,80 @@
+# Rules a field can carry
+
+A field can say which values it accepts, after its type, with `where`.
+This page lists every rule there is. The
+[types chapter](../book/05-types.md#field-refinements) explains them with
+longer examples.
+
+```corvid
+calc web_address(s: String) -> Bool:
+    return s.starts_with("https://")
+
+type NewItem:
+    name: String where len_between(1, 80) and not_blank
+    copies: Int where between(1, 99)
+    tags: List<String> where len_between(0, 5)
+    note: String where not_blank
+    link: String where web_address else "Start the link with https://"
+
+agent item(name: String, copies: Int, tags: List<String>, note: String, link: String) -> NewItem:
+    return NewItem(name, copies, tags, note, link)
+```
+
+## The rules
+
+| Rule | Goes on | Accepts |
+| --- | --- | --- |
+| `between(min, max)` | `Int` | a number from `min` to `max`, both included |
+| `len_between(min, max)` | `String` | text of `min` to `max` characters, both included; a space is a character |
+| `len_between(min, max)` | `List` | a list of `min` to `max` items, both included |
+| `not_blank` | `String` | text with at least one character that is not white space |
+| `len_between(min, max) and not_blank` | `String` | both of the two rules above; the one pair that can be joined with `and` |
+| a `calc` of your own, by name | the type the calc takes | a value the calc returns `true` for |
+
+A rule on a field of the wrong type is a compile error: `between` on a
+`Float`, for example, is refused and the message names the types each
+rule goes on.
+
+## A rule of your own
+
+Name a `calc` that takes the value and returns `Bool`. After `else`,
+write what a person is told when their value is refused:
+
+```corvid-fragment
+    link: String where web_address else "Start the link with https://"
+```
+
+Without `else`, the message names the rule: "`NewItem.link` must satisfy
+`web_address`".
+
+## Where a rule can be written
+
+- **A record's field**: every rule.
+- **A table's column**: written the same way.
+- **A parameter** of an agent, a tool or an action: `between`,
+  `len_between` and `not_blank`. A calc of your own on a parameter is
+  refused for now, and the message says so; put it on a record's field
+  and take the record.
+
+## Where a rule is checked
+
+A rule holds for every value of the field, wherever the value comes
+from: built in your code, a JSON body, a form, a query string, an
+action's input, a model's answer and an assistant's call. A constant in
+the source that breaks a rule is a compile error. A form generated for
+the type carries a number's range, a text's smallest length and
+`not_blank` to the browser, which checks before sending; the server
+checks either way.
+
+A refused value from a request is answered `400`, naming the field.
+
+## What is not built yet
+
+- A native build (`corvid build`) checks `between`, `len_between` and
+  `not_blank`, with the same sentence as `corvid run`. It refuses, by
+  name, to build a program that uses a calc of your own; run such a
+  program with `corvid run` or `corvid serve`.
+- A calc of your own is still being built place by place. The
+  [types chapter](../book/05-types.md#a-calc-as-the-rule) lists where a
+  value held by one cannot go yet. Where it cannot, the program is
+  refused with a message; a rule is never skipped.

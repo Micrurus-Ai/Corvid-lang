@@ -61,9 +61,11 @@ mod approve_reach;
 mod action_runs;
 mod durable_runs;
 mod granted_approval;
+mod begun_decision;
 mod decision_claims;
 mod durable_settings;
 pub(crate) mod held_requests;
+mod kept_state_line;
 mod approved_results;
 mod moved_on;
 mod activity_log;
@@ -667,6 +669,13 @@ pub(crate) fn cmd_serve(
         held_requests,
         approved_results,
         decision_claims: Arc::default(),
+        decider: match &data_dir {
+            Some(dir) => corvid_runtime::approval_decider::ApprovalDecider::open(dir),
+            None => corvid_runtime::approval_decider::ApprovalDecider::alone(),
+        }
+        .map(Arc::new)
+        .map_err(|why| anyhow::anyhow!("cannot name this server for approval decisions: {why}"))?,
+        approvals_dir: data_dir.clone(),
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
@@ -921,6 +930,7 @@ pub(crate) fn cmd_serve(
         .build()
         .context("build tokio runtime")?;
     let declared_tables = corvid_driver::program_tables(&state_for_banner.ir, &source, file);
+    let stores_rows = !declared_tables.is_empty();
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
@@ -944,15 +954,7 @@ pub(crate) fn cmd_serve(
         if let Some(dir) = &answers_dir {
             println!("  model calls answered from recorded answers ({})", dir.display());
         }
-        match &data_dir {
-            Some(dir) => println!(
-                "  durable state (approvals, held requests + sessions) -> {}",
-                dir.display()
-            ),
-            None => println!(
-                "  state is in-memory (set CORVID_SERVE_DATA_DIR to persist approvals, held requests + sessions)"
-            ),
-        }
+        println!("{}", kept_state_line::kept_state_line(data_dir.as_deref(), stores_rows));
         // An app whose requests can wait for approval loses them on restart
         // without a data directory, so say so where an operator looks
         // (durable held requests HR-2).
@@ -966,29 +968,36 @@ pub(crate) fn cmd_serve(
         // approval-gated label (33Q9) is a recursive IR walk of the
         // handler body for a reachable `IrStmt::Approve` (a conservative
         // under-count — no false positives).
+        // What can wait for a person's approval is marked, a route or an
+        // action alike, in words an operator reads.
+        const WAITS: &str = "  (can wait for approval: answers 202 while it waits)";
         for server in &state_for_banner.ir.servers {
             for route in http_routes(server) {
                 let approves =
                     agent_body_contains_approve(&state_for_banner.ir, &route.handler_agent);
-                let tag = if approves {
-                    "  (approval-gated -> 202 + queued)"
-                } else {
-                    ""
-                };
+                let tag = if approves { WAITS } else { "" };
                 println!("  {:<6} {}{tag}", route.method.as_str(), route.path);
             }
         }
         for action in &state_for_banner.ir.actions {
-            println!("  POST   {}{}", corvid_types::action_input::ACTIONS_PATH, action.name);
+            // The checker requires an action that can reach an `approve`
+            // to say who decides it.
+            let tag = if action.approval.is_some() { WAITS } else { "" };
+            println!("  POST   {}{}{tag}", corvid_types::action_input::ACTIONS_PATH, action.name);
         }
         if state_for_banner.ir.actions.iter().any(|action| action.assistants.is_some()) {
             println!("  POST   {:<28} -> assistant tools (MCP); each call waits for its person", assistant_endpoint::MCP_PATH);
             println!("  POST   /__confirmations/<id>/confirm|decline -> the person decides their assistant's call");
         }
-        println!("  GET    /__approvals                -> pending approvals: a page for approvers, JSON for programs");
-        println!("  GET    /__approvals/<id>           -> fetch one pending approval");
-        println!("  POST   /__approvals/<id>/approve   -> approve + re-execute the original request");
-        println!("  POST   /__approvals/<id>/deny      -> deny + drop the pending invocation");
+        // The approval addresses only for a program whose requests can
+        // wait for one: listed for every program, they told a reader of a
+        // program with no approvals that it had some.
+        if holds_requests {
+            println!("  GET    /__approvals                -> pending approvals: a page for approvers, JSON for programs");
+            println!("  GET    /__approvals/<id>           -> fetch one pending approval");
+            println!("  POST   /__approvals/<id>/approve   -> approve + re-execute the original request");
+            println!("  POST   /__approvals/<id>/deny      -> deny + drop the pending invocation");
+        }
         println!("  GET    /.well-known/corvid         -> the Application Contract");
         println!("  GET    /openapi.json               -> OpenAPI 3.1");
         if mounts_auth {

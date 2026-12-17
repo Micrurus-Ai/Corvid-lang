@@ -1,11 +1,28 @@
 use super::*;
 
-pub(super) fn signature(module: &ObjectModule, arity: usize, result: clir::Type) -> Signature {
+/// How the code behind a function value of type `ty` is called: the value
+/// itself first, then each argument in the machine type a named function
+/// takes it in, and the result in the type a named function returns it in
+/// (none for `Nothing`).
+///
+/// Who releases what is one rule for every function value
+/// (docs/proposals/function-values-in-native-code.md): each counted
+/// argument is given, so the code behind the value releases it or passes
+/// it on; a counted result is given back; the value itself is lent.
+pub(super) fn signature(module: &ObjectModule, ty: &Type, span: Span) -> Result<Signature, CodegenError> {
+    let Type::Function { params, ret, .. } = ty else {
+        return Err(CodegenError::cranelift("a function value's type is not a function type", span));
+    };
     let mut sig = module.make_signature();
     // Slot zero is the closure itself, including for a named function.
-    sig.params.resize(arity + 1, AbiParam::new(I64));
-    sig.returns.push(AbiParam::new(result));
-    sig
+    sig.params.push(AbiParam::new(I64));
+    for param in params {
+        sig.params.push(AbiParam::new(cl_type_for(param, span)?));
+    }
+    if !matches!(**ret, Type::Nothing) {
+        sig.returns.push(AbiParam::new(cl_type_for(ret, span)?));
+    }
+    Ok(sig)
 }
 
 pub(super) fn create(
@@ -22,7 +39,7 @@ pub(super) fn create(
     else {
         unreachable!()
     };
-    let sig = signature(module, types.len(), cl_type_for(ret, expr.span)?);
+    let sig = signature(module, &expr.ty, expr.span)?;
     let func = module
         .declare_anonymous_function(&sig)
         .map_err(|e| CodegenError::cranelift(e.to_string(), expr.span))?;
@@ -42,8 +59,28 @@ pub(super) fn create(
                 .get(def_id)
                 .ok_or_else(|| CodegenError::cranelift("missing callback definition", expr.span))?;
             let target = module.declare_func_in_func(*id, inner.func);
+            // Each counted argument was given to this function, and is
+            // passed on as it came. With the ownership pass on, a named
+            // function ends every parameter itself: it moves it into what
+            // it returns or drops it, read or not, whatever the pass
+            // inferred for a direct caller. Without the pass a named
+            // function leaves each count as it found it, so the reference
+            // given is released here once it returns.
+            let given: Vec<ClValue> = types
+                .iter()
+                .zip(&arguments[1..])
+                .filter(|(ty, _)| is_refcounted_type(ty) && !runtime.dup_drop_enabled)
+                .map(|(_, value)| *value)
+                .collect();
+            for value in &given {
+                inner.declare_value_needs_stack_map(*value);
+            }
             let call = inner.ins().call(target, &arguments[1..]);
-            inner.inst_results(call)[0]
+            let result = inner.inst_results(call).first().copied();
+            for value in given {
+                emit_release(&mut inner, module, runtime, value);
+            }
+            result
         }
         IrExprKind::Lambda { params, body } => {
             captures = crate::native_lambda_locals(body).ok_or_else(|| {
@@ -51,11 +88,20 @@ pub(super) fn create(
             })?;
             captures.retain(|(id, _)| !params.iter().any(|p| p.local_id == *id));
             let mut locals = HashMap::new();
-            for (param, arg) in params.iter().zip(&arguments[1..]) {
+            // Each counted argument was given to this function. The body
+            // takes a reference of its own for every read, so the one
+            // given is released when the body is done, or skipped.
+            let mut given = Vec::new();
+            for ((param, ty), arg) in params.iter().zip(types).zip(&arguments[1..]) {
+                let layout = cl_type_for(ty, expr.span)?;
                 let var = Variable::from_u32(locals.len() as u32);
-                inner.declare_var(var, I64);
+                inner.declare_var(var, layout);
                 inner.def_var(var, *arg);
-                locals.insert(param.local_id, (var, I64));
+                locals.insert(param.local_id, (var, layout));
+                if is_refcounted_type(ty) {
+                    inner.declare_value_needs_stack_map(*arg);
+                    given.push(*arg);
+                }
             }
             for (index, (id, ty)) in captures.iter().enumerate() {
                 let layout = cl_type_for(ty, expr.span)?;
@@ -87,15 +133,28 @@ pub(super) fn create(
                 inner.ins().brif(held, skip, &[], run, &[]);
                 inner.switch_to_block(skip);
                 inner.seal_block(skip);
-                let zero = match cl_type_for(ret, expr.span)? {
-                    F64 => inner.ins().f64const(0.0),
-                    other => inner.ins().iconst(other, 0),
-                };
-                inner.ins().return_(&[zero]);
+                for value in &given {
+                    emit_release(&mut inner, module, runtime, *value);
+                }
+                if matches!(**ret, Type::Nothing) {
+                    inner.ins().return_(&[]);
+                } else {
+                    let zero = match cl_type_for(ret, expr.span)? {
+                        F64 => inner.ins().f64const(0.0),
+                        other => inner.ins().iconst(other, 0),
+                    };
+                    inner.ins().return_(&[zero]);
+                }
                 inner.switch_to_block(run);
                 inner.seal_block(run);
             }
-            lower_expr(
+            // The ownership pass does not walk a lambda's body, so no
+            // read in it has a reference set aside: each read of a held
+            // value takes its own, as a read in a `match` arm does. A
+            // held list passed to an agent is then the agent's to end,
+            // and the lambda still holds its own for the next call.
+            let enclosing = runtime.in_match_operand.replace(true);
+            let value = lower_expr(
                 &mut inner,
                 body,
                 ret,
@@ -104,11 +163,20 @@ pub(super) fn create(
                 functions,
                 module,
                 runtime,
-            )?
+            );
+            runtime.in_match_operand.set(enclosing);
+            let value = value?;
+            for value in &given {
+                emit_release(&mut inner, module, runtime, *value);
+            }
+            (!matches!(**ret, Type::Nothing)).then_some(value)
         }
         _ => unreachable!(),
     };
-    inner.ins().return_(&[value]);
+    match value {
+        Some(value) => inner.ins().return_(&[value]),
+        None => inner.ins().return_(&[]),
+    };
     inner.finalize();
     define_function_with_stack_maps(module, func, &mut ctx, runtime, expr.span, "callback")?;
 

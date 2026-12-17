@@ -10,9 +10,13 @@ pub enum TypeErrorKind {
     /// row type it delivers, or whose name is unusable.
     LiveDeclarationInvalid { path: String, problem: String },
 
+    // `in_test`, on the kind below, says the constant is written in a `test`,
+    // where the author most likely wants to hold that the value is refused,
+    // and is told how. A plain comment, above the doc comment: the doc
+    // comment is the error reference's text.
     /// A constant given to a refined field breaks its refinement:
     /// `Search("dune", 500)` where `limit: Int where between(1, 50)`.
-    RefinementOutOfRange { type_name: String, field: String, refinement: String, value: String },
+    RefinementOutOfRange { type_name: String, field: String, refinement: String, value: String, in_test: bool },
 
     /// `Int` arithmetic on constants that can never succeed:
     /// `9223372036854775807 + 1`, `total = 10 / 0`. It was found only
@@ -513,8 +517,9 @@ pub enum TypeErrorKind {
     /// a name that does not resolve to a known callable.
     EvalUnknownTool { name: String },
 
-    /// `assert approved <label>` references an approval label that does
-    /// not match any dangerous tool label in the file.
+    /// `assert approved <label>` or `assert <call> stops at <label>` names
+    /// an approval label that does not match any dangerous tool label in
+    /// the file.
     EvalUnknownApproval { label: String },
 
     /// Statistical assertion modifiers must stay in range.
@@ -865,7 +870,7 @@ pub const SMALLEST_IDENTITY_BLOCK: &str = "The smallest one:
             first_login: open
             tenant: fixed(\"main\")
 
-`first_login: open` lets anyone who signs in become a user; to admit only people you invite, write `first_login: invited` with `tenant: from_invitation`. To try the app on this computer without registering with a provider, run `corvid serve --dev-sign-in`.";
+`first_login: open` lets anyone who signs in become a user; to admit only people you invite, write `first_login: invited` with `tenant: from_invitation`. To try the app on this computer without registering with a provider, run `corvid serve --dev-sign-in`: you sign in on a local page, and the provider the block names is never contacted.";
 
 impl TypeErrorKind {
     /// This error's code (`E0208`), declared here rather than inferred
@@ -1075,7 +1080,7 @@ impl TypeErrorKind {
                     other => other.describe(),
                 })
             }
-            Self::RefinementOutOfRange { type_name, field, refinement, value } => {
+            Self::RefinementOutOfRange { type_name, field, refinement, value, .. } => {
                 format!("`{type_name}.{field}` must be {refinement}, but this value is {value}")
             }
             Self::ParamRefinementInvalid { callable, param, message } => {
@@ -1469,7 +1474,7 @@ impl TypeErrorKind {
                 format!("eval trace assertion references unknown callable `{name}`")
             }
             Self::EvalUnknownApproval { label } => {
-                format!("eval trace assertion references unknown approval label `{label}`")
+                format!("the assertion names the approval `{label}`, which nothing in this file asks for")
             }
             Self::InvalidConfidence { value } => {
                 format!("statistical assertion confidence must be in [0.0, 1.0], got `{value}`")
@@ -1574,8 +1579,9 @@ impl TypeErrorKind {
             Self::TableNumberedMisplaced { table, field, why } => {
                 format!("`numbered` on `{field}` of table `{table}`: {why}")
             }
-            Self::TableRowMadeTheOtherWay { table, written, why, .. } => {
-                format!("`{written}`: {why} `{table}`")
+            // `why` is a whole sentence that names the table.
+            Self::TableRowMadeTheOtherWay { written, why, .. } => {
+                format!("`{written}`: {why}")
             }
             Self::TableFieldReserved { table, field } => {
                 format!("table `{table}` declares `{field}`, which every row already carries")
@@ -1769,9 +1775,12 @@ impl TypeErrorKind {
             Self::LiveDeclarationInvalid { .. } => Some(
                 "a `live` body is one `return` of a query on the table it delivers, such as `return Card.where(fn (c) -> c.board == board)`; a subscriber gets those rows, then each committed change to them".into(),
             ),
-            Self::RefinementOutOfRange { .. } => Some(
+            Self::RefinementOutOfRange { in_test: false, .. } => Some(
                 "use a value the refinement admits; every value of a refined field holds its refinement, however it is built".into(),
             ),
+            Self::RefinementOutOfRange { type_name, in_test: true, .. } => Some(format!(
+                "a value its type refuses cannot be written, in a test or anywhere else. To test that a value is refused, read it as the program would receive it: `made = {type_name}.from_json(\"...\")` gives a `Result`, and `assert made.is_err()` holds the refusal"
+            )),
             Self::ParamRefinementInvalid { .. } => Some(
                 "use `between(min, max)` on an `Int` parameter and `len_between(min, max)` on a `String` or `List` one, with min no greater than max".into(),
             ),

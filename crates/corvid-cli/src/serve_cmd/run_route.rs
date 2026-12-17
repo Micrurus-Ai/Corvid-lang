@@ -11,12 +11,12 @@ use corvid_driver::{run_ir_with_runtime, Runtime, Value};
 use corvid_ir::IrType;
 use corvid_resolve::DefId;
 use corvid_types::Type;
-use corvid_vm::{decode_public_json, UnknownFields};
+use corvid_vm::UnknownFields;
 
 use crate::request_text::urlencoded_record;
 use corvid_runtime::queue_approver::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
 
-use super::caller::{enforce_route_policy, stub_actor_value, EnforcedRouteActor};
+use super::caller::{enforce_route_policy, optional_route_actor, stub_actor_value, EnforcedRouteActor};
 use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_body};
 use super::reply::{capture_pending_invocation_if_queued, finish, reply_encoding};
 use super::route_table::{bind_path, RouteMeta};
@@ -66,8 +66,21 @@ pub(super) async fn run_route(
                 Err(resp) => return resp,
             }
         }
-        _ => None,
+        // `requires anyone`: everyone is let in, and `actor` says who is
+        // signed in, if anyone.
+        Some(policy) => {
+            let checked = match &body {
+                RouteRequestBody::Buffered(bytes) => browser_form::with_form_csrf(&headers, bytes),
+                _ => headers.clone(),
+            };
+            match optional_route_actor(&state, policy, meta.method, &meta.route_path, &checked) {
+                Ok(actor) => actor,
+                Err(resp) => return resp,
+            }
+        }
+        None => None,
     };
+    let lets_anyone_in = meta.policy.as_ref().is_some_and(|policy| !policy.requires_auth());
 
     let types_by_id: HashMap<DefId, &IrType> =
         state.ir.types.iter().map(|t| (t.id, t)).collect();
@@ -83,7 +96,7 @@ pub(super) async fn run_route(
     let query_value = match &meta.query_ty {
         Some(ty) => match holding_rules(&state, "invalid_query", || urlencoded_record(&raw_query, ty, &types_by_id, "query")) {
             Ok(Ok(v)) => Some(v),
-            Ok(Err(e)) => return bad_request("invalid_query", &e),
+            Ok(Err(e)) => return (StatusCode::BAD_REQUEST, Json(e.body("invalid_query"))).into_response(),
             Err(refused) => return refused,
         },
         None => None,
@@ -111,7 +124,7 @@ pub(super) async fn run_route(
             };
             match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, "form")) {
                 Ok(Ok(value)) => Some(value),
-                Ok(Err(err)) => return bad_request("invalid_form", &err),
+                Ok(Err(err)) => return (StatusCode::BAD_REQUEST, Json(err.body("invalid_form"))).into_response(),
                 Err(refused) => return refused,
             }
         }
@@ -170,7 +183,7 @@ pub(super) async fn run_route(
             // `T.from_json` on an outside API; its declared fields are read
             // and the rest skipped.
             let unknown = if meta.webhook.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
-            match holding_rules(&state, "invalid_body", || decode_public_json(&json, ty, &types_by_id, unknown)) {
+            match holding_rules(&state, "invalid_body", || corvid_vm::decode_public_json_every_refusal(&json, ty, &types_by_id, unknown)) {
                 Ok(Ok(v)) => Some(v),
                 Ok(Err(e)) => return invalid_body(&e),
                 Err(refused) => return refused,
@@ -186,6 +199,11 @@ pub(super) async fn run_route(
             "path" => args.push(path_value.clone()),
             "query" => args.push(query_value.clone().unwrap_or(Value::Nothing)),
             "body" => args.push(body_value.clone().unwrap_or(Value::Nothing)),
+            // An `Option<Actor>` on a route that lets anyone in.
+            "actor" if lets_anyone_in => args.push(match &enforced_actor {
+                Some(enforced) => Value::OptionSome(corvid_vm::value::BoxedValue::new(enforced.value.clone())),
+                None => Value::OptionNone,
+            }),
             "actor" => args.push(
                 enforced_actor
                     .as_ref()
@@ -201,6 +219,7 @@ pub(super) async fn run_route(
         enforced_actor.as_ref(),
         meta.approval_policy.as_ref(),
         format!("{} {}", meta.method.as_str(), meta.route_path),
+        &args,
     );
     let outcome = run_ir_with_runtime(
         &state.ir,
@@ -221,13 +240,18 @@ pub(super) async fn run_route(
 /// other request keeps the process runtime, whose approver says no. When
 /// the program records its requests (`traces:`, lineage L3b), the request
 /// gets a run of its own, whose first event names the route.
+///
+/// `args` are what the request passes its handler: with the route and
+/// the person, they are the request an approval holds, so the same request
+/// asked again while its approval waits joins it.
 pub(super) fn request_runtime(
     state: &ServeState,
     enforced: Option<&EnforcedRouteActor>,
     policy: Option<&corvid_ast::ApprovalSpec>,
     label: String,
+    args: &[Value],
 ) -> Runtime {
-    let runtime = approval_runtime(state, enforced, policy, label.clone());
+    let runtime = approval_runtime(state, enforced, policy, label.clone(), args);
     let Some(traces) = &state.request_traces else { return runtime };
     let runtime = runtime.with_tracer(traces.open_run());
     let (method, route) = label.split_once(' ').unwrap_or(("", label.as_str()));
@@ -252,11 +276,20 @@ pub(super) fn with_run_header(state: &ServeState, runtime: &Runtime, mut respons
     response
 }
 
+/// The request an approval holds, as one text: the route or action, the
+/// person, and the input as sent, each argument in its lossless encoding.
+/// Two requests are the same request exactly when these texts are equal.
+fn request_identity(label: &str, enforced: &EnforcedRouteActor, args: &[Value]) -> String {
+    let input: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
+    serde_json::json!({ "call": label, "person": enforced.actor.id, "input": input }).to_string()
+}
+
 fn approval_runtime(
     state: &ServeState,
     enforced: Option<&EnforcedRouteActor>,
     policy: Option<&corvid_ast::ApprovalSpec>,
     label: String,
+    args: &[Value],
 ) -> Runtime {
     match (enforced, policy) {
         (Some(enforced), Some(policy)) => state.runtime.with_approver(Arc::new(QueueApprover::new(
@@ -266,7 +299,7 @@ fn approval_runtime(
                 tenant_id: enforced.actor.tenant_id.clone(),
             },
             ApprovalQueuePolicy {
-                route: label,
+                route: label.clone(),
                 required_role: policy.role.clone(),
                 risk_level: policy.risk.clone(),
                 data_class: policy.data.clone(),
@@ -274,7 +307,7 @@ fn approval_runtime(
                 max_cost_usd: policy.max_cost_usd,
                 irreversible: policy.irreversible,
             },
-        ))),
+        ).for_request(request_identity(&label, enforced, args)))),
         _ => state.runtime.clone(),
     }
 }

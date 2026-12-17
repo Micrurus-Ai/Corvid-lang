@@ -29,8 +29,12 @@
 #![deny(unsafe_code)]
 
 pub mod abi;
+pub mod action_status;
 pub mod activity;
 pub mod activity_feed;
+pub mod browser_answers;
+pub mod page_look;
+pub mod readable_label;
 pub mod adversarial;
 pub mod conversation;
 pub mod prompt_stream;
@@ -101,6 +105,7 @@ pub mod data_keys;
 pub mod held_upload;
 pub mod process_lock;
 pub mod approval_decider;
+pub mod approval_decision;
 pub mod private_file;
 pub mod llm;
 pub mod model_declarations;
@@ -325,7 +330,7 @@ pub use rag::{
     RagChunkingConfig, RagDocument, RagEmbedder, RagEmbeddingRecord, RagSearchHit, RagSqliteIndex,
     OLLAMA_EMBEDDING_BASE, OPENAI_EMBEDDING_BASE,
 };
-pub use record::{Recorder, TRACE_SOURCE_ENV};
+pub use record::{Recorder, TRACE_RUN_ID_ENV, TRACE_SOURCE_ENV};
 pub use redact::RedactionSet;
 pub use replay::{
     LlmDivergence, ModelDivergence, MutationDivergence, RecordedParallelArm, RecordedParallelOutcomes,

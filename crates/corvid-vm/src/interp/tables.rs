@@ -16,7 +16,7 @@ use corvid_ast::Span;
 use corvid_ir::{IrTable, IrTableFilter, IrType};
 use corvid_runtime::db::DbValue;
 use corvid_runtime::tables::{
-    column_kind, parse_zoned_time_column_text, untainted, zoned_time_column_text, ColumnKind, Row, TableEngine, TableFilter,
+    column_kind, column_kinds, parse_zoned_time_column_text, untainted, zoned_time_column_text, ColumnKind, DeclaredTable, Row, TableEngine, TableFilter,
     TableQuery, TableRef,
 };
 use corvid_types::{TableOp, Type};
@@ -48,8 +48,8 @@ impl<'ir> Interpreter<'ir> {
             .types_by_id
             .get(&table.def_id)
             .ok_or_else(|| fail(format!("table `{}` has no record type", table.name)))?;
-        let kinds = column_kinds(record);
-        let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        let declared = DeclaredTable::from_ir(table, record);
+        let target = declared.target(self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
         let runtime_error = |e| InterpError::new(InterpErrorKind::Runtime(e), span);
         Ok(match op {
@@ -101,7 +101,7 @@ impl<'ir> Interpreter<'ir> {
                 }
                 // Holding a field's rule may run the program, so the
                 // table is addressed again once that is done.
-                let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+                let target = declared.target(self.table_transaction.as_deref()).map_err(fail)?;
                 let outcome = self.runtime.table_add(&target, values).await.map_err(runtime_error)?;
                 let log = self.runtime.change_log().cloned();
                 match outcome {
@@ -223,8 +223,8 @@ impl<'ir> Interpreter<'ir> {
             return self.eval_nearest(record, table, filter, column, &against, take, span).await;
         }
         let query = TableQuery { filter, order: order.map(str::to_string), descending, take, nearest: None };
-        let kinds = column_kinds(record);
-        let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        let declared = DeclaredTable::from_ir(table, record);
+        let target = declared.target(self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
         let rows = self
             .runtime
@@ -283,8 +283,8 @@ impl<'ir> Interpreter<'ir> {
         let corvid_models::TensorData::Float32(query) = &against.data else {
             return Err(fail("`nearest` ranks against an embedding of 32-bit floats".to_string()));
         };
-        let kinds = column_kinds(record);
-        let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        let declared = DeclaredTable::from_ir(table, record);
+        let target = declared.target(self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
         // The database ranks and takes on both engines, so only the best
         // rows are read; each score is then computed below, by the one
@@ -394,8 +394,8 @@ impl<'ir> Interpreter<'ir> {
             Some(filter) => Some(self.table_filter(record, filter, &mut operands).map_err(fail)?),
             None => None,
         };
-        let kinds = column_kinds(record);
-        let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        let declared = DeclaredTable::from_ir(table, record);
+        let target = declared.target(self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
         let name = aggregate.op.name();
         let column = || aggregate.column.clone().ok_or_else(|| fail(format!("`{name}` names no column")));
@@ -749,7 +749,7 @@ impl<'ir> Interpreter<'ir> {
                 encode_public_json(&value, &field.ty, &self.types_by_id)
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(serde_json::Value::Array(values).to_string())
+        Ok(corvid_runtime::tables::live_key_text(values))
     }
 
     pub(super) fn value_row(&self, record: &IrType, table: &IrTable, value: &Value) -> Result<Row, String> {
@@ -834,10 +834,7 @@ impl<'ir> Interpreter<'ir> {
         // written outside this program.
         if let Some(shown) = crate::conv::refinement_breach(field, &value) {
             let refinement = field.refinement.as_ref().map(|r| r.describe()).unwrap_or_default();
-            return Err(format!(
-                "a stored `{}` row breaks `{}.{}` must be {refinement}: it holds {shown}",
-                record.name, record.name, field.name
-            ));
+            return Err(corvid_runtime::tables::stored_row_breaks_its_rule(&record.name, &field.name, &refinement, &shown));
         }
         Ok((field.name.clone(), value))
     }
@@ -1027,31 +1024,4 @@ fn exact_value(kind: ColumnKind, text: &str) -> Result<Value, String> {
 
 fn next_operand(operands: &mut std::vec::IntoIter<Value>) -> Result<Value, String> {
     operands.next().ok_or_else(|| "a query condition is missing a value".to_string())
-}
-
-/// How each of a table's columns is stored, in declaration order.
-pub(super) fn column_kinds(record: &IrType) -> Vec<ColumnKind> {
-    record.fields.iter().map(|field| column_kind(&field.ty).0).collect()
-}
-
-/// The table as the runtime sees it, on the engine its database names.
-pub(super) fn table_target<'t>(
-    table: &'t IrTable,
-    kinds: &'t [ColumnKind],
-    transaction: Option<&'t corvid_runtime::tables::TableTransaction>,
-) -> Result<TableRef<'t>, String> {
-    let engine = TableEngine::from_declaration(&table.database.engine, table.database.tls.as_deref(), table.database.connections)
-        .ok_or_else(|| format!("database `{}` names engine `{}`, which the runtime does not run", table.database.name, table.database.engine))?;
-    Ok(TableRef {
-        name: &table.name,
-        database: &table.database.name,
-        keys: &table.keys,
-        columns: &table.columns,
-        kinds,
-        unique: &table.unique,
-        location: &table.database.location,
-        engine,
-        transaction,
-        row_key: None,
-    })
 }

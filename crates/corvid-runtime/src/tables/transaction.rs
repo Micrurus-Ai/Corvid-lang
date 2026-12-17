@@ -13,7 +13,7 @@
 //! replay shows where a transaction started and how it ended; a replay
 //! serves them from the trace and never opens the database.
 
-use super::{named_database, resolve_location, TableConnection, TableEngine};
+use super::{named_database, TableConnection, TableEngine};
 use crate::db::DbValue;
 use crate::errors::RuntimeError;
 use crate::Runtime;
@@ -47,7 +47,7 @@ impl Runtime {
         location: &DatabaseLocation,
         engine: TableEngine,
     ) -> Result<TableTransaction, RuntimeError> {
-        let resolved = resolve_location(location)?;
+        let resolved = self.located(database, location, engine)?;
         let id = format!("{}:{resolved}", engine.name());
         let mut opened = None;
         self.recorded_table_call(&format!("table:{database}.begin"), Vec::new(), || async {

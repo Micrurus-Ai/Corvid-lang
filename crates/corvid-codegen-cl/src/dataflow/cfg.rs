@@ -579,8 +579,20 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                     .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
             );
         }
-        IrExprKind::Lambda { body, .. } => {
-            out.extend(collect_reads(body, false));
+        // Making a lambda only reads what it holds: it takes a reference
+        // of its own for each held value, and its body runs later, in
+        // its own function. So every read in the body is borrowed here,
+        // whatever it sits in: a held list the body passes to an agent is
+        // not handed over where the lambda is made.
+        // The lambda's own parameters are not this function's: they are
+        // bound when the lambda is called, in its own function.
+        IrExprKind::Lambda { params, body } => {
+            out.extend(
+                collect_reads(body, false)
+                    .into_iter()
+                    .filter(|read| !params.iter().any(|param| param.local_id == read.local_id))
+                    .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
+            );
         }
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, v) in fields {
@@ -685,14 +697,16 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 corvid_ir::IrCallKind::Tool { .. }
                 | corvid_ir::IrCallKind::Prompt { .. }
                 | corvid_ir::IrCallKind::Fixture { .. }
-                | corvid_ir::IrCallKind::ClosureLocal { .. }
-                | corvid_ir::IrCallKind::ClosureValue { .. }
                 | corvid_ir::IrCallKind::Model { .. }
                 | corvid_ir::IrCallKind::Tokenizer { .. }
                 | corvid_ir::IrCallKind::Transcribe { .. } | corvid_ir::IrCallKind::Rerank { .. }
                 | corvid_ir::IrCallKind::Embed { .. } | corvid_ir::IrCallKind::TranscribeHosted { .. } | corvid_ir::IrCallKind::Speak { .. } | corvid_ir::IrCallKind::Draw { .. }
                 | corvid_ir::IrCallKind::Unknown => false,
-                corvid_ir::IrCallKind::Agent { .. }
+                // A function value is given each argument: the code
+                // behind it releases what it does not keep.
+                corvid_ir::IrCallKind::ClosureLocal { .. }
+                | corvid_ir::IrCallKind::ClosureValue { .. }
+                | corvid_ir::IrCallKind::Agent { .. }
                 | corvid_ir::IrCallKind::StructConstructor { .. }
                 | corvid_ir::IrCallKind::EnumConstructor { .. } => true,
             };

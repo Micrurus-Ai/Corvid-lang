@@ -19,8 +19,73 @@ pub(crate) fn urlencoded_record(
     ty: &Type,
     types_by_id: &HashMap<DefId, &IrType>,
     source: &str,
-) -> Result<Value, String> {
-    record_from_values(&urlencoded_values(encoded)?, ty, types_by_id, source)
+) -> Result<Value, TextRefused> {
+    let given = urlencoded_values(encoded).map_err(TextRefused::alone)?;
+    record_from_values(&given, ty, types_by_id, source)
+}
+
+/// Why request text was refused: the first refusal's sentence, as a
+/// request has always been told, and every refused field as the
+/// `refused` entries a refused JSON value has
+/// (docs/proposals/one-answer-for-every-refused-value.md).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TextRefused {
+    pub(crate) detail: String,
+    pub(crate) refused: Vec<serde_json::Value>,
+}
+
+impl TextRefused {
+    /// A refusal of the text as a whole, naming no field.
+    pub(crate) fn alone(detail: String) -> Self {
+        Self { detail, refused: Vec::new() }
+    }
+
+    /// The 400 body for `error`: `detail`, and `refused` when a field
+    /// was named.
+    pub(crate) fn body(&self, error: &str) -> serde_json::Value {
+        let mut body = serde_json::json!({ "error": error, "detail": self.detail });
+        if !self.refused.is_empty() {
+            body["refused"] = serde_json::Value::Array(self.refused.clone());
+        }
+        body
+    }
+}
+
+impl std::fmt::Display for TextRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+/// Every refusal while reading fields, the first first.
+#[derive(Default)]
+pub(crate) struct Refusals {
+    first: Option<String>,
+    refused: Vec<serde_json::Value>,
+}
+
+impl Refusals {
+    pub(crate) fn add(&mut self, sentence: String, entry: serde_json::Value) {
+        if self.refused.len() < corvid_public_json::MOST_REFUSED {
+            self.refused.push(entry);
+        }
+        self.first.get_or_insert(sentence);
+    }
+
+    pub(crate) fn full(&self) -> bool {
+        self.refused.len() >= corvid_public_json::MOST_REFUSED
+    }
+
+    pub(crate) fn into_refusal(self) -> Option<TextRefused> {
+        self.first.map(|detail| TextRefused { detail, refused: self.refused })
+    }
+}
+
+/// The refusal for field `name` of type `ty` read from `given`.
+pub(crate) fn field_refused(given: &HashMap<String, Vec<String>>, source: &str, name: &str, ty: &Type, sentence: &str, rule: Option<&str>) -> serde_json::Value {
+    let raw = given.get(name).and_then(|texts| texts.first()).map(String::as_str);
+    let rule = rule.map(str::to_string).unwrap_or_else(|| ty.display_name());
+    corvid_public_json::request_text::refused_text_entry(source, name, sentence, raw, &rule)
 }
 
 /// The declared record `ty` from text values already collected by name,
@@ -30,19 +95,31 @@ pub(crate) fn record_from_values(
     ty: &Type,
     types_by_id: &HashMap<DefId, &IrType>,
     source: &str,
-) -> Result<Value, String> {
+) -> Result<Value, TextRefused> {
     let def_id = match ty {
         Type::Struct(id) => id,
         Type::ImportedStruct(record) => &record.def_id,
-        _ => return Err(format!("{source} type must be a struct")),
+        _ => return Err(TextRefused::alone(format!("{source} type must be a struct"))),
     };
     let ir_type = types_by_id
         .get(def_id)
         .copied()
-        .ok_or_else(|| format!("unknown {source} struct type"))?;
+        .ok_or_else(|| TextRefused::alone(format!("unknown {source} struct type")))?;
+    // Every field is read, so every refused one is reported.
     let mut fields: Vec<(String, Value)> = Vec::new();
+    let mut refusals = Refusals::default();
     for field in &ir_type.fields {
-        let value = urlencoded_value(given, &field.name, &field.ty, types_by_id, source)?;
+        if refusals.full() {
+            break;
+        }
+        let value = match urlencoded_value(given, &field.name, &field.ty, types_by_id, source) {
+            Ok(value) => value,
+            Err(sentence) => {
+                let entry = field_refused(given, source, &field.name, &field.ty, &sentence, None);
+                refusals.add(sentence, entry);
+                continue;
+            }
+        };
         // The field's `where` refinement, by the rule and in the words the
         // JSON decoder and a built server's route runner use.
         if let Some(error) = corvid_public_json::refinement_violation(&field.name, field, &corvid_vm::value_to_json(&value)) {
@@ -51,9 +128,15 @@ pub(crate) fn record_from_values(
                 _ => given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str),
             };
             let problem = corvid_public_json::request_text::decoded_text_refused(raw, &error);
-            return Err(corvid_public_json::request_text::field_text_refused(source, &field.name, &problem));
+            let sentence = corvid_public_json::request_text::field_text_refused(source, &field.name, &problem);
+            let entry = corvid_public_json::request_text::refused_rule_entry(source, &field.name, &sentence, raw, &error);
+            refusals.add(sentence, entry);
+            continue;
         }
         fields.push((field.name.clone(), value));
+    }
+    if let Some(refused) = refusals.into_refusal() {
+        return Err(refused);
     }
     Ok(Value::Struct(corvid_driver::StructValue::new(
         ir_type.id,

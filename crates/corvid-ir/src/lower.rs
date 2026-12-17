@@ -145,6 +145,21 @@ pub fn is_synthetic_agent_name(name: &str) -> bool {
     name.starts_with("__route__") || name.starts_with("__live__")
 }
 
+impl IrFile {
+    /// The agents a person wrote in the program's own file, in order: not
+    /// those of an imported module (`std:ui` alone has about two hundred),
+    /// and not the ones the compiler makes for a route or a `live`
+    /// declaration. The names a message offers when it lists a program's
+    /// agents, for `corvid run` and for a native build alike.
+    pub fn own_agent_names(&self) -> Vec<String> {
+        self.agents
+            .iter()
+            .filter(|agent| !self.agent_sources.contains_key(&agent.name) && !is_synthetic_agent_name(&agent.name))
+            .map(|agent| agent.name.clone())
+            .collect()
+    }
+}
+
 pub fn synthetic_route_agent_name(method: corvid_ast::HttpMethod, path: &str) -> String {
     let mangled: String = path
         .chars()
@@ -369,10 +384,24 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// [`Self::remap_struct_type`] applied to every record id inside
-    /// `ty`, for types the runtime walks (the target of a JSON decode).
+    /// [`Self::remap_struct_type`] applied to every record id inside a
+    /// declared type: a signature, an annotation, a field.
     fn remap_struct_type_deep(&self, ty: Type) -> Type {
-        let deep = |inner: Box<Type>| Box::new(self.remap_struct_type_deep(*inner));
+        self.remap_records_inside(ty, self.keep_uncertain.get())
+    }
+
+    /// [`Self::remap_struct_type`] applied to every record id inside the
+    /// type of a value, which keeps `Uncertain` wherever the checker put
+    /// it. A record inside a list, an option, a map or a result must key
+    /// the merged `ir.types` table as a record on its own does: native
+    /// code compares a list's element with what is appended to it, and
+    /// lays the element out from that table.
+    fn remap_value_type(&self, ty: Type) -> Type {
+        self.remap_records_inside(ty, true)
+    }
+
+    fn remap_records_inside(&self, ty: Type, keep_uncertain: bool) -> Type {
+        let deep = |inner: Box<Type>| Box::new(self.remap_records_inside(*inner, keep_uncertain));
         match ty {
             Type::Option(inner) => Type::Option(deep(inner)),
             Type::List(inner) => Type::List(deep(inner)),
@@ -381,24 +410,26 @@ impl<'a> Lowerer<'a> {
             // A record field and a route's response keep the wrapper,
             // so the JSON encoder writes its form (CV-6a); every other
             // declared type runs as its value until CV-4.
-            Type::Uncertain(inner) if self.keep_uncertain.get() => Type::Uncertain(deep(inner)),
-            Type::Uncertain(inner) => self.remap_struct_type_deep(*inner),
+            Type::Uncertain(inner) if keep_uncertain => Type::Uncertain(deep(inner)),
+            Type::Uncertain(inner) => self.remap_records_inside(*inner, keep_uncertain),
             Type::Grounded(inner) => Type::Grounded(deep(inner)),
             Type::Partial(inner) => Type::Partial(deep(inner)),
             Type::ResumeToken(inner) => Type::ResumeToken(deep(inner)),
             Type::Upload(inner) => Type::Upload(deep(inner)),
             Type::Page(inner) => Type::Page(deep(inner)),
             Type::Ranked(inner) => Type::Ranked(deep(inner)),
+            Type::Response(inner) => Type::Response(deep(inner)),
+            Type::Conflict(row, cases) => Type::Conflict(deep(row), cases),
             Type::Weak(inner, effects) => Type::Weak(deep(inner), effects),
             Type::Map(key, item) => Type::Map(deep(key), deep(item)),
             Type::Result(ok, err) => Type::Result(deep(ok), deep(err)),
             Type::Function { params, ret, effect } => Type::Function {
-                params: params.into_iter().map(|p| self.remap_struct_type_deep(p)).collect(),
+                params: params.into_iter().map(|p| self.remap_records_inside(p, keep_uncertain)).collect(),
                 ret: deep(ret),
                 effect,
             },
             Type::RouteParams(fields) => Type::RouteParams(
-                fields.into_iter().map(|(name, ty)| (name, self.remap_struct_type_deep(ty))).collect(),
+                fields.into_iter().map(|(name, ty)| (name, self.remap_records_inside(ty, keep_uncertain))).collect(),
             ),
             other => self.remap_struct_type(other),
         }
@@ -919,7 +950,10 @@ impl<'a> Lowerer<'a> {
             params.push(IrParam {
                 name: "actor".to_string(),
                 local_id: actor_local,
-                ty: actor_route_params_type(),
+                ty: match &ast_route.policy {
+                    Some(policy) if !policy.requires_auth() => Type::Option(Box::new(actor_route_params_type())),
+                    _ => actor_route_params_type(),
+                },
                 refinement: None,
                 span: ast_route.span,
             });
@@ -1023,6 +1057,11 @@ impl<'a> Lowerer<'a> {
                 }
             }
             EvalAssert::Approved { label, span } => IrEvalAssert::Approved {
+                label: label.name.clone(),
+                span: *span,
+            },
+            EvalAssert::StopsAt { call, label, span } => IrEvalAssert::StopsAt {
+                call: self.lower_expr(call),
                 label: label.name.clone(),
                 span: *span,
             },
@@ -1657,7 +1696,7 @@ impl<'a> Lowerer<'a> {
                 path_rev.reverse();
                 IrStmt::Assign {
                     local_id,
-                    root_ty: self.remap_struct_type(self.types.get(&root.span()).cloned().unwrap_or(Type::Unknown)),
+                    root_ty: self.remap_value_type(self.types.get(&root.span()).cloned().unwrap_or(Type::Unknown)),
                     name,
                     path: path_rev,
                     op: *op,
@@ -1702,7 +1741,7 @@ impl<'a> Lowerer<'a> {
         // expression types alike — keys the merged `ir.types` layout
         // table. Without this, native field access would index the
         // table with the wrong id.
-        let ty = self.remap_struct_type(
+        let ty = self.remap_value_type(
             self.types.get(&e.span()).cloned().unwrap_or(Type::Unknown),
         );
         if matches!(ty, Type::Function { .. }) && matches!(e, Expr::Ident { .. } | Expr::FieldAccess { .. }) {
@@ -1959,14 +1998,14 @@ impl<'a> Lowerer<'a> {
                 else_body: Box::new(self.lower_expr(else_body)),
             },
         };
-        // A JSON decode reads its target type from `ty` at run time, so
-        // every record id inside it must key the merged `ir.types` table,
-        // not only the outermost one.
+        // A JSON decode reads its target type from `ty` at run time, as a
+        // declared type is read: from the checker's own type, so no id is
+        // moved twice.
         let ty = match &kind {
             IrExprKind::BuiltinMethod {
                 kind: corvid_types::BuiltinMethodKind::JsonDecode | corvid_types::BuiltinMethodKind::JsonDecodeStrict,
                 ..
-            } => self.remap_struct_type_deep(ty),
+            } => self.remap_struct_type_deep(self.types.get(&e.span()).cloned().unwrap_or(Type::Unknown)),
             _ => ty,
         };
         let lowered = IrExpr {
@@ -2706,7 +2745,7 @@ impl<'a> Lowerer<'a> {
                 Some(Binding::Local(local_id)) => (
                     IrCallKind::ClosureLocal {
                         local_id: *local_id,
-                        signature: self.types.get(&name.span).cloned().unwrap_or(Type::Unknown),
+                        signature: self.remap_value_type(self.types.get(&name.span).cloned().unwrap_or(Type::Unknown)),
                     },
                     name.name.clone(),
                 ),

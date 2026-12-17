@@ -175,8 +175,8 @@ pub use eval_runner::{
     CorvidEvalReport, EvalRunnerError,
 };
 pub use test_runner::{
-    render_test_report, run_checks_at_path, run_tests_at_path, run_tests_at_path_with_options, test_options,
-    BaselineOutcome, CorvidTestReport, TestRunnerError,
+    render_test_report, run_checks_at_path, run_checks_at_path_only, run_tests_at_path, run_tests_at_path_with_options,
+    test_options, BaselineOutcome, CorvidTestReport, OnlyRun, TestRunnerError,
 };
 
 
@@ -205,16 +205,10 @@ pub async fn run_with_runtime(
     run_ir_with_runtime(&ir, agent, args, runtime).await
 }
 
-/// The agents a person wrote in the program's own file, in order: not
-/// those of an imported module (`std:ui` alone has about two hundred), and
-/// not the ones the compiler makes for a route or a `live` declaration.
-/// These are the names a message offers; any agent can still be named.
+/// The names a message offers: [`IrFile::own_agent_names`]. Any agent can
+/// still be named.
 fn own_agents(ir: &IrFile) -> Vec<String> {
-    ir.agents
-        .iter()
-        .filter(|agent| !ir.agent_sources.contains_key(&agent.name) && !corvid_ir::lower::is_synthetic_agent_name(&agent.name))
-        .map(|agent| agent.name.clone())
-        .collect()
+    ir.own_agent_names()
 }
 
 /// Like `run_with_runtime`, but takes already-lowered IR. Useful for

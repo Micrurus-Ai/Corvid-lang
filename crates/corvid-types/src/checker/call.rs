@@ -46,11 +46,14 @@ impl<'a> Checker<'a> {
 
         // Identify what's being called by looking at the callee's binding.
         let Expr::Ident { name, .. } = callee else {
-            // Indirect or chained callee — typecheck args and give up.
-            for a in args {
-                let _ = self.check_expr(a);
-            }
-            return Type::Unknown;
+            // A function that is not a name (`steps[0](x)`, `make()(x)`):
+            // the callee is checked as any expression, and the call as a
+            // call of the function it yields.
+            let callee_ty = self.check_expr(callee);
+            self.types.insert(callee.span(), callee_ty.clone());
+            // It has no name to say in a message, so its type is said.
+            let described = format!("`{}`", self.type_name(&callee_ty));
+            return self.check_function_value_call(callee_ty, &described, callee.span(), args, span);
         };
 
         let Some(binding) = self.bindings.get(&name.span) else {
@@ -114,56 +117,66 @@ impl<'a> Checker<'a> {
                 let lid = *lid;
                 let callee_ty = self.local_types.get(&lid).cloned().unwrap_or(Type::Unknown);
                 self.types.insert(callee.span(), callee_ty.clone());
-                match callee_ty {
-                    Type::Function { params, ret, .. } => {
-                        if args.len() != params.len() {
-                            self.errors.push(TypeError::new(
-                                TypeErrorKind::ArityMismatch {
-                                    callee: name.name.clone(),
-                                    expected: params.len(),
-                                    got: args.len(),
-                                },
-                                span,
-                            ));
-                            for a in args {
-                                let _ = self.check_expr(a);
-                            }
-                            return (*ret).clone();
-                        }
-                        for (arg, pty) in args.iter().zip(params.iter()) {
-                            let got = self.check_expr_as(arg, Some(pty));
-                            if !got.is_assignable_to(pty) {
-                                self.errors.push(TypeError::new(
-                                    TypeErrorKind::TypeMismatch {
-                                        expected: self.type_name(&pty),
-                                        got: self.type_name(&got),
-                                        context: format!("argument to `{}`", name.name),
-                                    },
-                                    arg.span(),
-                                ));
-                            }
-                        }
-                        (*ret).clone()
+                let described = format!("`{}`", name.name);
+                self.check_function_value_call(callee_ty, &described, callee.span(), args, span)
+            }
+        }
+    }
+
+    /// Check a call of a function value: a local that holds one, or any
+    /// expression that yields one. The arguments are checked against the
+    /// function's parameters and the call has its result's type. A value
+    /// of unknown type stays lenient; anything else is not callable.
+    /// `described` names the callee in a message.
+    fn check_function_value_call(&mut self, callee_ty: Type, described: &str, callee_span: Span, args: &[Expr], span: Span) -> Type {
+        match callee_ty {
+            Type::Function { params, ret, .. } => {
+                if args.len() != params.len() {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::ArityMismatch {
+                            callee: described.trim_matches('`').to_string(),
+                            expected: params.len(),
+                            got: args.len(),
+                        },
+                        span,
+                    ));
+                    for a in args {
+                        let _ = self.check_expr(a);
                     }
-                    Type::Unknown => {
-                        for a in args {
-                            let _ = self.check_expr(a);
-                        }
-                        Type::Unknown
-                    }
-                    other => {
+                    return (*ret).clone();
+                }
+                for (arg, pty) in args.iter().zip(params.iter()) {
+                    let got = self.check_expr_as(arg, Some(pty));
+                    if !got.is_assignable_to(pty) {
                         self.errors.push(TypeError::new(
-                            TypeErrorKind::NotCallable {
-                                got: self.type_name(&other),
+                            TypeErrorKind::TypeMismatch {
+                                expected: self.type_name(&pty),
+                                got: self.type_name(&got),
+                                context: format!("argument to {described}"),
                             },
-                            callee.span(),
+                            arg.span(),
                         ));
-                        for a in args {
-                            let _ = self.check_expr(a);
-                        }
-                        Type::Unknown
                     }
                 }
+                (*ret).clone()
+            }
+            Type::Unknown => {
+                for a in args {
+                    let _ = self.check_expr(a);
+                }
+                Type::Unknown
+            }
+            other => {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::NotCallable {
+                        got: self.type_name(&other),
+                    },
+                    callee_span,
+                ));
+                for a in args {
+                    let _ = self.check_expr(a);
+                }
+                Type::Unknown
             }
         }
     }
@@ -1335,6 +1348,18 @@ impl<'a> Checker<'a> {
 
         let recv_def_id = match recv_ty {
             Type::Struct(id) => id,
+            // The receiver's own type is not known because an error was
+            // already reported for it (a field that does not exist, an
+            // undefined name). "`<unknown>` has no method" would be a
+            // second error for the same mistake, about a type the author
+            // never wrote. With no error reported yet, the type is unknown
+            // for a reason nobody has been told, and the error stands.
+            Type::Unknown if !self.errors.is_empty() => {
+                for a in args {
+                    let _ = self.check_expr(a);
+                }
+                return Type::Unknown;
+            }
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::UnknownMethod {

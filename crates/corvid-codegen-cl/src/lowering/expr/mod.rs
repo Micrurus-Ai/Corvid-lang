@@ -6,6 +6,7 @@ mod constructors;
 mod decimal;
 mod grounded_number;
 mod grounded_option;
+mod list_append;
 mod match_value;
 mod operand;
 mod overflow;
@@ -13,6 +14,7 @@ mod refinement;
 mod scalar_call;
 mod try_propagate;
 mod try_retry;
+mod unwrap_or;
 pub(super) use binop::{
     lower_binop_strict, lower_binop_wrapping, lower_short_circuit, lower_unop, lower_unop_wrapping,
 };
@@ -22,6 +24,7 @@ pub(super) use constructors::{
 };
 pub(super) use grounded_number::{attach_gathered_sources, give_sources, lower_grounded_operator, read_grounded_number, take_grounded_number, ungrounded};
 pub(super) use grounded_option::{hold_grounded_option, take_grounded_option};
+pub(super) use list_append::emit_list_append;
 pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
@@ -340,7 +343,11 @@ pub(super) fn lower_expr(
         IrExprKind::ParallelFor { .. } => super::parallel::lower_fan_out(
             builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
         ),
-        IrExprKind::Lambda { .. } | IrExprKind::Decl { .. } if crate::native_callback_type(&expr.ty) =>
+        // A named function of any type native code passes; a lambda of the
+        // integer shape only, until lambdas are widened.
+        IrExprKind::Decl { .. } if crate::native_function_type(&expr.ty, NativeTypeQuestion::Lowering) =>
+            callback::create(builder, expr, env, func_ids_by_def, module, runtime),
+        IrExprKind::Lambda { body, .. } if crate::native_function_type(&expr.ty, NativeTypeQuestion::Lowering) && crate::native_lambda_locals(body).is_some() =>
             callback::create(builder, expr, env, func_ids_by_def, module, runtime),
         IrExprKind::Lambda { .. } => Err(CodegenError::not_supported(
             "lambdas run on the interpreter only",
@@ -354,8 +361,11 @@ pub(super) fn lower_expr(
             "Page<Item> responses run on the interpreter only (`corvid serve` serves them)",
             expr.span,
         )),
-        IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => Err(CodegenError::not_supported(
-            "table operations run on the interpreter for now; native tables are planned. Use `corvid run --target interp`",
+        IrExprKind::TableOp { op, table, args } => super::table_call::lower_table_op(
+            builder, *op, table, args, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        ),
+        IrExprKind::TableQuery { .. } => Err(CodegenError::not_supported(
+            "querying a table runs on the interpreter for now; native code reads and writes one row at a time. Use `corvid run --target interp`",
             expr.span,
         )),
         IrExprKind::MapLiteral { keys, values } if crate::native_string_map(&expr.ty) => {
@@ -377,6 +387,9 @@ pub(super) fn lower_expr(
                 builder.ins().call(set, &[map, key, value]);
             }
             Ok(map)
+        }
+        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Lowering) && args.len() == 1 => {
+            unwrap_or::lower_unwrap_or(builder, expr, receiver, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_scalar_to_string(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
@@ -733,7 +746,8 @@ pub(super) fn lower_expr(
             Ok(value)
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
-            if crate::native_string_method(*kind) || crate::text_methods::native_regex_method(*kind) => {
+            if crate::native_string_method(*kind) || crate::text_methods::native_regex_method(*kind)
+                || crate::native_string_list_join(*kind, &receiver.ty) => {
             use corvid_types::BuiltinMethodKind::*;
             let outer_temporaries = runtime.return_temporaries.borrow().len();
             let (text, borrowed) = lower_container_maybe_borrowed(
@@ -774,6 +788,9 @@ pub(super) fn lower_expr(
                 StringEndsWith => runtime.string_ends_with,
                 StringReplace => runtime.string_replace,
                 StringSplit => runtime.string_split,
+                // The receiver is the list; the call borrows it and its
+                // separator as a string method borrows its operands.
+                ListJoin => runtime.list_join_strings,
                 _ => unreachable!(),
             };
             let func = module.declare_func_in_func(method, builder.func);
@@ -845,8 +862,7 @@ pub(super) fn lower_expr(
                 F64 => builder.ins().bitcast(I64, MemFlags::new(), slot),
                 _ => slot,
             };
-            let append = module.declare_func_in_func(runtime.list_append, builder.func);
-            builder.ins().call(append, &[list, slot]);
+            emit_list_append(builder, module, runtime, list, slot);
             if !borrowed {
                 emit_release(builder, module, runtime, list);
             }
@@ -1298,7 +1314,7 @@ pub(super) fn lower_expr(
             IrCallKind::Model { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::TranscribeHosted { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
-            IrCallKind::ClosureLocal { local_id, signature } if crate::native_callback_type(signature) => {
+            IrCallKind::ClosureLocal { local_id, signature } if crate::native_function_type(signature, NativeTypeQuestion::Lowering) => {
                 // In a library the call is hoisted and tested (LF-4b); its
                 // mark is this call's, not a later operation's.
                 runtime.outage_checked.set(false);
@@ -1308,10 +1324,36 @@ pub(super) fn lower_expr(
                 for arg in args {
                     operands.push(lower_expr(builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?);
                 }
-                let sig = builder.import_signature(callback::signature(module, args.len(), cl_type_for(&expr.ty, expr.span)?));
+                // Each counted argument is given to the code behind the
+                // value, which releases it; none is released here.
+                let sig = builder.import_signature(callback::signature(module, signature, expr.span)?);
                 let address = builder.ins().load(I64, MemFlags::trusted(), handle, 0);
                 let call = builder.ins().call_indirect(sig, address, &operands);
-                Ok(builder.inst_results(call)[0])
+                Ok(match builder.inst_results(call).first() {
+                    Some(result) => *result,
+                    None => builder.ins().iconst(I64, 0),
+                })
+            }
+            // A function that is not a name (`handlers[0](x)`, `pick()(x)`,
+            // `page.render(x)`): the callee is the first argument. It is
+            // lowered to a reference this call owns, lent for the call
+            // and released after it; the arguments are given, as above.
+            IrCallKind::ClosureValue { signature } if crate::native_function_type(signature, NativeTypeQuestion::Lowering) => {
+                runtime.outage_checked.set(false);
+                let mut operands = Vec::with_capacity(args.len());
+                for arg in args {
+                    operands.push(lower_expr(builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?);
+                }
+                let handle = operands[0];
+                let sig = builder.import_signature(callback::signature(module, signature, expr.span)?);
+                let address = builder.ins().load(I64, MemFlags::trusted(), handle, 0);
+                let call = builder.ins().call_indirect(sig, address, &operands);
+                let result = match builder.inst_results(call).first() {
+                    Some(result) => *result,
+                    None => builder.ins().iconst(I64, 0),
+                };
+                emit_release(builder, module, runtime, handle);
+                Ok(result)
             }
             IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                 return Err(CodegenError::not_supported(
@@ -1549,6 +1591,7 @@ pub(super) fn lower_expr(
                 )
             }
             IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. } => {
+                let def_id = &crate::conflict_record::sum_type_of(*def_id, &expr.ty);
                 let ty = runtime.ir_types.get(def_id).ok_or_else(||
                     CodegenError::cranelift(format!("missing layout for `{callee_name}`"), expr.span))?;
                 // A refinement message names the record, or the variant as the

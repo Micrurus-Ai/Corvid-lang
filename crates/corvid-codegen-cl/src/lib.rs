@@ -38,6 +38,7 @@ pub use untrusted::untainted_operation;
 pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
 pub mod grounded_option;
 pub use grounded_option::{grounded_option, unsupported_grounded_option_use};
+mod list_transform_loop;
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;
@@ -60,7 +61,9 @@ pub use assignment::{native_indexed_assignment, native_list_append, native_local
 
 pub use lowering::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
+mod conflict_record;
 mod failure_record;
+mod imported_record;
 mod json_error_record;
 mod response_record;
 mod route_parameter_record;
@@ -70,6 +73,7 @@ mod text_chunk_record;
 mod scalar_compound;
 pub use scalar_compound::native_scalar_compound;
 mod map_support;
+mod native_tables;
 pub use map_support::{grounded_map_read, native_string_map, native_string_map_lookup, NATIVE_MAP_REQUIREMENTS};
 pub mod scope_reduce;
 pub mod staticlib_discovery;
@@ -199,7 +203,23 @@ fn compile_object(
     // passes below give a `Caller` a record of its own, which no longer
     // reads as one.
     let caller_params = route_parameter_record::caller_parameters(ir);
+    // The status an action's returned error is answered with is read from
+    // the program as checked too, by the rule every server answers from:
+    // the passes below turn a `Conflict` into a record, which no longer
+    // reads as one.
+    let returned_error_statuses = ir
+        .agents
+        .iter()
+        .filter_map(|agent| corvid_runtime::action_status::of_returned_error(&agent.return_ty).map(|status| (agent.id, status)))
+        .collect();
+    // The tables the program reaches, described as the interpreter
+    // describes them, before a pass below changes a record's field types.
+    let tables = native_tables::NativeTables::of(ir);
     let mut ir = ir.clone();
+    // A record named from an imported file becomes the record it is in the
+    // merged program, first, so every pass and every lowering below reads
+    // one spelling of a record.
+    imported_record::represent_imported_records_as_records(&mut ir);
     json_error_record::represent_json_error_as_record(&mut ir);
     // `Response<Body>` becomes a record per body type, after `JsonError`
     // so a body holding one already names its record (native dispatch N4).
@@ -211,6 +231,8 @@ fn compile_object(
     text_chunk_record::represent_text_chunk_as_record(&mut ir);
     // A caught `Failure` and its `FailureKind` (failure values FV-2).
     failure_record::represent_failure_as_record(&mut ir);
+    // A `Conflict<Row>` becomes a sum type per row type.
+    conflict_record::represent_conflicts_as_sum_types(&mut ir);
     route_parameter_record::represent_route_parameters_as_records(&mut ir);
     // `total += price` on a `Decimal` or time local becomes the rebinding
     // `total = total + price`, which ownership and lowering already handle.
@@ -219,7 +241,7 @@ fn compile_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, identity)| (routes.as_slice(), *identity)), caller_params)?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, identity)| (routes.as_slice(), *identity)), caller_params, returned_error_statuses, tables)?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }
@@ -406,10 +428,7 @@ pub fn native_entry_refusal(ir: &IrFile) -> Option<String> {
 
 fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
     if ir.agents.is_empty() {
-        return Err(CodegenError::not_supported(
-            "no agents declared — compiled binaries need an entry agent",
-            span_zero(),
-        ));
+        return Err(CodegenError::no_entry_agent(no_entry_agent_message(&[])));
     }
     if ir.agents.len() == 1 {
         return Ok(&ir.agents[0]);
@@ -417,17 +436,22 @@ fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
     if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
         return Ok(main);
     }
-    Err(CodegenError::not_supported(
+    Err(CodegenError::no_entry_agent(no_entry_agent_message(&ir.own_agent_names())))
+}
+
+/// What a build says when a program has several agents and none is named
+/// `main`. `own` is the program's own agents (`IrFile::own_agent_names`):
+/// the ones a person wrote in its file, never an imported module's or the
+/// compiler's.
+fn no_entry_agent_message(own: &[String]) -> String {
+    if own.is_empty() {
+        "this program has no agent of its own for a built program to start with; write an agent named `main`".to_string()
+    } else {
         format!(
-            "multiple agents declared and none is named `main`; available: {}",
-            ir.agents
-                .iter()
-                .map(|a| a.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        span_zero(),
-    ))
+            "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: {}",
+            own.join(", ")
+        )
+    }
 }
 
 /// Build-time fingerprint of the sources this native backend is built
@@ -479,17 +503,67 @@ pub fn native_stream_type(ty: &corvid_types::Type) -> bool {
     native_stream_item(ty).is_some()
 }
 
+/// Whether native code runs `unwrap_or` on this receiver: a plain `Option`
+/// or `Result` native code holds. One that carries sources or is untrusted
+/// (`Grounded<Option<T>>`, `Tainted<...>`) is not such a receiver and is
+/// refused by name.
+pub fn native_unwrap_or(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::{BuiltinMethodKind, Type};
+    match (kind, receiver) {
+        (BuiltinMethodKind::OptionUnwrapOr, Type::Option(_)) => is_native_option_type_for(receiver, question),
+        (BuiltinMethodKind::ResultUnwrapOr, Type::Result(ok, err)) => {
+            is_native_value_type_for(ok, question) && is_native_value_type_for(err, question)
+        }
+        _ => false,
+    }
+}
+
 /// Integer callbacks share one native ABI: environment handle followed by arguments.
 pub fn native_callback_type(ty: &corvid_types::Type) -> bool {
     use corvid_types::Type;
     matches!(ty, Type::Function { params, ret, .. } if matches!(**ret, Type::Int | Type::Bool) && params.iter().all(|p| *p == Type::Int))
 }
 
-/// Collect each local needed by an integer callback, with its storage type.
+/// Whether native code runs a function value of this type: each parameter
+/// is a value a named function can take, and the result one it can return
+/// (or nothing). This is the question a named function's own signature is
+/// asked, so a function value has no second list of types
+/// (docs/proposals/function-values-in-native-code.md). A function that
+/// returns a stream is refused here, because a stream is not such a value.
+pub fn native_function_type(ty: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::Type;
+    matches!(ty, Type::Function { params, ret, .. }
+        if params.iter().all(|p| is_native_value_type_for(p, question))
+            && (matches!(**ret, Type::Nothing) || is_native_value_type_for(ret, question)))
+}
+
+/// Each local a lambda's body reads, with its type, when native code can
+/// lower the body in the lambda's own function; `None` when it cannot.
+///
+/// Two bodies can be lowered there. One is a single call of an agent with
+/// names for arguments, of any types: what lifting leaves of a body
+/// (`outage_lift`), whose work is in that agent. The other is integer
+/// arithmetic over numbers and lists of numbers, lowered in place.
 pub fn native_lambda_locals(body: &corvid_ir::IrExpr) -> Option<Vec<(corvid_resolve::LocalId, corvid_types::Type)>> {
     use corvid_ir::{IrExpr, IrExprKind};
     use corvid_resolve::LocalId;
     use corvid_types::{BuiltinMethodKind, Type};
+
+    let call = match &body.kind {
+        IrExprKind::Outage(corvid_ir::IrOutage::Checked(inner)) => inner,
+        _ => body,
+    };
+    if outage_lift::lifted_call(call).is_some() {
+        let IrExprKind::Call { args, .. } = &call.kind else { return None };
+        let mut locals: Vec<(LocalId, Type)> = Vec::new();
+        for arg in args {
+            let IrExprKind::Local { local_id, .. } = &arg.kind else { return None };
+            if !locals.iter().any(|(id, _)| id == local_id) {
+                locals.push((*local_id, arg.ty.clone()));
+            }
+        }
+        return Some(locals);
+    }
 
     fn local(expr: &IrExpr, locals: &mut Vec<(LocalId, Type)>) -> Option<()> {
         let IrExprKind::Local { local_id, .. } = &expr.kind else { return None };
@@ -559,6 +633,13 @@ pub fn native_string_method(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
     matches!(kind, StringLength | StringSubstring | StringToUpper | StringToLower | StringTrim
         | StringContains | StringStartsWith | StringEndsWith | StringSplit | StringReplace)
+}
+
+/// `list.join(separator)` on a list of strings: one runtime call, writing
+/// the interpreter's text.
+pub fn native_string_list_join(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type) -> bool {
+    use corvid_types::Type;
+    kind == corvid_types::BuiltinMethodKind::ListJoin && matches!(receiver, Type::List(item) if **item == Type::String)
 }
 
 /// `int.to_string()`, `float.to_string()` and `bool.to_string()`: one

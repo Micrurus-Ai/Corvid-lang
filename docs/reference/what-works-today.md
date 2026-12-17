@@ -10,18 +10,19 @@ Corvid is pre-1.0. This page says, area by area, what you can build with it now,
 
 **Where it runs.** `corvid serve` and `corvid run` run your program on the interpreter. `corvid build` makes one native program. Most things run on both; the last column says where each does.
 
-The [launch check](../proposals/launch-check.md) reads this page and fails when a row names a test that does not exist, so a line here cannot outlive what it describes. It cannot tell whether a test proves its line; that is judged when the row is written and reviewed.
+A check that runs before every release reads this page and fails when a row names a test that does not exist, so a line here cannot outlive what it describes. It cannot tell whether a test proves its line; that is judged when the row is written and reviewed.
 
 | Area | Today | Where it runs | Evidence |
 | --- | --- | --- | --- |
-| Pages built from `std:ui`, with a built-in look in light and dark | Works | `corvid serve` | `crates/corvid-cli/tests/pages_look_good_by_default.rs::the_starter_board_has_no_css_or_html_in_its_source_and_is_served_with_the_look` |
+| Pages built from `std:ui`, with a built-in look in light and dark | Works; a built server answers the same page, except a form (`form_for`), which it refuses by name | `corvid serve`, `corvid build --target=server` | `crates/corvid-cli/tests/pages_look_good_by_default.rs::the_starter_board_has_no_css_or_html_in_its_source_and_is_served_with_the_look`; `crates/corvid-cli/tests/native_routes.rs::a_built_server_answers_a_std_ui_page_as_corvid_serve_does` |
 | Your own look for a page | Works with CSS you supply (`ui.styled_page`); Corvid's look then steps aside | `corvid serve` | `crates/corvid-cli/tests/pages_look_good_by_default.rs::a_page_with_no_styling_gets_the_look_and_a_page_with_its_own_is_left_alone` |
 | A look declared in Corvid itself (colours, spacing) | Not yet | nowhere | not built: decided as worth doing after launch, in `docs/proposals/pages-look-good-by-default.md` |
 | Forms and buttons, checked against the route or action they send to | Works | `corvid serve`, `corvid run` | `crates/corvid-driver/tests/action_forms.rs::a_form_is_checked_against_the_actions_input` |
 | Forms and buttons in a native program | Not yet; `corvid build` refuses the program and names `form_for` | nowhere | `crates/corvid-driver/tests/action_forms.rs::a_native_build_refuses_a_form_by_the_name_it_is_written_with` |
-| Rules on a field: a number's range, a length, text that is not blank, or a calc of your own | Works on the interpreter; a length and `not_blank` are the one pair of rules that can be joined | `corvid serve`, `corvid run`; a native build refuses `not_blank` and a calc by name | `crates/corvid-driver/tests/text_that_is_not_blank.rs::text_of_only_spaces_is_refused_where_a_length_alone_let_it_through`; `crates/corvid-driver/tests/text_that_is_not_blank.rs::a_native_build_refuses_it_by_name_and_never_leaves_the_rule_out` |
+| Rules on a field: a number's range, a length, text that is not blank, or a calc of your own | Works on the interpreter and in a native build, except a calc; a length and `not_blank` are the one pair of rules that can be joined | `corvid serve`, `corvid run`, `corvid build`; a native build refuses a calc by name | `crates/corvid-driver/tests/text_that_is_not_blank.rs::text_of_only_spaces_is_refused_where_a_length_alone_let_it_through`; `crates/corvid-driver/tests/text_that_is_not_blank.rs::a_built_program_refuses_blank_text_as_the_interpreter_does` |
 | An address of your own route that the compiler checks (`address_for`) | Works for a route in the same file, with the parts of its path and its query; a route of another file is refused by name | `corvid serve`, `corvid run` | `crates/corvid-driver/tests/an_address_the_compiler_checks.rs::a_destination_that_does_not_fit_is_refused`; `crates/corvid-driver/tests/an_address_the_compiler_checks.rs::a_native_build_refuses_it_by_the_name_it_is_written_with` |
 | Database tables, with migrations written from your declarations | Works | `corvid serve`, `corvid run` | `crates/corvid-driver/tests/tables_e2e.rs::table_operations_run_with_revision_checked_writes`; `crates/corvid-cli/tests/migrate_in_a_project.rs::the_commands_the_missing_table_message_gives_work_as_written` |
+| Reading and writing a table's row in a native program (`get`, `insert`, `add`, `save`, `delete`, with each conflict) | Works for a table whose columns hold no `Secret`, `Embedding` or `Grounded` value and that is not `grounded`; queries, `atomic:` and a `try` around a table operation are refused by name, and so is a table operation in a library, a built server or a job runner | `corvid build`, `corvid run` | `crates/corvid-driver/tests/native_table_reads.rs::a_row_read_with_get_is_the_same_on_the_interpreter_and_built`; `crates/corvid-driver/tests/native_table_writes.rs::every_write_and_its_conflicts_are_the_same_on_the_interpreter_and_built` |
 | Sign-in, roles and permissions | Works | `corvid serve` | `crates/corvid-cli/tests/the_board_adds_a_card.rs::an_editor_adds_a_card_and_a_viewer_cannot`; `crates/corvid-cli/tests/serve_dev_sign_in.rs::the_page_signs_a_local_user_in_with_the_roles_ticked` |
 | One action used by a page, a JSON endpoint and an assistant you allow | Works | `corvid serve` | `crates/corvid-cli/tests/serve_actions.rs::an_assistant_sees_and_calls_only_what_its_person_may_and_the_person_confirms` |
 | Prompts that return a typed value | Works | interpreter and native | `crates/corvid-driver/tests/native_prompt_json.rs::structured_prompts_read_the_same_on_both_tiers` |
@@ -32,6 +33,7 @@ The [launch check](../proposals/launch-check.md) reads this page and fails when 
 | Replaying a recorded run without calling the model | Works | interpreter and native | `crates/corvid-cli/tests/offline_ai.rs::recorded_tool_conversation_and_source_mock_run_offline` |
 | A server built into one native program | Works for the routes native code can run; a route it cannot run is refused at build, by name | `corvid build` | `crates/corvid-cli/tests/native_routes.rs::the_built_server_answers_every_request_as_corvid_serve_does`; `crates/corvid-cli/tests/native_routes.rs::a_route_native_code_cannot_run_yet_is_refused_at_build_by_name` |
 | Sign-in, approvals and actions in a native server | Not yet | nowhere | not built: in progress as the native-callers work on the roadmap |
+| A line of setup between two assertions of one `test` or `eval` | Not yet; the compiler refuses it and says to move the line up or start another test | nowhere | `crates/corvid-syntax/tests/setup_comes_before_the_first_assert.rs::a_line_of_setup_after_an_assertion_is_refused_with_what_to_do` |
 | Corvid compiled for the browser: components, canvas drawing, offline editing | Preview | the browser, as WebAssembly | `crates/corvid-cli/tests/build_wasm.rs::cli_build_wasm_emits_module_loader_types_and_manifest` |
 
 ## What this means for an application like the starter board
@@ -54,5 +56,6 @@ The large model of every provider tried does all of it. The smallest models miss
 ## Where the detail is
 
 - What each release adds: [the roadmap](../../ROADMAP.md).
-- What is being fixed before launch: [market readiness](../launch/market-readiness.md).
-- What the README claims, and the test behind each claim: [front-page claims](../launch/front-page-claims.md).
+- What may change between releases, and how you will be told: [stability](../stability.md).
+
+The project also keeps its own working lists in the open. They are written for the people who build Corvid, and nothing in them is needed to use it: [what is being fixed before launch](../launch/market-readiness.md), and [the test behind each claim the README makes](../launch/front-page-claims.md).

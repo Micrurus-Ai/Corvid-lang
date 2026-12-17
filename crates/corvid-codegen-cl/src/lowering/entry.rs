@@ -486,6 +486,12 @@ pub(super) fn emit_runtime_start(
         builder.ins().call(register_ref, &[text]);
     }
     if uses_runtime {
+        // The tables the program reaches, before the runtime is built.
+        if let Some(tables) = &runtime.tables.declaration {
+            let text = super::prompt::emit_string_const(builder, module, runtime, tables, span)?;
+            let register_ref = module.declare_func_in_func(runtime.register_tables, builder.func);
+            builder.ins().call(register_ref, &[text]);
+        }
         if let Some(declarations) = &runtime.model_declarations {
             let text = super::prompt::emit_string_const(builder, module, runtime, declarations, span)?;
             let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
@@ -553,7 +559,7 @@ pub(crate) fn check_entry_boundary(entry_agent: &IrAgent, types: &[corvid_ir::Ir
 
 /// Whether a result prints as its public JSON form.
 fn prints_as_json(ty: &Type) -> bool {
-    matches!(ty, Type::Struct(_) | Type::List(_) | Type::Option(_) | Type::Result(_, _) | Type::Map(_, _))
+    matches!(ty, Type::Struct(_) | Type::List(_) | Type::Option(_) | Type::Result(_, _) | Type::Map(_, _) | Type::Conflict(_, _))
 }
 
 fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_ir::IrType]) -> Result<(), CodegenError> {
@@ -692,7 +698,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         )),
         Type::Conflict(_, _) => Err(CodegenError::not_supported(
             format!(
-                "entry agent {role} of type `{}` - a table write's conflict runs on the interpreter until tables compile natively",
+                "entry agent {role} of type `{}` - native code does not read a conflict from the command line yet; build one inside the program with `Changed(row)`, `Deleted` or `Taken(row)`",
                 corvid_ir::type_name_among(types, &ty)
             ),
             span,

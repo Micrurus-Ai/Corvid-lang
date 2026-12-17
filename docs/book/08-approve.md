@@ -372,6 +372,10 @@ Pending approvals are kept in memory unless `CORVID_SERVE_DATA_DIR` names a dire
 
 Write the `approve` with the values a reviewer needs to decide: which record, how much, why. They are what the page shows.
 
+An approved request runs once. While one approval is running it, a second decision on the same approval, at this server or at another one sharing the data directory, is answered `409 decision_in_progress`. If a server stops while it is deciding, nobody can tell whether the request ran. The approval is then not pending again: approving it is refused with `409 decision_interrupted`, and a denial closes it. Check whether the request ran, deny the approval, and send the request again if it did not.
+
+This holds for servers on one computer. A data directory shared between computers over a network file system is not protected, because such a file system does not keep locks reliably; run those servers with a data directory each.
+
 Not yet: a person whose form is waiting for approval is shown a short notice with the approval's id, and the approver is not told that something is waiting. Both are planned.
 
 ## Adversarial coverage

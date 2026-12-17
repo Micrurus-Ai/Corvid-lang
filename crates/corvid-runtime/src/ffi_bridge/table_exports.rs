@@ -1,0 +1,618 @@
+//! A built program's table operations (docs/proposals/tables-in-native-code.md).
+//!
+//! The interpreter turns a record into a row and runs the operation through
+//! [`Runtime`]'s table functions. A built program does the same through
+//! these entry points: it registers its declared tables once, at start, and
+//! then calls an operation by the table's number with its arguments as
+//! public-JSON texts. The row crosses as the same public JSON the
+//! interpreter's conversion reads (`tables::row_from_json`,
+//! `tables::json_from_row`), and the answer is decoded into the
+//! operation's result type exactly as a tool's answer is
+//! ([`super::typed_json::decode_answer`]). So a row reads the same on both
+//! tiers, and each operation is recorded and replayed under the same name,
+//! `table:<Table>.<op>`.
+//!
+//! Built so far: registration, `get` and the four writes. Queries and
+//! aggregates follow, in the same shape.
+//!
+//! A write does what the interpreter's does around it, through the same
+//! runtime code: the commit names the row by its live key
+//! ([`DeclaredTable::live_key`]), and a reversible run records the change
+//! ([`DeclaredTable::record_write`]). The field rules of `add`'s values
+//! are held by the caller on each tier, before the call, as they are for
+//! every other refined value. A table's number is its place in
+//! the array the program registers; the code generator decides the order.
+//!
+//! A table the code generator should never have handed over (a sealed
+//! column, an embedding, a grounded table's `get`) is refused here too, as
+//! an internal compiler error: the compiler refuses such a program by name
+//! (`native_ability.rs`), and this is the second line, so the two cannot
+//! disagree in silence.
+
+use std::ffi::c_void;
+use std::sync::{Arc, RwLock};
+
+use serde_json::Value as J;
+
+use crate::abi::CorvidString;
+use crate::db::DbValue;
+use crate::errors::RuntimeError;
+use crate::change_log::ChangeKind;
+use crate::tables::{column_from_json, json_from_row, row_from_json, ColumnKind, DeclaredTable, WriteConflict};
+use crate::Runtime;
+
+/// The tables a built program declared, by number: the index is the
+/// number the code generator gives a table (`ir.tables` order).
+static TABLES: RwLock<Option<Arc<Vec<Arc<DeclaredTable>>>>> = RwLock::new(None);
+
+/// Why a declared table cannot be used by a built program, or `None`.
+///
+/// The rule is `corvid_ir::table_not_native`, which the compiler asks
+/// before it builds, reading the record's types. A built program carries
+/// no types, so this second line sees only what a [`DeclaredTable`] shows:
+/// a grounded table, a sealed column (a `Secret`) and an embedding. A
+/// `Grounded` value inside a column is stored as JSON and is the
+/// compiler's alone to see.
+fn not_native(table: &DeclaredTable) -> Option<String> {
+    if table.grounded {
+        return Some("it is a grounded table".to_string());
+    }
+    for (column, kind) in table.columns.iter().zip(&table.kinds) {
+        match kind {
+            ColumnKind::Sealed => return Some(format!("column `{}` holds a `Secret`", column)),
+            ColumnKind::Embedding { .. } => return Some(format!("column `{}` holds an `Embedding`", column)),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The declared tables, read from the JSON the compiler wrote, refusing a
+/// table a built program cannot use.
+fn read_tables(json: &str) -> Vec<Arc<DeclaredTable>> {
+    let tables: Vec<DeclaredTable> = serde_json::from_str(json)
+        .unwrap_or_else(|err| panic!("internal compiler error: a built program's tables do not read back: {err}"));
+    tables
+        .into_iter()
+        .map(|table| {
+            if let Some(why) = not_native(&table) {
+                panic!("internal compiler error: table `{}` reached a built program, and {why}, which native code does not run yet", table.name);
+            }
+            Arc::new(table)
+        })
+        .collect()
+}
+
+/// The table with number `table`. A number no table has, or a call before
+/// the program registered its tables, is the compiler's fault.
+fn table_numbered(table: i64) -> Arc<DeclaredTable> {
+    let tables = TABLES.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(tables) = tables.as_ref() else {
+        panic!("internal compiler error: a table operation ran before the program registered its tables");
+    };
+    usize::try_from(table)
+        .ok()
+        .and_then(|index| tables.get(index))
+        .cloned()
+        .unwrap_or_else(|| panic!("internal compiler error: no table has the number {table}; {} are registered", tables.len()))
+}
+
+/// The key's column values, from one public-JSON value per key field in
+/// declaration order.
+fn key_columns(table: &DeclaredTable, key: &[J]) -> Result<Vec<DbValue>, String> {
+    if key.len() != table.keys.len() {
+        return Err(format!("`{}.get` takes {} key values, and was given {}", table.name, table.keys.len(), key.len()));
+    }
+    table
+        .keys
+        .iter()
+        .zip(key)
+        .map(|(name, value)| {
+            let at = table.columns.iter().position(|column| column == name).ok_or_else(|| format!("table `{}` has no key column `{name}`", table.name))?;
+            column_from_json(table.kinds[at], table.nullable[at], value)
+        })
+        .collect()
+}
+
+/// `Book.get(key)` as public JSON: the row, or `null` for no row (an
+/// `Option`'s public form). The operation is the runtime's own, so it is
+/// recorded and replayed as the interpreter's is.
+async fn answer_get(runtime: &Runtime, table: &DeclaredTable, key: &[J]) -> Result<J, RuntimeError> {
+    let target = table.target(None).map_err(RuntimeError::Other)?;
+    let key = key_columns(table, key).map_err(RuntimeError::Other)?;
+    match runtime.table_get(&target, key).await? {
+        Some(row) => json_from_row(table, row).map_err(RuntimeError::Other),
+        None => Ok(J::Null),
+    }
+}
+
+/// The four writes, as the code generator names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Write {
+    Insert,
+    Add,
+    Save,
+    Delete,
+}
+
+impl Write {
+    fn name(self) -> &'static str {
+        match self {
+            Write::Insert => "insert",
+            Write::Add => "add",
+            Write::Save => "save",
+            Write::Delete => "delete",
+        }
+    }
+}
+
+/// A `Conflict<Row>` as public JSON: the case, and the row it carries if
+/// any (`corvid_public_json::conflict_decl`).
+fn conflict_json(table: &DeclaredTable, conflict: WriteConflict) -> Result<J, String> {
+    let case = conflict.case().name();
+    let fields = match conflict.into_row() {
+        Some(row) => vec![json_from_row(table, row)?],
+        None => Vec::new(),
+    };
+    Ok(serde_json::json!({ "tag": "variant", "type": "Conflict", "variant": case, "fields": fields }))
+}
+
+/// A write's answer as public JSON, of the type the checker gives it:
+/// `Result<Row, Conflict<Row>>`, except `add` on a table that declares no
+/// `unique` rule, which nothing can refuse, and answers the row.
+fn write_answer(table: &DeclaredTable, write: Write, outcome: Result<J, WriteConflict>) -> Result<J, String> {
+    let refusable = write != Write::Add || !table.unique.is_empty();
+    match outcome {
+        Ok(row) if !refusable => Ok(row),
+        Ok(row) => Ok(serde_json::json!({ "tag": "ok", "ok": row })),
+        Err(conflict) if refusable => Ok(serde_json::json!({ "tag": "err", "err": conflict_json(table, conflict)? })),
+        Err(_) => Err(format!("`{}.add` was refused, and the table declares nothing that could refuse it", table.name)),
+    }
+}
+
+/// The values `add` stores: one public-JSON value per field of the row
+/// without its numbered key and without `revision`, in declaration order.
+fn added_values(table: &DeclaredTable, values: &[J]) -> Result<Vec<DbValue>, String> {
+    let numbered = table.keys.first().ok_or_else(|| format!("table `{}` has no key", table.name))?;
+    let given: Vec<usize> = (0..table.columns.len())
+        .filter(|&at| table.columns[at] != *numbered && table.columns[at] != corvid_ast::TableDecl::REVISION_FIELD)
+        .collect();
+    if given.len() != values.len() {
+        return Err(format!("`{}.add` takes {} values and was given {}", table.name, given.len(), values.len()));
+    }
+    given
+        .iter()
+        .zip(values)
+        .map(|(&at, value)| {
+            column_from_json(table.kinds[at], table.nullable[at], value)
+                .map_err(|problem| format!("column `{}` of table `{}`: {problem}", table.columns[at], table.name))
+        })
+        .collect()
+}
+
+/// `Book.insert(row)`, `Book.add(...)`, `Book.save(row)`,
+/// `Book.delete(row)` as public JSON, through the runtime's own writes.
+async fn answer_write(runtime: &Runtime, table: &DeclaredTable, write: Write, args: &[J]) -> Result<J, RuntimeError> {
+    let fail = RuntimeError::Other;
+    let log = runtime.change_log().cloned();
+    if write == Write::Add {
+        let values = added_values(table, args).map_err(fail)?;
+        let target = table.target(None).map_err(fail)?;
+        let outcome = match runtime.table_add(&target, values).await? {
+            Ok(stored) => {
+                let stored = json_from_row(table, stored).map_err(fail)?;
+                if let Some(log) = &log {
+                    table.record_write(log, ChangeKind::Inserted, None, &stored).map_err(fail)?;
+                }
+                Ok(stored)
+            }
+            Err(conflict) => Err(conflict),
+        };
+        return write_answer(table, write, outcome).map_err(fail);
+    }
+    let [given] = args else {
+        return Err(fail(format!("`{}.{}` takes one row, and was given {}", table.name, write.name(), args.len())));
+    };
+    let row = row_from_json(table, given).map_err(fail)?;
+    // How a live subscription names the row, so the commit names it.
+    let key = table.live_key(given).map_err(fail)?;
+    let target = table.target(None).map_err(fail)?;
+    let target = crate::tables::TableRef { row_key: Some(&key), ..target };
+    // A reversible run records the row as it was before a save.
+    let before = match (&log, write) {
+        (Some(_), Write::Save) => {
+            let key_values: Vec<J> = table.keys.iter().map(|name| given.get(name).cloned().unwrap_or(J::Null)).collect();
+            let columns = key_columns(table, &key_values).map_err(fail)?;
+            runtime.table_get(&target, columns).await?.map(|row| json_from_row(table, row)).transpose().map_err(fail)?
+        }
+        _ => None,
+    };
+    let outcome = match write {
+        Write::Insert => runtime.table_insert(&target, row).await?,
+        Write::Save => runtime.table_save(&target, row).await?,
+        _ => runtime.table_delete(&target, row).await?,
+    };
+    let outcome = match outcome {
+        Ok(stored) => {
+            let stored = json_from_row(table, stored).map_err(fail)?;
+            if let Some(log) = &log {
+                let (kind, before) = match write {
+                    Write::Insert => (ChangeKind::Inserted, None),
+                    Write::Save => (ChangeKind::Saved, before),
+                    _ => (ChangeKind::Deleted, Some(stored.clone())),
+                };
+                table.record_write(log, kind, before, &stored).map_err(fail)?;
+            }
+            Ok(stored)
+        }
+        Err(conflict) => Err(conflict),
+    };
+    write_answer(table, write, outcome).map_err(fail)
+}
+
+/// A write called from native code: the arguments' texts, the runtime's
+/// write, and the answer decoded into `plan`, as for [`corvid_table_get`].
+#[allow(clippy::too_many_arguments)]
+unsafe fn table_write(
+    write: Write,
+    table: i64,
+    args: *const CorvidString,
+    arg_count: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    payload: *mut i64,
+) -> i64 {
+    if super::outage::library_stop_held() {
+        unsafe { payload.write(0) };
+        return 0;
+    }
+    let declared = table_numbered(table);
+    let call = format!("table:{}.{}", declared.name, write.name());
+    let given: Vec<J> = (0..arg_count.max(0) as usize)
+        .map(|index| {
+            let text = unsafe { (*args.add(index)).as_str() };
+            serde_json::from_str(text).unwrap_or_else(|err| panic!("internal compiler error: native code encoded an argument of `{call}` that is not JSON: {err}"))
+        })
+        .collect();
+    let state = super::bridge();
+    let runtime = state.corvid_runtime();
+    let task_runtime = runtime.clone();
+    let task_table = declared.clone();
+    let answer = super::outage::within_deadline(&state.tokio_handle(), async move { answer_write(&task_runtime, &task_table, write, &given).await });
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(err) => {
+            super::panic_if_replay_runtime_error(&format!("corvid: `{call}`"), &err);
+            super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
+            unsafe { payload.write(0) };
+            return 0;
+        }
+    };
+    let bits = unsafe { decoded_or_stopped(&declared, &call, &answer, plan, plan_len, typeinfos) };
+    unsafe { payload.write(bits) };
+    0
+}
+
+/// `Book.insert(row)`: one text, the row's public JSON object. Answers
+/// `Result<Book, Conflict<Book>>`.
+///
+/// # Safety
+/// As for [`corvid_table_get`].
+#[no_mangle]
+pub unsafe extern "C" fn corvid_table_insert(table: i64, args: *const CorvidString, arg_count: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, payload: *mut i64) -> i64 {
+    unsafe { table_write(Write::Insert, table, args, arg_count, plan, plan_len, typeinfos, payload) }
+}
+
+/// `Card.add(...)`: one text per value, the row's fields without its
+/// numbered key, in declaration order. Answers the row, or
+/// `Result<Card, Conflict<Card>>` when the table declares a `unique` rule.
+///
+/// # Safety
+/// As for [`corvid_table_get`].
+#[no_mangle]
+pub unsafe extern "C" fn corvid_table_add(table: i64, args: *const CorvidString, arg_count: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, payload: *mut i64) -> i64 {
+    unsafe { table_write(Write::Add, table, args, arg_count, plan, plan_len, typeinfos, payload) }
+}
+
+/// `Book.save(row)`: as [`corvid_table_insert`].
+///
+/// # Safety
+/// As for [`corvid_table_get`].
+#[no_mangle]
+pub unsafe extern "C" fn corvid_table_save(table: i64, args: *const CorvidString, arg_count: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, payload: *mut i64) -> i64 {
+    unsafe { table_write(Write::Save, table, args, arg_count, plan, plan_len, typeinfos, payload) }
+}
+
+/// `Book.delete(row)`: as [`corvid_table_insert`].
+///
+/// # Safety
+/// As for [`corvid_table_get`].
+#[no_mangle]
+pub unsafe extern "C" fn corvid_table_delete(table: i64, args: *const CorvidString, arg_count: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, payload: *mut i64) -> i64 {
+    unsafe { table_write(Write::Delete, table, args, arg_count, plan, plan_len, typeinfos, payload) }
+}
+
+/// Register the program's declared tables: a JSON array of
+/// [`DeclaredTable`], in the order that gives each table its number.
+///
+/// # Safety
+/// `tables` must be a live Corvid string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_register_tables(tables: CorvidString) {
+    let read = read_tables(unsafe { tables.as_str() });
+    *TABLES.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(read));
+}
+
+/// `Book.get(key)`: the key's values as `arg_count` public-JSON texts, one
+/// per key field in declaration order; the answer, an `Option` of the row,
+/// decoded by `plan` and written to `payload` with one reference, the
+/// caller's. A failure of the database is the run's to carry, as a failed
+/// tool call is, and `payload` is zero.
+///
+/// # Safety
+/// The `arg_count` strings at `args` must be live Corvid strings; `plan`,
+/// `plan_len` and `typeinfos` as for `corvid_json_decode_typed`; `payload`
+/// a writable, aligned slot.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_table_get(
+    table: i64,
+    args: *const CorvidString,
+    arg_count: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    payload: *mut i64,
+) -> i64 {
+    // A failure already held in this statement means the operation never runs.
+    if super::outage::library_stop_held() {
+        unsafe { payload.write(0) };
+        return 0;
+    }
+    let declared = table_numbered(table);
+    let call = format!("table:{}.get", declared.name);
+    let key: Vec<J> = (0..arg_count.max(0) as usize)
+        .map(|index| {
+            let text = unsafe { (*args.add(index)).as_str() };
+            serde_json::from_str(text).unwrap_or_else(|err| panic!("internal compiler error: native code encoded a key of `{call}` that is not JSON: {err}"))
+        })
+        .collect();
+    let state = super::bridge();
+    let runtime = state.corvid_runtime();
+    let task_runtime = runtime.clone();
+    let task_table = declared.clone();
+    let answer = super::outage::within_deadline(&state.tokio_handle(), async move { answer_get(&task_runtime, &task_table, &key).await });
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(err) => {
+            super::panic_if_replay_runtime_error(&format!("corvid: `{call}`"), &err);
+            super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
+            unsafe { payload.write(0) };
+            return 0;
+        }
+    };
+    let bits = unsafe { decoded_or_stopped(&declared, &call, &answer, plan, plan_len, typeinfos) };
+    unsafe { payload.write(bits) };
+    0
+}
+
+/// An operation's answer decoded into its type, or zero when the run was
+/// stopped. A stored row that breaks its record's rule was written outside
+/// the program: the run stops with the interpreter's sentence, and it is
+/// not an outage, so no `try` catches it, as on the interpreter. Any other
+/// failure to decode is the compiler's fault.
+///
+/// # Safety
+/// As for [`super::typed_json::decode_answer`].
+unsafe fn decoded_or_stopped(
+    table: &DeclaredTable,
+    call: &str,
+    answer: &J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> i64 {
+    match unsafe { super::typed_json::decode_answer(answer, plan, plan_len, typeinfos) } {
+        Ok(bits) => bits,
+        Err(err) => match stored_rule_broken(table, &err) {
+            Some(sentence) => {
+                super::outage::fail(format!("corvid: {sentence}"), None);
+                0
+            }
+            None => panic!("internal compiler error: the answer of `{call}` does not decode as its type: {}", err.message()),
+        },
+    }
+}
+
+/// The sentence for a decode refused by a field's rule, or `None` for any
+/// other failure. The answer's path names the field: a row's column, or
+/// within a write's `ok` or a conflict's row.
+fn stored_rule_broken(table: &DeclaredTable, err: &corvid_public_json::JsonDecodeError) -> Option<String> {
+    let rule = err.rule.as_deref()?;
+    let field = err.path.rsplit('.').next().unwrap_or(&err.path);
+    let field = field.split('[').next().unwrap_or(field);
+    Some(crate::tables::stored_row_breaks_its_rule(&table.name, field, rule, &err.found))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::DeclaredDatabase;
+    use corvid_ast::DatabaseLocation;
+
+    fn book(path: &str) -> DeclaredTable {
+        DeclaredTable {
+            name: "Book".into(),
+            keys: vec!["isbn".into()],
+            columns: vec!["isbn".into(), "title".into(), "copies".into(), "note".into(), "revision".into()],
+            kinds: vec![ColumnKind::Text, ColumnKind::Text, ColumnKind::Integer, ColumnKind::Text, ColumnKind::Integer],
+            nullable: vec![false, false, false, true, false],
+            unique: Vec::new(),
+            grounded: false,
+            database: DeclaredDatabase {
+                name: "shelf".into(),
+                engine: "sqlite".into(),
+                location: DatabaseLocation::Path(path.into()),
+                tls: None,
+                connections: None,
+                encryption_key_secret: None,
+                encryption_previous_secret: None,
+            },
+        }
+    }
+
+    /// A shelf with one book stored, in a file of its own.
+    fn shelf() -> (tempfile::TempDir, DeclaredTable) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shelf.sqlite");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE \"Book\" (isbn TEXT PRIMARY KEY, title TEXT NOT NULL, copies INTEGER NOT NULL, note TEXT, revision INTEGER NOT NULL);
+             INSERT INTO \"Book\" VALUES ('978-1', 'Dune', 3, NULL, 1);",
+        )
+        .unwrap();
+        (dir, book(path.to_str().unwrap()))
+    }
+
+    /// The row a built program is answered is the row the interpreter's
+    /// conversion makes, in the record's public form; no row is `null`.
+    #[tokio::test]
+    async fn get_answers_the_rows_public_json_or_null() {
+        let (_dir, table) = shelf();
+        let runtime = Runtime::builder().build();
+        let found = answer_get(&runtime, &table, &[serde_json::json!("978-1")]).await.unwrap();
+        assert_eq!(found, serde_json::json!({ "isbn": "978-1", "title": "Dune", "copies": 3, "note": null, "revision": 1 }));
+        let missing = answer_get(&runtime, &table, &[serde_json::json!("978-9")]).await.unwrap();
+        assert_eq!(missing, J::Null);
+    }
+
+    #[tokio::test]
+    async fn a_key_of_the_wrong_shape_is_refused_by_name() {
+        let (_dir, table) = shelf();
+        let runtime = Runtime::builder().build();
+        let none = answer_get(&runtime, &table, &[]).await.unwrap_err().to_string();
+        assert!(none.contains("`Book.get` takes 1 key values, and was given 0"), "{none}");
+        // A number where the key is text: refused, never stored or looked up as something else.
+        assert!(answer_get(&runtime, &table, &[serde_json::json!(7)]).await.is_err());
+    }
+
+    /// The tables read back as the compiler wrote them, in order; a table
+    /// native code does not run is refused loudly, not stored.
+    #[test]
+    fn registration_reads_the_tables_in_order_and_refuses_what_native_code_does_not_run() {
+        let (_dir, first) = shelf();
+        let mut second = first.clone();
+        second.name = "Shelf".into();
+        let written = serde_json::to_string(&vec![first.clone(), second.clone()]).unwrap();
+        let read = read_tables(&written);
+        assert_eq!((read[0].as_ref(), read[1].as_ref()), (&first, &second));
+
+        let mut sealed = first.clone();
+        sealed.kinds[3] = ColumnKind::Sealed;
+        assert!(not_native(&sealed).is_some_and(|why| why.contains("`note` holds a `Secret`")));
+        let mut embedded = first;
+        embedded.kinds[3] = ColumnKind::Embedding { dimension: 3 };
+        assert!(not_native(&embedded).is_some_and(|why| why.contains("`note` holds an `Embedding`")));
+        let mut grounded = shelf().1;
+        grounded.grounded = true;
+        assert!(not_native(&grounded).is_some_and(|why| why.contains("grounded table")));
+        let refused = std::panic::catch_unwind(|| read_tables(&serde_json::to_string(&vec![embedded.clone()]).unwrap()));
+        assert!(refused.is_err(), "a table with an embedding is never registered");
+    }
+
+    /// A table that numbers its rows, for `add`.
+    fn notes() -> (tempfile::TempDir, DeclaredTable) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.sqlite");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE \"Note\" (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, revision INTEGER NOT NULL);")
+            .unwrap();
+        let mut table = book(path.to_str().unwrap());
+        table.name = "Note".into();
+        table.keys = vec!["id".into()];
+        table.columns = vec!["id".into(), "text".into(), "revision".into()];
+        table.kinds = vec![ColumnKind::Integer, ColumnKind::Text, ColumnKind::Integer];
+        table.nullable = vec![false, false, false];
+        (dir, table)
+    }
+
+    /// Each write answers the type the checker gives it, with its
+    /// conflicts in their public form.
+    #[tokio::test]
+    async fn each_write_answers_its_result_and_its_conflicts() {
+        let (_dir, table) = shelf();
+        let runtime = Runtime::builder().build();
+        let new = serde_json::json!({ "isbn": "978-2", "title": "Emma", "copies": 1, "note": null, "revision": 0 });
+        let inserted = answer_write(&runtime, &table, Write::Insert, &[new.clone()]).await.unwrap();
+        assert_eq!(inserted["tag"], "ok", "{inserted}");
+        assert_eq!(inserted["ok"]["revision"], 1, "{inserted}");
+        // The same key again is taken by the row that holds it.
+        let taken = answer_write(&runtime, &table, Write::Insert, &[new]).await.unwrap();
+        assert_eq!((taken["tag"].as_str(), taken["err"]["variant"].as_str()), (Some("err"), Some("Taken")), "{taken}");
+        assert_eq!(taken["err"]["fields"][0]["title"], "Emma", "{taken}");
+
+        // A save from the row as read moves its revision on; a save from a
+        // stale copy is told the row changed, with the row stored now.
+        let read = inserted["ok"].clone();
+        let mut edited = read.clone();
+        edited["copies"] = serde_json::json!(2);
+        let saved = answer_write(&runtime, &table, Write::Save, &[edited]).await.unwrap();
+        assert_eq!((saved["tag"].as_str(), saved["ok"]["revision"].as_i64()), (Some("ok"), Some(2)), "{saved}");
+        let stale = answer_write(&runtime, &table, Write::Save, &[read.clone()]).await.unwrap();
+        assert_eq!(stale["err"]["variant"], "Changed", "{stale}");
+        assert_eq!(stale["err"]["fields"][0]["copies"], 2, "{stale}");
+
+        let deleted = answer_write(&runtime, &table, Write::Delete, &[saved["ok"].clone()]).await.unwrap();
+        assert_eq!(deleted["tag"], "ok", "{deleted}");
+        let gone = answer_write(&runtime, &table, Write::Delete, &[saved["ok"].clone()]).await.unwrap();
+        assert_eq!((gone["err"]["variant"].as_str(), gone["err"]["fields"].as_array().map(Vec::len)), (Some("Deleted"), Some(0)), "{gone}");
+    }
+
+    /// `add` on a table with no `unique` rule answers the row, numbered.
+    #[tokio::test]
+    async fn add_answers_the_numbered_row() {
+        let (_dir, table) = notes();
+        let runtime = Runtime::builder().build();
+        let first = answer_write(&runtime, &table, Write::Add, &[serde_json::json!("milk")]).await.unwrap();
+        let second = answer_write(&runtime, &table, Write::Add, &[serde_json::json!("eggs")]).await.unwrap();
+        assert_eq!(first, serde_json::json!({ "id": 1, "text": "milk", "revision": 1 }));
+        assert_eq!(second["id"], 2, "{second}");
+        let wrong = answer_write(&runtime, &table, Write::Add, &[]).await.unwrap_err().to_string();
+        assert!(wrong.contains("`Note.add` takes 1 values and was given 0"), "{wrong}");
+    }
+
+    /// A reversible run records each write as the interpreter's does: the
+    /// row's key, what it was before, and the revision it reached.
+    #[tokio::test]
+    async fn a_reversible_runs_writes_are_recorded() {
+        let (_dir, table) = shelf();
+        let log = Arc::new(crate::change_log::ChangeLog::default());
+        let runtime = Runtime::builder().build().with_change_log(log.clone());
+        let row = serde_json::json!({ "isbn": "978-3", "title": "Ulysses", "copies": 1, "note": null, "revision": 0 });
+        let inserted = answer_write(&runtime, &table, Write::Insert, &[row]).await.unwrap();
+        let mut edited = inserted["ok"].clone();
+        edited["copies"] = serde_json::json!(5);
+        answer_write(&runtime, &table, Write::Save, &[edited]).await.unwrap();
+        let changes = log.changes();
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert_eq!((changes[0].kind, changes[0].before.is_none(), changes[0].after), (ChangeKind::Inserted, true, 1));
+        assert_eq!(changes[0].key, serde_json::json!(["978-3"]));
+        assert_eq!((changes[1].kind, changes[1].after), (ChangeKind::Saved, 2));
+        assert_eq!(changes[1].before.as_ref().map(|row| row["copies"].clone()), Some(serde_json::json!(1)));
+    }
+
+    /// A stored row that breaks its rule stops with the interpreter's
+    /// sentence; any other decode failure is not taken for one.
+    #[test]
+    fn a_stored_row_breaking_its_rule_is_named_as_the_interpreter_names_it() {
+        let (_dir, table) = shelf();
+        let refused = corvid_public_json::JsonDecodeError::new("ok.copies", "a number between 0 and 10", "50").by_rule("between(0, 10)");
+        assert_eq!(
+            stored_rule_broken(&table, &refused).as_deref(),
+            Some("a stored `Book` row breaks `Book.copies` must be between(0, 10): it holds 50")
+        );
+        let shape = corvid_public_json::JsonDecodeError::new("copies", "Int", "a string");
+        assert_eq!(stored_rule_broken(&table, &shape), None);
+    }
+}

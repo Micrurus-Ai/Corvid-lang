@@ -15,7 +15,7 @@ use super::caller::{authorize_stored_actor, cookie_value, enforce_route_policy};
 use super::public_failure::{log_failure, public_failure};
 use super::reply::{approved_answer, reply_encoding};
 use super::{
-    activity_log, approval_reader, approvals_page, approved_results, browser_form, epoch_ms, granted_approval,
+    activity_log, approval_reader, approvals_page, approved_results, begun_decision, browser_form, epoch_ms, granted_approval,
     held_requests, ServeState,
 };
 
@@ -98,6 +98,7 @@ pub(super) async fn list_approvals(
                 .into_iter()
                 .map(|(r, arguments)| approvals_page::Waiting {
                     own: r.requester_actor_id == actor.id,
+                    asked_again: state.approval_queue.asked_again(&r.id).unwrap_or(0),
                     id: r.id,
                     action: r.action,
                     arguments,
@@ -126,6 +127,7 @@ pub(super) async fn list_approvals(
                         "requester_actor_id": r.requester_actor_id,
                         "created_ms": r.created_ms,
                         "expires_ms": r.expires_ms,
+                        "asked_again": state.approval_queue.asked_again(&r.id).unwrap_or(0),
                     })
                 })
                 .collect();
@@ -180,12 +182,6 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             Err(resp) => return resp,
         };
 
-    // One decision at a time: the held request must run for one approval
-    // only, and a denial must not land while an approval is running it.
-    let Some(_claim) = state.decision_claims.claim(&id) else {
-        return decision_in_progress(&id);
-    };
-
     // The queue's own authorization runs BEFORE the held request does: the
     // request's side effect cannot be undone, so an approval past its
     // expiry, or one delegated to someone else, must never run it. The
@@ -193,6 +189,15 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
     if let Some(refused) = refuse_before_running(&state, &id, &reviewer, &record) {
         return refused;
     }
+
+    // One decision at a time, for every server sharing the approval's
+    // store: the held request runs for one approval only, and a denial
+    // cannot land while it runs. Returning without recording gives the
+    // decision back, and the approval is pending again.
+    let mut decision = match begun_decision::begin(&state, &id, &record.tenant_id) {
+        Ok(decision) => decision,
+        Err(cannot) => return refused(cannot.refusal(&id)),
+    };
 
     // 33Q2 — peek the pending invocation BEFORE transitioning the
     // queue. If the handler errors, the approval stays at `pending`
@@ -316,7 +321,7 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
         Ok(value) if !granted.used() => {
             let actor = reviewer_context(&reviewer, &record);
             let reason = "not needed: the request ran without reaching the approved call";
-            if let Err(e) = state.approval_queue.deny(&id, &record.tenant_id, &actor, Some(reason)) {
+            if let Err(e) = decision.deny_after_running(&actor, reason) {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(serde_json::json!({ "error": "approval_transition_failed", "detail": e.to_string(), "handler_outcome": "succeeded" })),
@@ -347,19 +352,11 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             // approval's `required_role`, since the HTTP layer already
             // authorized via the `approvals.decide` permission).
             let actor = reviewer_context(&reviewer, &record);
-            if let Err(e) = state.approval_queue.approve(
-                &id,
-                &record.tenant_id,
-                &actor,
-                Some("approved via /__approvals/:id/approve"),
-            ) {
-                // Queue transition failed AFTER successful handler
-                // execution — the side effect already happened, so
-                // we surface the queue error but the action is done.
-                // Leave the pending invocation in place so the
-                // operator can inspect/retry the queue transition if
-                // needed. (This is a very rare edge case — SQLite
-                // write failure mid-handler.)
+            if let Err(e) = decision.approve_after_running(&actor, "approved via /__approvals/:id/approve") {
+                // The request ran and its decision could not be written.
+                // The decision is not given back: the approval stays
+                // begun, reads as interrupted, and only a denial closes
+                // it, so the request cannot run a second time.
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(serde_json::json!({
@@ -447,18 +444,10 @@ fn approval_no_longer_as_shown(
 /// approval denied; the server transitions the queue record and
 /// drops the pending invocation. No re-execution happens. 404 if
 /// the approval doesn't exist, 409 if already decided.
-/// 409 for a decision that arrives while another is being made on the
-/// same approval. The caller reads the approval again to see how it ended.
-fn decision_in_progress(id: &str) -> Response {
-    (
-        StatusCode::CONFLICT,
-        Json(serde_json::json!({
-            "error": "decision_in_progress",
-            "id": id,
-            "detail": "another decision on this approval is being made now; read the approval again to see how it ended",
-        })),
-    )
-        .into_response()
+/// A refusal the runtime words, as this server answers it.
+fn refused(refusal: corvid_runtime::approval_reviewer::ReviewerRefusal) -> Response {
+    let status = StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (status, [(axum::http::header::CONTENT_TYPE, "application/json")], refusal.public_json().to_string()).into_response()
 }
 
 pub(super) async fn deny_approval(
@@ -483,19 +472,19 @@ async fn deny_decision(state: Arc<ServeState>, id: String, headers: axum::http::
             Err(resp) => return resp,
         };
 
-    // One decision at a time: the held request must run for one approval
-    // only, and a denial must not land while an approval is running it.
-    let Some(_claim) = state.decision_claims.claim(&id) else {
-        return decision_in_progress(&id);
-    };
-
+    // One decision at a time, as for approving. A decision that a server
+    // began and never recorded, because it stopped, is closed by this
+    // denial: the audit record names it and says its request may have run.
     let actor = reviewer_context(&reviewer, &record);
-    if let Err(e) = state.approval_queue.deny(
-        &id,
-        &record.tenant_id,
-        &actor,
-        Some("denied via /__approvals/:id/deny"),
-    ) {
+    let denied = match begun_decision::begin(&state, &id, &record.tenant_id) {
+        Ok(mut decision) => decision.deny(&actor, "denied via /__approvals/:id/deny"),
+        Err(begun_decision::CannotBegin::Interrupted { begun_by, .. }) => state
+            .approval_queue
+            .close_interrupted_decision(&id, &record.tenant_id, &actor, &begun_by, corvid_runtime::tracing::now_ms())
+            .map(|_| ()),
+        Err(cannot) => return refused(cannot.refusal(&id)),
+    };
+    if let Err(e) = denied {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({

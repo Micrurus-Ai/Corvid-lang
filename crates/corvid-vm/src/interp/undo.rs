@@ -22,7 +22,7 @@ use corvid_runtime::db::DbValue;
 use corvid_runtime::tables::{TableEngine, TableRef, TableTransaction};
 use corvid_types::Type;
 
-use super::tables::{column_kinds, table_target};
+use corvid_runtime::tables::DeclaredTable;
 use super::Interpreter;
 use crate::public_json::{decode_public_json, encode_public_json, UnknownFields};
 use crate::value::Value;
@@ -73,21 +73,13 @@ impl<'ir> Interpreter<'ir> {
         before: Option<&Value>,
         stored: &Value,
     ) -> Result<(), String> {
-        if record.fields.iter().any(|field| corvid_runtime::tables::is_sealed_column(&field.ty)) {
-            log.mark_unrestorable(format!("table `{}` has `Secret` columns, which undo cannot restore", table.name));
-            return Ok(());
-        }
+        // Recorded by the runtime, as a built program's write is, from the
+        // rows' public JSON.
         let ty = Type::Struct(record.id);
-        let after = self.revision_of(record, stored)?;
-        log.record(RowChange {
-            database: table.database.name.clone(),
-            table: table.name.clone(),
-            key: serde_json::from_str(&self.live_key(record, table, stored)?).map_err(|e| e.to_string())?,
-            kind,
-            before: before.map(|row| encode_public_json(row, &ty, &self.types_by_id)).transpose()?,
-            after,
-        });
-        Ok(())
+        let declared = corvid_runtime::tables::DeclaredTable::from_ir(table, record);
+        let before = before.map(|row| encode_public_json(row, &ty, &self.types_by_id)).transpose()?;
+        let stored = encode_public_json(stored, &ty, &self.types_by_id)?;
+        declared.record_write(log, kind, before, &stored)
     }
 
     /// The stored row with this key, read through `target`.
@@ -127,8 +119,8 @@ impl<'ir> Interpreter<'ir> {
         for change in changes.iter().rev() {
             let table = table_named(ir, &change.table)?;
             let record = *self.types_by_id.get(&table.def_id).ok_or_else(|| format!("table `{}` has no record type", table.name))?;
-            let kinds = column_kinds(record);
-            let target = table_target(&table, &kinds, Some(transaction))?;
+            let declared = DeclaredTable::from_ir(&table, record);
+            let target = declared.target(Some(transaction))?;
             let row = self.row_by_key(record, &table, &target, &change.key).await?;
             let revision = row.as_ref().map(|row| self.revision_of(record, row)).transpose()?;
             let unchanged = match change.kind {
@@ -161,9 +153,9 @@ impl<'ir> Interpreter<'ir> {
                 }
                 (_, None) => return Err(format!("a change to table `{}` kept no prior row", table.name)),
             };
-            let kinds = column_kinds(record);
+            let declared = DeclaredTable::from_ir(&table, record);
             let key = self.live_key(record, &table, &restore)?;
-            let target = TableRef { row_key: Some(&key), ..table_target(&table, &kinds, Some(transaction))? };
+            let target = TableRef { row_key: Some(&key), ..declared.target(Some(transaction))? };
             let written = self.value_row(record, &table, &restore)?;
             let outcome = match change.kind {
                 ChangeKind::Inserted => self.runtime.table_delete(&target, written).await,

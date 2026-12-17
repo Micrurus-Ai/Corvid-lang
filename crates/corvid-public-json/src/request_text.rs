@@ -8,7 +8,9 @@ use corvid_types::text_parameters::TextShape;
 use serde_json::{json, Value as J};
 
 /// The public JSON for `raw` written as a value of `shape`, or why it
-/// is not one, as "`raw` is not ...".
+/// is not one, as "`raw` is not ...", in words the person who typed it
+/// knows ("a whole number"), never a type's name: a form shows it under
+/// the field and a command prints it.
 pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, String> {
     let not = |what: &str| format!("`{raw}` is not {what}");
     Ok(match shape {
@@ -16,18 +18,18 @@ pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, String> {
         TextShape::Int => {
             let digits = raw.strip_prefix('-').unwrap_or(raw);
             if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(not("an Int"));
+                return Err(not("a whole number"));
             }
-            J::from(raw.parse::<i64>().map_err(|_| not("an Int: it is outside the Int range"))?)
+            J::from(raw.parse::<i64>().map_err(|_| not("a whole number this program can hold"))?)
         }
         TextShape::Float => {
             let value = raw.parse::<f64>().ok().filter(|f| f.is_finite() && !raw.starts_with('+'));
-            J::from(value.ok_or_else(|| not("a Float"))?)
+            J::from(value.ok_or_else(|| not("a number"))?)
         }
         TextShape::Bool => match raw {
             "true" => J::Bool(true),
             "false" => J::Bool(false),
-            _ => return Err(not("a Bool: write `true` or `false`")),
+            _ => return Err(not("`true` or `false`")),
         },
         TextShape::String | TextShape::Exact => J::String(raw.to_string()),
         // The decoder checks the name against the type's variants.
@@ -85,7 +87,17 @@ mod tests {
             assert!(request_text_json(bad, TextShape::Int).is_err(), "`{bad}`");
         }
         let overflow = request_text_json("9223372036854775808", TextShape::Int).unwrap_err();
-        assert!(overflow.contains("outside the Int range"), "{overflow}");
+        assert_eq!(overflow, "`9223372036854775808` is not a whole number this program can hold");
+    }
+
+    /// A refused value is said in words the person who typed it knows,
+    /// never a type's name: they see it under a form's field and in a
+    /// command's error.
+    #[test]
+    fn a_refused_value_is_said_without_a_types_name() {
+        assert_eq!(request_text_json("four", TextShape::Int), Err("`four` is not a whole number".to_string()));
+        assert_eq!(request_text_json("two", TextShape::Float), Err("`two` is not a number".to_string()));
+        assert_eq!(request_text_json("yes", TextShape::Bool), Err("`yes` is not `true` or `false`".to_string()));
     }
 
     #[test]
@@ -147,7 +159,7 @@ pub fn field_texts<'a>(
 }
 
 /// The message a field value that is not of its type is refused with:
-/// "query param `status`: `late` is not an Int".
+/// "query param `status`: `late` is not a whole number".
 pub fn field_text_refused(source: &str, name: &str, problem: &str) -> String {
     format!("{source} param `{name}`: {problem}")
 }
@@ -167,6 +179,30 @@ pub fn decoded_text_refused(raw: Option<&str>, error: &crate::JsonDecodeError) -
         Some(raw) => format!("`{raw}` is not {}", error.expected),
         None => format!("{} is not {}", error.found, error.expected),
     }
+}
+
+/// The `refused` entry for field `name` of request text from `source`
+/// (`form`, `query`), refused with `sentence`, one of the sentences
+/// this module words ([`field_texts`], [`field_text_refused`]): the same
+/// `{path, message, found, rule}` a refused JSON value has, so a refusal
+/// reads alike however the value was sent. `raw` is the text sent, when
+/// one was; `rule` what refused it (the field's rule, or its type).
+pub fn refused_text_entry(source: &str, name: &str, sentence: &str, raw: Option<&str>, rule: &str) -> J {
+    if sentence == format!("missing {source} param `{name}`") {
+        return json!({ "path": name, "message": "is required", "found": "nothing", "rule": rule });
+    }
+    let prefix = format!("{source} param `{name}`: ");
+    let message = sentence.strip_prefix(&prefix).unwrap_or(sentence);
+    json!({ "path": name, "message": message, "found": raw.unwrap_or("nothing"), "rule": rule })
+}
+
+/// The `refused` entry for field `name` whose value a `where` rule refused,
+/// `error` being the rule's refusal and `raw` the one text sent (`None`
+/// for a list, which the rule measures as a whole). What was found is that
+/// text, or what the rule measured: "a list of 3 items", never one item.
+pub fn refused_rule_entry(source: &str, name: &str, sentence: &str, raw: Option<&str>, error: &crate::JsonDecodeError) -> J {
+    let rule = error.rule.as_deref().unwrap_or(&error.expected);
+    refused_text_entry(source, name, sentence, Some(raw.unwrap_or(&error.found)), rule)
 }
 
 /// The message a field whose type no request text can carry is refused
@@ -208,5 +244,23 @@ mod field_texts_tests {
             Err("query param `tag` is given 2 times, but holds one value".into())
         );
         assert_eq!(field_texts(&two, QueryFieldShape::Repeated(TextShape::String), "query", "tag"), Ok(FieldTexts::Many(&two)));
+    }
+}
+
+#[cfg(test)]
+mod refused_entry_tests {
+    use super::*;
+
+    /// A list refused as a whole is found as what the rule measured, never
+    /// as its first item; one text is found as it was sent.
+    #[test]
+    fn a_list_refused_as_a_whole_is_found_as_measured() {
+        let list = crate::JsonDecodeError::new("tags", "a list of 1 to 2 items", "a list of 3 items").by_rule("len_between(1, 2)");
+        let entry = refused_rule_entry("form", "tags", "form param `tags`: a list of 3 items is not a list of 1 to 2 items", None, &list);
+        assert_eq!(entry["found"], "a list of 3 items");
+        assert_eq!(entry["rule"], "len_between(1, 2)");
+        let one = crate::JsonDecodeError::new("quantity", "a number between 1 and 10", "12").by_rule("between(1, 10)");
+        let entry = refused_rule_entry("form", "quantity", "form param `quantity`: `12` is not a number between 1 and 10", Some("12"), &one);
+        assert_eq!((entry["found"].as_str(), entry["message"].as_str()), (Some("12"), Some("`12` is not a number between 1 and 10")));
     }
 }

@@ -65,7 +65,7 @@ async fn run_test_decl(
     let fixture = fixture.as_ref();
     // Metadata-only assertions also work with older, inspection-only traces.
     let executes_code = !test.body.stmts.is_empty() || test.assertions.iter().any(|assertion|
-        matches!(assertion, IrEvalAssert::Value { .. } | IrEvalAssert::Snapshot { .. }
+        matches!(assertion, IrEvalAssert::Value { .. } | IrEvalAssert::Snapshot { .. } | IrEvalAssert::StopsAt { .. }
             | IrEvalAssert::Similar { .. } | IrEvalAssert::Judged { .. }));
     let replay = fixture.filter(|_| executes_code).map(fixture_runtime).transpose()
         .map_err(|message| InterpError::new(InterpErrorKind::Other(message), test.span))?;
@@ -80,6 +80,9 @@ async fn run_test_decl(
         }))
     });
     let runtime = decided.as_ref().unwrap_or(runtime);
+    // Each test finds its tables with no rows, in a database of its own;
+    // under `corvid test` the application's is never opened.
+    runtime.start_a_test_with_empty_databases();
     let mut interp = Interpreter::new(ir, runtime).with_mocks();
     run_test_setup(&mut interp, test).await?;
 
@@ -164,10 +167,53 @@ async fn eval_test_assertion<'ir>(
             eval_judged_assertion(interp, runtime, expr, criteria, *min, assertion_label(assertion))
                 .await
         }
+        IrEvalAssert::StopsAt { call, label, .. } => {
+            eval_stops_at_assertion(interp, call, label, assertion_label(assertion)).await
+        }
         IrEvalAssert::Called { .. }
         | IrEvalAssert::Approved { .. }
         | IrEvalAssert::Cost { .. }
         | IrEvalAssert::Ordering { .. } => eval_trace_assertion(assertion, trace_fixture),
+    }
+}
+
+/// `assert <call> stops at <Label>`: passes when the call asked for the
+/// approval `<Label>`, was told no, and stopped there, which also means
+/// nothing after that `approve` line ran. It fails saying which, when the
+/// call returned, stopped at another approval, or stopped for another
+/// reason (docs/proposals/approvals-a-developer-can-try-and-test.md).
+async fn eval_stops_at_assertion<'ir>(
+    interp: &mut Interpreter<'ir>,
+    call: &'ir IrExpr,
+    wanted: &str,
+    label: String,
+) -> TestAssertionExecution {
+    let failed = |message: String| (TestAssertionStatus::Failed, Some(message));
+    let (status, message) = match interp.eval_expr(call).await {
+        Ok(flow) => {
+            let value = match flow.into_value() {
+                Ok(value) | Err(value) => value,
+            };
+            failed(format!(
+                "the call did not stop at `{wanted}`: it returned {}",
+                crate::repl_display::render_value(&value)
+            ))
+        }
+        Err(error) => match denied_at(&error) {
+            Some(at) if at == wanted => (TestAssertionStatus::Passed, None),
+            Some(at) => failed(format!("the call stopped at the approval `{at}`, not at `{wanted}`")),
+            None => failed(format!("the call did not stop at `{wanted}`: {}", in_a_report(&error))),
+        },
+    };
+    TestAssertionExecution { label, status, message, measured: None }
+}
+
+/// The approval a call was told no at, when that is why it stopped.
+fn denied_at(error: &InterpError) -> Option<&str> {
+    match &error.kind {
+        InterpErrorKind::Runtime(corvid_runtime::RuntimeError::ApprovalDenied { action }) => Some(action),
+        InterpErrorKind::ApprovalDenied(action) => Some(action),
+        _ => None,
     }
 }
 
@@ -610,6 +656,7 @@ fn assertion_label(assertion: &IrEvalAssert) -> String {
         IrEvalAssert::Snapshot { .. } => "assert_snapshot <expr>".into(),
         IrEvalAssert::Called { name, .. } => format!("assert called {name}"),
         IrEvalAssert::Approved { label, .. } => format!("assert approved {label}"),
+        IrEvalAssert::StopsAt { label, .. } => format!("assert <call> stops at {label}"),
         IrEvalAssert::Cost { bound, .. } => format!("assert cost < {bound}"),
         IrEvalAssert::Ordering {
             before_name,

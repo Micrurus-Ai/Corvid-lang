@@ -12,13 +12,9 @@ pub(super) fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'
 }
 
 /// The server's own origin: the configured public base URL, or, without
-/// one, the request's `Host` (refused when it carries credentials).
+/// one, the request's `Host` (refused when it carries credentials). The
+/// rule is `corvid_runtime::browser_answers::own_origin`; this reads the
+/// header for it.
 pub(super) fn own_origin(headers: &HeaderMap, public_base: Option<&str>) -> Option<reqwest::Url> {
-    match public_base {
-        Some(base) => reqwest::Url::parse(base).ok(),
-        None => single_header(headers, "host")
-            .and_then(|host| host.parse::<axum::http::uri::Authority>().ok())
-            .filter(|authority| !authority.as_str().contains('@'))
-            .and_then(|authority| reqwest::Url::parse(&format!("http://{authority}")).ok()),
-    }
+    corvid_runtime::browser_answers::own_origin(single_header(headers, "host"), public_base)
 }
