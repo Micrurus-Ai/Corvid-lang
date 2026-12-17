@@ -238,7 +238,7 @@ ls deploy/
 # 10. Stress-test other surfaces.
 corvid audit src/main.cor       # operator-summary; takes a FILE, not a dir
 corvid migrate up               # applies migrations to target/corvid.sqlite
-corvid jobs enqueue --kind email-send --payload '{}'
+corvid jobs enqueue --task email-send --payload '{}'
 corvid jobs run --workers 4 --max-runtime-ms 30000
 # (`corvid claim audit --explain-failures` is a repo-internal
 #  command that reads `docs/meta/launch-claim-audit.md`; runs

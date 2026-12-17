@@ -239,7 +239,7 @@ job at the approve boundary and routes it to the approval queue.
 approval decide --decision approve|deny` resolves one.
 
 ```sh
-corvid jobs wait-approval                   # lease + pause next approval-bound job
+corvid jobs wait-approval --approval-id <approval> --approval-expires-ms <ms> --approval-reason "<why>"   # lease + pause the next job until a person decides
 corvid jobs approvals                       # list jobs paused on approval
 corvid jobs approval decide --job <id> --approval-id <approval> --decision approve --actor <you>   # the runner resumes it
 corvid jobs approval decide --job <id> --approval-id <approval> --decision deny --actor <you>      # terminal
