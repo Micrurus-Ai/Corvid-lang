@@ -360,6 +360,20 @@ pub(crate) unsafe fn record_field_names(plan: *const u8, plan_len: i64) -> Optio
     types.get(id).map(|record| record.fields.iter().map(|field| field.name.clone()).collect())
 }
 
+/// `answer`, public JSON the runtime made, decoded by `plan` into a native
+/// value: its bits, holding one reference, the caller's. For an answer
+/// that is not a tool's: no `Secret` is built, and a field the plan's
+/// type does not declare is refused, so a mismatch is loud.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, JsonDecodeError> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::decode(answer, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+}
+
 /// Plans live in the program's read-only data, so their address
 /// identifies them; each is parsed once.
 unsafe fn cached_plan(plan: *const u8, plan_len: i64) -> Arc<DecodePlan> {
