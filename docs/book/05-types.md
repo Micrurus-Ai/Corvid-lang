@@ -562,8 +562,8 @@ A length and `not_blank` are the one pair of rules that can be joined
 today. For any other rule of your own, write a calc
 (`sku: String where valid_sku else "Use the format SKU-123456"`), which
 is where your own message goes; `not_blank` says what it refused in its
-own words. A native build does not check `not_blank` yet and refuses a
-program that uses it, by name.
+own words. A built program checks it as `corvid run` does, with the
+same sentence.
 
 A calc rule is being built tier by tier, and where a tier cannot run
 the rule yet it refuses the program and says so; it never skips the

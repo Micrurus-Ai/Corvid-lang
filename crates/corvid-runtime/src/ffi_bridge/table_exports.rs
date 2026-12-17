@@ -289,8 +289,7 @@ unsafe fn table_write(
             return 0;
         }
     };
-    let bits = unsafe { super::typed_json::decode_answer(&answer, plan, plan_len, typeinfos) }
-        .unwrap_or_else(|err| panic!("internal compiler error: the answer of `{call}` does not decode as its type: {}", err.message()));
+    let bits = unsafe { decoded_or_stopped(&declared, &call, &answer, plan, plan_len, typeinfos) };
     unsafe { payload.write(bits) };
     0
 }
@@ -392,10 +391,47 @@ pub unsafe extern "C" fn corvid_table_get(
             return 0;
         }
     };
-    let bits = unsafe { super::typed_json::decode_answer(&answer, plan, plan_len, typeinfos) }
-        .unwrap_or_else(|err| panic!("internal compiler error: a row of `{}` does not decode as the record it was read for: {}", declared.name, err.message()));
+    let bits = unsafe { decoded_or_stopped(&declared, &call, &answer, plan, plan_len, typeinfos) };
     unsafe { payload.write(bits) };
     0
+}
+
+/// An operation's answer decoded into its type, or zero when the run was
+/// stopped. A stored row that breaks its record's rule was written outside
+/// the program: the run stops with the interpreter's sentence, and it is
+/// not an outage, so no `try` catches it, as on the interpreter. Any other
+/// failure to decode is the compiler's fault.
+///
+/// # Safety
+/// As for [`super::typed_json::decode_answer`].
+unsafe fn decoded_or_stopped(
+    table: &DeclaredTable,
+    call: &str,
+    answer: &J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> i64 {
+    match unsafe { super::typed_json::decode_answer(answer, plan, plan_len, typeinfos) } {
+        Ok(bits) => bits,
+        Err(err) => match stored_rule_broken(table, &err) {
+            Some(sentence) => {
+                super::outage::fail(format!("corvid: {sentence}"), None);
+                0
+            }
+            None => panic!("internal compiler error: the answer of `{call}` does not decode as its type: {}", err.message()),
+        },
+    }
+}
+
+/// The sentence for a decode refused by a field's rule, or `None` for any
+/// other failure. The answer's path names the field: a row's column, or
+/// within a write's `ok` or a conflict's row.
+fn stored_rule_broken(table: &DeclaredTable, err: &corvid_public_json::JsonDecodeError) -> Option<String> {
+    let rule = err.rule.as_deref()?;
+    let field = err.path.rsplit('.').next().unwrap_or(&err.path);
+    let field = field.split('[').next().unwrap_or(field);
+    Some(crate::tables::stored_row_breaks_its_rule(&table.name, field, rule, &err.found))
 }
 
 #[cfg(test)]
@@ -564,5 +600,19 @@ mod tests {
         assert_eq!(changes[0].key, serde_json::json!(["978-3"]));
         assert_eq!((changes[1].kind, changes[1].after), (ChangeKind::Saved, 2));
         assert_eq!(changes[1].before.as_ref().map(|row| row["copies"].clone()), Some(serde_json::json!(1)));
+    }
+
+    /// A stored row that breaks its rule stops with the interpreter's
+    /// sentence; any other decode failure is not taken for one.
+    #[test]
+    fn a_stored_row_breaking_its_rule_is_named_as_the_interpreter_names_it() {
+        let (_dir, table) = shelf();
+        let refused = corvid_public_json::JsonDecodeError::new("ok.copies", "a number between 0 and 10", "50").by_rule("between(0, 10)");
+        assert_eq!(
+            stored_rule_broken(&table, &refused).as_deref(),
+            Some("a stored `Book` row breaks `Book.copies` must be between(0, 10): it holds 50")
+        );
+        let shape = corvid_public_json::JsonDecodeError::new("copies", "Int", "a string");
+        assert_eq!(stored_rule_broken(&table, &shape), None);
     }
 }

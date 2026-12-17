@@ -41,6 +41,22 @@ impl ApprovalQueueRuntime {
     /// only the name, `Refund`, and could not tell which customer or how
     /// much.
     pub fn create_with_arguments(&self, input: ApprovalCreate, arguments: &[serde_json::Value]) -> Result<ApprovalQueueRecord, RuntimeError> {
+        self.create_or_join(input, arguments, None).map(|(record, _)| record)
+    }
+
+    /// [`Self::create_with_arguments`] for a request whose identity is
+    /// `request`: the action or route, the input as sent and the person,
+    /// as the server writes it. When the same request already waits for
+    /// approval, in this tenant and not yet expired, nothing new is
+    /// queued: that approval is answered, marked asked again, and
+    /// `true` says it was joined. Found and made in one transaction, so
+    /// two of the same request at once still make one approval.
+    pub fn create_or_join(
+        &self,
+        input: ApprovalCreate,
+        arguments: &[serde_json::Value],
+        request: Option<&str>,
+    ) -> Result<(ApprovalQueueRecord, bool), RuntimeError> {
         validate_create(&input)?;
         if input.tenant_id != input.contract.tenant_id {
             return Err(RuntimeError::Other(
@@ -57,6 +73,37 @@ impl ApprovalQueueRuntime {
         }
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(sqlite_error)?;
+        if let Some(request) = request {
+            let waiting: Option<String> = tx
+                .query_row(
+                    "select q.id from approval_queue q join approval_requests r on r.approval_id = q.id
+                     where r.tenant_id = ?1 and r.request = ?2 and q.status = 'pending' and q.expires_ms > ?3
+                     order by q.created_ms limit 1",
+                    params![input.tenant_id, request, now as i64],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(sqlite_error)?;
+            if let Some(id) = waiting {
+                // Each asking is its own audit event, and an event is known
+                // by its time: two askings in one millisecond are a
+                // millisecond apart.
+                let last: Option<i64> = tx
+                    .query_row("select last_asked_ms from approval_requests where approval_id = ?1", params![id], |row| row.get(0))
+                    .map_err(sqlite_error)?;
+                let at = last.map_or(now, |last| now.max(last.max(0) as u64 + 1));
+                tx.execute(
+                    "update approval_requests set asked_again = asked_again + 1, last_asked_ms = ?2 where approval_id = ?1",
+                    params![id, at as i64],
+                )
+                .map_err(sqlite_error)?;
+                insert_audit_tx(&tx, &id, &input.tenant_id, &input.requester_actor_id, "asked_again", "pending", "pending", Some("the same request was asked again while it waited"), &input.trace_id, at)?;
+                tx.commit().map_err(sqlite_error)?;
+                drop(conn);
+                let record = self.get(&id)?.ok_or_else(|| RuntimeError::Other(format!("approval `{id}` not found")))?;
+                return Ok((record, true));
+            }
+        }
         tx.execute(
             "insert into approval_contracts
              (id, version, action, target_kind, target_id, tenant_id, required_role, max_cost_usd, data_class, irreversible, expires_ms, replay_key, created_ms, max_cost)
@@ -134,10 +181,28 @@ impl ApprovalQueueRuntime {
             params![input.id, input.tenant_id, serde_json::Value::Array(arguments.to_vec()).to_string()],
         )
         .map_err(sqlite_error)?;
+        if let Some(request) = request {
+            tx.execute(
+                "insert into approval_requests (approval_id, tenant_id, request) values (?1, ?2, ?3)",
+                params![input.id, input.tenant_id, request],
+            )
+            .map_err(sqlite_error)?;
+        }
         tx.commit().map_err(sqlite_error)?;
         drop(conn);
-        self.get(&input.id)?
-            .ok_or_else(|| RuntimeError::Other(format!("approval `{}` not found", input.id)))
+        let record = self.get(&input.id)?.ok_or_else(|| RuntimeError::Other(format!("approval `{}` not found", input.id)))?;
+        Ok((record, false))
+    }
+
+    /// How many times the request an approval holds was asked again while
+    /// it waited; 0 for one asked once, or queued without a request.
+    pub fn asked_again(&self, id: &str) -> Result<u32, RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        let count: Option<i64> = conn
+            .query_row("select asked_again from approval_requests where approval_id = ?1", params![id], |row| row.get(0))
+            .optional()
+            .map_err(sqlite_error)?;
+        Ok(count.unwrap_or(0).max(0) as u32)
     }
 
     pub fn get(&self, id: &str) -> Result<Option<ApprovalQueueRecord>, RuntimeError> {
