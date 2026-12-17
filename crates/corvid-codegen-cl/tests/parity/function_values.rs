@@ -263,3 +263,15 @@ fn list_methods_with_a_function_run_on_an_empty_list() {
         7,
     );
 }
+
+/// A function that adds to the list it is mapping sees the list as it
+/// was when the method began, on both tiers: the items it added are not
+/// mapped, and the list keeps them afterwards.
+#[test]
+fn a_function_that_adds_to_the_list_it_maps_sees_the_list_as_it_was() {
+    assert_parity(
+        "agent grow(names: List<String>, name: String) -> String:\n    names.append(name + \"+\")\n    return name + \"!\"\n\n\
+         agent main() -> Int:\n    names = [\"a\" + \"\", \"b\"]\n    loud = names.map(name -> grow(names, name))\n    kept = names.filter(name -> grow(names, name).length() > 1)\n    return loud.length() * 100 + kept.length() * 10 + names.length()\n",
+        248,
+    );
+}
