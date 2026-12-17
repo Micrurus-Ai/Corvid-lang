@@ -68,6 +68,8 @@ The same action with the same input, asked for again by the same person while th
 
 ### The choice, for the owner
 
+**Decided by the owner on 2026-12-17: (A).** Asked to choose between the three below, the owner answered "1", the first, (A). It is built on both servers and ships with its own heading in the release notes.
+
 - **(A) The second request joins the first. Recommended.** It is answered with the waiting request's own id and status, nothing new is queued, and the reviewer's page shows one request, with "asked again" and the time. A request is the same when the action, the input as sent, and the person are the same, and the first is still waiting. Once the first is approved, denied or expired, asking again is a new request.
 - **(B) The second request is refused**, `409`, naming the one that waits. Honest, and a person who pressed a button twice sees an error for a thing that is going fine.
 - **(C) It stays as it is**, and the reviewer's page marks the two as identical. The double run stays one click away.
