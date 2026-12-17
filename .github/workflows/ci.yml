@@ -37,10 +37,12 @@ jobs:
 
   dependency-advisories:
     # The audit is defined once, in dependency-advisories.yml, which also
-    # runs it daily on its own.
+    # runs it daily on its own. On a pull request it runs when a file it
+    # reads changed (changed-code.yml), since nothing else changes its
+    # answer between the daily runs.
     name: Dependency advisories
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.dependencies != 'false' }}
     uses: ./.github/workflows/dependency-advisories.yml
 
   # The workspace's tests, split across three runners (2026-12-06). Run as

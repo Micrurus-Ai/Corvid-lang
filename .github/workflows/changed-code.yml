@@ -34,6 +34,9 @@ on:
       code:
         description: "'false' when the pull request changes only documentation, otherwise 'true'"
         value: ${{ jobs.decide.outputs.code }}
+      dependencies:
+        description: "'false' when the pull request changes no file the dependency advisories read, otherwise 'true'"
+        value: ${{ jobs.decide.outputs.dependencies }}
 
 # No permissions block here: a called workflow may not ask for more than its
 # caller has, and listing a public pull request's files needs nothing more.
@@ -44,6 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.decide.outputs.code }}
+      dependencies: ${{ steps.decide.outputs.dependencies }}
     steps:
       - id: decide
         env:
@@ -53,6 +57,7 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           code=true
+          dependencies=true
           if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
             echo "a draft: the code jobs wait until it is marked ready"
             code=false
@@ -65,9 +70,17 @@ jobs:
               if [ "$count" -gt 0 ] && [ "$count" -lt 3000 ] && [ "$other" -eq 0 ]; then
                 code=false
               fi
+              # The dependency advisories read the lockfiles and their own
+              # settings; they also run daily, so a new advisory against
+              # an unchanged lockfile is still found.
+              deps=$(printf '%s\n' "$files" | grep -cE '(^|/)(Cargo\.lock|Cargo\.toml|package-lock\.json|package\.json)$|^\.cargo/audit\.toml$|^osv-scanner\.toml$|^\.github/workflows/(dependency-advisories|changed-code)\.yml$' || true)
+              if [ "$count" -gt 0 ] && [ "$count" -lt 3000 ] && [ "$deps" -eq 0 ]; then
+                dependencies=false
+              fi
             else
               echo "the pull request's files could not be listed; running everything"
             fi
           fi
-          echo "code=$code"
+          echo "code=$code dependencies=$dependencies"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "dependencies=$dependencies" >> "$GITHUB_OUTPUT"

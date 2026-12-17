@@ -23,8 +23,17 @@ takes.
   The four workflows also run on `ready_for_review`, so marking a draft
   ready runs everything in full.
 
-The owner asked for both, and for the queue to be switched on for `main`
-once this is on main.
+- The dependency advisories (three jobs: `cargo audit`, `osv-scanner`, `npm
+  audit`) run on a pull request only when it changes a file they read:
+  `Cargo.lock`, a `Cargo.toml`, an npm `package-lock.json` or `package.json`,
+  `.cargo/audit.toml`, `osv-scanner.toml`, or their own workflow. They still
+  run daily, so a new advisory against an unchanged lockfile is found.
+  `changed-code.yml` answers this as `dependencies`.
+
+The owner asked for all three, for the queue to be switched on for `main`
+once this is on main, and, since CI was slow to hand out runners, for this
+pull request to be merged by hand without waiting for its own checks: a
+one-off exception, for a change to workflow files only.
 
 ## Working practice that goes with it
 
@@ -41,6 +50,9 @@ once this is on main.
   since each queue run has its own ref.
 - `scripts/test_playground_publishing.py`, the one test that reads
   workflow text, passes.
+- The decision step, run locally with a stand-in for `gh`: a code change
+  answers `code=true dependencies=false`, a change with `Cargo.lock`
+  `code=true dependencies=true`, a page alone `code=false dependencies=false`.
 
 ## Not tested
 
