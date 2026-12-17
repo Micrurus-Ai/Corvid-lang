@@ -65,7 +65,7 @@ A tool nothing implements fails its job by name, saying which flag supplies it.
 
 `@replayable` lets `corvid replay` reproduce the run deterministically;
 `@budget` is the compile-time cost ceiling. Both are stable AgentAttribute
-surfaces shipped since Phase 21.
+surfaces.
 
 ## Scheduling
 
@@ -294,5 +294,4 @@ and file writes refuse with `"io"`. Recorded calls substitute from the
 trace; unrecorded ones fail closed. The durable queue uses raw SQLite
 and the trace writer uses its own writer, so queue-internal bookkeeping
 and trace recording are unaffected. See guarantee
-`jobs.replayable_side_effects` (RuntimeChecked, shipped in
-audit-correction track `35V2-P38-C-replay-quarantine`).
+`jobs.replayable_side_effects` (RuntimeChecked).

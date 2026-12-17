@@ -11,9 +11,9 @@ end-to-end at the language level.
 This chapter weaves together three ways a program reaches the outside
 world:
 
-- **Connectors** — a `connector` declares the service a program calls, with its timeout, redirect policy and failure type (B05)
-- **JSON** — the `std/json` opaque path (Phase 33R5b) and `T.from_json` typed decoding (B01)
-- **`std/db`** — `db_open` / `db_query` / `db_execute` (Phase 33S3)
+- **Connectors** — a `connector` declares the service a program calls, with its timeout, redirect policy and failure type
+- **JSON** — the `std/json` opaque path and `T.from_json` typed decoding
+- **`std/db`** — `db_open` / `db_query` / `db_execute`
 
 Each surface ships its own reference doc and structural safety story.
 This chapter shows how they compose.
@@ -130,7 +130,7 @@ executing surfaces (HTTP, JSON, SQLite) all run through the Corvid
 interpreter against real reqwest, real serde_json, and real rusqlite.
 Your Corvid code IS the program.
 
-This is the load-bearing claim of the 33R5/33S umbrella: a v1.0 Corvid
+This is the load-bearing claim of these three surfaces: a v1.0 Corvid
 program that consumes a JSON API and writes to a database needs ZERO
 host-language glue. Other languages put their stdlib batteries here;
 Corvid does too.

@@ -1,7 +1,7 @@
 # Task Connectors
 
 The task connector covers Linear and GitHub issues through one typed task issue
-surface. Phase 41G1 ships read/search in mock and replay mode.
+surface. Read and search run in mock and replay mode.
 
 ## Environment For Real Provider Mode
 

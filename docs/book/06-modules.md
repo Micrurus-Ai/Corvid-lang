@@ -165,8 +165,8 @@ embedded PyO3 runtime (see the [Python FFI guide](../guides/ffi-python.md)).
 
 > **Planned.** `public import … use …` re-export syntax does not
 > parse today — a module cannot re-export another module's surface.
-> Consumers import the defining module directly. (Direct effect and
-> model EXPORT shipped in slice 45o — this note is about
+> Consumers import the defining module directly. (Exporting an effect
+> or a model directly works today — this note is about
 > RE-exporting a surface imported from somewhere else, which is
 > unscheduled.)
 

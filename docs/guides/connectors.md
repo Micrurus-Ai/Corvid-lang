@@ -1,14 +1,13 @@
 # Connectors
 
-Phase 41 ships six production connectors via the
+Corvid ships six production connectors through the
 `corvid-connector-runtime` crate. Each connector runs in three
 modes (mock / replay / real) that share the same typed surface;
 the runtime enforces the mode boundary so a replay session
 cannot accidentally make a real provider call.
 
 The source-level `import "@connector/gmail" as gmail` /
-`gmail.recent(...)` ergonomic surface is post-v1.0 sugar (tracked
-at `35V2-P41-I-post-v1.0-connector-syntax-sugar`); today
+`gmail.recent(...)` ergonomic surface is not built yet; today
 connectors enter Corvid through `tool` declarations whose
 host-side implementation calls into `corvid-connector-runtime`.
 Same pattern as persistence + Python FFI.
@@ -109,9 +108,8 @@ typed wrap on top.
 corvid connectors list                              # shipped connectors + modes + scopes + rate limits
 corvid connectors check                             # validate every shipped manifest
 corvid connectors check --live                      # also detect drift against the real provider
-                                                    # (CORVID_PROVIDER_LIVE=1; the --live drift
-                                                    # path is filed as launch-readiness
-                                                    # 35V2-P41-D-LR-connector-drift-narration)
+                                                    # (CORVID_PROVIDER_LIVE=1; explaining the drift
+                                                    # it finds is not built yet)
 corvid connectors run <connector> <op> [--mode=mock|replay|real]
 corvid connectors oauth <provider>                  # OAuth2 token lifecycle (issue / refresh)
 corvid connectors verify-webhook --provider github|slack|linear --signature <sig>
@@ -155,7 +153,7 @@ five-minute window catches Slack-style replay attacks.
 
 ## Adversarial corpus (7 named threats, 14 tests)
 
-The Phase 41 audit verified all 7 named threats are covered.
+An audit verified all 7 named threats are covered.
 Tests live in `crates/corvid-connector-runtime/tests/threat_corpus.rs`:
 
 | Threat | Tests |
@@ -176,5 +174,5 @@ Tests live in `crates/corvid-connector-runtime/tests/threat_corpus.rs`:
 | Rate limit honours provider Retry-After | `connector.rate_limit_respects_provider` | RuntimeChecked | `crates/corvid-connector-runtime/src/real_client.rs` |
 | Webhook HMAC-SHA256 + replay window | `connector.webhook_signature_verified` | RuntimeChecked | `crates/corvid-connector-runtime/src/webhook_verify.rs` |
 | Replay refuses write operations | `connector.replay_quarantine` | RuntimeChecked | `crates/corvid-connector-runtime/src/runtime.rs` |
-| Connector write requires approval (typecheck) | `connector.write_requires_approval` | OutOfScope | gated on `35V2-P41-I-post-v1.0-connector-syntax-sugar` |
-| `--live` drift detected against real provider | `connector.contract_drift_detected` | OutOfScope | gated on `35V2-P41-D-LR-connector-drift-narration` |
+| Connector write requires approval (typecheck) | `connector.write_requires_approval` | OutOfScope | not built yet |
+| `--live` drift detected against real provider | `connector.contract_drift_detected` | OutOfScope | not built yet |

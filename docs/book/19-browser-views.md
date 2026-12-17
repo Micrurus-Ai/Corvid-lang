@@ -1319,7 +1319,7 @@ stop();
 
 Here `renderTitles` is the application's display function. Each update
 contains the whole ordered result. The returned function releases this
-observer. Live delivery requires an RT-3 server. [Live client transport](../reference/cli.md#live-client-transport)
+observer. Live delivery needs a server that answers `live` subscriptions, as `corvid serve` does. [Live client transport](../reference/cli.md#live-client-transport)
 
 ## Window a long inventory
 

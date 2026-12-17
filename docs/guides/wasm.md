@@ -30,12 +30,11 @@ allocator (no leaky bump allocator).
 ## The deep doc
 
 [`docs/internals/wasm-abi.md`](https://github.com/Micrurus-Ai/Corvid-lang/blob/main/docs/internals/wasm-abi.md)
-is the spec; Phase 20n-B and Phase 20n-C closing audits document the
-ABI history.
+is the spec.
 
 ## In the playground
 
-The website's WASM playground (slice 33J5) embeds the same WASM
+The website's WASM playground embeds the same WASM
 target. Code typed in the browser compiles in the browser; the
 typecheck errors you'd see locally show up the same way in the
 playground.

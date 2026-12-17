@@ -77,9 +77,8 @@ with the request (schema-constrained decoding on providers that
 support it), and parses the response into a `Decision` value. Parse
 failure is a typed error, not a panic.
 
-For per-struct decoders the compiler emits at codegen time, see the
-slice that landed this surface
-([Phase 20n-C](https://github.com/Micrurus-Ai/Corvid-lang/blob/main/docs/phases/phase-20n-open-gap-implementation.md)).
+In native code, the compiler writes a decoder for each struct when
+it builds the program.
 
 ## Multi-message prompts
 

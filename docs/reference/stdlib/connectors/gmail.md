@@ -1,6 +1,6 @@
 # Gmail Connector
 
-Phase 41 Gmail support starts with metadata read/search and approval-gated
+Gmail support starts with metadata read/search and approval-gated
 draft/send in mock and replay mode. Real-provider mode is intentionally explicit
 and opt-in.
 

@@ -1,6 +1,6 @@
 # Corvid Standard Library
 
-Phase 32 starts the standard library as ordinary Corvid source under `std/`.
+The standard library is ordinary Corvid source under `std/`.
 The modules are intentionally small and effect-explicit so they can be imported,
 audited, packaged, and eventually shipped through the same content-addressed
 package path as user code.
@@ -69,17 +69,17 @@ agent main() -> String:
     return msg.content
 ```
 
-Later Phase 32 slices will add package-style `std.ai` resolution and extend the
-same module with routing, prompt rendering, structured-output validation, and
-trace helpers that carry effects, replay, cost, and provenance metadata.
+Not built yet: package-style `std.ai` resolution, and routing, prompt
+rendering, structured-output validation and trace helpers in the same module
+that carry effects, replay, cost, and provenance metadata.
 
 ## `std.http`
 
-`std/http.cor` defines the executing HTTP-client surface added in Phase 33S2
+`std/http.cor` defines the executing HTTP-client surface
 plus the request/response envelopes the surface returns.
 
 Requests are made through a `connector`; see [Making HTTP requests](http.md).
-The `http_get` and `http_post_json` tools were replaced by connectors in B05.
+The `http_get` and `http_post_json` tools were replaced by connectors.
 
 Built-in network effects: `http_egress_get` (reversible) and
 `http_egress_post` (not reversible), for connector operations that do
@@ -114,7 +114,7 @@ size metadata.
 ## `std.io`
 
 `std/io.cor` defines path and file-system envelopes plus the executing
-file-I/O tool surface added in Phase 33S1:
+file-I/O tool surface:
 
 - `PathInfo`
 - `FileReadEnvelope`
@@ -140,7 +140,7 @@ envelope schemas.
 
 ## `std.db`
 
-`std/db.cor` defines the executing SQLite surface added in Phase 33S3 plus
+`std/db.cor` defines the executing SQLite surface plus
 typed parameter constructors and envelope types. The Postgres path remains
 envelope-only — declare your Postgres tool in user code and reach the
 `corvid-runtime::PostgresDbRuntime` from a tool wrapper.
@@ -185,7 +185,7 @@ example, and the v1.0 post-scope.
 
 ## `std.json`
 
-`std/json.cor` defines the executing JSON surface added in Phase 33R5b. The
+`std/json.cor` defines the executing JSON surface. The
 umbrella ships TWO complementary shapes: the opaque-handle path (for
 dynamic JSON) and typed decoding with `T.from_json` (for typed APIs). Together
 they make "no Python required for JSON" structurally true at the language
@@ -205,9 +205,8 @@ JSON mapping, and `value.to_json()` encodes. The older
 a compile error that names the replacement.
 
 `JsonValue` and `JsonBuilder` are opaque, refcounted primitive types
-produced ONLY by the executing JSON tools. The codegen-cl backend emits a
-structured "interpreter-only in 33R5b; cdylib bridging lands in a
-follow-up slice" diagnostic (the C-ABI `corvid_json_*` exports already
+produced ONLY by the executing JSON tools. Native code refuses them by name,
+saying a JSON value is not compiled to native code yet (the C-ABI `corvid_json_*` exports already
 exist in `corvid-runtime::ffi_bridge::json_exports`, so the cdylib wire-up
 is plumbing).
 

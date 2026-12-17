@@ -349,11 +349,15 @@ agent count_or_zero(o: Option<Int>) -> Int:
         None -> 0
 ```
 
-> **Planned — the `unwrap_or` / `is_some` method shorthands land in
-> slice 45l:**
+`unwrap_or` gives the default in one call, and `is_some` asks whether
+there is a value:
 
-```corvid-planned
-x = find_positive(xs).unwrap_or(0)
+```corvid
+agent count_or_zero(o: Option<Int>) -> Int:
+    return o.unwrap_or(0)
+
+agent has_count(o: Option<Int>) -> Bool:
+    return o.is_some()
 ```
 
 ## Result

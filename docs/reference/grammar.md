@@ -44,7 +44,7 @@ program           ::= (decl | NEWLINE)* EOF
 
 # `visibility` applies to type / store / tool / prompt / agent /
 # effect / model declarations (and annotation-prefixed agents).
-# `public effect x:` / `public model m:` (slice 45o) make the row
+# `public effect x:` / `public model m:` make the row
 # importable via `use`; imported PUBLIC effects join the importing
 # file's effect registry, so `uses <imported_effect>` composes
 # exactly like a local declaration. Imports, extends, and the test
@@ -85,14 +85,14 @@ visibility        ::= 'public' ('(' 'package' ')')?
 
 Local modules, package URIs (`corvid://name@version`), remote URLs
 (hash-pinned), and external-ecosystem imports all use string targets;
-the `use` list is braceless with optional per-item aliases. A Python import can end with an indented signature block: declare each Python function once, with its parameters and return type. A model import can end with an indented block of `output "<name in the file>" as <name>` lines, which name the model's outputs whose file names are not Corvid names, such as `onnx::Gemm_12` (model output names OM-1). A remote URL requires a SHA-256 pin with exactly 64 hexadecimal digits. Quote a digest that starts with a digit. Package imports use the digest in `Corvid.lock`.
+the `use` list is braceless with optional per-item aliases. A Python import can end with an indented signature block: declare each Python function once, with its parameters and return type. A model import can end with an indented block of `output "<name in the file>" as <name>` lines, which name the model's outputs whose file names are not Corvid names, such as `onnx::Gemm_12`. A remote URL requires a SHA-256 pin with exactly 64 hexadecimal digits. Quote a digest that starts with a digit. Package imports use the digest in `Corvid.lock`.
 
 ```ebnf
 import_decl       ::= 'import' import_target import_constraint* ('as' IDENT)? ('effects' ':' IDENT (',' IDENT)*)? ('use' import_list)? (':' NEWLINE INDENT (python_signature+ | model_output+) DEDENT | NEWLINE)
 
 import_target     ::= STRING_LITERAL             # "./module", "corvid://pkg@1.0.0", "https://…"
                     | 'python' STRING_LITERAL    # external ecosystem: import python "mylib"
-                    | 'model' STRING_LITERAL     # a model file run in-process: import model "models/sentiment.onnx" (B51)
+                    | 'model' STRING_LITERAL     # a model file run in-process: import model "models/sentiment.onnx"
 
 import_constraint ::= 'requires' annotation+ | 'hash' ':' 'sha256' ':' (STRING_LITERAL | IDENT)
 
@@ -121,7 +121,7 @@ choice_variant    ::= IDENT ('(' field_list ')')? NEWLINE
 type_field        ::= json_key_attr? IDENT ':' type_ref refinement? NEWLINE
                     | '|' IDENT ('(' field_list ')')? NEWLINE       # sum-type variant
 
-# B01: a field's key in the public JSON form (HTTP bodies, `to_json`,
+# A field's key in the public JSON form (HTTP bodies, `to_json`,
 # `from_json`, prompts, OpenAPI, generated clients) when it differs from
 # the field name. `@json(case:)` derives every key from the snake_case
 # name (`created_at` is `createdAt`, `CreatedAt` or `created-at`); a
@@ -159,7 +159,7 @@ type_alias_body   ::= type_ref
 
 store_decl        ::= ('session' | 'memory') IDENT ':' INDENT type_field+ DEDENT
 
-# B09: a stored record type and the database that holds it.
+# A stored record type and the database that holds it.
 # `table`, `database`, `key`, `engine`, `location`, `tls`, `connections`,
 # `env`, `renamed`, `from`, `retired`, `unique`, `searched`,
 # `approximately`, `numbered` and `grounded` are contextual: they
@@ -182,7 +182,7 @@ table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # redacted lineage to the OTLP/HTTP collector whose base address the
 # variable holds; leaving it out exports nothing. The address always comes
 # from the environment.
-# Collector credentials CC-1: `, auth:` takes a connector's credential
+# Connector credentials: `, auth:` takes a connector's credential
 # forms (`connector_auth`), each value a named secret read from the secret
 # store at startup; leaving it out sends no credential.
 traces_decl       ::= 'traces' ':' 'none' NEWLINE
@@ -206,14 +206,14 @@ database_setting  ::= 'engine' ':' IDENT NEWLINE
 ## Type references
 
 ```ebnf
-# `(Int, Int) -> Int` is a function type (slice 45j) — the type of
+# `(Int, Int) -> Int` is a function type — the type of
 # lambdas and of function-typed locals. Parameters are checked
 # contravariantly, the return type covariantly.
 type_ref          ::= function_type
                     | tensor_type
                     | IDENT ('.' IDENT)? type_args?
 
-# A shape list is admitted only as Tensor's second argument (B51), so it is
+# A shape list is admitted only as Tensor's second argument, so it is
 # never read as a list value. `Tensor<Float32, []>` is a scalar.
 tensor_type       ::= 'Tensor' '<' IDENT ',' '[' (tensor_dim (',' tensor_dim)*)? ']' '>'
 
@@ -238,7 +238,7 @@ through registered-tool dispatch (executing stdlib, Rust FFI cdylib,
 or Python host tools) — there is no tool body form.
 
 ```ebnf
-# Retired declarations RD-1: `@retired("why, and what to use instead")`
+# Retired declarations: `@retired("why, and what to use instead")`
 # keeps a declaration working and makes each call a warning (W0210). A
 # tool or a prompt takes it alone; an agent or an action takes it among
 # its annotations. `retired` stays an ordinary name elsewhere.
@@ -278,7 +278,7 @@ field may be `null` or absent, and undeclared fields are ignored. A
 Any other `Stream<T>` reply, other than `Stream<String>`, lists its items
 as `{"items": [T, ...]}`: the prompt yields each item, in order, held to
 `T`, and an answer of another shape is refused
-(`corvid_prompt_format::prompt_reply_schema`, typed prompt streams TS-2).
+(`corvid_prompt_format::prompt_reply_schema`).
 Each item is yielded when its text closes if the model streams and the
 prompt needs nothing from the whole answer (no dispatch clause, repair,
 strict citation, judge, calibration or grounding); otherwise when the
@@ -287,7 +287,7 @@ answer ends.
 ```ebnf
 prompt_decl       ::= retired_annotation? 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT
 
-# A prompt body is EITHER one or more role blocks (46b) OR a single
+# A prompt body is EITHER one or more role blocks OR a single
 # template line — mixing them is a parse error (give the final
 # message a role instead). Role-block prompts need at least one
 # non-`system` message. The single-template form renders as one
@@ -305,19 +305,19 @@ Prompt bodies also accept structured clauses (`requires:`, `route:`,
 the prompt chapters and the effect spec; their EBNF lands with a
 future grammar-expansion pass rather than being half-specified here.
 
-The `with` modifier lines include the sampling overrides shipped in
-slice 46a: `with temperature F` (0..=2) and `with top_p F` (0..=1),
-beside the existing `with max_tokens N` — plus `with repair N`
-(slice 46h): when a structured response fails typed decode, the
+The `with` modifier lines include the sampling overrides
+`with temperature F` (0..=2) and `with top_p F` (0..=1),
+beside the existing `with max_tokens N` — plus `with repair N`:
+when a structured response fails typed decode, the
 runtime re-asks with the schema-violation feedback appended, up to
 N extra attempts, each fully traced (replay reproduces the
 sequence) and cost-accounted (failed attempts still cost). `with provider_cache`
-(AI breadth B6b) lets the provider keep the prompt's fixed text, its `system:`
+lets the provider keep the prompt's fixed text, its `system:`
 messages or the template before its first placeholder, in its prompt cache; a
 prompt with no such text, or one routed to a local model, is `E0248`. `with batch`
-(batch requests BR-3) sends the prompt to the provider's batch API from a durable
+sends the prompt to the provider's batch API from a durable
 job, which waits for the answer, one batch per model turn when the prompt calls
-functions (BR-6); a prompt that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
+functions; a prompt that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
 routed to a local model is `E0260`. Precedence at dispatch is
 prompt override > model declaration field > provider default; the
 resolved values are recorded in the trace's `llm_call` event.
@@ -344,10 +344,10 @@ model_decl        ::= 'model' IDENT ':' INDENT model_field+ DEDENT
 
 model_field       ::= IDENT ':' dimension_value NEWLINE
 
-# Sampling fields (slice 46a): `temperature:` (0..=2), `top_p:`
+# Sampling fields: `temperature:` (0..=2), `top_p:`
 # (0..=1), and `max_tokens:` (positive integer) are range-checked
 # at the declaration and become the model's dispatch defaults.
-# `context_window: N` (slice 46c) drives deterministic oldest-first
+# `context_window: N` drives deterministic oldest-first
 # history truncation at dispatch.
 ```
 
@@ -359,7 +359,7 @@ component_button  ::= 'button' '(' STRING ')' 'on' 'click' ':' INDENT IDENT '+='
 
 agent_decl        ::= annotation* extern_abi? 'agent' IDENT params '->' type_ref uses_clause? ':' INDENT block DEDENT
 
-# B10: an operation people, assistants and the program share. Corvid code
+# An action: an operation people, assistants and the program share. Corvid code
 # calls it as an agent. `requires` is mandatory: it says who may call it
 # from outside, and `requires anyone` must stand alone. `action` is
 # contextual: an ordinary name unless followed by a name and `(`. It takes
@@ -370,13 +370,13 @@ action_policy     ::= route_policy
 
 # Only as an action's first line, so `assistants` is an ordinary name
 # elsewhere. Without it no assistant is offered the action. `confirm`:
-# each call waits for the person to confirm. `allow` (B11): the assistant
+# each call waits for the person to confirm. `allow`: the assistant
 # may run it without asking, in the person's own session or through a
 # grant that names it with `allow`; an `approve` inside still applies.
 assistants_line   ::= 'assistants' ':' ('confirm' | 'allow') STRING_LITERAL NEWLINE
 
 # An action's first lines, in either order, each at most once.
-# `runs at once:` (durable run concurrency DC-2): at most that many of a
+# `runs at once:` on an action: at most that many of a
 # durable action's runs are busy at once, within the server's own
 # `runs at once:`; `corvid serve` refuses it on an action that does not
 # run as a durable job. `runs`, `at` and `once` stay ordinary names elsewhere.
@@ -397,7 +397,7 @@ deprecated_fn_decl ::= 'fn' IDENT params '->' type_ref ':' INDENT block DEDENT
 
 # Annotation arguments are dimensional constraint values, not general
 # expressions: `@budget($0.50)`, `@trust(autonomous)`, `@max_steps(10)`.
-# Two named-argument annotations exist (slice 45q): `@retry` and
+# Two named-argument annotations exist: `@retry` and
 # `@idempotency`. Their names may collide with reserved keywords
 # (`retry`); the parser accepts the keyword token there. The checker
 # validates max_attempts >= 1 and that `key` names a String/Int
@@ -437,7 +437,7 @@ on schedules is mandatory.
 ```ebnf
 server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once | retries_answered)+ DEDENT
 
-# Durable action runs DR-1: how long a finished durable run's result stays
+# Durable action runs: how long a finished durable run's result stays
 # readable, at most once per server. A program with an action that can reach
 # a `with batch` prompt must declare it to be served. `runs` and `kept` are
 # contextual: ordinary names elsewhere.
@@ -445,13 +445,13 @@ server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_k
 # length) is refused (E0730).
 runs_kept         ::= 'runs' 'kept' ':' INT duration_unit
 
-# Durable run concurrency DC-1: how many durable runs may be busy at once,
+# Durable run concurrency: how many durable runs may be busy at once,
 # from 1 to 256 (E0731), at most once per server. Required beside
 # `runs kept:` for a program with a durable action; there is no default.
 # `at` and `once` are contextual, as `runs` and `kept` are.
 runs_at_once      ::= 'runs' 'at' 'once' ':' INT
 
-# Retried action calls RA-1: how long a call's answer is kept for a retry
+# Retried action calls: how long a call's answer is kept for a retry
 # with the same `Idempotency-Key`, from 1 minute to 720 hours (E0733), at
 # most once per server. Without it, a key on an action call is refused.
 # `retries` and `answered` are contextual.
@@ -463,12 +463,12 @@ route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       (route_query route_payload? | route_payload route_query?)? route_verified?
                       '->' ('json' type_ref | 'html' | media_response) uses_clause? route_policy? ':' INDENT block DEDENT
 
-# Routes with media MR-1: the body returns `Bytes`, answered raw with the
+# Routes with media: the body returns `Bytes`, answered raw with the
 # format's media type. The formats are those a model may declare.
 # `audio` and `image` are contextual: ordinary names elsewhere.
 media_response    ::= 'audio' ('mp3' | 'wav' | 'flac') | 'image' ('png' | 'jpeg' | 'webp')
 
-# B14: a `live` names one table query; a subscriber receives the rows it
+# A `live` names one table query; a subscriber receives the rows it
 # matches, then each committed change. `live` is contextual: an ordinary
 # name everywhere but the start of a server-block declaration.
 live_decl         ::= 'live' route_path '->' type_ref route_policy? ':' INDENT block DEDENT
@@ -483,7 +483,7 @@ route_payload     ::= ('body' | 'form') type_ref
 # an omission. A `live` must have a `route_policy`; a route may leave it out.
 route_policy      ::= 'requires' 'anyone' | 'requires' route_requirement ('and' route_requirement)*
 route_requirement ::= 'authenticated' | ('role' | 'permission') '(' STRING_LITERAL ')'
-# Verified webhooks (B16): a provider's signed call, checked over the raw
+# Verified webhooks: a provider's signed call, checked over the raw
 # body before it is decoded. The scheme is `stripe`, `standard_webhooks`,
 # `slack`, `github` or `linear`. A scheme that signs a time takes `within`
 # (30 seconds to 1 hour); one that signs none takes `replays: accepted`.
@@ -513,7 +513,7 @@ http_method       ::= 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OP
 route_path        ::= '"' (PATH_TEXT | path_placeholder)* '"'
 path_placeholder  ::= '{' IDENT (':' IDENT)? '}'
 
-# Schedule policy SP-1: what happens to a missed run and a failed one is
+# Schedule policy: what happens to a missed run and a failed one is
 # declared, each line once; a schedule without both is E0283. `missed`,
 # `retries`, `skip`, `run`, `once`, `each`, `up` and `to` are contextual.
 schedule_decl     ::= 'schedule' STRING_LITERAL 'zone' STRING_LITERAL
@@ -540,7 +540,7 @@ identity_item     ::= 'provider' identity_provider NEWLINE
                     | 'linking' ':' INDENT (linking_setting NEWLINE)+ DEDENT
                     | 'provisioning' ':' INDENT (provisioning_setting NEWLINE)+ DEDENT
                     | 'roles' ':' INDENT (IDENT ':' STRING_LITERAL NEWLINE)+ DEDENT
-                    | 'delegation' ':' 'up_to' INT duration_unit NEWLINE   # B11: a grant's longest life, 1 minute to 720 hours
+                    | 'delegation' ':' 'up_to' INT duration_unit NEWLINE   # a grant's longest life, 1 minute to 720 hours
                     | 'encryption' ':' 'key' '(' 'secret' '(' STRING ')' [',' 'previous' ':' 'secret' '(' STRING ')'] ')' NEWLINE   # C3a: the key kept tokens are sealed under; required with `keep_token:`
 identity_provider ::= 'google' | 'github' | 'microsoft' | 'apple' | 'discord' | 'slack'
                     | 'oidc' STRING_LITERAL 'as' IDENT
@@ -730,7 +730,7 @@ check_approvals   ::= 'approvals' ':' ('approve' | 'deny') 'all' NEWLINE
 
 # `assert similar` (deterministic word-set similarity, no LLM
 # cost) and `assert judged` (LLM-judge score through the normal
-# traced + cost-accounted LLM path) shipped in slice 46h; both
+# traced + cost-accounted LLM path); both
 # take a `min` threshold in 0..=1.
 # `assert <call> stops at <Label>`: the call asked for the approval
 # `<Label>`, was told no, and stopped there.
@@ -785,9 +785,9 @@ pass_stmt         ::= 'pass' NEWLINE
 # (`x: Int = expr` — the same `name: Type` shape fields and params
 # use; the checker verifies initializer agreement). There is
 # deliberately NO `let` keyword: one binding form, coherent with the
-# Python-flavored surface (decision recorded at ROADMAP slice 45a).
+# Python-flavored surface.
 #
-# Place assignment (45b) writes through a path rooted at a local:
+# Place assignment writes through a path rooted at a local:
 # `w.balance = v`, `xs[i] = v`, nested `acct.wallet.scores[0] = v`,
 # and compound `+= -= *= /= %=`. Reference semantics: structs and
 # lists are shared heap cells, so mutation through one binding is
@@ -850,7 +850,7 @@ bounded_ask       ::= 'ask' IDENT '(' expr ')' NEWLINE INDENT 'allow' IDENT 'onc
 
 literal           ::= INT | FLOAT | STRING | 'true' | 'false' | 'Nothing' | duration_literal
 
-# B06: an exact length of time, `30 seconds`, `1.5 hours`,
+# A duration: an exact length of time, `30 seconds`, `1.5 hours`,
 # `attempts * 30 seconds`. The count is read from its digits exactly and
 # must be a whole number of nanoseconds. The unit words are contextual,
 # singular or plural. `days`, `weeks`, `months` and `years` parse, and
@@ -884,7 +884,7 @@ field_init        ::= IDENT (':' expr)?
 # `match`.
 destructure_stmt  ::= struct_literal '=' expr NEWLINE
 
-# `parallel:` (slice 46e) — two or more named arms run
+# `parallel:` — two or more named arms run
 # CONCURRENTLY and join when all complete; arm names bind after
 # the block. Each arm's RHS must be a call (wrap richer logic in
 # an agent). Effects compose with the parallel operator (cost Sum,
@@ -894,7 +894,7 @@ destructure_stmt  ::= struct_literal '=' expr NEWLINE
 # reserved.
 parallel_stmt     ::= 'parallel' ':' INDENT (IDENT '=' expr NEWLINE)+ DEDENT
 
-# `parallel for` (B46) — the body, one expression, for every item of a
+# `parallel for` — the body, one expression, for every item of a
 # `List`, at most the limit at a time; the value is a `List` of the
 # results in the input's order. The limit is required, an `Int` from 1
 # to 256. The body is one expression so that items running at once share
@@ -906,7 +906,7 @@ parallel_stmt     ::= 'parallel' ':' INDENT (IDENT '=' expr NEWLINE)+ DEDENT
 parallel_for      ::= 'parallel' 'for' IDENT 'in' expr ',' 'at' 'most' expr ':'
                       INDENT expr NEWLINE DEDENT
 
-# `atomic:` (B09 P7a) — the block's table writes commit together when it
+# `atomic:` — the block's table writes commit together when it
 # reaches its end, or are all undone when it is left through an error.
 # The checker refuses anything the database cannot undo inside it, any
 # `return`, `break` or `continue` that would leave it, nesting, and
