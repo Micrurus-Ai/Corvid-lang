@@ -73,6 +73,7 @@ mod actions;
 mod assistant_endpoint;
 mod browser_asset;
 mod browser_form;
+mod refused_form;
 mod caller;
 mod delegations;
 mod live_assets;
