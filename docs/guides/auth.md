@@ -182,7 +182,7 @@ Each reads the queue `corvid serve` keeps in `CORVID_SERVE_DATA_DIR`, or the fil
 
 - **Each provider's credentials**, from its own console: `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`, with the provider's name in place of `GOOGLE` for another.
 - **`CORVID_SERVE_DATA_DIR`**, where people, sessions and the approval queue are kept. Without it `corvid serve` keeps them in memory and they are gone when it stops.
-- **`CORVID_CSRF_SECRET`**, the secret CSRF tokens are signed with. Without it `corvid serve` makes a new one each time it starts, so tokens from before a restart stop working; set it so they survive a restart and agree across copies of the server.
+- **`CORVID_CSRF_SECRET`**, the secret CSRF tokens are signed with. Without it, `corvid serve` makes one and keeps it in the data directory (`csrf-secret`), so a signed-in person can still write after a restart; with no data directory it makes a new one each start, as its sessions are new too. Set it when several copies of the server must agree.
 - **`CORVID_PUBLIC_URL`**, the address people reach the application at, so sign-in returns there.
 
 A server built with `corvid build --target=server` that has signed-in routes refuses to start without `CORVID_SERVE_DATA_DIR` and `CORVID_CSRF_SECRET`, and names the one that is missing.
