@@ -31,7 +31,12 @@ page "/" -> html:
 
 So there is one drawing and no second copy that could drift. Desktop's `browser_answers::refused_form_page` is already in `corvid-runtime`; the controls it wraps, from `corvid_vm::refused_action_form`, move with the rest.
 
-**A field's text comes from its JSON by the existing rule.** A control's `value` is the text a form sends and the server reads back. Read from public JSON, that is `corvid_public_json::request_text::json_request_text`, the exact reverse of `request_text_json`, which both servers already read form fields with. No new mapping from a value to text is written.
+**What a control holds.** A control holds one of three things (Desktop's `Held`, from #800):
+- **A value the program gave.** Its text is read from the value's public JSON by `corvid_public_json::request_text::json_request_text`, the exact reverse of `request_text_json`, which both servers already read form fields with. No new mapping from a value to text is written.
+- **The text a person sent.** It is kept exactly as typed and never goes through JSON. A refused `four` in a number field has no JSON value, and the form drawn again shows `four`.
+- **Nothing,** for a blank form.
+
+A control may also carry a refusal. The marks #800 writes stay byte for byte: `id`, `aria-invalid`, `aria-describedby` and `autofocus` on the control, then the sentence in `<p id="corvid-refused-…" class="corvid-refused">` after `</label>`. A choice whose sent text names no option opens on nothing.
 
 **The types come from the plan.** A native call passes the decode plan of the value's type, as every typed native entry point does. The plan carries the declared records with their fields and rules (`DecodePlan::types`), which the drawing needs: the label, the control for each type, `required`, `minlength`, `min`, `max`, and choices for a variant. A plan cannot carry a calc used as a rule, and refuses one by name. So a form over a field with a calc rule stays refused by `corvid build`, naming the field, as every plan does, until plans can run a calc.
 
@@ -62,7 +67,7 @@ Each returns a `String`. A refusal, such as an empty path part in `address_for`,
 
 ## Slices
 
-1. **Move the drawing.** `corvid-runtime::browser_forms` draws from public JSON and types. The interpreter calls it. The HTML is byte-for-byte what it was, held by the existing form tests (`text_that_is_not_blank`, the blank-forms tests, `std:ui` and serve tests). This is a pure move plus the JSON-to-text change, with no change to any answer.
+1. **Move the drawing**, after #800 is on main, since #800 changes the drawing this moves. `corvid-runtime::browser_forms` draws from public JSON and types. The interpreter calls it. The HTML is byte-for-byte what it was, held by the existing form tests (`text_that_is_not_blank`, the blank-forms tests, `std:ui` and serve tests). This is a pure move plus the JSON-to-text change, with no change to any answer.
 2. **Native calls.** The entry points above, their lowering, and lifting the `native_ability` refusal. A test runs each builtin on the interpreter and as a built binary and compares the HTML.
 3. **A built server's forms.** A both-servers case posts a form drawn by each server. "An action's form it refuses" moves back into the alike list of `native_routes`.
 
