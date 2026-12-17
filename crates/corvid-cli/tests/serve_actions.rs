@@ -375,6 +375,57 @@ fn an_assistant_sees_and_calls_only_what_its_person_may_and_the_person_confirms(
     assert_eq!((status, declined["status"].as_str()), (200, Some("declined")));
 }
 
+/// What `corvid serve` lists when it starts, up to its `/openapi.json` line.
+fn start_up_list(source: &str) -> String {
+    use std::io::BufRead;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("main.cor");
+    std::fs::write(&src, source).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .arg("serve")
+        .arg(&src)
+        .arg("--listen")
+        .arg("127.0.0.1:0")
+        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+        .current_dir(dir.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("start corvid serve");
+    let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut listed = Vec::new();
+    for line in lines.map_while(Result::ok) {
+        let last = line.contains("/openapi.json");
+        listed.push(line);
+        if last {
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    listed.join("\n")
+}
+
+/// The start-up list says what can wait for approval, an action as well
+/// as a route, and lists the approval addresses only for a program whose
+/// requests can wait for one (readiness items 156 and 175).
+#[test]
+fn the_start_up_list_says_what_can_wait_for_approval() {
+    let listed = start_up_list(APPROVED);
+    assert!(
+        listed.lines().any(|line| line.contains("/actions/wipe_column") && line.contains("can wait for approval")),
+        "an action that can wait for approval is marked: {listed}"
+    );
+    assert!(listed.contains("/__approvals"), "{listed}");
+
+    let listed = start_up_list(BOARD);
+    assert!(!listed.contains("/__approvals"), "a program with no approvals lists no approval addresses: {listed}");
+    assert!(!listed.contains("can wait for approval"), "{listed}");
+    assert!(listed.contains("/actions/move_card"), "{listed}");
+}
+
 const APPROVED: &str = r#"identity users:
     provider google
     provisioning:
