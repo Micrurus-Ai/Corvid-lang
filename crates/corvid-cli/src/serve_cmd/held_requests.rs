@@ -118,6 +118,16 @@ impl HeldRequests {
         }))
     }
 
+    /// Whether a request is already held under `approval_id`: a request
+    /// asked again joins the approval of the one that waits, and the
+    /// request held there stays as it was.
+    pub(super) fn is_held(&self, approval_id: &str) -> bool {
+        match &self.disk {
+            None => self.memory.lock().unwrap().contains_key(approval_id),
+            Some(disk) => matches!(disk.get(approval_id), Ok(Some(_))),
+        }
+    }
+
     /// Record why the last approved run of `approval_id` failed.
     pub(super) fn set_error(&self, approval_id: &str, detail: &str) {
         match &self.disk {
