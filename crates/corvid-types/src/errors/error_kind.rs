@@ -517,8 +517,9 @@ pub enum TypeErrorKind {
     /// a name that does not resolve to a known callable.
     EvalUnknownTool { name: String },
 
-    /// `assert approved <label>` references an approval label that does
-    /// not match any dangerous tool label in the file.
+    /// `assert approved <label>` or `assert <call> stops at <label>` names
+    /// an approval label that does not match any dangerous tool label in
+    /// the file.
     EvalUnknownApproval { label: String },
 
     /// Statistical assertion modifiers must stay in range.

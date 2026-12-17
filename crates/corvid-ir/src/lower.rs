@@ -1057,6 +1057,11 @@ impl<'a> Lowerer<'a> {
                 label: label.name.clone(),
                 span: *span,
             },
+            EvalAssert::StopsAt { call, label, span } => IrEvalAssert::StopsAt {
+                call: self.lower_expr(call),
+                label: label.name.clone(),
+                span: *span,
+            },
             EvalAssert::Similar {
                 expr,
                 expected,

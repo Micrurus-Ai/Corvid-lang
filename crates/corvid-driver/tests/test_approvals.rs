@@ -16,6 +16,15 @@ agent refund(id: String) -> String:
 
 mock issue_refund(id: String) -> String:
     return \"refunded \" + id
+
+tool close_account(id: String) -> String dangerous
+
+agent close(id: String) -> String:
+    approve CloseAccount(id)
+    return close_account(id)
+
+mock close_account(id: String) -> String:
+    return \"closed \" + id
 ";
 
 /// The runtime `corvid test` builds: nobody to ask.
@@ -44,6 +53,61 @@ async fn a_test_that_denies_all_is_stopped_at_the_approve() {
     assert!(!report.tests[0].passed(), "a denied approval does not run the tool: {report:?}");
     let reason = report.tests[0].setup_error.clone().unwrap_or_default();
     assert!(reason.to_lowercase().contains("denied"), "{reason}");
+}
+
+/// `assert <call> stops at <Label>` holds that a call was told no at that
+/// approval and stopped there (readiness item 169): a denied approval can
+/// be tested, as a given one can with `assert approved`.
+#[tokio::test]
+async fn a_test_can_hold_that_a_call_stopped_at_a_refused_approval() {
+    let report = run("test refund_is_refused:
+    approvals: deny all
+    assert refund(\"o1\") stops at IssueRefund
+").await;
+    assert!(report.compile_diagnostics.is_empty(), "{:?}", report.compile_diagnostics);
+    assert!(report.tests[0].passed(), "{report:?}");
+}
+
+/// It fails, saying which, when the call did not stop there.
+#[tokio::test]
+async fn a_call_that_did_not_stop_at_the_approval_fails_saying_why() {
+    let report = run(concat!(
+        "test refund_ran:
+    approvals: approve all
+    assert refund(\"o1\") stops at IssueRefund
+
+",
+        "test another_approval:
+    approvals: deny all
+    assert close(\"a1\") stops at IssueRefund
+
+",
+        "test nothing_decided:
+    assert refund(\"o1\") stops at IssueRefund
+",
+    ))
+    .await;
+    assert!(report.compile_diagnostics.is_empty(), "{:?}", report.compile_diagnostics);
+    let said = |index: usize| {
+        let test = &report.tests[index];
+        assert!(!test.passed(), "{test:?}");
+        test.assertions[0].message.clone().unwrap_or_default()
+    };
+    assert_eq!(said(0), "the call did not stop at `IssueRefund`: it returned \"refunded o1\"");
+    assert_eq!(said(1), "the call stopped at the approval `CloseAccount`, not at `IssueRefund`");
+    let nothing = said(2);
+    assert!(nothing.contains("approvals: deny all"), "a test with no line is told what to write: {nothing}");
+}
+
+/// The approval named must be one the program asks for.
+#[tokio::test]
+async fn an_approval_the_program_never_asks_for_is_refused_when_checked() {
+    let report = run("test refund_is_refused:
+    approvals: deny all
+    assert refund(\"o1\") stops at IssueRefnud
+").await;
+    let found: Vec<String> = report.compile_diagnostics.iter().map(|d| d.message.clone()).collect();
+    assert!(found.iter().any(|m| m.contains("IssueRefnud")), "{found:#?}");
 }
 
 /// With no line the test fails at once, naming the approval and both
