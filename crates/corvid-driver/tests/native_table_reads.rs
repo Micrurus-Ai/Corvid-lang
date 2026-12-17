@@ -2,8 +2,17 @@
 //! does not read yet: a table with a column it cannot store, a `grounded`
 //! table, a write or a query, and a `try` around a read. The driver and
 //! the runtime ask one rule (`corvid_ir::table_not_native`).
+//!
+//! The read itself runs the same program on the interpreter and as a built
+//! binary, each on its own database made by the same migration and filled
+//! with the same rows, and compares the answers.
 
-use corvid_driver::{compile_to_ir, native_ability};
+use corvid_driver::{compile_to_ir, compile_to_ir_with_config_at_path, native_ability, run_ir_with_runtime};
+use corvid_runtime::Runtime;
+
+#[path = "support/table_engines.rs"]
+mod table_engines;
+use table_engines::TestDatabase;
 
 fn ability(src: &str) -> Result<(), String> {
     let ir = compile_to_ir(src).unwrap_or_else(|d| panic!("compile: {d:?}"));
@@ -66,4 +75,72 @@ fn a_try_around_a_read_is_refused_by_name() {
                 agent main() -> Int:\n    return try first() else -1\n";
     let refused = ability(&notes("", "    text: String\n", main)).unwrap_err();
     assert!(refused.contains("it reads table `Note`, whose failure native code cannot catch yet"), "{refused}");
+}
+
+/// A table of the column kinds a read decodes: text, a boolean, an
+/// optional number, a list stored as JSON and an exact decimal.
+fn shelf(settings: &str, agents: &str) -> String {
+    format!(
+        "database library:\n{settings}\n\n\
+         table Shelf in library:\n    key shelf: Int\n    title: String\n    open: Bool\n    floor: Option<Int>\n    tags: List<String>\n    price: Decimal\n\n\
+         {agents}"
+    )
+}
+
+/// Puts the rows every read finds. It writes, so it runs on the
+/// interpreter only.
+const SEED: &str = "agent stored(row: Shelf) -> Int:\n    return match Shelf.insert(row):\n        Ok(kept) -> kept.revision\n        Err(_) -> 0\n\n\
+agent main() -> Int:\n    a = stored(Shelf(1, \"Novels\", true, Some(2), [\"fiction\", \"long\"], 19.90))\n    b = stored(Shelf(2, \"Atlases\", false, None, [], 0.05))\n    return a + b\n";
+
+/// Reads two rows that exist and one that does not.
+const READ_SHELVES: &str = "agent shown(id: Int) -> String:\n    return match Shelf.get(id):\n        Some(s) -> s.title + \" \" + s.open.to_string() + \" \" + s.tags.length().to_string() + \" \" + s.price.to_string() + \" r\" + s.revision.to_string() + floor(s.floor)\n        None -> \"absent\"\n\n\
+agent floor(at: Option<Int>) -> String:\n    return match at:\n        Some(n) -> \" floor \" + n.to_string()\n        None -> \" no floor\"\n\n\
+agent main() -> String:\n    return shown(1) + \" | \" + shown(2) + \" | \" + shown(3)\n";
+
+/// One tier's own database, made by the same migration and filled by the
+/// same seed, and the program that reads it.
+async fn seeded(database: &TestDatabase, dir: &std::path::Path) -> (corvid_ir::IrFile, std::path::PathBuf) {
+    let seed = shelf(&database.settings(), SEED);
+    database.create_tables(&seed).await;
+    let seed_ir = compile_to_ir(&seed).unwrap_or_else(|d| panic!("seed: {d:#?}"));
+    run_ir_with_runtime(&seed_ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("the rows are stored");
+    let read = shelf(&database.settings(), READ_SHELVES);
+    let path = dir.join("main.cor");
+    std::fs::write(&path, &read).expect("write the program");
+    let ir = compile_to_ir_with_config_at_path(&read, &path, None).unwrap_or_else(|d| panic!("read: {d:#?}"));
+    (ir, path)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_read_with_get_is_the_same_on_the_interpreter_and_built() {
+    let expected = "Novels true 2 19.90 r1 floor 2 | Atlases false 0 0.05 r1 no floor | absent";
+    for interpreter_db in TestDatabase::every_engine().await {
+        let label = interpreter_db.label();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (ir, _) = seeded(&interpreter_db, dir.path()).await;
+        let interpreted = run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("reads on the interpreter");
+        assert_eq!(interpreted, corvid_vm::Value::String(expected.into()), "the interpreter's answer on {label}");
+        interpreter_db.finish().await;
+    }
+    for native_db in TestDatabase::every_engine().await {
+        let label = native_db.label();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (ir, path) = seeded(&native_db, dir.path()).await;
+        native_ability(&ir).unwrap_or_else(|refused| panic!("must be native: {refused}"));
+        let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+        assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+        let output = std::process::Command::new(built.output_path.expect("a binary"))
+            .env("CORVID_DEBUG_ALLOC", "1")
+            .output()
+            .expect("runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "on {label}: stderr={stderr}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected, "the built binary's answer on {label}");
+        // Every row, text and list the reads made is freed.
+        let count = |name: &str| -> i64 {
+            stderr.lines().find_map(|line| line.strip_prefix(&format!("{name}="))).unwrap_or_else(|| panic!("no {name} in {stderr}")).trim().parse().unwrap()
+        };
+        assert_eq!(count("ALLOCS"), count("RELEASES"), "on {label}: {stderr}");
+        native_db.finish().await;
+    }
 }
