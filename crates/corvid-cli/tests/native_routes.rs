@@ -1306,7 +1306,10 @@ fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
     std::fs::create_dir_all(&data).unwrap();
     let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
     for (path, words) in [
-        ("/plain", vec!["<h1>Plain</h1>", "No styling ", "was written."]),
+        // `ui.text` inside `ui.paragraph` is written inline: one paragraph,
+        // never a paragraph inside a paragraph, which a browser breaks
+        // apart (readiness 196).
+        ("/plain", vec!["<h1>Plain</h1>", "<p>No styling was written.</p>"]),
         ("/own", vec!["rebeccapurple", "The author's look."]),
         ("/none", vec!["No look at all."]),
     ] {
