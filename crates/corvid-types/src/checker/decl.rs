@@ -1052,6 +1052,9 @@ impl<'a> Checker<'a> {
                     path: path.clone(),
                 });
                 self.bind_route_local_by_name(&route.body, "actor", actor_type());
+            } else {
+                // `requires anyone`: whoever is signed in, if anyone.
+                self.bind_route_local_by_name(&route.body, "actor", Type::Option(Box::new(actor_type())));
             }
         }
 

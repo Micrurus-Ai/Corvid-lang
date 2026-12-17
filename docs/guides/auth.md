@@ -68,8 +68,26 @@ application on your own computer without registering it anywhere, see
 **Where the person is in your code.** Inside a route that `requires` a
 signed-in person, `actor` is that person: `actor.display_name`,
 `actor.permissions`. An action takes a parameter of type `Caller`, which
-Corvid fills in. A route with no `requires` has no `actor`, because
-nobody may be signed in.
+Corvid fills in. A route with no `requires` has no `actor`.
+
+**A public page that knows who is there.** A route that says `requires
+anyone` lets everyone in, and its `actor` is an `Option`: `Some(person)`
+when someone is signed in, `None` when nobody is. One page can then show
+"Signed in as ..." or a sign-in link:
+
+```corvid skip
+route GET "/" -> html requires anyone:
+    return match actor:
+        Some(person) -> "Signed in as " + person.id
+        None -> "<a href=\"/auth/google/login\">Sign in</a>"
+```
+
+A request that changes something (a `POST`, say) and carries a session
+must also carry the CSRF token, as on a route that requires a signed-in
+person; without it the request is refused. A route that never reads
+`actor` is unchanged. Today this runs under `corvid serve`; a server
+built with `corvid build --target=server` refuses such a route by name
+until it can pass the person too.
 
 ## What ships today
 

@@ -16,7 +16,7 @@ use corvid_vm::{decode_public_json, UnknownFields};
 use crate::request_text::urlencoded_record;
 use corvid_runtime::queue_approver::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
 
-use super::caller::{enforce_route_policy, stub_actor_value, EnforcedRouteActor};
+use super::caller::{enforce_route_policy, optional_route_actor, stub_actor_value, EnforcedRouteActor};
 use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_body};
 use super::reply::{capture_pending_invocation_if_queued, finish, reply_encoding};
 use super::route_table::{bind_path, RouteMeta};
@@ -66,8 +66,21 @@ pub(super) async fn run_route(
                 Err(resp) => return resp,
             }
         }
-        _ => None,
+        // `requires anyone`: everyone is let in, and `actor` says who is
+        // signed in, if anyone.
+        Some(policy) => {
+            let checked = match &body {
+                RouteRequestBody::Buffered(bytes) => browser_form::with_form_csrf(&headers, bytes),
+                _ => headers.clone(),
+            };
+            match optional_route_actor(&state, policy, meta.method, &meta.route_path, &checked) {
+                Ok(actor) => actor,
+                Err(resp) => return resp,
+            }
+        }
+        None => None,
     };
+    let lets_anyone_in = meta.policy.as_ref().is_some_and(|policy| !policy.requires_auth());
 
     let types_by_id: HashMap<DefId, &IrType> =
         state.ir.types.iter().map(|t| (t.id, t)).collect();
@@ -186,6 +199,11 @@ pub(super) async fn run_route(
             "path" => args.push(path_value.clone()),
             "query" => args.push(query_value.clone().unwrap_or(Value::Nothing)),
             "body" => args.push(body_value.clone().unwrap_or(Value::Nothing)),
+            // An `Option<Actor>` on a route that lets anyone in.
+            "actor" if lets_anyone_in => args.push(match &enforced_actor {
+                Some(enforced) => Value::OptionSome(corvid_vm::value::BoxedValue::new(enforced.value.clone())),
+                None => Value::OptionNone,
+            }),
             "actor" => args.push(
                 enforced_actor
                     .as_ref()

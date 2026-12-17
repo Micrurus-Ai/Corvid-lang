@@ -130,7 +130,7 @@ identity office:
 
 **On your own computer you need no provider.** Start the server with `--dev-sign-in` and it adds a page where you sign in as any name with any of the declared roles. It works only on this computer.
 
-Inside a route that `requires` a signed-in person, `actor` is that person: `actor.display_name`, `actor.permissions`. An action that wants to know who called it takes a parameter of type `Caller`, which Corvid fills in. A route with no `requires` has no `actor`, because nobody may be signed in. More in the [authentication guide](../guides/auth.md).
+Inside a route that `requires` a signed-in person, `actor` is that person: `actor.display_name`, `actor.permissions`. An action that wants to know who called it takes a parameter of type `Caller`, which Corvid fills in. A route with no `requires` has no `actor`. A route that says `requires anyone` lets everyone in, and its `actor` is `Some(person)` when someone is signed in and `None` when nobody is, so a public page can greet a signed-in person or offer a sign-in link. More in the [authentication guide](../guides/auth.md).
 
 ## 6. Something a second person must approve
 
