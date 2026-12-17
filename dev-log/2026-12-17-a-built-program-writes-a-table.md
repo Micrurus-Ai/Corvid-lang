@@ -21,4 +21,3 @@
 
 - Postgres, which CI's Postgres job runs.
 - An undo of a built action's writes and a live page's update after a built program's commit: both are the runtime's (`DeclaredTable::record_write`, `live_key`), and Desktop's unit tests hold them; no both-ways test yet.
-EOF
