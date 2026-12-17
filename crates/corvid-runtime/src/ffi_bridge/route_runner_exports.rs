@@ -626,16 +626,11 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         return unsafe { text_record(fields, &given, "form", "invalid_form", plan, plan_len, typeinfos) };
     }
     let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
-    match unsafe { super::typed_json::native_value_from_json_located(&json, plan, plan_len, typeinfos) } {
+    match unsafe { super::typed_json::native_value_from_json_every_refusal(&json, plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
-        Err(error) => {
-            // `corvid serve`'s answer to a body not of its type: the
-            // decoder's located error, with `error` and `detail`.
-            let mut body = error.to_json();
-            body["error"] = json!("invalid_body");
-            body["detail"] = json!(error.message());
-            answer_refused(&body)
-        }
+        // `corvid serve`'s answer to a body not of its type, from the one
+        // function both servers call: the first refusal and every one.
+        Err(error) => answer_refused(&corvid_public_json::action_input_refusals::invalid_body(&error)),
     }
 }
 

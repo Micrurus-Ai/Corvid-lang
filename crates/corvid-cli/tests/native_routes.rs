@@ -224,11 +224,13 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
 
     const JSON: Option<&str> = Some("application/json");
     const FORM: Option<&str> = Some("application/x-www-form-urlencoded");
-    let bodies: [(&str, &str, Option<&str>, &str, u16); 12] = [
+    let bodies: [(&str, &str, Option<&str>, &str, u16); 13] = [
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":["green"]}"#, 200),
         ("POST", "/orders", None, r#"{"item":"tea","quantity":2,"tags":[]}"#, 200),
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":"two","tags":[]}"#, 400),
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":11,"tags":[]}"#, 400),
+        // Every refused field is named in one answer.
+        ("POST", "/orders", JSON, r#"{"item":7,"quantity":"two","tags":[]}"#, 400),
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":[],"price":3}"#, 400),
         ("POST", "/orders", JSON, r#"{"item":"tea""#, 400),
         ("PUT", "/orders/7/form", FORM, "item=caf%C3%A9+au+lait&quantity=3", 200),
@@ -245,6 +247,10 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         assert_eq!(built.status, served.status, "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
         assert!(same_body(&served, &built), "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
     }
+    let every = send(&built_addr, "POST", "/orders", JSON, r#"{"item":7,"quantity":"two","tags":[]}"#);
+    let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
+    let paths: Vec<&str> = every["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["item", "quantity"], "{every}");
     // A path with routes for some methods: one it declares runs, another is 405.
     assert_eq!(request(&built_addr, "GET", "/orders").body, r#""every order""#);
     for addr in [&served_addr, &built_addr] {
@@ -981,6 +987,8 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
         ("/actions/rename", JSON, r#"{"card":3,"title":"Ship it"}"#, &ana, 200, true),
         ("/actions/rename", JSON, r#"{"card":"three","title":"Ship it"}"#, &ana, 400, false),
         ("/actions/rename", JSON, r#"{"card":3}"#, &ana, 400, false),
+        // Every refused parameter is named in one answer.
+        ("/actions/rename", JSON, r#"{"card":"three","title":7}"#, &ana, 400, false),
         ("/actions/rename", JSON, r#"[3,"Ship it"]"#, &ana, 400, false),
         ("/actions/rename", JSON, r#"{"card":3"#, &ana, 400, false),
         ("/actions/rename", FORM, "card=3&title=From+a+form", &ana, 200, true),
@@ -1011,6 +1019,10 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
         assert_eq!(built.status, served.status, "{path} with {body}: corvid serve gave {served:?}, the built server {built:?}");
         assert!(same_body(&served, &built), "{path} with {body}: corvid serve gave {served:?}, the built server {built:?}");
     }
+    let every = send_typed_as(&built_addr, "POST", "/actions/rename", JSON, r#"{"card":"three","title":7}"#, &ana);
+    let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
+    let paths: Vec<&str> = every["refused"].as_array().expect("every refused parameter").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["card", "title"], "{every}");
 
     // The person's record: both servers answer the same feed, and each
     // call the built server ran reads as the one `corvid serve` ran.
