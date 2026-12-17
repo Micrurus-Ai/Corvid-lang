@@ -22,8 +22,10 @@ pub fn has_its_own_look(document: &str) -> bool {
 
 /// Add Corvid's look to a page that brings none of its own. A page with
 /// its own styling, or with no `head` to put a link in, is left exactly
-/// as it is.
+/// as it is. Every page is linked to the app's icon unless it names its
+/// own (`crate::page_icon`), whatever its styling.
 pub fn with_look(document: &mut String) {
+    crate::page_icon::with_icon(document);
     if has_its_own_look(document) {
         return;
     }
@@ -41,6 +43,7 @@ pub fn with_look(document: &mut String) {
 /// to be sent: a look is declared, and never quietly put back to the
 /// default.
 pub fn with_the_look_it_declares(document: &mut String) -> Result<(), String> {
+    crate::page_icon::with_icon(document);
     if has_its_own_look(document) {
         return Ok(());
     }

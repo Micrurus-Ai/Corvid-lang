@@ -189,7 +189,7 @@ pub(super) async fn page_answer(
 /// The path of the page the form came from, when `Referer` has this
 /// server's own origin (the rule the live endpoint checks `Origin` with);
 /// `/` otherwise. Only a path is ever returned, never a host.
-fn back_path(request: &HeaderMap, public_base: Option<&str>) -> String {
+pub(super) fn back_path(request: &HeaderMap, public_base: Option<&str>) -> String {
     let single = |name: &str| super::own_origin::single_header(request, name);
     browser_answers::back_path(single("referer"), single("host"), public_base)
 }

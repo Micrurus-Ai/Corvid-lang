@@ -768,6 +768,77 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
     assert_eq!(sse_events(&feed.body).first().map(|(_, data)| data.clone()), Some(serde_json::json!("hello ana")), "{feed:?}");
 }
 
+/// A program whose open routes ask who is signed in, if anyone.
+const FRONT_DOOR: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+traces: none
+
+server front:
+    route GET "/" -> json String requires anyone:
+        return match actor:
+            Some(person) -> "signed in as " + person.id
+            None -> "nobody"
+
+    route POST "/wave" -> json String requires anyone:
+        return match actor:
+            Some(person) -> "wave from " + person.id
+            None -> "wave from nobody"
+"#;
+
+/// On a route that lets anyone in, `actor` says who is signed in, if
+/// anyone, on both servers: nobody, a signed-in person, and a signed-in
+/// person whose changing request carries no CSRF token, which both refuse.
+#[test]
+fn a_built_server_tells_an_open_route_who_is_signed_in_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), FRONT_DOOR);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let ana_without_csrf: Vec<(String, String)> = ana.iter().filter(|(name, _)| name != "X-CSRF-Token").cloned().collect();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    let nobody: Vec<(String, String)> = Vec::new();
+    let cases: [(&str, &str, &[(String, String)], u16, Option<&str>); 5] = [
+        ("GET", "/", &nobody, 200, Some("nobody")),
+        ("GET", "/", &ana, 200, Some("signed in as ana")),
+        ("POST", "/wave", &nobody, 200, Some("wave from nobody")),
+        ("POST", "/wave", &ana, 200, Some("wave from ana")),
+        ("POST", "/wave", &ana_without_csrf, 403, None),
+    ];
+    for (method, path, headers, status, said) in cases {
+        let served = send_as(&served_addr, method, path, "", headers);
+        let built = send_as(&built_addr, method, path, "", headers);
+        assert_eq!(served.status, status, "`corvid serve` on {method} {path}: {served:?}");
+        assert_eq!(built.status, served.status, "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        assert!(same_body(&served, &built), "{method} {path}: corvid serve gave {served:?}, the built server {built:?}");
+        if let Some(said) = said {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&built.body).ok(), Some(serde_json::json!(said)), "{method} {path}: {built:?}");
+        }
+    }
+}
+
+/// A program that signs nobody in serves its open routes to everyone, and
+/// its built server starts without a session store, as `corvid serve`
+/// does: there is no session to read.
+#[test]
+fn a_built_server_that_signs_nobody_in_lets_everyone_through_its_open_routes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), "traces: none\n\nserver open:\n    route GET \"/\" -> json String requires anyone:\n        return \"hello\"\n");
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (_built_server, built_addr) = start_built_with::<&str>(dir.path(), &[]);
+    let answer = request(&built_addr, "GET", "/");
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&answer.body).ok(), Some(serde_json::json!("hello")), "{answer:?}");
+}
+
 #[test]
 fn a_built_server_with_signed_in_routes_refuses_to_start_without_its_session_store() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1198,7 +1269,6 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
         ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
         ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>Share did not run</h1>"]),
-        ("an action's form it refuses", "POST", "/actions/spend", FORM, "amount=many", signed_in(&browser), 400, None, &["<h1>Spend: one thing to fix</h1>", "<p>Amount"]),
         ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>Sign in to continue</h1>", "Spend needs you to be signed in."]),
         // The page names the permission the action needs, which both
         // servers read from the action's `requires`.
@@ -1230,6 +1300,22 @@ fn a_browser_is_answered_alike_by_both_servers() {
         );
         assert!(same_body(&served, &built), "{what}: corvid serve gave {served:?}, the built server {built:?}");
     }
+
+    // The one request the two answer differently, on purpose: a form an
+    // action refuses comes back from `corvid serve` holding what was typed,
+    // while a built server, which does not draw forms yet, answers the
+    // page that says what to fix without the form. Both say it in the same
+    // words (docs/proposals/a-refused-form-comes-back.md, "What stays
+    // narrow in slice 2"). When a built server draws the form, this joins
+    // the cases above.
+    let refused = |addr: &str| send_typed_as(addr, "POST", "/actions/spend", FORM, "amount=many", &signed_in(&browser));
+    let (served, built) = (refused(&served_addr), refused(&built_addr));
+    for (server, answer) in [("corvid serve", &served), ("the built server", &built)] {
+        assert_eq!(answer.status, 400, "{server}: {answer:?}");
+        assert!(answer.body.contains("<h1>Spend: one thing to fix</h1>"), "{server}: {answer:?}");
+    }
+    assert!(served.body.contains("name=\"amount\" value=\"many\"") && served.body.contains("<a href=\"#corvid-field-amount\">Amount: "), "{served:?}");
+    assert!(built.body.contains("<p>Amount") && !built.body.contains("<form"), "{built:?}");
 
     // The look every one of those pages links is sent by both.
     let look = corvid_runtime::page_look::LOOK_PATH;
@@ -1300,6 +1386,66 @@ fn a_built_server_gives_a_page_the_look_corvid_serve_gives_it() {
     assert!(!own.body.contains(&link), "a page with its own styling keeps it: {own:?}");
 }
 
+const ICONS: &str = r#"traces: none
+
+server shop:
+    route GET "/" -> html:
+        return "<!doctype html><html><head><title>Shop</title></head><body><h1>Shop</h1></body></html>"
+
+    route GET "/styled" -> html:
+        return "<!doctype html><html><head><style>h1 { color: teal }</style></head><body><h1>Styled</h1></body></html>"
+
+    route GET "/own" -> html:
+        return "<!doctype html><html><head><link rel=\"icon\" href=\"/mark.png\"></head><body>Ours</body></html>"
+"#;
+
+const OWN_FAVICON: &str = r#"traces: none
+
+server shop:
+    route GET "/favicon.ico" -> html:
+        return "the author's icon"
+"#;
+
+/// Every app has an icon (docs/proposals/every-app-has-an-icon.md), from a
+/// built server as from `corvid serve`: a page that names none links the
+/// Corvid mark, whatever its styling; both addresses answer the mark; a
+/// page with its own icon keeps it; and a program that declares
+/// `/favicon.ico` answers it itself.
+#[test]
+fn every_app_has_an_icon_from_both_servers() {
+    use corvid_runtime::page_icon::{FAVICON_PATH, ICON_LINK, ICON_PATH, ICON_SVG, ICON_TYPE};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), ICONS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    for (path, linked) in [("/", true), ("/styled", true), ("/own", false)] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!((served.status, served.body.contains(ICON_LINK)), (200, linked), "{path}: `corvid serve` gave {served:?}");
+        assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "{path}");
+    }
+    let own = request(&served_addr, "GET", "/own");
+    assert_eq!(own.body.matches("rel=\"icon\"").count(), 1, "the author's icon is the only one: {own:?}");
+    for path in [ICON_PATH, FAVICON_PATH] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!((served.status, served.content_type.as_str(), served.body.as_str()), (200, ICON_TYPE, ICON_SVG), "{path}: `corvid serve`");
+        assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "{path}");
+    }
+
+    // A program that answers `/favicon.ico` itself is answered by it.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), OWN_FAVICON);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    for (server, addr) in [("corvid serve", &served_addr), ("the built server", &built_addr)] {
+        let answer = request(addr, "GET", FAVICON_PATH);
+        assert_eq!((answer.status, answer.body.as_str()), (200, "the author's icon"), "{server}: {answer:?}");
+    }
+}
+
 const UI_PAGES: &str = r#"import "std:ui" as ui
 
 traces: none
@@ -1326,7 +1472,10 @@ fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
     std::fs::create_dir_all(&data).unwrap();
     let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
     for (path, words) in [
-        ("/plain", vec!["<h1>Plain</h1>", "No styling ", "was written."]),
+        // `ui.text` inside `ui.paragraph` is written inline: one paragraph,
+        // never a paragraph inside a paragraph, which a browser breaks
+        // apart (readiness 196).
+        ("/plain", vec!["<h1>Plain</h1>", "<p>No styling was written.</p>"]),
         ("/own", vec!["rebeccapurple", "The author's look."]),
         ("/none", vec!["No look at all."]),
     ] {

@@ -33,6 +33,7 @@ pub mod action_status;
 pub mod activity;
 pub mod activity_feed;
 pub mod browser_answers;
+pub mod page_icon;
 pub mod page_look;
 pub mod readable_label;
 pub mod adversarial;

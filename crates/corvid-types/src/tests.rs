@@ -16,6 +16,7 @@ mod typed_path_parameters;
 mod try_else;
 mod uncertain_answers;
 mod failure_values;
+mod unused_parameters;
 mod text_methods;
 mod function_value_calls;
 mod bytes;

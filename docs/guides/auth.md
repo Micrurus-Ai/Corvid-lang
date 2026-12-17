@@ -115,7 +115,7 @@ curl http://127.0.0.1:8080/actions/add_note -X POST \
 ## Knowing who called
 
 - **In a route that requires a signed-in person**, `actor` is that person: `actor.id`, `actor.display_name`, `actor.permissions`.
-- **In a route that says `requires anyone`**, `actor` is `Some(person)` when someone is signed in and `None` when nobody is, so one page can greet a person or offer a sign-in link. Today this runs under `corvid serve`; a server built with `corvid build --target=server` refuses such a route by name until it can pass the person too.
+- **In a route that says `requires anyone`**, `actor` is `Some(person)` when someone is signed in and `None` when nobody is, so one page can greet a person or offer a sign-in link. It runs the same under `corvid serve` and in a server built with `corvid build --target=server`.
 - **In an action**, take a parameter of type `Caller`, as `add_note` does with `by: Caller`. Corvid fills it in with whoever called, whether a person in a browser or an assistant acting for them; callers never send it.
 - **In a route with no `requires`**, there is no `actor`. Using it is error E0342, which says what to write.
 
@@ -182,7 +182,7 @@ Each reads the queue `corvid serve` keeps in `CORVID_SERVE_DATA_DIR`, or the fil
 
 - **Each provider's credentials**, from its own console: `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`, with the provider's name in place of `GOOGLE` for another.
 - **`CORVID_SERVE_DATA_DIR`**, where people, sessions and the approval queue are kept. Without it `corvid serve` keeps them in memory and they are gone when it stops.
-- **`CORVID_CSRF_SECRET`**, the secret CSRF tokens are signed with. Without it `corvid serve` makes a new one each time it starts, so tokens from before a restart stop working; set it so they survive a restart and agree across copies of the server.
+- **`CORVID_CSRF_SECRET`**, the secret CSRF tokens are signed with. Without it, `corvid serve` makes one and keeps it in the data directory (`csrf-secret`), so a signed-in person can still write after a restart; with no data directory it makes a new one each start, as its sessions are new too. Set it when several copies of the server must agree.
 - **`CORVID_PUBLIC_URL`**, the address people reach the application at, so sign-in returns there.
 
 A server built with `corvid build --target=server` that has signed-in routes refuses to start without `CORVID_SERVE_DATA_DIR` and `CORVID_CSRF_SECRET`, and names the one that is missing.

@@ -160,6 +160,59 @@ fn page_with_steps(heading: &str, detail: &str, steps: &[(String, String)], back
     page
 }
 
+/// The start of a refused field's `id`, followed by the field's name: what
+/// the list of things to fix links to.
+pub const REFUSED_FIELD_ID: &str = "corvid-field-";
+/// The start of the `id` of the sentence under a refused field, which the
+/// field is described by.
+pub const REFUSED_SENTENCE_ID: &str = "corvid-refused-";
+
+/// What a refused field's `message` says to a person, as a sentence: the
+/// message a refusal carries for a program ("`12` is not a number between
+/// 1 and 10") with its marks for code taken out.
+pub fn refused_field_sentence(message: &str) -> String {
+    if message == "is required" || message.is_empty() {
+        return "Fill this in.".to_string();
+    }
+    let plain = message.replace('`', "\"");
+    let mut letters = plain.chars();
+    let mut sentence: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
+    if !sentence.ends_with(['.', '!', '?']) {
+        sentence.push('.');
+    }
+    sentence
+}
+
+/// The page a refused form comes back on
+/// (docs/proposals/a-refused-form-comes-back.md, slice 2): a heading that
+/// says how many things to fix, a list that names each one and links to
+/// its field, the form `form` again holding what was sent, and Back.
+/// `refused` is `(field, sentence)`; the form marks each field itself.
+pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)], back: &str) -> String {
+    use crate::readable_label::readable_label;
+    const COUNTED: [&str; 10] = ["one thing", "two things", "three things", "four things", "five things", "six things", "seven things", "eight things", "nine things", "ten things"];
+    let count = COUNTED.get(refused.len().wrapping_sub(1)).map_or_else(|| format!("{} things", refused.len()), |words| words.to_string());
+    let heading = format!("{}: {count} to fix", readable_label(action));
+    let items: String = refused
+        .iter()
+        .map(|(field, sentence)| {
+            format!(
+                "<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}: {}</a></li>",
+                escape(field),
+                escape(&readable_label(field)),
+                escape(sentence)
+            )
+        })
+        .collect();
+    let mut page = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><ul>{items}</ul>{form}<p><a href=\"{b}\">Back</a></p></main></body></html>",
+        h = escape(&heading),
+        b = escape(back),
+    );
+    crate::page_look::with_look(&mut page);
+    page
+}
+
 /// What a refused value's answer says to a person, in one sentence, from
 /// the JSON alone (so both servers say the same):
 /// - the author's own message, when a rule of the program's refused it;
@@ -432,6 +485,28 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_fields_message_is_a_sentence_for_a_person() {
+        assert_eq!(refused_field_sentence("`12` is not a number between 1 and 10"), "\"12\" is not a number between 1 and 10.");
+        assert_eq!(refused_field_sentence("an empty value is not text of 1 to 80 characters"), "An empty value is not text of 1 to 80 characters.");
+        assert_eq!(refused_field_sentence("is required"), "Fill this in.");
+        assert_eq!(refused_field_sentence("Use the format SKU-123456."), "Use the format SKU-123456.");
+    }
+
+    #[test]
+    fn a_refused_forms_page_counts_what_to_fix_and_links_to_each_field() {
+        let one = vec![("due_date".to_string(), "Fill this in.".to_string())];
+        let page = refused_form_page("add_item", "<form></form>", &one, "/list");
+        assert!(page.contains("<h1>Add item: one thing to fix</h1>"), "{page}");
+        assert!(page.contains("<li><a href=\"#corvid-field-due_date\">Due date: Fill this in.</a></li>"), "{page}");
+        assert!(page.contains("<form></form><p><a href=\"/list\">Back</a></p>"), "{page}");
+        let twelve: Vec<(String, String)> = (0..12).map(|n| (format!("f{n}"), "Fill this in.".to_string())).collect();
+        assert!(refused_form_page("add_item", "", &twelve, "/").contains("<h1>Add item: 12 things to fix</h1>"));
+        let two = vec![one[0].clone(), ("note".to_string(), "<b>".to_string())];
+        let page = refused_form_page("add_item", "", &two, "/");
+        assert!(page.contains("two things to fix") && page.contains("Note: &lt;b&gt;"), "a sentence is escaped: {page}");
+    }
 
     #[test]
     fn several_ways_to_sign_in_are_offered_and_none_is_chosen() {

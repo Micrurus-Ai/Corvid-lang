@@ -230,13 +230,22 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         _ => None,
     };
     let caller = granted.or_else(|| {
-        table.routes[route].policy.as_ref().map(|policy| {
-            let credentials = match &action {
-                Some(call) => call.credentials(),
-                None => read_credentials(),
-            };
-            authorize(&table, policy, &label, credentials)
-        })
+        let policy = table.routes[route].policy.as_ref()?;
+        // A route that lets anyone in reads who is signed in only when the
+        // program signs people in; otherwise its server sends no
+        // credentials and there is nobody to read (`reads_a_session`).
+        if !reads_a_session(policy, table.identity.as_ref()) {
+            return None;
+        }
+        let credentials = match &action {
+            Some(call) => call.credentials(),
+            None => read_credentials(),
+        };
+        if policy.as_ir().requires_auth() {
+            Some(authorize(&table, policy, &label, credentials))
+        } else {
+            optional_caller(&table, policy, &label, credentials)
+        }
     });
     if REQUEST.set(Request { route, path, query, table, caller, action }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
@@ -351,19 +360,53 @@ fn read_credentials() -> Credentials {
 /// serve` checks it (`corvid_runtime::route_policy`), or answer the
 /// refusal and end the run.
 pub(super) fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials) -> crate::route_policy::AuthorizedCaller {
-    use crate::route_policy::{cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
+    checked_session(table, policy, label, credentials, crate::route_policy::enforce_session)
+}
+
+/// Whether a route with `policy` reads the request's session: one that
+/// requires a signed-in caller always does; one that lets anyone in does
+/// when the program signs people in, to say who is signed in, if anyone.
+/// The built server sends a route's credentials by the same rule
+/// (`server_render`, from `RunnerPolicy::requires_auth` and whether the
+/// program declares an `identity` block).
+fn reads_a_session(policy: &PolicyEntry, identity: Option<&IdentityEntry>) -> bool {
+    policy.as_ir().requires_auth() || identity.is_some_and(IdentityEntry::signs_in)
+}
+
+/// Who is signed in, on a route that lets anyone in, as `corvid serve`
+/// reads it (`corvid_runtime::route_policy::optional_session`): nobody
+/// without a session, or the person; a changing request with a session and
+/// no CSRF token is answered with the refusal and ends the run.
+fn optional_caller(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials) -> Option<crate::route_policy::AuthorizedCaller> {
+    checked_session(table, policy, label, credentials, crate::route_policy::optional_session)
+}
+
+/// The shared session `check` (`enforce_session` or `optional_session`)
+/// run on the request's credentials against the program's session store
+/// and the route's `policy`; a refusal is answered and ends the run.
+type SessionCheck<T> = fn(
+    &crate::SessionAuthRuntime,
+    &std::collections::HashMap<String, Vec<String>>,
+    &[u8],
+    &corvid_ir::IrRoutePolicy,
+    &str,
+    &str,
+    crate::route_policy::SessionCredentials<'_>,
+    &str,
+    u64,
+) -> Result<T, crate::route_policy::PolicyRefusal>;
+
+fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials, check: SessionCheck<T>) -> T {
+    use crate::route_policy::{cookie_value, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
     let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a signed-in route checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
     let auth = session_store();
     let role_permissions = table.identity.as_ref().map(|identity| identity.role_permissions.clone()).unwrap_or_default();
-    let ir_policy = policy.as_ir();
     let (method, route_path) = label.split_once(' ').unwrap_or(("GET", label));
     let cookie = credentials.cookie.unwrap_or_default();
     let session = cookie_value(&cookie, SESSION_COOKIE);
     let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
     let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
-    let trace = authorization_trace();
-    let at = now_ms();
-    match enforce_session(&auth, &role_permissions, csrf_secret.as_bytes(), &ir_policy, method, route_path, session_credentials, &trace, at) {
+    match check(&auth, &role_permissions, csrf_secret.as_bytes(), &policy.as_ir(), method, route_path, session_credentials, &authorization_trace(), now_ms()) {
         Ok(caller) => caller,
         Err(refusal) => answer_policy_refusal(refusal),
     }
@@ -424,26 +467,30 @@ fn write_envelope(status: u16, body: Value) {
 }
 
 /// The verified caller, as the handler's `actor` record, decoded through
-/// its plan. It is built from the session alone,
-/// never from anything else the request supplies.
+/// its plan, or nobody, for a route that lets anyone in. It is built from
+/// the session alone, never from anything else the request supplies.
 ///
 /// # Safety
 /// `plan`, `plan_len` and `typeinfos` describe the handler's `actor` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
     let request = request();
-    let Some(caller) = &request.caller else {
-        stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route))
+    // Nobody signed in is `null`, which only an `Option<Caller>`, the
+    // `actor` of a route that lets anyone in, decodes.
+    let actor = match &request.caller {
+        Some(caller) => json!({
+            "id": caller.actor.id,
+            "tenant": caller.actor.tenant_id,
+            "display_name": caller.actor.display_name,
+            "roles": caller.roles,
+            "permissions": caller.permissions,
+        }),
+        None => Value::Null,
     };
-    let actor = json!({
-        "id": caller.actor.id,
-        "tenant": caller.actor.tenant_id,
-        "display_name": caller.actor.display_name,
-        "roles": caller.roles,
-        "permissions": caller.permissions,
-    });
-    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }
-        .unwrap_or_else(|error| stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())))
+    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }.unwrap_or_else(|error| match request.caller {
+        Some(_) => stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())),
+        None => stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route)),
+    })
 }
 
 /// Root the run at the route it serves, as `corvid serve` does, and tell the
