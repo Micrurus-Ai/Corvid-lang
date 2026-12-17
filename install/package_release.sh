@@ -53,6 +53,15 @@ case "$target" in
   *windows-msvc*) cp "$release/corvid_native_runtime.lib" "$stage/lib/" ;;
   *)              cp "$release/libcorvid_native_runtime.a" "$stage/lib/" ;;
 esac
+# The Linux linker consumes the object code, not Rust's embedded bitcode.
+# Keep the archive's link symbols and the original build outputs.
+case "$target" in
+  *-linux-gnu)
+    objcopy --strip-debug --remove-section=.llvmbc --remove-section=.llvmcmd \
+      "$stage/lib/libcorvid_native_runtime.a"
+    strip "$stage/bin/corvid" "$stage/bin/corvid-lsp"
+    ;;
+esac
 # Python on demand: the plugin the runtime opens on the first Python call.
 case "$target" in
   *windows-msvc*) cp "$release/corvid_python.dll" "$stage/lib/" ;;
