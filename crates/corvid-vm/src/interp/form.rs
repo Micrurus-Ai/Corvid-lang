@@ -62,19 +62,11 @@ pub(super) fn render(target: &str, initial: &Value, label: &str, types: &HashMap
 /// each `{part}` filled from `given` in order, then its query written
 /// from the record that follows them.
 pub(super) fn address(target: &str, given: &[Value], types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
-    let (_, path) = target.split_once(' ').ok_or_else(|| invalid_form(span))?;
-    let wanted = path.split('/').filter(|segment| segment.starts_with('{') && segment.ends_with('}')).count();
-    let (parts, rest) = given.split_at(wanted.min(given.len()));
-    let parts = parts
+    let given = given
         .iter()
         .map(|value| Ok((text_type(value).ok_or_else(|| invalid_form(span))?, value_to_json(value))))
         .collect::<Result<Vec<_>, InterpError>>()?;
-    let query = match rest.first() {
-        Some(values) => Some((record_of(values, span)?, value_to_json(values))),
-        None => None,
-    };
-    let query = query.as_ref().map(|(record, json)| (*record, json));
-    html(browser_forms::route_address(target, &parts, query, types), span)
+    html(browser_forms::route_address(target, &given, types), span)
 }
 
 /// `form_for(action, initial, label)`: a form editing the action's input.

@@ -104,13 +104,12 @@ agent page() -> String:
 /// Narrowed for now, by name: a native build does not draw a form yet. It
 /// refuses the program and names the function as it is written.
 #[test]
-fn a_native_build_refuses_a_form_by_the_name_it_is_written_with() {
-    // A form for a route of a program with no sign-in, so the form is the
-    // one thing native code lacks.
+fn a_native_build_takes_a_form() {
+    // `corvid build` refused a form by name until forms were drawn by the
+    // runtime; `native_forms.rs` holds that both tiers draw the same text.
     let source = "type Filter:\n    name: String\n\nagent page() -> String:\n    return form_for(\"POST /save\", Filter(\"milk\"), \"Save\")\n\ntraces: none\n\nserver api:\n    route POST \"/save\" form Filter -> html:\n        return page()\n";
     let ir = compile_to_ir(source).unwrap_or_else(|e| panic!("must compile: {e:#?}"));
-    let refused = corvid_driver::native_ability(&ir).expect_err("not native yet").to_string();
-    assert!(refused.contains("`form_for`") && refused.contains("native code does not run yet"), "{refused}");
+    corvid_driver::native_ability(&ir).unwrap_or_else(|reason| panic!("a form is native: {reason}"));
 }
 
 #[test]

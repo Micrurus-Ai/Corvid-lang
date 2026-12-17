@@ -1194,6 +1194,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         table_delete: table_delete_id,
         tables: Default::default(),
         tables_run_here: false,
+        forms: super::form_funcs::declare_form_funcs(module)?,
         json_encode_typed: json_encode_typed_id,
         json_encode_shown_to_a_model,
         json_encode_tool_argument,

@@ -16,6 +16,8 @@
 //! See `ARCHITECTURE.md` §4 (pipeline).
 
 #![forbid(unsafe_code)]
+// A merge that leaves a match arm twice fails to build, not only warns.
+#![deny(unreachable_patterns)]
 
 pub mod host_tools;
 pub mod streaming_agent;
@@ -59,7 +61,7 @@ pub use time_methods::is_native_time_method;
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_local_compound, native_record_assignment};
 
-pub use lowering::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
+pub use lowering::{native_form_call, native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod conflict_record;
 mod failure_record;

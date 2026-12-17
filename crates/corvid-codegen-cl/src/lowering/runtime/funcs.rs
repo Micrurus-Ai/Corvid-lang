@@ -111,6 +111,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Each streaming agent's entry, which its stream runs: takes the call's
     /// arguments from a buffer and runs the body.
     pub streaming_entries: std::collections::HashMap<DefId, FuncId>,
+    /// The form calls: `form_for`, `button_for`, `address_for`.
+    pub forms: super::FormFuncs,
     /// `corvid_json_encode_typed`: `value.to_json()` through the same plan.
     pub json_encode_typed: FuncId,
     /// `corvid_json_encode_shown_to_a_model`: one argument of a prompt, as

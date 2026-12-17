@@ -55,20 +55,21 @@ pub fn action_form(path: &str, record: DefId, initial: &J, label: &str, types: &
 }
 
 /// `address_for("GET /notes/{id}", id, values)`: the route's path with
-/// each `{part}` filled from `parts` in order, then its query written
-/// from the record `query`, field by field in declared order. Each value
-/// is the text a form would send and the server reads back; a path part
-/// is encoded so that it stays one part.
-pub fn route_address(target: &str, parts: &[(Type, J)], query: Option<(DefId, &J)>, types: &Types<'_>) -> Result<String, String> {
+/// each `{part}` filled from `given` in order, then its query written
+/// from the record that follows them, field by field in declared order.
+/// Each value comes with its type. Each is the text a form would send
+/// and the server reads back; a path part is encoded so that it stays
+/// one part.
+pub fn route_address(target: &str, given: &[(Type, J)], types: &Types<'_>) -> Result<String, String> {
     let (_, path) = target.split_once(' ').ok_or_else(invalid)?;
-    let mut parts = parts.iter();
+    let mut given = given.iter();
     let mut address = String::new();
     for (index, segment) in path.split('/').enumerate() {
         if index > 0 {
             address.push('/');
         }
         if segment.starts_with('{') && segment.ends_with('}') {
-            let (ty, value) = parts.next().ok_or_else(invalid)?;
+            let (ty, value) = given.next().ok_or_else(invalid)?;
             let text = field_text(ty, value, types)?;
             // An empty part would make another path: `/notes/` is not a note.
             if text.is_empty() {
@@ -82,11 +83,8 @@ pub fn route_address(target: &str, parts: &[(Type, J)], query: Option<(DefId, &J
             address.push_str(segment);
         }
     }
-    if parts.next().is_some() {
-        return Err(invalid());
-    }
-    if let Some((record, values)) = query {
-        let record = types.get(&record).ok_or_else(invalid)?;
+    if let Some((ty, values)) = given.next() {
+        let record = types.get(&record_id(ty).ok_or_else(invalid)?).ok_or_else(invalid)?;
         for (index, field) in record.fields.iter().enumerate() {
             let text = field_text(&field.ty, values.get(&field.name).ok_or_else(invalid)?, types)?;
             address.push(if index == 0 { '?' } else { '&' });
@@ -94,6 +92,9 @@ pub fn route_address(target: &str, parts: &[(Type, J)], query: Option<(DefId, &J
             address.push('=');
             address.push_str(&corvid_text::encode_url_component(&text));
         }
+    }
+    if given.next().is_some() {
+        return Err(invalid());
     }
     Ok(address)
 }
