@@ -1251,6 +1251,66 @@ fn a_built_server_gives_a_page_the_look_corvid_serve_gives_it() {
     assert!(!own.body.contains(&link), "a page with its own styling keeps it: {own:?}");
 }
 
+const ICONS: &str = r#"traces: none
+
+server shop:
+    route GET "/" -> html:
+        return "<!doctype html><html><head><title>Shop</title></head><body><h1>Shop</h1></body></html>"
+
+    route GET "/styled" -> html:
+        return "<!doctype html><html><head><style>h1 { color: teal }</style></head><body><h1>Styled</h1></body></html>"
+
+    route GET "/own" -> html:
+        return "<!doctype html><html><head><link rel=\"icon\" href=\"/mark.png\"></head><body>Ours</body></html>"
+"#;
+
+const OWN_FAVICON: &str = r#"traces: none
+
+server shop:
+    route GET "/favicon.ico" -> html:
+        return "the author's icon"
+"#;
+
+/// Every app has an icon (docs/proposals/every-app-has-an-icon.md), from a
+/// built server as from `corvid serve`: a page that names none links the
+/// Corvid mark, whatever its styling; both addresses answer the mark; a
+/// page with its own icon keeps it; and a program that declares
+/// `/favicon.ico` answers it itself.
+#[test]
+fn every_app_has_an_icon_from_both_servers() {
+    use corvid_runtime::page_icon::{FAVICON_PATH, ICON_LINK, ICON_PATH, ICON_SVG, ICON_TYPE};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), ICONS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    for (path, linked) in [("/", true), ("/styled", true), ("/own", false)] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!((served.status, served.body.contains(ICON_LINK)), (200, linked), "{path}: `corvid serve` gave {served:?}");
+        assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "{path}");
+    }
+    let own = request(&served_addr, "GET", "/own");
+    assert_eq!(own.body.matches("rel=\"icon\"").count(), 1, "the author's icon is the only one: {own:?}");
+    for path in [ICON_PATH, FAVICON_PATH] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!((served.status, served.content_type.as_str(), served.body.as_str()), (200, ICON_TYPE, ICON_SVG), "{path}: `corvid serve`");
+        assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "{path}");
+    }
+
+    // A program that answers `/favicon.ico` itself is answered by it.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), OWN_FAVICON);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    for (server, addr) in [("corvid serve", &served_addr), ("the built server", &built_addr)] {
+        let answer = request(addr, "GET", FAVICON_PATH);
+        assert_eq!((answer.status, answer.body.as_str()), (200, "the author's icon"), "{server}: {answer:?}");
+    }
+}
+
 const UI_PAGES: &str = r#"import "std:ui" as ui
 
 traces: none

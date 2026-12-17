@@ -523,6 +523,12 @@ pub(crate) fn cmd_serve(
         "text/css; charset=utf-8",
         Bytes::from_static(browser_asset::LOOK_CSS.as_bytes()),
     ));
+    // The app's icon, which every page links unless it names its own.
+    compiled_assets.push((
+        corvid_runtime::page_icon::ICON_NAME,
+        corvid_runtime::page_icon::ICON_TYPE,
+        Bytes::from_static(corvid_runtime::page_icon::ICON_SVG.as_bytes()),
+    ));
     {
         let mime = "text/javascript; charset=utf-8";
         let ordinary: Vec<_> = contract.actions.iter().filter(|action| !action.callable.capabilities.streaming)
@@ -759,6 +765,16 @@ pub(crate) fn cmd_serve(
             let bytes = Bytes::from(std::fs::read(root.join("assets").join(name))?);
             app = app.route(&route, browser_asset(bytes, mime, false));
         }
+    }
+
+    // A browser asks for `/favicon.ico` without reading a page; it is
+    // answered the app's icon, unless the program answers it itself.
+    let favicon = corvid_runtime::page_icon::FAVICON_PATH;
+    if !state.ir.servers.iter().flat_map(http_routes).any(|r| r.path == favicon && r.method == HttpMethod::Get) {
+        app = app.route(
+            favicon,
+            browser_asset(Bytes::from_static(corvid_runtime::page_icon::ICON_SVG.as_bytes()), corvid_runtime::page_icon::ICON_TYPE, false),
+        );
     }
 
     for (name, mime, bytes) in compiled_assets {
