@@ -142,9 +142,12 @@ fn each_misuse_is_refused_with_what_to_write() {
 
     let insert = refused(&format!("{BOARD}\nagent main(card: Card) -> Int:\n    stored = Card.insert(card)\n    return 1\n"));
     assert!(insert.contains("E0619") && insert.contains("Card.add(...)"), "{insert}");
+    // The sentence reads as one: it once ended "added without one: `Card`".
+    assert!(insert.contains("`Card` numbers its own rows, so a row is added without a number"), "{insert}");
 
     let add = refused(&format!("{database}table Note in board:\n    key id: Int\n    text: String\n\nagent main() -> Int:\n    stored = Note.add(\"hello\")\n    return 1\n"));
     assert!(add.contains("E0619") && add.contains("Note.insert(row)"), "{add}");
+    assert!(add.contains("`add` is for a table that numbers its rows, and `Note` does not"), "{add}");
 }
 
 #[test]

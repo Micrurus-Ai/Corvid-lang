@@ -449,13 +449,18 @@ impl<'a> Checker<'a> {
         // One way to make a row: a numbered table adds, any other inserts.
         let name = &table.name().name;
         let other_way = match (op, table.numbered_key().is_some()) {
-            (TableOp::Insert, true) => Some(("numbers its own rows, so a row is added without one:", format!("{name}.add(...)"))),
-            (TableOp::Add, false) => Some(("is for a table that numbers its rows, and this one does not:", format!("{name}.insert(row)` or declare the key `numbered"))),
+            (TableOp::Insert, true) => {
+                Some((format!("`{name}` numbers its own rows, so a row is added without a number"), format!("{name}.add(...)")))
+            }
+            (TableOp::Add, false) => Some((
+                format!("`add` is for a table that numbers its rows, and `{name}` does not"),
+                format!("{name}.insert(row)` or declare the key `numbered"),
+            )),
             _ => None,
         };
         if let Some((why, write)) = other_way {
             self.errors.push(TypeError::new(
-                TypeErrorKind::TableRowMadeTheOtherWay { table: name.clone(), written: format!("{name}.{}", op.name()), why: why.into(), write },
+                TypeErrorKind::TableRowMadeTheOtherWay { table: name.clone(), written: format!("{name}.{}", op.name()), why, write },
                 span,
             ));
             for arg in args {
