@@ -82,6 +82,10 @@ tokio-stream = "0.1"
 
 pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool) -> String {
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
+    // Whether the program answers `/favicon.ico` itself.
+    let declares_favicon = routes
+        .iter()
+        .any(|route| route.method.eq_ignore_ascii_case("GET") && route.path == corvid_runtime::page_icon::FAVICON_PATH);
     // The routes the handler, a route runner, serves, by the position it
     // reads. None: the handler is the
     // program's entry, run for every GET, as before routes ran natively.
@@ -109,6 +113,16 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     // Corvid's look for a page, sent at the address every built-in page links.
     let look_path = format!("{:?}", corvid_runtime::page_look::LOOK_PATH);
     let look_css = format!("{:?}", corvid_runtime::page_look::LOOK_CSS);
+    // The app's icon, at the addresses `corvid serve` sends it at; the
+    // program answers `/favicon.ico` itself when it declares that route.
+    let icon_path = format!("{:?}", corvid_runtime::page_icon::ICON_PATH);
+    let icon_svg = format!("{:?}", corvid_runtime::page_icon::ICON_SVG);
+    let icon_type = format!("{:?}", corvid_runtime::page_icon::ICON_TYPE);
+    let favicon_route = if declares_favicon {
+        String::new()
+    } else {
+        format!("\n        .route({:?}, get(page_icon))", corvid_runtime::page_icon::FAVICON_PATH)
+    };
     let feed_cache_control = format!("{:?}", corvid_runtime::activity_feed::CACHE_CONTROL);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
@@ -179,6 +193,11 @@ const RETURNED_ERROR_LINE: &str = {returned_error_line};
 // stylesheet (`corvid_runtime::page_look`).
 const LOOK_PATH: &str = {look_path};
 const LOOK_CSS: &str = {look_css};
+// The app's icon (`corvid_runtime::page_icon`): where every page links it,
+// the mark, and its media type.
+const ICON_PATH: &str = {icon_path};
+const ICON_SVG: &str = {icon_svg};
+const ICON_TYPE: &str = {icon_type};
 // What every answer of the person's activity feed is sent with.
 const FEED_CACHE_CONTROL: &str = {feed_cache_control};
 // A failure's public answer is a fixed sentence (the mapping in
@@ -275,6 +294,7 @@ async fn main() -> std::io::Result<()> {{
         .route("/metrics", get(metrics))
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
+        .route(ICON_PATH, get(page_icon)){favicon_route}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -295,6 +315,11 @@ async fn main() -> std::io::Result<()> {{
 /// Corvid's look, which every page this server makes itself links.
 async fn page_look() -> Response {{
     ([(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")], LOOK_CSS).into_response()
+}}
+
+/// The app's icon, which every page links unless it names its own.
+async fn page_icon() -> Response {{
+    ([(axum::http::header::CONTENT_TYPE, ICON_TYPE), (axum::http::header::CACHE_CONTROL, "no-cache")], ICON_SVG).into_response()
 }}
 
 /// The action a request called, and whether its answer is a declared error
