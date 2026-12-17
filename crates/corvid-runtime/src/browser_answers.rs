@@ -530,7 +530,7 @@ mod tests {
         assert_eq!((said.status, said.location), (401, None));
         let said = said.page.expect("a page");
         assert!(said.contains("<h1>Sign in to continue</h1>") && said.contains("Rename needs you to be signed in."), "{said}");
-        assert!(said.contains("<a href=\"/auth/google/login\">Sign in</a>"), "{said}");
+        assert!(said.contains("<a href=\"/auth/google/login?next=%2Fboard\">Sign in</a>"), "{said}");
         // The same action called with JSON by a page's script keeps its JSON.
         assert_eq!(for_browser(&Asked { content_type: Some("application/json"), accept: Some("*/*"), ..form }, &ran, &[], None), None);
     }
@@ -578,7 +578,7 @@ mod tests {
         let page = form_page(403, refused.clone(), &ActionFacts { permissions: &permissions, ways: &ways, may_decide: false });
         assert!(page.contains("<h1>You cannot do this</h1>"), "{page}");
         assert!(page.contains("Add item needs the permission `shelf.remove`, which your account does not have."), "{page}");
-        assert!(page.contains("<a href=\"/auth/google/login\">Sign in as someone else</a>"), "{page}");
+        assert!(page.contains("<a href=\"/auth/google/login?next=%2Fshelf\">Sign in as someone else</a>"), "{page}");
         // No permission declared to name: none is invented.
         let unnamed = form_page(403, refused, &ActionFacts::default());
         assert!(unnamed.contains("Add item needs a permission your account does not have."), "{unnamed}");
@@ -601,7 +601,7 @@ mod tests {
             let page = html(&opening("/ledger", Some(referer)));
             assert!(page.contains("<h1>You cannot open this page</h1>"), "{page}");
             assert!(page.contains("Your account does not have the permission this needs."), "{page}");
-            assert!(page.contains("<a href=\"/auth/google/login\">Sign in as someone else</a>"), "{page}");
+            assert!(page.contains("<a href=\"/auth/google/login?next=%2Fledger\">Sign in as someone else</a>"), "{page}");
             assert!(page.contains("<a href=\"/\">Back</a>") && !page.contains("Forbidden"), "{referer}: {page}");
         }
         // Reached from another page: back is that page.
