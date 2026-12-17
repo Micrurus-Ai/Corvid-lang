@@ -69,7 +69,7 @@ jobs:
           done
 
       - name: Checkout homebrew-corvid
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/homebrew-corvid
           token: ${{ secrets.MANAGERS_TOKEN }}

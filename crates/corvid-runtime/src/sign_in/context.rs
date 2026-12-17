@@ -142,9 +142,17 @@ impl AuthContext {
             None => SessionAuthRuntime::open_in_memory()
                 .map_err(|e| format!("failed to open auth store: {e}"))?,
         });
-        Self::build(identity, auth, gateway, jwks_fetcher, &|key| {
+        let mut context = Self::build(identity, auth, gateway, jwks_fetcher, &|key| {
             std::env::var(key).ok()
-        }, dev_sign_in)
+        }, dev_sign_in)?;
+        // A server that keeps its sessions keeps the secret their CSRF
+        // tokens are signed with, so a restart does not refuse every
+        // signed-in person's next write (readiness 192). A secret set in
+        // the environment wins.
+        if let (Some(dir), false) = (data_dir, csrf_secret_is_set()) {
+            context.csrf_secret = kept_csrf_secret(dir)?;
+        }
+        Ok(context)
     }
 
     /// The testable core: policy translation + provider resolution with
@@ -248,6 +256,52 @@ impl AuthContext {
     }
 }
 
+/// The file a server with a data directory keeps its CSRF secret in.
+pub fn csrf_secret_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("csrf-secret")
+}
+
+/// Whether `CORVID_CSRF_SECRET` names a secret.
+fn csrf_secret_is_set() -> bool {
+    std::env::var("CORVID_CSRF_SECRET").is_ok_and(|secret| !secret.trim().is_empty())
+}
+
+/// The CSRF secret kept in `data_dir`: the one written there before, or a
+/// new random one, written now and read back by every later start. Only
+/// the server's own user may read the file where the system allows it.
+pub fn kept_csrf_secret(data_dir: &std::path::Path) -> Result<Vec<u8>, String> {
+    let path = csrf_secret_in(data_dir);
+    match std::fs::read_to_string(&path) {
+        Ok(kept) if !kept.trim().is_empty() => return Ok(kept.trim().as_bytes().to_vec()),
+        Ok(_) => return Err(format!("{} is empty; delete it and the server makes a new one", path.display())),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("could not read the CSRF secret at {}: {error}", path.display()))
+        }
+        Err(_) => {}
+    }
+    let mut bytes = [0u8; 32];
+    corvid_crypto::fill_random(&mut bytes).map_err(|error| format!("could not make a CSRF secret: {error}"))?;
+    let secret = corvid_hex::encode(&bytes);
+    std::fs::create_dir_all(data_dir).map_err(|error| format!("could not create {}: {error}", data_dir.display()))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(&path) {
+        Ok(mut file) => {
+            use std::io::Write;
+            file.write_all(secret.as_bytes()).map_err(|error| format!("could not write the CSRF secret at {}: {error}", path.display()))?;
+            Ok(secret.into_bytes())
+        }
+        // Another start wrote it first: use that one.
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => kept_csrf_secret(data_dir),
+        Err(error) => Err(format!("could not write the CSRF secret at {}: {error}", path.display())),
+    }
+}
+
 /// The CSRF HMAC secret for this serve process. An explicit
 /// `CORVID_CSRF_SECRET` (recommended for a durable/replicated deployment
 /// so tokens survive a restart and are consistent across replicas) is
@@ -342,6 +396,39 @@ fn discover_oidc_provider(
         client_id: needs.client_id.clone(),
         client_secret: needs.client_secret.clone(),
     })
+}
+
+#[cfg(test)]
+mod kept_secret_tests {
+    use super::*;
+
+    /// A server with a data directory makes its CSRF secret once and reads
+    /// the same one back at every later start (readiness 192): a restart
+    /// no longer refuses every signed-in person's next write.
+    #[test]
+    fn the_csrf_secret_is_made_once_and_kept_across_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = kept_csrf_secret(dir.path()).unwrap();
+        assert_eq!(first.len(), 64, "32 random bytes, written as hex");
+        assert_eq!(kept_csrf_secret(dir.path()).unwrap(), first, "a later start reads the same secret");
+        assert_eq!(std::fs::read_to_string(csrf_secret_in(dir.path())).unwrap().as_bytes(), &first[..]);
+        let other = tempfile::tempdir().unwrap();
+        assert_ne!(kept_csrf_secret(other.path()).unwrap(), first, "each data directory has its own");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(csrf_secret_in(dir.path())).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "only the server's own user may read it");
+        }
+    }
+
+    #[test]
+    fn an_empty_secret_file_is_refused_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(csrf_secret_in(dir.path()), "  \n").unwrap();
+        let refused = kept_csrf_secret(dir.path()).unwrap_err();
+        assert!(refused.contains("is empty") && refused.contains("csrf-secret"), "{refused}");
+    }
 }
 
 #[cfg(test)]

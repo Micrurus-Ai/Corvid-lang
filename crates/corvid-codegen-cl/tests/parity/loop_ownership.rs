@@ -8,6 +8,7 @@
 //! over `header.split(",")` that rebinds a string inside an `if`, and
 //! one that returns from inside the loop.
 
+use super::assert_parity_bool;
 use super::scalar_harness::assert_parity_text;
 
 #[test]
@@ -250,4 +251,18 @@ fn locals_carried_out_of_loops_are_released_each_time_in_every_loop_shape() {
     ] {
         assert_eq!(assert_parity_text(src), expected, "{src}");
     }
+}
+
+/// A counted parameter the agent never reads is let go on every way out,
+/// not only the last `return`: an early `return` in an `if`, in a `for`
+/// and in a `while` each released it.
+#[test]
+fn an_unused_parameter_is_let_go_on_an_early_return() {
+    assert_parity_bool(
+        "agent early(flag: Bool, unused: List<String>) -> Bool:\n    if flag:\n        return true\n    return false\n\n\
+         agent in_a_loop(names: List<String>, unused: String) -> Bool:\n    for name in names:\n        if name == \"c\":\n            return true\n    return false\n\n\
+         agent in_a_while(limit: Int, unused: List<String>) -> Bool:\n    n = 0\n    while n < limit:\n        if n == 2:\n            return true\n        n = n + 1\n    return false\n\n\
+         agent main() -> Bool:\n    a = early(true, [\"x\" + \"y\"])\n    b = in_a_loop([\"a\" + \"b\", \"c\"], \"u\" + \"v\")\n    c = in_a_while(5, [\"w\" + \"z\"])\n    d = early(false, [\"x\" + \"y\"])\n    return a and b and c and not d\n",
+        true,
+    );
 }

@@ -196,3 +196,19 @@ fn a_hosted_model_named_for_unrecorded_questions_is_refused_before_anything_runs
         assert!(said.contains("unrecorded = \"ollama:<name>\"") && said.contains("spend money"), "on {target}: {said}");
     }
 }
+
+/// A test that takes the fallback on purpose is told so in one line, not
+/// with the lines to paste every time it runs: `corvid test` often means
+/// the fallback (readiness item 154). `corvid run` still shows them all.
+#[test]
+fn a_test_that_takes_the_fallback_is_told_in_one_line() {
+    let dir = project(
+        "agent label(message: String) -> String:\n    return try name(triage(message)) else \"not triaged yet\"\n\ntest an_unknown_ticket_waits:\n    assert label(\"My printer is on fire\") == \"not triaged yet\"\n",
+    );
+    let ran = corvid(dir.path()).args(["test", "src/main.cor"]).output().unwrap();
+    let (out, err) = (String::from_utf8_lossy(&ran.stdout).to_string(), String::from_utf8_lossy(&ran.stderr).to_string());
+    assert!(ran.status.success(), "the test passes:\n{out}\n{err}");
+    let notices: Vec<&str> = err.lines().filter(|line| line.contains("fallback")).collect();
+    assert_eq!(notices, vec!["corvid: prompt `triage` has no recorded answer, so its `try ... else` fallback answered"], "{err}");
+    assert!(!err.contains("add this line to"), "no lines to paste for a check: {err}");
+}

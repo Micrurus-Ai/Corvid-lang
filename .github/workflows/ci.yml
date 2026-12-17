@@ -458,19 +458,17 @@ jobs:
     name: 33 platform parity (${{ matrix.os }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # The macOS check runs on the project's own Mac (the runner labelled
-    # `corvid-mac`), because GitHub's macOS runners were cancelling this
-    # job after hours in the queue. The job keeps the name
-    # `33 platform parity (macos-latest)`, which main requires. To go back
-    # to GitHub's runner, remove the `include` entry below.
+    # Every leg runs on GitHub's own runners, macOS included. The macOS
+    # leg ran on the project's Mac (the runner labelled `corvid-mac`) for
+    # a while; when that machine slept, the required check waited for it
+    # and nothing could merge. GitHub Team runs five macOS jobs at once.
+    # To send the leg to the project's Mac again, add
+    # `include: [{os: macos-latest, runner: corvid-mac}]` to the matrix.
     runs-on: ${{ matrix.runner || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        include:
-          - os: macos-latest
-            runner: corvid-mac
     steps:
       - uses: actions/checkout@v4
 

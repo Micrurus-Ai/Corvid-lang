@@ -1222,8 +1222,63 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Warn about each parameter of an agent or a calc that its body never
+    /// reads (readiness 191), when the program itself calls it: then every
+    /// call is the author's to change. Not checked: what is called from
+    /// outside with a signature it does not choose, such as an action, a
+    /// page's event handler, an approver or `main`; a prompt, a tool or a
+    /// mock; an agent exported to C; and a name starting with `_`.
+    fn check_unused_parameters(&mut self, file: &File) {
+        let mut functions: Vec<(&str, &[corvid_ast::Param])> = Vec::new();
+        for decl in &file.decls {
+            match decl {
+                Decl::Agent(a) if a.extern_abi.is_none() => functions.push((&a.name.name, &a.params)),
+                Decl::Fn(f) => functions.push((&f.name.name, &f.params)),
+                _ => {}
+            }
+        }
+        // The declarations the program calls: a name that refers to one
+        // anywhere but its own declaration.
+        let called: HashSet<corvid_resolve::DefId> = self
+            .bindings
+            .values()
+            .filter_map(|binding| match binding {
+                Binding::Decl(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        functions.retain(|(name, _)| self.symbols.lookup_def(name).is_some_and(|id| called.contains(&id)));
+        let declared: HashSet<Span> = functions.iter().flat_map(|(_, params)| params.iter().map(|param| param.name.span)).collect();
+        // Every local something other than a parameter's own name refers to.
+        let read: HashSet<corvid_resolve::LocalId> = self
+            .bindings
+            .iter()
+            .filter(|(span, _)| !declared.contains(span))
+            .filter_map(|(_, binding)| match binding {
+                Binding::Local(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        for (function, params) in functions {
+            for param in params {
+                if param.name.name.starts_with('_') {
+                    continue;
+                }
+                if let Some(Binding::Local(id)) = self.bindings.get(&param.name.span) {
+                    if !read.contains(id) {
+                        self.warnings.push(TypeWarning::new(
+                            TypeWarningKind::UnusedParameter { function: function.to_string(), parameter: param.name.name.clone() },
+                            param.name.span,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     fn check_file(&mut self, file: &File) {
         self.check_builtin_type_names(file);
+        self.check_unused_parameters(file);
         for decl in &file.decls {
             match decl {
                 Decl::Agent(a) => self.check_param_refinements(&a.name.name, &a.params),

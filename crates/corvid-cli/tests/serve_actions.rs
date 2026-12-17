@@ -375,6 +375,45 @@ fn an_assistant_sees_and_calls_only_what_its_person_may_and_the_person_confirms(
     assert_eq!((status, declined["status"].as_str()), (200, Some("declined")));
 }
 
+/// A server with a data directory and no `CORVID_CSRF_SECRET` keeps its
+/// CSRF secret in the data directory, so a signed-in person's write still
+/// passes after a restart (readiness 192). The test puts the secret its
+/// sessions are signed with into that file and starts the server without
+/// the variable: before, the server made a new secret at each start and
+/// refused the write with 403.
+#[test]
+fn a_restart_keeps_the_csrf_secret_a_signed_in_person_writes_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("main.cor");
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let editor = seed_actor(&data, "ana", Some("editor"));
+    std::fs::write(data.join("csrf-secret"), CSRF_SECRET).unwrap();
+    std::fs::write(&src, GUARDED).unwrap();
+    let start = || {
+        serve_support::serve_on_its_own_port(
+            Command::new(env!("CARGO_BIN_EXE_corvid"))
+                .arg("serve")
+                .arg(&src)
+                .arg("--listen")
+                .arg("127.0.0.1:0")
+                .env("CORVID_SERVE_DATA_DIR", &data)
+                .env_remove("CORVID_CSRF_SECRET")
+                .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+                .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+                .current_dir(dir.path()),
+        )
+    };
+    for start_number in 1..=2 {
+        let (mut child, port) = start();
+        let answer = request(port, "POST", "/actions/archive", "application/json", &json!({"card": 3}).to_string(), &editor);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(answer, Some((200, json!(3))), "start {start_number}: the write passes with the kept secret");
+    }
+    assert_eq!(std::fs::read_to_string(data.join("csrf-secret")).unwrap(), CSRF_SECRET, "the kept secret is not replaced");
+}
+
 /// What `corvid serve` lists when it starts, up to its `/openapi.json` line.
 fn start_up_list(source: &str) -> String {
     use std::io::BufRead;
