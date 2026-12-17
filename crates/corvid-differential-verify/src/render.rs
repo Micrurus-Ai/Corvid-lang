@@ -790,6 +790,7 @@ fn render_eval_assert(assertion: &EvalAssert) -> String {
         EvalAssert::Snapshot { expr, .. } => format!("assert_snapshot {}", render_expr(expr)),
         EvalAssert::Called { tool, .. } => format!("assert called {}", tool.name),
         EvalAssert::Approved { label, .. } => format!("assert approved {}", label.name),
+        EvalAssert::StopsAt { call, label, .. } => format!("assert {} stops at {}", render_expr(call), label.name),
         EvalAssert::Cost { op, bound, .. } => {
             format!(
                 "assert cost {} ${}",

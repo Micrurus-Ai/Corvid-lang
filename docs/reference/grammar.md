@@ -732,7 +732,10 @@ check_approvals   ::= 'approvals' ':' ('approve' | 'deny') 'all' NEWLINE
 # cost) and `assert judged` (LLM-judge score through the normal
 # traced + cost-accounted LLM path) shipped in slice 46h; both
 # take a `min` threshold in 0..=1.
+# `assert <call> stops at <Label>`: the call asked for the approval
+# `<Label>`, was told no, and stopped there.
 assertion         ::= 'assert' expr NEWLINE
+                    | 'assert' expr 'stops' 'at' IDENT NEWLINE
                     | 'assert' 'similar' expr ',' expr 'min' FLOAT NEWLINE
                     | 'assert' 'judged' expr ',' STRING_LITERAL 'min' FLOAT NEWLINE
                     | 'assert_snapshot' STRING_LITERAL NEWLINE
