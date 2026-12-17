@@ -37,8 +37,8 @@ This page is the executive summary.
 ```sh
 corvid contract list                    # the full guarantee registry
 corvid claim --explain <id>             # rationale for a specific claim
-corvid build --sign                     # signed build, verifier-attested
-corvid receipt verify <path>            # third-party receipt verification
+corvid build <file> --target=cdylib --sign <key>    # signed library, verifier-attested
+corvid receipt verify-abi <library> --key <public-key>   # third-party verification of a signed library
 ```
 
 ## Reporting a vulnerability
