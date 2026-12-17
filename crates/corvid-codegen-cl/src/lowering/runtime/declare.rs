@@ -257,9 +257,17 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         table_get_sig.params.push(AbiParam::new(I64));
     }
     table_get_sig.returns.push(AbiParam::new(I64));
-    let table_get_id = module
-        .declare_function("corvid_table_get", Linkage::Import, &table_get_sig)
-        .map_err(|e| CodegenError::cranelift(format!("declare table_get: {e}"), Span::new(0, 0)))?;
+    // The four writes take the same arguments, the row or its values.
+    let declare_table_op = |module: &mut ObjectModule, name: &str| {
+        module
+            .declare_function(name, Linkage::Import, &table_get_sig)
+            .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
+    };
+    let table_get_id = declare_table_op(module, "corvid_table_get")?;
+    let table_insert_id = declare_table_op(module, "corvid_table_insert")?;
+    let table_add_id = declare_table_op(module, "corvid_table_add")?;
+    let table_save_id = declare_table_op(module, "corvid_table_save")?;
+    let table_delete_id = declare_table_op(module, "corvid_table_delete")?;
     // corvid_json_encode_tool_argument(name, value, plan, plan_len,
     // typeinfos, revealed) -> String (native dispatch N3c).
     let mut tool_argument_sig = module.make_signature();
@@ -1176,6 +1184,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         runtime_call: runtime_call_id,
         register_tables: register_tables_id,
         table_get: table_get_id,
+        table_insert: table_insert_id,
+        table_add: table_add_id,
+        table_save: table_save_id,
+        table_delete: table_delete_id,
         tables: Default::default(),
         tables_run_here: false,
         json_encode_typed: json_encode_typed_id,

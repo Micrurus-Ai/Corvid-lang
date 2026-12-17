@@ -1,8 +1,8 @@
-//! Which tables native code reads.
+//! Which tables native code reads and writes.
 //!
 //! One rule, asked by the driver before it builds a program and by the
 //! runtime when a built program registers its tables, so the two cannot
-//! disagree. Native code reads a table's rows through the runtime; what it
+//! disagree. Native code reads and writes a table's rows through the runtime; what it
 //! does not do yet for a column is refused by name, never stored or read
 //! some weaker way. See `docs/proposals/tables-in-native-code.md`.
 
@@ -12,7 +12,8 @@ use corvid_types::Type;
 
 use crate::types::{IrTable, IrType};
 
-/// Why native code does not read `table` yet, or `None` when it does.
+/// Why native code does not read or write `table` yet, or `None` when it
+/// does.
 /// `types` are the program's records, for a column that holds one.
 pub fn table_not_native(table: &IrTable, types: &[IrType]) -> Option<String> {
     if table.grounded {

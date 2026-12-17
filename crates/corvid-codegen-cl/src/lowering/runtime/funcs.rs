@@ -452,6 +452,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_table_get(table, args, arg_count, plan, plan_len,
     /// typeinfos, payload) -> tag`: read one row by its key.
     pub table_get: FuncId,
+    /// `corvid_table_insert`, `_add`, `_save` and `_delete`: the same
+    /// arguments as `table_get`, the row's public JSON (for `add`, each of
+    /// its values), answering the operation's result type.
+    pub table_insert: FuncId,
+    pub table_add: FuncId,
+    pub table_save: FuncId,
+    pub table_delete: FuncId,
     /// The tables the program reaches, read from the program as checked:
     /// the declaration `corvid_register_tables` installs and each table's
     /// number in a call.

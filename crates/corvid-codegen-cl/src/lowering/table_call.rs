@@ -1,10 +1,13 @@
-//! A table operation from native code: `Note.get(id)`.
+//! A table operation from native code: `Note.get(id)`, `Note.insert(row)`,
+//! `Note.add(text)`, `Note.save(row)` and `Note.delete(row)`.
 //!
-//! Native code does not open the database itself. It encodes each key
-//! value with the public JSON mapping and hands the call to the runtime
-//! (`corvid_table_get`), which reads the row through the same table code
-//! the interpreter uses and decodes it into the call's type with the plan
-//! embedded here. The table is named by its number in the declaration the
+//! Native code does not open the database itself. It encodes each argument
+//! with the public JSON mapping (the key values for `get`, the row for
+//! `insert`, `save` and `delete`, each value for `add`) and hands the call
+//! to the runtime (`corvid_table_get`, `_insert`, `_add`, `_save`,
+//! `_delete`), which runs it through the same table code the interpreter
+//! uses and decodes the answer into the call's type with the plan embedded
+//! here: the row, `Option<Row>` or `Result<Row, Conflict<Row>>`. The table is named by its number in the declaration the
 //! program registered at start-up (`crate::native_tables`). See
 //! `docs/proposals/tables-in-native-code.md`.
 
@@ -13,10 +16,11 @@ use super::expr::lower_container_maybe_borrowed;
 use super::public_json::{json_plan, lower_json_encode};
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn lower_table_get(
+pub(super) fn lower_table_op(
     builder: &mut FunctionBuilder,
+    op: corvid_types::TableOp,
     table: &corvid_ir::IrTable,
-    keys: &[IrExpr],
+    args: &[IrExpr],
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
@@ -25,11 +29,19 @@ pub(super) fn lower_table_get(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
+    let (verb, entry) = match op {
+        corvid_types::TableOp::Get => ("reads", runtime.table_get),
+        corvid_types::TableOp::Insert => ("writes", runtime.table_insert),
+        corvid_types::TableOp::Add => ("writes", runtime.table_add),
+        corvid_types::TableOp::Save => ("writes", runtime.table_save),
+        corvid_types::TableOp::Delete => ("writes", runtime.table_delete),
+    };
     if !runtime.tables_run_here {
         return Err(CodegenError::not_supported(
             format!(
-                "`{}.get` reads a table, which a built program does and a library, a built server or a job runner does not yet; it runs on the interpreter (`corvid run --target interp`, `corvid serve`)",
-                table.name
+                "`{}.{}` {verb} a table, which a built program does and a library, a built server or a job runner does not yet; it runs on the interpreter (`corvid run --target interp`, `corvid serve`)",
+                table.name,
+                op.name(),
             ),
             expr.span,
         ));
@@ -41,18 +53,46 @@ pub(super) fn lower_table_get(
         )
     })?;
 
-    // Each key value as public JSON text, in the key's declaration order.
-    // A computed value lives until the call returns.
+    // `add` takes the row's values without its numbered key and its
+    // revision. The runtime takes them as given, so each is held here
+    // against its field's rule, with the interpreter's sentence, as a
+    // record built in native code holds it.
+    let added_fields: Vec<&corvid_ir::IrField> = match op {
+        corvid_types::TableOp::Add => {
+            let record = runtime.ir_types.get(&table.def_id).ok_or_else(|| {
+                CodegenError::cranelift(format!("table `{}` has no record type; internal compiler error", table.name), expr.span)
+            })?;
+            let fields: Vec<&corvid_ir::IrField> = record
+                .fields
+                .iter()
+                .filter(|field| field.name != "revision" && !table.keys.contains(&field.name))
+                .collect();
+            if fields.len() != args.len() {
+                return Err(CodegenError::cranelift(
+                    format!("`{}.add` has {} values for {} fields; internal compiler error", table.name, args.len(), fields.len()),
+                    expr.span,
+                ));
+            }
+            fields
+        }
+        _ => Vec::new(),
+    };
+
+    // Each argument as public JSON text, in the call's order. A computed
+    // value lives until the call returns.
     let outer_temporaries = runtime.return_temporaries.borrow().len();
-    let mut encoded = Vec::with_capacity(keys.len());
-    for key in keys {
+    let mut encoded = Vec::with_capacity(args.len());
+    for (index, arg) in args.iter().enumerate() {
         let (value, borrowed) = lower_container_maybe_borrowed(
-            builder, key, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
         )?;
-        if !borrowed && is_refcounted_type(&key.ty) {
+        if !borrowed && is_refcounted_type(&arg.ty) {
             runtime.return_temporaries.borrow_mut().push(value);
         }
-        encoded.push(lower_json_encode(builder, module, runtime, &key.ty, value, key.span)?);
+        if let Some(field) = added_fields.get(index) {
+            super::expr::hold_refinement(builder, module, runtime, &table.name, field, value, false, arg.span)?;
+        }
+        encoded.push(lower_json_encode(builder, module, runtime, &arg.ty, value, arg.span)?);
     }
     let texts = builder.create_sized_stack_slot(clir::StackSlotData::new(
         clir::StackSlotKind::ExplicitSlot,
@@ -66,7 +106,7 @@ pub(super) fn lower_table_get(
     let arg_count = builder.ins().iconst(I64, encoded.len() as i64);
     let table_number = builder.ins().iconst(I64, number);
 
-    // The answer, `Option<Row>`, decoded by the runtime.
+    // The answer, decoded by the runtime into the operation's type.
     let (plan, plan_len, typeinfos) = json_plan(module, runtime, &expr.ty, expr.span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
     let plan = builder.ins().symbol_value(I64, plan);
@@ -76,7 +116,7 @@ pub(super) fn lower_table_get(
     let payload_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3));
     let payload = builder.ins().stack_addr(I64, payload_slot, 0);
 
-    let call_ref = module.declare_func_in_func(runtime.table_get, builder.func);
+    let call_ref = module.declare_func_in_func(entry, builder.func);
     builder
         .ins()
         .call(call_ref, &[table_number, args_ptr, arg_count, plan, plan_len, typeinfos, payload]);
@@ -89,7 +129,7 @@ pub(super) fn lower_table_get(
     }
     // A database that fails is an outage, which the runtime holds while
     // the program catches outages natively. No `try` reaches a table
-    // natively yet (`OutagePlan::try_refusal`), so a held one stops the
+    // operation natively yet (`OutagePlan::try_refusal`), so a held one stops the
     // program here, as an uncaught one does on the interpreter.
     let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
     builder.ins().call(stop, &[]);

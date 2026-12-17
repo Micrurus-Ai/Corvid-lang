@@ -62,11 +62,11 @@ fn a_grounded_column_is_refused_by_name() {
 }
 
 #[test]
-fn a_write_is_refused_by_name() {
-    let main = "agent main() -> Int:\n    added = Note.add(\"hello\")\n    return added.id\n";
+fn a_query_is_refused_by_name() {
+    let main = "agent main() -> Int:\n    return Note.all().count()\n";
     let refused = ability(&notes("", "    text: String\n", main)).unwrap_err();
-    assert!(refused.contains("program writes or queries table `Note`"), "{refused}");
-    assert!(refused.contains("native code reads a row with `get`"), "{refused}");
+    assert!(refused.contains("program queries table `Note`"), "{refused}");
+    assert!(refused.contains("native code reads and writes one row at a time"), "{refused}");
 }
 
 #[test]
