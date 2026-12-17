@@ -313,6 +313,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0211` | `TypeWarningKind::FnKeywordDeprecated` | A function declared with `fn`, the spelling before `calc`. It compiles for the warning period `docs/stability.md` gives: two releases and six months. |
 | `W0212` | `TypeWarningKind::LambdaKeywordDeprecated` | A lambda written `fn (x) -> ...`, the spelling before `x -> ...`. It compiles for the same period. |
 | `W0213` | `constant evaluation` | A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run. |
+| `W0214` | `TypeWarningKind::UnusedParameter` | A parameter the function's body never reads. A name that starts with `_` says it is unused on purpose and is not warned about. |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. |
 
 ## W03xx: Warnings: names
