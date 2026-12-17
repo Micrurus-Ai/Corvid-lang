@@ -109,6 +109,16 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                     eprintln!("error: {}", body["detail"].as_str().unwrap_or("a value was refused"));
                     return Ok(1);
                 }
+                // Every refused flag, one line each.
+                Err(TextInputRefusal::RefusedFields(refused)) => {
+                    for entry in &refused.refused {
+                        eprintln!("error: `--{}` {}", entry["path"].as_str().unwrap_or(""), entry["message"].as_str().unwrap_or(""));
+                    }
+                    if refused.refused.is_empty() {
+                        eprintln!("error: {}", refused.detail);
+                    }
+                    return Ok(1);
+                }
             }
         }
     };

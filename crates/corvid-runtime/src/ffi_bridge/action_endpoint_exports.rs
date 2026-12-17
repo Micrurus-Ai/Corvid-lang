@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 
 use super::route_runner_exports::{
     answer_envelope, answer_policy_refusal, answer_refused, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
-    session_store, stop, text_record, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
+    session_store, stop, field_json, text_record, text_refused_entry, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
 };
 use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 
@@ -276,15 +276,24 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
     };
     let param = entry.params.get(index as usize).unwrap_or_else(|| stop(format!("internal compiler error: `{}` has no input parameter {index}", entry.name)));
     let bits = match INPUT.get_or_init(|| input(entry, call)) {
-        Input::Json(json) if entry.whole => match unsafe { super::typed_json::native_value_from_json_located(json, plan, plan_len, typeinfos) } {
+        Input::Json(json) if entry.whole => match unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) } {
             Ok(bits) => bits,
-            Err(error) => answer_refused(&refusals::whole_input_refused(error.to_json(), &error.message())),
+            Err(error) => answer_refused(&refusals::whole_input_refused_every(&error)),
         },
         Input::Json(json) => {
             let given = json.get(&param.name).unwrap_or(&Value::Null);
-            match unsafe { super::typed_json::native_value_from_json_located(given, plan, plan_len, typeinfos) } {
+            match unsafe { super::typed_json::native_value_from_json_every_refusal(given, plan, plan_len, typeinfos) } {
                 Ok(bits) => bits,
-                Err(error) => answer_refused(&refusals::parameter_refused(&param.name, error.to_json(), &error.message())),
+                // Held, so every parameter is read and every refused one is
+                // answered together when the call begins, as `corvid serve`
+                // answers. The handler is never called, so the placeholder
+                // is never read.
+                Err(error) => {
+                    let mut refused = REFUSED.lock().unwrap();
+                    let (_, every) = refused.get_or_insert_with(|| (refusals::parameter_refused(&param.name, error.to_json(), &error.message()), Vec::new()));
+                    every.extend(refusals::refused_under(&param.name, &error));
+                    return 0;
+                }
             }
         }
         Input::Form(given) if entry.whole => {
@@ -301,6 +310,17 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
         Input::Form(given) => {
             let shape = param.shape.unwrap_or_else(|| stop(format!("internal compiler error: `{}` was read from a form", param.name)));
             let field = QueryField { name: param.name.clone(), shape };
+            // A text not of the parameter's type is held, as a refused JSON
+            // parameter is, so every parameter is read and every refused
+            // one is answered together when the call begins.
+            if let Err(sentence) = field_json(&field, given, "form") {
+                let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
+                let entry = text_refused_entry(&param.name, given, "form", &sentence, &type_name);
+                let mut refused = REFUSED.lock().unwrap();
+                let (_, every) = refused.get_or_insert_with(|| (json!({ "error": "invalid_form", "detail": sentence }), Vec::new()));
+                every.push(entry);
+                return 0;
+            }
             unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) }
         }
     };
@@ -310,6 +330,10 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
     INPUTS.lock().unwrap().push((param.name.clone(), kept));
     bits
 }
+
+/// The first refused parameter's answer and every refused field, held
+/// while the remaining parameters are read.
+static REFUSED: Mutex<Option<(Value, Vec<Value>)>> = Mutex::new(None);
 
 /// The call's entry in the activity store, while the run has not ended it.
 static ACTIVITY: Mutex<Option<(ActivityStore, String)>> = Mutex::new(None);
@@ -332,6 +356,13 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     // An action with no input parameters still reads its body, so a body it
     // cannot read is refused.
     INPUT.get_or_init(|| input(entry, call));
+    if let Some((mut body, mut every)) = REFUSED.lock().unwrap().take() {
+        every.truncate(corvid_public_json::MOST_REFUSED);
+        if !every.is_empty() {
+            body["refused"] = Value::Array(every);
+        }
+        answer_refused(&body);
+    }
     if call.head.idempotency_key {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
