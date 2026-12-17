@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use corvid_resolve::{DeclKind, ModuleSemanticSummary};
+use corvid_resolve::ModuleSemanticSummary;
 use serde::Serialize;
 
 use crate::modules::summarize_module_source;
@@ -89,7 +89,7 @@ pub fn render_package_metadata_markdown(metadata: &PackageMetadata) -> String {
         out.push_str(&format!(
             "| `{}` | {} | {} | {} | {} | {} | {} | {} |\n",
             export.name,
-            kind_label(export.kind),
+            export.kind.label(),
             effects,
             approval,
             grounding,
@@ -125,29 +125,6 @@ fn notes_cell(agent: Option<&corvid_resolve::AgentSemanticSummary>) -> String {
         notes.push("approval path".to_string());
     }
     notes.join("; ")
-}
-
-fn kind_label(kind: DeclKind) -> &'static str {
-    match kind {
-        DeclKind::Import => "import",
-        DeclKind::Variant => "sum-type variant",
-        DeclKind::ImportedUse => "imported use",
-        DeclKind::Type => "type",
-        DeclKind::Store => "store",
-        DeclKind::Tool => "tool",
-        DeclKind::Prompt => "prompt",
-        DeclKind::Agent => "agent",
-        DeclKind::Fn => "fn",
-        DeclKind::Eval => "eval",
-        DeclKind::Test => "test",
-        DeclKind::Fixture => "fixture",
-        DeclKind::Mock => "mock",
-        DeclKind::Effect => "effect",
-        DeclKind::Model => "model",
-        DeclKind::Server => "server",
-        DeclKind::Identity => "identity",
-        DeclKind::Database => "database",
-    }
 }
 
 fn format_dimension_value(value: &corvid_ast::DimensionValue) -> String {

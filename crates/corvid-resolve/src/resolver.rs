@@ -1454,7 +1454,7 @@ impl Resolver {
                                 kind: ResolveErrorKind::ReplayPatternKindMismatch {
                                     name: prompt.clone(),
                                     expected_kind: "prompt",
-                                    actual_kind: decl_kind_label(entry.kind),
+                                    actual_kind: entry.kind.label(),
                                 },
                                 span: *span,
                             });
@@ -1482,7 +1482,7 @@ impl Resolver {
                                 kind: ResolveErrorKind::ReplayPatternKindMismatch {
                                     name: tool.clone(),
                                     expected_kind: "tool",
-                                    actual_kind: decl_kind_label(entry.kind),
+                                    actual_kind: entry.kind.label(),
                                 },
                                 span: *span,
                             });
@@ -1592,32 +1592,6 @@ impl Resolver {
         let id = LocalId(self.next_local_id);
         self.next_local_id += 1;
         id
-    }
-}
-
-/// Human-readable label for a `DeclKind`, used in replay
-/// pattern-kind-mismatch diagnostics ("`get_order` is a tool, not
-/// a prompt").
-fn decl_kind_label(kind: DeclKind) -> &'static str {
-    match kind {
-        DeclKind::Import => "import",
-        DeclKind::Variant => "sum-type variant",
-        DeclKind::ImportedUse => "imported use",
-        DeclKind::Type => "type",
-        DeclKind::Store => "store",
-        DeclKind::Tool => "tool",
-        DeclKind::Prompt => "prompt",
-        DeclKind::Agent => "agent",
-        DeclKind::Fn => "fn",
-        DeclKind::Eval => "eval",
-        DeclKind::Test => "test",
-        DeclKind::Fixture => "fixture",
-        DeclKind::Mock => "mock",
-        DeclKind::Effect => "effect",
-        DeclKind::Model => "model",
-        DeclKind::Server => "server",
-        DeclKind::Identity => "identity",
-        DeclKind::Database => "database",
     }
 }
 
