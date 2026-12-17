@@ -49,8 +49,8 @@ pub struct OnlyRun {
     pub text: String,
     /// Every test the file declares, in order, run or not.
     pub declared: Vec<String>,
-    /// How many evals the file declares; none of them ran.
-    pub evals_left_out: usize,
+    /// Every eval the file declares, in order, run or not.
+    pub declared_evals: Vec<String>,
 }
 
 /// How a run's evals stand against `.corvid-evals/<file>.json`.
@@ -154,10 +154,12 @@ pub async fn run_checks_at_path_only(
         let run = OnlyRun {
             text: text.to_string(),
             declared: ir.tests.iter().map(|test| test.name.clone()).collect(),
-            evals_left_out: ir.evals.len(),
+            declared_evals: ir.evals.iter().map(|eval| eval.name.clone()).collect(),
         };
         ir.tests.retain(|test| test.name.contains(text));
-        ir.evals.clear();
+        // Evals are chosen by name as tests are (readiness 194); their
+        // baseline is compared for those alone, below.
+        ir.evals.retain(|eval| eval.name.contains(text));
         run
     });
     let mut tests = run_all_tests_with_options(&ir, runtime, options.clone()).await;
@@ -172,9 +174,16 @@ pub async fn run_checks_at_path_only(
         ir.evals.iter().map(|e| (e.name.as_str(), e.assertions.as_slice())).collect();
     label_from_source(&mut tests, &test_assertions, &source);
     label_from_source(&mut evals, &eval_assertions, &source);
-    // A narrowed run says nothing about the evals, so their baseline is
-    // neither compared nor written.
-    let baseline = if only.is_some() { BaselineOutcome::NoEvals } else { baseline_outcome(path, &evals, update_baseline) };
+    // A narrowed run compares the baseline for the evals it chose, and
+    // never writes it: a baseline written from some evals would drop the
+    // others' scores.
+    let baseline = match &only {
+        None => baseline_outcome(path, &evals, update_baseline),
+        Some(_) if update_baseline => BaselineOutcome::Unusable {
+            message: "`--update-baseline` writes every eval's score, and `--only` runs some of them: run `corvid test --update-baseline` without `--only`".to_string(),
+        },
+        Some(run) => chosen_baseline_outcome(path, &evals, &run.text),
+    };
     Ok(CorvidTestReport { source_path: path.to_path_buf(), compile_diagnostics: Vec::new(), tests, evals, baseline, only })
 }
 
@@ -192,6 +201,23 @@ fn label_from_source(runs: &mut [TestExecution], declared: &[(&str, &[corvid_ir:
                 execution.label = first_line.to_string();
             }
         }
+    }
+}
+
+/// [`baseline_outcome`] for a run of the evals whose name holds `text`:
+/// compared for those alone. An eval the baseline names that was not
+/// chosen is not counted as removed; a chosen one that is gone still is.
+fn chosen_baseline_outcome(path: &Path, evals: &[TestExecution], text: &str) -> BaselineOutcome {
+    match baseline_outcome(path, evals, false) {
+        BaselineOutcome::Compared { mut regressions, path } => {
+            regressions.retain(|regression| {
+                !matches!(regression.kind, crate::eval_baseline::EvalRegressionKind::Removed) || regression.eval.contains(text)
+            });
+            BaselineOutcome::Compared { regressions, path }
+        }
+        // A file whose chosen evals have no baseline yet: nothing to compare.
+        BaselineOutcome::NoBaseline { .. } if evals.is_empty() => BaselineOutcome::NoEvals,
+        other => other,
     }
 }
 
@@ -257,13 +283,16 @@ pub fn render_test_report(report: &CorvidTestReport, source: Option<&str>) -> St
     }
 
     out.push_str(&format!("corvid test {}\n", report.source_path.display()));
-    if let Some(only) = report.only.as_ref().filter(|_| report.tests.is_empty()) {
+    if let Some(only) = report.only.as_ref().filter(|_| report.tests.is_empty() && report.evals.is_empty()) {
         // Nothing matched: say what the file has, so the next try does.
-        out.push_str(&format!("  no test's name contains `{}`\n", only.text));
+        out.push_str(&format!("  no test's or eval's name contains `{}`\n", only.text));
         if only.declared.is_empty() {
             out.push_str("  this file declares no tests\n");
         } else {
             out.push_str(&format!("  this file's tests: {}\n", only.declared.join(", ")));
+        }
+        if !only.declared_evals.is_empty() {
+            out.push_str(&format!("  this file's evals: {}\n", only.declared_evals.join(", ")));
         }
         out.push_str("\n0 passed, 0 failed\n");
         return out;
@@ -322,8 +351,13 @@ pub fn render_test_report(report: &CorvidTestReport, source: Option<&str>) -> St
             only.declared.len(),
             only.text
         ));
-        if only.evals_left_out > 0 {
-            out.push_str("this file's evals are not run with `--only`; run `corvid test` without it for them\n");
+        if !only.declared_evals.is_empty() {
+            out.push_str(&format!(
+                "ran {} of {} evals: those with `{}` in their name, against the baseline for those alone\n",
+                report.evals.len(),
+                only.declared_evals.len(),
+                only.text
+            ));
         }
     }
     render_evals(report, &mut out);
