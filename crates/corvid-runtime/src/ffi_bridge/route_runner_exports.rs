@@ -78,6 +78,11 @@ pub(super) struct RouteTable {
 }
 
 impl RouteTable {
+    /// The action called `name`, when the program has one.
+    pub(super) fn action(&self, name: &str) -> Option<&super::action_endpoint_exports::ActionEntry> {
+        self.routes.iter().filter_map(|entry| entry.action.as_ref()).find(|action| action.name() == name)
+    }
+
     /// The permissions the action called `name` names in `requires`: none
     /// when it names none, or when the program has no such action.
     pub(super) fn action_permissions(&self, name: &str) -> &[String] {
@@ -512,13 +517,7 @@ fn announce_run(label: &str) {
 /// body), in order, as `corvid serve` collects them; a bad escape is a 400
 /// of `kind`.
 pub(super) fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>> {
-    let mut given: HashMap<String, Vec<String>> = HashMap::new();
-    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let decode = |text: &str| corvid_text::decode_form_component(text).unwrap_or_else(|problem| bad_request(kind, &problem));
-        given.entry(decode(key)).or_default().push(decode(value));
-    }
-    given
+    corvid_text::form_values(text).unwrap_or_else(|problem| bad_request(kind, &problem))
 }
 
 /// The raw text the decoder refused at `place` (`id`, `tags[1]`), for the

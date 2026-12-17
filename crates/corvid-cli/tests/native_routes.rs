@@ -1215,6 +1215,9 @@ server shares:
 
     route GET "/ledger" -> html requires permission("board.edit"):
         return "<h1>Ledger</h1>"
+
+    route GET "/forms" -> html:
+        return form_for("POST /keep", "Keep") + form_for("POST /split", Split(2), "Split") + button_for(settle, 3, "Settle") + address_for("GET /each/{people}", 4)
 "#;
 
 /// A person's browser, which lists `text/html`, is answered by a built
@@ -1281,6 +1284,8 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission `board.edit`, which your account does not have."]),
         // Successes that are not an action's form are untouched.
         ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),
+        // Forms, a button and an address, drawn by each server.
+        ("a page of forms", "GET", "/forms", JSON, "", browser.clone(), 200, None, &["action=\"/keep\"", "action=\"/split\"", "name=\"people\" value=\"2\"", "name=\"amount\" value=\"3\"", "/each/4"]),
         ("a link to a route that answers", "GET", "/each/4", JSON, "", browser.clone(), 200, None, &["25"]),
         ("a signed-in page", "GET", "/mine", JSON, "", signed_in(&browser), 200, None, &["yours, ana"]),
         // A caller that did not ask for a page keeps the JSON.
@@ -1304,21 +1309,24 @@ fn a_browser_is_answered_alike_by_both_servers() {
         assert!(same_body(&served, &built), "{what}: corvid serve gave {served:?}, the built server {built:?}");
     }
 
-    // The one request the two answer differently, on purpose: a form an
-    // action refuses comes back from `corvid serve` holding what was typed,
-    // while a built server, which does not draw forms yet, answers the
-    // page that says what to fix without the form. Both say it in the same
-    // words (docs/proposals/a-refused-form-comes-back.md, "What stays
-    // narrow in slice 2"). When a built server draws the form, this joins
-    // the cases above.
+    // A form an action refuses comes back from both holding what was typed,
+    // drawn by the one answer in `corvid_runtime::refused_form`.
     let refused = |addr: &str| send_typed_as(addr, "POST", "/actions/spend", FORM, "amount=many", &signed_in(&browser));
     let (served, built) = (refused(&served_addr), refused(&built_addr));
-    for (server, answer) in [("corvid serve", &served), ("the built server", &built)] {
-        assert_eq!(answer.status, 400, "{server}: {answer:?}");
-        assert!(answer.body.contains("<h1>Spend: one thing to fix</h1>"), "{server}: {answer:?}");
-    }
+    assert_eq!(served.status, 400, "{served:?}");
+    assert!(served.body.contains("<h1>Spend: one thing to fix</h1>"), "{served:?}");
     assert!(served.body.contains("name=\"amount\" value=\"many\"") && served.body.contains("<a href=\"#corvid-field-amount\">Amount: "), "{served:?}");
-    assert!(built.body.contains("<p>Amount") && !built.body.contains("<form"), "{built:?}");
+    assert_eq!((built.status, &built.content_type, &built.location), (served.status, &served.content_type, &served.location), "a refused form: {built:?}");
+    assert!(same_body(&served, &built), "a refused form: corvid serve gave {served:?}, the built server {built:?}");
+    // A form past the largest body either server reads is still refused as
+    // too large: keeping a form to draw it again never reads past the limit.
+    let too_large = format!("amount={}", "9".repeat(corvid_driver::request_limits::REQUEST_BODY_LIMIT_BYTES));
+    let (served, built) = (
+        send_typed_as(&served_addr, "POST", "/actions/spend", FORM, &too_large, &signed_in(&browser)),
+        send_typed_as(&built_addr, "POST", "/actions/spend", FORM, &too_large, &signed_in(&browser)),
+    );
+    assert_eq!(served.status, 413, "{served:?}");
+    assert_eq!(built.status, served.status, "a form too large: corvid serve gave {served:?}, the built server {built:?}");
 
     // The look every one of those pages links is sent by both.
     let look = corvid_runtime::page_look::LOOK_PATH;
