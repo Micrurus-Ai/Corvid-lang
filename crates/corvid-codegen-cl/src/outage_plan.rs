@@ -440,6 +440,12 @@ impl OutagePlan {
                 "it runs a `parallel for` inside a lambda or a `parallel` statement, where native code cannot yet unwind an outage".to_owned()
             });
         }
+        // A database's failure is an outage the runtime raises, which the
+        // expansion does not yet hoist and test: the call stops the program
+        // instead (`lowering::table_call`).
+        if let IrExprKind::TableOp { table, .. } = &expr.kind {
+            return Some(format!("it reads table `{}`, whose failure native code cannot catch yet", table.name));
+        }
         let IrExprKind::Call { kind, callee_name, .. } = &expr.kind else {
             return None;
         };

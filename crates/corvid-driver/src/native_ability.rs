@@ -19,9 +19,15 @@ use corvid_types::Type;
 /// Why a program can't run via the native tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
-    /// A table operation (B09). Native tables are slice P6.
+    /// A table write or query. Native code reads a row with `get`; the
+    /// other operations run on the interpreter until they are built.
     TableOperation {
         table: String,
+    },
+    /// A table's `get` that native code does not run yet, with the rule's
+    /// own words (`corvid_ir::table_not_native`).
+    TableNotNative {
+        why: String,
     },
     /// An `atomic:` block (B09 P7a), which groups table writes.
     AtomicBlock,
@@ -214,7 +220,11 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::TableOperation { table } => write!(
                 f,
-                "program reads or writes table `{table}` - table operations run on the interpreter for now; native tables are planned"
+                "program writes or queries table `{table}` - native code reads a row with `get`, and writing or querying a table runs on the interpreter for now (`corvid run --target interp`)"
+            ),
+            Self::TableNotNative { why } => write!(
+                f,
+                "{why}; reading it runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::CalcRefinement { slot, calc } => write!(
                 f,
@@ -767,6 +777,17 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         IrExprKind::StructLiteral { .. } => Err(NotNativeReason::NamedStructLiteral),
         // `Page<Item>` responses are interpreter-only in 52c-2.
         IrExprKind::PageNew { .. } => Err(NotNativeReason::PageResponse),
+        // Native code reads a row by its key through the runtime, on a
+        // table whose every column it can read (the one rule both ask).
+        IrExprKind::TableOp { op: corvid_types::TableOp::Get, table, args } => {
+            if let Some(why) = corvid_ir::table_not_native(table, context.types) {
+                return Err(NotNativeReason::TableNotNative { why });
+            }
+            for arg in args {
+                scan_expr(arg, current_return_ty, context)?;
+            }
+            Ok(())
+        }
         IrExprKind::TableOp { table, .. } | IrExprKind::TableQuery { table, .. } => Err(NotNativeReason::TableOperation { table: table.name.clone() }),
         IrExprKind::BuiltinMethod {
             kind: corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast,

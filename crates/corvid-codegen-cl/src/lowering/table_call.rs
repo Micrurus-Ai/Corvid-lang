@@ -1,0 +1,98 @@
+//! A table operation from native code: `Note.get(id)`.
+//!
+//! Native code does not open the database itself. It encodes each key
+//! value with the public JSON mapping and hands the call to the runtime
+//! (`corvid_table_get`), which reads the row through the same table code
+//! the interpreter uses and decodes it into the call's type with the plan
+//! embedded here. The table is named by its number in the declaration the
+//! program registered at start-up (`crate::native_tables`). See
+//! `docs/proposals/tables-in-native-code.md`.
+
+use super::*;
+use super::expr::lower_container_maybe_borrowed;
+use super::public_json::{json_plan, lower_json_encode};
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_table_get(
+    builder: &mut FunctionBuilder,
+    table: &corvid_ir::IrTable,
+    keys: &[IrExpr],
+    expr: &IrExpr,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<ClValue, CodegenError> {
+    if !runtime.tables_run_here {
+        return Err(CodegenError::not_supported(
+            format!(
+                "`{}.get` reads a table, which a built program does and a library, a built server or a job runner does not yet; it runs on the interpreter (`corvid run --target interp`, `corvid serve`)",
+                table.name
+            ),
+            expr.span,
+        ));
+    }
+    let number = *runtime.tables.numbers.get(&table.def_id).ok_or_else(|| {
+        CodegenError::cranelift(
+            format!("table `{}` was not numbered for the runtime; internal compiler error", table.name),
+            expr.span,
+        )
+    })?;
+
+    // Each key value as public JSON text, in the key's declaration order.
+    // A computed value lives until the call returns.
+    let outer_temporaries = runtime.return_temporaries.borrow().len();
+    let mut encoded = Vec::with_capacity(keys.len());
+    for key in keys {
+        let (value, borrowed) = lower_container_maybe_borrowed(
+            builder, key, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        )?;
+        if !borrowed && is_refcounted_type(&key.ty) {
+            runtime.return_temporaries.borrow_mut().push(value);
+        }
+        encoded.push(lower_json_encode(builder, module, runtime, &key.ty, value, key.span)?);
+    }
+    let texts = builder.create_sized_stack_slot(clir::StackSlotData::new(
+        clir::StackSlotKind::ExplicitSlot,
+        (encoded.len().max(1) * 8) as u32,
+        3,
+    ));
+    for (index, text) in encoded.iter().enumerate() {
+        builder.ins().stack_store(*text, texts, (index * 8) as i32);
+    }
+    let args_ptr = builder.ins().stack_addr(I64, texts, 0);
+    let arg_count = builder.ins().iconst(I64, encoded.len() as i64);
+    let table_number = builder.ins().iconst(I64, number);
+
+    // The answer, `Option<Row>`, decoded by the runtime.
+    let (plan, plan_len, typeinfos) = json_plan(module, runtime, &expr.ty, expr.span)?;
+    let plan = module.declare_data_in_func(plan, builder.func);
+    let plan = builder.ins().symbol_value(I64, plan);
+    let plan_len = builder.ins().iconst(I64, plan_len);
+    let typeinfos = module.declare_data_in_func(typeinfos, builder.func);
+    let typeinfos = builder.ins().symbol_value(I64, typeinfos);
+    let payload_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3));
+    let payload = builder.ins().stack_addr(I64, payload_slot, 0);
+
+    let call_ref = module.declare_func_in_func(runtime.table_get, builder.func);
+    builder
+        .ins()
+        .call(call_ref, &[table_number, args_ptr, arg_count, plan, plan_len, typeinfos, payload]);
+
+    for text in encoded {
+        emit_release(builder, module, runtime, text);
+    }
+    for value in runtime.return_temporaries.borrow_mut().drain(outer_temporaries..).rev() {
+        emit_release(builder, module, runtime, value);
+    }
+    // A database that fails is an outage, which the runtime holds while
+    // the program catches outages natively. No `try` reaches a table
+    // natively yet (`OutagePlan::try_refusal`), so a held one stops the
+    // program here, as an uncaught one does on the interpreter.
+    let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+    builder.ins().call(stop, &[]);
+
+    Ok(builder.ins().stack_load(I64, payload_slot, 0))
+}

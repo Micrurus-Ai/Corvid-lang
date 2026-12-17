@@ -250,6 +250,16 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let runtime_call_id = module
         .declare_function("corvid_runtime_call", Linkage::Import, &runtime_call_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare runtime_call: {e}"), Span::new(0, 0)))?;
+    // corvid_table_get(table, args, arg_count, plan, plan_len, typeinfos,
+    // payload) -> tag: one row read by its key, decoded by the runtime.
+    let mut table_get_sig = module.make_signature();
+    for _ in 0..7 {
+        table_get_sig.params.push(AbiParam::new(I64));
+    }
+    table_get_sig.returns.push(AbiParam::new(I64));
+    let table_get_id = module
+        .declare_function("corvid_table_get", Linkage::Import, &table_get_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare table_get: {e}"), Span::new(0, 0)))?;
     // corvid_json_encode_tool_argument(name, value, plan, plan_len,
     // typeinfos, revealed) -> String (native dispatch N3c).
     let mut tool_argument_sig = module.make_signature();
@@ -529,6 +539,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let agent_leave_id = module
         .declare_function("corvid_agent_leave", Linkage::Import, &module.make_signature())
         .map_err(|e| CodegenError::cranelift(format!("declare agent_leave: {e}"), Span::new(0, 0)))?;
+    let register_tables_id = module
+        .declare_function("corvid_register_tables", Linkage::Import, &register_connectors_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_tables: {e}"), Span::new(0, 0)))?;
     let register_models_id = module
         .declare_function("corvid_register_models", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_models: {e}"), Span::new(0, 0)))?;
@@ -1161,6 +1174,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         action_answered,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
+        register_tables: register_tables_id,
+        table_get: table_get_id,
+        tables: Default::default(),
+        tables_run_here: false,
         json_encode_typed: json_encode_typed_id,
         json_encode_shown_to_a_model,
         json_encode_tool_argument,
