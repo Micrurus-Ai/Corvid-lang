@@ -77,6 +77,18 @@ pub(super) struct RouteTable {
     pub(super) identity: Option<IdentityEntry>,
 }
 
+impl RouteTable {
+    /// The permissions the action called `name` names in `requires`: none
+    /// when it names none, or when the program has no such action.
+    pub(super) fn action_permissions(&self, name: &str) -> &[String] {
+        self.routes
+            .iter()
+            .find(|entry| entry.action.as_ref().is_some_and(|action| action.name() == name))
+            .and_then(|entry| entry.policy.as_ref())
+            .map_or(&[], |policy| policy.permissions.as_slice())
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct IdentityEntry {
     pub(super) role_permissions: HashMap<String, Vec<String>>,

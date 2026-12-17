@@ -1,7 +1,7 @@
-//! Native checks that a value holds its field's refinement (B09
-//! Refine-2): `between(min, max)` on an `Int` and `len_between(min, max)`
-//! on a `String`, checked where a record is built and where a field is
-//! assigned. A value that breaks one stops the program with the
+//! Native checks that a value holds its field's refinement:
+//! `between(min, max)` on an `Int`, `len_between(min, max)` on a `String`
+//! or a `List`, and `not_blank` on a `String`, checked where a record is
+//! built and where a field is assigned. A value that breaks one stops the program with the
 //! interpreter's message, `` `Search.limit` must be between(1, 50), but
 //! this value is 500 ``: the compiler embeds the text before and after
 //! the value, and a runtime handler writes the three and exits. A refined
@@ -12,7 +12,8 @@ use super::*;
 
 /// The runtime handler for an `Int` outside its `between` bounds.
 const INT_HANDLER: &str = "corvid_refinement_violated_int";
-/// The runtime handler for a `String` outside its `len_between` bounds.
+/// The runtime handler for a `String` outside its `len_between` bounds or
+/// blank where its rule is `not_blank`.
 const TEXT_HANDLER: &str = "corvid_refinement_violated_text";
 /// In a library build, the handlers that hold the failure when the code
 /// tests the slot after the construction, and otherwise stop as above
@@ -81,13 +82,23 @@ fn emit_refinement_check(
     use corvid_ast::Refinement;
     let mut prefix = prefix.to_string();
     let mut suffix = suffix.to_string();
+    // `blank`, when the rule refuses blank text: 1 when this text is.
+    let mut blank = None;
     let (measured, shown, min, max, handler) = match (refinement, untainted(ty)) {
         (Refinement::Between { min, max }, Type::Int) => (value, value, *min, *max, if holds { INT_HOLD_HANDLER } else { INT_HANDLER }),
-        (Refinement::LenBetween { min, max }, Type::String) => {
+        (Refinement::LenBetween { .. } | Refinement::NotBlank { .. }, Type::String) => {
             let count = module.declare_func_in_func(runtime.string_char_len, builder.func);
             let call = builder.ins().call(count, &[value]);
             let length = builder.inst_results(call)[0];
-            (length, value, *min as i64, *max as i64, if holds { TEXT_HOLD_HANDLER } else { TEXT_HANDLER })
+            // The length bounds the rule gives; `not_blank` alone asks for
+            // a character at least, as `Refinement::admits_length` does.
+            let (min, max) = refinement.length_bounds().map_or((1, i64::MAX), |(min, max)| (min as i64, max as i64));
+            if refinement.refuses_blank() {
+                let is_blank = module.declare_func_in_func(runtime.text_is_blank, builder.func);
+                let call = builder.ins().call(is_blank, &[value]);
+                blank = Some(builder.inst_results(call)[0]);
+            }
+            (length, value, min, max, if holds { TEXT_HOLD_HANDLER } else { TEXT_HANDLER })
         }
         // A list's length is the first word of its header, as `.len()`
         // reads it; it is shown as its count, as the interpreter shows it.
@@ -102,7 +113,11 @@ fn emit_refinement_check(
     let (prefix, suffix) = (prefix.as_str(), suffix.as_str());
     let below = builder.ins().icmp_imm(IntCC::SignedLessThan, measured, min);
     let above = builder.ins().icmp_imm(IntCC::SignedGreaterThan, measured, max);
-    let breached = builder.ins().bor(below, above);
+    let mut breached = builder.ins().bor(below, above);
+    if let Some(blank) = blank {
+        let is_blank = builder.ins().icmp_imm(IntCC::NotEqual, blank, 0);
+        breached = builder.ins().bor(breached, is_blank);
+    }
     let stop = builder.create_block();
     let held = builder.create_block();
     builder.ins().brif(breached, stop, &[], held, &[]);

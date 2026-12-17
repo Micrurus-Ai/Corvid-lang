@@ -103,6 +103,12 @@ pub(super) async fn failures_as_pages(
     page
 }
 
+/// The ways to sign in to the served program, or none when it signs
+/// nobody in.
+pub(super) fn ways_to_sign_in(state: &super::ServeState) -> Vec<String> {
+    state.auth_context.as_ref().map(|ctx| sign_in_ways(ctx)).unwrap_or_default()
+}
+
 /// The app's sign-in links: the `/auth/<provider>/login` route of each
 /// provider that has its credentials, by name in order. Under
 /// `--dev-sign-in` the providers without credentials are one link, to
@@ -152,7 +158,14 @@ pub(super) fn returned_error_detail(json: &serde_json::Value) -> String {
 }
 
 /// The page a browser form gets for the action's `answer`.
-pub(super) async fn page_answer(answer: Response, request: &HeaderMap, public_base: Option<&str>, action: &str) -> Response {
+/// `facts` is what the program declares about the action and who asks.
+pub(super) async fn page_answer(
+    answer: Response,
+    request: &HeaderMap,
+    public_base: Option<&str>,
+    action: &str,
+    facts: &browser_answers::ActionFacts<'_>,
+) -> Response {
     let status = answer.status().as_u16();
     let back = back_path(request, public_base);
     let returned_error = answer.extensions().get::<ReturnedError>().is_some();
@@ -164,7 +177,7 @@ pub(super) async fn page_answer(answer: Response, request: &HeaderMap, public_ba
     } else {
         serde_json::Value::Null
     };
-    response(browser_answers::action_form(status, || json, returned_error, action, back))
+    response(browser_answers::action_form(status, || json, returned_error, action, back, facts))
 }
 
 /// The path of the page the form came from, when `Referer` has this
@@ -205,11 +218,12 @@ mod tests {
         let request = headers(&[("host", "example.test"), ("referer", "http://example.test/app")]);
         let body = serde_json::json!({ "tag": "err", "err": "Try <again>" });
         let ordinary = axum::Json(body.clone()).into_response();
-        assert_eq!(page_answer(ordinary, &request, None, "submit").await.status(), StatusCode::SEE_OTHER);
+        let none = browser_answers::ActionFacts::default();
+        assert_eq!(page_answer(ordinary, &request, None, "submit", &none).await.status(), StatusCode::SEE_OTHER);
 
         let mut error = (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(body)).into_response();
         error.extensions_mut().insert(ReturnedError);
-        let page = page_answer(error, &request, None, "submit").await;
+        let page = page_answer(error, &request, None, "submit", &none).await;
         assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY, "the page carries the status the action answered");
         let html = axum::body::to_bytes(page.into_body(), 4096).await.unwrap();
         let html = std::str::from_utf8(&html).unwrap();

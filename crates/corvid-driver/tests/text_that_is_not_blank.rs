@@ -123,14 +123,69 @@ fn it_is_said_of_text_and_only_a_length_joins_it() {
     assert!(with_else.iter().any(|m| m.contains("the built-in `not_blank` says what it refused in its own words")), "{with_else:?}");
 }
 
-/// Narrowed for now, by name: native code checks a length and not this.
-#[test]
-fn a_native_build_refuses_it_by_name_and_never_leaves_the_rule_out() {
-    let field = compile_to_ir(&format!("{TICKET}agent main() -> String:\n    return Ticket(\"Printer\").subject\n")).expect("compiles");
-    assert_eq!(
-        corvid_driver::native_ability(&field).expect_err("not native yet").to_string(),
-        "`Ticket.subject` must not be blank (`not_blank`), which native code does not check yet; it runs on the interpreter (`corvid run --target interp`)"
-    );
-    let parameter = compile_to_ir("agent titled(title: String where not_blank) -> String:\n    return title\n\nagent main() -> String:\n    return titled(\"x\")\n").expect("compiles");
-    assert!(corvid_driver::native_ability(&parameter).expect_err("not native yet").to_string().starts_with("`titled(title)` must not be blank"));
+/// What `main` of `source` gives on the interpreter and as a built
+/// binary: its text, or the sentence it stopped with. A built binary that
+/// runs to its end frees everything it made.
+async fn both_ways(source: &str) -> (Result<String, String>, Result<String, String>) {
+    let interpreted = ran(source).await;
+    let ir = compile_to_ir(source).expect("compiles");
+    corvid_driver::native_ability(&ir).unwrap_or_else(|refused| panic!("must be native: {refused}"));
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, source).expect("write");
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let output = std::process::Command::new(built.output_path.expect("a binary")).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    let native = if output.status.success() {
+        let count = |name: &str| -> i64 {
+            stderr.lines().find_map(|line| line.strip_prefix(&format!("{name}="))).unwrap_or_else(|| panic!("no {name} in {stderr}")).trim().parse().unwrap()
+        };
+        assert_eq!(count("ALLOCS"), count("RELEASES"), "{stderr}");
+        Ok(String::from_utf8_lossy(&output.stdout).trim_end_matches('\n').to_string())
+    } else {
+        let line = stderr.lines().find_map(|line| line.strip_prefix("corvid: runtime error: ")).unwrap_or_else(|| panic!("no runtime error in {stderr}"));
+        Err(line.to_string())
+    };
+    (interpreted, native)
+}
+
+/// The two tiers refuse the same text with the same sentence, and keep the
+/// same text. White space is the one rule both ask, so a no-break space is
+/// blank on each.
+#[tokio::test]
+async fn a_built_program_refuses_blank_text_as_the_interpreter_does() {
+    let made = |subject: &str| format!("{TICKET}agent made(subject: String) -> String:\n    return Ticket(subject).subject\n\nagent main() -> String:\n    return made(\"{subject}\")\n");
+    for kept in ["Printer on fire", "  x  ", "\u{00e9}"] {
+        let (interpreted, native) = both_ways(&made(kept)).await;
+        assert_eq!(interpreted, Ok(kept.to_string()));
+        assert_eq!(native, interpreted, "{kept:?}");
+    }
+    for (blank, shown) in [("   ", "\"   \""), ("\\t", "\"\\t\""), ("\u{00a0}\u{2003}", "\"\u{00a0}\u{2003}\"")] {
+        let (interpreted, native) = both_ways(&made(blank)).await;
+        let sentence = format!("`Ticket.subject` must be len_between(1, 80) and not_blank, but this value is {shown}");
+        assert!(interpreted.as_ref().expect_err("blank").contains(&sentence), "{blank:?}: {interpreted:?}");
+        assert_eq!(native, Err(sentence), "{blank:?}");
+    }
+    // The length still holds on both.
+    let (interpreted, native) = both_ways(&made(&"x".repeat(81))).await;
+    let long = native.expect_err("too long");
+    assert!(long.starts_with("`Ticket.subject` must be len_between(1, 80) and not_blank, but this value is "), "{long}");
+    assert!(interpreted.expect_err("too long").contains(&long));
+
+    // Alone, a rule with no length asks for a character at least.
+    let alone = |text: &str| format!("type Note:\n    text: String where not_blank\n\nagent made(text: String) -> String:\n    return Note(text).text\n\nagent main() -> String:\n    return made(\"{text}\")\n");
+    for text in ["", " "] {
+        let (interpreted, native) = both_ways(&alone(text)).await;
+        let sentence = native.expect_err("blank");
+        assert_eq!(sentence, format!("`Note.text` must be not_blank, but this value is \"{text}\""));
+        assert!(interpreted.expect_err("blank").contains(&sentence));
+    }
+
+    // A parameter is held when the call starts, on both.
+    let parameter = "agent titled(title: String where not_blank) -> String:\n    return title\n\nagent passed(text: String) -> String:\n    return titled(text)\n\nagent main() -> String:\n    return passed(\"   \")\n";
+    let (interpreted, native) = both_ways(parameter).await;
+    let sentence = native.expect_err("blank");
+    assert_eq!(sentence, "`title` is \"   \", outside `not_blank`, in this call to `titled`");
+    assert!(interpreted.expect_err("blank").contains(&sentence));
 }

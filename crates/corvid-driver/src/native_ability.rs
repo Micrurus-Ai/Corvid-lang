@@ -37,12 +37,6 @@ pub enum NotNativeReason {
         slot: String,
         calc: String,
     },
-    /// A field or parameter that must not be blank (`not_blank`). Native
-    /// code checks a length and not yet this, and never builds a value
-    /// with the rule left out.
-    NotBlankRefinement {
-        slot: String,
-    },
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
@@ -232,10 +226,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::CalcRefinement { slot, calc } => write!(
                 f,
                 "`{slot}` is refined by the calc `{calc}`, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
-            ),
-            Self::NotBlankRefinement { slot } => write!(
-                f,
-                "`{slot}` must not be blank (`not_blank`), which native code does not check yet; it runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,
@@ -499,14 +489,6 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             if let Some(rule) = field.refinement.as_ref().and_then(corvid_ast::Refinement::calc) {
                 return Err(NotNativeReason::CalcRefinement { slot: format!("{owner}.{}", field.name), calc: rule.name.clone() });
             }
-            if field.refinement.as_ref().is_some_and(corvid_ast::Refinement::refuses_blank) {
-                return Err(NotNativeReason::NotBlankRefinement { slot: format!("{owner}.{}", field.name) });
-            }
-        }
-    }
-    for agent in &ir.agents {
-        if let Some(param) = agent.params.iter().find(|param| param.refinement.as_ref().is_some_and(corvid_ast::Refinement::refuses_blank)) {
-            return Err(NotNativeReason::NotBlankRefinement { slot: format!("{}({})", agent.name, param.name) });
         }
     }
     // In a built server's route runner, a `Caller` is either a route
@@ -1369,6 +1351,22 @@ agent main() -> String:
     return make("!")("a") + steps[0](2).to_string()
 "#).expect("a valid program");
         native_ability(&ir).expect("a call of a function that is not a name is native");
+    }
+
+    /// `map`, `filter`, `any`, `all` and `fold` with a function, on a
+    /// list of text, are native: each becomes a loop the compiler writes.
+    #[test]
+    fn list_methods_with_a_function_on_a_list_of_text_are_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    names = ["ada", "bo"]
+    loud = names.map(name -> name + mark)
+    long = names.filter(name -> name.length() > 2)
+    found = names.any(name -> name == "bo") and names.all(name -> name.length() > 1)
+    return names.fold(mark, (so_far, name) -> so_far + name) + loud[0] + long[0] + found.to_string()
+"#).expect("a valid program");
+        native_ability(&ir).expect("list methods with a function are native on a list of text");
     }
 
     #[test]

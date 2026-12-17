@@ -187,6 +187,10 @@ pub(crate) enum TextInputRefusal {
     Unsupported(String),
     /// A value that does not read as its type, naming the field.
     Refused(String),
+    /// A value a rule of the program's own refuses: the refusal's body,
+    /// with the field, the rule and the author's message, as JSON input
+    /// gets it. A form's page shows the message alone.
+    RuleRefused(serde_json::Value),
 }
 
 /// The action's inputs from text values collected by name (form fields or
@@ -202,8 +206,7 @@ pub(crate) fn decode_text_input(
 ) -> Result<Vec<Value>, TextInputRefusal> {
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, || text_input(endpoint, given, types_by_id, source)) {
         Ok(decoded) => decoded,
-        // What was refused, without a place in the source: see `rule_refusal`.
-        Err(refused) => Err(TextInputRefusal::Refused(refused.kind.to_string())),
+        Err(refused) => Err(TextInputRefusal::RuleRefused(rule_refusal("invalid_form", &refused))),
     }
 }
 

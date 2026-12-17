@@ -31,6 +31,8 @@ pub(super) struct Waiting {
     pub irreversible: bool,
     /// The person reading the page asked for it.
     pub own: bool,
+    /// How many times the same request was asked again while it waited.
+    pub asked_again: u32,
 }
 
 /// What is asked, written as the source wrote it: `CloseAsRefunded(7,
@@ -65,6 +67,13 @@ pub(super) fn page(waiting: &[Waiting], reader: &str, csrf: Option<&str>, now_ms
         let mut labels = vec![format!("risk: {}", escape(&request.risk)), format!("data: {}", escape(&request.data)), format!("cost limit: ${}", escape(&request.max_cost))];
         if request.irreversible {
             labels.push("cannot be undone".to_string());
+        }
+        // The same request asked again is this one request, not another:
+        // approving it runs it once.
+        match request.asked_again {
+            0 => {}
+            1 => labels.push("asked again once; it runs once".to_string()),
+            n => labels.push(format!("asked again {n} times; it runs once")),
         }
         let when = format!(
             "asked by {} {} ago; {}",
@@ -174,7 +183,17 @@ mod tests {
             max_cost: "0.0".into(),
             irreversible: true,
             own,
+            asked_again: 0,
         }
+    }
+
+    #[tokio::test]
+    async fn a_request_asked_again_says_so_and_that_it_runs_once() {
+        let asked = Waiting { asked_again: 2, ..waiting(false) };
+        let html = text_of(page(&[asked], "mo", Some("token"), 1_000_000)).await;
+        assert!(html.contains("asked again 2 times; it runs once"), "{html}");
+        let once = text_of(page(&[waiting(false)], "mo", Some("token"), 1_000_000)).await;
+        assert!(!once.contains("asked again"), "{once}");
     }
 
     async fn text_of(response: Response) -> String {
