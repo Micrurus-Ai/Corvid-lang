@@ -66,9 +66,36 @@ pub fn refusal_detail(json: &serde_json::Value, status: u16) -> String {
 
 /// A route's failure, `status` with the JSON body `json`, as the page a
 /// browser is shown: the status's words, what the JSON said, and a link to
-/// `back`.
-pub fn failure_page(status: u16, json: &serde_json::Value, back: &str) -> String {
-    page(reason(status).unwrap_or("The request failed"), &refusal_detail(json, status), back)
+/// `back` when there is one ([`way_back`]).
+///
+/// A signed-in person without the authority the route needs is told so
+/// in words, with a link to sign in as someone else (`ways`): "Forbidden"
+/// and a way back to the same page left them nowhere to go.
+pub fn failure_page(status: u16, json: &serde_json::Value, loading_a_page: bool, ways: &[String], back: Option<&str>) -> String {
+    if status == 403 && json.get("error").and_then(|v| v.as_str()) == Some(NOT_ALLOWED) {
+        let heading = if loading_a_page { "You cannot open this page" } else { "You cannot do this" };
+        let detail = "Your account does not have the permission this needs.";
+        return page_with_steps(heading, detail, &sign_in_steps(ways, "Sign in as someone else"), back);
+    }
+    page_with_steps(reason(status).unwrap_or("The request failed"), &refusal_detail(json, status), &[], back)
+}
+
+/// Where a failure page's "Back" leads: the page the request came from
+/// ([`back_path`]), unless that page is a sign-in page, or is the page
+/// that was just refused, which would answer the same again. Then it is
+/// `/`, and nothing at all when `/` is the page refused.
+pub fn way_back(asked: &Asked<'_>, public_base: Option<&str>) -> Option<String> {
+    let without_query = |path: &str| path.split('?').next().unwrap_or(path).to_string();
+    let refused = asked.path.filter(|_| asked.loading_a_page).map(without_query);
+    let leads_back_here = |to: &str| {
+        let to = without_query(to);
+        to.starts_with("/auth/") || refused.as_deref() == Some(to.as_str())
+    };
+    let back = back_path(asked.referer, asked.host, public_base);
+    if !leads_back_here(&back) {
+        return Some(back);
+    }
+    (!leads_back_here("/")).then(|| "/".to_string())
 }
 
 /// The app's sign-in links for `providers`, by name in order: each is the
@@ -111,21 +138,17 @@ pub fn sign_in(ways: &[String], loading_a_page: bool) -> Option<BrowserAnswer> {
     }
 }
 
-/// The one small page a browser is shown when something did not happen.
-fn page(heading: &str, detail: &str, back: &str) -> String {
-    page_with_steps(heading, detail, &[], back)
-}
-
-/// [`page`] with the next steps a person can take, each a link, before
-/// "Back": a heading a person reads, one sentence, and what to do next.
+/// The one small page a browser is shown when something did not happen:
+/// a heading a person reads, one sentence, the next steps a person can
+/// take, each a link, and "Back" when there is somewhere to go back to.
 /// `steps` are `(address, words)`.
-fn page_with_steps(heading: &str, detail: &str, steps: &[(String, String)], back: &str) -> String {
+fn page_with_steps(heading: &str, detail: &str, steps: &[(String, String)], back: Option<&str>) -> String {
     let steps: String = steps.iter().map(|(to, words)| format!("<p><a href=\"{}\">{}</a></p>", escape(to), escape(words))).collect();
+    let back = back.map(|to| format!("<p><a href=\"{}\">Back</a></p>", escape(to))).unwrap_or_default();
     let mut page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}<p><a href=\"{b}\">Back</a></p></main></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}</main></body></html>",
         h = escape(heading),
         d = escape(detail),
-        b = escape(back),
     );
     crate::page_look::with_look(&mut page);
     page
@@ -326,7 +349,7 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
     } else {
         (format!("{name} did not run"), without_position(&refusal_detail(&json, status)).to_string())
     };
-    BrowserAnswer { status, location: None, page: Some(page_with_steps(&heading, &detail, &steps, &back)) }
+    BrowserAnswer { status, location: None, page: Some(page_with_steps(&heading, &detail, &steps, Some(&back))) }
 }
 
 /// What a server knows of the request it is answering, as plain text.
@@ -338,6 +361,8 @@ pub struct Asked<'a> {
     pub content_type: Option<&'a str>,
     pub referer: Option<&'a str>,
     pub host: Option<&'a str>,
+    /// The path the request asked for.
+    pub path: Option<&'a str>,
 }
 
 /// The answer a server was about to send.
@@ -387,7 +412,8 @@ pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], 
             return Some(answer);
         }
     }
-    Some(BrowserAnswer { status: answered.status, location: None, page: Some(failure_page(answered.status, &json(), &back())) })
+    let page = failure_page(answered.status, &json(), asked.loading_a_page, ways, way_back(asked, public_base).as_deref());
+    Some(BrowserAnswer { status: answered.status, location: None, page: Some(page) })
 }
 
 /// The server's own origin: the configured public base URL, or, without
@@ -497,7 +523,7 @@ mod tests {
 
     #[test]
     fn a_failure_page_says_what_the_json_said() {
-        let page = failure_page(404, &serde_json::json!({ "error": "no_such_route", "detail": "nothing is served at <here>" }), "/");
+        let page = failure_page(404, &serde_json::json!({ "error": "no_such_route", "detail": "nothing is served at <here>" }), true, &[], Some("/"));
         assert!(page.contains("<h1>Not Found</h1>") && page.contains("nothing is served at &lt;here&gt;"), "{page}");
         assert_eq!(refusal_detail(&serde_json::json!({ "error": "no_such_route" }), 404), "no_such_route");
         assert_eq!(refusal_detail(&serde_json::Value::Null, 404), "Not Found");
@@ -607,6 +633,33 @@ mod tests {
         // Another 403, such as a missing form token, is not called a missing permission.
         let token = form_page(403, serde_json::json!({ "error": "csrf validation failed", "detail": "send the token" }), &ActionFacts::default());
         assert!(token.contains("<h1>Add item did not run</h1>") && token.contains("send the token") && !token.contains("permission"), "{token}");
+    }
+
+    /// A person signed in without the permission a page needs was shown
+    /// "Forbidden" and a "Back" to the page that had just refused them.
+    #[test]
+    fn a_page_the_person_may_not_open_says_why_and_leads_somewhere_else() {
+        let refused = Answered { status: 403, content_type: Some("application/json"), body: r#"{"error":"insufficient authority"}"#, action: None, permissions: &[], may_decide: false };
+        let ways = ["/auth/google/login".to_string()];
+        let opening = |path, referer| Asked { loading_a_page: true, accept: Some("text/html"), host: Some("app.test"), referer, path: Some(path), ..Asked::default() };
+        let html = |asked: &Asked<'_>| for_browser(asked, &refused, &ways, None).expect("a page").page.expect("a page");
+
+        // Reloaded, or reached straight after signing in: back is `/`.
+        for referer in ["http://app.test/ledger", "http://app.test/ledger?tab=2", "http://app.test/auth/google/callback?code=x"] {
+            let page = html(&opening("/ledger", Some(referer)));
+            assert!(page.contains("<h1>You cannot open this page</h1>"), "{page}");
+            assert!(page.contains("Your account does not have the permission this needs."), "{page}");
+            assert!(page.contains("<a href=\"/auth/google/login\">Sign in as someone else</a>"), "{page}");
+            assert!(page.contains("<a href=\"/\">Back</a>") && !page.contains("Forbidden"), "{referer}: {page}");
+        }
+        // Reached from another page: back is that page.
+        assert!(html(&opening("/ledger", Some("http://app.test/home"))).contains("<a href=\"/home\">Back</a>"));
+        // The refused page is `/` itself: no "Back" that answers the same.
+        assert!(!html(&opening("/", Some("http://app.test/"))).contains(">Back<"));
+        // A form posted from a page goes back to that page, its own path or not.
+        let posted = Asked { loading_a_page: false, ..opening("/ledger", Some("http://app.test/ledger")) };
+        let page = html(&posted);
+        assert!(page.contains("<h1>You cannot do this</h1>") && page.contains("<a href=\"/ledger\">Back</a>"), "{page}");
     }
 
     #[test]
