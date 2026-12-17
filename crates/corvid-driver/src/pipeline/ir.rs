@@ -109,6 +109,13 @@ pub fn compile_to_ir_with_config(
         }
     };
     let (file, parse_errs) = parse_file(&tokens);
+    // A program that imports Corvid modules compiles as a file does, at a
+    // path that names no file: `std:` imports resolve from the standard
+    // library bundled with the compiler, and a relative import says it
+    // needs the program's file.
+    if super::has_corvid_imports(&file) {
+        return compile_to_ir_with_config_at_path(source, crate::modules::no_file(), config);
+    }
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let syntax_errors = diagnostics.len();
     let resolved = resolve(&file);

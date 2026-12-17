@@ -30,6 +30,21 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path, config: Option
             continue;
         }
         let Some(alias) = import.alias.as_ref() else { continue };
+        // A model file is read from beside the program's file, never from
+        // whatever folder the compiler happens to run in.
+        if source_path == crate::modules::no_file() {
+            diagnostics.push(Diagnostic {
+                origin: None,
+                span: import.span,
+                message: format!(
+                    "the model file `{}` is found from the folder of the program's file, and this source was compiled with no file",
+                    import.module
+                ),
+                hint: Some("compile the program from its file, as `corvid check app.cor` does".to_string()),
+                code: "E0339",
+            });
+            continue;
+        }
         let path = base.join(&import.module);
         let refuse = |error: ModelError| Diagnostic {
             origin: None,

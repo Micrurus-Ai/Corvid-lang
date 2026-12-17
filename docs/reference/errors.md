@@ -133,7 +133,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. |
 | `E0302` | `ResolveErrorKind::DuplicateDecl` | Two top-level declarations share the same name. `first_span` points to the first declaration; `span` (on the outer `ResolveError`) points to the duplicate. |
-| `E0303` | `TypeErrorKind::CorvidImportNotYetResolved` | `alias.TypeName` type reference encountered, but the Corvid `.cor` import-resolver is not yet wired up. The grammar parses cleanly; what's missing is module loading + qualified-name resolution, which lands in `lang-cor-imports-basic-resolve`. |
+| `E0303` | `TypeErrorKind::ImportsNotLoaded` | `alias.Name` names something in an imported Corvid module, but the file was checked alone, without the modules it imports. Imports are read by the compiler's driver (`corvid check`, `corvid run`, and its compile functions, with or without a file); the type checker called on one file has nothing to look the name up in. |
 | `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. |
 | `E0305` | `TypeErrorKind::ImportedDeclIsPrivate` | `alias.Name` references an imported file that exists, but the declaration `Name` in that file is `Private` (no `public` / `public(package)` modifier). The `lang-pub-toplevel` private-by-default rule means imports only see declarations their owner opted to expose. |
 | `E0306` | `TypeErrorKind::UnknownImportMember` | `alias.Name` references a name that isn't declared in the imported file at all (publicly or privately). |
@@ -162,6 +162,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0340` | `model import` | An imported model file does not match its pinned `hash:sha256:`. |
 | `E0341` | `model declaration` | Two files of the program declare different models under one name; a model is known by its name across the program. |
 | `E0342` | `ResolveErrorKind::NoSignedInPerson` | `actor` is used where nobody is known to be signed in. `actor` is the signed-in person inside a route that `requires` one, and whoever is signed in, if anyone, inside a route that says `requires anyone`. A route with no `requires` line has no person to name; `in_route` says the name is in such a route. Anywhere else, an action or an agent that wants to know who called it takes a parameter of type `Caller`. |
+| `E0343` | `ModuleLoadError::ImportNeedsAFile` | A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file. |
 
 ## E04xx: JSON and records
 

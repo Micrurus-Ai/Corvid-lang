@@ -270,11 +270,12 @@ pub enum TypeErrorKind {
     /// signature for.
     DirectPythonCallUnsupported { module: String, member: String },
 
-    /// `alias.TypeName` type reference encountered, but the Corvid
-    /// `.cor` import-resolver is not yet wired up. The grammar parses
-    /// cleanly; what's missing is module loading + qualified-name
-    /// resolution, which lands in `lang-cor-imports-basic-resolve`.
-    CorvidImportNotYetResolved { alias: String, name: String },
+    /// `alias.Name` names something in an imported Corvid module, but the
+    /// file was checked alone, without the modules it imports. Imports are
+    /// read by the compiler's driver (`corvid check`, `corvid run`, and
+    /// its compile functions, with or without a file); the type checker
+    /// called on one file has nothing to look the name up in.
+    ImportsNotLoaded { alias: String, name: String },
 
     /// `alias.Name` references an import alias that isn't declared
     /// in the current file's `import` statements. Either a typo or
@@ -951,7 +952,7 @@ impl TypeErrorKind {
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
             Self::ReturnTypeMismatch { .. } => "E0207",
             Self::DirectPythonCallUnsupported { .. } => "E0220",
-            Self::CorvidImportNotYetResolved { .. } => "E0303",
+            Self::ImportsNotLoaded { .. } => "E0303",
             Self::UnknownImportAlias { .. } => "E0304",
             Self::ImportedDeclIsPrivate { .. } => "E0305",
             Self::UnknownImportMember { .. } => "E0306",
@@ -1300,13 +1301,10 @@ impl TypeErrorKind {
             Self::DirectPythonCallUnsupported { module, member } => {
                 format!("Python function `{module}.{member}` has no declared signature")
             }
-            Self::CorvidImportNotYetResolved { alias, name } => {
+            Self::ImportsNotLoaded { alias, name } => {
                 format!(
-                    "qualified type `{alias}.{name}` requires cross-file \
-                     resolution, which is not yet implemented \
-                     (lang-cor-imports-basic-resolve); the grammar parses \
-                     cleanly but the module-loader + qualified-name lookup \
-                     has not shipped"
+                    "`{alias}.{name}` names something in an imported module, \
+                     but this file was checked alone, without the modules it imports"
                 )
             }
             Self::UnknownImportAlias { alias } => {
@@ -1978,8 +1976,8 @@ impl TypeErrorKind {
             Self::DirectPythonCallUnsupported { .. } => Some(
                 "declare a bodyless `fn` signature in the indented Python import block".into(),
             ),
-            Self::CorvidImportNotYetResolved { .. } => Some(
-                "for now, use an unqualified local type or wait for cross-file Corvid import resolution to land"
+            Self::ImportsNotLoaded { .. } => Some(
+                "check the program with `corvid check`, or through the compiler's driver, which reads what it imports"
                     .into(),
             ),
             Self::UnknownImportAlias { alias } => Some(format!(

@@ -373,7 +373,7 @@ fn typecheck_imported_modules(
     (checked_by_path, schema_imports, models_by_path, diagnostics)
 }
 
-fn has_corvid_imports(file: &File) -> bool {
+pub(crate) fn has_corvid_imports(file: &File) -> bool {
     file.decls.iter().any(|decl| {
         matches!(
             decl,
@@ -540,6 +540,17 @@ fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
             code: "E0338",
         }]
         }
+        ModuleLoadError::ImportNeedsAFile { requested } => vec![Diagnostic {
+            origin: None,
+            span: top,
+            message: format!(
+                "import `{requested}` is found from the folder of the program's file, and this source was compiled with no file"
+            ),
+            hint: Some(format!(
+                "compile the program from its file, as `corvid check app.cor` does, so `{requested}` is read from beside it; a `std:` import needs no file"
+            )),
+            code: "E0343",
+        }],
     }
 }
 

@@ -4,7 +4,10 @@
 //! `analyze_with_config_at_path` is the production entry point; it can
 //! resolve sibling `.cor` imports because it has a real file path.
 //! `compile_with_config` is the embedded variant for callers that have
-//! only a string, and `compile` the no-config wrapper. None of them
+//! only a string, and `compile` the no-config wrapper. A string that
+//! imports Corvid modules is checked by the file pipeline at a path that
+//! names no file, so its `std:` imports resolve and a relative import is
+//! refused by name. None of them
 //! emits code: a program runs on the interpreter (`corvid run`,
 //! `corvid serve`) or builds natively (`corvid build`). The Python
 //! transpile target was retired on 2026-11-25.
@@ -65,6 +68,15 @@ pub fn compile_with_config(source: &str, config: Option<&CorvidConfig>) -> Compi
 
     // 2. Parse (collects errors, may still produce a partial AST)
     let (file, parse_errs) = parse_file(&tokens);
+
+    // A program that imports Corvid modules is checked as a file is, at a
+    // path that names no file: `std:` imports resolve from the standard
+    // library bundled with the compiler, and a relative import says it
+    // needs the program's file.
+    if super::has_corvid_imports(&file) {
+        return compile_front_at_path(source, crate::modules::no_file(), config, &|_| None).0;
+    }
+
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let syntax_errors = diagnostics.len();
 
