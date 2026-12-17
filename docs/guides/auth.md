@@ -127,7 +127,7 @@ A page that needs a signed-in person needs no sign-in link of its own. When a br
 - with several providers, or after a posted form, the browser is shown a page with a sign-in link for each provider, and the person chooses;
 - a program calling the same route (no `text/html` in `Accept`) gets the `401` JSON.
 
-After signing in the person lands on `/`. Returning to the page that was first asked for is not built yet.
+After signing in, the person is back on the page they asked for, or on the page the form was posted from. The sign-in link carries it as `?next=/orders/7`, and only a page of this server is ever returned to; anything else, or no page at all, lands on `/` (or on `CORVID_POST_LOGIN_REDIRECT` when it is set). This works the same under `--dev-sign-in` and in a server built with `corvid build --target=server`.
 
 ## Trying it on your own computer: `--dev-sign-in`
 
@@ -192,5 +192,4 @@ A server built with `corvid build --target=server` that has signed-in routes ref
 ## Not built yet
 
 - **Calling a route with an API key.** `corvid auth keys issue`, `rotate` and `revoke` keep keys in the store, hashed and scoped to an organisation, but no route reads a key from a request yet: whichever header you send it in, the answer is `401`. A route accepts a signed-in person's session or an assistant's grant, and nothing else.
-- **Returning to the page asked for after signing in.** A person lands on `/`.
 - **`first_login: approval_required`**, where a person's first sign-in waits for someone to approve it.

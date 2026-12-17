@@ -848,6 +848,16 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
     let location = location.expect("a redirect to the provider");
     assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2Flocalhost%2Fauth%2Fgoogle%2Fcallback"), "{location}");
 
+    // The page to return to once signed in is kept alike by both servers,
+    // in a cookie only the sign-in routes are sent; another site never is.
+    for addr in [&served_addr, &built_addr] {
+        let (status, _, cookies, _) = sign_in_request(addr, "GET", "/auth/google/login?next=%2Forders%2F7", &nobody);
+        assert_eq!(status, 302);
+        assert!(cookies.iter().any(|cookie| cookie.starts_with("corvid_return_to=%2Forders%2F7;") && cookie.contains("Path=/auth;")), "{addr}: {cookies:?}");
+        let (_, _, cookies, _) = sign_in_request(addr, "GET", "/auth/google/login?next=%2F%2Fevil.example", &nobody);
+        assert!(!cookies.iter().any(|cookie| cookie.starts_with("corvid_return_to=")), "{addr}: {cookies:?}");
+    }
+
     // Signing out clears the cookie and revokes the session in the store
     // both servers read.
     let (status, location, cookies, _) = sign_in_request(&built_addr, "POST", "/auth/logout", &ana);
@@ -1180,8 +1190,10 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("a failure reached from another site", "GET", "/each/0", JSON, "", elsewhere, 500, None, &["<a href=\"/\">Back</a>"]),
         // Nobody signed in: loading a page goes to the one way to sign in;
         // a posted form is told where.
-        ("a page nobody is signed in for", "GET", "/mine", JSON, "", browser.clone(), 303, Some("/auth/google/login"), &[]),
-        ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login\""]),
+        ("a page nobody is signed in for", "GET", "/mine", JSON, "", browser.clone(), 303, Some("/auth/google/login?next=%2Fmine"), &[]),
+        // The page it asked for, query and all, is where signing in returns.
+        ("a page with a query nobody is signed in for", "GET", "/mine?tab=2", JSON, "", browser.clone(), 303, Some("/auth/google/login?next=%2Fmine%3Ftab%3D2"), &[]),
+        ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login?next=%2F%3Ffrom%3Dform\""]),
         // A form posted to an action.
         ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
         ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
@@ -1192,7 +1204,7 @@ fn a_browser_is_answered_alike_by_both_servers() {
         // servers read from the action's `requires`.
         // A page the person may not open says why, offers to sign in as
         // someone else, and leads back somewhere other than itself.
-        ("a page the person may not open", "GET", "/ledger", JSON, "", reloading, 403, None, &["<h1>You cannot open this page</h1>", "href=\"/auth/google/login\">Sign in as someone else</a>", "<a href=\"/\">Back</a>"]),
+        ("a page the person may not open", "GET", "/ledger", JSON, "", reloading, 403, None, &["<h1>You cannot open this page</h1>", "href=\"/auth/google/login?next=%2Fledger\">Sign in as someone else</a>", "<a href=\"/\">Back</a>"]),
         ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission `board.edit`, which your account does not have."]),
         // Successes that are not an action's form are untouched.
         ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),

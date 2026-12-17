@@ -78,7 +78,7 @@ pub(super) async fn failures_as_pages(
     }
     let asked = request.headers().clone();
     let loading_a_page = request.method() == axum::http::Method::GET;
-    let path = request.uri().path().to_string();
+    let path = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |p| p.as_str().to_string());
     let answer = next.run(request).await;
     let status = answer.status();
     let is_json = browser_answers::is_json(text(answer.headers(), header::CONTENT_TYPE));
@@ -89,17 +89,18 @@ pub(super) async fn failures_as_pages(
     let body = axum::body::to_bytes(body, 1 << 20).await.unwrap_or_default();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     let base = state.auth_context.as_ref().and_then(|ctx| ctx.public_base_url.as_deref());
+    let single = |name: &str| super::own_origin::single_header(&asked, name);
+    let request = browser_answers::Asked { loading_a_page, referer: single("referer"), host: single("host"), path: Some(&path), ..Default::default() };
+    let next = browser_answers::return_after_sign_in(&request, base);
     // Nobody is signed in: the answer is where to sign in, not a dead end.
     if status == StatusCode::UNAUTHORIZED {
-        if let Some(answer) = state.auth_context.as_ref().and_then(|ctx| browser_answers::sign_in(&sign_in_ways(ctx), loading_a_page)) {
+        if let Some(answer) = state.auth_context.as_ref().and_then(|ctx| browser_answers::sign_in(&sign_in_ways(ctx), loading_a_page, next.as_deref())) {
             return response(answer);
         }
     }
-    let single = |name: &str| super::own_origin::single_header(&asked, name);
-    let request = browser_answers::Asked { loading_a_page, referer: single("referer"), host: single("host"), path: Some(&path), ..Default::default() };
     let back = browser_answers::way_back(&request, base);
     let ways = ways_to_sign_in(&state);
-    let mut page = (status, Html(browser_answers::failure_page(status.as_u16(), &json, loading_a_page, &ways, back.as_deref()))).into_response();
+    let mut page = (status, Html(browser_answers::failure_page(status.as_u16(), &json, loading_a_page, &ways, back.as_deref(), next.as_deref()))).into_response();
     for (name, value) in &parts.headers {
         if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
             page.headers_mut().append(name.clone(), value.clone());

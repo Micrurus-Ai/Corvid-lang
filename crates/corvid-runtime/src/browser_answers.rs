@@ -71,11 +71,11 @@ pub fn refusal_detail(json: &serde_json::Value, status: u16) -> String {
 /// A signed-in person without the authority the route needs is told so
 /// in words, with a link to sign in as someone else (`ways`): "Forbidden"
 /// and a way back to the same page left them nowhere to go.
-pub fn failure_page(status: u16, json: &serde_json::Value, loading_a_page: bool, ways: &[String], back: Option<&str>) -> String {
+pub fn failure_page(status: u16, json: &serde_json::Value, loading_a_page: bool, ways: &[String], back: Option<&str>, next: Option<&str>) -> String {
     if status == 403 && json.get("error").and_then(|v| v.as_str()) == Some(NOT_ALLOWED) {
         let heading = if loading_a_page { "You cannot open this page" } else { "You cannot do this" };
         let detail = "Your account does not have the permission this needs.";
-        return page_with_steps(heading, detail, &sign_in_steps(ways, "Sign in as someone else"), back);
+        return page_with_steps(heading, detail, &sign_in_steps(ways, "Sign in as someone else", next), back);
     }
     page_with_steps(reason(status).unwrap_or("The request failed"), &refusal_detail(json, status), &[], back)
 }
@@ -112,13 +112,19 @@ pub fn sign_in_ways<'a>(providers: impl Iterator<Item = &'a String>) -> Vec<Stri
 /// else (a form that was posted, or several providers to choose from)
 /// is a `401` page with a link for each way. `None` when the app has no
 /// way to sign in, which leaves the plain failure page.
-pub fn sign_in(ways: &[String], loading_a_page: bool) -> Option<BrowserAnswer> {
+///
+/// `next` is the page to return to once signed in: the page asked for, or
+/// the page a form was posted from. Each way carries it as `?next=`, and
+/// signing in keeps it (`sign_in::answers::remembering_return`).
+pub fn sign_in(ways: &[String], loading_a_page: bool, next: Option<&str>) -> Option<BrowserAnswer> {
+    let with_next = |way: &String| with_next(way, next);
     match ways {
         [] => None,
         [only] if loading_a_page => {
+            let only = with_next(only);
             // A way that could not be a header's value is not offered.
-            http::HeaderValue::from_str(only).ok()?;
-            Some(BrowserAnswer { status: 303, location: Some(only.clone()), page: None })
+            http::HeaderValue::from_str(&only).ok()?;
+            Some(BrowserAnswer { status: 303, location: Some(only), page: None })
         }
         ways => {
             let links: String = ways
@@ -126,7 +132,7 @@ pub fn sign_in(ways: &[String], loading_a_page: bool) -> Option<BrowserAnswer> {
                 .map(|way| {
                     let provider = way.trim_start_matches("/auth/").trim_end_matches("/login");
                     let label = if ways.len() == 1 { "Sign in".to_string() } else { format!("Sign in with {provider}") };
-                    format!("<p><a href=\"{}\">{}</a></p>", escape(way), escape(&label))
+                    format!("<p><a href=\"{}\">{}</a></p>", escape(&with_next(way)), escape(&label))
                 })
                 .collect();
             let mut page = format!(
@@ -223,14 +229,34 @@ const APPROVALS_PAGE: &str = "/__approvals";
 
 /// The links that sign a person in, worded `one` when there is one way
 /// and by provider when there are several.
-fn sign_in_steps(ways: &[String], one: &str) -> Vec<(String, String)> {
+fn sign_in_steps(ways: &[String], one: &str, next: Option<&str>) -> Vec<(String, String)> {
     ways.iter()
         .map(|way| {
             let provider = way.trim_start_matches("/auth/").trim_end_matches("/login");
             let words = if ways.len() == 1 { one.to_string() } else { format!("{one} with {provider}") };
-            (way.clone(), words)
+            (with_next(way, next), words)
         })
         .collect()
+}
+
+/// A way to sign in, carrying the page to return to as `?next=` when it
+/// is one a person may be returned to.
+fn with_next(way: &str, next: Option<&str>) -> String {
+    let Some(next) = next.and_then(crate::sign_in::answers::return_path) else { return way.to_string() };
+    let mut address = Url::parse("http://sign-in.invalid").expect("a fixed address");
+    address.set_path(way);
+    address.query_pairs_mut().append_pair("next", next);
+    format!("{}?{}", address.path(), address.query().unwrap_or_default())
+}
+
+/// The page to return to once signed in: the page a person loaded, or
+/// the page a form was posted from.
+pub fn return_after_sign_in(asked: &Asked<'_>, public_base: Option<&str>) -> Option<String> {
+    if asked.loading_a_page {
+        asked.path.map(str::to_string)
+    } else {
+        Some(back_path(asked.referer, asked.host, public_base))
+    }
 }
 
 /// Public text for a declared error an action returned, as a form's
@@ -278,10 +304,10 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
         }
         ("Sent for approval".to_string(), format!("{name} is waiting for someone to approve it."))
     } else if status == 401 {
-        steps = sign_in_steps(facts.ways, "Sign in");
+        steps = sign_in_steps(facts.ways, "Sign in", Some(&back));
         ("Sign in to continue".to_string(), format!("{name} needs you to be signed in."))
     } else if status == 403 && text("error") == NOT_ALLOWED {
-        steps = sign_in_steps(facts.ways, "Sign in as someone else");
+        steps = sign_in_steps(facts.ways, "Sign in as someone else", Some(&back));
         let needs = match facts.permissions {
             [] => "a permission your account does not have".to_string(),
             [one] => format!("the permission `{one}`, which your account does not have"),
@@ -354,12 +380,13 @@ pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], 
     if !(400..600).contains(&answered.status) || !is_json(answered.content_type) {
         return None;
     }
+    let next = return_after_sign_in(asked, public_base);
     if answered.status == 401 {
-        if let Some(answer) = sign_in(ways, asked.loading_a_page) {
+        if let Some(answer) = sign_in(ways, asked.loading_a_page, next.as_deref()) {
             return Some(answer);
         }
     }
-    let page = failure_page(answered.status, &json(), asked.loading_a_page, ways, way_back(asked, public_base).as_deref());
+    let page = failure_page(answered.status, &json(), asked.loading_a_page, ways, way_back(asked, public_base).as_deref(), next.as_deref());
     Some(BrowserAnswer { status: answered.status, location: None, page: Some(page) })
 }
 
@@ -410,16 +437,16 @@ mod tests {
     fn several_ways_to_sign_in_are_offered_and_none_is_chosen() {
         let ways = ["/auth/github/login".to_string(), "/auth/google/login".to_string()];
         for loading_a_page in [true, false] {
-            let answer = sign_in(&ways, loading_a_page).expect("a sign-in page");
+            let answer = sign_in(&ways, loading_a_page, None).expect("a sign-in page");
             assert_eq!((answer.status, answer.location), (401, None));
         }
         // One way: loading a page goes there, a posted form is told where.
         let one = ["/auth/google/login".to_string()];
-        let taken = sign_in(&one, true).expect("a redirect");
+        let taken = sign_in(&one, true, None).expect("a redirect");
         assert_eq!((taken.status, taken.location.as_deref()), (303, Some("/auth/google/login")));
-        assert_eq!(sign_in(&one, false).expect("a page").status, 401);
+        assert_eq!(sign_in(&one, false, None).expect("a page").status, 401);
         // No identity provider at all: the plain failure page stays.
-        assert!(sign_in(&[], true).is_none());
+        assert!(sign_in(&[], true, None).is_none());
     }
 
     #[test]
@@ -448,7 +475,7 @@ mod tests {
 
     #[test]
     fn a_failure_page_says_what_the_json_said() {
-        let page = failure_page(404, &serde_json::json!({ "error": "no_such_route", "detail": "nothing is served at <here>" }), true, &[], Some("/"));
+        let page = failure_page(404, &serde_json::json!({ "error": "no_such_route", "detail": "nothing is served at <here>" }), true, &[], Some("/"), None);
         assert!(page.contains("<h1>Not Found</h1>") && page.contains("nothing is served at &lt;here&gt;"), "{page}");
         assert_eq!(refusal_detail(&serde_json::json!({ "error": "no_such_route" }), 404), "no_such_route");
         assert_eq!(refusal_detail(&serde_json::Value::Null, 404), "Not Found");

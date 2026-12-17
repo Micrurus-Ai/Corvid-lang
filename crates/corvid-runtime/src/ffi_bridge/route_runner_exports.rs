@@ -304,13 +304,15 @@ fn answer_sign_in(table: &RouteTable) -> ! {
     let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
     let host = request.host.as_deref();
     let cookie = request.cookie.as_deref();
+    let mut given = form_pairs(&request.query_string, "invalid_query");
+    let mut take = |name: &str| given.remove(name).and_then(|mut values| (!values.is_empty()).then(|| values.remove(0)));
     let answer = match request.route.as_str() {
-        "login" => answers::login(&ctx, &request.provider, host),
+        // `next`, the page to return to once signed in, as `corvid serve`
+        // keeps it.
+        "login" => answers::remembering_return(&ctx, answers::login(&ctx, &request.provider, host), take("next").as_deref()),
         "callback" => {
-            let mut given = form_pairs(&request.query_string, "invalid_query");
-            let mut take = |name: &str| given.remove(name).and_then(|mut values| (!values.is_empty()).then(|| values.remove(0)));
             let query = answers::CallbackQuery { code: take("code"), state: take("state"), error: take("error") };
-            answers::callback(&ctx, &request.provider, query, host)
+            answers::callback(&ctx, &request.provider, query, host, cookie)
         }
         "logout" => answers::logout(&ctx, cookie),
         "session" => answers::session(&ctx, cookie),

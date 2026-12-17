@@ -330,7 +330,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     }}
     // Read whole before the answer is awaited, so no borrow of the request
     // is held across it.
-    let (method, path, accept, content_type, referer, host) = {{
+    let (method, path, asked_path, accept, content_type, referer, host) = {{
         let first = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
         // A header sent more than once is not read, as `corvid serve` reads
         // the two that say where the request came from.
@@ -339,7 +339,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
             let value = values.next()?.to_str().ok()?;
             values.next().is_none().then(|| value.to_string())
         }};
-        (request.method().as_str().to_string(), request.uri().path().to_string(), first("accept"), first("content-type"), only("referer"), only("host"))
+        (request.method().as_str().to_string(), request.uri().path().to_string(), request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |p| p.as_str().to_string()), first("accept"), first("content-type"), only("referer"), only("host"))
     }};
     let response = next.run(request).await;
     let status = response.status().as_u16();
@@ -355,7 +355,8 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     let answer_content_type = parts.headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_string);
     let asked = serde_json::json!({{
         "method": method,
-        "path": path,
+        // With its query: the page to return to once signed in.
+        "path": asked_path,
         "accept": accept,
         "content_type": content_type,
         "referer": referer,
