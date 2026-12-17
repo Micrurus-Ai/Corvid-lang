@@ -168,6 +168,28 @@ fn an_actions_input_is_held_to_its_rules() {
     assert_eq!(status, 400, "{refused}");
     assert!(refused["detail"].as_str().is_some_and(|detail| detail.contains("Use the format SKU-123456")), "{refused}");
     assert!(!refused.to_string().contains("[0..0]"), "{refused}");
+    // A form's refusal carries what a JSON refusal carries, so a page can
+    // show the author's message alone.
+    assert_eq!((refused["error"].as_str(), refused["field"].as_str(), refused["rule"].as_str()), (Some("invalid_form"), Some("Order.sku"), Some("valid_sku")), "{refused}");
+    assert_eq!(refused["message"], "Use the format SKU-123456", "{refused}");
+
+    // A person's browser is shown the author's sentence, and nothing a
+    // person cannot read: no type name, no rule name, no source name.
+    let page = serve_support::request_as(
+        app.port,
+        "POST",
+        "/actions/place",
+        "application/x-www-form-urlencoded",
+        "sku=bad&pairs=2",
+        &[("Accept".to_string(), "text/html".to_string())],
+    )
+    .expect("the server answers");
+    let html = page.2.as_str().unwrap_or_default().to_string();
+    assert_eq!(page.0, 400, "{html}");
+    assert!(html.contains("<h1>Place: one thing to fix</h1>") && html.contains("<p>Use the format SKU-123456</p>"), "{html}");
+    for hidden in ["Order.sku", "valid_sku", "[0..0]"] {
+        assert!(!html.contains(hidden), "a person is shown `{hidden}`: {html}");
+    }
 }
 
 /// `corvid act` holds the input before it runs the action.

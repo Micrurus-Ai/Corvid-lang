@@ -71,6 +71,13 @@ pub(super) struct ActionEntry {
     assistants: Option<corvid_ast::AssistantMode>,
 }
 
+impl ActionEntry {
+    /// The action's name, as the source declares it.
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 /// A parameter or field by name, with how it is written as text; `None`
 /// when no single text value can carry its type.
 #[derive(Deserialize)]

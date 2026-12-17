@@ -201,6 +201,7 @@ pub(super) async fn run_route(
         enforced_actor.as_ref(),
         meta.approval_policy.as_ref(),
         format!("{} {}", meta.method.as_str(), meta.route_path),
+        &args,
     );
     let outcome = run_ir_with_runtime(
         &state.ir,
@@ -221,13 +222,18 @@ pub(super) async fn run_route(
 /// other request keeps the process runtime, whose approver says no. When
 /// the program records its requests (`traces:`, lineage L3b), the request
 /// gets a run of its own, whose first event names the route.
+///
+/// `args` are what the request passes its handler: with the route and
+/// the person, they are the request an approval holds, so the same request
+/// asked again while its approval waits joins it.
 pub(super) fn request_runtime(
     state: &ServeState,
     enforced: Option<&EnforcedRouteActor>,
     policy: Option<&corvid_ast::ApprovalSpec>,
     label: String,
+    args: &[Value],
 ) -> Runtime {
-    let runtime = approval_runtime(state, enforced, policy, label.clone());
+    let runtime = approval_runtime(state, enforced, policy, label.clone(), args);
     let Some(traces) = &state.request_traces else { return runtime };
     let runtime = runtime.with_tracer(traces.open_run());
     let (method, route) = label.split_once(' ').unwrap_or(("", label.as_str()));
@@ -252,11 +258,20 @@ pub(super) fn with_run_header(state: &ServeState, runtime: &Runtime, mut respons
     response
 }
 
+/// The request an approval holds, as one text: the route or action, the
+/// person, and the input as sent, each argument in its lossless encoding.
+/// Two requests are the same request exactly when these texts are equal.
+fn request_identity(label: &str, enforced: &EnforcedRouteActor, args: &[Value]) -> String {
+    let input: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
+    serde_json::json!({ "call": label, "person": enforced.actor.id, "input": input }).to_string()
+}
+
 fn approval_runtime(
     state: &ServeState,
     enforced: Option<&EnforcedRouteActor>,
     policy: Option<&corvid_ast::ApprovalSpec>,
     label: String,
+    args: &[Value],
 ) -> Runtime {
     match (enforced, policy) {
         (Some(enforced), Some(policy)) => state.runtime.with_approver(Arc::new(QueueApprover::new(
@@ -266,7 +281,7 @@ fn approval_runtime(
                 tenant_id: enforced.actor.tenant_id.clone(),
             },
             ApprovalQueuePolicy {
-                route: label,
+                route: label.clone(),
                 required_role: policy.role.clone(),
                 risk_level: policy.risk.clone(),
                 data_class: policy.data.clone(),
@@ -274,7 +289,7 @@ fn approval_runtime(
                 max_cost_usd: policy.max_cost_usd,
                 irreversible: policy.irreversible,
             },
-        ))),
+        ).for_request(request_identity(&label, enforced, args)))),
         _ => state.runtime.clone(),
     }
 }

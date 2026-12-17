@@ -96,6 +96,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare string_char_len: {e}"), Span::new(0, 0))
         })?;
 
+    let text_is_blank_id = module
+        .declare_function(TEXT_IS_BLANK_SYMBOL, Linkage::Import, &char_len_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare text_is_blank: {e}"), Span::new(0, 0)))?;
+
     let mut substring_sig = char_len_sig.clone();
     substring_sig.params.extend([AbiParam::new(I64), AbiParam::new(I64)]);
     let mut declare_string_method = |name: &str, sig: &cranelift_codegen::ir::Signature| {
@@ -1167,6 +1171,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         json_encode_recorded,
         string_char_len: string_char_len_id,
         string_char_at: string_char_at_id,
+        text_is_blank: text_is_blank_id,
         alloc_typed: alloc_typed_id,
         list_destroy: list_destroy_id,
         list_trace: list_trace_id,

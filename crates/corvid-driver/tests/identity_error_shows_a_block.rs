@@ -33,6 +33,10 @@ fn the_errors_that_ask_for_an_identity_block_show_one() {
         let help = error.hint.as_deref().unwrap_or_default();
         assert!(help.contains(SMALLEST_IDENTITY_BLOCK), "{code}: {help}");
         assert!(help.contains("identity people:") && help.contains("corvid serve --dev-sign-in"), "{code}: {help}");
+        // A tester wrote `provider google` in a program that never uses
+        // Google, and was not told the provider is left alone on their own
+        // computer.
+        assert!(help.contains("the provider the block names is never contacted"), "{code}: {help}");
     }
 }
 
