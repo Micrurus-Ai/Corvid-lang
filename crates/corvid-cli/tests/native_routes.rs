@@ -840,6 +840,9 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
     let (status, _, _, body) = sign_in_request(&built_addr, "GET", "/auth/session", &ana);
     assert_eq!(status, 200);
     assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["actor"]["id"], "ana");
+    // The session names the person's roles, so a page can show or hide
+    // what they may do (readiness 156); both servers answer it alike, above.
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["actor"]["roles"], serde_json::json!(["editor"]));
 
     // Signing in starts at the provider, with this server's callback and a
     // state the store keeps for it.
