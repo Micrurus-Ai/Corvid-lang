@@ -117,6 +117,7 @@ mod refinement_hold;
 mod strings;
 mod table_exports;
 mod text;
+mod text_rule;
 mod time;
 mod tokio_handle;
 mod tool_iter;

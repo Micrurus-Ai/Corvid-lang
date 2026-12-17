@@ -265,3 +265,64 @@ fn a_plain_choice_is_read_from_its_name_and_a_choice_with_data_is_not() {
     let (accepted, _) = read(json!({"variant": "Wait"}), 21);
     assert!(accepted.is_ok(), "{accepted:?}");
 }
+
+fn run_every(json: J, ty: &Type) -> (Result<u32, JsonDecodeError>, Counting) {
+    let types = types();
+    let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
+    let mut builder = Counting::default();
+    let result = decode_every_refusal(&json, ty, &by_id, UnknownFields::Reject, &mut builder);
+    (result, builder)
+}
+
+const LINE: Type = Type::Struct(DefId(1));
+
+/// Every refused field of a record is reported, in field order, and every
+/// value built for the refused record is released (readiness 166 and 168).
+#[test]
+fn every_refused_field_is_reported_and_nothing_built_is_kept() {
+    let (result, builder) = run_every(json!({ "sku": 7, "quantity": 500, "colour": "red" }), &LINE);
+    let error = result.expect_err("three refusals");
+    let paths: Vec<&str> = error.refusals().map(|refused| refused.path.as_str()).collect();
+    assert_eq!(paths, ["colour", "sku", "quantity"], "{error:?}");
+    assert!(builder.live.is_empty(), "every value built is released: {:?}", builder.live);
+
+    let refused = error.refused_json();
+    assert_eq!(refused[1], json!({ "path": "sku", "message": "must be String", "found": "a number", "rule": "String" }));
+    assert_eq!(refused[2]["rule"], "between(1, 99)", "{refused}");
+    assert_eq!(refused[2]["found"], "500", "{refused}");
+
+    // A field that is missing is required, and found as nothing.
+    let (missing, _) = run_every(json!({ "sku": "A-1" }), &LINE);
+    assert_eq!(missing.unwrap_err().refused_json()[0], json!({ "path": "quantity", "message": "is required", "found": "nothing", "rule": "Int" }));
+}
+
+/// Refusals inside a nested record join the outer record's, by path, and
+/// the decode that stops at the first is unchanged.
+#[test]
+fn nested_refusals_join_and_the_first_refusal_decode_is_unchanged() {
+    let order = json!({ "id": "x", "lines": [{ "sku": "A", "quantity": 0 }], "tags": {}, "note": null });
+    let (every, builder) = run_every(order.clone(), &ORDER);
+    let every = every.unwrap_err();
+    let paths: Vec<&str> = every.refusals().map(|refused| refused.path.as_str()).collect();
+    assert_eq!(paths, ["id", "lines[0].quantity"], "{every:?}");
+    assert!(builder.live.is_empty(), "{:?}", builder.live);
+
+    let (first, builder) = run(order, &ORDER);
+    let first = first.unwrap_err();
+    assert_eq!((first.path.as_str(), first.also.len()), ("id", 0), "{first:?}");
+    assert!(builder.live.is_empty());
+}
+
+/// Past MOST_REFUSED the decode stops reading, and says so.
+#[test]
+fn the_decode_stops_at_the_most_refusals_it_reports() {
+    let mut body = serde_json::Map::new();
+    for at in 0..(crate::MOST_REFUSED + 30) {
+        body.insert(format!("extra_{at:03}"), json!(1));
+    }
+    let (result, builder) = run_every(J::Object(body), &LINE);
+    let error = result.unwrap_err();
+    assert_eq!(error.refusals().count(), crate::MOST_REFUSED);
+    assert!(error.stopped_at_most);
+    assert!(builder.live.is_empty());
+}

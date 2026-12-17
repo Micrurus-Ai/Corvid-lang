@@ -15,6 +15,9 @@ pub(in crate::lowering) const STRING_EQ_SYMBOL: &str = "corvid_string_eq";
 pub(in crate::lowering) const STRING_CMP_SYMBOL: &str = "corvid_string_cmp";
 pub(in crate::lowering) const STRING_CHAR_LEN_SYMBOL: &str = "corvid_string_char_len";
 pub(in crate::lowering) const STRING_CHAR_AT_SYMBOL: &str = "corvid_string_char_at";
+/// `long long corvid_text_is_blank(void* s)`: 1 when the text holds no
+/// character that is not white space, the rule `not_blank` refuses.
+pub(in crate::lowering) const TEXT_IS_BLANK_SYMBOL: &str = "corvid_text_is_blank";
 
 /// `void* corvid_alloc_typed(long long payload_bytes, const corvid_typeinfo* ti)`
 /// — heap-allocate an N-byte payload behind a 16-byte typed header.

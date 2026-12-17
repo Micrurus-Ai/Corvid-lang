@@ -547,10 +547,11 @@ fn a_browser_form_carries_its_token_in_a_field_and_returns_to_its_page() {
 
     let no_token = raw_request(app.port, "/actions/archive", "card=3&corvid_csrf=", &browser("http://localhost/board"));
     assert!(no_token.starts_with("HTTP/1.1 403"), "an empty field fails closed: {no_token}");
-    assert!(no_token.contains("archive did not run") && no_token.contains("href=\"/board\""), "a page with a way back: {no_token}");
+    assert!(no_token.contains("Archive did not run") && no_token.contains("href=\"/board\""), "a page with a way back: {no_token}");
 
     let refused = raw_request(app.port, "/actions/archive", &format!("card=three&corvid_csrf={csrf}"), &browser("http://localhost/board"));
-    assert!(refused.starts_with("HTTP/1.1 400") && refused.contains("card"), "the page names the refused field: {refused}");
+    assert!(refused.starts_with("HTTP/1.1 400") && refused.contains("<p>Card"), "the page names the refused field as its form labels it: {refused}");
+    assert!(refused.contains("Archive: one thing to fix"), "{refused}");
 
     // A form that does not ask for a page gets the action's own answer.
     let (status, body) = request(app.port, "POST", "/actions/archive", "application/x-www-form-urlencoded", &format!("card=3&corvid_csrf={csrf}"), &cookie)
