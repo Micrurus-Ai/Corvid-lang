@@ -355,6 +355,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     let answer_content_type = parts.headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_string);
     let asked = serde_json::json!({{
         "method": method,
+        "path": path,
         "accept": accept,
         "content_type": content_type,
         "referer": referer,
