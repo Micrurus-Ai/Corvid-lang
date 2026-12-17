@@ -101,6 +101,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let handler_not_started_detail = format!("{:?}", handler_not_started().detail);
     let (timeout_before, timeout_after) = (format!("{:?}", TIMEOUT_DETAIL[0]), format!("{:?}", TIMEOUT_DETAIL[1]));
     let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
+    let actions_path = format!("{:?}", corvid_types::action_input::ACTIONS_PATH);
     // What the route runner tells the server, from the runtime that says it.
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
     let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
@@ -209,6 +210,8 @@ const HANDLER_TIMEOUT_DETAIL: [&str; 2] = [{timeout_before}, {timeout_after}];
 // The largest body either Corvid server reads
 // (`corvid_driver::request_limits`).
 const MAX_REQUEST_BYTES: usize = {body_limit};
+// Where an action is served (`corvid_types::action_input::ACTIONS_PATH`).
+const ACTIONS_PATH: &str = {actions_path};
 // Mirrors `corvid-runtime::auth::csrf` (the canonical
 // implementation + adversarial tests live there). Inlined here
 // so the rendered server stays standalone; the `build_server`
@@ -330,6 +333,38 @@ struct AnsweredAction {{
     returned_error: bool,
 }}
 
+/// Read a request's body to keep, no further than one byte past the
+/// largest body this server reads, and hand the request on with the same
+/// bytes in the same order. A body past that limit, or one that fails to
+/// arrive, is not kept, and the route answers it as it would have.
+async fn keep_body(request: Request<axum::body::Body>) -> (Request<axum::body::Body>, Option<String>) {{
+    use tokio_stream::StreamExt;
+    let (parts, body) = request.into_parts();
+    let mut stream = body.into_data_stream();
+    let mut read: Vec<axum::body::Bytes> = Vec::new();
+    let mut length = 0;
+    let mut whole = false;
+    while length <= MAX_REQUEST_BYTES {{
+        match stream.next().await {{
+            Some(Ok(chunk)) => {{
+                length += chunk.len();
+                read.push(chunk);
+            }}
+            Some(Err(error)) => {{
+                let rest = tokio_stream::iter(read.into_iter().map(Ok).chain(std::iter::once(Err(error))));
+                return (Request::from_parts(parts, axum::body::Body::from_stream(rest)), None);
+            }}
+            None => {{
+                whole = true;
+                break;
+            }}
+        }}
+    }}
+    let kept = whole.then(|| String::from_utf8(read.concat()).ok()).flatten();
+    let body = tokio_stream::iter(read.into_iter().map(Ok::<_, axum::Error>)).chain(stream);
+    (Request::from_parts(parts, axum::body::Body::from_stream(body)), kept)
+}}
+
 /// A browser's answer as the runner prints it
 /// (`corvid_runtime::browser_answers::BrowserAnswer`).
 #[derive(serde::Deserialize)]
@@ -366,6 +401,14 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         }};
         (request.method().as_str().to_string(), request.uri().path().to_string(), first("accept"), first("content-type"), only("referer"), only("host"))
     }};
+    // A browser's form posted to an action is kept, so a refused one can be
+    // drawn again holding what was typed, as `corvid serve` draws it.
+    let is_form = content_type.as_deref().is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
+    let (request, posted) = if method == "POST" && path.starts_with(ACTIONS_PATH) && is_form {{
+        keep_body(request).await
+    }} else {{
+        (request, None)
+    }};
     let response = next.run(request).await;
     let status = response.status().as_u16();
     let action = response.extensions().get::<AnsweredAction>().cloned();
@@ -390,6 +433,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         "body": String::from_utf8_lossy(&bytes),
         "action": action.as_ref().map(|action| action.name.as_str()),
         "returned_error": action.as_ref().is_some_and(|action| action.returned_error),
+        "posted": posted,
     }});
     let payload = format!("{{asked}}\n").into_bytes();
     let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), Run::Browser(payload))).await {{

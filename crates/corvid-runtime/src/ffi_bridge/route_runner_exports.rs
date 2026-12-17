@@ -78,6 +78,11 @@ pub(super) struct RouteTable {
 }
 
 impl RouteTable {
+    /// The action called `name`, when the program has one.
+    pub(super) fn action(&self, name: &str) -> Option<&super::action_endpoint_exports::ActionEntry> {
+        self.routes.iter().filter_map(|entry| entry.action.as_ref()).find(|action| action.name() == name)
+    }
+
     /// The permissions the action called `name` names in `requires`: none
     /// when it names none, or when the program has no such action.
     pub(super) fn action_permissions(&self, name: &str) -> &[String] {
