@@ -7,7 +7,7 @@
 use corvid_driver::{compile_to_ir_with_config_at_path, run_ir_with_runtime, Runtime, Value};
 use std::path::Path;
 
-const COLORS: &str = "public type Color:\n    | Red\n    | Blue\n    | Shade(n: Int)\n\npublic fn blue() -> Color:\n    return Blue\n\npublic fn shade(n: Int) -> Color:\n    return Shade(n)\n";
+const COLORS: &str = "public type Color:\n    | Red\n    | Blue\n    | Shade(n: Int)\n\npublic calc blue() -> Color:\n    return Blue\n\npublic calc shade(n: Int) -> Color:\n    return Shade(n)\n";
 
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -40,7 +40,7 @@ async fn text(dir: &Path, main: &str) -> String {
 #[tokio::test]
 async fn a_unit_variant_of_an_imported_type_tests_for_that_variant() {
     let dir = project();
-    let main = "import \"./lib\" use Color, shade, blue\n\nfn name(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        _ -> \"other\"\n\nagent main() -> String:\n    return name(blue()) + \",\" + name(shade(4)) + \",\" + name(Red)\n";
+    let main = "import \"./lib\" use Color, shade, blue\n\ncalc name(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        _ -> \"other\"\n\nagent main() -> String:\n    return name(blue()) + \",\" + name(shade(4)) + \",\" + name(Red)\n";
     assert_eq!(text(dir.path(), main).await, "other,other,red");
 }
 
@@ -49,7 +49,7 @@ async fn a_unit_variant_of_an_imported_type_tests_for_that_variant() {
 #[tokio::test]
 async fn imported_variants_are_built_and_matched_with_their_payload() {
     let dir = project();
-    let main = "import \"./lib\" use Color\n\nfn describe(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        Blue -> \"blue\"\n        Shade(n) -> \"shade \" + n.to_string()\n\nagent main() -> String:\n    return describe(Shade(3)) + \",\" + describe(Blue) + \",\" + describe(Red)\n";
+    let main = "import \"./lib\" use Color\n\ncalc describe(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        Blue -> \"blue\"\n        Shade(n) -> \"shade \" + n.to_string()\n\nagent main() -> String:\n    return describe(Shade(3)) + \",\" + describe(Blue) + \",\" + describe(Red)\n";
     assert_eq!(text(dir.path(), main).await, "shade 3,blue,red");
 }
 
@@ -58,7 +58,7 @@ async fn imported_variants_are_built_and_matched_with_their_payload() {
 #[test]
 fn a_match_over_an_imported_type_must_cover_its_variants() {
     let dir = project();
-    let main = "import \"./lib\" use Color\n\nfn describe(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        Shade(n) -> \"shade\"\n\nagent main() -> String:\n    return describe(Red)\n";
+    let main = "import \"./lib\" use Color\n\ncalc describe(c: Color) -> String:\n    return match c:\n        Red -> \"red\"\n        Shade(n) -> \"shade\"\n\nagent main() -> String:\n    return describe(Red)\n";
     let found = errors(dir.path(), main);
     assert!(found.iter().any(|e| e.contains("Blue")), "the missing variant is named: {found:#?}");
 }
@@ -72,7 +72,7 @@ fn an_imported_variant_checks_its_payload() {
     assert!(!errors(dir.path(), wrong_type).is_empty(), "a String is not the Int `Shade` carries");
     let wrong_count = "import \"./lib\" use Color\n\nagent main() -> Color:\n    return Shade(1, 2)\n";
     assert!(!errors(dir.path(), wrong_count).is_empty(), "`Shade` carries one value");
-    let misspelled = "import \"./lib\" use Color\n\nfn f(c: Color) -> Int:\n    return match c:\n        Redd -> 1\n        _ -> 0\n\nagent main() -> Int:\n    return f(Red)\n";
+    let misspelled = "import \"./lib\" use Color\n\ncalc f(c: Color) -> Int:\n    return match c:\n        Redd -> 1\n        _ -> 0\n\nagent main() -> Int:\n    return f(Red)\n";
     let found = errors(dir.path(), misspelled);
     assert!(found.iter().any(|e| e.starts_with("[E0328]") && e.contains("did you mean `Red`?")), "{found:#?}");
 }
@@ -81,7 +81,7 @@ fn an_imported_variant_checks_its_payload() {
 #[tokio::test]
 async fn renaming_the_type_keeps_its_variants() {
     let dir = project();
-    let main = "import \"./lib\" use Color as Hue\n\nfn warm(c: Hue) -> String:\n    return match c:\n        Red -> \"warm\"\n        _ -> \"cool\"\n\nagent main() -> String:\n    return warm(Red) + \",\" + warm(Blue)\n";
+    let main = "import \"./lib\" use Color as Hue\n\ncalc warm(c: Hue) -> String:\n    return match c:\n        Red -> \"warm\"\n        _ -> \"cool\"\n\nagent main() -> String:\n    return warm(Red) + \",\" + warm(Blue)\n";
     assert_eq!(text(dir.path(), main).await, "warm,cool");
 }
 
@@ -106,7 +106,7 @@ async fn a_module_that_imports_the_type_has_its_variants() {
     let dir = project();
     std::fs::write(
         dir.path().join("paint.cor"),
-        "import \"./lib\" use Color\n\npublic fn darker(c: Color) -> Color:\n    return match c:\n        Shade(n) -> Shade(n + 1)\n        _ -> Shade(1)\n\npublic fn depth(c: Color) -> Int:\n    return match c:\n        Shade(n) -> n\n        Red -> 0\n        Blue -> 0\n",
+        "import \"./lib\" use Color\n\npublic calc darker(c: Color) -> Color:\n    return match c:\n        Shade(n) -> Shade(n + 1)\n        _ -> Shade(1)\n\npublic calc depth(c: Color) -> Int:\n    return match c:\n        Shade(n) -> n\n        Red -> 0\n        Blue -> 0\n",
     )
     .unwrap();
     let main = "import \"./lib\" use Color\nimport \"./paint\" use darker, depth\n\nagent main() -> String:\n    return depth(darker(Shade(4))).to_string() + \",\" + depth(darker(Red)).to_string()\n";
