@@ -277,7 +277,12 @@ impl Lifter<'_> {
                         _ => return,
                     };
                     let span = expr.span;
-                    if let Some((params, body)) = crate::list_transform_loop::written_out(*kind, &receiver.ty, start, &function.ty, &expr.ty, span) {
+                    // A lambda that captures nothing is written into the loop.
+                    let inline = match &function.kind {
+                        IrExprKind::Lambda { params, body } if free_locals(function).is_empty() => Some((params.as_slice(), body.as_ref())),
+                        _ => None,
+                    };
+                    if let Some((params, body)) = crate::list_transform_loop::written_out(*kind, &receiver.ty, start, &function.ty, &expr.ty, inline, span) {
                         let mut given = vec![std::mem::replace(receiver.as_mut(), nothing(span))];
                         given.append(args);
                         let ty = expr.ty.clone();

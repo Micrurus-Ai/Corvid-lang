@@ -14,17 +14,27 @@
 //! as the interpreter's does (`items = list.iter_cloned()`), so a function
 //! that adds to the list it is mapping sees the list as it was. The loop
 //! takes no copy of its own on top of that one.
+//!
+//! A lambda that captures nothing is written into the loop: its parameters
+//! are bound to the item (and `fold`'s running value) and its body stands
+//! where the call would be, so no call is made per item. Any other function
+//! is called through the value passed.
 
 use corvid_ast::{Span, UnaryOp};
-use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrLiteral, IrParam, IrStmt};
+use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrLambdaParam, IrLiteral, IrParam, IrStmt};
 use corvid_resolve::LocalId;
 use corvid_types::{BuiltinMethodKind, Type};
 
-const LIST: LocalId = LocalId(0);
-const FUNCTION: LocalId = LocalId(1);
-const START: LocalId = LocalId(2);
-const ITEM: LocalId = LocalId(4);
-const RESULT: LocalId = LocalId(5);
+// The loop's own locals are numbered high, clear of the locals a lambda
+// written into it brings (`resolve` numbers those from zero), and with
+// room above them for the locals later passes add (`dup_drop` numbers its
+// own from the highest in use).
+const BASE: u32 = 1 << 30;
+const LIST: LocalId = LocalId(BASE);
+const FUNCTION: LocalId = LocalId(BASE + 1);
+const START: LocalId = LocalId(BASE + 2);
+const ITEM: LocalId = LocalId(BASE + 3);
+const RESULT: LocalId = LocalId(BASE + 4);
 
 /// The parameters and body of the function that runs `kind` on a list of
 /// `receiver`'s type with a function of `function`'s type, giving
@@ -33,18 +43,49 @@ const RESULT: LocalId = LocalId(5);
 ///
 /// The parameters are the list, then `fold`'s starting value, then the
 /// function: the order the method's own receiver and arguments come in.
-pub(crate) fn written_out(kind: BuiltinMethodKind, receiver: &Type, start: Option<&Type>, function: &Type, result: &Type, span: Span) -> Option<(Vec<IrParam>, IrBlock)> {
+/// `inline` is the lambda passed, when it captures nothing: its parameters
+/// and body, written into the loop in place of the call.
+pub(crate) fn written_out(
+    kind: BuiltinMethodKind,
+    receiver: &Type,
+    start: Option<&Type>,
+    function: &Type,
+    result: &Type,
+    inline: Option<(&[IrLambdaParam], &IrExpr)>,
+    span: Span,
+) -> Option<(Vec<IrParam>, IrBlock)> {
     let Type::List(element) = receiver else { return None };
-    let Type::Function { ret, .. } = function else { return None };
+    let Type::Function { params: takes, ret, .. } = function else { return None };
     if !crate::native_function_type(function, crate::NativeTypeQuestion::Lowering) {
         return None;
     }
     let local = |id: LocalId, name: &str, ty: &Type| IrExpr { kind: IrExprKind::Local { local_id: id, name: name.to_string() }, ty: ty.clone(), span };
     let param = |id: LocalId, name: &str, ty: &Type| IrParam { name: name.to_string(), local_id: id, ty: ty.clone(), refinement: None, span };
-    let call = |args: Vec<IrExpr>| IrExpr {
-        kind: IrExprKind::Call { kind: IrCallKind::ClosureLocal { local_id: FUNCTION, signature: function.clone() }, callee_name: "function".to_string(), args },
-        ty: (**ret).clone(),
-        span,
+    let inline = inline.filter(|(params, _)| params.len() == takes.len());
+    // The function applied to `args`, then `then` built from its value: a
+    // lambda written in binds its parameters first; any other is called.
+    let applied = |args: Vec<IrExpr>, then: &dyn Fn(IrExpr) -> IrStmt| -> Vec<IrStmt> {
+        let (mut stmts, value) = match inline {
+            Some((params, body)) => {
+                let bind = params
+                    .iter()
+                    .zip(args)
+                    .zip(takes.iter())
+                    .map(|((param, value), ty)| IrStmt::Let { local_id: param.local_id, name: param.name.clone(), ty: ty.clone(), value, span })
+                    .collect();
+                (bind, body.clone())
+            }
+            None => (
+                Vec::new(),
+                IrExpr {
+                    kind: IrExprKind::Call { kind: IrCallKind::ClosureLocal { local_id: FUNCTION, signature: function.clone() }, callee_name: "function".to_string(), args },
+                    ty: (**ret).clone(),
+                    span,
+                },
+            ),
+        };
+        stmts.push(then(value));
+        stmts
     };
     let empty = |ty: &Type| IrExpr { kind: IrExprKind::List { items: Vec::new() }, ty: ty.clone(), span };
     let truth = |value: bool| IrExpr { kind: IrExprKind::Literal(IrLiteral::Bool(value)), ty: Type::Bool, span };
@@ -64,26 +105,33 @@ pub(crate) fn written_out(kind: BuiltinMethodKind, receiver: &Type, start: Optio
 
     let mut params = vec![param(LIST, "list", receiver)];
     let body = match kind {
-        BuiltinMethodKind::ListMap => vec![begin(result, empty(result)), each(vec![add(result, call(vec![item()]))]), give(local(RESULT, "result", result))],
+        BuiltinMethodKind::ListMap => vec![
+            begin(result, empty(result)),
+            each(applied(vec![item()], &|value| add(result, value))),
+            give(local(RESULT, "result", result)),
+        ],
         BuiltinMethodKind::ListFilter => vec![
             begin(result, empty(result)),
-            each(vec![IrStmt::If { cond: call(vec![item()]), then_block: block(vec![add(result, item())]), else_block: None, span }]),
+            each(applied(vec![item()], &|kept| IrStmt::If { cond: kept, then_block: block(vec![add(result, item())]), else_block: None, span })),
             give(local(RESULT, "result", result)),
         ],
         BuiltinMethodKind::ListAny => vec![
-            each(vec![IrStmt::If { cond: call(vec![item()]), then_block: block(vec![give(truth(true))]), else_block: None, span }]),
+            each(applied(vec![item()], &|found| IrStmt::If { cond: found, then_block: block(vec![give(truth(true))]), else_block: None, span })),
             give(truth(false)),
         ],
-        BuiltinMethodKind::ListAll => {
-            let refused = IrExpr { kind: IrExprKind::UnOp { op: UnaryOp::Not, operand: Box::new(call(vec![item()])) }, ty: Type::Bool, span };
-            vec![each(vec![IrStmt::If { cond: refused, then_block: block(vec![give(truth(false))]), else_block: None, span }]), give(truth(true))]
-        }
+        BuiltinMethodKind::ListAll => vec![
+            each(applied(vec![item()], &|held| {
+                let refused = IrExpr { kind: IrExprKind::UnOp { op: UnaryOp::Not, operand: Box::new(held) }, ty: Type::Bool, span };
+                IrStmt::If { cond: refused, then_block: block(vec![give(truth(false))]), else_block: None, span }
+            })),
+            give(truth(true)),
+        ],
         BuiltinMethodKind::ListFold => {
             let start = start?;
             params.push(param(START, "start", start));
             vec![
-                    begin(result, local(START, "start", start)),
-                each(vec![begin(result, call(vec![local(RESULT, "result", result), item()]))]),
+                begin(result, local(START, "start", start)),
+                each(applied(vec![local(RESULT, "result", result), item()], &|next| begin(result, next))),
                 give(local(RESULT, "result", result)),
             ]
         }
