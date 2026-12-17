@@ -306,15 +306,9 @@ fn control(
     Ok(())
 }
 
-/// A field's name as a person reads it: `due_date` is "Due date".
-fn readable_label(field: &str) -> String {
-    let words = field.replace('_', " ");
-    let mut letters = words.chars();
-    match letters.next() {
-        Some(first) => first.to_uppercase().chain(letters).collect(),
-        None => words,
-    }
-}
+// A field's name as a person reads it: `due_date` is "Due date". The one
+// rule, shared with the pages about an action.
+use corvid_runtime::readable_label::readable_label;
 
 /// A `Decimal` control: a numeric keypad on a phone, and digits with an
 /// optional point.

@@ -124,6 +124,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub json_encode_recorded: FuncId,
     pub string_char_len: FuncId,
     pub string_char_at: FuncId,
+    /// `corvid_text_is_blank`: whether text breaks `not_blank`.
+    pub text_is_blank: FuncId,
     /// Single typed allocator replaces the older
     /// `alloc`/`alloc_with_destructor` pair. Signature:
     /// `(size: i64, typeinfo_ptr: i64) -> i64`.

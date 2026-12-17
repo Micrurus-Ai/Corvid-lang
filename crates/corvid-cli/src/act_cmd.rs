@@ -105,6 +105,10 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                     eprintln!("error: {detail}");
                     return Ok(1);
                 }
+                Err(TextInputRefusal::RuleRefused(body)) => {
+                    eprintln!("error: {}", body["detail"].as_str().unwrap_or("a value was refused"));
+                    return Ok(1);
+                }
             }
         }
     };

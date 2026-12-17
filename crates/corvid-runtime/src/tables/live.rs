@@ -88,12 +88,26 @@ pub struct LiveRow {
     pub row: J,
 }
 
+/// A row's key as live subscriptions, a commit and a change log name it:
+/// the key fields' public JSON, in key order, as compact array text. The
+/// one definition; every tier names a row by it.
+pub fn live_key_text(key_values: Vec<J>) -> String {
+    J::Array(key_values).to_string()
+}
+
+/// [`live_key_text`] of a row given as its public JSON object, or `None`
+/// when the object lacks a key field.
+pub fn live_key_of(row: &J, keys: &[String]) -> Option<String> {
+    let object = row.as_object()?;
+    Some(live_key_text(keys.iter().map(|k| object.get(k).cloned()).collect::<Option<Vec<_>>>()?))
+}
+
 impl LiveRow {
     /// A row from its public JSON object, keyed by the table's `keys`.
     /// `None` when the object lacks a key or a whole-number revision.
     pub fn from_json(row: J, keys: &[String]) -> Option<Self> {
         let object = row.as_object()?;
-        let key = J::Array(keys.iter().map(|k| object.get(k).cloned()).collect::<Option<Vec<_>>>()?).to_string();
+        let key = live_key_of(&row, keys)?;
         let revision = object.get(corvid_ast::TableDecl::REVISION_FIELD)?.as_i64()?;
         Some(Self { key, revision, row })
     }
