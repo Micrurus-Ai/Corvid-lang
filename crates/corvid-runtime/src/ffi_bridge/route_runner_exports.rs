@@ -308,7 +308,7 @@ fn check_tables(table: &RouteTable) -> ! {
     let state = super::bridge();
     let runtime = state.corvid_runtime();
     let tables = table.checked_tables.clone();
-    let found = state.tokio_handle().block_on(async move { TablePresence::of_tables(&runtime, &tables).await });
+    let found = super::wait(&state.tokio_handle(), async move { TablePresence::of_tables(&runtime, &tables).await });
     for warning in found.warnings() {
         eprintln!("{warning}");
     }
