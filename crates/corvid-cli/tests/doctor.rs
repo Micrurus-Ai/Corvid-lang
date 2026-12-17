@@ -41,6 +41,11 @@ fn doctor_says_first_run_is_ready_with_nothing_configured() {
     assert!(out.status.success(), "{stdout}");
     assert!(stdout.contains("OK ready:"), "{stdout}");
     assert!(stdout.contains("needs no account or key"), "{stdout}");
+    // An optional tool says what it is for whether it is installed or not:
+    // "OK Rust toolchain" alone read as Corvid needing Rust (readiness 191).
+    for line in stdout.lines().filter(|line| line.contains("Rust toolchain") || line.contains("Ollama")) {
+        assert!(line.contains("needed only"), "an optional tool says it is optional: {line}");
+    }
     assert!(!stdout.contains("XX"), "{stdout}");
     assert!(
         stdout.contains("not set, defaults apply: CORVID_PORT"),
