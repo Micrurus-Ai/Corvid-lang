@@ -227,3 +227,25 @@ agent page() -> String:
     );
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// A form holds a value as the text the server reads back, the value's
+/// public JSON as request text. A whole `Float` keeps its point, as
+/// Corvid writes a `Float` everywhere else.
+#[tokio::test]
+async fn a_whole_float_in_a_form_keeps_its_point() {
+    let html = rendered(
+        r#"
+type Weigh:
+    grams: Float
+
+action weigh(weigh: Weigh) -> Float requires permission("board.edit"):
+    return weigh.grams
+
+agent page() -> String:
+    return form_for(weigh, Weigh(2.0), "Weigh") + button_for(weigh, Weigh(0.5), "Half")
+"#,
+    )
+    .await;
+    assert!(html.contains(r#"<input required type="number" step="any" name="grams" value="2.0">"#), "{html}");
+    assert!(html.contains(r#"<input type="hidden" name="grams" value="0.5">"#), "{html}");
+}

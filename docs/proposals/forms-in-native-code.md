@@ -67,7 +67,7 @@ Each returns a `String`. A refusal, such as an empty path part in `address_for`,
 
 ## Slices
 
-1. **Move the drawing**, after #800 is on main, since #800 changes the drawing this moves. `corvid-runtime::browser_forms` draws from public JSON and types. The interpreter calls it. The HTML is byte-for-byte what it was, held by the existing form tests (`text_that_is_not_blank`, the blank-forms tests, `std:ui` and serve tests). This is a pure move plus the JSON-to-text change, with no change to any answer.
+1. **Move the drawing** (done 2026-12-17; one answer changed, a whole `Float` now reads `2.0`, see the dev-log), after #800 is on main, since #800 changes the drawing this moves. `corvid-runtime::browser_forms` draws from public JSON and types. The interpreter calls it. The HTML is byte-for-byte what it was, held by the existing form tests (`text_that_is_not_blank`, the blank-forms tests, `std:ui` and serve tests). This is a pure move plus the JSON-to-text change, with no change to any answer.
 2. **Native calls.** The entry points above, their lowering, and lifting the `native_ability` refusal. A test runs each builtin on the interpreter and as a built binary and compares the HTML.
 3. **A built server's forms.** A both-servers case posts a form drawn by each server. "An action's form it refuses" moves back into the alike list of `native_routes`.
 

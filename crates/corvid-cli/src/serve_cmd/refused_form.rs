@@ -66,7 +66,7 @@ pub(super) fn page(
     let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|declared| (declared.id, declared)).collect();
     // The form `form_for` draws: the record's fields when the action takes
     // one record, otherwise one field per parameter.
-    let fields: Vec<corvid_vm::FormField<'_>> = match &endpoint.whole_input {
+    let fields: Vec<corvid_runtime::browser_forms::FormField<'_>> = match &endpoint.whole_input {
         Some(record) => {
             let id = match record {
                 Type::Struct(id) => id,
@@ -77,13 +77,13 @@ pub(super) fn page(
                 .get(id)?
                 .fields
                 .iter()
-                .map(|field| corvid_vm::FormField { name: &field.name, ty: &field.ty, rule: field.refinement.as_ref() })
+                .map(|field| corvid_runtime::browser_forms::FormField { name: &field.name, ty: &field.ty, rule: field.refinement.as_ref() })
                 .collect()
         }
-        None => endpoint.params.iter().map(|(name, ty)| corvid_vm::FormField { name, ty, rule: None }).collect(),
+        None => endpoint.params.iter().map(|(name, ty)| corvid_runtime::browser_forms::FormField { name, ty, rule: None }).collect(),
     };
     let label = corvid_runtime::readable_label::readable_label(&endpoint.name);
-    let form = corvid_vm::refused_action_form(&endpoint.path, &fields, &given, &refused, &label, &types_by_id)?;
+    let form = corvid_runtime::browser_forms::refused_action_form(&endpoint.path, &fields, &given, &refused, &label, &types_by_id)?;
     Some(browser_answers::refused_form_page(&endpoint.name, &form, &refused, back))
 }
 
