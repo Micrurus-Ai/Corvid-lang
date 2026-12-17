@@ -162,6 +162,22 @@ All of it is in `crates/corvid-vm/src/interp/tables.rs` today, tied to the inter
 - **Runtime entry points**, each taking the table's or query's number, the lent value with its type plan, and returning a counted value: `corvid_table_get`, `corvid_table_insert`, `corvid_table_add`, `corvid_table_save`, `corvid_table_delete`, `corvid_table_query`, `corvid_table_aggregate`, `corvid_atomic_begin`, `corvid_atomic_commit`, `corvid_atomic_rollback`.
 - **In the code generator:** lowering of `IrExprKind::TableOp`, `IrExprKind::TableQuery` and the atomic statement to those calls, and `native_ability.rs` no longer refusing them, except the three narrowings above, each with its own sentence.
 
+### The entry points, as agreed (2026-12-16 and 17)
+
+Settled with the session that owns native code, modelled on `corvid_runtime_call`, which the code generator already lowers, so no new conversion is written.
+
+- **`corvid_register_tables(tables)`**, once at start: a JSON array of `DeclaredTable`, written by the compiler from `DeclaredTable::from_ir`. A table's number is its place in that array; the code generator decides the order.
+- **`corvid_table_get(table, args, arg_count, plan, plan_len, typeinfos, payload) -> i64`**, and the same shape for `insert`, `add`, `save` and `delete` as they are built:
+  - `get`: one public-JSON text per key field, in declaration order.
+  - `add`: one text per argument, in the call's order; the runtime takes the field names from `DeclaredTable` (the row's fields in declaration order without the numbered key). The order is fixed when the program is compiled, and the `DeclaredTable` in the same binary is the same declaration, so a column cannot shift.
+  - `insert`, `save`, `delete`: one text, the row's public JSON object, by field name.
+  - The answer is the operation's result type as the checker gave it (`Option<Book>`, `Result<Book, Conflict<Book>>`), built as public JSON and decoded into the plan as a tool's answer is. The value written to `payload` holds one reference, the caller's.
+  - First, if a failure is already held in the statement, nothing runs and `payload` is zero. A database failure is carried as a failed tool call is, named `table:<Table>.<op>`.
+- **An internal compiler error, never a failure a program can catch:** a table number no table has, or an operation before registration.
+- **Refused by name, by the compiler** (`corvid_ir::table_not_native`, the rule): a grounded table, and a column holding a `Secret`, an `Embedding` or a `Grounded` value anywhere inside it. `corvid_register_tables` refuses what it can see of the same as an internal compiler error: a grounded table, a sealed column and an embedding. A built program carries no types, so a `Grounded` value inside a column is the compiler's alone to see. `Uncertain` in a column is refused by the checker for every program.
+
+**Built:** registration and `get` (2026-12-17). The writes, queries and aggregates follow in the same shape.
+
 ## Three tiers
 
 - **What the backend knows that the others can use.** A built server holds its tables as data, so the start-up check, the live rows a page subscribes to and an action's conflict behavior are the same in a binary as under `corvid serve`, from one declaration.

@@ -1333,6 +1333,27 @@ pub(super) fn lower_expr(
                     None => builder.ins().iconst(I64, 0),
                 })
             }
+            // A function that is not a name (`handlers[0](x)`, `pick()(x)`,
+            // `page.render(x)`): the callee is the first argument. It is
+            // lowered to a reference this call owns, lent for the call
+            // and released after it; the arguments are given, as above.
+            IrCallKind::ClosureValue { signature } if crate::native_function_type(signature, NativeTypeQuestion::Lowering) => {
+                runtime.outage_checked.set(false);
+                let mut operands = Vec::with_capacity(args.len());
+                for arg in args {
+                    operands.push(lower_expr(builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?);
+                }
+                let handle = operands[0];
+                let sig = builder.import_signature(callback::signature(module, signature, expr.span)?);
+                let address = builder.ins().load(I64, MemFlags::trusted(), handle, 0);
+                let call = builder.ins().call_indirect(sig, address, &operands);
+                let result = match builder.inst_results(call).first() {
+                    Some(result) => *result,
+                    None => builder.ins().iconst(I64, 0),
+                };
+                emit_release(builder, module, runtime, handle);
+                Ok(result)
+            }
             IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                 return Err(CodegenError::not_supported(
                     "closure calls run on the interpreter only",
