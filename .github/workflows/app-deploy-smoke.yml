@@ -41,8 +41,17 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # Whether this run has anything but documentation in it. See
+  # changed-code.yml: a pull request that changes only documentation
+  # skips the jobs that do not read documentation.
+  changes:
+    name: What changed
+    uses: ./.github/workflows/changed-code.yml
+
   serve-smoke:
     name: corvid serve smoke (5 reference apps)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +114,8 @@ jobs:
 
   manifest-validation:
     name: deploy manifests are well-formed
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

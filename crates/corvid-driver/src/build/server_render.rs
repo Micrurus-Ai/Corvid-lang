@@ -854,11 +854,14 @@ async fn handle_app(
         Err(HandlerError::TimedOut(run)) => run.clone(),
         Err(HandlerError::Spawn(_)) => None,
     }};
-    let returned_error = matches!(&output, Ok(out) if out.returned_error);
+    let returned_error = output.as_ref().ok().and_then(|out| out.returned_error);
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
-            complete(state, &method_text, &path, 200, content_type, out.stdout, request_id, started)
+            // An action that ran and returned an error is answered with the
+            // status its declared error type gives, as `corvid serve`
+            // answers it; the body is the value it returned.
+            complete(state, &method_text, &path, returned_error.unwrap_or(200), content_type, out.stdout, request_id, started)
         }}
         Ok(out) if out.status_success => {{
             let body = out.stdout.trim().to_string();
@@ -919,7 +922,7 @@ async fn handle_app(
         response.headers_mut().insert("corvid-run", value);
     }}
     if let Some(name) = action {{
-        response.extensions_mut().insert(AnsweredAction {{ name, returned_error }});
+        response.extensions_mut().insert(AnsweredAction {{ name, returned_error: returned_error.is_some() }});
     }}
     response
 }}
@@ -1354,9 +1357,9 @@ struct HandlerOutput {{
     /// The id of the run the route runner recorded, from its first line on
     /// standard error.
     run: Option<String>,
-    /// Whether the runner said its answer is a declared error an action
-    /// returned.
-    returned_error: bool,
+    /// The status the runner said its answer has, when the answer is a
+    /// declared error an action returned.
+    returned_error: Option<u16>,
 }}
 
 /// The run id a route runner announced on `stderr`, and the rest of what it
@@ -1512,7 +1515,9 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let answered = Arc::new(Mutex::new(None::<usize>));
     // The activity entry of the action call this run serves, once named.
     let activity = Arc::new(Mutex::new(None::<String>));
-    let returned_error = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // The status the runner said its returned error is answered with; 0
+    // while it has said none.
+    let returned_error = Arc::new(std::sync::atomic::AtomicU16::new(0));
     let stdout_reader = {{
         let seen = stdout_seen.clone();
         let mut pipe = child.stdout.take();
@@ -1539,8 +1544,8 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                     *activity.lock().unwrap() = Some(id.trim().to_string());
                     continue;
                 }}
-                if line.trim_end() == RETURNED_ERROR_LINE {{
-                    returned_error.store(true, Ordering::Release);
+                if let Some(status) = line.strip_prefix(RETURNED_ERROR_LINE).and_then(|status| status.trim().parse::<u16>().ok()) {{
+                    returned_error.store(status, Ordering::Release);
                     continue;
                 }}
                 match line.strip_prefix(ANSWER_LINE).and_then(|length| length.trim().parse::<usize>().ok()) {{
@@ -1575,7 +1580,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                     stdout,
                     stderr,
                     run,
-                    returned_error: returned_error.load(Ordering::Acquire),
+                    returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0),
                 }});
             }}
             Ok(None) => {{
@@ -1598,7 +1603,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                         // server.
                         finish_after_answer(ending);
                     }}
-                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: returned_error.load(Ordering::Acquire) }});
+                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0) }});
                 }}
                 if started.elapsed() >= timeout {{
                     let _ = child.kill();

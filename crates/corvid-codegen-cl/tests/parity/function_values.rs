@@ -102,3 +102,69 @@ fn a_function_value_may_return_nothing() {
         2,
     );
 }
+
+/// A lambda that takes text and returns a record, passed where a named
+/// function was: `recover`'s error arm.
+#[test]
+fn a_lambda_renders_the_error_arm() {
+    assert_parity_bool(
+        &format!("{RECOVER}agent main() -> Bool:\n    return recover(found(false), reason -> View(\"<i>\" + reason + \"</i>\")).html == \"<i>gone</i>\" and recover(found(true), reason -> View(reason)).html == \"<b>here</b>\"\n"),
+        true,
+    );
+}
+
+/// A lambda holds text, a record and a list from the function that made
+/// it, is called twice, and what it held is whole afterwards.
+#[test]
+fn a_lambda_holds_text_a_record_and_a_list() {
+    assert_parity_bool(
+        "type Tag:\n    name: String\n\n\
+         calc twice(f: (String) -> String) -> String:\n    return f(\"a\") + f(\"b\")\n\n\
+         agent main() -> Bool:\n    prefix = \"<\" + \"<\"\n    tag = Tag(\"t\" + \"1\")\n    words = [\"x\", \"y\"]\n    out = twice(text -> prefix + text + tag.name + words[1])\n    return out == \"<<at1y<<bt1y\" and prefix + tag.name + words[0] == \"<<t1x\"\n",
+        true,
+    );
+}
+
+/// A lambda bound to a name and called by it, one that ignores its
+/// argument, and one that returns what it was given.
+#[test]
+fn a_lambda_bound_to_a_name_is_called_by_it() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    mark = \"!\" + \"!\"\n    loud: (String) -> String = text -> text + mark\n    same: (String) -> String = text -> text\n    fixed: (String) -> String = text -> mark\n    word = \"a\" + \"b\"\n    return loud(word) + same(word) + fixed(word) + loud(word + \"c\") == \"ab!!ab!!abc!!\"\n",
+        true,
+    );
+}
+
+/// A lambda that takes a record and a list and returns a number, and one
+/// that returns a list.
+#[test]
+fn a_lambda_takes_records_and_lists() {
+    assert_parity(
+        "type Pair:\n    name: String\n    count: Int\n\n\
+         calc run(f: (Pair, List<String>) -> Int, g: (Pair) -> List<String>) -> Int:\n    pair = Pair(\"p\", 2)\n    return f(pair, g(pair)) + f(Pair(\"q\", 5), [\"z\"])\n\n\
+         agent main() -> Int:\n    extra = [\"e\"]\n    return run((pair, names) -> pair.count + names.length(), pair -> extra + [pair.name, pair.name])\n",
+        11,
+    );
+}
+
+/// A lambda whose body calls an agent, with text held and text given.
+#[test]
+fn a_lambda_calls_an_agent_with_what_it_holds() {
+    assert_parity(
+        "agent hello(who: String, mark: String) -> String:\n    return \"hi \" + who + mark\n\n\
+         calc size(f: (String) -> String) -> Int:\n    return f(\"ab\").length() + f(\"c\").length()\n\n\
+         agent main() -> Int:\n    mark = \"!\" + \"?\"\n    return size(who -> hello(who, mark)) + mark.length()\n",
+        15,
+    );
+}
+
+/// A lambda that gives nothing back is called for what its body does.
+#[test]
+fn a_lambda_that_gives_nothing_back_is_called() {
+    assert_parity(
+        "agent note(text: String, mark: String) -> Nothing:\n    kept = text + mark\n\n\
+         calc twice(f: (String) -> Nothing) -> Int:\n    f(\"a\")\n    f(\"b\")\n    return 2\n\n\
+         agent main() -> Int:\n    mark = \"!\"\n    return twice(text -> note(text, mark)) + mark.length()\n",
+        3,
+    );
+}

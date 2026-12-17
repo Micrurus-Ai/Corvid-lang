@@ -10,7 +10,7 @@ Corvid is pre-1.0. This page says, area by area, what you can build with it now,
 
 **Where it runs.** `corvid serve` and `corvid run` run your program on the interpreter. `corvid build` makes one native program. Most things run on both; the last column says where each does.
 
-The [launch check](../proposals/launch-check.md) reads this page and fails when a row names a test that does not exist, so a line here cannot outlive what it describes. It cannot tell whether a test proves its line; that is judged when the row is written and reviewed.
+A check that runs before every release reads this page and fails when a row names a test that does not exist, so a line here cannot outlive what it describes. It cannot tell whether a test proves its line; that is judged when the row is written and reviewed.
 
 | Area | Today | Where it runs | Evidence |
 | --- | --- | --- | --- |
@@ -55,5 +55,6 @@ The large model of every provider tried does all of it. The smallest models miss
 ## Where the detail is
 
 - What each release adds: [the roadmap](../../ROADMAP.md).
-- What is being fixed before launch: [market readiness](../launch/market-readiness.md).
-- What the README claims, and the test behind each claim: [front-page claims](../launch/front-page-claims.md).
+- What may change between releases, and how you will be told: [stability](../stability.md).
+
+The project also keeps its own working lists in the open. They are written for the people who build Corvid, and nothing in them is needed to use it: [what is being fixed before launch](../launch/market-readiness.md), and [the test behind each claim the README makes](../launch/front-page-claims.md).

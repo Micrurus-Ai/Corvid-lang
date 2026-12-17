@@ -345,7 +345,7 @@ pub(super) fn lower_expr(
         // integer shape only, until lambdas are widened.
         IrExprKind::Decl { .. } if crate::native_function_type(&expr.ty, NativeTypeQuestion::Lowering) =>
             callback::create(builder, expr, env, func_ids_by_def, module, runtime),
-        IrExprKind::Lambda { .. } if crate::native_callback_type(&expr.ty) =>
+        IrExprKind::Lambda { body, .. } if crate::native_function_type(&expr.ty, NativeTypeQuestion::Lowering) && crate::native_lambda_locals(body).is_some() =>
             callback::create(builder, expr, env, func_ids_by_def, module, runtime),
         IrExprKind::Lambda { .. } => Err(CodegenError::not_supported(
             "lambdas run on the interpreter only",
@@ -1569,6 +1569,7 @@ pub(super) fn lower_expr(
                 )
             }
             IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. } => {
+                let def_id = &crate::conflict_record::sum_type_of(*def_id, &expr.ty);
                 let ty = runtime.ir_types.get(def_id).ok_or_else(||
                     CodegenError::cranelift(format!("missing layout for `{callee_name}`"), expr.span))?;
                 // A refinement message names the record, or the variant as the

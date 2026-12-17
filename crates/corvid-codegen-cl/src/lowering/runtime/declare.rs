@@ -224,7 +224,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // An action served by the route runner:
     // corvid_action_input(index, plan, len, typeinfos) -> value;
     // corvid_action_begin() -> 0;
-    // corvid_action_answered(value, plan, len, typeinfos, declares_error) -> 0.
+    // corvid_action_answered(value, plan, len, typeinfos, error_status) -> 0.
     let action_input = declare_word_import("corvid_action_input", 4)?;
     let action_begin = declare_word_import("corvid_action_begin", 0)?;
     let action_answered = declare_word_import("corvid_action_answered", 5)?;
@@ -1286,6 +1286,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         module_agents: Default::default(),
         action_policies: Default::default(),
         caller_params: Default::default(),
+        returned_error_statuses: Default::default(),
         action_check_caller,
         line_known: Default::default(),
         library_arithmetic_failed: library_arithmetic_failed_id,
