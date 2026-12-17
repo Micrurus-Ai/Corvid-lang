@@ -16,7 +16,11 @@ name: changed code
 # the generated references), the signed-artifact launch gates (claims and
 # core-semantics.md) and the effect-system gates (docs/internals/effect-spec).
 #
-# It can only ever answer "run everything" by mistake, never "skip":
+# A draft pull request answers code=false on purpose: it cannot be merged,
+# so it does not take runners from pull requests that can. Marking it
+# ready runs its workflows again (`ready_for_review`), in full.
+#
+# Otherwise it can only ever answer "run everything" by mistake, never "skip":
 #   - a push to main, a manual run and any event that is not a pull
 #     request answer code=true;
 #   - a list of files that cannot be read, or is as long as the 3,000
@@ -46,9 +50,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           code=true
-          if [ "$EVENT" = "pull_request" ] && [ -n "$PULL_REQUEST" ]; then
+          if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
+            echo "a draft: the code jobs wait until it is marked ready"
+            code=false
+          elif [ "$EVENT" = "pull_request" ] && [ -n "$PULL_REQUEST" ]; then
             if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
               count=$(printf '%s\n' "$files" | grep -c . || true)
               other=$(printf '%s\n' "$files" | grep . | grep -cvE '^(docs|dev-log|learnings)/|^[^/]+\.md$' || true)
