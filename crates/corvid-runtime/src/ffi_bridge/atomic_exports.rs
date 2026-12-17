@@ -127,9 +127,11 @@ pub(super) fn roll_back_left_open() {
 }
 
 /// The block this thread left open, taken and named on stderr, for the
-/// caller to roll back.
+/// caller to roll back. Shutdown can run while the thread's own values are
+/// being destroyed, at exit: an open block went with them, and its
+/// connection, never committed, kept nothing, so there is none to take.
 pub(super) fn take_left_open() -> Option<TableTransaction> {
-    let transaction = OPEN.with(|open| open.borrow_mut().take())?;
+    let transaction = OPEN.try_with(|open| open.borrow_mut().take()).ok().flatten()?;
     eprintln!(
         "corvid: internal compiler error: the run ended inside an `atomic:` block on database `{}`; its writes were rolled back",
         transaction.database()
