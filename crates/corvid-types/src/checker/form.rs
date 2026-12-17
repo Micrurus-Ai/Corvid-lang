@@ -87,6 +87,7 @@ impl<'a> Checker<'a> {
                             .record_decl(&ty)
                             .map_or_else(|| ty.display_name(), |r| r.name.name.clone()),
                         field: part.into(),
+                        nearest: None,
                     },
                     field_span,
                 ));

@@ -196,6 +196,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::UnknownField {
                             struct_name: type_decl.name.name.clone(),
                             field: key.to_string(),
+                            nearest: None,
                         },
                         span,
                     ));

@@ -48,7 +48,9 @@ pub enum TypeErrorKind {
     },
 
     /// A field that doesn't exist on the given struct.
-    UnknownField { struct_name: String, field: String },
+    /// `nearest` is a declared field within two edits of `field`, for the
+    /// help's "did you mean".
+    UnknownField { struct_name: String, field: String, nearest: Option<String> },
 
     /// Calling something that isn't callable (e.g. a primitive value).
     NotCallable { got: String },
@@ -1113,7 +1115,7 @@ impl TypeErrorKind {
                     format!("type mismatch in {context}: expected `{expected}`, got `{got}`")
                 }
             }
-            Self::UnknownField { struct_name, field } => {
+            Self::UnknownField { struct_name, field, .. } => {
                 format!("no field named `{field}` on type `{struct_name}`")
             }
             Self::InvalidQualifiedApproval => "a qualified approval must name a declared Python import function".into(),
@@ -1848,7 +1850,8 @@ impl TypeErrorKind {
             Self::UnknownCurrencyOrLocale { .. } => Some(
                 "currencies are ISO 4217 codes such as `USD` and `EUR`, and locales are BCP 47 tags such as `en-US` and `de-DE`; for values chosen at run time, use `parse_currency()` or `parse_locale()`".into(),
             ),
-            Self::UnknownField { struct_name, field } => Some(format!(
+            Self::UnknownField { nearest: Some(nearest), .. } => Some(format!("did you mean `{nearest}`?")),
+            Self::UnknownField { struct_name, field, nearest: None } => Some(format!(
                 "check the declaration of `{struct_name}` for the correct field name (you wrote `{field}`)"
             )),
             Self::InvalidQualifiedApproval => Some("use `approve alias.member(args)` with the same import alias and function as the call".into()),
