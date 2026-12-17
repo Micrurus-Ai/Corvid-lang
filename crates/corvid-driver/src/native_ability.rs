@@ -824,6 +824,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
             if corvid_codegen_cl::native_integer_list_transform(*kind, &receiver.ty, args) || corvid_codegen_cl::native_numeric_conversion(*kind)
+                || corvid_codegen_cl::native_string_list_join(*kind, &receiver.ty)
                 || corvid_codegen_cl::native_scalar_to_string(*kind)
                 || corvid_codegen_cl::native_string_method(*kind)
                 || corvid_codegen_cl::native_text_method(*kind)
@@ -1205,6 +1206,28 @@ agent main() -> Int:
     return rows["a"].unwrap_or([]).length() + "7".parse_int().unwrap_or(0)
 "#).expect("a valid program");
         native_ability(&ir).expect("a lookup with a fallback is native");
+    }
+
+    /// A conflict a program builds, carries in a `Result` and reads with
+    /// a `match` is native. One that comes from a table write is still
+    /// refused, for the table.
+    #[test]
+    fn a_conflict_built_and_matched_is_native() {
+        let ir = crate::compile_to_ir(r#"
+type Book:
+    title: String
+
+calc told(result: Result<Book, Conflict<Book>>) -> String:
+    return match result:
+        Ok(saved) -> saved.title
+        Err(Changed(current)) -> current.title
+        Err(Deleted) -> "removed"
+        Err(Taken(holder)) -> holder.title
+
+agent main() -> String:
+    return told(Err(Taken(Book("Emma"))))
+"#).expect("a valid program");
+        native_ability(&ir).expect("a conflict built and matched is native");
     }
 
     /// A named function passed as a value, taking text and returning a

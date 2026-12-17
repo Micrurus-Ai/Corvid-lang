@@ -4,7 +4,7 @@
 /// refused here by name, never degraded.
 pub const NATIVE_TENSOR_REQUIREMENTS: &str = "this local model call, transcript `Segment`s and embeddings run on the interpreter; native calls of tokenizers, speech, embedding, reranking and language models are planned";
 
-pub const NATIVE_MAP_REQUIREMENTS: &str = "native maps require String, Decimal, time, currency, locale or Bytes keys and Int, String, text-held scalar, local record, List or Option values of supported types";
+pub const NATIVE_MAP_REQUIREMENTS: &str = "native maps require String, Decimal, time, currency, locale or Bytes keys and Int, String, text-held scalar, record, List or Option values of supported types";
 
 /// Whether native code holds a map of type `ty`: its keys are one text
 /// slot (a `String`, or a value held as canonical text, which the map finds
@@ -14,7 +14,9 @@ pub fn native_string_map(ty: &corvid_types::Type) -> bool {
     use corvid_types::Type;
     fn supported_value(ty: &Type) -> bool {
         match ty {
-            Type::String | Type::Int | Type::Struct(_) => true,
+            // An imported record is the record it names by the time it is
+            // lowered (`imported_record`).
+            Type::String | Type::Int | Type::Struct(_) | Type::ImportedStruct(_) => true,
             text if crate::text_scalar::is_text_scalar(text) => true,
             Type::Option(inner) | Type::List(inner) => supported_value(inner),
             _ => false,

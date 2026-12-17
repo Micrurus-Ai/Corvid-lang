@@ -47,21 +47,11 @@ pub(super) fn holding_rules<E>(
     decode: impl FnOnce() -> Result<Value, E>,
 ) -> Result<Result<Value, E>, Response> {
     corvid_vm::decode_holding_rules(&state.ir, &state.runtime, decode).map_err(|refused| {
-        // What was refused, without the error's place in the source: a
-        // value from a request has none, and "[0..0]" in front of the
-        // author's message means nothing to the person who sent it.
-        let said = refused.kind.to_string();
-        let mut body = serde_json::json!({ "error": error, "detail": said });
-        if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &refused.kind {
-            body["field"] = serde_json::json!(slot);
-            body["rule"] = serde_json::json!(rule);
-            if let Some(message) = message {
-                body["message"] = serde_json::json!(message);
-            }
-            return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+        if matches!(refused.kind, corvid_vm::InterpErrorKind::RuleRefused { .. }) {
+            return (StatusCode::BAD_REQUEST, Json(crate::action_calls::rule_refusal(error, &refused))).into_response();
         }
         // A rule that could not be run is the server's failure, not the caller's.
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "rule_not_checked", "detail": said }))).into_response()
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(crate::action_calls::rule_refusal("rule_not_checked", &refused))).into_response()
     })
 }
 

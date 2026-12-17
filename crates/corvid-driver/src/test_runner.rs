@@ -36,6 +36,21 @@ pub struct CorvidTestReport {
     pub evals: Vec<TestExecution>,
     /// How the evals stand against the committed baseline.
     pub baseline: BaselineOutcome,
+    /// Set when the run was narrowed to some tests by name.
+    pub only: Option<OnlyRun>,
+}
+
+/// A run narrowed with `corvid test --only <text>` to the tests whose
+/// names contain `text`. The file's evals are left out of such a run, and
+/// so is the comparison with their baseline: a baseline is a statement
+/// about all of a file's evals.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OnlyRun {
+    pub text: String,
+    /// Every test the file declares, in order, run or not.
+    pub declared: Vec<String>,
+    /// How many evals the file declares; none of them ran.
+    pub evals_left_out: usize,
 }
 
 /// How a run's evals stand against `.corvid-evals/<file>.json`.
@@ -98,12 +113,25 @@ pub async fn run_checks_at_path(
     options: TestRunOptions,
     update_baseline: bool,
 ) -> Result<CorvidTestReport, TestRunnerError> {
+    run_checks_at_path_only(path, runtime, options, update_baseline, None).await
+}
+
+/// [`run_checks_at_path`], narrowed to the tests whose names contain
+/// `only` when it is given. A narrowed run leaves the evals out and
+/// neither compares nor writes their baseline.
+pub async fn run_checks_at_path_only(
+    path: &Path,
+    runtime: &Runtime,
+    options: TestRunOptions,
+    update_baseline: bool,
+    only: Option<&str>,
+) -> Result<CorvidTestReport, TestRunnerError> {
     let source = std::fs::read_to_string(path).map_err(|error| TestRunnerError::Io {
         path: path.to_path_buf(),
         error,
     })?;
     let config = load_corvid_config_for(path);
-    let ir = match compile_to_ir_with_config_at_path(&source, path, config.as_ref()) {
+    let mut ir = match compile_to_ir_with_config_at_path(&source, path, config.as_ref()) {
         Ok(ir) => ir,
         Err(diagnostics) => {
             return Ok(CorvidTestReport {
@@ -112,6 +140,7 @@ pub async fn run_checks_at_path(
                 tests: Vec::new(),
                 evals: Vec::new(),
                 baseline: BaselineOutcome::NoEvals,
+                only: None,
             });
         }
     };
@@ -121,6 +150,16 @@ pub async fn run_checks_at_path(
     if let Ok(schemas) = crate::table_schema::table_schemas(&source, path) {
         runtime.give_tests_their_own_databases(schemas);
     }
+    let only = only.map(|text| {
+        let run = OnlyRun {
+            text: text.to_string(),
+            declared: ir.tests.iter().map(|test| test.name.clone()).collect(),
+            evals_left_out: ir.evals.len(),
+        };
+        ir.tests.retain(|test| test.name.contains(text));
+        ir.evals.clear();
+        run
+    });
     let mut tests = run_all_tests_with_options(&ir, runtime, options.clone()).await;
     let mut evals = if ir.evals.is_empty() {
         Vec::new()
@@ -133,8 +172,10 @@ pub async fn run_checks_at_path(
         ir.evals.iter().map(|e| (e.name.as_str(), e.assertions.as_slice())).collect();
     label_from_source(&mut tests, &test_assertions, &source);
     label_from_source(&mut evals, &eval_assertions, &source);
-    let baseline = baseline_outcome(path, &evals, update_baseline);
-    Ok(CorvidTestReport { source_path: path.to_path_buf(), compile_diagnostics: Vec::new(), tests, evals, baseline })
+    // A narrowed run says nothing about the evals, so their baseline is
+    // neither compared nor written.
+    let baseline = if only.is_some() { BaselineOutcome::NoEvals } else { baseline_outcome(path, &evals, update_baseline) };
+    Ok(CorvidTestReport { source_path: path.to_path_buf(), compile_diagnostics: Vec::new(), tests, evals, baseline, only })
 }
 
 /// Name each assertion by what is written in the source, such as
@@ -216,6 +257,17 @@ pub fn render_test_report(report: &CorvidTestReport, source: Option<&str>) -> St
     }
 
     out.push_str(&format!("corvid test {}\n", report.source_path.display()));
+    if let Some(only) = report.only.as_ref().filter(|_| report.tests.is_empty()) {
+        // Nothing matched: say what the file has, so the next try does.
+        out.push_str(&format!("  no test's name contains `{}`\n", only.text));
+        if only.declared.is_empty() {
+            out.push_str("  this file declares no tests\n");
+        } else {
+            out.push_str(&format!("  this file's tests: {}\n", only.declared.join(", ")));
+        }
+        out.push_str("\n0 passed, 0 failed\n");
+        return out;
+    }
     if report.tests.is_empty() && report.evals.is_empty() {
         out.push_str("  no test declarations found\n");
         out.push_str("\n0 passed, 0 failed\n");
@@ -262,6 +314,17 @@ pub fn render_test_report(report: &CorvidTestReport, source: Option<&str>) -> St
     // A file of evals alone has no test line to report.
     if !report.tests.is_empty() {
         out.push_str(&format!("\n{passed} passed, {failed} failed\n"));
+    }
+    if let Some(only) = &report.only {
+        out.push_str(&format!(
+            "ran {} of {} tests: those with `{}` in their name\n",
+            report.tests.len(),
+            only.declared.len(),
+            only.text
+        ));
+        if only.evals_left_out > 0 {
+            out.push_str("this file's evals are not run with `--only`; run `corvid test` without it for them\n");
+        }
     }
     render_evals(report, &mut out);
     out

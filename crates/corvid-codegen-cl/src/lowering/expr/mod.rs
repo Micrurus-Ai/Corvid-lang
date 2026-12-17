@@ -741,7 +741,8 @@ pub(super) fn lower_expr(
             Ok(value)
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
-            if crate::native_string_method(*kind) || crate::text_methods::native_regex_method(*kind) => {
+            if crate::native_string_method(*kind) || crate::text_methods::native_regex_method(*kind)
+                || crate::native_string_list_join(*kind, &receiver.ty) => {
             use corvid_types::BuiltinMethodKind::*;
             let outer_temporaries = runtime.return_temporaries.borrow().len();
             let (text, borrowed) = lower_container_maybe_borrowed(
@@ -782,6 +783,9 @@ pub(super) fn lower_expr(
                 StringEndsWith => runtime.string_ends_with,
                 StringReplace => runtime.string_replace,
                 StringSplit => runtime.string_split,
+                // The receiver is the list; the call borrows it and its
+                // separator as a string method borrows its operands.
+                ListJoin => runtime.list_join_strings,
                 _ => unreachable!(),
             };
             let func = module.declare_func_in_func(method, builder.func);
@@ -1583,6 +1587,7 @@ pub(super) fn lower_expr(
                 )
             }
             IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. } => {
+                let def_id = &crate::conflict_record::sum_type_of(*def_id, &expr.ty);
                 let ty = runtime.ir_types.get(def_id).ok_or_else(||
                     CodegenError::cranelift(format!("missing layout for `{callee_name}`"), expr.span))?;
                 // A refinement message names the record, or the variant as the

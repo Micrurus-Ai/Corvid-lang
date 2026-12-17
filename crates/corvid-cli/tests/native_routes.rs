@@ -988,7 +988,7 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
         ("/actions/move_card", JSON, r#"{"card":3,"to":"Done","when":"now"}"#, &ana, 400, false),
         ("/actions/move_card", FORM, "card=3&to=Doing", &ana, 200, true),
         ("/actions/spend", JSON, r#"{"amount":5}"#, &ana, 200, true),
-        ("/actions/spend", JSON, r#"{"amount":50}"#, &ana, 200, true),
+        ("/actions/spend", JSON, r#"{"amount":50}"#, &ana, 422, true),
         ("/actions/spend", JSON, r#"{"amount":5}"#, &bob, 200, false),
         // An action called by another holds the caller against its own
         // `requires`, whoever the first action admitted.
@@ -1135,7 +1135,7 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login\""]),
         // A form posted to an action.
         ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
-        ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 200, None, &["<h1>spend returned an error</h1>", "too much &lt;for now&gt;"]),
+        ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>spend returned an error</h1>", "too much &lt;for now&gt;"]),
         ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>share did not run</h1>"]),
         ("an action's form it refuses", "POST", "/actions/spend", FORM, "amount=many", signed_in(&browser), 400, None, &["<h1>spend did not run</h1>", "`amount`"]),
         ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>spend did not run</h1>"]),
@@ -1145,7 +1145,7 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("a signed-in page", "GET", "/mine", JSON, "", signed_in(&browser), 200, None, &["yours, ana"]),
         // A caller that did not ask for a page keeps the JSON.
         ("a script's failed post", "POST", "/split", FORM, "people=0", script.clone(), 500, None, &["\"error\""]),
-        ("a script's action form", "POST", "/actions/spend", FORM, "amount=30", signed_in(&script), 200, None, &["\"err\""]),
+        ("a script's action form", "POST", "/actions/spend", FORM, "amount=30", signed_in(&script), 422, None, &["\"err\""]),
         ("a caller that names no type", "GET", "/nothing-here", JSON, "", Vec::new(), 404, None, &["\"error\""]),
         ("a script nobody is signed in for", "GET", "/mine", JSON, "", script.clone(), 401, None, &["\"error\""]),
     ];

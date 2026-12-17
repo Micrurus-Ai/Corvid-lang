@@ -121,7 +121,7 @@ pub(crate) fn decode_json_input(
 ) -> Result<Vec<Value>, serde_json::Value> {
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, || json_input(endpoint, json, types_by_id)) {
         Ok(decoded) => decoded,
-        Err(refused) => Err(rule_refusal(&refused)),
+        Err(refused) => Err(rule_refusal("invalid_input", &refused)),
     }
 }
 
@@ -133,11 +133,16 @@ pub(crate) struct Rules<'a> {
     pub(crate) runtime: Option<&'a corvid_runtime::Runtime>,
 }
 
-/// The refusal body for an input a calc rule refuses: the field, the
-/// rule and its message for people, in the shape every other refusal of
-/// an action's input has.
-fn rule_refusal(refused: &corvid_vm::InterpError) -> serde_json::Value {
-    let mut body = serde_json::json!({ "error": "invalid_input", "detail": refused.to_string() });
+/// The refusal body for a value a calc rule refuses, under `error`: the
+/// field, the rule and its message for people. A route's body, form and
+/// query and an action's input are all answered from here, so a refused
+/// value reads the same wherever it arrived.
+///
+/// The detail is what was refused, without the error's place in the
+/// source: a value from a request has none, and "[0..0]" in front of the
+/// author's message means nothing to the person who sent it.
+pub(crate) fn rule_refusal(error: &str, refused: &corvid_vm::InterpError) -> serde_json::Value {
+    let mut body = serde_json::json!({ "error": error, "detail": refused.kind.to_string() });
     if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &refused.kind {
         body["field"] = serde_json::json!(slot);
         body["rule"] = serde_json::json!(rule);
@@ -197,7 +202,8 @@ pub(crate) fn decode_text_input(
 ) -> Result<Vec<Value>, TextInputRefusal> {
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, || text_input(endpoint, given, types_by_id, source)) {
         Ok(decoded) => decoded,
-        Err(refused) => Err(TextInputRefusal::Refused(refused.to_string())),
+        // What was refused, without a place in the source: see `rule_refusal`.
+        Err(refused) => Err(TextInputRefusal::Refused(refused.kind.to_string())),
     }
 }
 

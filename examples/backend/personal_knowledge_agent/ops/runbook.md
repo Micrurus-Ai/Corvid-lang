@@ -503,9 +503,9 @@ and retention to meet your own recovery objectives (§16).
 
 ### Log streams
 
-- **Startup banner** — stdout: the route table and whether state is
-  durable (`durable state (approvals + sessions) -> <dir>` or
-  `state is in-memory ...`).
+- **Startup banner** — stdout: the route table and where sign-ins,
+  approvals and held requests are kept (`... are kept in <dir>` or
+  `... are kept in memory and end when this server stops`).
 - **Access log** — with `corvid serve --access-log`, one JSON record per
   request on stderr (see `crates/corvid-cli/src/cli/root.rs`, `Serve`).
 - **Request traces** — none: the program declares `traces: none`.

@@ -142,6 +142,46 @@ fn the_page_signs_a_local_user_in_with_the_roles_ticked() {
     assert!(session.to_string().contains("dev:dee"), "{session}");
 }
 
+/// A development sign-in survives a restart when the server has a data
+/// directory, so an approval that waits across a restart can be tried on
+/// one's own computer. It is kept apart from real sign-ins: a server
+/// started without the flag never reads it.
+#[test]
+fn a_development_sign_in_survives_a_restart_and_only_under_the_flag() {
+    let mut app = serve_with_dev_sign_in();
+    let editor = sign_in(&app, "ada", &["editor"]);
+    assert_eq!(rename(&app, &editor).0, 200);
+
+    // Restarted with the flag: the same person is still signed in.
+    let _ = app.child.kill();
+    let _ = app.child.wait();
+    let (child, port) = serve_support::serve_on_its_own_port(serve_command(&app.dir, "127.0.0.1:0").arg("--dev-sign-in"));
+    app.child = child;
+    app.port = port;
+    let who = |app: &ServedApp| serve_support::request(app.port, "GET", "/auth/session", "", &editor).expect("session answers");
+    let (status, _, session) = who(&app);
+    assert_eq!(status, 200, "{session}");
+    assert!(session.to_string().contains("dev:ada"), "{session}");
+    // A second person signs in after the restart and is told apart from
+    // the first, as a reviewer of what the first asked for would be.
+    assert_eq!(rename(&app, &sign_in(&app, "bob", &["editor"])).0, 200);
+
+    // Restarted without it, as a real server would be: the development
+    // user does not exist there, and the real store holds nobody.
+    let _ = app.child.kill();
+    let _ = app.child.wait();
+    let (child, port) = serve_support::serve_on_its_own_port(
+        serve_command(&app.dir, "127.0.0.1:0")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"),
+    );
+    app.child = child;
+    app.port = port;
+    let (status, _, session) = who(&app);
+    assert_eq!(status, 401, "a development session must mean nothing to a server started without the flag: {session}");
+    assert_eq!(rename(&app, &editor).0, 401);
+}
+
 /// The page refuses what is not its own form, and stores nothing.
 #[test]
 fn the_page_refuses_other_sites_and_unknown_roles_and_stores_nothing() {

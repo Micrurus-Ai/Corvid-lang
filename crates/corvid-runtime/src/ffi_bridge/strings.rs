@@ -207,6 +207,25 @@ pub unsafe extern "C" fn corvid_string_split(value: CorvidString, separator: Cor
     list
 }
 
+/// `list.join(separator)` for a list of strings: the pieces in order with
+/// the separator between them, as the interpreter writes it.
+///
+/// # Safety
+/// `list` must be a live native list of strings and `separator` a live
+/// string; both are borrowed for the call.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_list_join_strings(list: u64, separator: CorvidString) -> CorvidString {
+    extern "C" {
+        fn corvid_list_slots(payload: u64) -> *const u64;
+    }
+    let length = unsafe { *(list as *const i64) }.max(0) as usize;
+    let slots = unsafe { corvid_list_slots(list) };
+    let pieces: Vec<&str> = (0..length)
+        .map(|index| unsafe { borrow_corvid_string(&*slots.add(index).cast::<CorvidString>()) })
+        .collect();
+    string_from_rust(pieces.join(unsafe { separator.as_str() }))
+}
+
 /// Borrow a String and initialize a Result<Int, String> payload slot.
 /// Return 0 for Ok or 1 for Err, transferring the error string to the caller.
 ///

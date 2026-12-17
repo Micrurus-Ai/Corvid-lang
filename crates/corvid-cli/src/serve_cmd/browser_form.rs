@@ -207,10 +207,10 @@ mod tests {
         let ordinary = axum::Json(body.clone()).into_response();
         assert_eq!(page_answer(ordinary, &request, None, "submit").await.status(), StatusCode::SEE_OTHER);
 
-        let mut error = axum::Json(body).into_response();
+        let mut error = (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(body)).into_response();
         error.extensions_mut().insert(ReturnedError);
         let page = page_answer(error, &request, None, "submit").await;
-        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY, "the page carries the status the action answered");
         let html = axum::body::to_bytes(page.into_body(), 4096).await.unwrap();
         let html = std::str::from_utf8(&html).unwrap();
         assert!(html.contains("Try &lt;again&gt;"));
