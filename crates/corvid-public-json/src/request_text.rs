@@ -8,7 +8,9 @@ use corvid_types::text_parameters::TextShape;
 use serde_json::{json, Value as J};
 
 /// The public JSON for `raw` written as a value of `shape`, or why it
-/// is not one, as "`raw` is not ...".
+/// is not one, as "`raw` is not ...", in words the person who typed it
+/// knows ("a whole number"), never a type's name: a form shows it under
+/// the field and a command prints it.
 pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, String> {
     let not = |what: &str| format!("`{raw}` is not {what}");
     Ok(match shape {
@@ -16,18 +18,18 @@ pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, String> {
         TextShape::Int => {
             let digits = raw.strip_prefix('-').unwrap_or(raw);
             if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(not("an Int"));
+                return Err(not("a whole number"));
             }
-            J::from(raw.parse::<i64>().map_err(|_| not("an Int: it is outside the Int range"))?)
+            J::from(raw.parse::<i64>().map_err(|_| not("a whole number this program can hold"))?)
         }
         TextShape::Float => {
             let value = raw.parse::<f64>().ok().filter(|f| f.is_finite() && !raw.starts_with('+'));
-            J::from(value.ok_or_else(|| not("a Float"))?)
+            J::from(value.ok_or_else(|| not("a number"))?)
         }
         TextShape::Bool => match raw {
             "true" => J::Bool(true),
             "false" => J::Bool(false),
-            _ => return Err(not("a Bool: write `true` or `false`")),
+            _ => return Err(not("`true` or `false`")),
         },
         TextShape::String | TextShape::Exact => J::String(raw.to_string()),
         // The decoder checks the name against the type's variants.
@@ -85,7 +87,17 @@ mod tests {
             assert!(request_text_json(bad, TextShape::Int).is_err(), "`{bad}`");
         }
         let overflow = request_text_json("9223372036854775808", TextShape::Int).unwrap_err();
-        assert!(overflow.contains("outside the Int range"), "{overflow}");
+        assert_eq!(overflow, "`9223372036854775808` is not a whole number this program can hold");
+    }
+
+    /// A refused value is said in words the person who typed it knows,
+    /// never a type's name: they see it under a form's field and in a
+    /// command's error.
+    #[test]
+    fn a_refused_value_is_said_without_a_types_name() {
+        assert_eq!(request_text_json("four", TextShape::Int), Err("`four` is not a whole number".to_string()));
+        assert_eq!(request_text_json("two", TextShape::Float), Err("`two` is not a number".to_string()));
+        assert_eq!(request_text_json("yes", TextShape::Bool), Err("`yes` is not `true` or `false`".to_string()));
     }
 
     #[test]
@@ -147,7 +159,7 @@ pub fn field_texts<'a>(
 }
 
 /// The message a field value that is not of its type is refused with:
-/// "query param `status`: `late` is not an Int".
+/// "query param `status`: `late` is not a whole number".
 pub fn field_text_refused(source: &str, name: &str, problem: &str) -> String {
     format!("{source} param `{name}`: {problem}")
 }
