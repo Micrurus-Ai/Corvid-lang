@@ -304,7 +304,7 @@ pub fn lower_short_circuit(
     builder.seal_block(skipped);
     // The ownership pass reserves each consuming use before the condition.
     // Match arms retain at each executed read and have no reservation to retire.
-    if runtime.dup_drop_enabled && !runtime.in_match_operand.get() {
+    if !runtime.in_match_operand.get() {
         for read in crate::dataflow::collect_reads(right, true) {
             if read.kind == crate::dataflow::ReadKind::Owned {
                 if let Some((var, _)) = env.get(&read.local_id) {
