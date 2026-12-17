@@ -68,6 +68,23 @@ pub struct RunnerPolicy {
     pub permissions: Vec<String>,
 }
 
+impl RunnerPolicy {
+    /// Whether the policy admits only a signed-in caller; `requires anyone`
+    /// does not. The checker's own answer (`IrRoutePolicy::requires_auth`).
+    pub fn requires_auth(&self) -> bool {
+        corvid_ir::IrRoutePolicy { authenticated: self.authenticated, roles: self.roles.clone(), permissions: self.permissions.clone() }.requires_auth()
+    }
+
+    /// Whether a route with this policy reads the request's session: one
+    /// that requires a signed-in caller always does; one that lets anyone
+    /// in does when the program signs people in, to say who is signed in.
+    /// The runner reads the credentials by the same rule
+    /// (`route_runner_exports::reads_a_session`).
+    pub fn reads_a_session(&self, signs_in: bool) -> bool {
+        self.requires_auth() || signs_in
+    }
+}
+
 /// What the program's `identity` block says that the runner needs: each
 /// role's permissions (`IdentityDecl::role_permissions`), to authorize a
 /// caller, and the block itself, to sign one in.

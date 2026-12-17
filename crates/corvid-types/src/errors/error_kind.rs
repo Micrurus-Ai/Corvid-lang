@@ -517,8 +517,9 @@ pub enum TypeErrorKind {
     /// a name that does not resolve to a known callable.
     EvalUnknownTool { name: String },
 
-    /// `assert approved <label>` references an approval label that does
-    /// not match any dangerous tool label in the file.
+    /// `assert approved <label>` or `assert <call> stops at <label>` names
+    /// an approval label that does not match any dangerous tool label in
+    /// the file.
     EvalUnknownApproval { label: String },
 
     /// Statistical assertion modifiers must stay in range.
@@ -1473,7 +1474,7 @@ impl TypeErrorKind {
                 format!("eval trace assertion references unknown callable `{name}`")
             }
             Self::EvalUnknownApproval { label } => {
-                format!("eval trace assertion references unknown approval label `{label}`")
+                format!("the assertion names the approval `{label}`, which nothing in this file asks for")
             }
             Self::InvalidConfidence { value } => {
                 format!("statistical assertion confidence must be in [0.0, 1.0], got `{value}`")

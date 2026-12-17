@@ -342,7 +342,10 @@ pub(super) fn build_tracer_from_env_or_default() -> Result<Tracer, String> {
         return Ok(Tracer::null());
     }
     if let Some(trace_path) = trace_path_from_env() {
-        return Ok(Tracer::open_path(trace_path, fresh_run_id()).with_redaction(RedactionSet::from_env()));
+        // The run's id is the one its file is named for, when the caller
+        // gave it (`corvid run`); otherwise a fresh one.
+        let run_id = std::env::var(crate::TRACE_RUN_ID_ENV).ok().filter(|id| !id.trim().is_empty()).unwrap_or_else(fresh_run_id);
+        return Ok(Tracer::open_path(trace_path, run_id).with_redaction(RedactionSet::from_env()));
     }
     let declared = REGISTERED_TRACES.get().map(|text| {
         serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)

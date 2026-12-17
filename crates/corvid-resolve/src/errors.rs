@@ -15,11 +15,12 @@ pub enum ResolveErrorKind {
     UndefinedName(String),
 
     /// `actor` is used where nobody is known to be signed in. `actor` is
-    /// the signed-in person inside a route that `requires` one. A route
-    /// that does not, lets anyone in, so there is no person to name;
-    /// `in_route` says the name is in such a route. Anywhere else, an
-    /// action or an agent that wants to know who called it takes a
-    /// parameter of type `Caller`.
+    /// the signed-in person inside a route that `requires` one, and
+    /// whoever is signed in, if anyone, inside a route that says
+    /// `requires anyone`. A route with no `requires` line has no person
+    /// to name; `in_route` says the name is in such a route. Anywhere
+    /// else, an action or an agent that wants to know who called it takes
+    /// a parameter of type `Caller`.
     NoSignedInPerson { in_route: bool },
 
     /// A capitalized name stands alone in a `match` pattern and is not a
@@ -129,7 +130,7 @@ impl fmt::Display for ResolveErrorKind {
             Self::UndefinedName(name) => write!(f, "undefined name `{name}`"),
             Self::NoSignedInPerson { in_route: true } => write!(
                 f,
-                "`actor` is the signed-in person, and this route asks for none: write `requires authenticated` on the route, or `requires permission(\"...\")`, and `actor` is whoever called it"
+                "`actor` is the signed-in person, and this route says nothing about who may open it: write `requires authenticated` (or `requires permission(\"...\")`) for a page only signed-in people may open, and `actor` is whoever called it; or `requires anyone` for a page everyone may open, and `actor` is `Some(person)` when someone is signed in and `None` when nobody is"
             ),
             Self::NoSignedInPerson { in_route: false } => write!(
                 f,

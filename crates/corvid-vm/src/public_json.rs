@@ -58,6 +58,18 @@ pub fn decode_public_json(
     corvid_public_json::decode(json, expected, types_by_id, unknown_fields, &mut InterpreterValues::default())
 }
 
+/// [`decode_public_json`], reading on past a refused field so every
+/// refused field is reported (`corvid_public_json::decode_every_refusal`):
+/// what a server decodes a request's value with.
+pub fn decode_public_json_every_refusal(
+    json: &J,
+    expected: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+    unknown_fields: UnknownFields,
+) -> Result<Value, JsonDecodeError> {
+    corvid_public_json::decode_every_refusal(json, expected, types_by_id, unknown_fields, &mut InterpreterValues::default())
+}
+
 /// Read request text (a path segment or one query value) as a value of
 /// type `expected`, through the public mapping's decoder. `None` when
 /// the type cannot be written as request text, which the checker

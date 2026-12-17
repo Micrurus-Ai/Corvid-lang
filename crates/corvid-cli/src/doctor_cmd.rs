@@ -65,19 +65,19 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
     }
     optional(
         command_succeeds("cargo", &["--version"]) && command_succeeds("rustc", &["--version"]),
-        "Rust toolchain",
+        "Rust toolchain, needed only to build Corvid from source or to write tools in Rust",
         "Rust not installed: needed only to build Corvid from source or to write tools in Rust",
     );
     optional(
         command_output("rustup", &["target", "list", "--installed"])
             .is_some_and(|stdout| stdout.contains("wasm32-unknown-unknown")),
-        "wasm32-unknown-unknown target",
+        "wasm32-unknown-unknown target, needed only for `--target=wasm`",
         "wasm target not installed: needed only for `--target=wasm` (`rustup target add wasm32-unknown-unknown`)",
     );
     ok &= live_model_status();
     optional(
         command_succeeds("ollama", &["--version"]),
-        "Ollama",
+        "Ollama, needed only for local-model demos",
         "Ollama not installed: needed only for local-model demos",
     );
     // The same lookup a program's first Python call makes.
