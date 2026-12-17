@@ -330,7 +330,7 @@ pub use rag::{
     RagChunkingConfig, RagDocument, RagEmbedder, RagEmbeddingRecord, RagSearchHit, RagSqliteIndex,
     OLLAMA_EMBEDDING_BASE, OPENAI_EMBEDDING_BASE,
 };
-pub use record::{Recorder, TRACE_SOURCE_ENV};
+pub use record::{Recorder, TRACE_RUN_ID_ENV, TRACE_SOURCE_ENV};
 pub use redact::RedactionSet;
 pub use replay::{
     LlmDivergence, ModelDivergence, MutationDivergence, RecordedParallelArm, RecordedParallelOutcomes,

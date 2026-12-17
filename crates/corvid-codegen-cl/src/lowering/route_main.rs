@@ -125,6 +125,15 @@ fn emit_route_run(
                 "path" => runtime.route_path,
                 "query" => runtime.route_query,
                 "body" => runtime.route_body,
+                // Under `requires anyone`, `actor` is whoever is signed in,
+                // if anyone; a built server does not pass that yet
+                // (docs/proposals/a-public-page-knows-who-is-signed-in.md).
+                "actor" if matches!(param.ty, corvid_types::Type::Option(_)) => {
+                    return Err(CodegenError::not_supported(
+                        "`actor` in a route that `requires anyone`, in a built server",
+                        param.span,
+                    ))
+                }
                 "actor" => runtime.route_actor,
                 other => {
                     return Err(CodegenError::not_supported(

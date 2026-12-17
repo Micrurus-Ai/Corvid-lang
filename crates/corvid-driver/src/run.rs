@@ -688,8 +688,11 @@ fn run_via_native_tier(
     if std::env::var_os("CORVID_TRACE_PATH").is_none() {
         let trace_dir = trace_dir_for(path);
         std::fs::create_dir_all(&trace_dir).map_err(|e| anyhow::anyhow!("create `{}`: {e}", trace_dir.display()))?;
-        let trace_path = trace_dir.join(format!("{}.jsonl", corvid_runtime::fresh_run_id()));
+        // One id names the file and the run, as on the interpreter.
+        let run_id = corvid_runtime::fresh_run_id();
+        let trace_path = trace_dir.join(format!("{run_id}.jsonl"));
         connector_env.push(("CORVID_TRACE_PATH", trace_path.display().to_string()));
+        connector_env.push((corvid_runtime::TRACE_RUN_ID_ENV, run_id));
         // The trace names the program it is a run of, as an interpreter
         // run's does, so `corvid replay <trace>` finds it.
         connector_env.push((corvid_runtime::TRACE_SOURCE_ENV, source_for_trace(path, &trace_dir)));

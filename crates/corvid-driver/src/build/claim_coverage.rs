@@ -161,7 +161,7 @@ fn collect_decl_contracts(decl: &Decl, claims: &mut DeclaredContractClaims) {
                     // eval-side; no cdylib guarantee id applies.
                     corvid_ast::EvalAssert::Similar { .. }
                     | corvid_ast::EvalAssert::Judged { .. } => {}
-                    corvid_ast::EvalAssert::Approved { .. } => {
+                    corvid_ast::EvalAssert::Approved { .. } | corvid_ast::EvalAssert::StopsAt { .. } => {
                         claims.required_ids.insert("approval.dangerous_call_requires_token");
                         claims.required_ids.insert("approval.token_lexical_only");
                     }

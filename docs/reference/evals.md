@@ -23,7 +23,7 @@ Each assertion scores from 0 to 1:
 
 | Assertion | Score |
 | --- | --- |
-| `assert <expr>`, `assert called`, `assert approved`, `assert cost`, `assert ... before ...`, `assert_snapshot` | 1 when it passes, 0 when it does not |
+| `assert <expr>`, `assert called`, `assert approved`, `assert ... stops at`, `assert cost`, `assert ... before ...`, `assert_snapshot` | 1 when it passes, 0 when it does not |
 | `assert <expr> with confidence P over N runs` | the share of the N runs that passed |
 | `assert similar <a>, <b> min M` | the similarity it measured |
 | `assert judged ... min M` | the judge's score |

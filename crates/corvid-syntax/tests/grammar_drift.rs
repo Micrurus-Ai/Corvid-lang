@@ -595,6 +595,10 @@ test denied:
     approvals: deny all
     assert 1 == 1
 
+test refused:
+    approvals: deny all
+    assert refund("o1") stops at IssueRefund
+
 test replayed from_trace "traces/golden.trace":
     assert 1 == 1
 
