@@ -37,6 +37,7 @@ pub mod browser_forms;
 pub mod page_icon;
 pub mod page_look;
 pub mod readable_label;
+pub mod refused_form;
 pub mod adversarial;
 pub mod conversation;
 pub mod prompt_stream;
