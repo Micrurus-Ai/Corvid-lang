@@ -98,6 +98,15 @@ impl DeclaredTable {
     }
 }
 
+impl DeclaredTable {
+    /// The key a live subscription, a commit and a change log name a row
+    /// of this table by, from the row's public JSON
+    /// ([`super::live::live_key_text`]).
+    pub fn live_key(&self, row: &serde_json::Value) -> Result<String, String> {
+        super::live::live_key_of(row, &self.keys).ok_or_else(|| format!("a `{}` row lacks one of its key fields {:?}", self.name, self.keys))
+    }
+}
+
 /// How each of a record's fields is stored as a column, in declaration
 /// order.
 pub fn column_kinds(record: &IrType) -> Vec<ColumnKind> {

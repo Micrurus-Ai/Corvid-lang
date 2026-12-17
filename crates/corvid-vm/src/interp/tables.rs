@@ -749,7 +749,7 @@ impl<'ir> Interpreter<'ir> {
                 encode_public_json(&value, &field.ty, &self.types_by_id)
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(serde_json::Value::Array(values).to_string())
+        Ok(corvid_runtime::tables::live_key_text(values))
     }
 
     pub(super) fn value_row(&self, record: &IrType, table: &IrTable, value: &Value) -> Result<Row, String> {
