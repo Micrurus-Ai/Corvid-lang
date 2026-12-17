@@ -6,6 +6,41 @@
 
 use serde_json::{json, Value};
 
+use crate::JsonDecodeError;
+
+/// The body that answers a request body not of its declared type, on every
+/// server: the first refusal's `path`, `expected` and `found`, as before,
+/// with `detail`, and every refused field in `refused`
+/// (docs/proposals/one-answer-for-every-refused-value.md).
+pub fn invalid_body(error: &JsonDecodeError) -> Value {
+    let mut body = error.to_json();
+    body["error"] = json!("invalid_body");
+    body["detail"] = json!(error.message());
+    body["refused"] = error.refused_json();
+    body
+}
+
+/// `error`'s refusals, each path put under `parameter`: where the value
+/// sits in the input that was sent.
+pub fn refused_under(parameter: &str, error: &JsonDecodeError) -> Vec<Value> {
+    let Value::Array(entries) = error.refused_json() else { return Vec::new() };
+    entries
+        .into_iter()
+        .map(|mut entry| {
+            let inner = entry["path"].as_str().unwrap_or("").to_string();
+            let joined = if inner.is_empty() {
+                parameter.to_string()
+            } else if inner.starts_with('[') {
+                format!("{parameter}{inner}")
+            } else {
+                format!("{parameter}.{inner}")
+            };
+            entry["path"] = json!(joined);
+            entry
+        })
+        .collect()
+}
+
 /// The media types an action's input arrives in, for the `415` that
 /// answers any other.
 pub const EXPECTED_MEDIA_TYPES: &str = "expected application/json or application/x-www-form-urlencoded";
@@ -49,6 +84,13 @@ pub fn whole_input_refused(mut refused: Value, message: &str) -> Value {
     refused["error"] = json!("invalid_body");
     refused["detail"] = json!(message);
     refused
+}
+
+/// [`whole_input_refused`] with every refused field in `refused`.
+pub fn whole_input_refused_every(error: &JsonDecodeError) -> Value {
+    let mut body = whole_input_refused(error.to_json(), &error.message());
+    body["refused"] = error.refused_json();
+    body
 }
 
 /// The body of the `403` that answers a grant which does not cover
