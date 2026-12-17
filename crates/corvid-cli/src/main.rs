@@ -28,6 +28,11 @@
 //!   corvid trace dag <id>     render provenance DAG as Graphviz DOT
 //!   corvid claim --explain <lib>  explain the guarantees claimed by a cdylib
 
+// A match arm that can never run is a mistake, most often a merge that
+// kept both sides' copy of the same arm (twice on 2026-12-17, in
+// act_cmd.rs). Refused here, where it is a warning nobody reads.
+#![deny(unreachable_patterns)]
+
 mod answers_cmd;
 mod abi_cmd;
 mod app_cmd;
