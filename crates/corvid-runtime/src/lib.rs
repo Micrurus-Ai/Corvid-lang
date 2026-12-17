@@ -29,6 +29,7 @@
 #![deny(unsafe_code)]
 
 pub mod abi;
+pub mod action_status;
 pub mod activity;
 pub mod activity_feed;
 pub mod browser_answers;
