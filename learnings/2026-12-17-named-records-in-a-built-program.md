@@ -14,4 +14,4 @@ action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permis
 - Before, `corvid build` refused every named record and pointed at positional construction (`Card(...)`) instead.
 - The order is the same on both: the spread first, then the named fields as written, then each field's rule. A field outside its rule stops the run with the same sentence on both.
 - A `match` arm may now hold a table call, a named record, `Ok(...)`, `Err(...)`, `Some(...)` and `None`.
-- The starter board (`corvid new board`) gets past `move_card`. It is still refused at its `atomic:` block, which a built program does not run yet.
+- The starter board (`corvid new board`) gets past `move_card` and its `atomic:` block. It is next refused at `button_for`, which forms in a built program bring.

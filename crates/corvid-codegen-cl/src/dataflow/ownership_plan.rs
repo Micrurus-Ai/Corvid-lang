@@ -29,6 +29,8 @@ pub enum IrNavStep {
     WhileBody,
     /// Descend into the `body` of an `IrStmt::For`.
     ForBody,
+    /// Descend into the `body` of an `IrStmt::Atomic`.
+    AtomicBody,
 }
 
 /// A navigation path: a sequence of steps from the agent body root

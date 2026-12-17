@@ -383,9 +383,20 @@ impl CfgBuilder {
                         );
                     }
                 }
-                // Never reached: native_ability refuses atomic blocks before native lowering (B09 P6).
-                IrStmt::Atomic { .. } => {
-                    self.push_stmt(cur, CfgStmt::Other { reads: Vec::new() }, my_path);
+                // An `atomic:` body runs once, straight through: the checker
+                // refuses `return`, `break` and `continue` in it, and a `?`
+                // that leaves it is a return like any other. It has a block
+                // of its own, so each CFG block's statements stay in one IR
+                // block, and the statements after it start another.
+                IrStmt::Atomic { body, .. } => {
+                    let body_id = self.alloc_block();
+                    self.add_succ(cur, body_id);
+                    let mut body_parent = my_path.clone();
+                    body_parent.push(IrNavStep::AtomicBody);
+                    let after_body = self.lower_block(body, body_id, body_parent)?;
+                    let next = self.alloc_block();
+                    self.add_succ(after_body, next);
+                    cur = next;
                 }
                 IrStmt::While { cond, body, .. } => {
                     // Same edge shape as `for`: head -> body,

@@ -89,6 +89,10 @@ fn operand_supported(expr: &IrExpr) -> bool {
         // constructor takes its arguments: `None -> Err(Deleted)`.
         IrExprKind::ResultOk { inner } | IrExprKind::ResultErr { inner } | IrExprKind::OptionSome { inner } => operand_supported(inner),
         IrExprKind::OptionNone => true,
+        // A grounded value handed where a plain one is wanted takes the
+        // value and gives back what it holds, releasing any holder:
+        // `Some(tasks) -> Ok(add_planned(tasks))` with `tasks` grounded.
+        IrExprKind::UnwrapGrounded { value } => operand_supported(value),
         IrExprKind::BinOp { op: corvid_ast::BinaryOp::And | corvid_ast::BinaryOp::Or, left, right }
             if left.ty == Type::Bool && right.ty == Type::Bool =>
         {

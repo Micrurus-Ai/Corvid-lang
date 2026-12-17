@@ -26,8 +26,19 @@ pub(super) fn emit_function_return(
             }
         }
     }
+    roll_back_open_block(builder, module, runtime);
     leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[value]);
+}
+
+/// A return inside an `atomic:` block, which only a `?` makes (the checker
+/// refuses a plain `return` there), leaves it through an error: its writes
+/// are undone, as the interpreter undoes them.
+fn roll_back_open_block(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    if runtime.in_atomic_block.get() {
+        let rollback = module.declare_func_in_func(runtime.table_rollback, builder.func);
+        builder.ins().call(rollback, &[]);
+    }
 }
 
 /// An agent's return leaves its trace frame (native agent nesting NN-1).
@@ -55,6 +66,7 @@ pub(super) fn emit_function_return_void(
             }
         }
     }
+    roll_back_open_block(builder, module, runtime);
     leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[]);
 }
@@ -454,10 +466,9 @@ fn lower_stmt(
             super::parallel::lower_parallel(builder, arms, *span, env, scope_stack, func_ids_by_def, module, runtime)?;
             Ok(BlockOutcome::Normal)
         }
-        IrStmt::Atomic { span, .. } => Err(CodegenError::not_supported(
-            "atomic blocks run on the interpreter for now; native tables are planned. Use `corvid run --target interp`",
-            *span,
-        )),
+        IrStmt::Atomic { database, body, span } => lower_atomic(
+            builder, database.as_ref(), body, *span, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime,
+        ),
         IrStmt::While { cond, body, span } => lower_while(
             builder,
             cond,
@@ -1340,4 +1351,47 @@ fn lower_if(
         return Ok(BlockOutcome::Terminated);
     }
     Ok(BlockOutcome::Normal)
+}
+
+/// `atomic:`: the body's table writes commit together when it reaches its
+/// end, and a `?` that leaves it undoes them (`roll_back_open_block`), as
+/// on the interpreter (`Interpreter::eval_atomic`). The runtime begins,
+/// commits and rolls back through the same functions the interpreter
+/// calls, so the trace is the same. A body that touches no table has
+/// nothing to commit and runs as a plain block.
+#[allow(clippy::too_many_arguments)]
+fn lower_atomic(
+    builder: &mut FunctionBuilder,
+    database: Option<&corvid_ir::IrDatabase>,
+    body: &IrBlock,
+    span: Span,
+    current_return_ty: &Type,
+    env: &mut HashMap<LocalId, (Variable, clir::Type)>,
+    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
+    loop_stack: &mut Vec<LoopCtx>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<BlockOutcome, CodegenError> {
+    let Some(database) = database else {
+        return lower_block(builder, body, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime);
+    };
+    let name = lower_string_literal(builder, module, runtime, &database.name, span)?;
+    let begin = module.declare_func_in_func(runtime.table_begin, builder.func);
+    builder.ins().call(begin, &[name]);
+    // A block that could not begin stops the run before its body writes
+    // anything outside a transaction, as the interpreter's does.
+    let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+    builder.ins().call(stop, &[]);
+    let enclosing = runtime.in_atomic_block.replace(true);
+    let outcome = lower_block(builder, body, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime);
+    runtime.in_atomic_block.set(enclosing);
+    let outcome = outcome?;
+    if let BlockOutcome::Normal = outcome {
+        let commit = module.declare_func_in_func(runtime.table_commit, builder.func);
+        builder.ins().call(commit, &[]);
+        let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+        builder.ins().call(stop, &[]);
+    }
+    Ok(outcome)
 }
