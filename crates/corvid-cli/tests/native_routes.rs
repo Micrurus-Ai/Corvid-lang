@@ -883,6 +883,11 @@ action spend(amount: Int) -> Result<Int, String> requires authenticated:
         return Err("too much")
     return Ok(amount)
 
+action claim(card: Int) -> Result<Move, Conflict<Move>> requires authenticated:
+    if card > 2:
+        return Err(Taken(Move(card, "Done")))
+    return Ok(Move(card, "Doing"))
+
 action share(among: Int) -> Int requires authenticated:
     return 10 / among
 
@@ -990,6 +995,9 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
         ("/actions/spend", JSON, r#"{"amount":5}"#, &ana, 200, true),
         ("/actions/spend", JSON, r#"{"amount":50}"#, &ana, 422, true),
         ("/actions/spend", JSON, r#"{"amount":5}"#, &bob, 200, false),
+        // An action whose error is a conflict is answered 409 by both.
+        ("/actions/claim", JSON, r#"{"card":1}"#, &ana, 200, true),
+        ("/actions/claim", JSON, r#"{"card":3}"#, &ana, 409, true),
         // An action called by another holds the caller against its own
         // `requires`, whoever the first action admitted.
         ("/actions/tidy", JSON, r#"{"card":3}"#, &bob, 403, false),
