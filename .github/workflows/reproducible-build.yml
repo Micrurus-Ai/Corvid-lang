@@ -30,6 +30,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # The three default kinds, and a draft marked ready, which runs
+    # everything a draft skipped (changed-code.yml).
+    types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue tests the pull requests it holds together before
+  # they reach main.
+  merge_group:
 
 # At most one run at a time on main, and only the newest push waiting: a
 # push that arrives while one is waiting replaces it, since the newest
