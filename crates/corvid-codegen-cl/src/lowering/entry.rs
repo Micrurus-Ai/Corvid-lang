@@ -553,7 +553,7 @@ pub(crate) fn check_entry_boundary(entry_agent: &IrAgent, types: &[corvid_ir::Ir
 
 /// Whether a result prints as its public JSON form.
 fn prints_as_json(ty: &Type) -> bool {
-    matches!(ty, Type::Struct(_) | Type::List(_) | Type::Option(_) | Type::Result(_, _) | Type::Map(_, _))
+    matches!(ty, Type::Struct(_) | Type::List(_) | Type::Option(_) | Type::Result(_, _) | Type::Map(_, _) | Type::Conflict(_, _))
 }
 
 fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_ir::IrType]) -> Result<(), CodegenError> {
@@ -692,7 +692,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         )),
         Type::Conflict(_, _) => Err(CodegenError::not_supported(
             format!(
-                "entry agent {role} of type `{}` - a table write's conflict runs on the interpreter until tables compile natively",
+                "entry agent {role} of type `{}` - native code does not read a conflict from the command line yet; build one inside the program with `Changed(row)`, `Deleted` or `Taken(row)`",
                 corvid_ir::type_name_among(types, &ty)
             ),
             span,

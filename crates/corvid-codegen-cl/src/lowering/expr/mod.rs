@@ -1566,6 +1566,7 @@ pub(super) fn lower_expr(
                 )
             }
             IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. } => {
+                let def_id = &crate::conflict_record::sum_type_of(*def_id, &expr.ty);
                 let ty = runtime.ir_types.get(def_id).ok_or_else(||
                     CodegenError::cranelift(format!("missing layout for `{callee_name}`"), expr.span))?;
                 // A refinement message names the record, or the variant as the

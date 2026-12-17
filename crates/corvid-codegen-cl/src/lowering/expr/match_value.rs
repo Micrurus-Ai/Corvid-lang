@@ -85,6 +85,7 @@ fn match_pattern(
             return Ok(false);
         }
         (IrPattern::Variant { owner, variant_index, args, .. }, _) => {
+            let owner = &crate::conflict_record::sum_type_of(*owner, ty);
             let variant = runtime.ir_types.get(owner).and_then(|t| t.variants.get(*variant_index as usize))
                 .filter(|v| v.fields.len() == args.len())
                 .ok_or_else(|| CodegenError::cranelift("invalid variant pattern layout", span))?;
