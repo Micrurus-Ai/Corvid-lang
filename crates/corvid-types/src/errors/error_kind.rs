@@ -527,8 +527,9 @@ pub enum TypeErrorKind {
     /// return value.
     UngroundedReturn { agent: String, message: String },
 
-    /// `return doc + note` where `Grounded<T>` is declared: one operand
-    /// of the operator has no source, so the result is not grounded.
+    /// `return doc + note` or `return doc.replace("x", note)` where
+    /// `Grounded<T>` is declared: a value that goes into the operator or
+    /// the method has no source, so the result is not grounded.
     OperandWithoutSource { expected: String },
 
     /// A prompt-level `cites <param> strictly` clause names a parameter
@@ -1476,7 +1477,7 @@ impl TypeErrorKind {
                 format!("ungrounded return in agent `{agent}`: {message}")
             }
             Self::OperandWithoutSource { expected } => {
-                format!("this operand has no source, so the result is not the `{expected}` this returns")
+                format!("this value has no source, so the result is not the `{expected}` this returns")
             }
             Self::PromptCitationUnknownParam { prompt, param } => {
                 format!(
@@ -2087,7 +2088,7 @@ impl TypeErrorKind {
                 "use `with confidence P over N runs` with 0.0 <= P <= 1.0 and N > 0".into(),
             ),
             Self::OperandWithoutSource { .. } => Some(
-                "an operator's result is grounded when every operand is grounded or a literal: give this operand a source (a tool or prompt with a `data: grounded` effect), or return the grounded value on its own"
+                "an operator's or a method's result is grounded when every value that goes into it is grounded or written in the program: give this value a source (a tool or prompt with a `data: grounded` effect), or return the grounded value on its own"
                     .into(),
             ),
             Self::UngroundedReturn { .. } => Some(
