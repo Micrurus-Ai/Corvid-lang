@@ -102,7 +102,15 @@ pub(super) async fn list_approvals(
                     id: r.id,
                     action: r.action,
                     arguments,
-                    requester: r.requester_actor_id,
+                    // Who asked, by the name they signed in with (readiness
+                    // 175): an id such as `dev:ana` only when no name is known.
+                    requester: state
+                        .auth_context
+                        .as_ref()
+                        .and_then(|ctx| ctx.auth.get_actor(&r.requester_actor_id).ok().flatten())
+                        .map(|person| person.display_name)
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or(r.requester_actor_id),
                     created_ms: r.created_ms,
                     expires_ms: r.expires_ms,
                     risk: r.risk_level,
