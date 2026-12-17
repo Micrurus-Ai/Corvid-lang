@@ -257,6 +257,11 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     let form: serde_json::Value = serde_json::from_str(&form.body).expect("a JSON refusal");
     let named: Vec<&str> = form["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
     assert_eq!(named, ["item", "quantity"], "{form}");
+    // A list its rule refused as a whole is found as what was measured.
+    let query = request(&built_addr, "GET", "/orders/7?status=late&status=early&tag=a&tag=b&tag=c");
+    let query: serde_json::Value = serde_json::from_str(&query.body).expect("a JSON refusal");
+    let tag = query["refused"].as_array().expect("every refused field").iter().find(|entry| entry["path"] == "tag").expect("the tag is refused").clone();
+    assert_eq!(tag["found"], "a list of 3 items", "{query}");
     let every = send(&built_addr, "POST", "/orders", JSON, r#"{"item":7,"quantity":"two","tags":[]}"#);
     let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
     let paths: Vec<&str> = every["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();

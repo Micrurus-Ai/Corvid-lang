@@ -614,11 +614,11 @@ pub(super) unsafe fn text_record(
             break;
         }
         let declared = declared.iter().find(|declared| declared.name == field.name);
-        let rule = |rule: Option<&str>| rule.map(str::to_string).or_else(|| declared.map(|declared| declared.ty.display_name())).unwrap_or_default();
+        let type_name = declared.map(|declared| declared.ty.display_name()).unwrap_or_default();
         let value = match field_json(field, given, source) {
             Ok(value) => value,
             Err(sentence) => {
-                refused.push(text_refused_entry(&field.name, given, source, &sentence, &rule(None)));
+                refused.push(text_refused_entry(&field.name, given, source, &sentence, &type_name));
                 first.get_or_insert(sentence);
                 continue;
             }
@@ -628,7 +628,9 @@ pub(super) unsafe fn text_record(
         if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation(&field.name, declared, &value)) {
             let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
             let sentence = field_text_refused(source, &field.name, &decoded_text_refused(raw, &error));
-            refused.push(text_refused_entry(&field.name, given, source, &sentence, &rule(error.rule.as_deref())));
+            // The shared entry for a field its rule refused: a list
+            // measured as a whole is found as what was measured.
+            refused.push(corvid_public_json::request_text::refused_rule_entry(source, &field.name, &sentence, raw, &error));
             first.get_or_insert(sentence);
             continue;
         }
