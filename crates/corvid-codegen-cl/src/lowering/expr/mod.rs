@@ -174,7 +174,6 @@ fn lower_grounded_method(
     args: &[IrExpr],
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -235,7 +234,7 @@ fn lower_grounded_method(
         ty: plain(&expr.ty),
         span: expr.span,
     };
-    let result = lower_expr(builder, &call, current_return_ty, &numbers, scope_stack, func_ids_by_def, module, runtime)?;
+    let result = lower_expr(builder, &call, current_return_ty, &numbers, func_ids_by_def, module, runtime)?;
     // A number or boolean result becomes a grounded number (GM-4a).
     attach_gathered_sources(builder, module, runtime, result, &call.ty)
 }
@@ -284,7 +283,6 @@ pub(super) fn lower_expr(
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -292,15 +290,15 @@ pub(super) fn lower_expr(
     // An untrusted value is its plain type at run time (TM-2): an
     // operator or a method on one lowers as on the plain type.
     if let Some(plain) = crate::untainted_operation(expr) {
-        return lower_expr(builder, &plain, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
+        return lower_expr(builder, &plain, current_return_ty, env, func_ids_by_def, module, runtime);
     }
     if crate::grounded_operator(expr) {
-        return lower_grounded_operator(builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
+        return lower_grounded_operator(builder, expr, current_return_ty, env, func_ids_by_def, module, runtime);
     }
     if let IrExprKind::BuiltinMethod { kind, receiver, args } = &expr.kind {
         if crate::grounded_method_call(&expr.ty, receiver, args) {
             return lower_grounded_method(
-                builder, expr, *kind, receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, expr, *kind, receiver, args, current_return_ty, env, func_ids_by_def, module, runtime,
             );
         }
     }
@@ -310,8 +308,8 @@ pub(super) fn lower_expr(
     // (native grounded option GO-3). The map and the key are heap values
     // whose sources are read from their pointers before they are let go.
     if let Some((receiver, index)) = crate::grounded_map_read(expr) {
-        let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-        let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+        let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, func_ids_by_def, module, runtime)?;
         let answer = ungrounded(&expr.ty);
         let found = find_in_map(builder, module, runtime, map, key, answer, expr.span)?;
         let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
@@ -329,8 +327,8 @@ pub(super) fn lower_expr(
         return Ok(grounded);
     }
     if let Some((receiver, index)) = crate::native_string_map_lookup(expr) {
-        let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-        let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+        let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, func_ids_by_def, module, runtime)?;
         let result = find_in_map(builder, module, runtime, map, key, &expr.ty, expr.span)?;
         if !key_borrowed { emit_release(builder, module, runtime, key); }
         if !map_borrowed { emit_release(builder, module, runtime, map); }
@@ -338,10 +336,10 @@ pub(super) fn lower_expr(
     }
     match &expr.kind {
         IrExprKind::Match { scrutinee, arms } => match_value::lower_match(
-            builder, expr, scrutinee, arms, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, expr, scrutinee, arms, current_return_ty, env, func_ids_by_def, module, runtime,
         ),
         IrExprKind::ParallelFor { .. } => super::parallel::lower_fan_out(
-            builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, expr, current_return_ty, env, func_ids_by_def, module, runtime,
         ),
         // A named function of any type native code passes; a lambda of the
         // integer shape only, until lambdas are widened.
@@ -379,17 +377,17 @@ pub(super) fn lower_expr(
             let map = builder.inst_results(call)[0];
             let set = module.declare_func_in_func(runtime.map_set, builder.func);
             for (key, value) in keys.iter().zip(values) {
-                let key = lower_expr(builder, key, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-                let value = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+                let key = lower_expr(builder, key, current_return_ty, env, func_ids_by_def, module, runtime)?;
+                let value = lower_expr(builder, value, current_return_ty, env, func_ids_by_def, module, runtime)?;
                 builder.ins().call(set, &[map, key, value]);
             }
             Ok(map)
         }
         IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Lowering) && args.len() == 1 => {
-            unwrap_or::lower_unwrap_or(builder, expr, receiver, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
+            unwrap_or::lower_unwrap_or(builder, expr, receiver, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_scalar_to_string(*kind) => {
-            let input = lower_expr(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let input = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
             let (func, input) = match kind {
                 corvid_types::BuiltinMethodKind::FloatToString => (runtime.float_to_string, input),
                 corvid_types::BuiltinMethodKind::BoolToString => {
@@ -403,7 +401,7 @@ pub(super) fn lower_expr(
             Ok(builder.inst_results(call)[0])
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_numeric_conversion(*kind) => {
-            let input = lower_expr(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let input = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
             // A conversion the expansion hoisted in a library holds a Float
             // outside Int range instead of trapping (LF-3c).
             if runtime.outage_plan.library && expr.ty == Type::Int {
@@ -416,7 +414,7 @@ pub(super) fn lower_expr(
         IrExprKind::BuiltinMethod { kind, receiver, args }
             if crate::native_integer_list_transform(*kind, &receiver.ty, args) => {
                 let (list, borrowed_list) = lower_container_maybe_borrowed(
-                    builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 use corvid_types::BuiltinMethodKind::*;
                 let (helper, extra, callback_expr) = match kind {
@@ -427,13 +425,13 @@ pub(super) fn lower_expr(
                         (runtime.list_test_int, Some(all), &args[0])
                     }
                     ListFold => {
-                        let init = lower_expr(builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+                        let init = lower_expr(builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)?;
                         (runtime.list_fold_int, Some(init), &args[1])
                     }
                     _ => unreachable!(),
                 };
                 let (callback, borrowed_callback) = lower_container_maybe_borrowed(
-                    builder, callback_expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, callback_expr, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 let info = runtime.list_typeinfos.get(&Type::Int).ok_or_else(||
                     CodegenError::cranelift("missing integer list typeinfo", expr.span))?;
@@ -451,7 +449,7 @@ pub(super) fn lower_expr(
             }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_string_map(&receiver.ty) => {
             use corvid_types::BuiltinMethodKind::*;
-            let (map, borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let (map, borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
             let value = match kind {
                 MapLength => {
                     let entries = builder.ins().load(I64, MemFlags::trusted(), map, 0);
@@ -482,7 +480,7 @@ pub(super) fn lower_expr(
                 return Err(CodegenError::not_supported("first or last with this element type", expr.span));
             }
             let (list, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let length = builder.ins().load(I64, MemFlags::trusted(), list, 0);
             let present = builder.create_block();
@@ -525,7 +523,7 @@ pub(super) fn lower_expr(
                 builder, expr, method,
                 |operation| runtime.time_operations.get(&operation).copied(),
                 crate::time_methods::TimeOperation::is_parse,
-                receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                receiver, args, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
         IrExprKind::BuiltinMethod { kind, receiver, args } if crate::is_native_currency_method(*kind) => {
@@ -534,7 +532,7 @@ pub(super) fn lower_expr(
                 builder, expr, method,
                 |operation| runtime.currency_operations.get(&operation).copied(),
                 crate::currency_methods::CurrencyOperation::is_parse,
-                receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                receiver, args, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
         // Native dispatch N4 — a `Response` is a record (see
@@ -552,16 +550,16 @@ pub(super) fn lower_expr(
                 ty: expr.ty.clone(),
                 span: expr.span,
             };
-            lower_expr(builder, &read, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
+            lower_expr(builder, &read, current_return_ty, env, func_ids_by_def, module, runtime)
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ResponseHeader, receiver, args } => {
             let (offset, _) = record_field(runtime, &receiver.ty, "headers", expr.span)?;
             let (record, record_borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let headers = builder.ins().load(I64, MemFlags::trusted(), record, offset);
             let (name, name_borrowed) = lower_container_maybe_borrowed(
-                builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let lookup = module.declare_func_in_func(runtime.response_header, builder.func);
             let call = builder.ins().call(lookup, &[headers, name]);
@@ -586,11 +584,11 @@ pub(super) fn lower_expr(
                 })
             };
             let (subject, subject_borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let result = if let Some(element) = kind.tensor_constructor_element() {
                 let (shape, shape_borrowed) = lower_container_maybe_borrowed(
-                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 let code = builder.ins().iconst(I64, crate::tensor_methods::element_code(element));
                 let func = module.declare_func_in_func(operation(TensorOperation::New)?, builder.func);
@@ -633,13 +631,13 @@ pub(super) fn lower_expr(
                 builder, expr, method,
                 |operation| runtime.bytes_operations.get(&operation).copied(),
                 crate::bytes_methods::BytesOperation::is_parse,
-                receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                receiver, args, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
         IrExprKind::BuiltinMethod { kind, receiver, args } if crate::is_native_decimal_method(*kind) => {
             let method = crate::decimal_methods::native_decimal_method(*kind).expect("checked by the guard");
             decimal::lower_decimal_method(
-                builder, expr, method, receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, expr, method, receiver, args, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
         // `find_regex` and `find_all_regex`: the runtime runs the match and
@@ -652,10 +650,10 @@ pub(super) fn lower_expr(
             args,
         } => {
             let (text, text_borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let (pattern, pattern_borrowed) = lower_container_maybe_borrowed(
-                builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let method = runtime
                 .text_methods
@@ -685,9 +683,9 @@ pub(super) fn lower_expr(
         // (`TextChunk` is a record here, see `text_chunk_record`).
         IrExprKind::BuiltinMethod { kind: kind @ corvid_types::BuiltinMethodKind::StringChunks, receiver, args } => {
             let (text, text_borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
-            let size = lower_expr(builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let size = lower_expr(builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)?;
             let method = runtime
                 .text_methods
                 .iter()
@@ -714,7 +712,7 @@ pub(super) fn lower_expr(
             // `corvid-text`. A decoder fills a `Result<String, String>`
             // the way `parse_int` fills its Result.
             let (text, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let method = runtime
                 .text_methods
@@ -748,7 +746,7 @@ pub(super) fn lower_expr(
             use corvid_types::BuiltinMethodKind::*;
             let outer_temporaries = runtime.return_temporaries.borrow().len();
             let (text, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             if !borrowed {
                 runtime.return_temporaries.borrow_mut().push(text);
@@ -756,7 +754,7 @@ pub(super) fn lower_expr(
             let mut operands = vec![text];
             for arg in args {
                 let (value, borrowed) = lower_container_maybe_borrowed(
-                    builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, arg, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 if !borrowed && is_refcounted_type(&arg.ty) {
                     runtime.return_temporaries.borrow_mut().push(value);
@@ -809,7 +807,7 @@ pub(super) fn lower_expr(
         } => {
             use corvid_types::BuiltinMethodKind::*;
             let (container, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let value = match kind {
                 ListLength => builder.ins().load(I64, MemFlags::trusted(), container, 0),
@@ -826,7 +824,7 @@ pub(super) fn lower_expr(
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::StringParseInt, receiver, .. } => {
             let (text, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let zero = builder.ins().iconst(I64, 0);
             let result = emit_result_wrapper_value(
@@ -848,9 +846,9 @@ pub(super) fn lower_expr(
                 return Err(CodegenError::not_supported("append with this element type", expr.span));
             }
             let (list, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
-            let mut slot = lower_expr(builder, item, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let mut slot = lower_expr(builder, item, current_return_ty, env, func_ids_by_def, module, runtime)?;
             if matches!(&receiver.ty, Type::List(t) if **t == Type::Float) && item.ty == Type::Int {
                 slot = builder.ins().fcvt_from_sint(F64, slot);
             }
@@ -871,7 +869,7 @@ pub(super) fn lower_expr(
             ..
         } => {
             let (text, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let strict = *kind == corvid_types::BuiltinMethodKind::JsonDecodeStrict;
             let result = lower_json_decode(builder, module, runtime, expr, text, strict)?;
@@ -883,7 +881,7 @@ pub(super) fn lower_expr(
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, .. } => {
             if is_refcounted_type(&receiver.ty) {
                 let (value, borrowed) = lower_container_maybe_borrowed(
-                    builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 let text = lower_json_encode(builder, module, runtime, &receiver.ty, value, expr.span)?;
                 if !borrowed {
@@ -891,7 +889,7 @@ pub(super) fn lower_expr(
                 }
                 Ok(text)
             } else {
-                let value = lower_expr(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+                let value = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
                 lower_json_encode(builder, module, runtime, &receiver.ty, value, expr.span)
             }
         }
@@ -964,13 +962,13 @@ pub(super) fn lower_expr(
         IrExprKind::BinOp { op, left, right } | IrExprKind::WrappingBinOp { op, left, right }
             if crate::requires_grounded_string_concat(*op, &left.ty, &right.ty) => {
                 let (l, borrowed_l) = lower_string_operand_maybe_borrowed(
-                    builder, left, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, left, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 if !borrowed_l {
                     runtime.return_temporaries.borrow_mut().push(l);
                 }
                 let (r, borrowed_r) = lower_string_operand_maybe_borrowed(
-                    builder, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, right, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 if !borrowed_l {
                     runtime.return_temporaries.borrow_mut().pop();
@@ -997,9 +995,9 @@ pub(super) fn lower_expr(
             if matches!(&expr.ty, Type::List(_)) =>
         {
             let Type::List(elem_ty) = &expr.ty else { unreachable!() };
-            let l = lower_expr(builder, left, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let l = lower_expr(builder, left, current_return_ty, env, func_ids_by_def, module, runtime)?;
             runtime.return_temporaries.borrow_mut().push(l);
-            let r = lower_expr(builder, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let r = lower_expr(builder, right, current_return_ty, env, func_ids_by_def, module, runtime)?;
             runtime.return_temporaries.borrow_mut().pop();
             let info = runtime
                 .list_typeinfos
@@ -1027,7 +1025,7 @@ pub(super) fn lower_expr(
                 builder,
                 runtime.secret_eq,
                 crate::text_scalar::ScalarBinary { operation: (), swapped: false, reading: crate::text_scalar::BinaryReading::Equality },
-                *op, left, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                *op, left, right, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
         // B06, B04 — time, currency, locale and `Bytes` operators are
@@ -1037,16 +1035,16 @@ pub(super) fn lower_expr(
             if crate::time_methods::has_time_operand(&left.ty, &right.ty)
                 || crate::currency_methods::has_currency_operand(&left.ty, &right.ty)
                 || crate::bytes_methods::has_bytes_operand(&left.ty, &right.ty) => scalar_call::lower_text_scalar_binop(
-                builder, *op, left, right, expr.span, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, *op, left, right, expr.span, current_return_ty, env, func_ids_by_def, module, runtime,
             ),
         // B06 — `@wrapping` does not apply to decimals; both forms are checked.
         IrExprKind::BinOp { op, left, right } | IrExprKind::WrappingBinOp { op, left, right }
             if crate::decimal_methods::is_decimal_binary(*op, &left.ty, &right.ty) => decimal::lower_decimal_binop(
-                builder, *op, left, right, expr.span, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, *op, left, right, expr.span, current_return_ty, env, func_ids_by_def, module, runtime,
             ),
         IrExprKind::BinOp { op, left, right } | IrExprKind::WrappingBinOp { op, left, right }
             if uses_structural_equality(*op, &left.ty) => super::equality::lower_comparison(
-                builder, *op, left, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime, expr.span,
+                builder, *op, left, right, current_return_ty, env, func_ids_by_def, module, runtime, expr.span,
             ),
         IrExprKind::BinOp { op, left, right } => {
             if matches!(op, BinaryOp::And | BinaryOp::Or) {
@@ -1057,7 +1055,6 @@ pub(super) fn lower_expr(
                     right,
                     current_return_ty,
                     env,
-                    scope_stack,
                     func_ids_by_def,
                     module,
                     runtime,
@@ -1087,9 +1084,9 @@ pub(super) fn lower_expr(
             // ownership contract.
             if matches!(&left.ty, Type::String) && matches!(&right.ty, Type::String) {
                 let (l, l_borrowed) =
-                    lower_string_operand_maybe_borrowed(builder, left, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+                    lower_string_operand_maybe_borrowed(builder, left, current_return_ty, env, func_ids_by_def, module, runtime)?;
                 let (r, r_borrowed) =
-                    lower_string_operand_maybe_borrowed(builder, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+                    lower_string_operand_maybe_borrowed(builder, right, current_return_ty, env, func_ids_by_def, module, runtime)?;
                 return lower_string_binop_with_ownership(
                     builder, *op, l, r, l_borrowed, r_borrowed, expr.span, module, runtime,
                 );
@@ -1112,8 +1109,8 @@ pub(super) fn lower_expr(
                     }
                 }
             }
-            let l = lower_expr(builder, left, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-            let r = lower_expr(builder, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let l = lower_expr(builder, left, current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let r = lower_expr(builder, right, current_return_ty, env, func_ids_by_def, module, runtime)?;
             // An integer operation the expansion hoisted in a library holds
             // its failure instead of trapping (library failures LF-3).
             if runtime.outage_plan.library && expr.ty == Type::Int {
@@ -1130,8 +1127,8 @@ pub(super) fn lower_expr(
             Ok(result)
         }
         IrExprKind::WrappingBinOp { op, left, right } => {
-            let l = lower_expr(builder, left, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-            let r = lower_expr(builder, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let l = lower_expr(builder, left, current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let r = lower_expr(builder, right, current_return_ty, env, func_ids_by_def, module, runtime)?;
             lower_binop_wrapping(builder, *op, l, r, expr.span)
         }
         IrExprKind::UnOp { op: UnaryOp::Neg, operand } | IrExprKind::WrappingUnOp { op: UnaryOp::Neg, operand }
@@ -1140,16 +1137,16 @@ pub(super) fn lower_expr(
                 CodegenError::cranelift("Duration negation was not declared", expr.span)
             })?;
             scalar_call::lower_scalar_negate(
-                builder, func, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, func, operand, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
         IrExprKind::UnOp { op, operand } | IrExprKind::WrappingUnOp { op, operand } if operand.ty == Type::Decimal => {
             decimal::lower_decimal_unop(
-                builder, *op, operand, expr.span, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, *op, operand, expr.span, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
         IrExprKind::UnOp { op, operand } => {
-            let v = lower_expr(builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let v = lower_expr(builder, operand, current_return_ty, env, func_ids_by_def, module, runtime)?;
             if runtime.outage_plan.library && expr.ty == Type::Int {
                 runtime.arith_held.set(runtime.outage_checked.replace(false));
             }
@@ -1158,7 +1155,7 @@ pub(super) fn lower_expr(
             result
         }
         IrExprKind::WrappingUnOp { op, operand } => {
-            let v = lower_expr(builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let v = lower_expr(builder, operand, current_return_ty, env, func_ids_by_def, module, runtime)?;
             lower_unop_wrapping(builder, *op, v, expr.span)
         }
         IrExprKind::UnwrapGrounded { value } => {
@@ -1167,7 +1164,6 @@ pub(super) fn lower_expr(
                 value,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -1204,7 +1200,7 @@ pub(super) fn lower_expr(
                 let mut inputs = Vec::with_capacity(args.len());
                 for arg in args {
                     let (value, borrowed) = lower_container_maybe_borrowed(
-                        builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                        builder, arg, current_return_ty, env, func_ids_by_def, module, runtime,
                     )?;
                     if !borrowed {
                         runtime.return_temporaries.borrow_mut().push(value);
@@ -1255,7 +1251,7 @@ pub(super) fn lower_expr(
             IrCallKind::Tokenizer { name, operation, declared_in } => {
                 let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
                 let (input, borrowed) = lower_container_maybe_borrowed(
-                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
                 let declared_in = model_module_key(builder, module, runtime, declared_in.as_deref(), name, expr.span)?;
@@ -1286,7 +1282,7 @@ pub(super) fn lower_expr(
             IrCallKind::Embed { model } | IrCallKind::Speak { model } | IrCallKind::Draw { model } => {
                 let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
                 let (text, borrowed) = lower_container_maybe_borrowed(
-                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
                 let name = super::prompt::emit_string_const(builder, module, runtime, model, expr.span)?;
                 let callee = match kind {
@@ -1319,7 +1315,7 @@ pub(super) fn lower_expr(
                 let handle = builder.use_var(var);
                 let mut operands = vec![handle];
                 for arg in args {
-                    operands.push(lower_expr(builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?);
+                    operands.push(lower_expr(builder, arg, current_return_ty, env, func_ids_by_def, module, runtime)?);
                 }
                 // Each counted argument is given to the code behind the
                 // value, which releases it; none is released here.
@@ -1339,7 +1335,7 @@ pub(super) fn lower_expr(
                 runtime.outage_checked.set(false);
                 let mut operands = Vec::with_capacity(args.len());
                 for arg in args {
-                    operands.push(lower_expr(builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?);
+                    operands.push(lower_expr(builder, arg, current_return_ty, env, func_ids_by_def, module, runtime)?);
                 }
                 let handle = operands[0];
                 let sig = builder.import_signature(callback::signature(module, signature, expr.span)?);
@@ -1423,7 +1419,6 @@ pub(super) fn lower_expr(
                         a,
                         current_return_ty,
                         env,
-                        scope_stack,
                         func_ids_by_def,
                         module,
                         runtime,
@@ -1526,7 +1521,7 @@ pub(super) fn lower_expr(
                     plain.return_ty = (**inner).clone();
                 }
                 let value = super::runtime_call::lower_runtime_call(
-                    builder, &plain, args, expr, current_return_ty, env, scope_stack,
+                    builder, &plain, args, expr, current_return_ty, env,
                     func_ids_by_def, module, runtime, runtime.outage_plan.library && checked,
                 )?;
                 emit_outage_stop_unless_checked(builder, module, runtime, checked);
@@ -1574,7 +1569,6 @@ pub(super) fn lower_expr(
                     args,
                     current_return_ty,
                     env,
-                    scope_stack,
                     func_ids_by_def,
                     &expr.ty,
                     expr.span,
@@ -1599,7 +1593,6 @@ pub(super) fn lower_expr(
                     args,
                     current_return_ty,
                     env,
-                    scope_stack,
                     func_ids_by_def,
                     expr.span,
                 )
@@ -1625,7 +1618,7 @@ pub(super) fn lower_expr(
             // mutate the struct's refcount. The Local's binding
             // stays Live — its scope-exit release handles cleanup.
             let (struct_ptr, struct_borrowed) = lower_container_maybe_borrowed(
-                builder, target, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, target, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let field_val = builder.ins().load(
                 field_cl_ty,
@@ -1702,14 +1695,13 @@ pub(super) fn lower_expr(
             // The bounds-check + load only read the list's memory;
             // never mutate its refcount or escape the pointer.
             let (list_ptr, list_borrowed) = lower_container_maybe_borrowed(
-                builder, target, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, target, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let idx_val = lower_expr(
                 builder,
                 index,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -1785,7 +1777,6 @@ pub(super) fn lower_expr(
                     item,
                     current_return_ty,
                     env,
-                    scope_stack,
                     func_ids_by_def,
                     module,
                     runtime,
@@ -1808,7 +1799,6 @@ pub(super) fn lower_expr(
                 strong,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -1824,7 +1814,6 @@ pub(super) fn lower_expr(
                 weak,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -1842,7 +1831,6 @@ pub(super) fn lower_expr(
             RESULT_TAG_OK,
             current_return_ty,
             env,
-            scope_stack,
             func_ids_by_def,
             module,
             runtime,
@@ -1854,7 +1842,6 @@ pub(super) fn lower_expr(
             RESULT_TAG_ERR,
             current_return_ty,
             env,
-            scope_stack,
             func_ids_by_def,
             module,
             runtime,
@@ -1888,7 +1875,6 @@ pub(super) fn lower_expr(
                     inner,
                     current_return_ty,
                     env,
-                    scope_stack,
                     func_ids_by_def,
                     module,
                     runtime,
@@ -1900,7 +1886,6 @@ pub(super) fn lower_expr(
                     inner,
                     current_return_ty,
                     env,
-                    scope_stack,
                     func_ids_by_def,
                     module,
                     runtime,
@@ -1922,7 +1907,6 @@ pub(super) fn lower_expr(
                 inner,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -1933,21 +1917,19 @@ pub(super) fn lower_expr(
                 inner,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
             ),
         },
         IrExprKind::Outage(outage) => lower_outage(
-            builder, expr, outage, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, expr, outage, current_return_ty, env, func_ids_by_def, module, runtime,
         ),
         IrExprKind::TrustBoundary { inner } => lower_expr(
             builder,
             inner,
             current_return_ty,
             env,
-            scope_stack,
             func_ids_by_def,
             module,
             runtime,
@@ -1991,7 +1973,6 @@ pub(super) fn lower_expr(
                 *backoff,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -2004,7 +1985,6 @@ pub(super) fn lower_expr(
                 *backoff,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -2077,7 +2057,6 @@ fn lower_outage(
     outage: &corvid_ir::IrOutage,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -2093,7 +2072,7 @@ fn lower_outage(
             if holds {
                 set_runtime_may_hold(builder, module, runtime, true);
             }
-            let value = lower_expr(builder, inner, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
+            let value = lower_expr(builder, inner, current_return_ty, env, func_ids_by_def, module, runtime);
             if holds {
                 set_runtime_may_hold(builder, module, runtime, false);
             }
@@ -2132,7 +2111,7 @@ fn lower_outage(
             Ok(builder.inst_results(call)[0])
         }
         corvid_ir::IrOutage::PendingFor(depth) => {
-            let depth = lower_expr(builder, depth, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let depth = lower_expr(builder, depth, current_return_ty, env, func_ids_by_def, module, runtime)?;
             let pending = module.declare_func_in_func(runtime.outage_pending_for, builder.func);
             let call = builder.ins().call(pending, &[depth]);
             let held = builder.inst_results(call)[0];

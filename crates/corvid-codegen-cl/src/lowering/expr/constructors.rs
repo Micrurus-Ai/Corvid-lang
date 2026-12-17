@@ -69,7 +69,6 @@ pub fn lower_struct_constructor(
     args: &[IrExpr],
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
@@ -85,7 +84,7 @@ pub fn lower_struct_constructor(
     let mut values = Vec::with_capacity(args.len());
     for (arg, field) in args.iter().zip(fields) {
         let value = lower_expr(
-            builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, arg, current_return_ty, env, func_ids_by_def, module, runtime,
         )?;
         let value = if field.ty == Type::Float && arg.ty == Type::Int {
             builder.ins().fcvt_from_sint(F64, value)
@@ -132,7 +131,6 @@ pub fn lower_result_constructor(
     tag: i64,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -169,7 +167,6 @@ pub fn lower_result_constructor(
         inner,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,

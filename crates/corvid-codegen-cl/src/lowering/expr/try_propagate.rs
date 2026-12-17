@@ -15,7 +15,6 @@ pub fn lower_try_propagate_option(
     inner: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -62,7 +61,6 @@ pub fn lower_try_propagate_option(
         inner,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,
@@ -80,7 +78,7 @@ pub fn lower_try_propagate_option(
     builder.switch_to_block(none_block);
     builder.seal_block(none_block);
     let none_val = builder.ins().iconst(I64, 0);
-    emit_function_return(builder, none_val, scope_stack, module, runtime);
+    emit_function_return(builder, none_val, module, runtime);
 
     builder.switch_to_block(some_block);
     builder.seal_block(some_block);
@@ -111,7 +109,6 @@ pub fn lower_try_propagate_result(
     inner: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -143,7 +140,6 @@ pub fn lower_try_propagate_result(
                     inner,
                     current_return_ty,
                     env,
-                    scope_stack,
                     func_ids_by_def,
                     module,
                     runtime,
@@ -185,7 +181,7 @@ pub fn lower_try_propagate_result(
                     expr.span,
                 )?;
                 emit_release(builder, module, runtime, result_ptr);
-                emit_function_return(builder, outer_err_result, scope_stack, module, runtime);
+                emit_function_return(builder, outer_err_result, module, runtime);
 
                 builder.switch_to_block(ok_block);
                 builder.seal_block(ok_block);
@@ -217,7 +213,6 @@ pub fn lower_try_propagate_result(
         inner,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,
@@ -238,7 +233,7 @@ pub fn lower_try_propagate_result(
 
     builder.switch_to_block(err_block);
     builder.seal_block(err_block);
-    emit_function_return(builder, result_ptr, scope_stack, module, runtime);
+    emit_function_return(builder, result_ptr, module, runtime);
 
     builder.switch_to_block(ok_block);
     builder.seal_block(ok_block);
