@@ -1,6 +1,6 @@
 # Function values in native code
 
-**Status:** decided 2026-12-16. Slice 1 is being built; the later slices are on the [backend and AI roadmap](../backend-ai-roadmap.md). Part of issue #690 (`std:ui` is not built as native code).
+**Status:** decided 2026-12-16. Slice 1 is built (2026-12-16); the later slices are on the [backend and AI roadmap](../backend-ai-roadmap.md). Part of issue #690 (`std:ui` is not built as native code).
 
 ## The problem
 
@@ -71,10 +71,10 @@ A named function's parameters are each inferred to be borrowed or owned, and a d
 1. **An argument is given.** The caller hands over one reference for each counted argument and does not release it after the call. The code behind the value releases it, or passes it on.
 2. **A result is given back.** The caller receives one reference to a counted result and owns it, exactly as from a named function.
 3. **The function value itself is lent.** The caller keeps its own reference for the length of the call. The code behind it does not release it.
-4. **A named function behind a value** is reached through its forwarding function, which turns rule 1 into what the named function expects: a parameter it owns is passed through; a parameter it borrows is passed and then released by the forwarding function after the named function returns.
-5. **A lambda's parameters** are owned by the lambda's body and released when it ends, like the owned parameters of a named function.
+4. **A named function behind a value** is reached through its forwarding function, which passes each argument on as it came. That is already what a named function expects: with the ownership pass on (the default), a named function ends every parameter itself, moving it into what it returns or dropping it, one it never reads included. (Found building slice 1: what the pass infers as "borrowed" for a parameter changes what a direct caller does, not whether the function ends it.) On the older ownership path, kept behind `CORVID_DUP_DROP_PASS=0`, a named function leaves each count as it found it, so there the forwarding function releases each counted argument after the call.
+5. **A lambda's parameters** are owned by the lambda's body and released when it ends, like the parameters of a named function.
 
-This is the rule a direct call uses for a function whose parameters are all owned. It costs one retain and release more than a borrowed call would where the argument was a name the caller goes on using. That is the price of not knowing the callee, and it is paid only at a call through a value.
+This is the rule a direct call already follows, so a call through a value costs no retain or release a direct call would not make.
 
 A failure inside the called code reaches the caller the way it does from a named function; the existing mark for a failed call is read after the call returns, and the arguments were already given, so nothing is released twice or left behind. The test for each slice runs under the runtime's leak count and holds it at zero, on the success path and on the failure path.
 
@@ -83,11 +83,11 @@ A failure inside the called code reaches the caller the way it does from a named
 - **Hold:** any name from the enclosing function whose type native code can store in a record field. A counted value is retained when the lambda is made and released when the lambda is freed. This is the mechanism a captured list of integers uses today, with the type restriction removed. A lambda's captures are fixed when it is made: it holds the value, and a later rebinding of the name outside is not seen, which is what the interpreter does.
 - **Do:** anything native code runs in a function body that is one expression. The body is checked by the same check as any other expression; the separate list of what an integer lambda may contain is retired once the general path runs the integer shape as fast (measured before it is removed).
 
-### A named calc or agent as a value
+### A named function as a value
 
-Any named `calc` or `agent` whose own signature is native can be passed. The check looks at the type where the name is used as a value, so a shape that is not native is refused there, by name, and never reaches the later failure.
+Any named `calc` whose own signature is native can be passed. The check looks at the type where the name is used as a value, so a type native code does not pass is refused there, by its type, and never reaches the later failure.
 
-A tool or a prompt is not a function value in the language today and this proposal does not make one.
+An agent, a tool or a prompt named without a call is a compile error in the language today (`E0206`), on both tiers; to pass one, a program wraps the call in a lambda. This proposal does not change that. So a named function passed as a value is always pure, and a function value reaches an effect only through a lambda, whose body is checked like any other code.
 
 ### Where a function value may be called
 
@@ -110,14 +110,14 @@ Each is a refusal at build time that says what is not built and that the program
 - **Infer borrowed or owned for a function value's parameters too.** Every function that could flow into one place would have to agree, which means a whole-program analysis that changes when any module changes. One fixed rule keeps separate modules separately checkable and costs a retain and a release.
 - **Make a copy of `recover_view` for each function passed to it,** so no call goes through a value. It removes the question for functions known at build time and leaves it for every function value stored in a record or a list. Two mechanisms where one is enough; it can be added later as an optimization without changing what a program means.
 - **Rewrite `std:ui` to avoid the function value.** It would leave every application's own function values refused, and it would change a public function. The weakness is in native code, so it is fixed there.
-- **Every argument lent, none given.** The caller would release after the call. A lambda that stores or returns its argument would then retain it first, so the count of operations is the same in the common case, and the forwarding function for a named function with an owned parameter would need an extra retain. Given was chosen because it is the rule a named function with no inference already has.
+- **Every argument lent, none given.** The caller would release after the call, and the forwarding function would retain each argument before passing it to a named function, which ends its parameters itself: a retain and a release more on every call. Given is the rule a named function already has.
 - **Keep a second list of what a lambda body may contain.** That is the copy that drifts: the list for integer lambdas already knows fewer expressions than the check beside it. One check.
 
 ## What each tier gains
 
 - **Backend.** A built server runs the same handlers the interpreter runs when they pass functions: sort keys, validators, retry and fallback handlers, list transforms over records.
 - **Interface.** `std:ui` builds as native code, so a page written with it is served by a built server with no second runtime. `recover_view` gives a page its error view from a typed `Result` in both servers alike. This is what issue #690 needs first.
-- **AI.** Nothing new is exposed. A function value is not an action: an assistant cannot discover or call one, and it cannot be sent to a model. What it does is make an agent's own code (which already may pass functions under the interpreter) run the same in a built server, with the effects, approvals and budgets of the functions it calls applied inside them as in a direct call, because the forwarding function calls the same compiled function.
+- **AI.** Nothing new is exposed. A function value is not an action: an assistant cannot discover or call one, and it cannot be sent to a model. What it does is make an agent's own code (which already may pass functions under the interpreter) run the same in a built server, with the effects, approvals and budgets of what it calls applied as in a direct call: a named function passed as a value is a pure `calc`, and a lambda's body is checked and compiled like any other code.
 - **Across tiers.** The compiler already checks a function value's type where it is passed. Changing `render_error` to take a typed error instead of a `String` points at every page and handler that passes one.
 
 ## Stability
@@ -126,7 +126,7 @@ No working program changes its result. Programs that were refused native code an
 
 ## Slices
 
-1. **A named function as a value, with any native signature, called by name.** The one question for function types; the fixed rule above for arguments and results; the forwarding function for borrowed parameters; a function-typed parameter on a `calc` or `agent`; the call allowed in a `match` arm; the check refusing a non-native named function used as a value where it is used. Proof: `recover_view` written out in a test program runs natively and matches the interpreter on both arms, with the leak count at zero; a refused shape is refused by name.
+1. **A named function as a value, with any native signature, called by name.** Built 2026-12-16. The one question for function types (`native_function_type`); the fixed rule above for arguments and results; a function-typed parameter on a `calc` or `agent`; the call allowed in a `match` arm; a function that returns nothing; the check refusing a named function of a type native code does not pass, where it is used and by its type. Proof: `crates/corvid-codegen-cl/tests/parity/function_values.rs` runs `recover_view`'s shape and seven other programs on both tiers with the leak count at zero, on the default ownership path and the older one; two tests in `crates/corvid-driver/src/native_ability.rs` hold the accepted shape and the refusal's words.
 2. **Lambdas with any native signature, holding any storable name, with any native one-expression body.** The integer lambda list retired after measuring.
 3. **Calling any expression that yields a function** (`handlers[i](x)`, `pick()(x)`), and function values stored in records and lists and returned from functions.
 4. **`map`, `filter`, `any`, `all` and `fold` on lists of any native element** with a function value, in the runtime, beside the integer ones.

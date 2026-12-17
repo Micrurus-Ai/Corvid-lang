@@ -64,6 +64,11 @@ fn operand_supported(expr: &IrExpr) -> bool {
             args,
             ..
         } => args.iter().all(operand_supported),
+        // A call through a function value gives each argument to the code
+        // behind it, so nothing it was passed outlives the arm either.
+        IrExprKind::Call { kind: corvid_ir::IrCallKind::ClosureLocal { signature, .. }, args, .. } => {
+            crate::native_function_type(signature, crate::NativeTypeQuestion::Lowering) && args.iter().all(operand_supported)
+        }
         // A call the expansion marked checked means exactly that call; the
         // pending test, `not` and `and` on it, and the unwind value are
         // what the expansion adds around a guard that can fail.

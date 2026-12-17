@@ -103,15 +103,23 @@ pub(super) async fn failures_as_pages(
     page
 }
 
-/// The app's sign-in links, by provider name in order: each is the
-/// `/auth/<provider>/login` route the identity block already serves, which
-/// under `--dev-sign-in` leads to the development sign-in page.
+/// The ways to sign in to the served program, or none when it signs
+/// nobody in.
 pub(super) fn ways_to_sign_in(state: &super::ServeState) -> Vec<String> {
     state.auth_context.as_ref().map(|ctx| sign_in_ways(ctx)).unwrap_or_default()
 }
 
+/// The app's sign-in links: the `/auth/<provider>/login` route of each
+/// provider that has its credentials, by name in order. Under
+/// `--dev-sign-in` the providers without credentials are one link, to
+/// the development sign-in page itself: sending a person by way of
+/// `/auth/google/login` looked as if they were being sent to Google.
 fn sign_in_ways(ctx: &crate::serve_auth::context::AuthContext) -> Vec<String> {
-    browser_answers::sign_in_ways(ctx.providers.keys().chain(ctx.dev_sign_in.iter().flat_map(|dev| dev.providers.iter())))
+    let mut ways = browser_answers::sign_in_ways(ctx.providers.keys());
+    if ctx.dev_sign_in.as_ref().is_some_and(|dev| !dev.providers.is_empty()) {
+        ways.push(crate::serve_auth::dev_sign_in::DEV_SIGN_IN_PATH.to_string());
+    }
+    ways
 }
 
 fn is_form(headers: &HeaderMap) -> bool {

@@ -511,6 +511,19 @@ pub fn native_callback_type(ty: &corvid_types::Type) -> bool {
     matches!(ty, Type::Function { params, ret, .. } if matches!(**ret, Type::Int | Type::Bool) && params.iter().all(|p| *p == Type::Int))
 }
 
+/// Whether native code runs a function value of this type: each parameter
+/// is a value a named function can take, and the result one it can return
+/// (or nothing). This is the question a named function's own signature is
+/// asked, so a function value has no second list of types
+/// (docs/proposals/function-values-in-native-code.md). A function that
+/// returns a stream is refused here, because a stream is not such a value.
+pub fn native_function_type(ty: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::Type;
+    matches!(ty, Type::Function { params, ret, .. }
+        if params.iter().all(|p| is_native_value_type_for(p, question))
+            && (matches!(**ret, Type::Nothing) || is_native_value_type_for(ret, question)))
+}
+
 /// Collect each local needed by an integer callback, with its storage type.
 pub fn native_lambda_locals(body: &corvid_ir::IrExpr) -> Option<Vec<(corvid_resolve::LocalId, corvid_types::Type)>> {
     use corvid_ir::{IrExpr, IrExprKind};
