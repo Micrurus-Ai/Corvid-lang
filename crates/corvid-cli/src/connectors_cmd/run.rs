@@ -174,8 +174,9 @@ fn build_real_client_for(
                 .map_err(map_runtime_error)
         }
         other => Err(anyhow!(
-            "real mode for connector `{other}` is not yet wired \
-             (slice 41M pending for ms365/calendar/files)"
+            "real mode for connector `{other}` is not built yet; it runs against \
+             a live service only for `tasks`, `gmail` and `slack`. Use `--mode mock` \
+             or `--mode replay` for `{other}`"
         )),
     }
 }

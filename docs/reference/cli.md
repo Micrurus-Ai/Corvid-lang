@@ -177,7 +177,7 @@ corvid eval --swap-model <m> --source <file> <trace-dir>
 corvid bench compare python|js         # published-archive comparison
 ```
 
-## Jobs (Phase 38)
+## Jobs
 
 ```sh
 corvid jobs run --source app.cor --workers=4    # --source is required
@@ -193,7 +193,7 @@ corvid jobs pause --reason "<why>"      # stop leasing new work
 corvid jobs drain --reason "<why>"      # pause and release active leases back to pending
 ```
 
-## Auth (Phase 39)
+## Auth
 
 ```sh
 corvid auth actors                       # who has signed in, with their roles
@@ -207,7 +207,7 @@ corvid approvals queue|inspect|approve|deny|expire|comment|delegate|batch|export
 
 Every `corvid auth` and `corvid approvals` command acts on the stores `corvid serve` keeps in its data directory (`auth.sqlite`, `approvals.sqlite`): named by `CORVID_SERVE_DATA_DIR`, or by `--data-dir` for `actors`, `grant` and `revoke`. `--auth-state` or `--approvals-state` names another file instead. With none of these, the command refuses rather than opening a file serve never reads. `corvid auth invite` is for a program with `first_login: invited`: the person's first sign-in with that email redeems it and starts them with the role. The lifetime is stated (`--expires-in 7d`, `12h` or `never`), the role must be declared, and the tenant follows the program's provisioning (fixed, or `--tenant` for `tenant: from_invitation`); an open-signup program, or a claim-mapped tenant, is refused by name. A grant names a role the program's `identity` block declares (the program defaults to `src/main.cor`) and an actor that has signed in, and refuses either by name otherwise. Every grant and revoke is recorded in the auth audit log (`role.granted`, `role.revoked`), and a revoke ends the actor's sessions so the change applies at once. [Operator role grants](../proposals/operator-role-grants.md)
 
-## Connectors (Phase 41)
+## Connectors
 
 ```sh
 corvid connectors list
@@ -216,7 +216,7 @@ corvid connectors run --connector <name> --operation <op> --scope <scope> --mode
 corvid connectors oauth                 # OAuth2 token lifecycle
 ```
 
-## Migrations (Phase 37)
+## Migrations
 
 ```sh
 corvid migrate plan                     # write the migration the program's tables need
@@ -294,7 +294,7 @@ For a web project with entry point `src/main.cor`, `corvid build src/main.cor --
 
 Use regular files directly inside `assets/` with lowercase extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.ttf`, `.woff`, `.woff2`, or `.txt` (for accompanying licenses). Names may contain ASCII letters, digits, hyphens, underscores and dots and must start with a character other than a dot. Linked directories, linked files and subdirectories are rejected.
 
-## Package management (Phase 25)
+## Package management
 
 ```sh
 corvid package metadata <file> --name <n> --version <v>

@@ -56,7 +56,7 @@ impl TypeError {
             corvid_guarantees::lookup(guarantee_id).is_some(),
             "TypeError::with_guarantee called with unregistered id `{guarantee_id}` \
              — every contract-enforcing diagnostic must reference a row in \
-             corvid_guarantees::GUARANTEE_REGISTRY (Phase 35-A)"
+             corvid_guarantees::GUARANTEE_REGISTRY"
         );
         Self {
             kind,
