@@ -489,6 +489,7 @@ impl RuntimeBuilder {
             }
         }
         Runtime {
+            brief_fallback_notices: false,
             protocol_invocations: Default::default(),
             embedding_models: Default::default(),
             transcription_models: Default::default(),
