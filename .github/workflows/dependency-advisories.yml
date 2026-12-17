@@ -22,7 +22,7 @@ jobs:
     name: cargo audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Install cargo-audit
@@ -44,7 +44,7 @@ jobs:
       OSV_SCANNER_VERSION: v2.7.1
       OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install osv-scanner
         run: |
           curl -fsSL -o "$RUNNER_TEMP/osv-scanner" \
@@ -71,8 +71,8 @@ jobs:
     name: npm audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Audit every tracked npm lockfile

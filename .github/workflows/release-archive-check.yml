@@ -1,7 +1,9 @@
 # Build the Linux release archive the way a release does, install it with
 # the production installer outside the checkout, and build and serve an app
-# from it, on every pull request and push to main that changes more than
-# documentation.
+# from it: in the merge queue, on every push to main that changes more than
+# documentation, and nightly. It does not run on each push to a pull
+# request: it takes about an hour, and the merge queue runs it before the
+# change reaches main.
 #
 # Before this ran only in the release workflow, so a change that broke the
 # installed CLI, its starter or its grammar was found after it landed:
@@ -17,18 +19,23 @@
 name: release archive check
 
 on:
-  pull_request:
-    paths-ignore: ["docs/**", "dev-log/**", "learnings/**", "*.md"]
+  merge_group:
   push:
     branches: [main]
     paths-ignore: ["docs/**", "dev-log/**", "learnings/**", "*.md"]
+  schedule:
+    - cron: "53 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Each merge-queue group has its own ref, so it never cancels another.
+# On main the running check finishes and only the newest waits, so main
+# always has a result.
 concurrency:
   group: release-archive-check-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   linux:
@@ -36,11 +43,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
           cache: npm
