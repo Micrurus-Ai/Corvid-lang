@@ -515,11 +515,33 @@ pub fn native_function_type(ty: &corvid_types::Type, question: NativeTypeQuestio
             && (matches!(**ret, Type::Nothing) || is_native_value_type_for(ret, question)))
 }
 
-/// Collect each local needed by an integer callback, with its storage type.
+/// Each local a lambda's body reads, with its type, when native code can
+/// lower the body in the lambda's own function; `None` when it cannot.
+///
+/// Two bodies can be lowered there. One is a single call of an agent with
+/// names for arguments, of any types: what lifting leaves of a body
+/// (`outage_lift`), whose work is in that agent. The other is integer
+/// arithmetic over numbers and lists of numbers, lowered in place.
 pub fn native_lambda_locals(body: &corvid_ir::IrExpr) -> Option<Vec<(corvid_resolve::LocalId, corvid_types::Type)>> {
     use corvid_ir::{IrExpr, IrExprKind};
     use corvid_resolve::LocalId;
     use corvid_types::{BuiltinMethodKind, Type};
+
+    let call = match &body.kind {
+        IrExprKind::Outage(corvid_ir::IrOutage::Checked(inner)) => inner,
+        _ => body,
+    };
+    if outage_lift::lifted_call(call).is_some() {
+        let IrExprKind::Call { args, .. } = &call.kind else { return None };
+        let mut locals: Vec<(LocalId, Type)> = Vec::new();
+        for arg in args {
+            let IrExprKind::Local { local_id, .. } = &arg.kind else { return None };
+            if !locals.iter().any(|(id, _)| id == local_id) {
+                locals.push((*local_id, arg.ty.clone()));
+            }
+        }
+        return Some(locals);
+    }
 
     fn local(expr: &IrExpr, locals: &mut Vec<(LocalId, Type)>) -> Option<()> {
         let IrExprKind::Local { local_id, .. } = &expr.kind else { return None };

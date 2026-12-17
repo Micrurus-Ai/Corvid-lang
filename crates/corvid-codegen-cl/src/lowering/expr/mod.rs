@@ -345,7 +345,7 @@ pub(super) fn lower_expr(
         // integer shape only, until lambdas are widened.
         IrExprKind::Decl { .. } if crate::native_function_type(&expr.ty, NativeTypeQuestion::Lowering) =>
             callback::create(builder, expr, env, func_ids_by_def, module, runtime),
-        IrExprKind::Lambda { .. } if crate::native_callback_type(&expr.ty) =>
+        IrExprKind::Lambda { body, .. } if crate::native_function_type(&expr.ty, NativeTypeQuestion::Lowering) && crate::native_lambda_locals(body).is_some() =>
             callback::create(builder, expr, env, func_ids_by_def, module, runtime),
         IrExprKind::Lambda { .. } => Err(CodegenError::not_supported(
             "lambdas run on the interpreter only",
