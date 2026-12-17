@@ -25,7 +25,14 @@ The proposal compares the cookie with a column in the sign-in state store (a sch
 - `native_routes`: `a_browser_is_answered_alike_by_both_servers` now expects `?next=` on both servers, including a page with a query. `a_built_server_answers_sign_in_as_corvid_serve_does` checks both servers keep the page in the same cookie and refuse another site.
 - `signed_out_browser_goes_to_sign_in`, updated for `?next=`.
 
+- `scripts/verify_dev_sign_in_page.py` (new), in Chromium. A signed-out visit to `/cards` is sent to the development page with `?next=%2Fcards`. The checks:
+  - every control has a name a screen reader says, and the keyboard reaches each one;
+  - focus shows where it is;
+  - text is at 4.5:1 or better;
+  - signing in from the keyboard alone lands back on `/cards`.
+
+  This is also the browser check market readiness 5a asked for. It ran once, by hand; no workflow runs it.
+
 ## Not tested
 
 - A full sign-in through a real provider. The callback's use of the cookie is held by the unit tests of the shared code both servers call. Neither server test can complete an OAuth exchange.
-- A real browser.
