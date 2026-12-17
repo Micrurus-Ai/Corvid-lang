@@ -129,7 +129,7 @@ pub(crate) fn record_from_values(
             };
             let problem = corvid_public_json::request_text::decoded_text_refused(raw, &error);
             let sentence = corvid_public_json::request_text::field_text_refused(source, &field.name, &problem);
-            let entry = field_refused(given, source, &field.name, &field.ty, &sentence, error.rule.as_deref());
+            let entry = corvid_public_json::request_text::refused_rule_entry(source, &field.name, &sentence, raw, &error);
             refusals.add(sentence, entry);
             continue;
         }
