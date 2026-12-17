@@ -433,6 +433,7 @@ fn decode_input(
             decode_text_input(endpoint, &given, types_by_id, "form", rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
                 TextInputRefusal::Refused(detail) => bad_request("invalid_form", &detail),
+                TextInputRefusal::RuleRefused(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
             })
         }
         _ => Err(unsupported(refusals::EXPECTED_MEDIA_TYPES)),
