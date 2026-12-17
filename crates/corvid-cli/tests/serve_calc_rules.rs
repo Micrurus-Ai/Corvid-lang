@@ -186,7 +186,10 @@ fn an_actions_input_is_held_to_its_rules() {
     .expect("the server answers");
     let html = page.2.as_str().unwrap_or_default().to_string();
     assert_eq!(page.0, 400, "{html}");
-    assert!(html.contains("<h1>Place: one thing to fix</h1>") && html.contains("<p>Use the format SKU-123456</p>"), "{html}");
+    assert!(html.contains("<h1>Place: one thing to fix</h1>"), "{html}");
+    // The form comes back with the sentence under the field it is about.
+    assert!(html.contains(r#"<p id="corvid-refused-sku" class="corvid-refused">Use the format SKU-123456</p>"#), "{html}");
+    assert!(html.contains(r#"name="sku" value="bad""#) && html.contains(r#"name="pairs" value="2""#), "{html}");
     for hidden in ["Order.sku", "valid_sku", "[0..0]"] {
         assert!(!html.contains(hidden), "a person is shown `{hidden}`: {html}");
     }

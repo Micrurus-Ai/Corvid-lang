@@ -1252,7 +1252,6 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
         ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
         ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>Share did not run</h1>"]),
-        ("an action's form it refuses", "POST", "/actions/spend", FORM, "amount=many", signed_in(&browser), 400, None, &["<h1>Spend: one thing to fix</h1>", "<p>Amount"]),
         ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>Sign in to continue</h1>", "Spend needs you to be signed in."]),
         // The page names the permission the action needs, which both
         // servers read from the action's `requires`.
@@ -1281,6 +1280,22 @@ fn a_browser_is_answered_alike_by_both_servers() {
         );
         assert!(same_body(&served, &built), "{what}: corvid serve gave {served:?}, the built server {built:?}");
     }
+
+    // The one request the two answer differently, on purpose: a form an
+    // action refuses comes back from `corvid serve` holding what was typed,
+    // while a built server, which does not draw forms yet, answers the
+    // page that says what to fix without the form. Both say it in the same
+    // words (docs/proposals/a-refused-form-comes-back.md, "What stays
+    // narrow in slice 2"). When a built server draws the form, this joins
+    // the cases above.
+    let refused = |addr: &str| send_typed_as(addr, "POST", "/actions/spend", FORM, "amount=many", &signed_in(&browser));
+    let (served, built) = (refused(&served_addr), refused(&built_addr));
+    for (server, answer) in [("corvid serve", &served), ("the built server", &built)] {
+        assert_eq!(answer.status, 400, "{server}: {answer:?}");
+        assert!(answer.body.contains("<h1>Spend: one thing to fix</h1>"), "{server}: {answer:?}");
+    }
+    assert!(served.body.contains("name=\"amount\" value=\"many\"") && served.body.contains("<a href=\"#corvid-field-amount\">Amount: "), "{served:?}");
+    assert!(built.body.contains("<p>Amount") && !built.body.contains("<form"), "{built:?}");
 
     // The look every one of those pages links is sent by both.
     let look = corvid_runtime::page_look::LOOK_PATH;

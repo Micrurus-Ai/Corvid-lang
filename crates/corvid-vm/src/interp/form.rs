@@ -173,9 +173,52 @@ fn edit_fields(html: &mut String, initial: &Value, types: &HashMap<DefId, &IrTyp
     let record = types.get(&values.type_id()).ok_or_else(|| invalid_form(span))?;
     for field in &record.fields {
         let value = values.get_field(&field.name).ok_or_else(|| invalid_form(span))?;
-        control(html, &field.name, Some(&value), &field.ty, field.refinement.as_ref(), types, span)?;
+        control(html, &field.name, Held::Value(&value), &field.ty, field.refinement.as_ref(), None, types, span)?;
     }
     Ok(())
+}
+
+/// One field of a form drawn again after a refusal: its name, its declared
+/// type and the rule declared on it.
+pub struct FormField<'a> {
+    pub name: &'a str,
+    pub ty: &'a corvid_types::Type,
+    pub rule: Option<&'a corvid_ast::Refinement>,
+}
+
+/// A form posted to the action at `path` and refused, drawn again
+/// (docs/proposals/a-refused-form-comes-back.md, slice 2): the same
+/// controls `form_for` draws, each holding the text that was sent in
+/// `given`, and each field named in `refused` (`(field, sentence)`)
+/// marked, tied to its sentence written below it, and the first of them
+/// focused. The button says `label`.
+///
+/// `None` when a field has a type no form control holds, so the caller
+/// answers as it would without the form.
+pub fn refused_action_form(
+    path: &str,
+    fields: &[FormField<'_>],
+    given: &HashMap<String, Vec<String>>,
+    refused: &[(String, String)],
+    label: &str,
+    types: &HashMap<DefId, &IrType>,
+) -> Option<String> {
+    let span = Span::default();
+    let mut html = action_form_open(path);
+    let first = fields.iter().find(|field| refused.iter().any(|(name, _)| name == field.name)).map(|field| field.name);
+    for field in fields {
+        let held = match given.get(field.name).and_then(|texts| texts.first()) {
+            Some(text) => Held::Text(text),
+            None => Held::Blank,
+        };
+        let note = refused
+            .iter()
+            .find(|(name, _)| name == field.name)
+            .map(|(_, sentence)| Refused { sentence, first: first == Some(field.name) });
+        control(&mut html, field.name, held, field.ty, field.rule, note, types, span).ok()?;
+    }
+    write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
+    Some(html)
 }
 
 /// `form_for(target, label)`: the form for `record` with nothing filled
@@ -198,7 +241,7 @@ pub(super) fn render_blank(
     };
     let record = types.get(&record).ok_or_else(|| invalid_form(span))?;
     for field in &record.fields {
-        control(&mut html, &field.name, None, &field.ty, field.refinement.as_ref(), types, span)?;
+        control(&mut html, &field.name, Held::Blank, &field.ty, field.refinement.as_ref(), None, types, span)?;
     }
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(Value::String(html.into()))
@@ -225,15 +268,45 @@ const ONE_LINE: u64 = 100;
 /// page's look and its script.
 const GROWS: &str = "data-corvid-grows";
 
+/// What a control holds: a value of the record, the text a person sent
+/// that was refused, or nothing.
+#[derive(Clone, Copy)]
+enum Held<'a> {
+    Value(&'a Value),
+    Text(&'a str),
+    Blank,
+}
+
+/// A refused field's control: the sentence that says why, and whether it
+/// is the first refused field, where focus starts.
+struct Refused<'a> {
+    sentence: &'a str,
+    first: bool,
+}
+
+/// What kind of control a field is.
+enum Kind {
+    Text,
+    Int,
+    Float,
+    Truth,
+    Choice(Vec<String>),
+    Decimal,
+    Instant,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn control(
     html: &mut String,
     field: &str,
-    value: Option<&Value>,
+    held: Held<'_>,
     ty: &corvid_types::Type,
     rule: Option<&corvid_ast::Refinement>,
+    refused: Option<Refused<'_>>,
     types: &HashMap<DefId, &IrType>,
     span: Span,
 ) -> Result<(), InterpError> {
+    use corvid_runtime::browser_answers::{REFUSED_FIELD_ID, REFUSED_SENTENCE_ID};
     use corvid_types::Type;
     let name = escape(field);
     write!(html, "<label>{}", escape(&readable_label(field))).unwrap();
@@ -261,48 +334,80 @@ fn control(
     // one that allows more than `ONE_LINE` characters. The page's look
     // sizes the box to its text, and the page script sends on Enter.
     let long = rule.and_then(corvid_ast::Refinement::length_bounds).is_some_and(|(_, max)| max > ONE_LINE);
+    // A refused field is marked refused, tied to the sentence that says
+    // why, and the first one is where focus starts, so a keyboard and a
+    // screen reader arrive at what to fix.
+    let marks = match &refused {
+        Some(refused) => format!(
+            " id=\"{REFUSED_FIELD_ID}{name}\" aria-invalid=\"true\" aria-describedby=\"{REFUSED_SENTENCE_ID}{name}\"{}",
+            if refused.first { " autofocus" } else { "" }
+        ),
+        None => String::new(),
+    };
     let text = |html: &mut String, held: Option<&str>| {
         if long {
             // The line end after the tag is dropped by a browser; without
             // it, text that itself starts with one would lose it.
-            write!(html, "<textarea rows=\"1\" {GROWS}{text_rule} name=\"{name}\">\n{}</textarea>", escape(held.unwrap_or_default())).unwrap()
+            write!(html, "<textarea rows=\"1\" {GROWS}{text_rule}{marks} name=\"{name}\">\n{}</textarea>", escape(held.unwrap_or_default())).unwrap()
         } else if let Some(held) = held {
-            write!(html, "<input{text_rule}{one_line_pattern} name=\"{name}\" value=\"{}\">", escape(held)).unwrap()
+            write!(html, "<input{text_rule}{one_line_pattern}{marks} name=\"{name}\" value=\"{}\">", escape(held)).unwrap()
         } else {
-            write!(html, "<input{text_rule}{one_line_pattern} name=\"{name}\">").unwrap()
+            write!(html, "<input{text_rule}{one_line_pattern}{marks} name=\"{name}\">").unwrap()
         }
     };
-    let truth = ["true".to_string(), "false".to_string()];
     let variants = |id: &DefId| -> Result<Vec<String>, InterpError> {
         let declared = types.get(id).filter(|declared| !declared.variants.is_empty()).ok_or_else(|| invalid_form(span))?;
         Ok(declared.variants.iter().map(|variant| variant.name.clone()).collect())
     };
-    match (value, ty) {
-        // Holding a value: the value says what it is.
-        (Some(Value::String(s)), _) => text(html, Some(&**s)),
-        (Some(Value::Int(n)), _) => write!(html, "<input required type=\"number\" step=\"1\"{number_rule} name=\"{name}\" value=\"{n}\">").unwrap(),
-        (Some(Value::Float(n)), _) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\" value=\"{n}\">").unwrap(),
-        (Some(Value::Bool(b)), _) => choice(html, &name, &truth, Some(&b.to_string())),
-        // A type of plain variants: one option per variant, by name.
-        (Some(Value::Enum(e)), _) => choice(html, &name, &variants(&e.type_id())?, Some(e.variant_name())),
+    // What the control is: a value held says what it is; text that was
+    // sent, or nothing, is drawn as the field's declared type.
+    let kind = match held {
+        Held::Value(value) => match value {
+            Value::String(_) => Kind::Text,
+            Value::Int(_) => Kind::Int,
+            Value::Float(_) => Kind::Float,
+            Value::Bool(_) => Kind::Truth,
+            // A type of plain variants: one option per variant, by name.
+            Value::Enum(e) => Kind::Choice(variants(&e.type_id())?),
+            Value::Decimal(_) => Kind::Decimal,
+            Value::Instant(_) => Kind::Instant,
+            _ => return Err(invalid_form(span)),
+        },
+        Held::Text(_) | Held::Blank => match ty {
+            Type::String => Kind::Text,
+            Type::Int => Kind::Int,
+            Type::Float => Kind::Float,
+            Type::Bool => Kind::Truth,
+            Type::Struct(id) => Kind::Choice(variants(id)?),
+            Type::Decimal => Kind::Decimal,
+            Type::Instant => Kind::Instant,
+            _ => return Err(invalid_form(span)),
+        },
+    };
+    let held = match held {
+        Held::Value(value) => Some(field_text(value, span)?),
+        Held::Text(text) => Some(text.to_string()),
+        Held::Blank => None,
+    };
+    let value = held.as_deref().map(|held| format!(" value=\"{}\"", escape(held))).unwrap_or_default();
+    match kind {
+        Kind::Text => text(html, held.as_deref()),
+        Kind::Int => write!(html, "<input required type=\"number\" step=\"1\"{number_rule}{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Float => write!(html, "<input required type=\"number\" step=\"any\"{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Truth => choice(html, &name, &["true".to_string(), "false".to_string()], held.as_deref(), &marks),
+        Kind::Choice(options) => choice(html, &name, &options, held.as_deref(), &marks),
         // Exact text. A `Decimal` is not a `type="number"` control, which
         // may rewrite what was typed; the pattern only saves a round trip,
         // and the server reads the text with the `Decimal` parser.
-        (Some(Value::Decimal(d)), _) => write!(html, "<input required {DECIMAL_CONTROL} name=\"{name}\" value=\"{d}\">").unwrap(),
-        (None, Type::Decimal) => write!(html, "<input required {DECIMAL_CONTROL} name=\"{name}\">").unwrap(),
+        Kind::Decimal => write!(html, "<input required {DECIMAL_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
         // An `Instant` is written with its offset, so the form never
         // guesses a time zone for the person.
-        (Some(Value::Instant(i)), _) => write!(html, "<input required {INSTANT_CONTROL} name=\"{name}\" value=\"{}\">", escape(&i.to_string())).unwrap(),
-        (None, Type::Instant) => write!(html, "<input required {INSTANT_CONTROL} name=\"{name}\">").unwrap(),
-        // Blank: the field's declared type says what it is.
-        (None, Type::String) => text(html, None),
-        (None, Type::Int) => write!(html, "<input required type=\"number\" step=\"1\"{number_rule} name=\"{name}\">").unwrap(),
-        (None, Type::Float) => write!(html, "<input required type=\"number\" step=\"any\" name=\"{name}\">").unwrap(),
-        (None, Type::Bool) => choice(html, &name, &truth, None),
-        (None, Type::Struct(id)) => choice(html, &name, &variants(id)?, None),
-        _ => return Err(invalid_form(span)),
+        Kind::Instant => write!(html, "<input required {INSTANT_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
     }
     html.push_str("</label>");
+    if let Some(refused) = refused {
+        write!(html, "<p id=\"{REFUSED_SENTENCE_ID}{name}\" class=\"corvid-refused\">{}</p>", escape(refused.sentence)).unwrap();
+    }
     Ok(())
 }
 
@@ -318,11 +423,15 @@ const DECIMAL_CONTROL: &str = r#"inputmode="decimal" pattern="-?[0-9]+(\.[0-9]+)
 const INSTANT_CONTROL: &str = "placeholder=\"2026-01-31T09:30:00Z\"";
 
 /// A choice among `options`, opened on `chosen`, or on nothing: an empty
-/// first option that cannot be chosen, in a control that must be.
-fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str>) {
+/// first option that cannot be chosen, in a control that must be. Text
+/// that names no option (a refused value sent back) opens on nothing, so
+/// no option is picked on the person's behalf. `marks` are a refused
+/// field's attributes.
+fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str>, marks: &str) {
+    let chosen = chosen.filter(|chosen| options.iter().any(|option| option == chosen));
     match chosen {
-        Some(_) => write!(html, "<select name=\"{name}\">").unwrap(),
-        None => write!(html, "<select required name=\"{name}\"><option value=\"\" selected disabled></option>").unwrap(),
+        Some(_) => write!(html, "<select{marks} name=\"{name}\">").unwrap(),
+        None => write!(html, "<select required{marks} name=\"{name}\"><option value=\"\" selected disabled></option>").unwrap(),
     }
     for option in options {
         let selected = if chosen == Some(option.as_str()) { " selected" } else { "" };
