@@ -20,11 +20,56 @@ pub struct JsonDecodeError {
     pub path: String,
     pub expected: String,
     pub found: String,
+    /// What refused the value, as the source writes it, when that is not
+    /// simply the expected type: `between(1, 120)`, `not_blank`.
+    pub rule: Option<String>,
+    /// The other fields refused in the same value, when the decode was
+    /// asked for every refusal ([`crate::decode_every_refusal`]); empty
+    /// otherwise. This one is the first.
+    pub also: Vec<JsonDecodeError>,
+    /// The decode stopped at [`MOST_REFUSED`], so more may be refused.
+    pub stopped_at_most: bool,
 }
+
+/// The most refusals one decode reports. Past it the decode stops reading
+/// the value, so a hostile body cannot make a server build and discard a
+/// great many values (docs/proposals/one-answer-for-every-refused-value.md).
+pub const MOST_REFUSED: usize = 50;
 
 impl JsonDecodeError {
     pub fn new(path: &str, expected: impl Into<String>, found: impl Into<String>) -> Self {
-        Self { path: path.to_string(), expected: expected.into(), found: found.into() }
+        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false }
+    }
+
+    /// This refusal, made by `rule` as the source writes it.
+    pub fn by_rule(mut self, rule: impl Into<String>) -> Self {
+        self.rule = Some(rule.into());
+        self
+    }
+
+    /// Every refusal this error carries, the first first.
+    pub fn refusals(&self) -> impl Iterator<Item = &JsonDecodeError> {
+        std::iter::once(self).chain(self.also.iter())
+    }
+
+    /// The `refused` list a refusal of a request value carries: one entry
+    /// per refused field, each `{path, message, found, rule}`, whichever
+    /// rule refused it. `message` says what is wrong without the field's
+    /// name, for a page to put beside the field.
+    pub fn refused_json(&self) -> J {
+        J::Array(self.refusals().map(JsonDecodeError::entry).collect())
+    }
+
+    fn entry(&self) -> J {
+        let missing = self.found.starts_with("no value");
+        let message = if missing { "is required".to_string() } else { format!("must be {}", self.expected) };
+        let found = if missing { "nothing" } else { self.found.as_str() };
+        json!({
+            "path": self.path,
+            "message": message,
+            "found": found,
+            "rule": self.rule.clone().unwrap_or_else(|| self.expected.clone()),
+        })
     }
 
     /// A one-line message for people: ``at `tag`: expected String, found number``.

@@ -75,7 +75,22 @@ pub fn decode<B: ValueBuilder>(
     unknown_fields: UnknownFields,
     builder: &mut B,
 ) -> Result<B::Value, JsonDecodeError> {
-    Decoder { types_by_id, unknown_fields, builder }.decode(json, expected, &mut String::new())
+    Decoder { types_by_id, unknown_fields, builder, every: false }.decode(json, expected, &mut String::new())
+}
+
+/// [`decode`], reading on past a refused field so that every refused
+/// field of a record is reported, up to [`crate::MOST_REFUSED`]: the
+/// first in the error, the rest in its `also`. What a server answers a
+/// request with, so a person fixes a form once. Every value built for the
+/// refused record is handed back to the builder, as for any failed decode.
+pub fn decode_every_refusal<B: ValueBuilder>(
+    json: &J,
+    expected: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+    unknown_fields: UnknownFields,
+    builder: &mut B,
+) -> Result<B::Value, JsonDecodeError> {
+    Decoder { types_by_id, unknown_fields, builder, every: true }.decode(json, expected, &mut String::new())
 }
 
 /// Decode JSON `text` into a value of type `expected`: the
@@ -96,6 +111,43 @@ struct Decoder<'a, B: ValueBuilder> {
     types_by_id: &'a HashMap<DefId, &'a IrType>,
     unknown_fields: UnknownFields,
     builder: &'a mut B,
+    /// Read on past a refused field ([`decode_every_refusal`]).
+    every: bool,
+}
+
+/// Refusals gathered while reading a record, the first first.
+#[derive(Default)]
+struct Refused(Vec<JsonDecodeError>);
+
+impl Refused {
+    /// Take `error` and the refusals it carries.
+    fn take(&mut self, mut error: JsonDecodeError) {
+        let also = std::mem::take(&mut error.also);
+        let stopped = error.stopped_at_most;
+        self.0.push(error);
+        self.0.extend(also);
+        if stopped {
+            self.0.truncate(crate::MOST_REFUSED);
+        }
+    }
+
+    fn full(&self) -> bool {
+        self.0.len() >= crate::MOST_REFUSED
+    }
+
+    /// The error a record's decode fails with, or `None` when nothing
+    /// was refused.
+    fn into_error(mut self) -> Option<JsonDecodeError> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let stopped = self.0.len() >= crate::MOST_REFUSED;
+        self.0.truncate(crate::MOST_REFUSED);
+        let mut first = self.0.remove(0);
+        first.also = self.0;
+        first.stopped_at_most = stopped;
+        Some(first)
+    }
 }
 
 impl<B: ValueBuilder> Decoder<'_, B> {
@@ -360,42 +412,59 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         let J::Object(object) = json else {
             return Err(mismatch(path, &ir_type.name, json));
         };
+        // Refusals so far. Without `every` the first one ends the decode.
+        let mut refused = Refused::default();
         if self.unknown_fields == UnknownFields::Reject {
-            if let Some(extra) = object.keys().find(|k| !ir_type.fields.iter().any(|f| f.key() == k.as_str())) {
+            for extra in object.keys().filter(|k| !ir_type.fields.iter().any(|f| f.key() == k.as_str())) {
                 let mark = path.len();
                 push_key(path, extra);
                 let error = JsonDecodeError::new(path, format!("no field (`{}` declares no `{extra}`)", ir_type.name), "a value");
                 path.truncate(mark);
-                return Err(error);
+                if !self.every {
+                    return Err(error);
+                }
+                refused.take(error);
+                if refused.full() {
+                    break;
+                }
             }
         }
         let mut fields = Vec::with_capacity(ir_type.fields.len());
         for field in &ir_type.fields {
+            if refused.full() {
+                break;
+            }
             let mark = path.len();
             // The JSON key (`@json(key:)`, B01), which is also what the
             // error path names: the sender wrote the key, not the field.
             push_key(path, field.key());
-            let value = match object.get(field.key()) {
+            let outcome = match object.get(field.key()) {
                 Some(raw) => match self.decode(raw, &field.ty, path) {
-                    Ok(value) => {
-                        if let Some(error) = refinement_violation(path, field, raw) {
+                    Ok(value) => match refinement_violation(path, field, raw) {
+                        Some(error) => {
                             self.builder.discard(value);
-                            return Err(self.discard_all(fields, error));
+                            Err(error)
                         }
-                        value
-                    }
-                    Err(error) => return Err(self.discard_all(fields, error)),
+                        None => Ok(value),
+                    },
+                    Err(error) => Err(error),
                 },
                 // `Tainted` is transparent here too: an absent
                 // `Tainted<Option<T>>` field is `None`.
-                None if matches!(untainted(&field.ty), Type::Option(_)) => self.builder.none(untainted(&field.ty)),
-                None => {
-                    let error = JsonDecodeError::new(path, self.type_name(&field.ty), "no value (the field is missing)");
-                    return Err(self.discard_all(fields, error));
-                }
+                None if matches!(untainted(&field.ty), Type::Option(_)) => Ok(self.builder.none(untainted(&field.ty))),
+                None => Err(JsonDecodeError::new(path, self.type_name(&field.ty), "no value (the field is missing)")),
             };
             path.truncate(mark);
-            fields.push(value);
+            match outcome {
+                Ok(value) => fields.push(value),
+                Err(error) if !self.every => return Err(self.discard_all(fields, error)),
+                Err(error) => refused.take(error),
+            }
+        }
+        // The whole record is refused if any field is, so what was built
+        // for the others goes back to the builder.
+        if let Some(error) = refused.into_error() {
+            return Err(self.discard_all(fields, error));
         }
         Ok(self.builder.record(ir_type, fields))
     }
@@ -534,25 +603,25 @@ pub fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<Json
         if crate::caller_checks_calc_rules() {
             return None;
         }
-        return Some(JsonDecodeError::new(
-            path,
-            format!("a value the calc `{}` accepts, which decoding cannot check yet", rule.name),
-            raw.to_string(),
-        ));
+        return Some(
+            JsonDecodeError::new(path, format!("a value the calc `{}` accepts, which decoding cannot check yet", rule.name), raw.to_string())
+                .by_rule(rule.name.clone()),
+        );
     }
     // In words, because the caller of a route, a person at a form and a
     // model repairing its reply all read this, and none of them reads the
     // program's source.
     let expected = |measured| refinement.in_words(measured).unwrap_or_else(|| format!("a value {}", refinement.describe()));
+    let refused = |expected: String, found: String| JsonDecodeError::new(path, expected, found).by_rule(refinement.describe());
     match (untainted(&field.ty), raw) {
         (Type::Int, J::Number(n)) => {
-            n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| JsonDecodeError::new(path, expected(Measured::Number), raw.to_string()))
+            n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| refused(expected(Measured::Number), raw.to_string()))
         }
-        (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| JsonDecodeError::new(path, expected(Measured::Characters), raw.to_string())),
+        (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| refused(expected(Measured::Characters), raw.to_string())),
         (Type::List(_), J::Array(items)) => {
             let length = items.len();
             let found = if length == 1 { "a list of 1 item".to_string() } else { format!("a list of {length} items") };
-            (!refinement.admits_length(length as u64)).then(|| JsonDecodeError::new(path, expected(Measured::Items), found))
+            (!refinement.admits_length(length as u64)).then(|| refused(expected(Measured::Items), found))
         }
         _ => None,
     }
