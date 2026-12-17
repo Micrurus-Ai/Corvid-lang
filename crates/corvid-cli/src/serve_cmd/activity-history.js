@@ -202,7 +202,9 @@ async function decide(control) {
         return response.ok ? what + " undone." : "Undo failed.";
     }
     if (decision === "decline") return response.ok ? what + " declined." : "Decline failed.";
-    if (!response.ok) return "Confirm failed.";
+    // An action that ran and returned its error answers 409 or 422 with that
+    // error, read below as a success is, so the reason is shown.
+    if (!response.ok && response.status !== 409 && response.status !== 422) return "Confirm failed.";
     // A confirmation is the person's; a reviewer's approval is separate and
     // may still be needed (202 with the queued approval).
     if (response.status === 202) return what + " confirmed. It now waits for a reviewer's approval.";
