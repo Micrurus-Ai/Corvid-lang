@@ -67,7 +67,15 @@ async fn run_action(
     // `303` to that page on success, or a page naming the refusal.
     if super::browser_form::wants_page(&headers) {
         let base = state.auth_context.as_ref().and_then(|ctx| ctx.public_base_url.as_deref());
-        return super::browser_form::page_answer(answer, &headers, base, &endpoint.name).await;
+        // What the program declares about the action, for the page: the
+        // permissions its `requires` names, and the ways to sign in.
+        let permissions: &[String] =
+            state.ir.actions.iter().find(|declared| declared.name == endpoint.name).map_or(&[], |declared| &declared.policy.permissions);
+        let ways = super::browser_form::ways_to_sign_in(&state);
+        // Whether the person may decide approvals is not passed yet: "Open
+        // approvals" is shown by neither server until both can answer it.
+        let facts = corvid_runtime::browser_answers::ActionFacts { permissions, ways: &ways, may_decide: false };
+        return super::browser_form::page_answer(answer, &headers, base, &endpoint.name, &facts).await;
     }
     answer
 }
@@ -425,6 +433,7 @@ fn decode_input(
             decode_text_input(endpoint, &given, types_by_id, "form", rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
                 TextInputRefusal::Refused(detail) => bad_request("invalid_form", &detail),
+                TextInputRefusal::RuleRefused(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
             })
         }
         _ => Err(unsupported(refusals::EXPECTED_MEDIA_TYPES)),
