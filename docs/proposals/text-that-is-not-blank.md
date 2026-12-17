@@ -47,7 +47,7 @@ One declaration reaches the browser's check, the server's, the assistant's schem
 Narrowed for now, each refused by name and filed with market readiness item 131:
 
 - **A length and `not_blank` are the one pair of rules that can be joined.** This proposal's first slice was `and` between any two rules. A field still holds one rule; the joined pair is one rule that knows both. `between(1, 9) and valid_code` is a parse error that says so, never read as its first rule alone.
-- **A native build does not check `not_blank`.** It refuses a program that uses it, naming the field or parameter.
+- **A native build does not check `not_blank`.** It refuses a program that uses it, naming the field or parameter. *Widened 2026-12-17:* a built program checks it, asking the runtime the same white-space rule the interpreter asks (`Refinement::admits_text`).
 - **A table's column is held by Corvid when a row is written**, as every rule on a column is, and not by a `CHECK` in the database. A row written to the database by something other than Corvid is not held.
 - **`not_blank` takes no `else` message.** It says what it refused in its own words; a calc is where an author's message goes.
 
