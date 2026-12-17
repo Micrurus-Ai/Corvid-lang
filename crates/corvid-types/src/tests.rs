@@ -16,6 +16,7 @@ mod typed_path_parameters;
 mod try_else;
 mod uncertain_answers;
 mod failure_values;
+mod misspelt_fields;
 mod unused_parameters;
 mod text_methods;
 mod function_value_calls;
@@ -7717,7 +7718,7 @@ agent f(r: p.Receipt) -> Int:
         .find(|e| matches!(e.kind, TypeErrorKind::UnknownField { .. }))
         .expect("expected UnknownField");
     match &err.kind {
-        TypeErrorKind::UnknownField { struct_name, field } => {
+        TypeErrorKind::UnknownField { struct_name, field, .. } => {
             assert_eq!(struct_name, "Receipt");
             assert_eq!(field, "missing");
         }
