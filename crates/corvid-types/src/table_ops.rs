@@ -71,6 +71,12 @@ impl TableOp {
         !matches!(self, Self::Get)
     }
 
+    /// What the operation does to its table, for a message: `reads` or
+    /// `writes`.
+    pub fn verb(self) -> &'static str {
+        if self.writes() { "writes" } else { "reads" }
+    }
+
     /// Whether this operation on `table` yields a grounded row: `get` on a
     /// table declared `grounded` (grounded reads GR-2). A write returns the
     /// program's own row, which is not retrieved knowledge.
