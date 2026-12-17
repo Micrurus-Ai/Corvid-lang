@@ -82,6 +82,30 @@ pub(super) fn authorized_caller(
         .map_err(refused_by_policy)
 }
 
+/// Who is signed in, on a route that lets anyone in: `None` when nobody
+/// is, or the program signs nobody in; a changing request with a session
+/// and no CSRF token is refused (`route_policy::optional_session`).
+pub(super) fn optional_route_actor(
+    state: &ServeState,
+    policy: &corvid_ir::IrRoutePolicy,
+    method: HttpMethod,
+    route_path: &str,
+    headers: &axum::http::HeaderMap,
+) -> Result<Option<EnforcedRouteActor>, Response> {
+    let Some(ctx) = &state.auth_context else { return Ok(None) };
+    let trace = format!("route-authz-{}", crate::serve_auth::pkce::random_token());
+    let session = cookie_value(headers, &ctx.cookie.name);
+    let csrf_cookie = cookie_value(headers, corvid_runtime::route_policy::CSRF_COOKIE);
+    let credentials = corvid_runtime::route_policy::SessionCredentials {
+        session: session.as_deref(),
+        csrf_cookie: csrf_cookie.as_deref(),
+        csrf_header: headers.get(corvid_runtime::route_policy::CSRF_HEADER).and_then(|value| value.to_str().ok()),
+    };
+    corvid_runtime::route_policy::optional_session(&ctx.auth, &ctx.role_permissions, &ctx.csrf_secret, policy, method.as_str(), route_path, credentials, &trace, epoch_ms())
+        .map(|caller| caller.map(enforced_actor))
+        .map_err(refused_by_policy)
+}
+
 /// The caller the policy verified, with the typed `actor` value its handler
 /// is bound to.
 fn enforced_actor(caller: corvid_runtime::route_policy::AuthorizedCaller) -> EnforcedRouteActor {

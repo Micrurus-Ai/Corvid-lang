@@ -243,6 +243,20 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
+            // The call is checked as any expression, and the approval it
+            // stops at must be one the program asks for, as for
+            // `assert approved`.
+            EvalAssert::StopsAt { call, label, span } => {
+                self.check_expr(call);
+                if !self.has_known_approval_label(&label.name) {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::EvalUnknownApproval {
+                            label: label.name.clone(),
+                        },
+                        *span,
+                    ));
+                }
+            }
             EvalAssert::Cost { .. } => {}
             EvalAssert::Ordering {
                 before,
