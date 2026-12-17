@@ -60,7 +60,7 @@ Props are ordinary typed parameters. A component only computes, as a `calc` does
 
 ### Children
 
-A component's body, after its `state` and `action` lines, is the child list Corvid already has (`ui.grid:` and the lines under it), with two widenings that apply to every child list:
+A component's body, after its `state` and `change` lines, is the child list Corvid already has (`ui.grid:` and the lines under it), with two widenings that apply to every child list:
 
 - **A call may take other arguments before its children.** `section(id, title):` passes the block as the last argument. Today only a bare name can take a block.
 - **`if`, `else` and `for` take ordinary values.** Today a child `if` reads browser state only, and a child `for` is either keyed browser rows (`by`) or a live list (`ui.live`). Both keep their meaning.
@@ -71,7 +71,7 @@ A component's body, after its `state` and `action` lines, is the child list Corv
 
 A click does one of two things, and the compiler knows which:
 
-- **It changes this component's state.** `moving = not moving` runs in the browser.
+- **It changes this component's state.** `moving = not moving` runs in the browser, written there or as a named `change`.
 - **It calls one declared `action`.** `take_card(card.id)` runs on the server.
 
 A call to an action is checked as `button_for` checks it. A `Caller` is left out, because the server fills it from the session. It also draws what `button_for` draws: a form with the action's input and the CSRF field. So the button works before any script loads, and the server applies the same `requires`, rules and approval. The component adds no second path to an action.
@@ -92,15 +92,15 @@ A click that does both, or calls an agent or a tool, is refused, and the message
 
 The third is refused because it would send controls the author meant to withhold. The message gives the fix, one `if` inside the other, with the prop outside. Hiding is never the protection: the action's `requires` is.
 
-### Actions that live in the browser
+### Changes: naming what a component does to its own state
 
-A person and an assistant can share a change to browser state in the same way they share a server action:
+Most clicks write their change inline, under `on click:`. A change gets a name when two controls share it, or when an assistant may make it too:
 
 ```corvid-fragment
 component ReadingCounter(goal: Int):
     state pages_read = 0
 
-    action read_pages(count: Int where between(1, 20)):
+    change read_pages(count: Int where between(1, 20)):
         assistants: allow "Add pages to this session's count."
         pages_read += count
 
@@ -109,9 +109,9 @@ component ReadingCounter(goal: Int):
         read_pages(1)
 ```
 
-**Where an action is declared is where it runs**: at the top of a file, on the server; inside a component, in the browser. An action in a component takes no `requires`, since nothing in a browser can enforce one. Writing it is an error that says to move the action to the top of the file. Without an `assistants:` line, no assistant is offered the action. `confirm` is refused by name until the page can ask the person.
+**A `change` is not an `action`.** An `action` is declared at the top of a file, runs on the server, and is checked against its `requires` for every caller. A `change` is declared inside a component, runs in the browser, and can only assign that component's state. It cannot call an action, an agent, a model or a tool, and it takes no `requires`, since nothing in a browser can enforce one. Writing `requires` on a change is an error that says to declare an `action`. Writing `action` inside a component is an error that says to use `change` for browser state, or to move the action to the top of the file.
 
-The tool is named after the action, so rewording the button or moving it changes nothing for an assistant.
+**The source still decides what an assistant may do.** A change is offered to an assistant in the browser (through WebMCP) only when it has an `assistants:` line, the same line an action uses. With no line, no assistant is offered it, and an inline `on click:` can never be. `assistants: confirm` is refused by name until the page can ask the person. The tool is named after the change, so rewording or moving the button alters nothing for an assistant.
 
 ### Escaping
 
@@ -130,13 +130,13 @@ The compiler already records each `button_for` and `form_for` as a use of its ac
 | --- | --- |
 | What breaks if `MoveCard` gains a field? | an error at the component's `on click`, as at any caller |
 | Which screens can call `move_card`? | `corvid callers` and `used_by` in `corvid graph`, naming `CardPanel` |
-| What can an assistant do here? | the same actions, each by its own `assistants:` line |
+| What can an assistant do here? | the actions and changes that have an `assistants:` line |
 | What can this click cost? | the action's worst case, which the graph already holds |
 | What does the page send to the browser? | the props and state that browser code reads, listed in the application contract |
 
-The contract gains a `components` list: props, state, controls with the action each calls, and what is sent to the browser. A prop holding a `Secret` may not be read by browser code. Neither may a `Grounded` value yet, because its sources would be lost.
+The contract gains a `components` list: props, state, changes, controls with the action each calls, and what is sent to the browser. A prop holding a `Secret` may not be read by browser code. Neither may a `Grounded` value yet, because its sources would be lost.
 
-**The three tiers.** The backend checks the action once, for every caller. The interface gets its buttons, permissions and refusals from that action. An assistant gets the same action and nothing else: a component never exposes one to it.
+**The three tiers.** The backend checks the action once, for every caller. The interface gets its buttons, permissions and refusals from that action. An assistant gets an action or a change only where its own `assistants:` line offers it: showing one in a component exposes nothing.
 
 ## Permissions, streaming and screen state
 
@@ -172,7 +172,7 @@ Controls are native buttons with the author's words as their name. The compiler 
 | a handler that only adds a fixed number | widened to any computation on state and props, or one action |
 | no parameters | props |
 | `canvas` and `panel` with `on drag` | kept as they are |
-| `ui.assistant_action` and its handler string | replaced by an `action` in the component; the old form keeps working |
+| `ui.assistant_action` and its handler string | replaced by a `change` with an `assistants:` line; the old form keeps working |
 | `browser state` and `bind` in a function | kept; `bind` works on a component's state. Retired only once `corvid fmt` can rewrite it |
 
 ## Alternatives considered
@@ -181,7 +181,10 @@ Controls are native buttons with the author's words as their name. The compiler 
 - **Components as functions returning lists of views.** No new grammar, and it is what the board does today. State and events then go back to strings.
 - **`button("Take", on_click = () => take_card(card.id))`.** Familiar from JavaScript. It brings a second lambda spelling, and hides that the call leaves the browser.
 - **`button_for` as the only way to call an action.** It stays for use outside components. Inside one, local and server clicks would be written in two unrelated ways.
-- **A different word for a browser action,** such as `change`. It is the same idea, an operation a person and an assistant share, so a second word would hide that.
+- **`action` for a browser change too,** which the first draft of this proposal used. It gives the word two meanings. An action is the operation that is checked on the server, and a reader would take one inside a component to be checked as well.
+- **`event read_pages(...)`.** The event is the click. This is what the click does, and an assistant makes the same change with no event at all.
+- **`local action`.** It keeps the confusion, with one more word to notice.
+- **Only `on click:`, with an `assistants:` line inside it.** Shortest for one button. The tool would then have no name except the button's words, so rewording the button would break the assistant, and two buttons could not share a change.
 - **Letting a component read tables.** Shorter at first. The screen's data would then come from many places, with one query for each card in a list.
 
 ## Slices
@@ -192,7 +195,7 @@ Each runs on `corvid serve` and in a built server, held by one test that compare
 2. **Escaping.** Forms as children, and the warning on `View(...)`.
 3. **State.** Conditions and text that read it, the accessibility marks, and the refusals above. *Native half:* page scripts in a built server.
 4. **State that survives a refresh,** and keyed components.
-5. **Actions in the browser,** with the assistant's tool.
+5. **Named changes,** with the assistant's tool.
 6. **Action results in the component:** waiting, refused and done, and state used in an action's input. Until then, an action's input that reads state is refused by name.
 7. **Lists in state.** Then the rest of the board is rewritten and measured against today's: lines, bytes sent, and time to a working page.
 
@@ -200,7 +203,7 @@ Out of scope: styles that belong to a component, routing in the browser, and com
 
 ## Stability
 
-Everything here is added, except the warning on `View(...)`, which follows the promise's period and has a rewrite. `component`, `state` and `action` keep their meaning only where they have it now, so a program that uses them as names still compiles.
+Everything here is added, except the warning on `View(...)`, which follows the promise's period and has a rewrite. `component` and `state` keep their meaning only where they have it now, and `change` has one only inside a component, so a program that uses them as names still compiles.
 
 ## What is not known
 

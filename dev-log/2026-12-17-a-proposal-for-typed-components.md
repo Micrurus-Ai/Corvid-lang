@@ -6,7 +6,7 @@
 
 - **Extend the component prototype,** not replace it. The reading counter keeps compiling, and its limits (one whole number, no parameters, a fixed step) are widened.
 - **A click calls a declared `action` or changes the component's own state,** never both. A call to an action draws what `button_for` draws, so there is no second way to reach one.
-- **Where an action is declared is where it runs:** at the top of a file on the server, inside a component in the browser.
+- **A named change to browser state is a `change`, not an `action`.** The first draft called it an action. Desktop objected that the word would then mean both a checked server operation and an unchecked browser one, and it was renamed before posting.
 - **A condition that mixes a prop and state is refused.** State conditions hide content that is already in the page, so `if can_edit and moving:` would send a person controls the author meant to withhold.
 - **Browser code goes through the WebAssembly path that exists.** A component evaluated in JavaScript would be a second evaluator of Corvid.
 
