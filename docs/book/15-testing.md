@@ -175,11 +175,21 @@ agent main() -> String:
 test refund_is_paid:
     approvals: approve all
     assert refund("o1") == "refunded o1"
+
+test refund_is_refused_without_a_yes:
+    approvals: deny all
+    assert refund("o1") stops at IssueRefund
 ```
 
-`approvals: deny all` answers no to every approval instead. A test that
-reaches an `approve` with neither line fails straight away and names the
-approval and the line to add. An `eval` takes the same line.
+`approvals: deny all` answers no to every approval instead. A call told no
+stops at its `approve` line, so the refund tool is never called.
+`assert <call> stops at <Label>` holds exactly that: it passes when the call
+asked for the approval `<Label>`, was told no, and stopped there. It fails,
+and says which, when the call returned a value, stopped at another approval,
+or stopped for another reason.
+
+A test that reaches an `approve` with neither line fails straight away and
+names the approval and the line to add. An `eval` takes the same line.
 
 ## Mocks
 

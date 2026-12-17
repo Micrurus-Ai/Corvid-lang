@@ -2598,6 +2598,10 @@ pub enum EvalAssert {
     Called { tool: Ident, span: Span },
     /// `assert approved <label>`
     Approved { label: Ident, span: Span },
+    /// `assert <call> stops at <label>`: the call asked for the approval
+    /// `<label>`, was told no, and stopped there, so nothing after that
+    /// `approve` line ran.
+    StopsAt { call: Expr, label: Ident, span: Span },
     /// `assert cost < $0.50`
     Cost {
         op: BinaryOp,

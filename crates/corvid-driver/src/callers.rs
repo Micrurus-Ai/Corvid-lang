@@ -214,7 +214,10 @@ fn assertion_exprs(assertions: &[corvid_ast::EvalAssert]) -> Vec<&Expr> {
     let mut exprs = Vec::new();
     for assertion in assertions {
         match assertion {
-            EvalAssert::Value { expr, .. } | EvalAssert::Snapshot { expr, .. } | EvalAssert::Judged { expr, .. } => exprs.push(expr),
+            EvalAssert::Value { expr, .. }
+            | EvalAssert::Snapshot { expr, .. }
+            | EvalAssert::Judged { expr, .. }
+            | EvalAssert::StopsAt { call: expr, .. } => exprs.push(expr),
             EvalAssert::Similar { expr, expected, .. } => {
                 exprs.push(expr);
                 exprs.push(expected);
