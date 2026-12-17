@@ -54,9 +54,6 @@ pub enum NotNativeReason {
     },
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
-    /// A struct built with named fields (`Decision { refund: true, amount }`);
-    /// positional construction compiles natively.
-    NamedStructLiteral,
     /// A `Page(items, next_cursor)` response, which `corvid serve` serves.
     PageResponse,
     PythonImport {
@@ -242,10 +239,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::Destructure => write!(
                 f,
                 "program destructures a value (`Decision {{ refund, amount }} = d`) - destructuring runs on the interpreter only"
-            ),
-            Self::NamedStructLiteral => write!(
-                f,
-                "program builds a struct with named fields (`Decision {{ refund: true, amount }}`) - named struct literals run on the interpreter only; positional construction (`Decision(true, amount)`) compiles natively"
             ),
             Self::PageResponse => write!(
                 f,
@@ -772,8 +765,17 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(limit, current_return_ty, context)?;
             scan_expr(body, current_return_ty, context)
         }
-        // Named struct literals are interpreter-only in 45n.
-        IrExprKind::StructLiteral { .. } => Err(NotNativeReason::NamedStructLiteral),
+        // A record built with named fields, with or without `..base`. A
+        // grounded base arrives unwrapped, so the spread is the record.
+        IrExprKind::StructLiteral { fields, spread, .. } => {
+            for (_, value) in fields {
+                scan_expr(value, current_return_ty, context)?;
+            }
+            match spread {
+                Some(spread) => scan_expr(spread, current_return_ty, context),
+                None => Ok(()),
+            }
+        }
         // `Page<Item>` responses are interpreter-only in 52c-2.
         IrExprKind::PageNew { .. } => Err(NotNativeReason::PageResponse),
         // Native code reads and writes one row through the runtime, on a
@@ -1570,11 +1572,17 @@ agent main() -> Float:
             reason(&format!("{pair}agent main() -> Int:\n    p = Pair(1, 2)\n    Pair {{ left, right }} = p\n    return left + right\n")),
             NotNativeReason::Destructure
         );
-        assert_eq!(
-            reason(&format!("{pair}agent main() -> Int:\n    p = Pair {{ left: 1, right: 2 }}\n    return p.left\n")),
-            NotNativeReason::NamedStructLiteral
-        );
-        for reason in [NotNativeReason::Destructure, NotNativeReason::NamedStructLiteral] {
+        // A record built with named fields is native, with a spread of a
+        // plain record or a grounded one.
+        for built in [
+            "agent main() -> Int:\n    p = Pair { left: 1, right: 2 }\n    return p.left\n",
+            "agent main() -> Int:\n    q = Pair(1, 2)\n    p = Pair { left: 3, ..q }\n    return p.left\n",
+            "agent rebuilt(g: Grounded<Pair>) -> Int:\n    p = Pair { left: 1, ..g }\n    return p.left\n",
+        ] {
+            let program = format!("{pair}{built}");
+            assert!(native_ability(&crate::compile_to_ir(&program).expect("valid program")).is_ok(), "{built}");
+        }
+        for reason in [NotNativeReason::Destructure] {
             assert!(!reason.to_string().contains("place assignment"), "{reason}");
         }
     }

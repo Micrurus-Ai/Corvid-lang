@@ -353,10 +353,9 @@ pub(super) fn lower_expr(
             "lambdas run on the interpreter only",
             expr.span,
         )),
-        IrExprKind::StructLiteral { .. } => Err(CodegenError::not_supported(
-            "named struct literals run on the interpreter only (positional construction compiles natively)",
-            expr.span,
-        )),
+        IrExprKind::StructLiteral { def_id, fields, spread, .. } => constructors::lower_named_struct_literal(
+            builder, module, runtime, *def_id, fields, spread.as_deref(), current_return_ty, env, scope_stack, func_ids_by_def, expr.span,
+        ),
         IrExprKind::PageNew { .. } => Err(CodegenError::not_supported(
             "Page<Item> responses run on the interpreter only (`corvid serve` serves them)",
             expr.span,
