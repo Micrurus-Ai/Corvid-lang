@@ -185,7 +185,7 @@ corvid replay approvals.jsonl
 | OAuth PKCE required | `auth.oauth_pkce_required` | RuntimeChecked | `crates/corvid-runtime/src/auth/oauth.rs` |
 | Dangerous tool requires approve | `approval.dangerous_call_requires_token` | Static | `crates/corvid-types/src/checker/` |
 | Session rotation on privilege change | `auth.session_rotation_on_privilege_change` | OutOfScope | gated on `35V2-P39-D-LR-session-rotation-hook` (launch-readiness) |
-| CSRF double-submit | `auth.csrf_double_submit` | OutOfScope | gated on `35V2-P39-C-LR-csrf-middleware` |
+| CSRF double-submit | `auth.csrf_double_submit` | RuntimeChecked | `crates/corvid-runtime/src/auth/csrf.rs` |
 | Cross-tenant compile error | `tenant.cross_tenant_compile_error` | OutOfScope | gated on `35V2-P39-I-post-v1.0-auth-syntax-sugar` |
 | Approval policy clause static check | `approval.policy_clause_static_check` | OutOfScope | gated on `35V2-P39-I` |
 | Approval batch equivalence typed | `approval.batch_equivalence_typed` | OutOfScope | gated on `35V2-P39-I` |

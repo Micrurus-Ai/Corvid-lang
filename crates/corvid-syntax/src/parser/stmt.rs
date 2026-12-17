@@ -38,6 +38,16 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_block_after_indent(&mut self, start_span: Span) -> Result<Block, ParseError> {
         let mut stmts = Vec::new();
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
+            // A line indented further than the one above it, where no
+            // block starts. Say so once, and read its lines as part of
+            // this block, so nothing after it is reported for it.
+            if matches!(self.peek(), TokKind::Indent) {
+                let span = self.peek_span();
+                self.errors.push(ParseError { kind: ParseErrorKind::UnexpectedIndent, span });
+                self.bump();
+                stmts.extend(self.parse_block_after_indent(span)?.stmts);
+                continue;
+            }
             match self.parse_stmt() {
                 Ok(s) => stmts.push(s),
                 Err(e) => {

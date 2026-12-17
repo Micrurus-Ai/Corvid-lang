@@ -112,3 +112,40 @@ fn one_missing_table_is_named_alone() {
     assert!(said.contains("`corvid serve` did not start: table `Reply` of database `desk` does not exist yet; run `corvid migrate plan`"), "{said}");
     assert!(!said.contains("`Ticket`") && !said.contains("`Note`"), "{said}");
 }
+
+/// A column added in the source, with its migration not applied, used to
+/// let the server start: reads answered, and the first write was a `500`
+/// whose log named a missing column and no migration (an AI tester's
+/// report, 2026-12-16). It refuses to start, names the table and the
+/// column, and the commands it names are the ones that let it start.
+#[test]
+fn a_column_added_in_source_and_not_migrated_refuses_the_start() {
+    let dir = project();
+    let (planned, said) = corvid(dir.path(), &["migrate", "plan", "main.cor"]);
+    assert!(planned, "{said}");
+    let (applied, said) = corvid(dir.path(), &["migrate", "up", "--database", "desk.sqlite"]);
+    assert!(applied, "{said}");
+    // The program's `Ticket` gains a column after its database was migrated.
+    let grown = DESK.replace("    subject: String\n", "    subject: String\n    note: Option<String>\n");
+    assert_ne!(grown, DESK);
+    std::fs::write(dir.path().join("main.cor"), grown).unwrap();
+
+    let said = refused_start(dir.path());
+    assert!(
+        said.contains("`corvid serve` did not start: table `Ticket` of database `desk` has no column `note` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"),
+        "{said}"
+    );
+    assert!(!said.contains("listening on"), "{said}");
+
+    let (planned, said) = corvid(dir.path(), &["migrate", "plan", "main.cor"]);
+    assert!(planned, "{said}");
+    let (applied, said) = corvid(dir.path(), &["migrate", "up", "--database", "desk.sqlite"]);
+    assert!(applied, "{said}");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.args(SERVE).current_dir(dir.path()).stderr(Stdio::piped());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+    let answer = serve_support::request(port, "GET", "/tickets", "", &[]);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(answer.expect("the server answers").0, 200);
+}

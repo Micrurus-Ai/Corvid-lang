@@ -21,6 +21,12 @@ impl CodegenError {
         }
     }
 
+    /// The program has no agent a built program can start with. `message`
+    /// is the whole sentence a person reads.
+    pub fn no_entry_agent(message: impl Into<String>) -> Self {
+        Self { kind: CodegenErrorKind::NoEntryAgent(message.into()), span: Span::new(0, 0) }
+    }
+
     pub fn cranelift(message: impl Into<String>, span: Span) -> Self {
         Self {
             kind: CodegenErrorKind::Cranelift(message.into()),
@@ -48,6 +54,11 @@ pub enum CodegenErrorKind {
     /// The IR construct is not supported by this codegen backend yet.
     NotSupported(String),
 
+    /// The program has no agent to start with: none, or several and none
+    /// named `main`. Nothing is unsupported and no place in the source is
+    /// wrong, so the message is shown alone.
+    NoEntryAgent(String),
+
     /// Cranelift itself raised during codegen (invalid IR, verifier
     /// failure, ISA miscompile). Should be rare; report and file a bug.
     Cranelift(String),
@@ -63,6 +74,7 @@ impl fmt::Display for CodegenErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotSupported(msg) => write!(f, "native codegen does not yet support: {msg}"),
+            Self::NoEntryAgent(msg) => write!(f, "{msg}"),
             Self::Cranelift(msg) => write!(f, "cranelift error: {msg}"),
             Self::Link(msg) => write!(f, "linker error: {msg}"),
             Self::Io(msg) => write!(f, "io error: {msg}"),
@@ -72,6 +84,9 @@ impl fmt::Display for CodegenErrorKind {
 
 impl fmt::Display for CodegenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if matches!(self.kind, CodegenErrorKind::NoEntryAgent(_)) {
+            return write!(f, "{}", self.kind);
+        }
         write!(f, "[{}..{}] {}", self.span.start, self.span.end, self.kind)
     }
 }

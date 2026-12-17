@@ -118,3 +118,81 @@ fn a_served_route_answers_from_its_fallback_instead_of_failing() {
     let (status, _) = unhandled.expect("the request completes");
     assert_eq!(status, 500, "a route that handles nothing still fails loudly");
 }
+
+/// A stand-in for Ollama on this computer: it answers every `POST
+/// /api/chat` with `reply` as the model's text, and counts the calls.
+fn local_model(reply: &'static str) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            // Read the headers, then as much body as they announce.
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let Ok(read) = stream.read(&mut buffer) else { break };
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text
+                        .lines()
+                        .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let body = serde_json::json!({ "model": "stand-in", "message": { "role": "assistant", "content": reply }, "done": true }).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (address, asked)
+}
+
+const UNRECORDED: &str = "name = \"desk\"\nversion = \"0.1.0\"\n\n[models]\nanswers = \"recorded\"\nunrecorded = \"ollama:llama3.2\"\n";
+
+/// `[models] unrecorded` names a model on this computer for a question
+/// nobody recorded. A recorded answer still comes from the file, and only
+/// the new question reaches the model. Every AI tester who built an
+/// application with no key found the step answered recorded questions
+/// only (2026-12-16).
+#[test]
+fn a_local_model_named_in_the_project_answers_what_nobody_recorded() {
+    // The same program on the interpreter and as a built binary: the
+    // feature is one thing, wherever the program runs.
+    for target in ["interp", "native"] {
+        let dir = project("agent main() -> String:\n    return name(triage(\"The site is down\")) + \"; \" + name(triage(\"My printer is on fire\"))\n");
+        std::fs::write(dir.path().join("corvid.toml"), UNRECORDED).unwrap();
+        let (address, asked) = local_model(r#"{"variant": "Low"}"#);
+
+        let ran = corvid(dir.path()).args(["run", "--target", target]).env("OLLAMA_BASE_URL", &address).output().unwrap();
+        let (out, err) = (String::from_utf8_lossy(&ran.stdout).to_string(), String::from_utf8_lossy(&ran.stderr).to_string());
+        assert!(ran.status.success(), "on {target}: {out}\n{err}");
+        assert!(out.contains("Urgent; Low"), "on {target}, the recorded answer, then the local model's: {out}\n{err}");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "on {target}, only the question nobody recorded reached the model");
+    }
+}
+
+/// The line names a model on this computer and nothing else: a hosted
+/// model there would spend money on every new question, and is refused
+/// before anything runs, with what to write.
+#[test]
+fn a_hosted_model_named_for_unrecorded_questions_is_refused_before_anything_runs() {
+    let dir = project("agent main() -> String:\n    return name(triage(\"The site is down\"))\n");
+    std::fs::write(dir.path().join("corvid.toml"), UNRECORDED.replace("ollama:llama3.2", "claude-haiku-5-5")).unwrap();
+    for target in ["interp", "native"] {
+        let ran = corvid(dir.path()).args(["run", "--target", target]).output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(!ran.status.success(), "on {target}: {said}");
+        assert!(said.contains("unrecorded = \"ollama:<name>\"") && said.contains("spend money"), "on {target}: {said}");
+    }
+}

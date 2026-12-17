@@ -141,7 +141,9 @@ pub enum NotNativeReason {
     LambdaTypeNotWritten,
     PromptToolsRequireInterpreter,
     UnsupportedMap,
-    UnsupportedMatch,
+    /// A `match` native code does not run; `why` names the arm and what
+    /// in it is not run.
+    UnsupportedMatch { why: String },
     /// A builtin method native code does not run yet; `method` names it
     /// with its receiver type.
     BuiltinMethodNotNative { method: String },
@@ -279,7 +281,7 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "tool `{name}` sends or reads a type with no native JSON form; the auto-dispatcher runs the interpreter tier"
             ),
-            Self::UnsupportedMatch => write!(f, "this match pattern or arm requires the interpreter"),
+            Self::UnsupportedMatch { why } => write!(f, "program has {why}; it runs on the interpreter (`corvid run --target interp`)"),
             Self::UnsupportedEquality => write!(f, "comparison of these value types requires the interpreter"),
             Self::PromptToolsRequireInterpreter => write!(f, "prompt function arguments require the interpreter"),
             Self::PromptTypeNotNative { name, type_name } => write!(
@@ -743,7 +745,16 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             }
             Ok(())
         }
-        IrExprKind::Match { .. } => Err(NotNativeReason::UnsupportedMatch),
+        IrExprKind::Match { scrutinee, arms } => {
+            let subject = corvid_ir::type_name_among(context.types, &scrutinee.ty);
+            Err(NotNativeReason::UnsupportedMatch {
+                why: corvid_codegen_cl::result_match::why_not_native(&scrutinee.ty, &subject, arms).unwrap_or_else(|| {
+                    // The patterns and arms are ones native code runs; the
+                    // value matched on is what it does not lay out.
+                    format!("a `match` on `{subject}`, a value native code does not lay out yet")
+                }),
+            })
+        }
         // A lambda is native when its type is one native code passes and
         // its body is one the code generator lowers: both are the code
         // generator's own tests, asked after lifting as lowering asks them.
@@ -801,6 +812,11 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
         }
+        IrExprKind::BuiltinMethod { kind, receiver, args }
+            if corvid_codegen_cl::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Program) && args.len() == 1 => {
+            scan_expr(receiver, current_return_ty, context)?;
+            scan_expr(&args[0], current_return_ty, context)
+        }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListAppend, receiver, args }
             if args.len() == 1 && corvid_codegen_cl::native_list_append(&receiver.ty, &args[0].ty) => {
             scan_expr(receiver, current_return_ty, context)?;
@@ -842,7 +858,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             method: format!(
                 "`{}` on `{}`",
                 corvid_types::builtin_methods::builtin_method_name(&receiver.ty, *kind).map_or_else(|| method_name_of_kind(*kind), str::to_string),
-                receiver.ty.display_name()
+                corvid_ir::type_name_among(context.types, &receiver.ty)
             ),
         }),
         // A named function used as a value is asked the question the code
@@ -1180,6 +1196,17 @@ agent main() -> Int:
         assert_eq!(refusal.describe(&ir, source), refusal.reason.to_string());
     }
 
+    /// `unwrap_or` on a plain `Option` and a plain `Result` is native.
+    #[test]
+    fn unwrap_or_is_native_on_a_plain_option_and_result() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> Int:
+    rows = {"a": [1, 2]}
+    return rows["a"].unwrap_or([]).length() + "7".parse_int().unwrap_or(0)
+"#).expect("a valid program");
+        native_ability(&ir).expect("a lookup with a fallback is native");
+    }
+
     /// A named function passed as a value, taking text and returning a
     /// record, and called in a `match` arm: the shape `std:ui`'s
     /// `recover_view` has. Native code runs it.
@@ -1298,6 +1325,36 @@ agent main() -> String:
     return make("!")("a") + steps[0](2).to_string()
 "#).expect("a valid program");
         native_ability(&ir).expect("a call of a function that is not a name is native");
+    }
+
+    #[test]
+    fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
+        let ir = crate::compile_to_ir(r#"
+agent listed(result: Result<List<String>, String>) -> List<String>:
+    recovered = match result:
+        Ok(names) -> names
+        Err(reason) -> [reason]
+    return recovered
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("the arm builds a list").to_string();
+        assert_eq!(
+            refused,
+            "program has a `match` on `Result<List<String>, String>` whose `Err(...)` arm builds a list or a map in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
+        );
+    }
+
+    #[test]
+    fn a_method_native_code_does_not_run_names_a_record_as_declared() {
+        let ir = crate::compile_to_ir(r#"
+type Note:
+    text: String
+
+agent newest_first(notes: List<Note>) -> List<Note>:
+    notes.reverse()
+    return notes
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("reversing a list of records").to_string();
+        assert_eq!(refused, "program calls `reverse` on `List<Note>`, which native code does not run yet");
     }
 
     #[test]

@@ -10,6 +10,7 @@ Look up argument and return types in the [function reference](../reference/funct
 1. [Why Corvid](00-why-corvid.md) — the moat in three minutes.
 2. [Install](01-install.md) — get Corvid on your machine.
 3. [Quickstart](02-quickstart.md) — first program in five minutes.
+   Then [Your first application](21-your-first-app.md): a page with a form, sign-in, an approval and a test, in one file.
 4. [Tutorial: build a refund agent](03-tutorial-refund-agent.md) —
    end-to-end walkthrough exercising every shipped invention.
 5. [Syntax basics](04-syntax.md) — narrative intro to the language shape.
