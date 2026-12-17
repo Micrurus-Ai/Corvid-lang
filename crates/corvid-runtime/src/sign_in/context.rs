@@ -120,19 +120,23 @@ impl AuthContext {
     /// (`auth.sqlite`) and survives a restart; otherwise it is in-memory
     /// (slice 52f).
     ///
-    /// With `dev_sign_in` the store is in memory whatever `data_dir` is:
-    /// a user made on the development sign-in page must never be in a
-    /// store that a later run without the flag opens.
+    /// With `dev_sign_in` the store is a file of its own in `data_dir`
+    /// (`route_policy::dev_sign_in_store_in`), never `auth.sqlite`: a
+    /// user made on the development sign-in page must never be in a store
+    /// that a later run without the flag opens. Kept on disk so that a
+    /// request held for approval and the person who asked both survive a
+    /// restart on the developer's own computer.
     pub fn from_identity(
         identity: &IdentityDecl,
         data_dir: Option<&std::path::Path>,
         dev_sign_in: bool,
     ) -> Result<Self, String> {
-        let data_dir = data_dir.filter(|_| !dev_sign_in);
         let gateway: Arc<dyn ProviderGateway + Send + Sync> =
             Arc::new(HttpProviderGateway::new()?);
         let jwks_fetcher: Arc<dyn JwksFetcher> = Arc::new(ReqwestJwksFetcher::default());
         let auth = Arc::new(match data_dir {
+            Some(dir) if dev_sign_in => SessionAuthRuntime::open(crate::route_policy::dev_sign_in_store_in(dir))
+                .map_err(|e| format!("failed to open the development sign-in store: {e}"))?,
             Some(dir) => SessionAuthRuntime::open(auth_store_in(dir))
                 .map_err(|e| format!("failed to open durable auth store: {e}"))?,
             None => SessionAuthRuntime::open_in_memory()

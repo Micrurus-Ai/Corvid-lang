@@ -33,6 +33,15 @@ pub fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("auth.sqlite")
 }
 
+/// The store a server started with `--dev-sign-in` keeps in its data
+/// directory in place of [`auth_store_in`]: the users made on the
+/// development sign-in page and their sessions. A file of its own, so a
+/// server started without the flag, which opens only `auth.sqlite`, never
+/// reads a user who was signed in as any role by typing a name.
+pub fn dev_sign_in_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("dev-sign-in.sqlite")
+}
+
 /// The value of cookie `name` in a request's `Cookie` header, when set and
 /// not empty.
 pub fn cookie_value(cookie_header: &str, name: &str) -> Option<String> {
