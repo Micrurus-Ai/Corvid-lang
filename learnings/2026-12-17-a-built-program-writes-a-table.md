@@ -13,4 +13,4 @@ agent added(title: String, points: Int) -> String:
 
 - `insert` answers `Taken`; `save` and `delete` answer `Changed` or `Deleted`, and `Taken` on a table with a `unique` rule.
 - A value outside its field's rule (`points: Int where between(0, 10)`) stops `add` before the row is written, with the same message on both tiers.
-- Still on the interpreter, refused by name: queries, `atomic:`, a `try` around a table operation, and a table operation in a library, a built server or a job runner.
+- Still on the interpreter, refused by name: queries, `atomic:`, and a table operation in a library, a built server or a job runner. A `try` around a table operation runs natively (see `2026-12-17-try-catches-a-failing-table.md`).

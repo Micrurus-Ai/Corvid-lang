@@ -57,3 +57,16 @@ fn every_syntax_error_of_a_file_is_still_shown() {
     let source = format!("{AN_ACTION_WITH_NO_REQUIRES}\naction again(title: String) -> String:\n    return title\n");
     assert_eq!(codes(&source), ["E0056", "E0056"]);
 }
+
+/// A mistake of its own, in a declaration the syntax error does not touch,
+/// is shown beside it (readiness 193): the file is not fixed one round at
+/// a time. The undefined name at the call to the broken action still
+/// follows from it and stays out.
+#[test]
+fn an_unrelated_mistake_is_shown_beside_a_syntax_error() {
+    let source = format!("{AN_ACTION_WITH_NO_REQUIRES}\nagent count() -> Int:\n    return missing_total\n");
+    let found = compile(&source).diagnostics;
+    let codes: Vec<&str> = found.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["E0056", "E0301"], "{found:#?}");
+    assert!(found[1].message.contains("missing_total"), "{found:#?}");
+}
