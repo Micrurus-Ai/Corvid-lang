@@ -1474,7 +1474,7 @@ impl TypeErrorKind {
                 format!("eval trace assertion references unknown callable `{name}`")
             }
             Self::EvalUnknownApproval { label } => {
-                format!("eval trace assertion references unknown approval label `{label}`")
+                format!("the assertion names the approval `{label}`, which nothing in this file asks for")
             }
             Self::InvalidConfidence { value } => {
                 format!("statistical assertion confidence must be in [0.0, 1.0], got `{value}`")
