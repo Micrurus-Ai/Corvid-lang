@@ -381,6 +381,12 @@ async fn run_with(
     let mut response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
+        // The action ran and refused: the status says so, from the type
+        // it declares it returns, and the body is the value it returned.
+        let declared = state.ir.agents.iter().find(|agent| agent.name == endpoint.agent).map(|agent| &agent.return_ty);
+        if let Some(status) = declared.and_then(corvid_runtime::action_status::of_returned_error).and_then(|status| StatusCode::from_u16(status).ok()) {
+            *response.status_mut() = status;
+        }
     }
     JobRun::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
 }

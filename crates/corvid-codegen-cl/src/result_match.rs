@@ -104,7 +104,7 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
     }
     (grounded_number
         || grounded_option
-        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
+        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Conflict(_, _) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
         && !arms.is_empty()
         && arms.iter().all(|arm| {
             pattern_supported(&arm.pattern)

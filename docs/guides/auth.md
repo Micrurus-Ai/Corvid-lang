@@ -11,6 +11,66 @@ covers the stores, the command line and the host API beneath them.
 Not in the language: `auth Name:`, `tenant Org { ... }` and
 `approval Name:` declarations, and an `await_approval` statement.
 
+## The `identity` block
+
+One `identity` block says how people sign in to the application and what
+they may do. The smallest one that compiles:
+
+```corvid
+identity office:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("office")
+    roles:
+        member: "shelf.view"
+```
+
+The name after `identity` is yours. Each line under it:
+
+| Line | What it decides | Allowed values |
+| --- | --- | --- |
+| `provider` | Who checks a person's password. Corvid never sees it. Write one line for each provider people may use. At least one is required. | `google`, `github`, `microsoft`, `apple`, `discord`, `slack`, or `oidc "<address>" as <name>` for any other provider that speaks OpenID Connect |
+| `provisioning:` | What happens the first time a person signs in. Required, with no default, so an application is never open to everyone by accident. | the three lines below |
+| `first_login:` | Who may sign in for the first time. | `open`: anyone with an account at the provider. `invited`: only people you invited with `corvid auth invite`. |
+| `tenant:` | Which organisation's data a new person belongs to. | `fixed("name")`: everyone is in one organisation. `from_invitation`: the organisation the invitation names (needs `first_login: invited`). `from_claim("claim") allow "a, b"`: a value the provider sends, accepted only when it is on your list. |
+| `default_role:` | The role a person gets on an `open` first sign-in. Optional; without it a new person has no role. An invited person gets the invitation's role. | a role declared under `roles:` |
+| `roles:` | Each role and the permissions it grants. The permission names are your own; `requires permission("shelf.view")` on a route or action asks for one. One name is Corvid's: `approvals.decide` lets a role approve what others ask for. | `name: "permission, permission"`, one line a role |
+| `session:` | How long a person stays signed in, and the cookie's settings. Optional: left out, the cookie is `secure`, `http_only` and `same_site: lax`. | `lifetime: 12h` (`s`, `m`, `h`, `d`); `same_site: strict`, `lax` or `none`; `secure`, `http_only` and `rotate_on_privilege_change`, each `true` or `false` |
+| `linking:` | Whether a person who signs in with a second provider under the same email may be offered to join the two accounts. Optional; left out, never. Accounts are never joined without the person confirming. | `email_match: never`, or `email_match: verified_domain` with `verified_domains: "example.com"` |
+| `delegation:` | How long a person may let an assistant act for them. Optional; left out, nobody can grant an assistant anything. | `up_to` and a time from `1 minute` to `720 hours`, as in `delegation: up_to 8 hours` |
+| `encryption:` | The key that seals what the block stores. Needed only when a provider keeps a token. | `key(secret("NAME"))`, where `NAME` is an environment variable holding a key from `corvid keys new` |
+
+A provider can keep the person's token, so the program can act for them at
+that provider. Write it as a block under the provider:
+
+```corvid skip
+    provider github:
+        keep_token: scopes("repo")
+```
+
+Add `, refreshed` after the scopes to renew the token when it runs out.
+[The backend guide](backend.md) says how a program reads a kept token.
+
+Three things the compiler refuses, each with a message that names the fix:
+
+- **No `provisioning:`.** "First-login policy required": the block declares providers and does not say who may sign in the first time.
+- **A weaker cookie written quietly.** `secure: false`, `http_only: false` or `same_site: none` is refused unless the same `session:` block also carries `insecure_opt_out: true`.
+- **`first_login: approval_required`.** The word is read so the message can say it is not built yet; use `open` or `invited`.
+
+**To serve the program,** each provider needs the client id and secret its
+own console gave you, in the environment:
+`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`,
+with the provider's name in place of `GOOGLE` for another. To try the
+application on your own computer without registering it anywhere, see
+[`--dev-sign-in`](#trying-an-app-locally-corvid-serve---dev-sign-in) below.
+
+**Where the person is in your code.** Inside a route that `requires` a
+signed-in person, `actor` is that person: `actor.display_name`,
+`actor.permissions`. An action takes a parameter of type `Caller`, which
+Corvid fills in. A route with no `requires` has no `actor`, because
+nobody may be signed in.
+
 ## What ships today
 
 The runtime auth surface:

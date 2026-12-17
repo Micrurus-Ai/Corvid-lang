@@ -124,6 +124,33 @@ fn an_action_without_a_server_block_is_served_and_reads_json_and_forms() {
     assert_eq!((status, &reply), (200, &json!("pong")));
 }
 
+const LENDING: &str = r#"action lend(days: Int) -> Result<String, String> requires anyone:
+    if days > 30:
+        return Err("a loan is 30 days at most")
+    return Ok("lent for " + days.to_string() + " days")
+"#;
+
+/// An action that returns `Err` ran, and refused: the status says so, and
+/// the body is the value it returned, as it was when the status was 200.
+/// An AI tester's program had to read the body to learn a call failed.
+#[test]
+fn an_action_that_returns_an_error_says_so_in_its_status() {
+    let app = serve(LENDING, |_| {});
+
+    let (status, lent) = post_json(&app, "/actions/lend", &json!({"days": 7}), &[]);
+    assert_eq!(status, 200, "{lent}");
+    assert_eq!(lent["ok"], json!("lent for 7 days"), "{lent}");
+
+    let (status, refused) = post_json(&app, "/actions/lend", &json!({"days": 90}), &[]);
+    assert_eq!(status, 422, "the action's own rule refused a well formed request: {refused}");
+    assert_eq!(refused["err"], json!("a loan is 30 days at most"), "the body is the value returned: {refused}");
+
+    // A body that does not fit the input is still a 400: that is a
+    // different refusal, before the action runs.
+    let (status, unread) = post_json(&app, "/actions/lend", &json!({"days": "many"}), &[]);
+    assert_eq!(status, 400, "{unread}");
+}
+
 #[test]
 fn an_input_the_types_refuse_is_a_400_naming_the_field() {
     let app = serve(BOARD, |_| {});

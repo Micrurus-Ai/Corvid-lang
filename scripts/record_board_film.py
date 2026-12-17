@@ -3,8 +3,8 @@
     python scripts/record_board_film.py --cli PATH_TO_CORVID --out DIR
 
 It makes the board with `corvid new board`, serves it, and films it the way
-a product introduction is filmed: the application in a window on a quiet
-background, a title for each beat, a cursor that moves to what it presses,
+a product introduction is filmed: the application in a window on a black
+background, in black, white and greys, a title for each beat, a cursor that moves to what it presses,
 and a camera that moves in on the part that matters.
 
   1. A goal is written in the board's composer and becomes cards.
@@ -28,10 +28,11 @@ Everything shown happened. The window holds the real application, driven
 in a real browser; the cursor presses the real controls; the third beat is
 the real output of `corvid check` on a copy of the starter with the field
 renamed. The model's answers are the recorded ones the starter ships with,
-and the film says so; with `--live MODEL` the board asks that model as it
-is filmed, the four cards its sentence means (one by name, three by where they stand) are among those the model just
-planned, and the note about recorded answers is left out. The run fails if a beat did not do
-what its title says.
+which is what a new project runs on; with `--live MODEL` the board asks that
+model as it is filmed, and the four cards its sentence means (one by name,
+three by where they stand) are among those the model just planned. The film
+says what is shown and nothing about how it was made. The run fails if a
+beat did not do what its title says.
 
 The film is drawn one frame at a time, so it is as smooth and as sharp as
 the frame rate and size asked for, whatever the machine. `--frames-only`
@@ -91,45 +92,45 @@ WHAT_EACH_IS = {
 }
 
 STAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f3efe6;}
-body{font-family:Inter,system-ui,sans-serif;color:#1d1c1a;-webkit-font-smoothing:antialiased}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0a0a0a;}
+body{font-family:Inter,system-ui,sans-serif;color:#ffffff;-webkit-font-smoothing:antialiased}
 #title{position:absolute;left:0;right:0;top:62px;text-align:center;font:500 54px/1.15 'EB Garamond',Georgia,serif;letter-spacing:-.012em}
-#note{position:absolute;left:0;right:0;bottom:12px;text-align:center;font:500 13px Inter,sans-serif;color:#a39d8f;letter-spacing:.01em}
-#said{position:absolute;left:0;right:0;top:131px;text-align:center;font:500 22px Inter,sans-serif;color:#57524a}
-#said b{font-weight:500;color:#1d1c1a}
+#note{position:absolute;left:0;right:0;bottom:12px;text-align:center;font:500 13px Inter,sans-serif;color:#6f6f6f;letter-spacing:.01em}
+#said{position:absolute;left:0;right:0;top:131px;text-align:center;font:500 22px Inter,sans-serif;color:#a8a8a8}
+#said b{font-weight:500;color:#ffffff}
 #camera{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
-#window{width:1480px;border-radius:14px;overflow:hidden;background:#fbfbfd;
-  box-shadow:0 1px 1px rgba(40,30,10,.05),0 12px 28px rgba(40,30,10,.10),0 44px 90px rgba(40,30,10,.16)}
-#bar{height:44px;background:#eceae4;display:flex;align-items:center;gap:8px;padding:0 16px;box-sizing:border-box;border-bottom:1px solid rgba(0,0,0,.06)}
-#bar i{width:12px;height:12px;border-radius:50%;background:#d3cfc5;display:block}
-#bar span{margin:0 auto;transform:translateX(-30px);font:500 13px Inter,sans-serif;color:#7d776b;background:#f6f4ef;border-radius:7px;padding:5px 64px}
-#app{display:block;border:0;width:1480px;height:960px;background:#fbfbfd}
-#code{position:absolute;left:0;top:44px;width:1480px;height:960px;background:#1b1a18;color:#e9e4d8;box-sizing:border-box;padding:34px 56px;
+#window{width:1480px;border-radius:14px;overflow:hidden;background:#0f0f0f;
+  box-shadow:0 0 0 1.5px rgba(255,255,255,.36),0 44px 90px rgba(0,0,0,.7)}
+#bar{height:44px;background:#1d1d1d;display:flex;align-items:center;gap:8px;padding:0 16px;box-sizing:border-box;border-bottom:1px solid rgba(255,255,255,.16)}
+#bar i{width:12px;height:12px;border-radius:50%;background:#4a4a4a;display:block}
+#bar span{margin:0 auto;transform:translateX(-30px);font:500 13px Inter,sans-serif;color:#8a8a8a;background:#0a0a0a;border-radius:7px;padding:5px 64px}
+#app{display:block;border:0;width:1480px;height:960px;background:#0a0a0a}
+#code{position:absolute;left:0;top:44px;width:1480px;height:960px;background:#0f0f0f;color:#ededed;box-sizing:border-box;padding:34px 56px;
   font:18.5px/1.54 'JetBrains Mono',ui-monospace,monospace;white-space:pre;overflow:hidden}
-#code .dim{color:#8f887a} #code .gone{color:#e5806e} #code .new{color:#9fcf8d} #code .ask{color:#e7c27a} #code .bad{color:#e5806e}
-#code .kw{color:#e7c27a} #code .ty{color:#8fbfd6} #code .str{color:#a9c98f} #code .line{display:block;padding:0 14px;margin:0 -14px}
-#code .lit{background:rgba(231,194,122,.13)}
+#code .dim{color:#7f7f7f} #code .gone{color:#7f7f7f;text-decoration:line-through} #code .new{color:#ffffff;font-weight:700} #code .ask{color:#ffffff} #code .bad{color:#ffffff;font-weight:700}
+#code .kw{color:#ffffff;font-weight:700} #code .ty{color:#cfcfcf} #code .str{color:#9a9a9a} #code .line{display:block;padding:0 14px;margin:0 -14px}
+#code .lit{background:rgba(255,255,255,.09)}
 #code .files{font:500 22px/1 Inter,sans-serif;white-space:normal;padding:26px 30px 0}
-#code .file{display:flex;align-items:center;gap:22px;height:62px;border-bottom:1px solid rgba(233,228,216,.09)}
-#code .file b{font:500 21px 'JetBrains Mono',monospace;width:330px;flex:none;color:#e9e4d8}
-#code .file i{font-style:normal;color:#8f887a;width:430px;flex:none}
-#code .file u{display:block;height:10px;border-radius:5px;background:#8fbfd6;text-decoration:none}
-#code .file em{font:500 21px 'JetBrains Mono',monospace;font-style:normal;color:#e9e4d8;margin-left:auto}
-#code .sum{display:flex;align-items:baseline;gap:18px;padding:30px 0 0;font:500 30px Inter,sans-serif;color:#e9e4d8}
-#code .sum span{color:#8f887a;font-size:22px}
+#code .file{display:flex;align-items:center;gap:22px;height:62px;border-bottom:1px solid rgba(255,255,255,.09)}
+#code .file b{font:500 21px 'JetBrains Mono',monospace;width:330px;flex:none;color:#ededed}
+#code .file i{font-style:normal;color:#7f7f7f;width:430px;flex:none}
+#code .file u{display:block;height:10px;border-radius:5px;background:#ffffff;text-decoration:none}
+#code .file em{font:500 21px 'JetBrains Mono',monospace;font-style:normal;color:#ededed;margin-left:auto}
+#code .sum{display:flex;align-items:baseline;gap:18px;padding:30px 0 0;font:500 30px Inter,sans-serif;color:#ededed}
+#code .sum span{color:#7f7f7f;font-size:22px}
 #code .fit{transform-origin:0 0}
 #code .one{white-space:normal;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-family:Inter,sans-serif;margin-top:-30px}
-#code .one h2{margin:0;font:500 120px/1 'EB Garamond',Georgia,serif;color:#f0ebdf;letter-spacing:-.02em}
-#code .one p{margin:22px 0 0;font:500 28px Inter,sans-serif;color:#e7c27a}
-#code .one small{display:block;margin-top:34px;font:400 21px/1.5 Inter,sans-serif;color:#8f887a;max-width:900px}
-#code .caret{display:inline-block;width:10px;height:22px;background:#e7c27a;vertical-align:-4px;margin-left:1px}
+#code .one h2{margin:0;font:500 120px/1 'EB Garamond',Georgia,serif;color:#ffffff;letter-spacing:-.02em}
+#code .one p{margin:22px 0 0;font:500 28px Inter,sans-serif;color:#bdbdbd}
+#code .one small{display:block;margin-top:34px;font:400 21px/1.5 Inter,sans-serif;color:#7f7f7f;max-width:900px}
+#code .caret{display:inline-block;width:10px;height:22px;background:#ffffff;vertical-align:-4px;margin-left:1px}
 #cursor,#ripple,#title,#note,#said{pointer-events:none}
 #cursor{position:absolute;left:0;top:0;width:28px;height:28px;will-change:transform;filter:drop-shadow(0 2px 3px rgba(0,0,0,.28))}
-#ripple{position:absolute;left:0;top:0;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(29,28,26,.16)}
-#card{position:absolute;inset:0;background:#f3efe6;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+#ripple{position:absolute;left:0;top:0;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(255,255,255,.22)}
+#card{position:absolute;inset:0;background:#0a0a0a;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 #card h1{margin:0;font:500 92px/1.08 'EB Garamond',Georgia,serif;letter-spacing:-.02em}
-#card p{margin:26px 0 0;font:400 27px/1.4 Inter,sans-serif;color:#6f695d}
-#card code{display:inline-block;margin-top:46px;font:500 24px 'JetBrains Mono',monospace;background:#1b1a18;color:#f0ebdf;padding:16px 30px;border-radius:12px}
+#card p{margin:26px 0 0;font:400 27px/1.4 Inter,sans-serif;color:#9a9a9a}
+#card code{display:inline-block;margin-top:46px;font:500 24px 'JetBrains Mono',monospace;background:#161616;color:#ffffff;padding:16px 30px;border-radius:12px;box-shadow:0 0 0 1px rgba(255,255,255,.13)}
 </style></head><body>
 <div id="title"></div>
 <div id="said"></div>
@@ -137,7 +138,7 @@ body{font-family:Inter,system-ui,sans-serif;color:#1d1c1a;-webkit-font-smoothing
 <iframe id="app" src="/"></iframe><div id="code"></div></div></div>
 <div id="note"></div>
 <div id="ripple"></div>
-<svg id="cursor" viewBox="0 0 28 28"><path d="M5 3l0 19 5.2-4.6 3.4 7.6 3.2-1.4-3.4-7.5 7-.5z" fill="#1d1c1a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
+<svg id="cursor" viewBox="0 0 28 28"><path d="M5 3l0 19 5.2-4.6 3.4 7.6 3.2-1.4-3.4-7.5 7-.5z" fill="#ffffff" stroke="#0a0a0a" stroke-width="1.6" stroke-linejoin="round"/></svg>
 <div id="card"></div>
 <script>
 window.film = (s) => {
@@ -211,7 +212,7 @@ class Film:
             "title": "", "titleOpacity": 0.0, "centreX": STAGE_CENTRE[0], "centreY": STAGE_CENTRE[1], **WIDE,
             "windowOpacity": 0.0, "windowDrop": 40.0, "code": "", "codeOpacity": 0.0, "noteOpacity": 0.0,
             "cursorX": 1180.0, "cursorY": 900.0, "cursorOpacity": 0.0, "rippleX": 0.0, "rippleY": 0.0, "ripple": 0.0,
-            "said": "", "saidOpacity": 0.0, "note": "The model's answers are recorded.", "codeFit": "", "card": "", "cardOpacity": 1.0, "address": "Project board",
+            "said": "", "saidOpacity": 0.0, "note": "", "codeFit": "", "card": "", "cardOpacity": 1.0, "address": "Project board",
         }
 
     @property
@@ -637,7 +638,7 @@ def open_stage(playwright, url: str, channel: str | None, scale: float, screen: 
     """Sign a person in to the board at `url` and open the stage in a browser `screen` in size: the browser, the board as that person, and the page."""
     board = board_harness.Board(url)
     browser = playwright.chromium.launch(channel=channel)
-    context = browser.new_context(viewport={"width": screen[0], "height": screen[1]}, device_scale_factor=scale)
+    context = browser.new_context(viewport={"width": screen[0], "height": screen[1]}, device_scale_factor=scale, color_scheme="dark")
     context.add_cookies([{"url": url, "name": name, "value": value, "httpOnly": name == "corvid_session"} for name, value in board.cookies.items()])
     page = context.new_page()
     # The stage is served from the application's own address, so the
@@ -689,8 +690,6 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             app = film.app
 
             # Opening.
-            if live:
-                film.state["note"] = ""
             claim, under_claim = "One language for the whole app.", "The screen, the server and the AI, in one Corvid file."
             film.headline(claim, 0)
             film.hold(0.25)

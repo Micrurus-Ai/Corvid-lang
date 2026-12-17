@@ -61,7 +61,9 @@ pub use assignment::{native_indexed_assignment, native_list_append, native_local
 
 pub use lowering::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
+mod conflict_record;
 mod failure_record;
+mod imported_record;
 mod json_error_record;
 mod response_record;
 mod route_parameter_record;
@@ -200,7 +202,20 @@ fn compile_object(
     // passes below give a `Caller` a record of its own, which no longer
     // reads as one.
     let caller_params = route_parameter_record::caller_parameters(ir);
+    // The status an action's returned error is answered with is read from
+    // the program as checked too, by the rule every server answers from:
+    // the passes below turn a `Conflict` into a record, which no longer
+    // reads as one.
+    let returned_error_statuses = ir
+        .agents
+        .iter()
+        .filter_map(|agent| corvid_runtime::action_status::of_returned_error(&agent.return_ty).map(|status| (agent.id, status)))
+        .collect();
     let mut ir = ir.clone();
+    // A record named from an imported file becomes the record it is in the
+    // merged program, first, so every pass and every lowering below reads
+    // one spelling of a record.
+    imported_record::represent_imported_records_as_records(&mut ir);
     json_error_record::represent_json_error_as_record(&mut ir);
     // `Response<Body>` becomes a record per body type, after `JsonError`
     // so a body holding one already names its record (native dispatch N4).
@@ -212,6 +227,8 @@ fn compile_object(
     text_chunk_record::represent_text_chunk_as_record(&mut ir);
     // A caught `Failure` and its `FailureKind` (failure values FV-2).
     failure_record::represent_failure_as_record(&mut ir);
+    // A `Conflict<Row>` becomes a sum type per row type.
+    conflict_record::represent_conflicts_as_sum_types(&mut ir);
     route_parameter_record::represent_route_parameters_as_records(&mut ir);
     // `total += price` on a `Decimal` or time local becomes the rebinding
     // `total = total + price`, which ownership and lowering already handle.
@@ -220,7 +237,7 @@ fn compile_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, identity)| (routes.as_slice(), *identity)), caller_params)?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, identity)| (routes.as_slice(), *identity)), caller_params, returned_error_statuses)?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }
@@ -612,6 +629,13 @@ pub fn native_string_method(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
     matches!(kind, StringLength | StringSubstring | StringToUpper | StringToLower | StringTrim
         | StringContains | StringStartsWith | StringEndsWith | StringSplit | StringReplace)
+}
+
+/// `list.join(separator)` on a list of strings: one runtime call, writing
+/// the interpreter's text.
+pub fn native_string_list_join(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type) -> bool {
+    use corvid_types::Type;
+    kind == corvid_types::BuiltinMethodKind::ListJoin && matches!(receiver, Type::List(item) if **item == Type::String)
 }
 
 /// `int.to_string()`, `float.to_string()` and `bool.to_string()`: one

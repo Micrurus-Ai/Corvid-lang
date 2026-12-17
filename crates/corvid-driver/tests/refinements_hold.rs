@@ -108,3 +108,20 @@ fn a_computed_refined_value_compiles_natively() {
 ");
     assert!(corvid_driver::native_ability(&assigned).is_ok());
 }
+
+/// A refused constant in a `test` is still a compile error, and its help
+/// says how to test a refusal: read the value as the program receives it.
+/// Outside a test the help is the plain one.
+#[test]
+fn a_refused_constant_in_a_test_says_how_to_test_a_refusal() {
+    let help = |body: &str| -> String {
+        let errors = compile_to_ir(&format!("{TYPES}\n{body}")).expect_err("a refused constant does not compile");
+        errors.into_iter().find(|e| e.code == "E0402").and_then(|e| e.hint).expect("the error carries help")
+    };
+    let in_a_test = help("test too_many:\n    search = Search(\"dune\", 500)\n    assert search.limit == 500\n");
+    assert!(in_a_test.contains("Search.from_json(") && in_a_test.contains("is_err()"), "{in_a_test}");
+
+    let in_an_agent = help("agent main() -> Int:\n    search = Search(\"dune\", 500)\n    return search.limit\n");
+    assert!(!in_an_agent.contains("from_json"), "{in_an_agent}");
+    assert!(in_an_agent.contains("use a value the refinement admits"), "{in_an_agent}");
+}

@@ -36,7 +36,7 @@ type Outcome = Result<Int, String>
 /// Run `body` (after the shared types) on both tiers; the entry agent
 /// returns a String. Returns the text both produced.
 #[track_caller]
-fn assert_parity_text(body: &str) -> String {
+pub(super) fn assert_parity_text(body: &str) -> String {
     let src = format!("{TYPES}\n{body}");
     let ir = ir_of(&src);
     let runtime = Runtime::builder().approver(Arc::new(ProgrammaticApprover::always_yes())).build();

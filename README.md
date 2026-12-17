@@ -25,7 +25,7 @@ table Card:
 action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permission("board.edit"):
     assistants: confirm "Move a project card to the selected column and position."
     return match Card.get(move.card):
-        Some(card) -> Card.save(Card {column: move.to, position: move.position, revision: move.revision, ..card})
+        Some(card) -> Card.save(Card { column: move.to, position: move.position, revision: move.revision, ..card })
         None -> Err(Deleted)
 
 prompt plan(goal: String) -> List<NewCard>:
