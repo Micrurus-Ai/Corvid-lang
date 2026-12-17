@@ -66,7 +66,9 @@ fn operand_supported(expr: &IrExpr) -> bool {
         } => args.iter().all(operand_supported),
         // A call through a function value gives each argument to the code
         // behind it, so nothing it was passed outlives the arm either.
-        IrExprKind::Call { kind: corvid_ir::IrCallKind::ClosureLocal { signature, .. }, args, .. } => {
+        // A function that is not a name is the call's first argument, so
+        // it is held to the same rule as the others.
+        IrExprKind::Call { kind: corvid_ir::IrCallKind::ClosureLocal { signature, .. } | corvid_ir::IrCallKind::ClosureValue { signature }, args, .. } => {
             crate::native_function_type(signature, crate::NativeTypeQuestion::Lowering) && args.iter().all(operand_supported)
         }
         // A call the expansion marked checked means exactly that call; the

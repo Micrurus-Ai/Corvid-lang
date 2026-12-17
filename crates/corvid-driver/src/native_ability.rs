@@ -897,8 +897,9 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 IrCallKind::ClosureLocal { signature, .. } => {
                     return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
                 }
-                IrCallKind::ClosureValue { .. } => {
-                    return Err(NotNativeReason::CallbackNotNative)
+                IrCallKind::ClosureValue { signature } if corvid_codegen_cl::native_function_type(signature, NativeTypeQuestion::Program) => {}
+                IrCallKind::ClosureValue { signature } => {
+                    return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
                 }
                 // A connector operation is a runtime-owned call; it needs
                 // no tools library, only a native JSON shape.
@@ -1329,6 +1330,24 @@ agent main() -> String:
             refused,
             "program binds a lambda to a name without writing its type, which native code does not run yet; write the type (`loud: (String) -> String = text -> text + \"!\"`) or run on the interpreter (`corvid run --target interp`)"
         );
+    }
+
+    /// A function read from a list and one a call returns are called
+    /// where they are read, in native code.
+    #[test]
+    fn a_call_of_a_function_that_is_not_a_name_is_native() {
+        let ir = crate::compile_to_ir(r#"
+calc double(n: Int) -> Int:
+    return n * 2
+
+calc make(mark: String) -> (String) -> String:
+    return text -> text + mark
+
+agent main() -> String:
+    steps = [double]
+    return make("!")("a") + steps[0](2).to_string()
+"#).expect("a valid program");
+        native_ability(&ir).expect("a call of a function that is not a name is native");
     }
 
     #[test]

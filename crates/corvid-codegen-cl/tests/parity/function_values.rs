@@ -168,3 +168,59 @@ fn a_lambda_that_gives_nothing_back_is_called() {
         3,
     );
 }
+
+/// A function chosen from a list is called where it is read.
+#[test]
+fn a_function_read_from_a_list_is_called() {
+    assert_parity(
+        "calc double(n: Int) -> Int:\n    return n * 2\n\n\
+         calc square(n: Int) -> Int:\n    return n * n\n\n\
+         agent main() -> Int:\n    steps = [double, square]\n    return steps[0](5) + steps[1](5) + steps[0](1)\n",
+        37,
+    );
+}
+
+/// A function kept in a record's field is called through the field, and
+/// one a function returns is called at once.
+#[test]
+fn a_function_in_a_record_and_one_returned_are_called() {
+    assert_parity_bool(
+        "type Page:\n    title: String\n    render: (String) -> String\n\n\
+         calc plain(text: String) -> String:\n    return \"<p>\" + text + \"</p>\"\n\n\
+         calc pick(mark: String) -> (String) -> String:\n    return text -> text + mark\n\n\
+         agent main() -> Bool:\n    page = Page(\"t\", plain)\n    render = page.render\n    mark = \"!\" + \"?\"\n    return render(page.title) + pick(mark)(\"a\") + pick(mark)(\"b\") == \"<p>t</p>a!?b!?\"\n",
+        true,
+    );
+}
+
+/// Lambdas kept in a list, each holding text, are called more than once,
+/// and the list is still whole afterwards.
+#[test]
+fn lambdas_in_a_list_are_called_more_than_once() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    mark = \"!\" + \"?\"\n    word = \"a\" + \"b\"\n    endings: List<(String) -> String> = [text -> text + mark, text -> mark + text]\n    return endings[0](word) + endings[1](word) + endings[0](word + \"c\") + endings.length().to_string() == \"ab!?!?ababc!?2\"\n",
+        true,
+    );
+}
+
+/// A function a call returns is called with a record and gives one back.
+#[test]
+fn a_returned_function_takes_and_gives_a_record() {
+    assert_parity(
+        "type Pair:\n    name: String\n    count: Int\n\n\
+         calc bump(by: Int) -> (Pair) -> Pair:\n    return pair -> Pair(pair.name + \"+\", pair.count + by)\n\n\
+         agent main() -> Int:\n    first = bump(2)(Pair(\"p\", 1))\n    second = bump(first.count)(first)\n    return second.count + second.name.length()\n",
+        9,
+    );
+}
+
+/// A call of a function that is not a name, in a `match` arm.
+#[test]
+fn a_function_read_from_a_list_is_called_in_a_match_arm() {
+    assert_parity(
+        "calc size(text: String) -> Int:\n    return text.length()\n\n\
+         calc measured(result: Result<Int, String>, sizes: List<(String) -> Int>) -> Int:\n    found = match result:\n        Ok(n) -> n\n        Err(reason) -> sizes[0](reason)\n    return found\n\n\
+         agent main() -> Int:\n    return measured(Err(\"gone\"), [size]) + measured(Ok(3), [size])\n",
+        7,
+    );
+}
