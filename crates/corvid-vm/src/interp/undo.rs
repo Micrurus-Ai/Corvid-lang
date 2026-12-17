@@ -73,21 +73,13 @@ impl<'ir> Interpreter<'ir> {
         before: Option<&Value>,
         stored: &Value,
     ) -> Result<(), String> {
-        if record.fields.iter().any(|field| corvid_runtime::tables::is_sealed_column(&field.ty)) {
-            log.mark_unrestorable(format!("table `{}` has `Secret` columns, which undo cannot restore", table.name));
-            return Ok(());
-        }
+        // Recorded by the runtime, as a built program's write is, from the
+        // rows' public JSON.
         let ty = Type::Struct(record.id);
-        let after = self.revision_of(record, stored)?;
-        log.record(RowChange {
-            database: table.database.name.clone(),
-            table: table.name.clone(),
-            key: serde_json::from_str(&self.live_key(record, table, stored)?).map_err(|e| e.to_string())?,
-            kind,
-            before: before.map(|row| encode_public_json(row, &ty, &self.types_by_id)).transpose()?,
-            after,
-        });
-        Ok(())
+        let declared = corvid_runtime::tables::DeclaredTable::from_ir(table, record);
+        let before = before.map(|row| encode_public_json(row, &ty, &self.types_by_id)).transpose()?;
+        let stored = encode_public_json(stored, &ty, &self.types_by_id)?;
+        declared.record_write(log, kind, before, &stored)
     }
 
     /// The stored row with this key, read through `target`.
