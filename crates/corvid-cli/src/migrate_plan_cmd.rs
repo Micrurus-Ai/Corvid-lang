@@ -14,8 +14,9 @@
 //! the migrations inside a transaction, and rolls the transaction back,
 //! so the scratch database ends as it began.
 
-use crate::migrate_cmd::{migration_version, scan_migration_files};
+use crate::migrate_cmd::{migration_version, scan_migration_files, MigrationFile};
 use crate::migrate_postgres;
+use crate::migrate_target::{each_history, program_databases};
 use anyhow::{bail, Context, Result};
 use corvid_runtime::tables::{
     create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, plan_table_change, StoredColumn, TableEngine,
@@ -40,38 +41,45 @@ fn shown_source(source: &Path) -> String {
     shown.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
 }
 
+pub(crate) fn program_schemas(text: &str, source: &Path) -> Result<Vec<TableSchema>> {
+    corvid_driver::table_schemas(text, source)
+        .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, source, text)))
+}
+
 pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>) -> Result<u8> {
     let text = std::fs::read_to_string(source).with_context(|| format!("cannot read `{}`", source.display()))?;
-    let schemas = match corvid_driver::table_schemas(&text, source) {
-        Ok(schemas) => schemas,
-        Err(diagnostics) => {
-            eprint!("{}", corvid_driver::render_all_pretty(&diagnostics, source, &text));
-            return Ok(1);
-        }
-    };
+    let schemas = program_schemas(&text, source)?;
     if schemas.is_empty() {
         println!("plan: `{}` declares no tables", source.display());
         return Ok(0);
     }
-    // One migration history per database: `migrations/` for a program
-    // with one, `migrations/<database>/` for each when it has several.
-    let mut databases: Vec<&str> = Vec::new();
-    for schema in &schemas {
-        if !databases.contains(&schema.database.as_str()) {
-            databases.push(&schema.database);
+    let databases = program_databases(&text, source)?;
+    each_history(dir, &databases, &schemas, |dir, db, tables| {
+        if tables.is_empty() {
+            return Ok(0);
         }
-    }
-    if databases.len() == 1 {
-        return plan_database(source, dir, dry_run, scratch, &schemas);
-    }
-    crate::migrate_target::refuse_a_shared_history(dir, &databases)?;
-    let mut status = 0;
-    for database in databases {
-        let tables: Vec<TableSchema> = schemas.iter().filter(|t| t.database == database).cloned().collect();
-        println!("plan: database `{database}`");
-        status = status.max(plan_database(source, &dir.join(database), dry_run, scratch, &tables)?);
-    }
-    Ok(status)
+        if databases.len() > 1 {
+            println!("plan: database `{}`", db.name);
+        }
+        plan_database(source, dir, dry_run, scratch, tables)
+    })
+}
+
+/// Serve has no Postgres scratch database. Never use a live connection
+/// for the planner's replay, even in a mixed-engine program.
+pub(crate) fn startup_refusal(text: &str, source: &Path) -> Result<Option<String>> {
+    let schemas = program_schemas(text, source)?;
+    let mut problems = Vec::new();
+    let databases = program_databases(text, source)?;
+    each_history(Path::new("migrations"), &databases, &schemas, |dir, db, tables| {
+        if db.engine == TableEngine::Sqlite && !tables.is_empty() {
+            if let Some(reason) = unplanned_sqlite(&scan_migration_files(dir)?, tables)? {
+                problems.push(reason);
+            }
+        }
+        Ok(0)
+    })?;
+    Ok((!problems.is_empty()).then(|| problems.join("\n")))
 }
 
 /// Plan one database's tables into `dir`, its migration history.
@@ -82,9 +90,7 @@ fn plan_database(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>
             if scratch.is_some() {
                 bail!("`--scratch` names a Postgres scratch database, but `{}` keeps its tables on SQLite", source.display());
             }
-            let connection = Connection::open_in_memory().context("open an in-memory database")?;
-            corvid_runtime::tables::register_sqlite_collations(&connection).context("prepare the in-memory database")?;
-            plan(source, dir, dry_run, schemas, &mut History::Sqlite(connection))
+            plan(source, dir, dry_run, schemas, &mut sqlite_history()?)
         }
         TableEngine::Postgres { .. } => {
             let Some(variable) = scratch else {
@@ -213,9 +219,29 @@ impl History<'_, '_> {
     }
 }
 
-fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], history: &mut History<'_, '_>) -> Result<u8> {
-    let migrations = scan_migration_files(dir)?;
-    for migration in &migrations {
+fn sqlite_history() -> Result<History<'static, 'static>> {
+    let connection = Connection::open_in_memory().context("open an in-memory database")?;
+    corvid_runtime::tables::register_sqlite_collations(&connection).context("prepare the in-memory database")?;
+    Ok(History::Sqlite(connection))
+}
+
+/// The explanations are for every caller. Only plan may write the SQL.
+#[derive(Default)]
+struct Differences<'a> {
+    created: Vec<&'a TableSchema>,
+    changed: Vec<(&'a TableSchema, corvid_runtime::tables::TableChange)>,
+    refusals: Vec<String>,
+    recorded_tables: Vec<&'a TableSchema>,
+    indexed: Vec<&'a TableSchema>,
+    index_changes: Vec<String>,
+    sql: String,
+    index_sql: String,
+}
+
+/// Replay only on a fresh scratch history. Rebuilding a table can drop
+/// indexes, so check indexes after rehearsing the table changes.
+fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], history: &mut History<'_, '_>) -> Result<Differences<'a>> {
+    for migration in migrations {
         let sql = std::fs::read_to_string(&migration.path)
             .with_context(|| format!("cannot read migration `{}`", migration.path.display()))?;
         history
@@ -223,9 +249,8 @@ fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], histo
             .with_context(|| format!("migration `{}` does not apply in order to an empty database", migration.name))?;
     }
 
-    let mut created = Vec::new();
-    let mut changed = Vec::new();
-    let mut refusals = Vec::new();
+    let mut differences = Differences::default();
+    let Differences { created, changed, refusals, recorded_tables, indexed, index_changes, sql, index_sql } = &mut differences;
     for schema in schemas {
         let stored = history.stored_columns(&schema.name)?;
         if stored.is_empty() {
@@ -242,7 +267,6 @@ fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], histo
     // a column made for another model than it now declares is refused
     // before any migration is written (embedding models MI-1).
     let mut records = String::new();
-    let mut recorded_tables: Vec<&TableSchema> = Vec::new();
     for schema in schemas {
         match history.plan_records(schema)? {
             Ok(statements) if statements.is_empty() => {}
@@ -256,20 +280,12 @@ fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], histo
             Err(reasons) => refusals.extend(reasons),
         }
     }
-    if !refusals.is_empty() {
-        for refusal in &refusals {
-            eprintln!("refused: {refusal}");
-        }
-        eprintln!("plan: no migration written; change the declarations as each refusal says, then plan again");
-        return Ok(1);
-    }
-    let mut sql = String::new();
-    for table in &created {
+    for table in created.iter() {
         sql.push_str(&format!("-- Create `{}`.\n", table.name));
         sql.push_str(&create_table_sql_on(table, table.engine));
         sql.push('\n');
     }
-    for (table, change) in &changed {
+    for (table, change) in changed.iter() {
         for line in &change.summary {
             sql.push_str(&format!("-- `{}`: {line}.\n", table.name));
         }
@@ -289,20 +305,64 @@ fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], histo
     // Indexes are planned against the tables as these changes leave them:
     // a rebuilt SQLite table has lost its indexes, a renamed column keeps
     // its index under the old name.
-    history.run(&sql).context("the planned migration does not run on the migrated schema")?;
-    let mut indexed: Vec<&TableSchema> = Vec::new();
-    let mut index_sql = String::new();
+    // With a refusal there is no safe migration to rehearse. Still
+    // report indexes missing from the existing history.
+    if refusals.is_empty() {
+        history.run(sql).context("the planned migration does not run on the migrated schema")?;
+    }
     for schema in schemas {
         let stored = history.stored_indexes(&schema.name)?;
         let statements = plan_index_changes(schema, &stored);
         if statements.is_empty() {
             continue;
         }
-        for (comment, statement) in &statements {
+        for (comment, statement) in statements {
+            index_changes.push(comment.clone());
             index_sql.push_str(&format!("-- {comment}.\n{statement}\n"));
         }
         index_sql.push('\n');
         indexed.push(schema);
+    }
+    Ok(differences)
+}
+
+/// A program check never writes a migration or replays SQL on the live database.
+pub(crate) fn unplanned_sqlite(migrations: &[MigrationFile], schemas: &[TableSchema]) -> Result<Option<String>> {
+    let Some(first) = schemas.first() else { return Ok(None) };
+    let diff = compare(migrations, schemas, &mut sqlite_history()?)?;
+    let fix = if diff.refusals.is_empty() {
+        "run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"
+    } else {
+        "change the declarations as directed, then run `corvid migrate plan`"
+    };
+    let mut reasons = diff.refusals;
+    for table in diff.created {
+        reasons.push(format!("create table `{}`", table.name));
+    }
+    for (table, change) in diff.changed {
+        for line in change.summary {
+            reasons.push(format!("table `{}`: {line}", table.name));
+        }
+    }
+    for table in diff.recorded_tables {
+        reasons.push(format!("record the embedding models for table `{}`", table.name));
+    }
+    reasons.extend(diff.index_changes);
+    Ok((!reasons.is_empty()).then(|| format!(
+        "the program declares changes no migration holds yet: database `{}`: {}; {fix}",
+        first.database, reasons.join("; ")
+    )))
+}
+
+fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], history: &mut History<'_, '_>) -> Result<u8> {
+    let migrations = scan_migration_files(dir)?;
+    let Differences { created, changed, refusals, recorded_tables, indexed, sql, index_sql, .. } = compare(&migrations, schemas, history)?;
+    if !refusals.is_empty() {
+        for refusal in &refusals {
+            eprintln!("refused: {refusal}");
+        }
+        eprintln!("plan: no migration written; change the declarations as each refusal says, then plan again");
+        return Ok(1);
     }
     if sql.is_empty() && index_sql.is_empty() {
         println!("plan: the migrations already match every declared table");
