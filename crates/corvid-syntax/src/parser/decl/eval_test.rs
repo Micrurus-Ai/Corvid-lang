@@ -360,24 +360,37 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let expr = self.parse_expr()?;
-                let mut confidence = None;
-                let mut runs = None;
-                let mut end = expr.span();
-                if self.peek_ident_is("with") {
+                // `assert refund("o1") stops at IssueRefund`: the call was
+                // told no at that approval and stopped there.
+                if self.peek_ident_is("stops") {
                     self.bump();
-                    self.expect_contextual_ident("confidence")?;
-                    confidence = Some(self.parse_confidence_literal()?);
-                    self.expect_contextual_ident("over")?;
-                    let (run_count, run_span) = self.expect_positive_int_literal("a positive run count")?;
-                    self.expect_contextual_ident("runs")?;
-                    runs = Some(run_count);
-                    end = end.merge(run_span);
-                }
-                EvalAssert::Value {
-                    expr,
-                    confidence,
-                    runs,
-                    span: start.merge(end),
+                    self.expect_contextual_ident("at")?;
+                    let (label, label_span) = self.expect_ident()?;
+                    EvalAssert::StopsAt {
+                        call: expr,
+                        label: Ident::new(label, label_span),
+                        span: start.merge(label_span),
+                    }
+                } else {
+                    let mut confidence = None;
+                    let mut runs = None;
+                    let mut end = expr.span();
+                    if self.peek_ident_is("with") {
+                        self.bump();
+                        self.expect_contextual_ident("confidence")?;
+                        confidence = Some(self.parse_confidence_literal()?);
+                        self.expect_contextual_ident("over")?;
+                        let (run_count, run_span) = self.expect_positive_int_literal("a positive run count")?;
+                        self.expect_contextual_ident("runs")?;
+                        runs = Some(run_count);
+                        end = end.merge(run_span);
+                    }
+                    EvalAssert::Value {
+                        expr,
+                        confidence,
+                        runs,
+                        span: start.merge(end),
+                    }
                 }
             }
         };
