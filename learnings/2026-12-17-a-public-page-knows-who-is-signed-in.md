@@ -22,4 +22,4 @@ server site:
 
 - A request that changes something and carries a session must carry the CSRF token, or it is refused.
 - A route with no `requires` line still has no `actor`; the error says to write `requires authenticated` or `requires anyone`.
-- `corvid serve` runs it today. A server built with `corvid build --target=server` refuses such a route by name until it can pass the person too.
+- `corvid serve` and a server built with `corvid build --target=server` both run it.
