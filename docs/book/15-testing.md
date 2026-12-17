@@ -276,6 +276,8 @@ input fails the test.
 
 A mock can replace a tool or prompt the test file imported with `use`. It must match the imported declaration's signature, and it answers every call to it, including calls made inside the module that declares it. A mock applies to the tests of the file it is written in.
 
+A mock replaces only a tool or a prompt. A test runs an agent or a calc as written, so mock the tools and prompts it calls. A tool in a module imported whole (`import "./ai" as ai`) cannot be mocked as `ai.lookup` yet: add `use lookup` to that import line, `import "./ai" as ai use lookup`, and write `mock lookup(...)`.
+
 ## CI integration
 
 ```yaml
