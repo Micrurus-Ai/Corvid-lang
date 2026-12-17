@@ -99,3 +99,25 @@ agent f() -> Int:
         12,
     );
 }
+
+/// `join` on a list of strings runs natively as on the interpreter: the
+/// pieces with the separator between them, and nothing else.
+#[test]
+fn a_list_of_strings_joins_with_its_separator() {
+    assert_parity_bool(
+        "agent f() -> Bool:\n    parts = [\"a\", \"b\", \"c\"]\n    return parts.join(\", \") == \"a, b, c\"\n",
+        true,
+    );
+    // No separator, one piece, no pieces, and a separator of several bytes.
+    assert_parity_bool("agent f() -> Bool:\n    return [\"a\", \"b\"].join(\"\") == \"ab\"\n", true);
+    assert_parity_bool("agent f() -> Bool:\n    return [\"only\"].join(\"-\") == \"only\"\n", true);
+    assert_parity_bool(
+        "agent f() -> Bool:\n    none = \"\".split(\"x\")\n    return \"x\".split(\"x\").join(\"é\") == \"é\" and none.join(\",\") == \"\"\n",
+        true,
+    );
+    // A list built at run time, joined twice: the list is still whole.
+    assert_parity_bool(
+        "agent f() -> Bool:\n    words = \"one two three\".split(\" \")\n    return words.join(\"+\") + \"|\" + words.join(\"\") == \"one+two+three|onetwothree\"\n",
+        true,
+    );
+}

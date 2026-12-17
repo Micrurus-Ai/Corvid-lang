@@ -591,6 +591,13 @@ pub fn native_string_method(kind: corvid_types::BuiltinMethodKind) -> bool {
         | StringContains | StringStartsWith | StringEndsWith | StringSplit | StringReplace)
 }
 
+/// `list.join(separator)` on a list of strings: one runtime call, writing
+/// the interpreter's text.
+pub fn native_string_list_join(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type) -> bool {
+    use corvid_types::Type;
+    kind == corvid_types::BuiltinMethodKind::ListJoin && matches!(receiver, Type::List(item) if **item == Type::String)
+}
+
 /// `int.to_string()`, `float.to_string()` and `bool.to_string()`: one
 /// runtime call each, writing the interpreter's text
 /// (`corvid_runtime::number_text`).
