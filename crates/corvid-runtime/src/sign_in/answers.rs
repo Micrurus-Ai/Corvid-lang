@@ -329,17 +329,26 @@ pub fn session(ctx: &AuthContext, cookie_header: Option<&str>) -> SignInAnswer {
     let at = now_ms();
     let trace = format!("session-{}", random_token());
     match ctx.auth.resolve_session_cookie(&token, &trace, at) {
-        Ok(resolution) => SignInAnswer::json(
-            200,
-            json!({
-                "authenticated": true,
-                "actor": {
-                    "id": resolution.actor.id,
-                    "tenant": resolution.actor.tenant_id,
-                    "display_name": resolution.actor.display_name,
-                }
-            }),
-        ),
+        Ok(resolution) => {
+            // The person's roles, read fresh, and what they grant: what a
+            // page needs to show or hide what this person may do
+            // (readiness 156).
+            let roles = ctx.auth.actor_roles(&resolution.actor.id).unwrap_or_default();
+            let permissions = crate::auth::effective_permissions_for(&roles, &ctx.role_permissions);
+            SignInAnswer::json(
+                200,
+                json!({
+                    "authenticated": true,
+                    "actor": {
+                        "id": resolution.actor.id,
+                        "tenant": resolution.actor.tenant_id,
+                        "display_name": resolution.actor.display_name,
+                        "roles": roles,
+                        "permissions": permissions,
+                    }
+                }),
+            )
+        }
         Err(_) => signed_out(),
     }
 }

@@ -275,3 +275,15 @@ fn a_function_that_adds_to_the_list_it_maps_sees_the_list_as_it_was() {
         248,
     );
 }
+
+/// A lambda that reads names from around it, written into the loop: text,
+/// a number and a list it captures are read as they were, on both tiers,
+/// and every one is let go once.
+#[test]
+fn list_methods_with_a_lambda_that_reads_names_around_it() {
+    assert_parity(
+        "type Card:\n    owner: String\n    points: Int\n\n\
+         agent main() -> Int:\n    owner = \"ana\" + \"\"\n    bonus = 3\n    seen = [\"x\" + \"\"]\n    cards = [Card(\"ana\" + \"\", 2), Card(\"bo\" + \"\", 5), Card(\"ana\" + \"\", 7)]\n    mine = cards.filter(c -> c.owner == owner)\n    raised = mine.map(c -> c.points + bonus)\n    total = raised.fold(bonus, (sum, p) -> sum + p * bonus)\n    some = cards.any(c -> c.owner == owner and c.points > bonus)\n    every = cards.all(c -> c.points > seen.length())\n    named = cards.map(c -> c.owner + owner)\n    flags = 0\n    if some and every:\n        flags = 1000\n    return total * 100 + mine.length() * 10 + named.length() + flags\n",
+        5823,
+    );
+}

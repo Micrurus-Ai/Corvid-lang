@@ -29,13 +29,18 @@ pub(super) fn lower_table_op(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
-    let (verb, entry) = match op {
-        corvid_types::TableOp::Get => ("reads", runtime.table_get),
-        corvid_types::TableOp::Insert => ("writes", runtime.table_insert),
-        corvid_types::TableOp::Add => ("writes", runtime.table_add),
-        corvid_types::TableOp::Save => ("writes", runtime.table_save),
-        corvid_types::TableOp::Delete => ("writes", runtime.table_delete),
+    let verb = op.verb();
+    let entry = match op {
+        corvid_types::TableOp::Get => runtime.table_get,
+        corvid_types::TableOp::Insert => runtime.table_insert,
+        corvid_types::TableOp::Add => runtime.table_add,
+        corvid_types::TableOp::Save => runtime.table_save,
+        corvid_types::TableOp::Delete => runtime.table_delete,
     };
+    // Unless a test of the outage slot follows (`IrOutage::Checked`), a
+    // database failure stops the program after the call, as a failing
+    // call's does.
+    let checked = runtime.outage_checked.replace(false);
     if !runtime.tables_run_here {
         return Err(CodegenError::not_supported(
             format!(
@@ -127,12 +132,12 @@ pub(super) fn lower_table_op(
     for value in runtime.return_temporaries.borrow_mut().drain(outer_temporaries..).rev() {
         emit_release(builder, module, runtime, value);
     }
-    // A database that fails is an outage, which the runtime holds while
-    // the program catches outages natively. No `try` reaches a table
-    // operation natively yet (`OutagePlan::try_refusal`), so a held one stops the
-    // program here, as an uncaught one does on the interpreter.
-    let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
-    builder.ins().call(stop, &[]);
+    // A database that fails is an outage, which the runtime holds, writing
+    // `0`, while the program catches outages natively. The expansion pass
+    // hoists the operation and tests the slot after it, so the outage
+    // unwinds to a `try`; an operation it does not hoist stops the program
+    // here, as an uncaught outage does on the interpreter.
+    super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
 
     Ok(builder.ins().stack_load(I64, payload_slot, 0))
 }

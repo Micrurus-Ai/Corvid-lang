@@ -183,3 +183,23 @@ fn the_page_refuses_who_the_endpoints_refuse() {
     let (status, said) = submit(&app, &lee, &asked_by_mo, "approve", &lee.token);
     assert!(status == 200 && said.contains("Ticket 3 refunded"), "{status} {said}");
 }
+
+/// The page names who asked by the name they signed in with, not their id
+/// (readiness 175: a tester saw `dev:ana` where a name would read better).
+#[test]
+fn the_page_names_who_asked_by_their_name() {
+    let (app, data) = serve();
+    let hana = person(&data, "hana", "helper");
+    let mo = person(&data, "mo", "manager");
+    // Hana signed in with her name, as a provider or the development
+    // sign-in page gives it.
+    let auth = corvid_runtime::SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
+    let mut named = auth.get_actor("hana").unwrap().expect("hana is signed in");
+    named.display_name = "Hana Sato".into();
+    auth.upsert_actor(named).unwrap();
+    ask(&app, &hana, 7, "charged twice");
+    let (status, html) = page(&app, &mo);
+    assert_eq!(status, 200, "{html}");
+    assert!(html.contains("asked by Hana Sato"), "{html}");
+    assert!(!html.contains("asked by hana"), "{html}");
+}

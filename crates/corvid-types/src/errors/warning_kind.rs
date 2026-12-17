@@ -45,14 +45,16 @@ pub enum TypeWarningKind {
     /// a program, but said, because a value a built-in returns (such as
     /// `from_json`'s `JsonError`) is still the built-in type.
     BuiltinTypeHidden { name: String },
-    /// A call to a declaration marked `@retired("…")` (retired declarations
-    /// RD-1). It still works; the warning names the reason, so the program
+    /// A call to a declaration marked `@retired("…")`. It still works; the warning names the reason, so the program
     /// learns where to change and to what.
     RetiredCall { name: String, reason: String },
     /// A function declared with `fn`, the spelling before `calc`.
     /// It compiles for the warning
     /// period `docs/stability.md` gives: two releases and six months.
     FnKeywordDeprecated { name: String },
+    /// A parameter the function's body never reads. A name that starts
+    /// with `_` says it is unused on purpose and is not warned about.
+    UnusedParameter { function: String, parameter: String },
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
     /// It compiles for the same period.
     LambdaKeywordDeprecated,
@@ -74,6 +76,7 @@ impl TypeWarningKind {
             Self::BuiltinTypeHidden { .. } => "W0301",
             Self::RetiredCall { .. } => "W0210",
             Self::FnKeywordDeprecated { .. } => "W0211",
+            Self::UnusedParameter { .. } => "W0214",
             Self::LambdaKeywordDeprecated => "W0212",
         }
     }
@@ -138,6 +141,7 @@ impl TypeWarningKind {
             }
             Self::RetiredCall { name, reason } => format!("`{name}` is retired: {reason}"),
             Self::FnKeywordDeprecated { name } => format!("`fn` is now `calc`: write `calc {name}`"),
+            Self::UnusedParameter { function, parameter } => format!("`{function}` never uses its parameter `{parameter}`"),
             Self::LambdaKeywordDeprecated => "a lambda is written without `fn` now: `x -> ...` or `(a, b) -> ...`".to_string(),
         }
     }
@@ -177,6 +181,9 @@ impl TypeWarningKind {
             Self::FnKeywordDeprecated { .. } => Some(
                 "`fn` still compiles for now and will stop compiling in a later release; `corvid upgrade apply` rewrites it. A calc is a function that only computes".into(),
             ),
+            Self::UnusedParameter { parameter, .. } => Some(format!(
+                "remove it, or name it `_{parameter}` to say it is unused on purpose"
+            )),
         }
     }
 }

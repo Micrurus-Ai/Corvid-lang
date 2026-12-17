@@ -648,6 +648,10 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         // `compile_to_object` rewrites a conflict as a sum type (see
         // `conflict_record`).
         Type::Conflict(_, _) => question == NativeTypeQuestion::Program,
+        // `compile_to_object` rewrites a route's checked path and caller as
+        // records (`route_parameter_record`), so an `Option<Caller>`, the
+        // `actor` of a route that lets anyone in, is an option of a record.
+        Type::RouteParams(_) => question == NativeTypeQuestion::Program,
         _ => false,
     }
 }
@@ -811,6 +815,8 @@ mod tests {
         assert!(is_native_value_type_for(&Type::JsonError, NativeTypeQuestion::Program));
         assert!(!is_native_value_type_for(&Type::JsonError, NativeTypeQuestion::Lowering));
         assert!(is_refcounted_type_for(&Type::JsonError, NativeTypeQuestion::Program));
+        assert!(is_native_option_type_for(&Type::Option(Box::new(Type::actor())), NativeTypeQuestion::Program));
+        assert!(!is_refcounted_type_for(&Type::actor(), NativeTypeQuestion::Lowering));
         let response = Type::Response(Box::new(Type::String));
         assert!(is_native_value_type_for(&response, NativeTypeQuestion::Program));
         assert!(!is_native_value_type_for(&response, NativeTypeQuestion::Lowering));

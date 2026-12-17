@@ -16,6 +16,7 @@ mod typed_path_parameters;
 mod try_else;
 mod uncertain_answers;
 mod failure_values;
+mod unused_parameters;
 mod text_methods;
 mod function_value_calls;
 mod bytes;
@@ -9241,7 +9242,8 @@ agent keep(id: String, other: String, first: Bool) -> Grounded<String>:
 // ------------------------------------------------------------------
 // Grounded methods GM-1: a builtin method on a grounded value is the
 // method on the value inside, and its result is grounded by the receiver's
-// sources and by any grounded argument's, as an operator's is.
+// sources and by any grounded argument's, as an operator's is, when every
+// other value that goes into it is written in the program (8a).
 // ------------------------------------------------------------------
 
 #[test]
@@ -9257,8 +9259,8 @@ agent size(id: String) -> Grounded<Int>:
     return fetch(id).title.length()
 
 @grounded_pure
-agent swapped(id: String, text: String) -> Grounded<String>:
-    return text.replace(\"title\", fetch(id).title)
+agent swapped(id: String) -> Grounded<String>:
+    return \"by title\".replace(\"title\", fetch(id).title)
 
 agent long_title(id: String) -> String:
     doc = fetch(id)
