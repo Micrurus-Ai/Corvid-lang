@@ -81,6 +81,8 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         content_type: request.answer_content_type.as_deref(),
         body: &request.body,
         action: request.action.as_deref().map(|action| (action, request.returned_error)),
+        permissions: &[],
+        may_decide: false,
     };
     let Some(answer) = browser_answers::for_browser(&asked, &answered, &ways, public_base.as_deref()) else {
         std::process::exit(0);
