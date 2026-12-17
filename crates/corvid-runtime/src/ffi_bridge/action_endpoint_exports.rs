@@ -145,15 +145,7 @@ impl ActionCall {
 /// Form-encoded `text` by name, or nothing when it does not read: the CSRF
 /// check comes before the input is refused, as under `corvid serve`.
 fn lenient_pairs(text: &str) -> HashMap<String, Vec<String>> {
-    let mut given: HashMap<String, Vec<String>> = HashMap::new();
-    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let (Ok(key), Ok(value)) = (corvid_text::decode_form_component(key), corvid_text::decode_form_component(value)) else {
-            return HashMap::new();
-        };
-        given.entry(key).or_default().push(value);
-    }
-    given
+    corvid_text::form_values(text).unwrap_or_default()
 }
 
 fn read_line() -> String {

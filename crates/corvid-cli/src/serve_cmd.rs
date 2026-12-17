@@ -1160,7 +1160,8 @@ async fn serve_openapi(State(state): State<Arc<ServeState>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use crate::request_text::{coerce_str_to_value, urldecode, urlencoded_record};
+    use crate::request_text::{coerce_str_to_value, urlencoded_record};
+    use corvid_text::decode_form_component as urldecode;
     use corvid_driver::Value;
     use corvid_resolve::DefId;
     use corvid_types::Type;
