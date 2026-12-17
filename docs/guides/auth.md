@@ -115,7 +115,7 @@ curl http://127.0.0.1:8080/actions/add_note -X POST \
 ## Knowing who called
 
 - **In a route that requires a signed-in person**, `actor` is that person: `actor.id`, `actor.display_name`, `actor.permissions`.
-- **In a route that says `requires anyone`**, `actor` is `Some(person)` when someone is signed in and `None` when nobody is, so one page can greet a person or offer a sign-in link. Today this runs under `corvid serve`; a server built with `corvid build --target=server` refuses such a route by name until it can pass the person too.
+- **In a route that says `requires anyone`**, `actor` is `Some(person)` when someone is signed in and `None` when nobody is, so one page can greet a person or offer a sign-in link. It runs the same under `corvid serve` and in a server built with `corvid build --target=server`.
 - **In an action**, take a parameter of type `Caller`, as `add_note` does with `by: Caller`. Corvid fills it in with whoever called, whether a person in a browser or an assistant acting for them; callers never send it.
 - **In a route with no `requires`**, there is no `actor`. Using it is error E0342, which says what to write.
 

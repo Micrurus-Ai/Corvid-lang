@@ -73,6 +73,7 @@ mod text_chunk_record;
 mod scalar_compound;
 pub use scalar_compound::native_scalar_compound;
 mod map_support;
+mod native_tables;
 pub use map_support::{grounded_map_read, native_string_map, native_string_map_lookup, NATIVE_MAP_REQUIREMENTS};
 pub mod scope_reduce;
 pub mod staticlib_discovery;
@@ -211,6 +212,9 @@ fn compile_object(
         .iter()
         .filter_map(|agent| corvid_runtime::action_status::of_returned_error(&agent.return_ty).map(|status| (agent.id, status)))
         .collect();
+    // The tables the program reaches, described as the interpreter
+    // describes them, before a pass below changes a record's field types.
+    let tables = native_tables::NativeTables::of(ir);
     let mut ir = ir.clone();
     // A record named from an imported file becomes the record it is in the
     // merged program, first, so every pass and every lowering below reads
@@ -237,7 +241,7 @@ fn compile_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, identity)| (routes.as_slice(), *identity)), caller_params, returned_error_statuses)?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, identity)| (routes.as_slice(), *identity)), caller_params, returned_error_statuses, tables)?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }

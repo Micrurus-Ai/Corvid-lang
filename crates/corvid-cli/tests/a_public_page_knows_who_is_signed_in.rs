@@ -145,21 +145,15 @@ fn a_public_route_that_does_not_ask_who_is_signed_in_still_builds() {
     assert!(out.status.success(), "{said}");
 }
 
-/// A built server does not pass an optional person yet: it refuses the
-/// route by name rather than run it wrongly.
+/// A built server runs the page too: it tells the route who is signed in,
+/// if anyone, as `corvid serve` does. The answers of both servers are
+/// compared in `native_routes.rs`
+/// (`a_built_server_tells_an_open_route_who_is_signed_in_as_corvid_serve_does`).
 #[test]
-fn a_built_server_refuses_the_route_by_name_until_it_can_run_it() {
+fn a_built_server_builds_the_page_that_asks_who_is_signed_in() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("site.cor"), SITE).unwrap();
     let out = corvid(dir.path(), &["build", "site.cor", "--target=server"]);
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{said}");
-    // Refused by name: native code does not hold an optional person yet,
-    // and a route that reads `actor` without matching on it is refused
-    // where the runner would read it.
-    assert!(
-        said.contains("`Option<Caller>`") || said.contains("`actor` in a route that `requires anyone`"),
-        "{said}"
-    );
-    assert!(said.contains("corvid serve"), "it says what works instead: {said}");
+    assert!(out.status.success(), "{said}");
 }

@@ -87,7 +87,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     // program's entry, run for every GET, as before routes ran natively.
     let routes = routes
         .iter()
-        .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.is_some()))
+        .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.as_ref().is_some_and(|policy| policy.reads_a_session(signs_in))))
         .collect::<Vec<_>>()
         .join(", ");
     // The public failure answers come from the mapping `corvid serve`
@@ -805,9 +805,9 @@ async fn handle_app(
             Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
         }}
     }};
-    // A signed-in route's credentials go to the runner on the first line of
-    // its standard input, ahead of any body, never in its environment
-    //.
+    // A route that reads who is signed in has its credentials go to the
+    // runner on the first line of its standard input, ahead of any body,
+    // never in its environment.
     // An action's call carries what its headers say there too: how its
     // input is written, and what it asks for that the runner must answer.
     let body = match matched.as_ref().filter(|(index, _)| ROUTES[*index].5 || ROUTES[*index].3 == "action") {{
@@ -1837,9 +1837,9 @@ fn decode_nibble(byte: u8) -> Option<u8> {{
 }}
 
 fn validate_runtime_config() -> std::io::Result<()> {{
-    // A signed-in route reads its sessions from the program's durable store
-    // and checks tokens every runner shares: neither has a default
-    //.
+    // A route that reads who is signed in reads the program's durable
+    // session store and checks tokens every runner shares: neither has a
+    // default.
     if ROUTES.iter().any(|route| route.5) {{
         for (name, why) in [
             ("CORVID_SERVE_DATA_DIR", "the directory of the session store its signed-in routes read"),

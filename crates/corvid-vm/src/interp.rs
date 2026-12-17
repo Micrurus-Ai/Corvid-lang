@@ -1827,8 +1827,12 @@ impl<'ir> Interpreter<'ir> {
                             // A fallback that answers for a question nobody
                             // recorded says so, with the line to paste: the
                             // author may have meant to record it.
-                            if let InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { message, .. }) = &err.kind {
-                                eprintln!("corvid: answered by a `try ... else` fallback: {message}");
+                            if let InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { prompt, message }) = &err.kind {
+                                if self.runtime.brief_fallback_notices() {
+                                    eprintln!("corvid: prompt `{prompt}` has no recorded answer, so its `try ... else` fallback answered");
+                                } else {
+                                    eprintln!("corvid: answered by a `try ... else` fallback: {message}");
+                                }
                             }
                             if let Some(local) = failure {
                                 let caught = self.failure_value(&err);

@@ -51,4 +51,4 @@ An addition: `actor` in a `requires anyone` route was an error (E0342) and now h
 ## Slices
 
 1. `corvid serve`, the checker and the resolver, with E0342's message naming both ways; the guide and the book's section on `actor`. The built server refuses such a route by name until slice 2.
-2. The built server's half (the macOS session), and the test that runs both.
+2. The built server's half (the macOS session), and the test that runs both. Built 2026-12-17: the runner reads the session through the same `optional_session` and hands the handler `None` or the person; `crates/corvid-cli/tests/native_routes.rs` asks both servers signed out, signed in, and with a session and no token on a `POST`.

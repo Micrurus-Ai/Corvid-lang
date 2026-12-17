@@ -361,8 +361,11 @@ pub(super) fn lower_expr(
             "Page<Item> responses run on the interpreter only (`corvid serve` serves them)",
             expr.span,
         )),
-        IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => Err(CodegenError::not_supported(
-            "table operations run on the interpreter for now; native tables are planned. Use `corvid run --target interp`",
+        IrExprKind::TableOp { op, table, args } => super::table_call::lower_table_op(
+            builder, *op, table, args, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        ),
+        IrExprKind::TableQuery { .. } => Err(CodegenError::not_supported(
+            "querying a table runs on the interpreter for now; native code reads and writes one row at a time. Use `corvid run --target interp`",
             expr.span,
         )),
         IrExprKind::MapLiteral { keys, values } if crate::native_string_map(&expr.ty) => {
