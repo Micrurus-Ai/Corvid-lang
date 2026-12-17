@@ -106,7 +106,8 @@ fn nested_errors_report_the_full_path() {
 fn refinements_are_enforced_at_their_path() {
     let body = json!({"id": 7, "items": [{"sku": "a", "quantity": 100}]});
     let error = decode(body, &ORDER, UnknownFields::Ignore).unwrap_err();
-    assert_eq!(error, JsonDecodeError::new("items[0].quantity", "a number between 1 and 99", "100"));
+    // The rule that refused it is named too, so a refusal can say which.
+    assert_eq!(error, JsonDecodeError::new("items[0].quantity", "a number between 1 and 99", "100").by_rule("between(1, 99)"));
 }
 
 #[test]
