@@ -169,6 +169,21 @@ pub fn decoded_text_refused(raw: Option<&str>, error: &crate::JsonDecodeError) -
     }
 }
 
+/// The `refused` entry for field `name` of request text from `source`
+/// (`form`, `query`), refused with `sentence`, one of the sentences
+/// this module words ([`field_texts`], [`field_text_refused`]): the same
+/// `{path, message, found, rule}` a refused JSON value has, so a refusal
+/// reads alike however the value was sent. `raw` is the text sent, when
+/// one was; `rule` what refused it (the field's rule, or its type).
+pub fn refused_text_entry(source: &str, name: &str, sentence: &str, raw: Option<&str>, rule: &str) -> J {
+    if sentence == format!("missing {source} param `{name}`") {
+        return json!({ "path": name, "message": "is required", "found": "nothing", "rule": rule });
+    }
+    let prefix = format!("{source} param `{name}`: ");
+    let message = sentence.strip_prefix(&prefix).unwrap_or(sentence);
+    json!({ "path": name, "message": message, "found": raw.unwrap_or("nothing"), "rule": rule })
+}
+
 /// The message a field whose type no request text can carry is refused
 /// with; the checker refuses such a declaration, so this is a backstop.
 pub fn field_cannot_be_text(source: &str, name: &str) -> String {

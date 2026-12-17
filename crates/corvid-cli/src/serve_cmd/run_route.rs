@@ -83,7 +83,7 @@ pub(super) async fn run_route(
     let query_value = match &meta.query_ty {
         Some(ty) => match holding_rules(&state, "invalid_query", || urlencoded_record(&raw_query, ty, &types_by_id, "query")) {
             Ok(Ok(v)) => Some(v),
-            Ok(Err(e)) => return bad_request("invalid_query", &e),
+            Ok(Err(e)) => return (StatusCode::BAD_REQUEST, Json(e.body("invalid_query"))).into_response(),
             Err(refused) => return refused,
         },
         None => None,
@@ -111,7 +111,7 @@ pub(super) async fn run_route(
             };
             match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, "form")) {
                 Ok(Ok(value)) => Some(value),
-                Ok(Err(err)) => return bad_request("invalid_form", &err),
+                Ok(Err(err)) => return (StatusCode::BAD_REQUEST, Json(err.body("invalid_form"))).into_response(),
                 Err(refused) => return refused,
             }
         }

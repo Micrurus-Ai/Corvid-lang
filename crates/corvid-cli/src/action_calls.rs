@@ -202,6 +202,9 @@ pub(crate) enum TextInputRefusal {
     Unsupported(String),
     /// A value that does not read as its type, naming the field.
     Refused(String),
+    /// Fields that do not read as their types: the first's sentence and
+    /// every refused field.
+    RefusedFields(crate::request_text::TextRefused),
 }
 
 /// The action's inputs from text values collected by name (form fields or
@@ -231,7 +234,7 @@ fn text_input(
     if let Some(ty) = &endpoint.whole_input {
         return record_from_values(given, ty, types_by_id, source)
             .map(|value| vec![value])
-            .map_err(TextInputRefusal::Refused);
+            .map_err(TextInputRefusal::RefusedFields);
     }
     let plain = |ty: &Type| corvid_vm::public_json::has_plain_variants(ty, types_by_id);
     if let Some((name, _)) = endpoint
@@ -241,11 +244,22 @@ fn text_input(
     {
         return Err(TextInputRefusal::Unsupported(corvid_public_json::action_input_refusals::parameter_needs_json(&endpoint.name, name, source)));
     }
-    endpoint
-        .params
-        .iter()
-        .map(|(name, ty)| urlencoded_value(given, name, ty, types_by_id, source).map_err(TextInputRefusal::Refused))
-        .collect()
+    // Every parameter is read, so every refused one is reported.
+    let mut values = Vec::with_capacity(endpoint.params.len());
+    let mut refusals = crate::request_text::Refusals::default();
+    for (name, ty) in &endpoint.params {
+        match urlencoded_value(given, name, ty, types_by_id, source) {
+            Ok(value) => values.push(value),
+            Err(sentence) => {
+                let entry = crate::request_text::field_refused(given, source, name, ty, &sentence, None);
+                refusals.add(sentence, entry);
+            }
+        }
+    }
+    match refusals.into_refusal() {
+        None => Ok(values),
+        Some(refused) => Err(TextInputRefusal::RefusedFields(refused)),
+    }
 }
 
 #[cfg(test)]

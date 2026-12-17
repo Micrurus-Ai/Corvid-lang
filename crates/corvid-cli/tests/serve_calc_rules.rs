@@ -213,3 +213,31 @@ fn every_refused_field_is_named_in_one_answer() {
     assert_eq!(paths, ["sku", "order.pairs"], "{refused}");
     assert_eq!(refused["parameter"], "sku", "the first parameter, as before: {refused}");
 }
+
+/// A form and a query name every refused field too, in the same shape as
+/// a JSON body's, and keep their `detail` as before.
+#[test]
+fn a_form_and_a_query_name_every_refused_field() {
+    let app = serve();
+    let form = serve_support::request_as(app.port, "POST", "/order-form", "application/x-www-form-urlencoded", "sku=bad&pairs=many", &[]).expect("the server answers");
+    let (status, refused) = (form.0, form.2);
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(refused["error"], "invalid_form", "{refused}");
+    assert!(refused["detail"].as_str().is_some_and(|detail| detail.starts_with("form param")), "the first, as before: {refused}");
+    let paths: Vec<&str> = refused["refused"].as_array().expect("a refused list").iter().filter_map(|entry| entry["path"].as_str()).collect();
+    assert_eq!(paths, ["pairs"], "the calc rule on `sku` is held after the fields are read, so `pairs` is what the text refuses: {refused}");
+    for entry in refused["refused"].as_array().unwrap() {
+        for key in ["path", "message", "found", "rule"] {
+            assert!(entry.get(key).is_some(), "every entry has `{key}`: {entry}");
+        }
+    }
+
+    // A query missing a field and giving another of the wrong kind.
+    let (status, _, refused) = serve_support::request(app.port, "GET", "/find?pairs=x", "", &[]).expect("the server answers");
+    assert_eq!(status, 400, "{refused}");
+    let entries = refused["refused"].as_array().expect("a refused list");
+    let paths: Vec<&str> = entries.iter().filter_map(|entry| entry["path"].as_str()).collect();
+    assert_eq!(paths, ["sku", "pairs"], "{refused}");
+    assert_eq!((entries[0]["message"].as_str(), entries[0]["found"].as_str()), (Some("is required"), Some("nothing")), "{refused}");
+    assert_eq!(entries[1]["found"], "x", "{refused}");
+}
