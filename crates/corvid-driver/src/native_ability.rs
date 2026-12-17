@@ -136,6 +136,9 @@ pub enum NotNativeReason {
     /// A function used or called as a value whose type native code does
     /// not pass: `ty` is the type as the program reads it.
     FunctionValueNotNative { ty: String },
+    /// A lambda whose parameter or result types the program does not say:
+    /// one bound to a name with no type written.
+    LambdaTypeNotWritten,
     PromptToolsRequireInterpreter,
     UnsupportedMap,
     /// A `match` native code does not run; `why` names the arm and what
@@ -289,6 +292,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::FunctionValueNotNative { ty } => write!(
                 f,
                 "program uses a function of type `{ty}` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+            ),
+            Self::LambdaTypeNotWritten => write!(
+                f,
+                "program binds a lambda to a name without writing its type, which native code does not run yet; write the type (`loud: (String) -> String = text -> text + \"!\"`) or run on the interpreter (`corvid run --target interp`)"
             ),
             Self::PlaceAssignmentNotNative => {
                 write!(f, "program uses place assignment (`x.field = v` / `xs[i] = v` / compound `op=`) - runs on the interpreter only; the auto-dispatcher runs the interpreter tier")
@@ -748,9 +755,19 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 }),
             })
         }
-        // Lambdas are interpreter-only in 45j.
-        IrExprKind::Lambda { body, .. } if corvid_codegen_cl::native_callback_type(&expr.ty)
-            && corvid_codegen_cl::native_lambda_locals(body).is_some() => Ok(()),
+        // A lambda is native when its type is one native code passes and
+        // its body is one the code generator lowers: both are the code
+        // generator's own tests, asked after lifting as lowering asks them.
+        IrExprKind::Lambda { .. }
+            if matches!(&expr.ty, Type::Function { params, ret, .. }
+                if matches!(**ret, Type::Unknown) || params.iter().any(|param| matches!(param, Type::Unknown))) =>
+        {
+            Err(NotNativeReason::LambdaTypeNotWritten)
+        }
+        IrExprKind::Lambda { .. } if !corvid_codegen_cl::native_function_type(&expr.ty, NativeTypeQuestion::Program) => {
+            Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, &expr.ty) })
+        }
+        IrExprKind::Lambda { body, .. } if corvid_codegen_cl::native_lambda_locals(body).is_some() => Ok(()),
         IrExprKind::Lambda { .. } => Err(NotNativeReason::CallbackNotNative),
         // Native code runs a fan-out whose body lifting reached (native
         // parallel arms NP-4); the code generator's own test is asked, so
@@ -807,6 +824,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
             if corvid_codegen_cl::native_integer_list_transform(*kind, &receiver.ty, args) || corvid_codegen_cl::native_numeric_conversion(*kind)
+                || corvid_codegen_cl::native_string_list_join(*kind, &receiver.ty)
                 || corvid_codegen_cl::native_scalar_to_string(*kind)
                 || corvid_codegen_cl::native_string_method(*kind)
                 || corvid_codegen_cl::native_text_method(*kind)
@@ -879,8 +897,9 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 IrCallKind::ClosureLocal { signature, .. } => {
                     return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
                 }
-                IrCallKind::ClosureValue { .. } => {
-                    return Err(NotNativeReason::CallbackNotNative)
+                IrCallKind::ClosureValue { signature } if corvid_codegen_cl::native_function_type(signature, NativeTypeQuestion::Program) => {}
+                IrCallKind::ClosureValue { signature } => {
+                    return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
                 }
                 // A connector operation is a runtime-owned call; it needs
                 // no tools library, only a native JSON shape.
@@ -1189,6 +1208,28 @@ agent main() -> Int:
         native_ability(&ir).expect("a lookup with a fallback is native");
     }
 
+    /// A conflict a program builds, carries in a `Result` and reads with
+    /// a `match` is native. One that comes from a table write is still
+    /// refused, for the table.
+    #[test]
+    fn a_conflict_built_and_matched_is_native() {
+        let ir = crate::compile_to_ir(r#"
+type Book:
+    title: String
+
+calc told(result: Result<Book, Conflict<Book>>) -> String:
+    return match result:
+        Ok(saved) -> saved.title
+        Err(Changed(current)) -> current.title
+        Err(Deleted) -> "removed"
+        Err(Taken(holder)) -> holder.title
+
+agent main() -> String:
+    return told(Err(Taken(Book("Emma"))))
+"#).expect("a valid program");
+        native_ability(&ir).expect("a conflict built and matched is native");
+    }
+
     /// A named function passed as a value, taking text and returning a
     /// record, and called in a `match` arm: the shape `std:ui`'s
     /// `recover_view` has. Native code runs it.
@@ -1233,6 +1274,96 @@ calc counted(numbers: Map<Int, Int>) -> Int:
             refused,
             "program uses a function of type `(Map<Int, Int>) -> Int` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
         );
+    }
+
+    /// A lambda over text and a record, holding a name from around it, is
+    /// native: its body is lifted into a function of its own.
+    #[test]
+    fn a_lambda_over_text_and_records_is_native() {
+        let ir = crate::compile_to_ir(r#"
+type View:
+    html: String
+
+calc recover(result: Result<View, String>, render_error: (String) -> View) -> View:
+    recovered = match result:
+        Ok(content) -> content
+        Err(reason) -> render_error(reason)
+    return recovered
+
+agent main() -> String:
+    mark = "!"
+    return recover(Err("gone"), reason -> View("<p>" + reason + mark + "</p>")).html
+"#).expect("a valid program");
+        native_ability(&ir).expect("a lambda over text and records is native");
+    }
+
+    /// A lambda of a type native code does not pass is refused by its type.
+    #[test]
+    fn a_lambda_of_a_type_native_code_does_not_pass_is_refused_by_its_type() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> Int:
+    return run(numbers -> numbers.length())
+
+calc run(f: (Map<Int, Int>) -> Int) -> Int:
+    return f({1: 2})
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("a map keyed by numbers is not native").to_string();
+        assert_eq!(
+            refused,
+            "program uses a function of type `(Map<Int, Int>) -> Int` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+        );
+    }
+
+    /// A lambda bound to a name with no type written has no types native
+    /// code can read; the refusal says what to write. Before, it named
+    /// the type as `(<unknown>) -> <unknown>`.
+    #[test]
+    fn a_lambda_bound_without_a_type_is_refused_saying_what_to_write() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    loud = text -> text + mark
+    return loud("a")
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("the lambda's types are not written").to_string();
+        assert_eq!(
+            refused,
+            "program binds a lambda to a name without writing its type, which native code does not run yet; write the type (`loud: (String) -> String = text -> text + \"!\"`) or run on the interpreter (`corvid run --target interp`)"
+        );
+    }
+
+    /// A function read from a list and one a call returns are called
+    /// where they are read, in native code.
+    #[test]
+    fn a_call_of_a_function_that_is_not_a_name_is_native() {
+        let ir = crate::compile_to_ir(r#"
+calc double(n: Int) -> Int:
+    return n * 2
+
+calc make(mark: String) -> (String) -> String:
+    return text -> text + mark
+
+agent main() -> String:
+    steps = [double]
+    return make("!")("a") + steps[0](2).to_string()
+"#).expect("a valid program");
+        native_ability(&ir).expect("a call of a function that is not a name is native");
+    }
+
+    /// `map`, `filter`, `any`, `all` and `fold` with a function, on a
+    /// list of text, are native: each becomes a loop the compiler writes.
+    #[test]
+    fn list_methods_with_a_function_on_a_list_of_text_are_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    names = ["ada", "bo"]
+    loud = names.map(name -> name + mark)
+    long = names.filter(name -> name.length() > 2)
+    found = names.any(name -> name == "bo") and names.all(name -> name.length() > 1)
+    return names.fold(mark, (so_far, name) -> so_far + name) + loud[0] + long[0] + found.to_string()
+"#).expect("a valid program");
+        native_ability(&ir).expect("list methods with a function are native on a list of text");
     }
 
     #[test]

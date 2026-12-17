@@ -40,10 +40,12 @@ pub fn compile_to_abi_with_config(
     };
     let (file, parse_errs) = parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
+    let syntax_errors = diagnostics.len();
     let resolved = resolve(&file);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let checked = typecheck_with_config(&file, &resolved, config);
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -124,6 +126,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
     };
     let (file, parse_errs) = parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
+    let syntax_errors = diagnostics.len();
     let resolved = crate::modules::resolve_at_path(&file, std::path::Path::new(source_path_for_contract), open_source);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let outcome = super::typecheck_with_sources(
@@ -136,6 +139,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
     diagnostics.extend(outcome.diagnostics);
     let checked = &outcome.result.checked;
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }

@@ -21,8 +21,17 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # Whether this run has anything but documentation in it. See
+  # changed-code.yml: a pull request that changes only documentation
+  # skips the jobs that do not read documentation.
+  changes:
+    name: What changed
+    uses: ./.github/workflows/changed-code.yml
+
   bundle-demo:
     name: 22-K bundle demo gate
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -179,6 +188,8 @@ jobs:
 
   reference-demo-pack:
     name: reference demo pack
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

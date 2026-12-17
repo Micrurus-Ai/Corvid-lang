@@ -38,6 +38,7 @@ pub use untrusted::untainted_operation;
 pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
 pub mod grounded_option;
 pub use grounded_option::{grounded_option, unsupported_grounded_option_use};
+mod list_transform_loop;
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;
@@ -60,7 +61,9 @@ pub use assignment::{native_indexed_assignment, native_list_append, native_local
 
 pub use lowering::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
+mod conflict_record;
 mod failure_record;
+mod imported_record;
 mod json_error_record;
 mod response_record;
 mod route_parameter_record;
@@ -209,6 +212,10 @@ fn compile_object(
         .filter_map(|agent| corvid_runtime::action_status::of_returned_error(&agent.return_ty).map(|status| (agent.id, status)))
         .collect();
     let mut ir = ir.clone();
+    // A record named from an imported file becomes the record it is in the
+    // merged program, first, so every pass and every lowering below reads
+    // one spelling of a record.
+    imported_record::represent_imported_records_as_records(&mut ir);
     json_error_record::represent_json_error_as_record(&mut ir);
     // `Response<Body>` becomes a record per body type, after `JsonError`
     // so a body holding one already names its record (native dispatch N4).
@@ -220,6 +227,8 @@ fn compile_object(
     text_chunk_record::represent_text_chunk_as_record(&mut ir);
     // A caught `Failure` and its `FailureKind` (failure values FV-2).
     failure_record::represent_failure_as_record(&mut ir);
+    // A `Conflict<Row>` becomes a sum type per row type.
+    conflict_record::represent_conflicts_as_sum_types(&mut ir);
     route_parameter_record::represent_route_parameters_as_records(&mut ir);
     // `total += price` on a `Decimal` or time local becomes the rebinding
     // `total = total + price`, which ownership and lowering already handle.
@@ -524,11 +533,33 @@ pub fn native_function_type(ty: &corvid_types::Type, question: NativeTypeQuestio
             && (matches!(**ret, Type::Nothing) || is_native_value_type_for(ret, question)))
 }
 
-/// Collect each local needed by an integer callback, with its storage type.
+/// Each local a lambda's body reads, with its type, when native code can
+/// lower the body in the lambda's own function; `None` when it cannot.
+///
+/// Two bodies can be lowered there. One is a single call of an agent with
+/// names for arguments, of any types: what lifting leaves of a body
+/// (`outage_lift`), whose work is in that agent. The other is integer
+/// arithmetic over numbers and lists of numbers, lowered in place.
 pub fn native_lambda_locals(body: &corvid_ir::IrExpr) -> Option<Vec<(corvid_resolve::LocalId, corvid_types::Type)>> {
     use corvid_ir::{IrExpr, IrExprKind};
     use corvid_resolve::LocalId;
     use corvid_types::{BuiltinMethodKind, Type};
+
+    let call = match &body.kind {
+        IrExprKind::Outage(corvid_ir::IrOutage::Checked(inner)) => inner,
+        _ => body,
+    };
+    if outage_lift::lifted_call(call).is_some() {
+        let IrExprKind::Call { args, .. } = &call.kind else { return None };
+        let mut locals: Vec<(LocalId, Type)> = Vec::new();
+        for arg in args {
+            let IrExprKind::Local { local_id, .. } = &arg.kind else { return None };
+            if !locals.iter().any(|(id, _)| id == local_id) {
+                locals.push((*local_id, arg.ty.clone()));
+            }
+        }
+        return Some(locals);
+    }
 
     fn local(expr: &IrExpr, locals: &mut Vec<(LocalId, Type)>) -> Option<()> {
         let IrExprKind::Local { local_id, .. } = &expr.kind else { return None };
@@ -598,6 +629,13 @@ pub fn native_string_method(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
     matches!(kind, StringLength | StringSubstring | StringToUpper | StringToLower | StringTrim
         | StringContains | StringStartsWith | StringEndsWith | StringSplit | StringReplace)
+}
+
+/// `list.join(separator)` on a list of strings: one runtime call, writing
+/// the interpreter's text.
+pub fn native_string_list_join(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type) -> bool {
+    use corvid_types::Type;
+    kind == corvid_types::BuiltinMethodKind::ListJoin && matches!(receiver, Type::List(item) if **item == Type::String)
 }
 
 /// `int.to_string()`, `float.to_string()` and `bool.to_string()`: one

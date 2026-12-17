@@ -883,6 +883,11 @@ action spend(amount: Int) -> Result<Int, String> requires authenticated:
         return Err("too much")
     return Ok(amount)
 
+action claim(card: Int) -> Result<Move, Conflict<Move>> requires authenticated:
+    if card > 2:
+        return Err(Taken(Move(card, "Done")))
+    return Ok(Move(card, "Doing"))
+
 action share(among: Int) -> Int requires authenticated:
     return 10 / among
 
@@ -990,6 +995,9 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
         ("/actions/spend", JSON, r#"{"amount":5}"#, &ana, 200, true),
         ("/actions/spend", JSON, r#"{"amount":50}"#, &ana, 422, true),
         ("/actions/spend", JSON, r#"{"amount":5}"#, &bob, 200, false),
+        // An action whose error is a conflict is answered 409 by both.
+        ("/actions/claim", JSON, r#"{"card":1}"#, &ana, 200, true),
+        ("/actions/claim", JSON, r#"{"card":3}"#, &ana, 409, true),
         // An action called by another holds the caller against its own
         // `requires`, whoever the first action admitted.
         ("/actions/tidy", JSON, r#"{"card":3}"#, &bob, 403, false),
@@ -1241,6 +1249,50 @@ fn a_built_server_gives_a_page_the_look_corvid_serve_gives_it() {
     }
     let own = request(&built_addr, "GET", "/own");
     assert!(!own.body.contains(&link), "a page with its own styling keeps it: {own:?}");
+}
+
+const UI_PAGES: &str = r#"import "std:ui" as ui
+
+traces: none
+
+server pages:
+    route GET "/plain" -> html:
+        return ui.page("Plain", [ui.h1("Plain"), ui.paragraph([ui.text("No styling "), ui.text("was written.")])])
+
+    route GET "/own" -> html:
+        return ui.styled_page("en", "Own", "body { color: rebeccapurple }", [ui.text("The author's look.")])
+
+    route GET "/none" -> html:
+        return ui.styled_page("en", "None", "", [ui.text("No look at all.")])
+"#;
+
+/// A page written with Corvid's own interface library, `std:ui`, is built
+/// into a server and answered exactly as `corvid serve` answers it: the
+/// same status, type and page, with Corvid's look or the author's own.
+#[test]
+fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), UI_PAGES);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    for (path, words) in [
+        ("/plain", vec!["<h1>Plain</h1>", "No styling ", "was written."]),
+        ("/own", vec!["rebeccapurple", "The author's look."]),
+        ("/none", vec!["No look at all."]),
+    ] {
+        let served = request(&served_addr, "GET", path);
+        let built = request(&built_addr, "GET", path);
+        assert_eq!(served.status, 200, "{path}: `corvid serve` gave {served:?}");
+        for word in words {
+            assert!(served.body.contains(word), "{path}: `corvid serve` does not say `{word}`: {served:?}");
+        }
+        assert_eq!(
+            (built.status, &built.content_type, &built.body),
+            (served.status, &served.content_type, &served.body),
+            "{path}: the built server answers as `corvid serve` does"
+        );
+    }
 }
 
 /// What `corvid serve` does for an action and a built server does not yet

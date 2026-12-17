@@ -102,3 +102,164 @@ fn a_function_value_may_return_nothing() {
         2,
     );
 }
+
+/// A lambda that takes text and returns a record, passed where a named
+/// function was: `recover`'s error arm.
+#[test]
+fn a_lambda_renders_the_error_arm() {
+    assert_parity_bool(
+        &format!("{RECOVER}agent main() -> Bool:\n    return recover(found(false), reason -> View(\"<i>\" + reason + \"</i>\")).html == \"<i>gone</i>\" and recover(found(true), reason -> View(reason)).html == \"<b>here</b>\"\n"),
+        true,
+    );
+}
+
+/// A lambda holds text, a record and a list from the function that made
+/// it, is called twice, and what it held is whole afterwards.
+#[test]
+fn a_lambda_holds_text_a_record_and_a_list() {
+    assert_parity_bool(
+        "type Tag:\n    name: String\n\n\
+         calc twice(f: (String) -> String) -> String:\n    return f(\"a\") + f(\"b\")\n\n\
+         agent main() -> Bool:\n    prefix = \"<\" + \"<\"\n    tag = Tag(\"t\" + \"1\")\n    words = [\"x\", \"y\"]\n    out = twice(text -> prefix + text + tag.name + words[1])\n    return out == \"<<at1y<<bt1y\" and prefix + tag.name + words[0] == \"<<t1x\"\n",
+        true,
+    );
+}
+
+/// A lambda bound to a name and called by it, one that ignores its
+/// argument, and one that returns what it was given.
+#[test]
+fn a_lambda_bound_to_a_name_is_called_by_it() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    mark = \"!\" + \"!\"\n    loud: (String) -> String = text -> text + mark\n    same: (String) -> String = text -> text\n    fixed: (String) -> String = text -> mark\n    word = \"a\" + \"b\"\n    return loud(word) + same(word) + fixed(word) + loud(word + \"c\") == \"ab!!ab!!abc!!\"\n",
+        true,
+    );
+}
+
+/// A lambda that takes a record and a list and returns a number, and one
+/// that returns a list.
+#[test]
+fn a_lambda_takes_records_and_lists() {
+    assert_parity(
+        "type Pair:\n    name: String\n    count: Int\n\n\
+         calc run(f: (Pair, List<String>) -> Int, g: (Pair) -> List<String>) -> Int:\n    pair = Pair(\"p\", 2)\n    return f(pair, g(pair)) + f(Pair(\"q\", 5), [\"z\"])\n\n\
+         agent main() -> Int:\n    extra = [\"e\"]\n    return run((pair, names) -> pair.count + names.length(), pair -> extra + [pair.name, pair.name])\n",
+        11,
+    );
+}
+
+/// A lambda whose body calls an agent, with text held and text given.
+#[test]
+fn a_lambda_calls_an_agent_with_what_it_holds() {
+    assert_parity(
+        "agent hello(who: String, mark: String) -> String:\n    return \"hi \" + who + mark\n\n\
+         calc size(f: (String) -> String) -> Int:\n    return f(\"ab\").length() + f(\"c\").length()\n\n\
+         agent main() -> Int:\n    mark = \"!\" + \"?\"\n    return size(who -> hello(who, mark)) + mark.length()\n",
+        15,
+    );
+}
+
+/// A lambda that gives nothing back is called for what its body does.
+#[test]
+fn a_lambda_that_gives_nothing_back_is_called() {
+    assert_parity(
+        "agent note(text: String, mark: String) -> Nothing:\n    kept = text + mark\n\n\
+         calc twice(f: (String) -> Nothing) -> Int:\n    f(\"a\")\n    f(\"b\")\n    return 2\n\n\
+         agent main() -> Int:\n    mark = \"!\"\n    return twice(text -> note(text, mark)) + mark.length()\n",
+        3,
+    );
+}
+
+/// A function chosen from a list is called where it is read.
+#[test]
+fn a_function_read_from_a_list_is_called() {
+    assert_parity(
+        "calc double(n: Int) -> Int:\n    return n * 2\n\n\
+         calc square(n: Int) -> Int:\n    return n * n\n\n\
+         agent main() -> Int:\n    steps = [double, square]\n    return steps[0](5) + steps[1](5) + steps[0](1)\n",
+        37,
+    );
+}
+
+/// A function kept in a record's field is called through the field, and
+/// one a function returns is called at once.
+#[test]
+fn a_function_in_a_record_and_one_returned_are_called() {
+    assert_parity_bool(
+        "type Page:\n    title: String\n    render: (String) -> String\n\n\
+         calc plain(text: String) -> String:\n    return \"<p>\" + text + \"</p>\"\n\n\
+         calc pick(mark: String) -> (String) -> String:\n    return text -> text + mark\n\n\
+         agent main() -> Bool:\n    page = Page(\"t\", plain)\n    render = page.render\n    mark = \"!\" + \"?\"\n    return render(page.title) + pick(mark)(\"a\") + pick(mark)(\"b\") == \"<p>t</p>a!?b!?\"\n",
+        true,
+    );
+}
+
+/// Lambdas kept in a list, each holding text, are called more than once,
+/// and the list is still whole afterwards.
+#[test]
+fn lambdas_in_a_list_are_called_more_than_once() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    mark = \"!\" + \"?\"\n    word = \"a\" + \"b\"\n    endings: List<(String) -> String> = [text -> text + mark, text -> mark + text]\n    return endings[0](word) + endings[1](word) + endings[0](word + \"c\") + endings.length().to_string() == \"ab!?!?ababc!?2\"\n",
+        true,
+    );
+}
+
+/// A function a call returns is called with a record and gives one back.
+#[test]
+fn a_returned_function_takes_and_gives_a_record() {
+    assert_parity(
+        "type Pair:\n    name: String\n    count: Int\n\n\
+         calc bump(by: Int) -> (Pair) -> Pair:\n    return pair -> Pair(pair.name + \"+\", pair.count + by)\n\n\
+         agent main() -> Int:\n    first = bump(2)(Pair(\"p\", 1))\n    second = bump(first.count)(first)\n    return second.count + second.name.length()\n",
+        9,
+    );
+}
+
+/// A call of a function that is not a name, in a `match` arm.
+#[test]
+fn a_function_read_from_a_list_is_called_in_a_match_arm() {
+    assert_parity(
+        "calc size(text: String) -> Int:\n    return text.length()\n\n\
+         calc measured(result: Result<Int, String>, sizes: List<(String) -> Int>) -> Int:\n    found = match result:\n        Ok(n) -> n\n        Err(reason) -> sizes[0](reason)\n    return found\n\n\
+         agent main() -> Int:\n    return measured(Err(\"gone\"), [size]) + measured(Ok(3), [size])\n",
+        7,
+    );
+}
+
+/// `map` and `filter` on a list of text with a lambda that holds text.
+#[test]
+fn map_and_filter_run_on_a_list_of_text() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    mark = \"!\" + \"?\"\n    names = [\"a\" + \"b\", \"c\", \"de\" + \"f\"]\n    loud = names.map(name -> name + mark)\n    long = names.filter(name -> name.length() > 1)\n    return loud[0] + loud[1] + loud[2] + \"|\" + long[0] + long[1] + \"|\" + long.length().to_string() + names.length().to_string() == \"ab!?c!?def!?|abdef|23\"\n",
+        true,
+    );
+}
+
+/// `map` from records to text and to numbers, with a named function.
+#[test]
+fn map_runs_on_a_list_of_records() {
+    assert_parity(
+        "type Pair:\n    name: String\n    count: Int\n\n\
+         calc named(pair: Pair) -> String:\n    return pair.name\n\n\
+         agent main() -> Int:\n    pairs = [Pair(\"p\" + \"q\", 2), Pair(\"r\", 5)]\n    names = pairs.map(named)\n    counts = pairs.map(pair -> pair.count)\n    return names[0].length() + names.length() + counts[1] + pairs.length()\n",
+        11,
+    );
+}
+
+/// `any` and `all` stop at the first answer that settles them; `fold`
+/// builds text from a list of text.
+#[test]
+fn any_all_and_fold_run_on_a_list_of_text() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    names = [\"a\" + \"b\", \"c\"]\n    joined = names.fold(\">\" + \"\", (so_far, name) -> so_far + name)\n    some = names.any(name -> name == \"c\")\n    every = names.all(name -> name.length() > 1)\n    none = names.any(name -> name == \"z\")\n    return joined == \">abc\" and some and not every and not none\n",
+        true,
+    );
+}
+
+/// The same methods on an empty list.
+#[test]
+fn list_methods_with_a_function_run_on_an_empty_list() {
+    assert_parity(
+        "agent main() -> Int:\n    names: List<String> = []\n    loud = names.map(name -> name + \"!\")\n    kept = names.filter(name -> name == \"a\")\n    total = names.fold(7, (so_far, name) -> so_far + name.length())\n    return loud.length() + kept.length() + total\n",
+        7,
+    );
+}

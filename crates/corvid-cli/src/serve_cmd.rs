@@ -65,6 +65,7 @@ mod begun_decision;
 mod decision_claims;
 mod durable_settings;
 pub(crate) mod held_requests;
+mod kept_state_line;
 mod approved_results;
 mod moved_on;
 mod activity_log;
@@ -929,6 +930,7 @@ pub(crate) fn cmd_serve(
         .build()
         .context("build tokio runtime")?;
     let declared_tables = corvid_driver::program_tables(&state_for_banner.ir, &source, file);
+    let stores_rows = !declared_tables.is_empty();
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
@@ -952,15 +954,7 @@ pub(crate) fn cmd_serve(
         if let Some(dir) = &answers_dir {
             println!("  model calls answered from recorded answers ({})", dir.display());
         }
-        match &data_dir {
-            Some(dir) => println!(
-                "  durable state (approvals, held requests + sessions) -> {}",
-                dir.display()
-            ),
-            None => println!(
-                "  state is in-memory (set CORVID_SERVE_DATA_DIR to persist approvals, held requests + sessions)"
-            ),
-        }
+        println!("{}", kept_state_line::kept_state_line(data_dir.as_deref(), stores_rows));
         // An app whose requests can wait for approval loses them on restart
         // without a data directory, so say so where an operator looks
         // (durable held requests HR-2).

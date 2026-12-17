@@ -584,8 +584,15 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
         // its own function. So every read in the body is borrowed here,
         // whatever it sits in: a held list the body passes to an agent is
         // not handed over where the lambda is made.
-        IrExprKind::Lambda { body, .. } => {
-            out.extend(collect_reads(body, false).into_iter().map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }));
+        // The lambda's own parameters are not this function's: they are
+        // bound when the lambda is called, in its own function.
+        IrExprKind::Lambda { params, body } => {
+            out.extend(
+                collect_reads(body, false)
+                    .into_iter()
+                    .filter(|read| !params.iter().any(|param| param.local_id == read.local_id))
+                    .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
+            );
         }
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, v) in fields {

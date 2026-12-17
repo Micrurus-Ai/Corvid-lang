@@ -9,7 +9,9 @@
 //! cannot reach production: the flag is the one way to turn it on, the
 //! server refuses to start with it unless it listens on this computer
 //! only, the page answers only requests addressed to this computer, and
-//! what it creates lives in memory (`AuthContext::from_identity`).
+//! what it creates is kept apart from real sign-ins: in memory, or with a
+//! data directory in a file only a server started with the flag opens
+//! (`AuthContext::from_identity`).
 
 use std::net::SocketAddr;
 use std::sync::Arc;

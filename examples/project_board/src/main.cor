@@ -55,7 +55,7 @@ type MoveCard:
 action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permission("board.edit"):
     assistants: confirm "Move a project card to the selected column and position."
     return match Card.get(move.card):
-        Some(card) -> Card.save(Card {column: move.to, position: move.position, revision: move.revision, ..card})
+        Some(card) -> Card.save(Card { column: move.to, position: move.position, revision: move.revision, ..card })
         None -> Err(Deleted)
 
 type NewCard:
@@ -69,7 +69,7 @@ action add_card(new: NewCard) -> Card requires permission("board.edit"):
 
 action take_card(card: Int, by: Caller) -> Result<Card, Conflict<Card>> requires permission("board.edit"):
     return match Card.get(card):
-        Some(found) -> Card.save(Card {owner: by.display_name, ..found})
+        Some(found) -> Card.save(Card { owner: by.display_name, ..found })
         None -> Err(Deleted)
 
 type Goal:
@@ -110,7 +110,7 @@ agent selected_card(by: Caller) -> Option<Card>:
 
 agent remember(found: Card, by: Caller) -> Option<Card>:
     kept = match Selection.get(by.id):
-        Some(earlier) -> Selection.save(Selection {card: found.id, ..earlier})
+        Some(earlier) -> Selection.save(Selection { card: found.id, ..earlier })
         None -> Selection.insert(Selection(by.id, found.id))
     return Some(found)
 
@@ -251,7 +251,7 @@ agent answered(message: String, by: Caller) -> String:
 
 agent keep_reply(text: String, by: Caller) -> String:
     kept = match Reply.get(by.id):
-        Some(earlier) -> Reply.save(Reply {text: text, ..earlier})
+        Some(earlier) -> Reply.save(Reply { text: text, ..earlier })
         None -> Reply.insert(Reply(by.id, text))
     return text
 
