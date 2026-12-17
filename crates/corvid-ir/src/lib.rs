@@ -11,6 +11,8 @@ pub mod lower;
 pub mod parallel_profile;
 mod expr_visit;
 mod secret_types;
+mod native_table;
+pub use native_table::table_not_native;
 pub use secret_types::{holds, holds_secret};
 mod type_visit;
 mod provider_cache;

@@ -486,6 +486,12 @@ pub(super) fn emit_runtime_start(
         builder.ins().call(register_ref, &[text]);
     }
     if uses_runtime {
+        // The tables the program reaches, before the runtime is built.
+        if let Some(tables) = &runtime.tables.declaration {
+            let text = super::prompt::emit_string_const(builder, module, runtime, tables, span)?;
+            let register_ref = module.declare_func_in_func(runtime.register_tables, builder.func);
+            builder.ins().call(register_ref, &[text]);
+        }
         if let Some(declarations) = &runtime.model_declarations {
             let text = super::prompt::emit_string_const(builder, module, runtime, declarations, span)?;
             let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);

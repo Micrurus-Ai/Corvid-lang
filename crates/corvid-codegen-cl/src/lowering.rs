@@ -52,6 +52,7 @@ mod library_declare;
 pub(crate) use entry::check_entry_boundary;
 mod public_json;
 mod runtime_call;
+mod table_call;
 mod parallel;
 pub(crate) mod job_runner;
 mod route_main;
@@ -77,6 +78,8 @@ pub(crate) fn lower_file(
     // an action, from the program as checked
     // (`corvid_runtime::action_status::of_returned_error`).
     returned_error_statuses: HashMap<DefId, u16>,
+    // The tables the program reaches, read from the program as checked.
+    tables: crate::native_tables::NativeTables,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name) => Some(name),
@@ -172,6 +175,10 @@ pub(crate) fn lower_file(
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
+    // A built program reads its tables; a library, a built server and a job
+    // runner refuse a table operation by name for now.
+    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_)) && !tools_via_registry;
+    runtime.tables = tables;
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
     runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
     runtime.root_dir = ir.root_dir.clone();

@@ -12,6 +12,12 @@ use writer::JsonlTraceWriter;
 /// header as it is; see [`Recorder::with_source_path`].
 pub const TRACE_SOURCE_ENV: &str = "CORVID_TRACE_SOURCE";
 
+/// How `corvid run` tells a compiled program the id of the run it records,
+/// beside `CORVID_TRACE_PATH`: the id the trace file is named for, so the
+/// run's id and its file's name agree, as an interpreter run's do, and
+/// `corvid observe` and `corvid replay` find the run by either.
+pub const TRACE_RUN_ID_ENV: &str = "CORVID_TRACE_RUN_ID";
+
 #[derive(Clone)]
 pub struct Recorder {
     run_id: String,
