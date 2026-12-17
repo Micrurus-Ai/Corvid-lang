@@ -9,11 +9,13 @@
 //! The runtime's integer helpers (`corvid_list_map_int` and the rest)
 //! stay for a list of numbers with an integer function.
 //!
-//! Each loop runs over a copy of the list taken before the first call, as
-//! the interpreter's does (`items = list.iter_cloned()`), so a function
-//! that adds to the list it is mapping sees the list as it was.
+//! Each loop is a `for` over the list, and a native `for` over a list runs
+//! over a snapshot taken before the first item (`corvid_list_snapshot`),
+//! as the interpreter's does (`items = list.iter_cloned()`), so a function
+//! that adds to the list it is mapping sees the list as it was. The loop
+//! takes no copy of its own on top of that one.
 
-use corvid_ast::{BinaryOp, Span, UnaryOp};
+use corvid_ast::{Span, UnaryOp};
 use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrLiteral, IrParam, IrStmt};
 use corvid_resolve::LocalId;
 use corvid_types::{BuiltinMethodKind, Type};
@@ -21,7 +23,6 @@ use corvid_types::{BuiltinMethodKind, Type};
 const LIST: LocalId = LocalId(0);
 const FUNCTION: LocalId = LocalId(1);
 const START: LocalId = LocalId(2);
-const ITEMS: LocalId = LocalId(3);
 const ITEM: LocalId = LocalId(4);
 const RESULT: LocalId = LocalId(5);
 
@@ -58,44 +59,30 @@ pub(crate) fn written_out(kind: BuiltinMethodKind, receiver: &Type, start: Optio
         span,
     };
     let item = || local(ITEM, "item", element);
-    let each = |body: Vec<IrStmt>| IrStmt::For { var_local: ITEM, var_name: "item".to_string(), iter: local(ITEMS, "items", receiver), body: block(body), span };
-    let copy = IrStmt::Let {
-        local_id: ITEMS,
-        name: "items".to_string(),
-        ty: receiver.clone(),
-        value: IrExpr {
-            kind: IrExprKind::BinOp { op: BinaryOp::Add, left: Box::new(local(LIST, "list", receiver)), right: Box::new(empty(receiver)) },
-            ty: receiver.clone(),
-            span,
-        },
-        span,
-    };
+    let each = |body: Vec<IrStmt>| IrStmt::For { var_local: ITEM, var_name: "item".to_string(), iter: local(LIST, "list", receiver), body: block(body), span };
     let begin = |ty: &Type, value: IrExpr| IrStmt::Let { local_id: RESULT, name: "result".to_string(), ty: ty.clone(), value, span };
 
     let mut params = vec![param(LIST, "list", receiver)];
     let body = match kind {
-        BuiltinMethodKind::ListMap => vec![copy, begin(result, empty(result)), each(vec![add(result, call(vec![item()]))]), give(local(RESULT, "result", result))],
+        BuiltinMethodKind::ListMap => vec![begin(result, empty(result)), each(vec![add(result, call(vec![item()]))]), give(local(RESULT, "result", result))],
         BuiltinMethodKind::ListFilter => vec![
-            copy,
             begin(result, empty(result)),
             each(vec![IrStmt::If { cond: call(vec![item()]), then_block: block(vec![add(result, item())]), else_block: None, span }]),
             give(local(RESULT, "result", result)),
         ],
         BuiltinMethodKind::ListAny => vec![
-            copy,
             each(vec![IrStmt::If { cond: call(vec![item()]), then_block: block(vec![give(truth(true))]), else_block: None, span }]),
             give(truth(false)),
         ],
         BuiltinMethodKind::ListAll => {
             let refused = IrExpr { kind: IrExprKind::UnOp { op: UnaryOp::Not, operand: Box::new(call(vec![item()])) }, ty: Type::Bool, span };
-            vec![copy, each(vec![IrStmt::If { cond: refused, then_block: block(vec![give(truth(false))]), else_block: None, span }]), give(truth(true))]
+            vec![each(vec![IrStmt::If { cond: refused, then_block: block(vec![give(truth(false))]), else_block: None, span }]), give(truth(true))]
         }
         BuiltinMethodKind::ListFold => {
             let start = start?;
             params.push(param(START, "start", start));
             vec![
-                copy,
-                begin(result, local(START, "start", start)),
+                    begin(result, local(START, "start", start)),
                 each(vec![begin(result, call(vec![local(RESULT, "result", result), item()]))]),
                 give(local(RESULT, "result", result)),
             ]

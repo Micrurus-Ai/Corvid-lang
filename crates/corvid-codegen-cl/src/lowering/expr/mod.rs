@@ -6,6 +6,7 @@ mod constructors;
 mod decimal;
 mod grounded_number;
 mod grounded_option;
+mod list_append;
 mod match_value;
 mod operand;
 mod overflow;
@@ -23,6 +24,7 @@ pub(super) use constructors::{
 };
 pub(super) use grounded_number::{attach_gathered_sources, give_sources, lower_grounded_operator, read_grounded_number, take_grounded_number, ungrounded};
 pub(super) use grounded_option::{hold_grounded_option, take_grounded_option};
+pub(super) use list_append::emit_list_append;
 pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
@@ -857,8 +859,7 @@ pub(super) fn lower_expr(
                 F64 => builder.ins().bitcast(I64, MemFlags::new(), slot),
                 _ => slot,
             };
-            let append = module.declare_func_in_func(runtime.list_append, builder.func);
-            builder.ins().call(append, &[list, slot]);
+            emit_list_append(builder, module, runtime, list, slot);
             if !borrowed {
                 emit_release(builder, module, runtime, list);
             }
