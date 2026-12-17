@@ -59,7 +59,7 @@ This page is generated from the compiler's diagnostic kinds by
 | Code | Error | Meaning |
 | --- | --- | --- |
 | `E0201` | `TypeErrorKind::ArityMismatch` | Wrong number of arguments in a call. |
-| `E0202` | `TypeErrorKind::UnknownField` | A field that doesn't exist on the given struct. |
+| `E0202` | `TypeErrorKind::UnknownField` | A field that doesn't exist on the given struct. `nearest` is a declared field within two edits of `field`, for the help's "did you mean". |
 | `E0203` | `TypeErrorKind::NotCallable` | Calling something that isn't callable (e.g. a primitive value). |
 | `E0204` | `TypeErrorKind::NotAStruct` | Field access on a non-struct value. |
 | `E0205` | `TypeErrorKind::TypeAsValue` | A type name used where a value was expected. E.g. `x = String` or `greet(Int)`. |
