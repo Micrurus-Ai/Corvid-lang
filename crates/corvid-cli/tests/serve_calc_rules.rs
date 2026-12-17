@@ -186,3 +186,30 @@ fn corvid_act_refuses_an_input_a_rule_refuses() {
     assert!(!ok && said.contains("Use the format SKU-123456") && said.contains("Order.sku"), "{said}");
     assert!(!said.contains("[0..0]"), "a person reading the terminal is shown no place in the source: {said}");
 }
+
+/// Every refused field of a request is named in one answer, in one shape,
+/// whichever rule refused it, and the keys the answer had before still
+/// describe the first (readiness 166 and 168).
+#[test]
+fn every_refused_field_is_named_in_one_answer() {
+    let app = serve();
+    // A route's body: two fields of the wrong kind and one missing.
+    let (status, _, refused) = serve_support::request(app.port, "POST", "/order", &json!({ "sku": 7 }).to_string(), &[]).expect("the server answers");
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!((refused["error"].as_str(), refused["path"].as_str()), (Some("invalid_body"), Some("sku")), "the first, as before: {refused}");
+    let paths: Vec<&str> = refused["refused"].as_array().expect("a refused list").iter().filter_map(|entry| entry["path"].as_str()).collect();
+    assert_eq!(paths, ["sku", "pairs"], "{refused}");
+    for entry in refused["refused"].as_array().unwrap() {
+        for key in ["path", "message", "found", "rule"] {
+            assert!(entry.get(key).is_some(), "every entry has `{key}`: {entry}");
+        }
+    }
+    assert_eq!(refused["refused"][1]["message"], "is required", "{refused}");
+
+    // An action's parameters: each refused one, its path under its name.
+    let (status, _, refused) = serve_support::request(app.port, "POST", "/actions/label", &json!({ "sku": 3, "order": { "sku": "SKU-123456", "pairs": "two" } }).to_string(), &[]).expect("the server answers");
+    assert_eq!(status, 400, "{refused}");
+    let paths: Vec<&str> = refused["refused"].as_array().expect("a refused list").iter().filter_map(|entry| entry["path"].as_str()).collect();
+    assert_eq!(paths, ["sku", "order.pairs"], "{refused}");
+    assert_eq!(refused["parameter"], "sku", "the first parameter, as before: {refused}");
+}

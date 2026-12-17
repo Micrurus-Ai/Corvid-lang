@@ -17,7 +17,7 @@ use corvid_ir::{IrRoutePolicy, IrType};
 use corvid_resolve::DefId;
 use corvid_types::action_input::{is_caller, whole_input_type, ACTIONS_PATH};
 use corvid_types::Type;
-use corvid_vm::{decode_public_json, UnknownFields};
+use corvid_vm::UnknownFields;
 
 use crate::request_text::{record_from_values, urlencoded_value};
 
@@ -160,9 +160,9 @@ fn json_input(
 ) -> Result<Vec<Value>, serde_json::Value> {
     use corvid_public_json::action_input_refusals as refusals;
     if let Some(ty) = &endpoint.whole_input {
-        return decode_public_json(json, ty, types_by_id, UnknownFields::Reject)
+        return corvid_vm::decode_public_json_every_refusal(json, ty, types_by_id, UnknownFields::Reject)
             .map(|value| vec![value])
-            .map_err(|e| refusals::whole_input_refused(e.to_json(), &e.message()));
+            .map_err(|e| refusals::whole_input_refused_every(&e));
     }
     let Some(object) = json.as_object() else {
         return Err(refusals::not_an_object());
@@ -170,14 +170,29 @@ fn json_input(
     if let Some(unknown) = object.keys().find(|key| !endpoint.params.iter().any(|(name, _)| name == *key)) {
         return Err(refusals::unknown_parameter(&endpoint.name, unknown));
     }
-    endpoint
-        .params
-        .iter()
-        .map(|(name, ty)| {
-            let given = object.get(name).unwrap_or(&serde_json::Value::Null);
-            decode_public_json(given, ty, types_by_id, UnknownFields::Reject).map_err(|e| refusals::parameter_refused(name, e.to_json(), &e.message()))
-        })
-        .collect()
+    // Every parameter is read, so every refused one is reported; the
+    // answer's own keys describe the first, as before.
+    let mut values = Vec::with_capacity(endpoint.params.len());
+    let mut first: Option<serde_json::Value> = None;
+    let mut refused: Vec<serde_json::Value> = Vec::new();
+    for (name, ty) in &endpoint.params {
+        let given = object.get(name).unwrap_or(&serde_json::Value::Null);
+        match corvid_vm::decode_public_json_every_refusal(given, ty, types_by_id, UnknownFields::Reject) {
+            Ok(value) => values.push(value),
+            Err(e) => {
+                refused.extend(refusals::refused_under(name, &e));
+                first.get_or_insert_with(|| refusals::parameter_refused(name, e.to_json(), &e.message()));
+            }
+        }
+    }
+    match first {
+        None => Ok(values),
+        Some(mut body) => {
+            refused.truncate(corvid_public_json::MOST_REFUSED);
+            body["refused"] = serde_json::Value::Array(refused);
+            Err(body)
+        }
+    }
 }
 
 /// Why text could not become an action's input.
