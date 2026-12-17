@@ -107,6 +107,7 @@ pub mod process_lock;
 pub mod approval_decider;
 pub mod approval_decision;
 pub mod granted_approval;
+pub mod approved_results;
 pub mod private_file;
 pub mod llm;
 pub mod model_declarations;
