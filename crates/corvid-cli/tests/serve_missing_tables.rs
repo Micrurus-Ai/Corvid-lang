@@ -149,3 +149,75 @@ fn a_column_added_in_source_and_not_migrated_refuses_the_start() {
     let _ = child.wait();
     assert_eq!(answer.expect("the server answers").0, 200);
 }
+
+/// The files and database agree, but a stored customer name cannot
+/// always become a number. Keep the planner's full reason for comparison.
+fn changed_customer() -> (tempfile::TempDir, String) {
+    let dir = project();
+    let file = dir.path().join("main.cor");
+    let source = DESK.replace("subject: String", "customer: String");
+    std::fs::write(&file, &source).unwrap();
+    for args in [vec!["migrate", "plan", "main.cor"], vec!["migrate", "up", "--program", "main.cor"]] {
+        let (ok, said) = corvid(dir.path(), &args);
+        assert!(ok, "{said}");
+    }
+    rusqlite::Connection::open(dir.path().join("desk.sqlite"))
+        .unwrap()
+        .execute("INSERT INTO Ticket (id, customer, revision) VALUES ('1', 'Anna', 1)", [])
+        .unwrap();
+    std::fs::write(file, source.replace("customer: String", "customer: Int")).unwrap();
+    let (ok, said) = corvid(dir.path(), &["migrate", "plan", "main.cor"]);
+    assert!(!ok, "{said}");
+    let reason = said.lines().find_map(|line| line.strip_prefix("refused: ")).unwrap();
+    assert!(reason.contains("Ticket") && reason.contains("customer") && reason.contains("does not convert"), "{said}");
+    (dir, reason.to_owned())
+}
+
+fn check_migration_refusal(action: &str) {
+    let (dir, reason) = changed_customer();
+    let out = Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .args(["migrate", action, "--program", "main.cor"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains(&reason) && said.contains("run `corvid migrate plan`"), "{said}");
+    assert!(!said.contains("up to date"), "{said}");
+}
+
+#[test]
+fn up_refuses_an_unplanned_type_change() {
+    check_migration_refusal("up");
+}
+
+#[test]
+fn status_refuses_an_unplanned_type_change() {
+    check_migration_refusal("status");
+}
+
+#[test]
+fn serve_refuses_an_unplanned_type_change() {
+    let (dir, reason) = changed_customer();
+    let said = refused_start(dir.path());
+    assert!(said.contains("`corvid serve` did not start") && said.contains(&reason), "{said}");
+    assert!(said.contains("run `corvid migrate plan`") && !said.contains("listening on"), "{said}");
+}
+
+#[test]
+fn up_applies_existing_files_but_does_not_write_an_unplanned_change() {
+    let dir = project();
+    let dir = dir.path();
+    let (ok, said) = corvid(dir, &["migrate", "plan", "main.cor"]);
+    assert!(ok, "{said}");
+    let grown = DESK.replace("subject: String", "subject: String\n    note: Option<String>");
+    std::fs::write(dir.join("main.cor"), grown).unwrap();
+    let up = ["migrate", "up", "--program", "main.cor", "--details"];
+    let (ok, said) = corvid(dir, &up);
+    assert!(!ok && said.contains("Ticket") && said.contains("note") && said.contains("applied_count: 1"), "{said}");
+    assert_eq!(std::fs::read_dir(dir.join("migrations")).unwrap().count(), 1);
+    let (ok, said) = corvid(dir, &["migrate", "plan", "main.cor"]);
+    assert!(ok, "{said}");
+    let (ok, said) = corvid(dir, &up);
+    assert!(ok && said.contains("applied_count: 2"), "{said}");
+}

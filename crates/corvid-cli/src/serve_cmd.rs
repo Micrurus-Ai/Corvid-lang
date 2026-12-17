@@ -934,7 +934,7 @@ pub(crate) fn cmd_serve(
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
-        missing_tables::refuse_missing_tables(&state_for_banner.ir, &state_for_banner.runtime, &declared_tables).await?;
+        missing_tables::refuse_missing_tables(&state_for_banner.ir, &state_for_banner.runtime, &declared_tables, &source, file).await?;
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
         if state_for_banner.durable_runs.is_some() {
             durable_runs::spawn_worker(state_for_banner.clone());

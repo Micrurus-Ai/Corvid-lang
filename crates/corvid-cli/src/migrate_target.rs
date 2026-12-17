@@ -8,7 +8,7 @@
 
 use crate::{migrate_cmd, migrate_postgres};
 use anyhow::{bail, Context, Result};
-use corvid_runtime::tables::{resolve_location, TableEngine};
+use corvid_runtime::tables::{resolve_location, TableEngine, TableSchema};
 use std::path::{Path, PathBuf};
 
 /// The `status` / `up` / `down` action and its paths.
@@ -36,7 +36,7 @@ pub(crate) fn run(request: MigrateRequest<'_>, database: Option<&Path>, program:
         _ => None,
     };
     let Some(program) = program.or(project.as_deref()) else {
-        return run_sqlite(&request, database.unwrap_or(Path::new(DEFAULT_DATABASE)));
+        return run_sqlite(&request, database.unwrap_or(Path::new(DEFAULT_DATABASE)), &[]);
     };
     let source = std::fs::read_to_string(program).with_context(|| format!("cannot read `{}`", program.display()))?;
     let databases = match corvid_driver::declared_databases(&source, program) {
@@ -46,9 +46,14 @@ pub(crate) fn run(request: MigrateRequest<'_>, database: Option<&Path>, program:
             return Ok(1);
         }
     };
+    let schemas = if request.down_dir.is_none() && databases.iter().any(|db| db.engine == TableEngine::Sqlite && !db.tables.is_empty()) {
+        crate::migrate_plan_cmd::program_schemas(&source, program)?
+    } else {
+        Vec::new()
+    };
     match databases.as_slice() {
         [] => bail!("`{}` declares no `database` block", program.display()),
-        [one] => run_declared(&request, one),
+        [one] => run_declared(&request, one, &schemas),
         several => {
             // One history per database, each in `<dir>/<database>/`, with
             // its own state file beside the given one.
@@ -61,7 +66,8 @@ pub(crate) fn run(request: MigrateRequest<'_>, database: Option<&Path>, program:
                 let down_dir = request.down_dir.map(|d| d.join(&declared.name));
                 let state = per_database_state(request.state, &declared.name);
                 let one = MigrateRequest { action: request.action, dir: &dir, down_dir: down_dir.as_deref(), state: &state, dry_run: request.dry_run, details: request.details };
-                status = status.max(run_declared(&one, declared)?);
+                let tables: Vec<_> = schemas.iter().filter(|t| t.database == declared.name).cloned().collect();
+                status = status.max(run_declared(&one, declared, &tables)?);
             }
             Ok(status)
         }
@@ -108,10 +114,10 @@ fn per_database_state(state: &Path, database: &str) -> PathBuf {
 }
 
 /// Run the request against one database the program declares.
-fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::DeclaredDatabase) -> Result<u8> {
+fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::DeclaredDatabase, schemas: &[TableSchema]) -> Result<u8> {
     let location = resolve_location(&declared.location).map_err(|e| anyhow::anyhow!("{e}"))?;
     match declared.engine {
-        TableEngine::Sqlite => run_sqlite(request, &PathBuf::from(location)),
+        TableEngine::Sqlite => run_sqlite(request, &PathBuf::from(location), schemas),
         TableEngine::Postgres { .. } => {
             let label = match &declared.location {
                 corvid_ast::DatabaseLocation::Env(name) => format!("postgres database `{}` from `{name}`", declared.name),
@@ -133,9 +139,9 @@ fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::Declared
     }
 }
 
-fn run_sqlite(request: &MigrateRequest<'_>, database: &Path) -> Result<u8> {
+fn run_sqlite(request: &MigrateRequest<'_>, database: &Path, schemas: &[TableSchema]) -> Result<u8> {
     match request.down_dir {
         Some(down_dir) => migrate_cmd::cmd_migrate_down(request.dir, down_dir, request.state, database, request.dry_run),
-        None => migrate_cmd::cmd_migrate(request.action, request.dir, request.state, database, request.dry_run, request.details),
+        None => migrate_cmd::cmd_migrate(request, database, schemas),
     }
 }

@@ -950,9 +950,25 @@ error: `corvid serve` did not start: table `Ticket` of database `desk` does not 
 A database that cannot be reached at that moment does not stop the
 start, because nothing is known about its tables: it is named in a
 warning, and each request that uses it fails with the database named
-until it can be reached. The check is whether each table exists. A
-table whose stored columns are behind the declaration is still found by
-the first operation that uses it.
+until it can be reached. The live check also names missing columns.
+
+For a SQLite program, `migrate status`, `migrate up` and `serve` also
+compare the declarations with the result of replaying the migration
+files in memory. Changing `Ticket.customer` from `String` to `Int` can
+leave the same column name in place. These commands give the planner's
+reason for refusing that conversion. Add a new column, fill it from the
+old one after checking the values, then retire the old column.
+
+The check includes indexes and embedding models. It writes no files.
+When a change has no migration, status and up exit 1. Up first applies
+pending files, and those changes stay applied. Serve looks in
+`migrations/` under the working directory and stops before listening.
+This comparison checks the files. It cannot catch every manual edit to
+the database. With `--database` alone there is no program to compare.
+
+For Postgres only `plan` replays the files. The other commands have no
+scratch database. Up and status still check the migration history, and
+serve still checks the live tables and column names.
 
 On SQLite the planner's database is in memory. On Postgres it is a scratch
 database you name, and `migrate up` reads the database from the program:
