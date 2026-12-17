@@ -11,6 +11,13 @@ use corvid_driver::{compile_to_ir, run_ir_with_runtime};
 use corvid_runtime::Runtime;
 use corvid_vm::Value;
 
+fn assert_current_function_syntax(source: &str) {
+    let result = corvid_driver::analyze_with_config_at_path(source, std::path::Path::new("main.cor"), None);
+    for warning in result.warnings {
+        assert!(warning.code != "W0211" && warning.code != "W0212", "{}", warning.message);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn string_length_counts_unicode_scalars() {
     // "héllo" is 5 Unicode scalars but 6 UTF-8 bytes — the assertion
@@ -349,16 +356,16 @@ async fn lambda_full_surface_end_to_end() {
     let source = "
 agent main() -> String:
     xs = [1, 2, 3, 4]
-    doubled = xs.map(fn (x) -> x * 2)
-    evens = xs.filter(fn (x) -> x % 2 == 0)
-    total = xs.fold(0, fn (acc, x) -> acc + x)
-    has_big = xs.any(fn (x) -> x > 3)
-    all_pos = xs.all(fn (x) -> x > 0)
+    doubled = xs.map(x -> x * 2)
+    evens = xs.filter(x -> x % 2 == 0)
+    total = xs.fold(0, (acc, x) -> acc + x)
+    has_big = xs.any(x -> x > 3)
+    all_pos = xs.all(x -> x > 0)
     base = 100
-    add_base = fn (n) -> n + base
+    add_base = n -> n + base
     shifted = add_base(5)
-    scale: (Int) -> Int = fn (m: Int) -> m * 10
-    labels = xs.map(fn (x) -> x.to_string())
+    scale: (Int) -> Int = (m: Int) -> m * 10
+    labels = xs.map(x -> x.to_string())
     ok1 = doubled.length() == 4 and doubled.last() == Some(8)
     ok2 = evens.length() == 2 and total == 10
     ok3 = has_big and all_pos
@@ -368,6 +375,7 @@ agent main() -> String:
         return \"LAMBDAS WORK\"
     return \"MISMATCH\"
 ";
+    assert_current_function_syntax(source);
     let ir = compile_to_ir(source).expect("45j e2e source must compile");
     let runtime = Runtime::builder().build();
     let out = run_ir_with_runtime(&ir, None, vec![], &runtime)
@@ -389,7 +397,7 @@ async fn lambda_capture_is_snapshot_but_cells_share() {
 agent main() -> Int:
     n = 1
     xs = [10]
-    f = fn (k) -> k + n + xs.length()
+    f = k -> k + n + xs.length()
     n = 100
     xs.append(20)
     return f(0)
@@ -424,8 +432,8 @@ agent main() -> String:
     bad = \"nope\".parse_int()
     v = parsed.unwrap_or(0)
     w = bad.unwrap_or(-7)
-    tagged = bad.map_err(fn (e) -> \"parse failed: \" + e)
-    untouched = parsed.map_err(fn (e) -> \"never runs: \" + e)
+    tagged = bad.map_err(e -> \"parse failed: \" + e)
+    untouched = parsed.map_err(e -> \"never runs: \" + e)
     ok1 = first == 10 and missing == -1 and have and empty
     ok2 = converted.is_ok() and fallback.is_err()
     ok3 = v == 42 and w == -7 and parsed.is_ok() and bad.is_err()
@@ -542,13 +550,13 @@ agent main() -> String:
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pure_functions_end_to_end() {
-    // Slice 45r: fn decls compile, chain, and run through the
+    // Slice 45r: calc declarations compile, chain, and run through the
     // normal pipeline; the lowered IR entry carries pure_fn.
     let source = "
-fn add(a: Int, b: Int) -> Int:
+calc add(a: Int, b: Int) -> Int:
     return a + b
 
-fn clamp(x: Int, lo: Int, hi: Int) -> Int:
+calc clamp(x: Int, lo: Int, hi: Int) -> Int:
     if x < lo:
         return lo
     elif x > hi:
@@ -565,13 +573,14 @@ agent main() -> String:
         return \"PURE FUNCTIONS WORK\"
     return \"MISMATCH\"
 ";
+    assert_current_function_syntax(source);
     let ir = compile_to_ir(source).expect("45r e2e source must compile");
     let f = ir
         .agents
         .iter()
         .find(|a| a.name == "add")
-        .expect("fn lowered into agent IR");
-    assert!(f.pure_fn, "fn entries must carry pure_fn");
+        .expect("calc lowered into agent IR");
+    assert!(f.pure_fn, "calc entries must carry pure_fn");
     let runtime = Runtime::builder().build();
     let out = run_ir_with_runtime(&ir, None, vec![], &runtime)
         .await
@@ -704,11 +713,11 @@ type Handlers:
     welcome: (String) -> String
 
 agent maker(mark: String) -> (String) -> String:
-    return fn (n: String) -> n + mark
+    return (n: String) -> n + mark
 
 agent main() -> String:
-    fs = [fn (n: String) -> n + \"!\", fn (n: String) -> n + \"?\"]
-    handlers = Handlers(fn (n: String) -> \"hello \" + n)
+    fs = [(n: String) -> n + \"!\", (n: String) -> n + \"?\"]
+    handlers = Handlers((n: String) -> \"hello \" + n)
     welcome = handlers.welcome
     return fs[1](\"ada\") + \" \" + welcome(\"bo\") + \" \" + maker(\".\")(\"cy\")
 ";
@@ -729,7 +738,7 @@ type Handlers:
     welcome: (String) -> String
 
 agent main() -> String:
-    handlers = Handlers(fn (n: String) -> n)
+    handlers = Handlers((n: String) -> n)
     return handlers.welcome(\"bo\")
 ";
     let errors = compile_to_ir(source).expect_err("a field is not a method");
