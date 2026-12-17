@@ -108,7 +108,10 @@ board.addEventListener("submit", async event => {
         });
         if (response.status === 403) outcome = "Permission denied.";
         else if (response.status === 401) outcome = "Sign in to move this card.";
-        else if (response.ok) {
+        // A move the action ran and refused, such as a card changed since
+        // it was read, answers 409 or 422 with the action's error, which
+        // says why; a success answers 200.
+        else if (response.ok || response.status === 409 || response.status === 422) {
             const reply = await response.json();
             // The card, what was pressed, and that it is done, each a
             // phrase of its own: "Take completed." read as one odd verb.

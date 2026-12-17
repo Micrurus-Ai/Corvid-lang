@@ -91,6 +91,14 @@ pub fn json_from_column(kind: ColumnKind, nullable: bool, column: DbValue) -> Re
     })
 }
 
+/// What stops a run that reads a stored row breaking its record's rule:
+/// a row written outside the program. `shown` is the value as the
+/// refinement check shows it (`50`, `"ab"`, `a list of 3 items`). The
+/// one sentence, whichever tier read the row.
+pub fn stored_row_breaks_its_rule(record: &str, field: &str, rule: &str, shown: &str) -> String {
+    format!("a stored `{record}` row breaks `{record}.{field}` must be {rule}: it holds {shown}")
+}
+
 /// A record's public JSON as the row `table` stores, in column order.
 pub fn row_from_json(table: &DeclaredTable, record: &J) -> Result<Row, String> {
     let fields = record.as_object().ok_or_else(|| format!("a `{}` row is {record}, not a record", table.name))?;

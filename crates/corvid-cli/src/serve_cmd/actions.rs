@@ -361,7 +361,7 @@ async fn run_with(
     }
     state.runtime.emit_host_event("action", event);
     let route = format!("POST {}", endpoint.path);
-    let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone());
+    let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone(), &args);
     let runtime = match progress {
         Some(progress) => runtime.with_run_progress(progress),
         None => runtime,
@@ -442,8 +442,8 @@ fn decode_input(
             given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
             decode_text_input(endpoint, &given, types_by_id, "form", rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
-                TextInputRefusal::RuleRefused(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
                 TextInputRefusal::RefusedFields(refused) => (StatusCode::BAD_REQUEST, Json(refused.body("invalid_form"))).into_response(),
+                TextInputRefusal::RuleRefused(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
             })
         }
         _ => Err(unsupported(refusals::EXPECTED_MEDIA_TYPES)),

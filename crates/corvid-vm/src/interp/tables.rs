@@ -749,7 +749,7 @@ impl<'ir> Interpreter<'ir> {
                 encode_public_json(&value, &field.ty, &self.types_by_id)
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(serde_json::Value::Array(values).to_string())
+        Ok(corvid_runtime::tables::live_key_text(values))
     }
 
     pub(super) fn value_row(&self, record: &IrType, table: &IrTable, value: &Value) -> Result<Row, String> {
@@ -834,10 +834,7 @@ impl<'ir> Interpreter<'ir> {
         // written outside this program.
         if let Some(shown) = crate::conv::refinement_breach(field, &value) {
             let refinement = field.refinement.as_ref().map(|r| r.describe()).unwrap_or_default();
-            return Err(format!(
-                "a stored `{}` row breaks `{}.{}` must be {refinement}: it holds {shown}",
-                record.name, record.name, field.name
-            ));
+            return Err(corvid_runtime::tables::stored_row_breaks_its_rule(&record.name, &field.name, &refinement, &shown));
         }
         Ok((field.name.clone(), value))
     }

@@ -41,6 +41,11 @@ pub(super) fn capture_pending_invocation_if_queued(
     // Startup refuses an entry point whose request could not be stored, so
     // a failure here is the store itself; the approval then answers 409
     // when decided, and the log says why.
+    // A request asked again joined the approval of the one that waits;
+    // that request is held already, with its last failure if it had one.
+    if state.held_requests.is_held(&approval_id) {
+        return;
+    }
     if let Err(error) = state.held_requests.hold(&approval_id, agent, args) {
         eprintln!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
     }
