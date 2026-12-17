@@ -98,6 +98,7 @@ pub(super) async fn list_approvals(
                 .into_iter()
                 .map(|(r, arguments)| approvals_page::Waiting {
                     own: r.requester_actor_id == actor.id,
+                    asked_again: state.approval_queue.asked_again(&r.id).unwrap_or(0),
                     id: r.id,
                     action: r.action,
                     arguments,
@@ -126,6 +127,7 @@ pub(super) async fn list_approvals(
                         "requester_actor_id": r.requester_actor_id,
                         "created_ms": r.created_ms,
                         "expires_ms": r.expires_ms,
+                        "asked_again": state.approval_queue.asked_again(&r.id).unwrap_or(0),
                     })
                 })
                 .collect();

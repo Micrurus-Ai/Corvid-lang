@@ -343,7 +343,7 @@ async fn run_with(
     }
     state.runtime.emit_host_event("action", event);
     let route = format!("POST {}", endpoint.path);
-    let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone());
+    let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone(), &args);
     let runtime = match progress {
         Some(progress) => runtime.with_run_progress(progress),
         None => runtime,

@@ -45,6 +45,18 @@ impl ApprovalQueueRuntime {
                     primary key (id, version)
                 );
                 create index if not exists approval_contracts_tenant on approval_contracts(tenant_id);
+                -- What request an approval holds, so the same request asked
+                -- again while it waits joins it (readiness 186). A table of
+                -- its own: a queue written by an earlier release reads as
+                -- before, its approvals with no request to join.
+                create table if not exists approval_requests (
+                    approval_id text primary key,
+                    tenant_id text not null,
+                    request text not null,
+                    asked_again integer not null default 0,
+                    last_asked_ms integer
+                );
+                create index if not exists approval_requests_request on approval_requests(tenant_id, request);
                 create table if not exists approval_queue (
                     id text primary key,
                     tenant_id text not null,
