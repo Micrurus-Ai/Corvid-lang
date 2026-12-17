@@ -1,0 +1,17 @@
+import "./service" use status_line
+import "./providers" use random_int, describe
+
+agent main() -> String:
+    return status_line()
+
+mock random_int(min: Int, max: Int) -> Int:
+    return 42
+
+mock describe(number: Int) -> String:
+    return "held"
+
+test the_imported_tool_is_replaced:
+    assert random_int(7, 7) == 42
+
+test the_helper_reaches_both_mocks:
+    assert status_line() == "Parcel 42: held"

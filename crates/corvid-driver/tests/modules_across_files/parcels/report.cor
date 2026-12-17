@@ -1,0 +1,11 @@
+import "./parcel" use Parcel
+import "./speed" use Speed
+import "./pricing" use rate_for
+import "./total" use charge
+import "./label" use label
+
+calc quote(parcel: Parcel, speed: Speed) -> String:
+    return label(speed) + " " + charge(parcel, rate_for(speed)).to_string()
+
+public calc summary(parcel: Parcel) -> String:
+    return parcel.city + ": " + quote(parcel, Express) + ", " + quote(parcel, Standard)
