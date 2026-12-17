@@ -115,6 +115,8 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 {"detail":"at `customer`: expected text of 1 to 80 characters, found \"\"","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","path":"customer","refused":[{"found":"\"\"","message":"must be text of 1 to 80 characters","path":"customer","rule":"len_between(1, 80)"}]}
 ```
 
+**Now build a [reading club](examples/reading_club/README.md).** Sign in, nominate a book from the page or an assistant, and save a discussion question in SQLite. Recorded answers need no key. Use `corvid serve`. The built server still refuses `form_for`.
+
 ## Run the example above
 
 Save it as `main.cor`. It needs no API key: save two small files beside it, and the `triage` prompt is answered from a recorded answer.
