@@ -221,3 +221,25 @@ fn up_applies_existing_files_but_does_not_write_an_unplanned_change() {
     let (ok, said) = corvid(dir, &up);
     assert!(ok && said.contains("applied_count: 2"), "{said}");
 }
+
+#[test]
+fn a_database_without_tables_still_counts_when_locating_migrations() {
+    let dir = project();
+    let dir = dir.path();
+    let source = DESK.replace("table Ticket:", "database archive:\n    engine: sqlite\n    location: \"archive.sqlite\"\n\ntable Ticket in desk:")
+        .replace("table Note:", "table Note in desk:");
+    std::fs::write(dir.join("main.cor"), source).unwrap();
+    let (ok, said) = corvid(dir, &["migrate", "plan", "main.cor"]);
+    assert!(ok && dir.join("migrations/desk").is_dir(), "{said}");
+    for action in ["up", "status"] {
+        let (ok, said) = corvid(dir, &["migrate", action, "--program", "main.cor"]);
+        assert!(ok, "{said}");
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.args(SERVE).current_dir(dir).stderr(Stdio::piped());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+    let response = serve_support::request(port, "GET", "/tickets", "", &[]);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(response.unwrap().0, 200);
+}

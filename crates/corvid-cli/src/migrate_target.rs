@@ -39,39 +39,51 @@ pub(crate) fn run(request: MigrateRequest<'_>, database: Option<&Path>, program:
         return run_sqlite(&request, database.unwrap_or(Path::new(DEFAULT_DATABASE)), &[]);
     };
     let source = std::fs::read_to_string(program).with_context(|| format!("cannot read `{}`", program.display()))?;
-    let databases = match corvid_driver::declared_databases(&source, program) {
-        Ok(databases) => databases,
-        Err(diagnostics) => {
-            eprint!("{}", corvid_driver::render_all_pretty(&diagnostics, program, &source));
-            return Ok(1);
-        }
-    };
+    let databases = program_databases(&source, program)?;
+    if databases.is_empty() {
+        bail!("`{}` declares no `database` block", program.display());
+    }
     let schemas = if request.down_dir.is_none() && databases.iter().any(|db| db.engine == TableEngine::Sqlite && !db.tables.is_empty()) {
         crate::migrate_plan_cmd::program_schemas(&source, program)?
     } else {
         Vec::new()
     };
-    match databases.as_slice() {
-        [] => bail!("`{}` declares no `database` block", program.display()),
-        [one] => run_declared(&request, one, &schemas),
-        several => {
-            // One history per database, each in `<dir>/<database>/`, with
-            // its own state file beside the given one.
-            let names: Vec<&str> = several.iter().map(|db| db.name.as_str()).collect();
-            refuse_a_shared_history(request.dir, &names)?;
-            let mut status = 0;
-            for declared in several {
-                println!("database `{}`", declared.name);
-                let dir = request.dir.join(&declared.name);
-                let down_dir = request.down_dir.map(|d| d.join(&declared.name));
-                let state = per_database_state(request.state, &declared.name);
-                let one = MigrateRequest { action: request.action, dir: &dir, down_dir: down_dir.as_deref(), state: &state, dry_run: request.dry_run, details: request.details };
-                let tables: Vec<_> = schemas.iter().filter(|t| t.database == declared.name).cloned().collect();
-                status = status.max(run_declared(&one, declared, &tables)?);
-            }
-            Ok(status)
+    each_history(request.dir, &databases, &schemas, |dir, db, tables| {
+        if databases.len() == 1 {
+            return run_declared(&request, db, tables);
         }
+        println!("database `{}`", db.name);
+        let down_dir = request.down_dir.map(|d| d.join(&db.name));
+        let state = per_database_state(request.state, &db.name);
+        let one = MigrateRequest { dir, down_dir: down_dir.as_deref(), state: &state, ..request };
+        run_declared(&one, db, tables)
+    })
+}
+
+pub(crate) fn program_databases(source: &str, program: &Path) -> Result<Vec<corvid_driver::DeclaredDatabase>> {
+    corvid_driver::declared_databases(source, program)
+        .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, program, source)))
+}
+
+/// Count every declared database, including those with no tables yet.
+/// Plan, serve and the migration runner must agree on each directory.
+pub(crate) fn each_history(
+    root: &Path,
+    databases: &[corvid_driver::DeclaredDatabase],
+    schemas: &[TableSchema],
+    mut visit: impl FnMut(&Path, &corvid_driver::DeclaredDatabase, &[TableSchema]) -> Result<u8>,
+) -> Result<u8> {
+    if let [one] = databases {
+        return visit(root, one, schemas);
     }
+    let names: Vec<_> = databases.iter().map(|db| db.name.as_str()).collect();
+    refuse_a_shared_history(root, &names)?;
+    let mut status = 0;
+    for db in databases {
+        let tables: Vec<_> = schemas.iter().filter(|t| t.database == db.name).cloned().collect();
+        status = status.max(visit(&root.join(&db.name), db, &tables)?);
+    }
+    Ok(status)
 }
 
 /// The project's program, when the command is run inside a project and
@@ -90,7 +102,7 @@ fn project_program_with_a_database() -> Option<PathBuf> {
 /// `<dir>/<database>/`. Migration files directly in `<dir>` belonged to
 /// the single database the program had before; running them against any
 /// one of several would be a guess, so they must be moved first.
-pub(crate) fn refuse_a_shared_history(dir: &Path, databases: &[&str]) -> Result<()> {
+fn refuse_a_shared_history(dir: &Path, databases: &[&str]) -> Result<()> {
     let flat = std::fs::read_dir(dir)
         .map(|entries| entries.flatten().any(|e| e.path().extension().is_some_and(|x| x == "sql")))
         .unwrap_or(false);

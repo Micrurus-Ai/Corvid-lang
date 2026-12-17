@@ -16,6 +16,7 @@
 
 use crate::migrate_cmd::{migration_version, scan_migration_files, MigrationFile};
 use crate::migrate_postgres;
+use crate::migrate_target::{each_history, program_databases};
 use anyhow::{bail, Context, Result};
 use corvid_runtime::tables::{
     create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, plan_table_change, StoredColumn, TableEngine,
@@ -52,36 +53,16 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
         println!("plan: `{}` declares no tables", source.display());
         return Ok(0);
     }
-    each_history(dir, &schemas, |dir, tables, several| {
-        if several {
-            println!("plan: database `{}`", tables[0].database);
+    let databases = program_databases(&text, source)?;
+    each_history(dir, &databases, &schemas, |dir, db, tables| {
+        if tables.is_empty() {
+            return Ok(0);
+        }
+        if databases.len() > 1 {
+            println!("plan: database `{}`", db.name);
         }
         plan_database(source, dir, dry_run, scratch, tables)
     })
-}
-
-/// The planner and server must find the same files for each database.
-fn each_history(
-    dir: &Path,
-    schemas: &[TableSchema],
-    mut visit: impl FnMut(&Path, &[TableSchema], bool) -> Result<u8>,
-) -> Result<u8> {
-    let mut databases: Vec<&str> = Vec::new();
-    for schema in schemas {
-        if !databases.contains(&schema.database.as_str()) {
-            databases.push(&schema.database);
-        }
-    }
-    if databases.len() == 1 {
-        return visit(dir, schemas, false);
-    }
-    crate::migrate_target::refuse_a_shared_history(dir, &databases)?;
-    let mut status = 0;
-    for database in databases {
-        let tables: Vec<_> = schemas.iter().filter(|t| t.database == database).cloned().collect();
-        status = status.max(visit(&dir.join(database), &tables, true)?);
-    }
-    Ok(status)
 }
 
 /// Serve has no Postgres scratch database. Never use a live connection
@@ -89,8 +70,9 @@ fn each_history(
 pub(crate) fn startup_refusal(text: &str, source: &Path) -> Result<Option<String>> {
     let schemas = program_schemas(text, source)?;
     let mut problems = Vec::new();
-    each_history(Path::new("migrations"), &schemas, |dir, tables, _| {
-        if tables[0].engine == TableEngine::Sqlite {
+    let databases = program_databases(text, source)?;
+    each_history(Path::new("migrations"), &databases, &schemas, |dir, db, tables| {
+        if db.engine == TableEngine::Sqlite && !tables.is_empty() {
             if let Some(reason) = unplanned_sqlite(&scan_migration_files(dir)?, tables)? {
                 problems.push(reason);
             }

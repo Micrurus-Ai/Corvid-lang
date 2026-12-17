@@ -22,3 +22,10 @@ On Postgres, only plan has a scratch database. A manual check confirmed
 that up and status still report the file history and serve still starts
 after a column type change. There is no replay on the live database.
 The built server and the full workspace test suite were not tested.
+
+Review caught a second case. With two databases and tables in only one,
+the planner wrote a flat history and the runner looked in a subdirectory.
+All commands now use the runner's layout, counting even a database with
+no tables. A fifth regression failed on the first revision and passed
+afterwards, including a real HTTP read after planning, up and status.
+All 42 integration tests in the same nine targets passed.

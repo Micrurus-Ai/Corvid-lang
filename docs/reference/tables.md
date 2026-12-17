@@ -1031,7 +1031,8 @@ clause, so a table may still have a field named `retired: Bool`.
 Each database keeps its own migration history. A program with one
 database keeps it in `migrations/`. A program with several keeps each in
 `migrations/<database>/`, and `corvid migrate plan src/main.cor` plans
-every database's tables into its own folder:
+each database's tables into its own folder. A database with no tables
+counts when choosing the layout, even though it needs no migration.
 
 ```text
 migrations/

@@ -21,3 +21,8 @@ Adding scratch options elsewhere and changing the built server are separate work
 
 Prove the refusal with a saved row and the real CLI. Check a change that can
 be planned as well, including recovery after reviewing and applying it.
+
+Count every declared database when choosing the directory, even one
+with no tables. Share that choice with the migration runner so planning,
+applying and serving all use the same history when only one database
+has tables. A database with no tables needs no plan.
