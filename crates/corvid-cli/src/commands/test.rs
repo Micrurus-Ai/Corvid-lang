@@ -42,13 +42,14 @@ pub(crate) fn cmd_test(
     update_snapshots: bool,
     live: bool,
     update_baseline: bool,
+    only: Option<&str>,
 ) -> Result<u8> {
     match target {
         // In a project, `corvid test` tests its entry file, as `corvid run`
         // and `corvid check` run and check it.
         None if Path::new("corvid.toml").is_file() => {
             let source = crate::project_source::resolve_project_source(None)?;
-            cmd_test_file(&source, update_snapshots, live, update_baseline)
+            cmd_test_file(&source, update_snapshots, live, update_baseline, only)
         }
         None => {
             eprintln!("usage: `corvid test <file.cor>`, or `corvid test` in a Corvid project to test its `src/main.cor`");
@@ -66,7 +67,7 @@ pub(crate) fn cmd_test(
         Some("rewrites") => cmd_test_rewrites(),
         Some("adversarial") => cmd_test_adversarial(count, model),
         Some(other) if other.ends_with(".cor") || Path::new(other).exists() => {
-            cmd_test_file(Path::new(other), update_snapshots, live, update_baseline)
+            cmd_test_file(Path::new(other), update_snapshots, live, update_baseline, only)
         }
         Some(other) => {
             anyhow::bail!(
@@ -76,7 +77,7 @@ pub(crate) fn cmd_test(
     }
 }
 
-pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool, update_baseline: bool) -> Result<u8> {
+pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool, update_baseline: bool, only: Option<&str>) -> Result<u8> {
     let dotenv_start = path.parent().unwrap_or_else(|| Path::new("."));
     load_dotenv_walking(dotenv_start);
     // A check answers its prompts from the recorded answers, so it needs
@@ -92,11 +93,12 @@ pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool, upd
         .build()
         .context("failed to initialize async test runtime")?;
     let report = tokio
-        .block_on(corvid_driver::run_checks_at_path(
+        .block_on(corvid_driver::run_checks_at_path_only(
             path,
             &runtime,
             test_options(path, update_snapshots),
             update_baseline,
+            only,
         ))
         .map_err(anyhow::Error::new)?;
     print!("{}", render_test_report(&report, source.as_deref()));
