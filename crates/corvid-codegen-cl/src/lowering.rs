@@ -70,7 +70,7 @@ pub(crate) fn lower_file(
     // as checked, before any agent was left out or lifted.
     job_runner_table: Option<&job_runner::RunnerTable>,
     // A built server's routes, for its route runner.
-    route_runner: Option<(&[crate::route_runner::RunnerRoute], Option<&crate::route_runner::RunnerIdentity>)>,
+    route_runner: Option<(&[crate::route_runner::RunnerRoute], &crate::route_runner::RunnerFacts)>,
     // Each agent's caller parameters, by position, from the program as
     // checked (`route_parameter_record::caller_parameters`).
     caller_params: HashMap<DefId, Vec<usize>>,
@@ -175,9 +175,9 @@ pub(crate) fn lower_file(
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
-    // A built program reads its tables; a library, a built server and a job
-    // runner refuse a table operation by name for now.
-    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_)) && !tools_via_registry;
+    // A built program and a built server's route runner read their tables;
+    // a library and a job runner refuse a table operation by name for now.
+    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_)) && !tools_via_registry;
     runtime.tables = tables;
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
     runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
@@ -431,8 +431,8 @@ pub(crate) fn lower_file(
         )?;
     }
 
-    if let Some((routes, identity)) = route_runner {
-        route_main::emit_route_runner_main(module, ir, routes, identity, &func_ids_by_def, &runtime, connector_specs)?;
+    if let Some((routes, facts)) = route_runner {
+        route_main::emit_route_runner_main(module, ir, routes, facts, &func_ids_by_def, &runtime, connector_specs)?;
     }
     if let Some(table) = job_runner_table {
         job_runner::emit_job_runner_main(module, ir, table, &func_ids_by_def, &runtime, connector_specs)?;

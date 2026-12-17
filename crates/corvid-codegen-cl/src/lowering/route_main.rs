@@ -18,7 +18,7 @@ pub(super) fn emit_route_runner_main(
     module: &mut ObjectModule,
     ir: &IrFile,
     routes: &[crate::route_runner::RunnerRoute],
-    identity: Option<&crate::route_runner::RunnerIdentity>,
+    facts: &crate::route_runner::RunnerFacts,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     runtime: &RuntimeFuncs,
     connector_specs: Option<&str>,
@@ -48,7 +48,7 @@ pub(super) fn emit_route_runner_main(
         builder.ins().call(init_ref, &[]);
         super::entry::emit_runtime_start(&mut builder, module, runtime, true, connector_specs, span)?;
 
-        let table = crate::route_runner::runner_table_json(routes, identity);
+        let table = crate::route_runner::runner_table_json(routes, facts);
         let table_text = super::prompt::emit_string_const(&mut builder, module, runtime, &table, span)?;
         let select = module.declare_func_in_func(runtime.route_select, builder.func);
         let call = builder.ins().call(select, &[table_text]);

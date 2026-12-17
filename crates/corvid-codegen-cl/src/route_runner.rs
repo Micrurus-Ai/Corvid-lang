@@ -79,6 +79,18 @@ pub struct RunnerIdentity {
     pub declaration: serde_json::Value,
 }
 
+/// What the driver tells the route runner beyond its routes: the
+/// program's `identity` facts, and every table the program declares, which
+/// the server asks the runner to check before it listens
+/// (`CORVID_TABLES_CHECK`), as `corvid serve` checks them at start.
+#[derive(Debug, Clone, Default)]
+pub struct RunnerFacts {
+    pub identity: Option<RunnerIdentity>,
+    /// Each declared table, as the runtime describes it
+    /// (`corvid_driver::program_tables`, then `DeclaredTable::from_ir`).
+    pub checked_tables: Vec<corvid_runtime::tables::DeclaredTable>,
+}
+
 /// How a route's body is read.
 #[derive(Debug, Clone)]
 pub enum RunnerBody {
@@ -296,7 +308,7 @@ fn method_name(method: HttpMethod) -> &'static str {
 }
 
 /// The table the runner's runtime reads (`corvid_route_select`).
-pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentity>) -> String {
+pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String {
     let routes: Vec<serde_json::Value> = routes
         .iter()
         .map(|route| {
@@ -316,6 +328,6 @@ pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentit
             })
         })
         .collect();
-    let identity = identity.map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
-    serde_json::json!({ "routes": routes, "identity": identity }).to_string()
+    let identity = facts.identity.as_ref().map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
+    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables }).to_string()
 }

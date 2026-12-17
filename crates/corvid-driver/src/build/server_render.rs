@@ -80,7 +80,7 @@ tokio-stream = "0.1"
     )
 }
 
-pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool) -> String {
+pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool, checks_tables: bool) -> String {
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
     // The routes the handler, a route runner, serves, by the position it
     // reads. None: the handler is the
@@ -162,6 +162,9 @@ const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // answer envelope the runner printed: a sign-in answer, or a route's stop
 // on a limit the program declared, answered with that stop's own code.
 const SIGNS_IN: bool = {signs_in};
+/// Whether the runner checks the program's tables before this server
+/// listens, as `corvid serve` does.
+const CHECKS_TABLES: bool = {checks_tables};
 const ANSWER_EXIT: i32 = {answer_exit};
 // The start of the route runner's first line on standard error when it
 // records its run: the run's id follows, returned in `Corvid-Run`.
@@ -249,6 +252,7 @@ async fn main() -> std::io::Result<()> {{
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_sign_in()?;
+    check_tables()?;
     let listener = TcpListener::bind(format!("{{host}}:{{port}}")).await?;
     let addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -1269,6 +1273,36 @@ fn check_sign_in() -> std::io::Result<()> {{
     }}
     let reason = String::from_utf8_lossy(&out.stderr).trim().to_string();
     Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("this server cannot sign people in: {{reason}}")))
+}}
+
+/// Whether every table the program declares is in its database as
+/// declared. The runner asks, through the runtime `corvid serve` asks with
+/// (`corvid_runtime::tables::TablePresence`), and names this server in its
+/// refusal; a table that is missing or behind stops the server here,
+/// before it listens, never at the first request that reads it. A database
+/// that cannot be asked is a warning, as under `corvid serve`.
+fn check_tables() -> std::io::Result<()> {{
+    if !CHECKS_TABLES {{
+        return Ok(());
+    }}
+    let name = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "this server".to_string());
+    let out = Command::new(HANDLER)
+        .env("CORVID_TABLES_CHECK", "1")
+        .env("CORVID_SERVER_NAME", &name)
+        .stdin(Stdio::null())
+        .output()?;
+    let said = String::from_utf8_lossy(&out.stderr);
+    if out.status.success() {{
+        if !said.trim().is_empty() {{
+            eprintln!("{{}}", said.trim_end());
+        }}
+        return Ok(());
+    }}
+    eprintln!("{{}}", said.trim_end());
+    std::process::exit(1);
 }}
 
 fn error_response(
