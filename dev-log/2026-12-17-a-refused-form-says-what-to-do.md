@@ -19,11 +19,10 @@ The action is named as its form labels it (`add_item` is "Add item"), by one fun
 
 **Tested.** The shared code's unit tests (14), one for each page and for each way a refused value is worded. Served tests: seven files, 40 tests, including a new check that a browser's refused form shows the author's sentence and none of `Order.sku`, `valid_sku` or `[0..0]`. The pages were read from a running server. On Linux. Before the change the same requests answered "add_item did not run" and "authentication required".
 
-**Not tested.** No browser was driven, and no screen reader: the pages are one heading, one paragraph and links, as before. The comparison of the two servers was run after this entry was written; its result is in the pull request.
+**Not tested.** No browser was driven, and no screen reader: the pages are one heading, one paragraph and links, as before. An action that names several permissions was not tested on a built server.
 
 **Open in this slice, by name.**
-- A built server is passed no permissions yet, so its page for a person without the permission says "a permission your account does not have" where `corvid serve` names it. The built server's side fills it from its route table; until it does, the test that compares the two servers has no such case.
 - "Open approvals", for someone who may decide, is shown by neither server.
 - Slice 2, the form coming back with what was typed, is not built.
 
-**Both tiers.** The pages are made in the runtime both servers link. See the two open points above for where they still differ.
+**Both tiers.** The pages are made in the runtime both servers link, and the test that sends the same requests to `corvid serve` and to a built server holds them equal: 19 tests, with a case for each page here, the permission's page included (added with the built server's part, see its own entry of the same day).
