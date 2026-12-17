@@ -191,6 +191,12 @@ or stopped for another reason.
 A test that reaches an `approve` with neither line fails straight away and
 names the approval and the line to add. An `eval` takes the same line.
 
+## Who is calling
+
+A test calls an action as it calls any function: `archive(3)` runs the action with `3`. What the action's `requires` line asks is checked when a person or an assistant calls it through a server, not when a test calls it, so a test reaches the action's logic directly.
+
+An action that takes a `Caller`, to know who called it, cannot be called from a test yet. A `Caller` is filled in by the server from the signed-in person, and a test has no way to make one. Test such an action through `corvid serve`, signed in (see [the authentication guide](../guides/auth.md#trying-it-on-your-own-computer---dev-sign-in)), or keep the logic it needs in an agent that takes plain values, and test that. A way for a test to say who is calling is planned.
+
 ## Mocks
 
 Use a mock to give a prompt a predictable result in an ordinary application

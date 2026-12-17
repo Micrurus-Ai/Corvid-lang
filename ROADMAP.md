@@ -13,7 +13,7 @@ Corvid is a language for building a whole application, interface, backend, datab
 
 ## Where Corvid is today
 
-The current release is **0.2.3**. Corvid is before 1.0: the language can still change between releases, under [a written promise](docs/stability.md) of how much warning you get and what rewrites your code for you.
+The current release is **0.2.4**. Corvid is before 1.0: the language can still change between releases, under [a written promise](docs/stability.md) of how much warning you get and what rewrites your code for you.
 
 What you can build today, each with a test behind it:
 
