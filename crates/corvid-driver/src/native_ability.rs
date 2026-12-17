@@ -1350,6 +1350,22 @@ agent main() -> String:
         native_ability(&ir).expect("a call of a function that is not a name is native");
     }
 
+    /// `map`, `filter`, `any`, `all` and `fold` with a function, on a
+    /// list of text, are native: each becomes a loop the compiler writes.
+    #[test]
+    fn list_methods_with_a_function_on_a_list_of_text_are_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    names = ["ada", "bo"]
+    loud = names.map(name -> name + mark)
+    long = names.filter(name -> name.length() > 2)
+    found = names.any(name -> name == "bo") and names.all(name -> name.length() > 1)
+    return names.fold(mark, (so_far, name) -> so_far + name) + loud[0] + long[0] + found.to_string()
+"#).expect("a valid program");
+        native_ability(&ir).expect("list methods with a function are native on a list of text");
+    }
+
     #[test]
     fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
         let ir = crate::compile_to_ir(r#"
