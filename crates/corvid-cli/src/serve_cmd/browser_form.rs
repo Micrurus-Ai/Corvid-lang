@@ -103,11 +103,17 @@ pub(super) async fn failures_as_pages(
     page
 }
 
-/// The app's sign-in links, by provider name in order: each is the
-/// `/auth/<provider>/login` route the identity block already serves, which
-/// under `--dev-sign-in` leads to the development sign-in page.
+/// The app's sign-in links: the `/auth/<provider>/login` route of each
+/// provider that has its credentials, by name in order. Under
+/// `--dev-sign-in` the providers without credentials are one link, to
+/// the development sign-in page itself: sending a person by way of
+/// `/auth/google/login` looked as if they were being sent to Google.
 fn sign_in_ways(ctx: &crate::serve_auth::context::AuthContext) -> Vec<String> {
-    browser_answers::sign_in_ways(ctx.providers.keys().chain(ctx.dev_sign_in.iter().flat_map(|dev| dev.providers.iter())))
+    let mut ways = browser_answers::sign_in_ways(ctx.providers.keys());
+    if ctx.dev_sign_in.as_ref().is_some_and(|dev| !dev.providers.is_empty()) {
+        ways.push(crate::serve_auth::dev_sign_in::DEV_SIGN_IN_PATH.to_string());
+    }
+    ways
 }
 
 fn is_form(headers: &HeaderMap) -> bool {
@@ -201,10 +207,10 @@ mod tests {
         let ordinary = axum::Json(body.clone()).into_response();
         assert_eq!(page_answer(ordinary, &request, None, "submit").await.status(), StatusCode::SEE_OTHER);
 
-        let mut error = axum::Json(body).into_response();
+        let mut error = (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(body)).into_response();
         error.extensions_mut().insert(ReturnedError);
         let page = page_answer(error, &request, None, "submit").await;
-        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY, "the page carries the status the action answered");
         let html = axum::body::to_bytes(page.into_body(), 4096).await.unwrap();
         let html = std::str::from_utf8(&html).unwrap();
         assert!(html.contains("Try &lt;again&gt;"));

@@ -64,6 +64,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub string_ends_with: FuncId,
     pub string_replace: FuncId,
     pub string_split: FuncId,
+    /// `corvid_list_join_strings(list, separator) -> String`.
+    pub list_join_strings: FuncId,
     pub string_parse_int: FuncId,
     /// The B03 text encoders and decoders, by method.
     pub text_methods: Vec<(corvid_types::BuiltinMethodKind, FuncId)>,
@@ -345,6 +347,11 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// as checked: by the time an agent is lowered a `Caller` is a record
     /// like any other, so its type no longer says so.
     pub caller_params: HashMap<DefId, Vec<usize>>,
+    /// The status an agent's returned error is answered with when it is an
+    /// action, read from the program as checked: by the time an agent is
+    /// lowered a `Conflict` is a record like any other. An agent that
+    /// cannot return an error has none.
+    pub returned_error_statuses: HashMap<DefId, u16>,
     /// corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
     pub action_check_caller: FuncId,
     /// Whether the agent being lowered has its spans in the root file,

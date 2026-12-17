@@ -10,7 +10,7 @@ Corvid is pre-1.0. This page says, area by area, what you can build with it now,
 
 **Where it runs.** `corvid serve` and `corvid run` run your program on the interpreter. `corvid build` makes one native program. Most things run on both; the last column says where each does.
 
-The [launch check](../proposals/launch-check.md) reads this page and fails when a row names a test that does not exist, so a line here cannot outlive what it describes. It cannot tell whether a test proves its line; that is judged when the row is written and reviewed.
+A check that runs before every release reads this page and fails when a row names a test that does not exist, so a line here cannot outlive what it describes. It cannot tell whether a test proves its line; that is judged when the row is written and reviewed.
 
 | Area | Today | Where it runs | Evidence |
 | --- | --- | --- | --- |
@@ -32,6 +32,7 @@ The [launch check](../proposals/launch-check.md) reads this page and fails when 
 | Replaying a recorded run without calling the model | Works | interpreter and native | `crates/corvid-cli/tests/offline_ai.rs::recorded_tool_conversation_and_source_mock_run_offline` |
 | A server built into one native program | Works for the routes native code can run; a route it cannot run is refused at build, by name | `corvid build` | `crates/corvid-cli/tests/native_routes.rs::the_built_server_answers_every_request_as_corvid_serve_does`; `crates/corvid-cli/tests/native_routes.rs::a_route_native_code_cannot_run_yet_is_refused_at_build_by_name` |
 | Sign-in, approvals and actions in a native server | Not yet | nowhere | not built: in progress as the native-callers work on the roadmap |
+| A line of setup between two assertions of one `test` or `eval` | Not yet; the compiler refuses it and says to move the line up or start another test | nowhere | `crates/corvid-syntax/tests/setup_comes_before_the_first_assert.rs::a_line_of_setup_after_an_assertion_is_refused_with_what_to_do` |
 | Corvid compiled for the browser: components, canvas drawing, offline editing | Preview | the browser, as WebAssembly | `crates/corvid-cli/tests/build_wasm.rs::cli_build_wasm_emits_module_loader_types_and_manifest` |
 
 ## What this means for an application like the starter board
@@ -54,5 +55,6 @@ The large model of every provider tried does all of it. The smallest models miss
 ## Where the detail is
 
 - What each release adds: [the roadmap](../../ROADMAP.md).
-- What is being fixed before launch: [market readiness](../launch/market-readiness.md).
-- What the README claims, and the test behind each claim: [front-page claims](../launch/front-page-claims.md).
+- What may change between releases, and how you will be told: [stability](../stability.md).
+
+The project also keeps its own working lists in the open. They are written for the people who build Corvid, and nothing in them is needed to use it: [what is being fixed before launch](../launch/market-readiness.md), and [the test behind each claim the README makes](../launch/front-page-claims.md).

@@ -66,6 +66,7 @@ pub fn compile_with_config(source: &str, config: Option<&CorvidConfig>) -> Compi
     // 2. Parse (collects errors, may still produce a partial AST)
     let (file, parse_errs) = parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
+    let syntax_errors = diagnostics.len();
 
     // 3. Resolve (collects errors)
     let resolved = resolve(&file);
@@ -83,6 +84,7 @@ pub fn compile_with_config(source: &str, config: Option<&CorvidConfig>) -> Compi
         .map(Diagnostic::from)
         .collect();
 
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
     if !diagnostics.is_empty() {
         return CompileResult {
             diagnostics,
@@ -145,6 +147,7 @@ fn compile_front_at_path(
     };
     let (file, parse_errs) = parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
+    let syntax_errors = diagnostics.len();
     let resolved = crate::modules::resolve_at_path(&file, source_path, open_source);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
 
@@ -172,6 +175,7 @@ fn compile_front_at_path(
         .map(Diagnostic::from)
         .collect();
 
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
     if !diagnostics.is_empty() {
         return (
             CompileResult {

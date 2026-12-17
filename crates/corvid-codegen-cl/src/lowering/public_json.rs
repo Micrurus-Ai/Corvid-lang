@@ -89,6 +89,9 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
         // Native dispatch N4 — before the rewrite into its record, a
         // `Response<Body>` decodes wherever its body does.
         Type::Response(body) => decodable(body, rules, seen),
+        // Before the rewrite into its sum type (see `conflict_record`), a
+        // conflict has a JSON form wherever its row does.
+        Type::Conflict(row, _) => decodable(row, rules, seen),
         // B06 — a `Decimal`, time, currency or locale value travels as
         // its canonical text.
         Type::Int | Type::Float | Type::String | Type::Bool => true,

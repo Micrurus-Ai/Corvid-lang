@@ -64,6 +64,22 @@ pub(crate) struct DriverTypecheckOutcome {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Keep the syntax errors and drop what was reported after them, when a
+/// file has any. `syntax_errors` is how many of `diagnostics` came from
+/// the lexer and parser; they are first in the list.
+///
+/// A declaration that does not parse is left out of the program, so the
+/// checks that run next report its uses as undefined names, wrong
+/// argument counts and unknown fields. Those errors are consequences:
+/// they go when the syntax error is fixed, and shown beside it they send
+/// the reader to lines that are not wrong. A file with no syntax error
+/// keeps every error.
+pub(crate) fn syntax_errors_alone(diagnostics: &mut Vec<Diagnostic>, syntax_errors: usize) {
+    if syntax_errors > 0 {
+        diagnostics.truncate(syntax_errors);
+    }
+}
+
 pub(crate) fn typecheck_driver_file(
     file: &File,
     resolved: &Resolved,

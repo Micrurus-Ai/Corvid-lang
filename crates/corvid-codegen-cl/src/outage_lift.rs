@@ -290,6 +290,19 @@ impl Lifter<'_> {
                 let call = std::mem::replace(body.as_mut(), IrExpr { kind: Literal(corvid_ir::IrLiteral::Nothing), ty: ty.clone(), span });
                 **body = IrExpr { kind: Outage(corvid_ir::IrOutage::Checked(Box::new(call))), ty, span };
             }
+            // Any other lambda body native code cannot lower in place (it
+            // is more than integer arithmetic) becomes one call of an agent
+            // taking the lambda's parameters and the names it holds. The
+            // ownership pass does not walk a lambda's body; it walks the
+            // agent's like any other, so the body's counted values are
+            // retained and released by the one rule every function has
+            // (see docs/proposals/function-values-in-native-code.md).
+            Lambda { body, .. }
+                if !matches!(body.kind, Outage(corvid_ir::IrOutage::Checked(_)))
+                    && crate::native_lambda_locals(body).is_none() =>
+            {
+                self.lift(body, owner);
+            }
             // A fan-out's body becomes one call of an agent taking the
             // item and the locals the body reads, which the runtime runs
             // for each item (native parallel arms NP-4).

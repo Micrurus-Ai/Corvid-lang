@@ -64,6 +64,13 @@ fn operand_supported(expr: &IrExpr) -> bool {
             args,
             ..
         } => args.iter().all(operand_supported),
+        // A call through a function value gives each argument to the code
+        // behind it, so nothing it was passed outlives the arm either.
+        // A function that is not a name is the call's first argument, so
+        // it is held to the same rule as the others.
+        IrExprKind::Call { kind: corvid_ir::IrCallKind::ClosureLocal { signature, .. } | corvid_ir::IrCallKind::ClosureValue { signature }, args, .. } => {
+            crate::native_function_type(signature, crate::NativeTypeQuestion::Lowering) && args.iter().all(operand_supported)
+        }
         // A call the expansion marked checked means exactly that call; the
         // pending test, `not` and `and` on it, and the unwind value are
         // what the expansion adds around a guard that can fail.
@@ -97,7 +104,7 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
     }
     (grounded_number
         || grounded_option
-        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
+        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Conflict(_, _) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
         && !arms.is_empty()
         && arms.iter().all(|arm| {
             pattern_supported(&arm.pattern)

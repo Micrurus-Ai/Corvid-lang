@@ -307,8 +307,8 @@ agent snapshot() -> String:
 
 Use `table[key]` or `table.get(key)` for a typed lookup. Both return
 `Option<V>` for a `Map<String, V>`. The native target supports integer,
-string and local record values, as well as lists and options of those
-values. A snapshot from `values()` keeps the same element type.
+string and record values (a record of the program's own file or of an
+imported one), as well as lists and options of those values. A snapshot from `values()` keeps the same element type.
 
 ```corvid
 agent count(totals: Map<String, Int>, key: String) -> Int:
@@ -443,7 +443,9 @@ belong in `match`.
 
 ## Field refinements
 
-Record fields can declare VALUE constraints, not just shapes:
+Record fields can declare VALUE constraints, not just shapes. Every
+rule there is, in one table, is in the reference:
+[rules a field can carry](../reference/field-rules.md).
 
 ```corvid
 type Person:

@@ -732,6 +732,48 @@ agent refund(id: String, amount: Float) -> Receipt:
         );
     }
 
+    /// `actor` where nobody is signed in is not called a misspelled name:
+    /// the message says what to write.
+    #[test]
+    fn actor_where_nobody_is_signed_in_says_what_to_write() {
+        let open_route = r#"
+server office:
+    route GET "/" -> json String:
+        return actor.display_name
+"#;
+        let r = resolve_src(open_route);
+        assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+        assert_eq!(r.errors[0].kind, ResolveErrorKind::NoSignedInPerson { in_route: true });
+        let said = r.errors[0].kind.to_string();
+        assert!(said.contains("requires authenticated") && !said.contains("undefined name"), "{said}");
+
+        let agent = r#"
+agent who() -> String:
+    return actor.display_name
+"#;
+        let r = resolve_src(agent);
+        assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+        assert_eq!(r.errors[0].kind, ResolveErrorKind::NoSignedInPerson { in_route: false });
+        assert!(r.errors[0].kind.to_string().contains("by: Caller"), "{}", r.errors[0].kind);
+
+        // A route that requires a signed-in person has its `actor`.
+        let signed_in = r#"
+server office:
+    route GET "/" -> json String requires authenticated:
+        return actor.display_name
+"#;
+        assert!(resolve_src(signed_in).errors.is_empty());
+
+        // Any other missing name is still an undefined name.
+        let other = r#"
+server office:
+    route GET "/" -> json String:
+        return visitor
+"#;
+        let r = resolve_src(other);
+        assert_eq!(r.errors[0].kind, ResolveErrorKind::UndefinedName("visitor".into()));
+    }
+
     #[test]
     fn replay_arm_body_can_reference_as_capture() {
         // The `as recorded` binding must be visible inside the arm

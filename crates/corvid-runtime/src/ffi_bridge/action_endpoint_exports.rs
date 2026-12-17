@@ -48,11 +48,11 @@ use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 /// stops the run from outside.
 pub const ACTIVITY_LINE: &str = "corvid-activity: ";
 
-/// The line on standard error that says the action's answer is a declared
-/// error it returned. The answer's status is a success either way; a
-/// browser's form is shown the error instead of being sent back to its
-/// page.
-pub const RETURNED_ERROR_LINE: &str = "corvid-returned-error";
+/// The start of the line on standard error that says the action's answer
+/// is a declared error it returned, followed by the status the server
+/// answers it with (`crate::action_status`). A browser's form is shown the
+/// error instead of being sent back to its page.
+pub const RETURNED_ERROR_LINE: &str = "corvid-returned-error: ";
 
 /// An action, as the runner's table carries it.
 #[derive(Deserialize)]
@@ -386,21 +386,22 @@ fn end_activity(execution: impl FnOnce() -> Execution) {
 }
 
 /// The action's answer: recorded on the call's entry, then printed for the
-/// server as a route's is. `declares_error` is 1 when the action answers a
-/// `Result`, whose `Err` is a failure the action declared. Returns 0.
+/// server as a route's is. `error_status` is the status an `Err` the
+/// action returns is answered with (`crate::action_status`), from the type
+/// it declares it returns, or 0 when it cannot return one. Returns 0.
 ///
 /// # Safety
 /// `value` must be a live value of the plan's root type; `plan`, `plan_len`
 /// and `typeinfos` as for `corvid_json_decode_typed`.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, declares_error: i64) -> i64 {
+pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, error_status: i64) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
-    let declared_error = declares_error != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
+    let declared_error = error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
     // Said before the answer is complete, which is when the server answers.
     if declared_error {
-        eprintln!("{RETURNED_ERROR_LINE}");
+        eprintln!("{RETURNED_ERROR_LINE}{error_status}");
     }
     print_answer(&answer.to_string());
     0
