@@ -157,6 +157,23 @@ pub(crate) unsafe fn native_value_from_json_every_refusal(
     corvid_public_json::decode_every_refusal(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
+/// The declared fields of the record the plan reads, with their rules, and
+/// the display name of the plan's type: what a refused request text names
+/// as the rule it broke, as `corvid serve` names it.
+///
+/// # Safety
+/// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn plan_declared(plan: *const u8, plan_len: i64) -> (Vec<corvid_ir::IrField>, String) {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let id = match &plan.root {
+        corvid_types::Type::Struct(id) => Some(*id),
+        corvid_types::Type::ImportedStruct(record) => Some(record.def_id),
+        _ => None,
+    };
+    let fields = id.and_then(|id| plan.types.iter().find(|ty| ty.id == id)).map(|ty| ty.fields.clone()).unwrap_or_default();
+    (fields, plan.root.display_name())
+}
+
 /// A model's reply to a native prompt, read as the plan's root type with
 /// the public mapping, as the interpreter's prompt reads it
 /// (`corvid_public_json::model_reply`, then the decoder ignoring

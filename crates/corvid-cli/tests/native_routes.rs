@@ -204,6 +204,8 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         ("GET", "/orders/seven", 400),
         ("GET", "/orders/7?status=late&status=early", 400),
         ("GET", "/orders/7?tag=a&tag=b&tag=c", 400),
+        // Every refused field of a query is named in one answer.
+        ("GET", "/orders/7?status=late&status=early&tag=a&tag=b&tag=c", 400),
         ("GET", "/", 200),
         ("GET", "/missing", 404),
         ("POST", "/orders/7", 405),
@@ -224,7 +226,7 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
 
     const JSON: Option<&str> = Some("application/json");
     const FORM: Option<&str> = Some("application/x-www-form-urlencoded");
-    let bodies: [(&str, &str, Option<&str>, &str, u16); 13] = [
+    let bodies: [(&str, &str, Option<&str>, &str, u16); 15] = [
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":2,"tags":["green"]}"#, 200),
         ("POST", "/orders", None, r#"{"item":"tea","quantity":2,"tags":[]}"#, 200),
         ("POST", "/orders", JSON, r#"{"item":"tea","quantity":"two","tags":[]}"#, 400),
@@ -237,6 +239,10 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         ("PUT", "/orders/7/form", FORM, "item=tea&quantity=two", 400),
         ("PUT", "/orders/7/form", FORM, "item=tea&quantity=12", 400),
         ("PUT", "/orders/7/form", FORM, "item=tea&item=coffee&quantity=1", 400),
+        // Every refused field of a form is named in one answer: one
+        // missing and one outside its rule, and two of the wrong type.
+        ("PUT", "/orders/7/form", FORM, "quantity=12", 400),
+        ("PUT", "/orders/7/form", FORM, "item=tea&item=coffee&quantity=two", 400),
         ("PUT", "/orders/7/form", JSON, r#"{"item":"tea","quantity":1}"#, 415),
         ("DELETE", "/orders/7", None, "", 200),
     ];
@@ -247,6 +253,10 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         assert_eq!(built.status, served.status, "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
         assert!(same_body(&served, &built), "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
     }
+    let form = send(&built_addr, "PUT", "/orders/7/form", FORM, "quantity=12");
+    let form: serde_json::Value = serde_json::from_str(&form.body).expect("a JSON refusal");
+    let named: Vec<&str> = form["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+    assert_eq!(named, ["item", "quantity"], "{form}");
     let every = send(&built_addr, "POST", "/orders", JSON, r#"{"item":7,"quantity":"two","tags":[]}"#);
     let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
     let paths: Vec<&str> = every["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
@@ -995,6 +1005,8 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
         ("/actions/rename", FORM, &form_with_token, &ana_without_csrf, 200, true),
         ("/actions/rename", FORM, "card=three&title=From+a+form", &ana, 400, false),
         ("/actions/rename", FORM, "title=From+a+form", &ana, 400, false),
+        // Every refused parameter of a form is named in one answer.
+        ("/actions/rename", FORM, "card=three", &ana, 400, false),
         ("/actions/rename", JSON, r#"{"card":3,"title":"Again"}"#, &ana_retrying, 400, false),
         ("/actions/move_card", JSON, r#"{"card":3,"to":"Done"}"#, &ana, 200, true),
         ("/actions/move_card", JSON, r#"{"card":3}"#, &ana, 400, false),

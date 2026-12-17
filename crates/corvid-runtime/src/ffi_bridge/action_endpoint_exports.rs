@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 
 use super::route_runner_exports::{
     answer_envelope, answer_policy_refusal, answer_refused, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
-    session_store, stop, text_record, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
+    session_store, stop, field_json, text_record, text_refused_entry, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
 };
 use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 
@@ -303,6 +303,17 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
         Input::Form(given) => {
             let shape = param.shape.unwrap_or_else(|| stop(format!("internal compiler error: `{}` was read from a form", param.name)));
             let field = QueryField { name: param.name.clone(), shape };
+            // A text not of the parameter's type is held, as a refused JSON
+            // parameter is, so every parameter is read and every refused
+            // one is answered together when the call begins.
+            if let Err(sentence) = field_json(&field, given, "form") {
+                let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
+                let entry = text_refused_entry(&param.name, given, "form", &sentence, &type_name);
+                let mut refused = REFUSED.lock().unwrap();
+                let (_, every) = refused.get_or_insert_with(|| (json!({ "error": "invalid_form", "detail": sentence }), Vec::new()));
+                every.push(entry);
+                return 0;
+            }
             unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) }
         }
     };
@@ -340,7 +351,9 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     INPUT.get_or_init(|| input(entry, call));
     if let Some((mut body, mut every)) = REFUSED.lock().unwrap().take() {
         every.truncate(corvid_public_json::MOST_REFUSED);
-        body["refused"] = Value::Array(every);
+        if !every.is_empty() {
+            body["refused"] = Value::Array(every);
+        }
         answer_refused(&body);
     }
     if call.head.idempotency_key {
