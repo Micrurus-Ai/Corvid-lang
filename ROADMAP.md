@@ -140,6 +140,7 @@ What is *not* on this list: being a general-purpose language. Corvid is growing 
 - **Every decision is judged on one question**: does it let a developer build a whole application more simply and more powerfully than any other language? The [project's rules](AGENTS.md) spell this out.
 - **Nothing is claimed before it is built.** A feature appears in the README or the reference only with a test behind it.
 - **A release is a gate, not a date.** Each needs its work done, the launch check passing, and the owner's word.
+- **Depth before breadth.** After 0.2.6, no new area of features begins (a new kind of route, a new integration) while the gaps that people testing Corvid hit in the areas it already has are open. What the testers find sets the order. Work that deepens the language itself, such as generics, goes on. Decided 2026-12-18.
 - **Requests change the order.** If Corvid stopped you from building something, [open an issue](https://github.com/Micrurus-Ai/Corvid-lang/issues/new/choose) and say what you were building. A real case moves an item more than a general wish.
 
 **Where the work is tracked underneath this page:**
