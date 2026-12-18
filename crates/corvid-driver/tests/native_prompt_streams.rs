@@ -156,7 +156,7 @@ async fn a_streamed_answer_is_read_piece_by_piece_on_both_tiers() {
     let adapter = Pieces::new(&[("explain", &["Tides rise.", "abcdef", "x y z"]), ("shout", &["A!", "B!"])]);
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "[Tide][s ri][se.]|A!B!|..");
     let interpreted_record = recorded(runtime.tracer().path());
     assert_eq!(
@@ -217,7 +217,7 @@ async fn a_loop_leaves_a_stream_early_on_both_tiers() {
     let adapter = Pieces::new(&[("explain", &["Moons orbit far away.", "Rain falls."])]);
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "Moons or|Rain");
 
     let binary = built(&source, program, &ir);
@@ -265,7 +265,7 @@ async fn a_stream_cut_midway_is_caught_alike_on_both_tiers() {
     adapter.fails_after.insert("explain".to_string(), 2);
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "the stream was cut");
 
     let binary = built(&source, program, &ir);
@@ -331,7 +331,7 @@ async fn parallel_arms_each_read_a_stream_on_both_tiers() {
     let adapter = Pieces::new(&[("explain", &["Water rises.", "Water rises."])]);
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "Water rises.|Water rises.");
 
     let binary = built(&source, program, &ir);
@@ -389,7 +389,7 @@ agent main() -> String:
     let adapter = Arc::new(Pieces::new(&[("chat", &["Rome."])]));
     let runtime = Runtime::builder().llm(adapter.clone()).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "Rome.");
     let interpreted_roles = adapter.roles_sent.lock().unwrap().clone();
     // The oldest history message does not fit and is dropped.
@@ -511,7 +511,7 @@ async fn typed_items_are_read_as_they_complete_on_both_tiers() {
     let adapter = Pieces::new(&[("reviews", &[films, books]), ("scores", &[numbers])]);
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), r#"{"stars":5,"title":"Up"};{"stars":3,"title":"Cars"};!!."#);
     let interpreted_record = recorded(runtime.tracer().path());
 
@@ -601,7 +601,7 @@ async fn a_streamed_prompt_answered_whole_is_one_item_on_both_tiers() {
     let adapter = Pieces::new(&[("routed", &["Tides rise."]), ("staged", &["Moons orbit."])]);
     let runtime = Runtime::builder().llm(Arc::new(adapter)).trace_to(traces.path()).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "[Tides rise.][Moons orbit.]");
     let interpreted_record = recorded(runtime.tracer().path());
 
@@ -698,7 +698,7 @@ async fn a_weak_streamed_answer_is_escalated_alike_on_both_tiers() {
         corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
         plain => plain,
     };
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "[Tides rise.][Moons orbit.]");
     let interpreted_record = recorded(runtime.tracer().path());
     assert!(interpreted_record.iter().any(|line| line == "explain: upgraded to careful at 0.3 below 0.7 from \"Tid\""), "{interpreted_record:#?}");
@@ -743,7 +743,7 @@ async fn a_cacheable_streamed_prompt_is_answered_from_the_cache_on_both_tiers() 
     let adapter = Arc::new(Pieces::new(&[("explain", &["Tides rise.", "A second answer."])]));
     let runtime = Runtime::builder().llm(adapter.clone()).default_model("mock-1").build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "[Tides rise.][Tides rise.]", "the second call is the cached answer, read as one item");
     assert_eq!(adapter.asked_whole.load(std::sync::atomic::Ordering::SeqCst), 1, "the model is asked once");
 
@@ -879,7 +879,7 @@ async fn a_streamed_ensemble_votes_before_the_loop_reads_it_on_both_tiers() {
         corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
         plain => plain,
     };
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "[Tides rise.]", "two of three agree, and the loop reads the winner as one item");
     let interpreted_record = recorded(runtime.tracer().path());
     assert_eq!(interpreted_record.0.len(), 1, "one vote: {interpreted_record:#?}");
@@ -922,7 +922,7 @@ async fn a_streamed_ensemble_votes_before_the_loop_reads_it_on_both_tiers() {
         corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
         plain => plain,
     };
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "[pack][go]", "the agreed list, read item by item");
     let interpreted_record = recorded(runtime.tracer().path());
     assert_eq!(interpreted_record.0.len(), 1, "one vote: {interpreted_record:#?}");
@@ -966,7 +966,7 @@ async fn a_typed_stream_answered_whole_is_read_item_by_item_on_both_tiers() {
         .reply("scores", numbers.clone());
     let runtime = Runtime::builder().llm(Arc::new(adapter)).trace_to(traces.path()).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     let interpreted_record = recorded(runtime.tracer().path());
 
     let binary = built(&source, program, &ir);
@@ -1031,7 +1031,7 @@ async fn a_typed_stream_is_repaired_whole_on_both_tiers() {
     let adapter = Arc::new(Pieces::new(&[("reviews", &[broken, mended])]));
     let runtime = Runtime::builder().llm(adapter.clone()).default_model("mock-1").trace_to(traces.path()).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the repair succeeds");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "Up;Cars;", "no item of the broken answer reached the loop");
     assert_eq!(calls(runtime.tracer().path()), 2, "one call and one repair");
 
@@ -1188,7 +1188,7 @@ async fn an_agent_returns_a_stream_its_caller_reads_on_both_tiers() {
     let adapter = Pieces::new(&[("explain", &["Tides rise and fall.", "Moons orbit far away.", "Rain falls."])]);
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(&traces).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "Tides rise and fall.|Moon|1");
 
     let binary = built(&source, program, &ir);
@@ -1243,7 +1243,7 @@ async fn an_agent_returns_a_stream_of_typed_items_on_both_tiers() {
     let adapter = Pieces::new(&[("reviews", &[films])]);
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
     assert_eq!(interpreted.as_ref(), "Up;Cars;");
     let interpreted_record = recorded(runtime.tracer().path());
 
@@ -1282,7 +1282,7 @@ async fn alike_on_both_tiers(program: &str, replies: &[(&str, &[&str])], fails_a
     }
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
-    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got a {}", interpreted.type_name()) };
 
     let binary = built(&source, program, &ir);
     let native_trace = dir.path().join("native.jsonl");
