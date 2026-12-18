@@ -171,7 +171,7 @@ pub fn verify_session(
     at: u64,
 ) -> Result<AuthActor, PolicyRefusal> {
     let deny_401 = || {
-        let _ = auth.record_authorization_decision(route_path, None, None, summary, false, trace);
+        auth.record_authorization_decision_or_say_why(route_path, None, None, summary, false, trace);
         PolicyRefusal::UNAUTHENTICATED
     };
     let Some(token) = credentials.session else { return Err(deny_401()) };
@@ -182,7 +182,7 @@ pub fn verify_session(
     if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
         && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
     {
-        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, false, trace);
+        auth.record_authorization_decision_or_say_why(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, false, trace);
         return Err(PolicyRefusal::CSRF_FAILED);
     }
     Ok(actor)
@@ -233,7 +233,7 @@ pub fn optional_session(
     if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
         && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
     {
-        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), &summary, false, trace);
+        auth.record_authorization_decision_or_say_why(route_path, Some(&actor.id), Some(&actor.tenant_id), &summary, false, trace);
         return Err(PolicyRefusal::CSRF_FAILED);
     }
     authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace).map(Some)
@@ -280,7 +280,7 @@ pub fn authorize_actor(
     let roles = auth.actor_roles(&actor.id).map_err(|_| PolicyRefusal::AUTHORIZATION_FAILED)?;
     let requirement = RoutePolicyRequirement { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
     let allowed = !matches!(authorize_route(&roles, role_permissions, &requirement), RouteAuthzOutcome::Denied(_));
-    let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, allowed, trace);
+    auth.record_authorization_decision_or_say_why(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, allowed, trace);
     if !allowed {
         return Err(PolicyRefusal::INSUFFICIENT_AUTHORITY);
     }

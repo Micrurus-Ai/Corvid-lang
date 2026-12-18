@@ -51,7 +51,7 @@ pub(super) fn approval_reader(state: &ServeState, id: &str, headers: &HeaderMap)
     if let Some(ctx) = &state.auth_context {
         let trace = format!("approval-read-{}", crate::serve_auth::pkce::random_token());
         let summary = format!("permission:{APPROVALS_DECIDE_PERMISSION} or the requester");
-        let _ = ctx.auth.record_authorization_decision(&route, Some(&caller.actor.id), Some(&caller.actor.tenant_id), &summary, own.is_some(), &trace);
+        ctx.auth.record_authorization_decision_or_say_why(&route, Some(&caller.actor.id), Some(&caller.actor.tenant_id), &summary, own.is_some(), &trace);
     }
     match own {
         Some(record) => {
