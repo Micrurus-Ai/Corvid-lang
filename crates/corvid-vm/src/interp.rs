@@ -1071,8 +1071,11 @@ impl<'ir> Interpreter<'ir> {
                         out.push((fname.clone(), v));
                     }
                 }
+                // A field read from the spread already holds its refinement,
+                // so only the fields the source names are checked, in the
+                // order the record holds them, as native code checks them.
                 if let Some(record) = self.types_by_id.get(def_id).copied() {
-                    for (name, value) in &out {
+                    for (name, value) in out.iter().filter(|(name, _)| fields.iter().any(|(named, _)| named == name)) {
                         if let Some(field) = record.fields.iter().find(|f| f.name == *name) {
                             self.hold_field(type_name, field, value, expr.span).await?;
                         }

@@ -508,6 +508,43 @@ pub struct CalcRule {
     pub refuses_empty_text: bool,
 }
 
+impl CalcRule {
+    /// Rounds a rule may use on one value, on the interpreter and in native
+    /// code alike: one for each function body entered and each pass of a
+    /// loop.
+    pub const ROUNDS: u64 = 1_000_000;
+    /// Calls a rule may nest, on both engines.
+    pub const CALL_DEPTH: u32 = 16;
+
+    /// The sentence for a value this rule refuses at `slot` (`Order.sku`),
+    /// as the text before the value and the text after it, the value
+    /// itself shown as its public JSON between them:
+    /// `` `Order.sku`: Use the format SKU-123456 (this value is "x", which `valid_sku` refuses) ``,
+    /// or without a message,
+    /// `` `Order.sku` must satisfy `valid_sku`, and this value does not: "x" ``.
+    pub fn refusal(&self, slot: &str) -> (String, String) {
+        calc_rule_refusal(slot, &self.name, self.message.as_deref())
+    }
+}
+
+/// [`CalcRule::refusal`], for a rule known by its name and message.
+pub fn calc_rule_refusal(slot: &str, rule: &str, message: Option<&str>) -> (String, String) {
+    match message {
+        Some(message) => (format!("`{slot}`: {message} (this value is "), format!(", which `{rule}` refuses)")),
+        None => (format!("`{slot}` must satisfy `{rule}`, and this value does not: "), String::new()),
+    }
+}
+
+/// The sentence for a rule that ran out of rounds or room to nest calls
+/// on some value at `slot`.
+pub fn calc_rule_did_not_finish(slot: &str, rule: &str) -> String {
+    format!(
+        "`{slot}`: the rule `{rule}` did not finish for this value: it needs more than {} steps, or nests more than {} calls",
+        CalcRule::ROUNDS,
+        CalcRule::CALL_DEPTH
+    )
+}
+
 impl Refinement {
     /// Render for diagnostics and repair feedback.
     pub fn describe(&self) -> String {

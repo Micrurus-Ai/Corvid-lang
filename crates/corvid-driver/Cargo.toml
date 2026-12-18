@@ -28,6 +28,7 @@ corvid-syntax = { workspace = true }
 corvid-resolve = { workspace = true }
 corvid-types = { workspace = true }
 corvid-ir = { workspace = true }
+corvid-public-json = { workspace = true }
 corvid-codegen-cl = { workspace = true }
 corvid-codegen-wasm = { workspace = true }
 corvid-c-header = { workspace = true }

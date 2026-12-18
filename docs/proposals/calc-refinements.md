@@ -101,6 +101,9 @@ A native build must refuse exactly the values the interpreter refuses, with the 
 
 Steps, each its own pull request: (a) construction and assignment, with the budget, and a parity test over slice 1's cases; (b) decoding, with the parity test over slice 2's cases; then the native refusal goes.
 
+- [x] (a) Done 2026-12-18. A built program runs a rule where a record or variant is built and where a field is assigned, counting rounds as the interpreter now does (`crates/corvid-driver/tests/calc_rules_native.rs`). The native refusal narrowed to what step (b) builds: a program that decodes a type holding a calc rule (an agent's parameter, a tool's or a prompt's answer, a table row, `json.decode`) is refused by the rule's name (`crates/corvid-driver/src/native_decoded_rules.rs`). The decode plan now carries a calc rule by name and message, so encoding such a value needs nothing, and the runtime's decoder still refuses every value of the field. Two things changed to make both engines agree: native code checks every field once all of a constructor's arguments have their values, as the interpreter does; and the interpreter no longer reruns rules on the fields a spread copies, which already hold them, as native code never did.
+- [ ] (b) The typed decoder calls the compiled rule, and the narrowing above goes.
+
 ## Composition with the guarantees
 
 - **Effects and cost.** A rule calc has none.

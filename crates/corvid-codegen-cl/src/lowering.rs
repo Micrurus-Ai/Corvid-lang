@@ -53,6 +53,7 @@ mod library_declare;
 pub(crate) use entry::check_entry_boundary;
 mod public_json;
 mod runtime_call;
+mod rule_rounds;
 mod table_call;
 mod parallel;
 pub(crate) mod job_runner;
@@ -359,6 +360,10 @@ pub(crate) fn lower_file(
     // A call to a streaming agent opens its stream through the agent's
     // entry (NS-6b), so each entry is declared before any body is lowered.
     streaming::declare_streaming_entries(module, ir, &mut runtime)?;
+
+    // The functions a calc rule reaches count its rounds (`rule_rounds`).
+    runtime.rules.reached = crate::rule_rounds::reached_by_rules(ir);
+    runtime.rules.functions = runtime.rules.reached.iter().filter_map(|id| Some((*id, *func_ids_by_def.get(id)?))).collect();
 
     // Pass 2: define each agent's body.
     for agent in &ir.agents {

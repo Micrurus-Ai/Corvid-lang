@@ -1,12 +1,14 @@
 //! The budget a calc rule runs under in native code
 //! (`docs/proposals/calc-refinements.md`, "Native code, in detail").
 //!
-//! The interpreter runs a rule with 1,000,000 steps, one spent each time it
-//! evaluates an expression, and room for 16 nested calls. A rule that loops
-//! or recurses on some value ends the run with a sentence naming the field
-//! and the rule. Compiled code counts the same: every function a rule can
-//! reach spends a step where the interpreter would, and counts each call it
-//! makes, against the budget opened here when the rule starts.
+//! A rule runs with 1,000,000 rounds and room for 16 nested calls, on the
+//! interpreter and here alike. A round is one function body entered (a
+//! calc, a lambda) or one pass of a loop, so both engines count the program
+//! as written, whatever the compiler rewrote. A rule that loops or recurses
+//! on some value ends the run with a sentence naming the field and the
+//! rule. Every function a rule can reach spends a round where the
+//! interpreter would, and counts each call to a calc, against the budget
+//! opened here when the rule starts.
 //!
 //! The budget belongs to the thread that runs the rule. [`CORVID_ACTIVE_RULES`]
 //! says whether any thread is in one, so compiled code outside every rule
@@ -18,13 +20,13 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use super::strings::borrow_corvid_string;
 use crate::abi::CorvidString;
 
-/// Steps one rule may use on one value: the interpreter's own.
-pub const RULE_STEPS: u64 = 1_000_000;
+/// Rounds one rule may use on one value: the interpreter's own.
+pub const RULE_STEPS: u64 = corvid_ast::CalcRule::ROUNDS;
 /// Calls a rule may nest: the interpreter's own.
-pub const RULE_CALL_DEPTH: u32 = 16;
+pub const RULE_CALL_DEPTH: u32 = corvid_ast::CalcRule::CALL_DEPTH;
 
 /// How many rules are running now, on every thread. Compiled code reads it
-/// before it asks for a step, so code outside every rule pays one load.
+/// before it asks for a round, so code outside every rule pays one load.
 #[no_mangle]
 pub static CORVID_ACTIVE_RULES: AtomicI64 = AtomicI64::new(0);
 
@@ -46,16 +48,14 @@ thread_local! {
 /// The rule ran out of steps or room to nest: the run stops with the
 /// interpreter's sentence, naming the outermost rule.
 fn spent(running: &Running) -> ! {
-    eprintln!(
-        "corvid: runtime error: `{}`: the rule `{}` did not finish for this value: it needs more than {RULE_STEPS} steps, or nests more than {RULE_CALL_DEPTH} calls",
-        running.slot, running.rule
-    );
+    eprintln!("corvid: runtime error: {}", corvid_ast::calc_rule_did_not_finish(&running.slot, &running.rule));
     std::process::exit(1)
 }
 
 /// A rule starts on this thread: `slot` (`Order.sku`) is held to `rule`.
-/// A rule begun inside another spends the outer one's budget, and the call
-/// to it counts as a nested call, as the interpreter counts it.
+/// A rule begun inside another spends the outer one's budget and runs one
+/// call deeper, as the interpreter runs it; the depth is held to its limit
+/// at the rule's own calls.
 ///
 /// # Safety
 /// `slot` and `rule` must be live Corvid strings.
@@ -68,9 +68,6 @@ pub unsafe extern "C" fn corvid_rule_begin(slot: CorvidString, rule: CorvidStrin
             Some(outer) => {
                 outer.nested += 1;
                 outer.depth += 1;
-                if outer.depth > RULE_CALL_DEPTH {
-                    spent(outer);
-                }
             }
             None => {
                 *running = Some(Running { slot, rule, steps_left: RULE_STEPS, depth: 0, nested: 1 });
@@ -96,7 +93,7 @@ pub extern "C" fn corvid_rule_end() {
     });
 }
 
-/// One step, where the interpreter evaluates an expression. Called only
+/// One round: a function body entered or a pass of a loop. Called only
 /// while some rule runs; a thread not in a rule spends nothing.
 #[no_mangle]
 pub extern "C" fn corvid_rule_step() {
@@ -110,7 +107,7 @@ pub extern "C" fn corvid_rule_step() {
     });
 }
 
-/// A call starts inside a rule: one more nested call.
+/// A call to a calc starts inside a rule: one more nested call.
 #[no_mangle]
 pub extern "C" fn corvid_rule_call_enter() {
     RUNNING.with(|running| {
@@ -133,7 +130,7 @@ pub extern "C" fn corvid_rule_call_leave() {
     });
 }
 
-/// The steps the rule running on this thread has left, for tests that hold
+/// The rounds the rule running on this thread has left, for tests that hold
 /// the count to the interpreter's.
 pub fn steps_left() -> Option<u64> {
     RUNNING.with(|running| running.borrow().as_ref().map(|rule| rule.steps_left))

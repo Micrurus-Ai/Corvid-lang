@@ -415,6 +415,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let grounded_number_typeinfo = module
         .declare_data("corvid_typeinfo_GroundedNumber", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare GroundedNumber typeinfo: {e}"), Span::new(0, 0)))?;
+    let rules = declare_rule_funcs(module)?;
     let outage_flag = module
         .declare_data("corvid_outage_flag", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare outage flag: {e}"), Span::new(0, 0)))?;
@@ -1350,6 +1351,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         agent_enter: agent_enter_id,
         agent_leave: agent_leave_id,
         in_agent_body: Default::default(),
+        rules,
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).
         tools_via_registry: false,
@@ -1373,5 +1375,30 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         prompt_pins: HashMap::new(),
         agent_borrow_sigs: HashMap::new(),
         stack_maps: std::cell::RefCell::new(HashMap::new()),
+    })
+}
+
+/// The runtime's functions and flag for a calc rule run in native code.
+fn declare_rule_funcs(module: &mut ObjectModule) -> Result<RuleFuncs, CodegenError> {
+    let declare = |module: &mut ObjectModule, name: &str, params: usize| {
+        let mut signature = module.make_signature();
+        signature.params.extend(std::iter::repeat_n(AbiParam::new(I64), params));
+        module
+            .declare_function(name, Linkage::Import, &signature)
+            .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
+    };
+    Ok(RuleFuncs {
+        begin: declare(module, "corvid_rule_begin", 2)?,
+        end: declare(module, "corvid_rule_end", 0)?,
+        round: declare(module, "corvid_rule_step", 0)?,
+        call_enter: declare(module, "corvid_rule_call_enter", 0)?,
+        call_leave: declare(module, "corvid_rule_call_leave", 0)?,
+        refused: declare(module, "corvid_rule_refused", 6)?,
+        active: module
+            .declare_data("CORVID_ACTIVE_RULES", Linkage::Import, false, false)
+            .map_err(|e| CodegenError::cranelift(format!("declare CORVID_ACTIVE_RULES: {e}"), Span::new(0, 0)))?,
+        reached: Default::default(),
+        functions: Default::default(),
+        counting: Default::default(),
     })
 }

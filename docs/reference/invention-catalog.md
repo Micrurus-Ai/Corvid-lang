@@ -1301,13 +1301,13 @@ Every `Order` built in code has a valid `sku`; a refused value stops the run wit
 
 The rule also holds on what a route or an action receives, however it is called, by an assistant included: a refused value is `400` naming the field, the rule and the message.
 
-A rule is never skipped. A tier that cannot run a calc rule yet refuses by name: a native build, a tool's result, a model's reply, a table row, a parameter. They are being built in the slices of the proposal below.
+A rule is never skipped. A built program runs it where a value is built or a field assigned, with the interpreter's sentence and the same budget, counted in rounds on both. A tier that cannot run a calc rule yet refuses by name: a built program that decodes a type with a rule, a parameter, the browser. They are being built in the slices of the proposal below.
 
 Spec: [pure functions as a headline feature](../proposals/pure-functions-as-a-headline.md), [calcs evaluated at compile time](../proposals/calcs-at-compile-time.md), [a calc as a refinement](../proposals/calc-refinements.md)
 Tour: `corvid tour --topic calc`
 Roadmap: the phases in [pure functions as a headline feature](../proposals/pure-functions-as-a-headline.md)
-Proof: [compile-time evaluation tests](../../crates/corvid-driver/tests/calcs_at_compile_time.rs) + [calc rule tests](../../crates/corvid-driver/tests/calc_refinements.rs) + [step budget tests](../../crates/corvid-vm/src/tests/constant_eval.rs)
-Non-scope: a calc rule on native code, on decoded values, on parameters and in the browser (refused by name until built); following names bound to constants; writing the computed value into the program.
+Proof: [compile-time evaluation tests](../../crates/corvid-driver/tests/calcs_at_compile_time.rs) + [calc rule tests](../../crates/corvid-driver/tests/calc_refinements.rs) + [both engines](../../crates/corvid-driver/tests/calc_rules_native.rs) + [step budget tests](../../crates/corvid-vm/src/tests/constant_eval.rs)
+Non-scope: a calc rule on a value native code decodes, on parameters and in the browser (refused by name until built); following names bound to constants; writing the computed value into the program.
 
 ### The Application Surface
 

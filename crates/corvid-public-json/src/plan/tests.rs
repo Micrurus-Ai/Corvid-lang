@@ -126,3 +126,26 @@ fn the_plan_names_every_shape_the_decoder_builds() {
         }
     }
 }
+
+/// A field refined by a calc is written with its rule, and read back with
+/// it, so encoding a value of the type needs no rule, and a decoder that
+/// cannot run the rule still refuses every value of the field.
+#[test]
+fn a_calc_rule_is_carried_by_name_and_still_refused_when_decoded() {
+    let span = Span::new(0, 0);
+    let mut sku = field("sku", Type::String);
+    sku.refinement = Some(Refinement::Calc(corvid_ast::CalcRule {
+        name: "valid_sku".into(),
+        span,
+        message: Some("Use the format SKU-123456".into()),
+        def_id: Some(7),
+        refuses_empty_text: true,
+    }));
+    let record = IrType { id: DefId(9), name: "Order".into(), fields: vec![sku], variants: vec![], span };
+    let plan = DecodePlan { root: Type::Struct(DefId(9)), types: vec![record], shapes: BTreeMap::new(), owning_maps: vec![] };
+    let read = DecodePlan::from_text(&plan.to_text().expect("writes")).expect("reads");
+    let field = &read.types[0].fields[0];
+    assert_eq!(field.refinement, plan.types[0].fields[0].refinement);
+    let refused = crate::refinement_violation("$.sku", field, &json!("SKU-123456")).expect("a decoder cannot run the rule");
+    assert!(refused.to_string().contains("valid_sku"), "{refused}");
+}

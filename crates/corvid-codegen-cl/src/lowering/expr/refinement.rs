@@ -37,6 +37,9 @@ pub(in crate::lowering) fn hold_refinement(
     span: Span,
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &field.refinement else { return Ok(()) };
+    if let Some(rule) = refinement.calc() {
+        return emit_rule_check(builder, module, runtime, owner, field, rule, value, holds, span);
+    }
     let prefix = format!("`{owner}.{}` must be {}, but this value is ", field.name, refinement.describe());
     emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, "", holds, span)
 }
@@ -108,6 +111,11 @@ fn emit_refinement_check(
             suffix.insert_str(0, " items");
             (length, length, *min as i64, *max as i64, if holds { INT_HOLD_HANDLER } else { INT_HANDLER })
         }
+        // A calc rule is run, not measured (`emit_rule_check`); the checker
+        // refuses one on a parameter.
+        (Refinement::Calc(rule), _) => {
+            return Err(CodegenError::cranelift(format!("internal compiler error: the calc rule `{}` reached a range check", rule.name), span));
+        }
         _ => return Ok(()),
     };
     let (prefix, suffix) = (prefix.as_str(), suffix.as_str());
@@ -141,6 +149,79 @@ fn emit_refinement_check(
         builder.ins().jump(held, &[]);
     } else {
         builder.ins().call(handler, &[prefix, shown, suffix]);
+        builder.ins().trap(clir::TrapCode::unwrap_user(3));
+    }
+
+    builder.switch_to_block(held);
+    builder.seal_block(held);
+    Ok(())
+}
+
+/// Run the calc `rule` on `value`, about to become `owner.field`, under the
+/// rule's budget (`corvid_runtime::ffi_bridge::rule_budget`), and stop with
+/// the interpreter's sentence when it answers `false`: the text around the
+/// value is [`corvid_ast::CalcRule::refusal`]'s, and the runtime shows the
+/// value as its public JSON between it. `holds` as for a range.
+#[allow(clippy::too_many_arguments)]
+fn emit_rule_check(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    owner: &str,
+    field: &corvid_ir::IrField,
+    rule: &corvid_ast::CalcRule,
+    value: ClValue,
+    holds: bool,
+    span: Span,
+) -> Result<(), CodegenError> {
+    let missing = || CodegenError::cranelift(format!("internal compiler error: the calc rule `{}` is not compiled", rule.name), span);
+    let calc = DefId(rule.def_id.ok_or_else(missing)?);
+    let function = *runtime.rules.functions.get(&calc).ok_or_else(missing)?;
+    let slot = format!("{owner}.{}", field.name);
+
+    let slot_text = lower_string_literal(builder, module, runtime, &slot, span)?;
+    let rule_text = lower_string_literal(builder, module, runtime, &rule.name, span)?;
+    let begin = module.declare_func_in_func(runtime.rules.begin, builder.func);
+    builder.ins().call(begin, &[slot_text, rule_text]);
+    // The calc takes its parameter as any call does: a parameter it owns
+    // is given a reference of its own, and one it borrows is lent.
+    let borrowed = runtime
+        .agent_borrow_sigs
+        .get(&calc)
+        .and_then(|borrows| borrows.first())
+        .is_some_and(|borrow| matches!(borrow, corvid_ir::ParamBorrow::Borrowed));
+    if is_refcounted_type(&field.ty) && !borrowed {
+        emit_retain(builder, module, runtime, value);
+    }
+    let function = module.declare_func_in_func(function, builder.func);
+    let call = builder.ins().call(function, &[value]);
+    let admitted = builder.inst_results(call)[0];
+    let end = module.declare_func_in_func(runtime.rules.end, builder.func);
+    builder.ins().call(end, &[]);
+
+    let refused = builder.create_block();
+    let held = builder.create_block();
+    builder.ins().brif(admitted, held, &[], refused, &[]);
+
+    builder.switch_to_block(refused);
+    builder.seal_block(refused);
+    let (plan, plan_len, table) = super::super::public_json::json_plan(module, runtime, &field.ty, span)?;
+    let plan = module.declare_data_in_func(plan, builder.func);
+    let plan = builder.ins().symbol_value(I64, plan);
+    let plan_len = builder.ins().iconst(I64, plan_len);
+    let table = module.declare_data_in_func(table, builder.func);
+    let table = builder.ins().symbol_value(I64, table);
+    let (before, after) = rule.refusal(&slot);
+    let before = lower_string_literal(builder, module, runtime, &before, span)?;
+    let after = lower_string_literal(builder, module, runtime, &after, span)?;
+    let stop = module.declare_func_in_func(runtime.rules.refused, builder.func);
+    if holds {
+        super::set_runtime_may_hold(builder, module, runtime, true);
+        builder.ins().call(stop, &[value, plan, plan_len, table, before, after]);
+        super::set_runtime_may_hold(builder, module, runtime, false);
+        builder.ins().jump(held, &[]);
+    } else {
+        builder.ins().call(stop, &[value, plan, plan_len, table, before, after]);
         builder.ins().trap(clir::TrapCode::unwrap_user(3));
     }
 

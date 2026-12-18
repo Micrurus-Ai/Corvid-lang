@@ -381,6 +381,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Set while an agent's body is lowered, so its returns leave its frame;
     /// other functions lowered with the same helpers have none.
     pub in_agent_body: std::cell::Cell<bool>,
+    /// A calc rule run in native code (`rule_rounds`): the runtime's
+    /// budget for it, its refusal, and how the function being lowered
+    /// counts rounds.
+    pub rules: RuleFuncs,
     /// When true (library targets: cdylib/staticlib), a tool call is
     /// dispatched through the runtime registry
     /// (`corvid_invoke_tool_<type>`) so the binary links without the
@@ -544,4 +548,30 @@ impl RuntimeFuncs {
         self.literal_counter.set(n + 1);
         n
     }
+}
+
+/// The runtime's side of a calc rule run in native code, and what the
+/// lowering knows about the program's rules
+/// (`docs/proposals/calc-refinements.md`, "Native code, in detail").
+pub struct RuleFuncs {
+    /// `corvid_rule_begin(slot, rule)` and `corvid_rule_end()`, around a
+    /// rule's run.
+    pub begin: FuncId,
+    pub end: FuncId,
+    /// `corvid_rule_step()`: one round.
+    pub round: FuncId,
+    /// `corvid_rule_call_enter()` and `corvid_rule_call_leave()`, around a
+    /// call to a calc.
+    pub call_enter: FuncId,
+    pub call_leave: FuncId,
+    /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after)`.
+    pub refused: FuncId,
+    /// `CORVID_ACTIVE_RULES`: nonzero while any rule runs.
+    pub active: cranelift_module::DataId,
+    /// Every function a rule can reach.
+    pub reached: std::collections::HashSet<DefId>,
+    /// Each rule's calc, compiled, by its definition.
+    pub functions: HashMap<DefId, FuncId>,
+    /// How the function being lowered counts a rule's rounds.
+    pub counting: std::cell::Cell<crate::rule_rounds::Counting>,
 }

@@ -13,7 +13,7 @@ use super::{hold_refinement, BudgetUnit, Interpreter, BUDGETED_CALL_DEPTH};
 use crate::conv::value_to_json;
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::Value;
-use corvid_ast::{Refinement, Span};
+use corvid_ast::{CalcRule, Refinement, Span};
 use corvid_ir::IrField;
 use corvid_resolve::DefId;
 use std::sync::atomic::AtomicU64;
@@ -22,11 +22,11 @@ use std::sync::Arc;
 /// Rounds one rule may use on one value, when it runs in a program: one
 /// for each function body entered and each pass of a loop, as native
 /// code counts them (`corvid_runtime::ffi_bridge::rule_budget`).
-const RULE_STEPS: u64 = 1_000_000;
+const RULE_STEPS: u64 = CalcRule::ROUNDS;
 /// Calls a rule may nest, when it runs in a program. A rule runs on
 /// whatever thread the program is on, whose stack is not sized for deep
 /// recursion as the compiler's evaluation thread is.
-const RULE_CALL_DEPTH: u32 = 16;
+const RULE_CALL_DEPTH: u32 = CalcRule::CALL_DEPTH;
 
 impl<'ir> Interpreter<'ir> {
     /// Stop the run when `value` breaks `field`'s refinement. `owner` is
@@ -69,9 +69,9 @@ impl<'ir> Interpreter<'ir> {
             // Inside the compiler's evaluation, a spent budget means "not
             // known here" for the whole expression, and stays that.
             Err(error) if matches!(error.kind, InterpErrorKind::StepLimit) && self.step_budget.is_some() => Err(error),
-            Err(error) if matches!(error.kind, InterpErrorKind::StepLimit) => Err(problem(format!(
-                "did not finish for this value: it needs more than {RULE_STEPS} steps, or nests more than {RULE_CALL_DEPTH} calls"
-            ))),
+            Err(error) if matches!(error.kind, InterpErrorKind::StepLimit) => {
+                Err(InterpError::new(InterpErrorKind::Other(corvid_ast::calc_rule_did_not_finish(&slot, &rule.name)), span))
+            }
             Err(error) => Err(error),
         }
     }
