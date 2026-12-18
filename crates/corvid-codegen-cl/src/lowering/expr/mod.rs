@@ -363,13 +363,13 @@ pub(super) fn lower_expr(
         IrExprKind::TableOp { op, table, args } => super::table_call::lower_table_op(
             builder, *op, table, args, expr, current_return_ty, env, func_ids_by_def, module, runtime,
         ),
-        IrExprKind::TableQuery { table, filter, order, descending, take, aggregate: None, nearest: None } => {
+        IrExprKind::TableQuery { table, filter, order, descending, take, aggregate, nearest: None } => {
             super::table_call::lower_table_query(
-                builder, table, filter, order.as_deref(), *descending, take, expr, current_return_ty, env, func_ids_by_def, module, runtime,
+                builder, table, filter, order.as_deref(), *descending, take, aggregate.as_ref(), expr, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
         IrExprKind::TableQuery { table, .. } => Err(CodegenError::not_supported(
-            format!("an aggregate or `nearest` of table `{}` runs on the interpreter for now; native code reads a query's rows. Use `corvid run --target interp`", table.name),
+            format!("`nearest` on table `{}` runs on the interpreter for now; native code does not store an `Embedding` yet. Use `corvid run --target interp`", table.name),
             expr.span,
         )),
         IrExprKind::MapLiteral { keys, values } if crate::native_string_map(&expr.ty) => {

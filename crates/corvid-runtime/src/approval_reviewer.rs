@@ -55,7 +55,20 @@ pub enum ReviewerRefusal {
     DecisionInterrupted { id: String, since_ms: u64 },
 }
 
+/// What a person is told when the approval store cannot be read or
+/// written. The cause goes to the server's log.
+pub const APPROVAL_STORE_FAILED: &str = "the approvals could not be read or saved; the server's log says why";
+
 impl ReviewerRefusal {
+    /// What the server's operator should see in the log, beside the
+    /// answer: the store's own error, when there is one.
+    pub fn log_detail(&self) -> Option<&str> {
+        match self {
+            Self::QueueFailed { detail } => Some(detail),
+            _ => None,
+        }
+    }
+
     /// The HTTP status the refusal is answered with.
     pub fn status(&self) -> u16 {
         match self {
@@ -74,7 +87,9 @@ impl ReviewerRefusal {
         match self {
             Self::NotFound { id } => serde_json::json!({ "error": "approval_not_found", "id": id }),
             Self::AlreadyDecided { id, status } => serde_json::json!({ "error": "approval_already_decided", "id": id, "status": status }),
-            Self::QueueFailed { detail } => serde_json::json!({ "error": "approval_queue_get_failed", "detail": detail }),
+            // The store's own error names paths and internals; it goes to
+            // the server's log (`log_detail`), never into the answer.
+            Self::QueueFailed { .. } => serde_json::json!({ "error": "approval_queue_get_failed", "detail": APPROVAL_STORE_FAILED }),
             Self::NoSignIn => serde_json::json!({ "error": "approval decisions require an authenticated reviewer" }),
             Self::Session(refusal) => refusal.public_json(),
             Self::NotAllowed(reason) => serde_json::json!({ "error": reason }),
@@ -179,5 +194,18 @@ mod tests {
             assert_eq!(refusal.status(), status, "{refusal:?}");
             assert_eq!(refusal.public_json(), body, "{refusal:?}");
         }
+    }
+
+    /// A failure of the approval store keeps its own words for the log:
+    /// they can name files and internals a caller must not see.
+    #[test]
+    fn a_store_failure_answers_without_the_stores_own_words() {
+        let inner = "unable to open database file: /srv/app/data/approvals.sqlite";
+        let refusal = ReviewerRefusal::QueueFailed { detail: inner.into() };
+        assert_eq!(refusal.status(), 500);
+        let answer = refusal.public_json().to_string();
+        assert!(!answer.contains("approvals.sqlite") && !answer.contains("unable to open"), "{answer}");
+        assert_eq!(refusal.public_json(), serde_json::json!({ "error": "approval_queue_get_failed", "detail": APPROVAL_STORE_FAILED }));
+        assert_eq!(refusal.log_detail(), Some(inner), "the operator still sees the cause");
     }
 }

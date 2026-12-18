@@ -3,7 +3,9 @@
 //! `descending` and `take`, run on the interpreter and as a built binary,
 //! each against its own database made by the same migration and filled
 //! with the same rows. Both build the database's filter with the
-//! runtime's one builder (`corvid_runtime::tables::DeclaredQuery`).
+//! runtime's one builder (`corvid_runtime::tables::DeclaredQuery`), and
+//! both answer an aggregate with its one implementation
+//! (`Runtime::answer_aggregate`).
 
 use corvid_driver::{compile_to_ir, compile_to_ir_with_config_at_path, native_ability, run_ir_with_runtime};
 use corvid_runtime::Runtime;
@@ -45,12 +47,12 @@ const EXPECTED: &str = "Beloved,Emma,Ulysses, | Dune, | Ulysses,Dune, | Ulysses,
 
 /// One tier's own database, made by the same migration and filled by the
 /// same seed, and the program that queries it.
-async fn seeded(database: &TestDatabase, dir: &std::path::Path) -> (corvid_ir::IrFile, std::path::PathBuf) {
+async fn seeded(database: &TestDatabase, dir: &std::path::Path, queries: &str) -> (corvid_ir::IrFile, std::path::PathBuf) {
     let seed = library(&database.settings(), SEED);
     database.create_tables(&seed).await;
     let seed_ir = compile_to_ir(&seed).unwrap_or_else(|d| panic!("seed: {d:#?}"));
     run_ir_with_runtime(&seed_ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("the rows are stored");
-    let program = library(&database.settings(), QUERIES);
+    let program = library(&database.settings(), queries);
     let path = dir.join("main.cor");
     std::fs::write(&path, &program).expect("write the program");
     let ir = compile_to_ir_with_config_at_path(&program, &path, None).unwrap_or_else(|d| panic!("queries: {d:#?}"));
@@ -78,7 +80,7 @@ async fn a_querys_rows_are_the_same_on_the_interpreter_and_built() {
     for interpreter_db in TestDatabase::every_engine().await {
         let label = interpreter_db.label();
         let dir = tempfile::tempdir().expect("tempdir");
-        let (ir, _) = seeded(&interpreter_db, dir.path()).await;
+        let (ir, _) = seeded(&interpreter_db, dir.path(), QUERIES).await;
         let interpreted = run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("queries on the interpreter");
         assert_eq!(interpreted, corvid_vm::Value::String(EXPECTED.into()), "the interpreter's answer on {label}");
         interpreter_db.finish().await;
@@ -86,7 +88,7 @@ async fn a_querys_rows_are_the_same_on_the_interpreter_and_built() {
     for native_db in TestDatabase::every_engine().await {
         let label = native_db.label();
         let dir = tempfile::tempdir().expect("tempdir");
-        let (ir, path) = seeded(&native_db, dir.path()).await;
+        let (ir, path) = seeded(&native_db, dir.path(), QUERIES).await;
         assert_eq!(built_answer(&ir, &path, &label), EXPECTED, "the built binary's answer on {label}");
         native_db.finish().await;
     }
@@ -117,6 +119,40 @@ async fn a_try_catches_a_failing_query_on_the_interpreter_and_built() {
         std::fs::write(&path, &source).expect("write the program");
         let ir = compile_to_ir_with_config_at_path(&source, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
         assert_eq!(built_answer(&ir, &path, &label), expected, "the built binary's answer on {label}");
+        native_db.finish().await;
+    }
+}
+
+/// Every ungrouped aggregate stage. A grouped stage answers a map, and
+/// native maps do not hold its keys in order yet; it is refused by name
+/// (`native_table_reads.rs`).
+const AGGREGATES: &str = "agent shown(value: Option<Int>) -> String:\n    return match value:\n        Some(n) -> n.to_string()\n        None -> \"none\"\n\n\
+agent money(value: Option<Decimal>) -> String:\n    return match value:\n        Some(d) -> d.to_string()\n        None -> \"none\"\n\n\
+agent ids(keys: List<Int>) -> String:\n    out = \"\"\n    for k in keys:\n        out = out + k.to_string() + \",\"\n    return out\n\n\
+agent main() -> String:\n    every = Book.all().count()\n    lent = Book.where(fn (b) -> b.lent).count()\n    \
+copies = Book.all().sum(fn (b) -> b.copies)\n    price = Book.all().sum(fn (b) -> b.price)\n    \
+cheapest = money(Book.all().min(fn (b) -> b.price))\n    dearest = money(Book.where(fn (b) -> b.copies < 5).max(fn (b) -> b.price))\n    \
+soonest = shown(Book.all().min(fn (b) -> b.due))\n    unmatched = shown(Book.where(fn (b) -> b.copies > 100).max(fn (b) -> b.copies))\n    \
+stocked = ids(Book.where(fn (b) -> b.copies > 0).keys())\n    \
+return every.to_string() + \" \" + lent.to_string() + \" | \" + copies.to_string() + \" \" + price.to_string() + \" | \" + cheapest + \" \" + dearest + \" \" + soonest + \" \" + unmatched + \" | \" + stocked\n";
+
+const AGGREGATED: &str = "4 2 | 11 37.74 | 4.50 9.99 3 none | 1,3,4,";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_ungrouped_aggregate_is_the_same_on_the_interpreter_and_built() {
+    for interpreter_db in TestDatabase::every_engine().await {
+        let label = interpreter_db.label();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (ir, _) = seeded(&interpreter_db, dir.path(), AGGREGATES).await;
+        let interpreted = run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("aggregates on the interpreter");
+        assert_eq!(interpreted, corvid_vm::Value::String(AGGREGATED.into()), "the interpreter's answer on {label}");
+        interpreter_db.finish().await;
+    }
+    for native_db in TestDatabase::every_engine().await {
+        let label = native_db.label();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (ir, path) = seeded(&native_db, dir.path(), AGGREGATES).await;
+        assert_eq!(built_answer(&ir, &path, &label), AGGREGATED, "the built binary's answer on {label}");
         native_db.finish().await;
     }
 }

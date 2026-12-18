@@ -1694,7 +1694,7 @@ impl<'ir> Interpreter<'ir> {
                     }
                 }
                 match aggregate {
-                    Some(aggregate) => self.eval_table_aggregate(table, filter.as_ref(), aggregate, operands, expr.span).await,
+                    Some(aggregate) => self.eval_table_aggregate(table, filter.as_ref(), aggregate, operands, &expr.ty, expr.span).await,
                     None => {
                         let ranked_by = nearest.as_ref().map(|nearest| nearest.column.as_str());
                         self.eval_table_query(table, filter.as_ref(), order.as_deref(), *descending, ranked_by, operands, expr.span).await

@@ -77,9 +77,10 @@ pub(super) fn lower_table_op(
     call_table(builder, entry, number, None, &args, table, &added_fields, expr, checked, current_return_ty, env, func_ids_by_def, module, runtime)
 }
 
-/// `Book.where(...).order_by(...).take(n)`: the query's rows, through
-/// `corvid_table_query`. Aggregates and `nearest` are refused before
-/// lowering, by name (`native_ability.rs`).
+/// `Book.where(...).order_by(...).take(n)`: the query's rows, or its
+/// aggregate stage's value, through `corvid_table_query`. `nearest`, and a
+/// grouped stage over a `String` key, are refused before lowering, by name
+/// (`native_ability.rs`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_table_query(
     builder: &mut FunctionBuilder,
@@ -88,6 +89,7 @@ pub(super) fn lower_table_query(
     order: Option<&str>,
     descending: bool,
     take: &Option<Box<IrExpr>>,
+    aggregate: Option<&corvid_ir::IrQueryAggregate>,
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
@@ -98,7 +100,7 @@ pub(super) fn lower_table_query(
     let checked = runtime.outage_checked.replace(false);
     let number = table_number(runtime, table, &format!("a query of `{}` reads a table", table.name), expr.span)?;
     let records = |table: &corvid_ir::IrTable| runtime.ir_types.get(&table.def_id);
-    let declared = corvid_runtime::tables::DeclaredQuery::from_ir(filter.as_ref(), order, descending, take.is_some(), &records)
+    let declared = corvid_runtime::tables::DeclaredQuery::from_ir(filter.as_ref(), order, descending, take.is_some(), aggregate, &records)
         .map_err(|why| CodegenError::cranelift(format!("{why}; internal compiler error"), expr.span))?;
     let declared = serde_json::to_string(&declared).expect("a declared query is written as JSON");
     let query = super::expr::lower_string_literal(builder, module, runtime, &declared, expr.span)?;

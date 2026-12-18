@@ -21,6 +21,18 @@ use super::{
 
 pub(super) use corvid_runtime::approval_reviewer::APPROVALS_DECIDE_PERMISSION;
 
+/// The answer when the approval store fails: `code` and a fixed sentence,
+/// with `extra` fields beside them. The store's own error, which can name
+/// files and internals, goes to the server's log, as a route's does.
+fn store_failure(route: &str, code: &'static str, error: &dyn std::fmt::Display, extra: serde_json::Value) -> Response {
+    super::public_failure::log_internal_failure(route, code, &error.to_string());
+    let mut body = serde_json::json!({ "error": code, "detail": corvid_runtime::approval_reviewer::APPROVAL_STORE_FAILED });
+    if let (Some(body), serde_json::Value::Object(extra)) = (body.as_object_mut(), extra) {
+        body.extend(extra);
+    }
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
+}
+
 /// The verified reviewer of approval `id` and its still-pending record, or
 /// the answer to a caller who may not decide it. The decision and every
 /// answer are `corvid_runtime::approval_reviewer`'s; this reads the
@@ -46,6 +58,9 @@ fn enforce_approval_reviewer(
     };
     let trace = format!("approval-authz-{}", crate::serve_auth::pkce::random_token());
     reviewer_of(&state.approval_queue, sign_in, id, method.as_str(), credentials, &trace, epoch_ms()).map_err(|refusal| {
+        if let Some(cause) = refusal.log_detail() {
+            super::public_failure::log_internal_failure(&format!("{} /__approvals/{id}", method.as_str()), "approval_queue_get_failed", cause);
+        }
         let status = StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::FORBIDDEN);
         (status, [(axum::http::header::CONTENT_TYPE, "application/json")], refusal.public_json().to_string()).into_response()
     })
@@ -141,14 +156,7 @@ pub(super) async fn list_approvals(
                 .collect();
             (StatusCode::OK, Json(serde_json::json!({ "approvals": entries }))).into_response()
         }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({
-                "error": "approval_queue_list_failed",
-                "detail": e.to_string(),
-            })),
-        )
-            .into_response(),
+        Err(e) => store_failure("GET /__approvals", "approval_queue_list_failed", &e, serde_json::json!({})),
     }
 }
 
@@ -330,11 +338,7 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             let actor = reviewer_context(&reviewer, &record);
             let reason = corvid_runtime::approval_queue::NOT_NEEDED_REASON;
             if let Err(e) = decision.deny_after_running(&actor, reason) {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({ "error": "approval_transition_failed", "detail": e.to_string(), "handler_outcome": "succeeded" })),
-                )
-                    .into_response();
+                return store_failure(&format!("POST /__approvals/{id}/approve"), "approval_transition_failed", &e, serde_json::json!({ "handler_outcome": "succeeded" }));
             }
             state.held_requests.remove(&id);
             activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
@@ -365,15 +369,7 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
                 // The decision is not given back: the approval stays
                 // begun, reads as interrupted, and only a denial closes
                 // it, so the request cannot run a second time.
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({
-                        "error": "approval_transition_failed",
-                        "detail": e.to_string(),
-                        "handler_outcome": "succeeded",
-                    })),
-                )
-                    .into_response();
+                return store_failure(&format!("POST /__approvals/{id}/approve"), "approval_transition_failed", &e, serde_json::json!({ "handler_outcome": "succeeded" }));
             }
             state.held_requests.remove(&id);
             activity_log::reviewed(&state, &id, &reviewer.id, true);
@@ -493,14 +489,7 @@ async fn deny_decision(state: Arc<ServeState>, id: String, headers: axum::http::
         Err(cannot) => return refused(cannot.refusal(&id)),
     };
     if let Err(e) = denied {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({
-                "error": "approval_transition_failed",
-                "detail": e.to_string(),
-            })),
-        )
-            .into_response();
+        return store_failure(&format!("POST /__approvals/{id}/deny"), "approval_transition_failed", &e, serde_json::json!({}));
     }
 
     // Drop the pending invocation; it will never re-execute.
@@ -646,14 +635,7 @@ pub(super) async fn get_approval(
             Json(serde_json::json!({ "error": "approval_not_found", "id": id })),
         )
             .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({
-                "error": "approval_queue_get_failed",
-                "detail": e.to_string(),
-            })),
-        )
-            .into_response(),
+        Err(e) => store_failure(&format!("GET /__approvals/{id}"), "approval_queue_get_failed", &e, serde_json::json!({})),
     }
 }
 
@@ -671,4 +653,28 @@ pub(super) fn held_entry_point(state: &ServeState, agent: &str) -> Option<(corvi
         .flat_map(|server| server.routes.iter())
         .find(|route| route.handler_agent == agent)
         .and_then(|route| route.policy.clone().map(|policy| (policy, route.path.clone())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A failure of the approval store is answered with its code and a
+    /// fixed sentence, never the store's own words, which can name files.
+    #[tokio::test]
+    async fn a_store_failure_keeps_its_cause_out_of_the_answer() {
+        let cause = "disk I/O error at /srv/app/data/approvals.sqlite";
+        let answer = store_failure("POST /__approvals/apr-1/deny", "approval_transition_failed", &cause, serde_json::json!({ "handler_outcome": "succeeded" }));
+        assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = axum::body::to_bytes(answer.into_body(), 1 << 16).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "error": "approval_transition_failed",
+                "detail": corvid_runtime::approval_reviewer::APPROVAL_STORE_FAILED,
+                "handler_outcome": "succeeded",
+            })
+        );
+    }
 }

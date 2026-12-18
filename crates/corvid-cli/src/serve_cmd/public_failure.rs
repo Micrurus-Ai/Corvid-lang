@@ -9,5 +9,11 @@ pub(super) use corvid_driver::public_failure::{public_failure, unencodable_item,
 /// Write the full error to the server's standard error, tagged with the
 /// route, so the operator sees what the public answer leaves out.
 pub(super) fn log_failure(route: &str, failure: &PublicFailure, full: &str) {
-    eprintln!("corvid serve: {route} failed ({}): {full}", failure.error);
+    log_internal_failure(route, failure.error, full);
+}
+
+/// The one line the operator sees for a failure whose full text the
+/// answer leaves out: what failed, its public code, and the cause.
+pub(super) fn log_internal_failure(route: &str, code: &str, full: &str) {
+    eprintln!("corvid serve: {route} failed ({code}): {full}");
 }
