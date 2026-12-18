@@ -34,6 +34,7 @@ pub mod activity;
 pub mod activity_feed;
 pub mod browser_answers;
 pub mod browser_forms;
+pub mod page_forms;
 pub mod page_icon;
 pub mod page_look;
 pub mod readable_label;

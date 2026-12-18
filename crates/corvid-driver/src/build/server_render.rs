@@ -80,7 +80,32 @@ tokio-stream = "0.1"
     )
 }
 
-pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool, checks_tables: bool) -> String {
+pub(super) fn render_axum_server_source(
+    handler_path: &Path,
+    routes: &[corvid_codegen_cl::route_runner::RunnerRoute],
+    signs_in: bool,
+    checks_tables: bool,
+    forms_script: &str,
+) -> String {
+    // The script that sends a page's forms: the bytes `corvid serve` sends
+    // (`crate::forms_script`), at the same address, with the tag a page
+    // loads it by, which the route runner attaches by the same rule.
+    let forms_script_path = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_PATH);
+    let forms_script_tag_env = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_TAG_ENV);
+    let forms_script_tag = format!("{:?}", corvid_runtime::page_forms::script_tag(corvid_runtime::page_forms::FORMS_SCRIPT_NAME, forms_script.as_bytes()));
+    let forms_script = format!("{forms_script:?}");
+    // The modules the forms script imports, served beside it: a browser
+    // fails the whole script when one is missing.
+    let forms_imports_routes: String = corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS
+        .iter()
+        .map(|(name, module)| {
+            format!(
+                "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {:?}).into_response() }}))",
+                format!("/target/wasm/{name}"),
+                module
+            )
+        })
+        .collect();
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
     // Whether the program answers `/favicon.ico` itself.
     let declares_favicon = routes
@@ -202,6 +227,13 @@ const LOOK_CSS: &str = {look_css};
 const ICON_PATH: &str = {icon_path};
 const ICON_SVG: &str = {icon_svg};
 const ICON_TYPE: &str = {icon_type};
+// The script that sends a page's forms (`corvid_runtime::page_forms`): where
+// it is served, its bytes, and the tag the route runner attaches, passed in
+// the variable it reads.
+const FORMS_SCRIPT_PATH: &str = {forms_script_path};
+const FORMS_SCRIPT: &str = {forms_script};
+const FORMS_SCRIPT_TAG_ENV: &str = {forms_script_tag_env};
+const FORMS_SCRIPT_TAG: &str = {forms_script_tag};
 // What every answer of the person's activity feed is sent with.
 const FEED_CACHE_CONTROL: &str = {feed_cache_control};
 // A failure's public answer is a fixed sentence (the mapping in
@@ -301,7 +333,8 @@ async fn main() -> std::io::Result<()> {{
         .route("/metrics", get(metrics))
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
-        .route(ICON_PATH, get(page_icon)){favicon_route}
+        .route(ICON_PATH, get(page_icon))
+        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{favicon_route}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -327,6 +360,11 @@ async fn page_look() -> Response {{
 /// The app's icon, which every page links unless it names its own.
 async fn page_icon() -> Response {{
     ([(axum::http::header::CONTENT_TYPE, ICON_TYPE), (axum::http::header::CACHE_CONTROL, "no-cache")], ICON_SVG).into_response()
+}}
+
+/// The script that sends a page's forms, which a page with a form loads.
+async fn forms_script() -> Response {{
+    ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FORMS_SCRIPT).into_response()
 }}
 
 /// The action a request called, and whether its answer is a declared error
@@ -1020,7 +1058,8 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         .stdin(if body.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }})
         .env("CORVID_ROUTE", index.to_string())
         .env("CORVID_ROUTE_PATH", segments)
-        .env("CORVID_ROUTE_QUERY", query);
+        .env("CORVID_ROUTE_QUERY", query)
+        .env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG);
     let mut child = match command.spawn() {{
         Ok(child) => child,
         Err(err) => {{
@@ -1588,7 +1627,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let mut body = None;
     match run {{
         Run::Route((index, segments, query, given)) => {{
-            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query);
+            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG);
             command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
             body = given;
         }}

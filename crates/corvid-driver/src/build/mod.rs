@@ -595,7 +595,16 @@ pub fn build_server_to_disk(
     let signs_in = !native.server_routes.is_empty() && crate::declared_identity(&native.source).is_some();
     // A program with routes and tables has its runner check the tables
     // before the server listens, as `corvid serve` does.
-    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in, native.checks_tables))?;
+    // The script that sends a page's forms, written from the program's
+    // contract as `corvid serve` writes it, so both send the same bytes.
+    let config = load_corvid_config_for(source_path);
+    let forms_script = match crate::compile_to_application_contract_with_config(&native.source, &source_path.display().to_string(), "", config.as_ref()) {
+        Ok(contract) => crate::forms_script::forms_script_for(&contract),
+        Err(diagnostics) => {
+            return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics });
+        }
+    };
+    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in, native.checks_tables, &forms_script))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

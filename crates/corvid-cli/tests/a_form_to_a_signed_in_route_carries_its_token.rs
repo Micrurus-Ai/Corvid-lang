@@ -147,3 +147,47 @@ fn a_form_to_a_signed_in_route_is_accepted_with_its_token_and_refused_without() 
     assert_eq!(open.0, 200, "{}", open.1);
     assert!(open.1.contains("Open: hello"), "{}", open.1);
 }
+
+const FRAGMENT: &str = r#"identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("desk")
+    roles:
+        helper: "tickets.use"
+
+traces: none
+
+action close_ticket(id: Int) -> String requires permission("tickets.use"):
+    return "closed " + id.to_string()
+
+server desk:
+    route GET "/" -> html:
+        return "<main><h1>Ticket 1</h1>" + button_for(close_ticket, 1, "Close") + "</main>"
+"#;
+
+/// A page that is a fragment, with no `</body>`, got no page script, so
+/// its form's token field stayed empty and a signed-in person could never
+/// send it (#916). The script is now at the fragment's end.
+#[test]
+fn a_form_in_a_page_that_is_a_fragment_gets_the_script_that_sends_its_token() {
+    let home = tempfile::tempdir().unwrap();
+    let project: &Path = home.path();
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src/main.cor"), FRAGMENT).unwrap();
+    std::fs::write(project.join("corvid.toml"), "name = \"desk\"\nversion = \"0.1.0\"\n").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.current_dir(project).args(["serve", "--dev-sign-in", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    for key in ["CORVID_OAUTH_GOOGLE_CLIENT_ID", "CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "CORVID_PUBLIC_URL"] {
+        command.env_remove(key);
+    }
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+    let (_, _, page) = serve_support::request(port, "GET", "/", "", &[("Accept".to_string(), BROWSER.to_string())]).expect("the page answers");
+    let page = text(page);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(page.starts_with("<main><h1>Ticket 1</h1><form method=\"POST\" action=\"/actions/close_ticket\""), "{page}");
+    // The script that fills the token is at the end of the fragment.
+    assert!(page.contains("</main><script type=\"module\" data-corvid-ui") && page.ends_with("/target/wasm/action-forms.js\"></script>"), "{page}");
+}
