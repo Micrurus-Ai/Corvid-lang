@@ -182,7 +182,8 @@ fn build_native_entry(
             } else {
                 crate::native_ability::native_refusal(judged, tools_supplied)
             };
-            if let Err(reason) = refusal.map_err(|refusal| refusal.describe(judged, &source)) {
+            // The message says where, and the diagnostic points there.
+            if let Err((reason, place)) = refusal.map_err(|refusal| (refusal.describe(judged, &source), refusal.place_in(judged, &source))) {
                 return Ok(NativeBuildOutput {
                     source,
                     output_path: None,
@@ -190,7 +191,7 @@ fn build_native_entry(
                     checks_tables: false,
                     diagnostics: vec![Diagnostic {
                         origin: None,
-                        span: corvid_ast::Span::new(0, 0),
+                        span: place.unwrap_or(corvid_ast::Span::new(0, 0)),
                         message: format!("`{}` cannot be built as native code yet: {reason}", source_path.display()),
                         hint: Some(
                             "run it with `corvid run`, serve it with `corvid serve`, or package it with `corvid build --target web`".into(),

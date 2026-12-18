@@ -71,7 +71,7 @@ fn a_query_and_its_aggregates_run_natively_and_a_group_whose_key_native_maps_hol
     assert_eq!(ability(&notes("", "    text: String\n", grouped)), Ok(()));
     let by_truth = "agent main() -> Map<Bool, Int>:\n    return Note.all().count_by(fn (n) -> n.done)\n";
     let refused = ability(&notes("", "    text: String\n    done: Bool\n", by_truth)).unwrap_err();
-    assert!(refused.contains("native maps require String, Decimal, time, currency, locale or Bytes keys"), "a key native maps do not hold is refused by name: {refused}");
+    assert!(refused.contains("a `Map<Bool, Int>` has `Bool` keys, and a built program's map keys are"), "a key native maps do not hold is refused by name: {refused}");
 }
 
 

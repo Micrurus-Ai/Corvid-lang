@@ -4,27 +4,84 @@
 /// refused here by name, never degraded.
 pub const NATIVE_TENSOR_REQUIREMENTS: &str = "this local model call, transcript `Segment`s and embeddings run on the interpreter; native calls of tokenizers, speech, embedding, reranking and language models are planned";
 
-pub const NATIVE_MAP_REQUIREMENTS: &str = "native maps require String, Decimal, time, currency, locale or Bytes keys and Int, String, text-held scalar, record, List or Option values of supported types";
-
 /// Whether native code holds a map of type `ty`: its keys are one text
 /// slot (a `String`, or a value held as canonical text, which the map finds
 /// by value through the type's own comparison, so `1.0` and `1.00` are one
 /// `Decimal` key), and its values are of a supported kind (B3).
 pub fn native_string_map(ty: &corvid_types::Type) -> bool {
+    matches!(ty, corvid_types::Type::Map(key, value) if held_key(key) && held_value(value))
+}
+
+fn held_key(ty: &corvid_types::Type) -> bool {
+    corvid_abi::equality::EqualityLayout::of_text_slot(crate::text_scalar::scalar_of(ty)).is_some()
+}
+
+fn held_value(ty: &corvid_types::Type) -> bool {
     use corvid_types::Type;
-    fn supported_value(ty: &Type) -> bool {
-        match ty {
-            // An imported record is the record it names by the time it is
-            // lowered (`imported_record`).
-            Type::String | Type::Int | Type::Struct(_) | Type::ImportedStruct(_) => true,
-            text if crate::text_scalar::is_text_scalar(text) => true,
-            Type::Option(inner) | Type::List(inner) => supported_value(inner),
-            _ => false,
-        }
+    match ty {
+        // An imported record is the record it names by the time it is
+        // lowered (`imported_record`).
+        Type::String | Type::Int | Type::Struct(_) | Type::ImportedStruct(_) => true,
+        text if crate::text_scalar::is_text_scalar(text) => true,
+        Type::Option(inner) | Type::List(inner) => held_value(inner),
+        _ => false,
     }
-    matches!(ty, Type::Map(key, value)
-        if corvid_abi::equality::EqualityLayout::of_text_slot(crate::text_scalar::scalar_of(key)).is_some()
-            && supported_value(value))
+}
+
+/// Why native code does not hold the map `ty`, in the words a program is
+/// written in: the map's type, whether its keys or its values are the part
+/// not held, and the kinds that are. `name` names a type as the program
+/// writes it. The kinds listed are read from the same rules
+/// [`native_string_map`] applies, so the message cannot drift from them.
+pub fn native_map_refusal(ty: &corvid_types::Type, name: &dyn Fn(&corvid_types::Type) -> String) -> String {
+    use corvid_types::Type;
+    let plain = [
+        Type::String, Type::Int, Type::Bool, Type::Float, Type::Decimal, Type::Duration, Type::Instant,
+        Type::TimeZone, Type::ZonedTime, Type::Currency, Type::Locale, Type::Bytes,
+    ];
+    let listed = |held: fn(&Type) -> bool| -> Vec<String> {
+        plain.iter().filter(|ty| held(ty)).map(|ty| format!("`{}`", ty.display_name())).collect()
+    };
+    let either = |names: Vec<String>| match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    let Type::Map(key, value) = ty else {
+        return format!("a built program does not hold a `{}`", name(ty));
+    };
+    let (part, kinds) = if !held_key(key) {
+        (format!("has `{}` keys", name(key)), format!("a built program's map keys are {}", either(listed(held_key))))
+    } else {
+        let mut kinds = listed(held_value);
+        kinds.push("a record".to_string());
+        (format!("has `{}` values", name(value)), format!("a built program's map values are {}, or a `List` or `Option` of one", either(kinds)))
+    };
+    format!("a `{}` {part}, and {kinds}", name(ty))
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::native_map_refusal;
+    use corvid_types::Type;
+
+    fn said(ty: &Type) -> String {
+        native_map_refusal(ty, &|ty| ty.display_name())
+    }
+
+    #[test]
+    fn a_refusal_names_the_map_the_part_not_held_and_what_is_held() {
+        let by_bool = Type::Map(Box::new(Type::Bool), Box::new(Type::Int));
+        assert_eq!(
+            said(&by_bool),
+            "a `Map<Bool, Int>` has `Bool` keys, and a built program's map keys are `String`, `Decimal`, `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale` or `Bytes`"
+        );
+        let of_floats = Type::Map(Box::new(Type::String), Box::new(Type::Float));
+        assert_eq!(
+            said(&of_floats),
+            "a `Map<String, Float>` has `Float` values, and a built program's map values are `String`, `Int`, `Decimal`, `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale`, `Bytes` or a record, or a `List` or `Option` of one"
+        );
+    }
 }
 
 /// A read out of a map whose answer is grounded (native grounded option
