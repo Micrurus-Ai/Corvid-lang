@@ -53,3 +53,24 @@ fn a_relative_import_with_no_file_says_the_program_needs_its_file() {
     let ir_errors = compile_to_ir(USES_A_FILE_BESIDE_IT).err().expect("a relative import with no file is refused");
     assert!(ir_errors.iter().any(|d| d.code == "E0343"), "{:#?}", ir_errors.iter().map(|d| &d.message).collect::<Vec<_>>());
 }
+
+/// The descriptor of a program's AI-safety surface is checked from a
+/// string too, and reads the standard library as `compile` does.
+#[test]
+fn a_standard_library_import_gives_a_descriptor_with_no_file() {
+    // The descriptor lists what a host can call: an exported agent.
+    let source = format!("{USES_THE_STANDARD_LIBRARY}\npub extern \"c\"\nagent double(n: Int) -> Int:\n    return n * 2\n");
+    let abi = corvid_driver::compile_to_abi_with_config(&source, "app.cor", "2026-12-18T00:00:00Z", None)
+        .unwrap_or_else(|diagnostics| panic!("{:#?}", diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()));
+    assert!(abi.agents.iter().any(|agent| agent.name == "double"), "the exported agent is described");
+}
+
+/// A file of a revision that imports the standard library keeps its agents
+/// in the effect diff's snapshot; it was dropped, as if it did not compile.
+#[test]
+fn a_file_that_imports_the_standard_library_is_in_the_effect_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.cor"), USES_THE_STANDARD_LIBRARY).unwrap();
+    let snapshot = corvid_driver::snapshot_revision(dir.path()).unwrap();
+    assert!(snapshot.agents.contains_key("greeting"), "{:?}", snapshot.agents.keys().collect::<Vec<_>>());
+}

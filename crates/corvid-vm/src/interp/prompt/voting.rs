@@ -35,7 +35,7 @@ impl<'ir> Interpreter<'ir> {
                 .await?;
             if let StepAction::Override(val) = action {
                 let value =
-                    super::from_model_json(val, &prompt.return_ty, &self.types_by_id).map_err(|e| {
+                    self.whole_answer_value(&prompt.return_ty, val).map_err(|e| {
                         InterpError::new(
                             InterpErrorKind::Marshal(format!(
                                 "prompt `{callee_name}` override: {e}"
@@ -48,7 +48,7 @@ impl<'ir> Interpreter<'ir> {
                         prompt, &value,
                     ),
                     tokens: super::super::effect_compose::estimate_tokens(
-                        &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
+                        &self.answer_model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
                     cost: prompt.effect_cost,
                     value,
@@ -147,7 +147,7 @@ impl<'ir> Interpreter<'ir> {
         // both tiers vote on and record the same texts.
         let mut results: Vec<String> = Vec::with_capacity(member_results.len());
         for (_, result) in &member_results {
-            results.push(match self.model_json(&result.value, &prompt.return_ty, span)? {
+            results.push(match self.answer_model_json(&result.value, &prompt.return_ty, span)? {
                 serde_json::Value::String(text) => text,
                 other => other.to_string(),
             });
@@ -246,7 +246,7 @@ impl<'ir> Interpreter<'ir> {
             let action = self
                 .maybe_yield(StepEvent::AfterPromptCall {
                     prompt_name: callee_name.to_string(),
-                    result: self.model_json(&winner_value, &prompt.return_ty, span)?,
+                    result: self.recorded_answer_json(&winner_value, &prompt.return_ty, span)?,
                     result_confidence: final_confidence,
                     elapsed_ms: ensemble_start.elapsed().as_millis() as u64,
                     span,
@@ -254,7 +254,7 @@ impl<'ir> Interpreter<'ir> {
                 .await?;
             if let StepAction::Override(val) = action {
                 let value =
-                    super::from_model_json(val, &prompt.return_ty, &self.types_by_id).map_err(|e| {
+                    self.whole_answer_value(&prompt.return_ty, val).map_err(|e| {
                         InterpError::new(
                             InterpErrorKind::Marshal(format!(
                                 "prompt `{callee_name}` override: {e}"
@@ -267,7 +267,7 @@ impl<'ir> Interpreter<'ir> {
                         prompt, &value,
                     ),
                     tokens: super::super::effect_compose::estimate_tokens(
-                        &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
+                        &self.answer_model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
                     cost: total_cost,
                     value,

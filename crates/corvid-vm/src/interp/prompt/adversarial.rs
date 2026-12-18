@@ -34,7 +34,7 @@ impl<'ir> Interpreter<'ir> {
                 .await?;
             if let StepAction::Override(val) = action {
                 let value =
-                    super::from_model_json(val, &prompt.return_ty, &self.types_by_id).map_err(|e| {
+                    self.whole_answer_value(&prompt.return_ty, val).map_err(|e| {
                         InterpError::new(
                             InterpErrorKind::Marshal(format!(
                                 "prompt `{callee_name}` override: {e}"
@@ -47,7 +47,7 @@ impl<'ir> Interpreter<'ir> {
                         prompt, &value,
                     ),
                     tokens: super::super::effect_compose::estimate_tokens(
-                        &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
+                        &self.answer_model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
                     cost: prompt.effect_cost,
                     value,
@@ -84,9 +84,9 @@ impl<'ir> Interpreter<'ir> {
             self.charge_cost(verdict.cost, span)?;
         }
 
-        let proposed_json = self.model_json(&proposed.value, &proposer.return_ty, span)?;
-        let challenge_json = self.model_json(&challenge.value, &challenger.return_ty, span)?;
-        let verdict_json = self.model_json(&verdict.value, &adjudicator.return_ty, span)?;
+        let proposed_json = self.answer_model_json(&proposed.value, &proposer.return_ty, span)?;
+        let challenge_json = self.answer_model_json(&challenge.value, &challenger.return_ty, span)?;
+        let verdict_json = self.answer_model_json(&verdict.value, &adjudicator.return_ty, span)?;
         // The verdict is read and recorded by the runtime, which native
         // code calls too.
         self.runtime
@@ -97,7 +97,7 @@ impl<'ir> Interpreter<'ir> {
             let action = self
                 .maybe_yield(StepEvent::AfterPromptCall {
                     prompt_name: callee_name.to_string(),
-                    result: verdict_json.clone(),
+                    result: self.recorded_answer_json(&verdict.value, &prompt.return_ty, span)?,
                     result_confidence: proposed
                         .confidence
                         .min(challenge.confidence)
@@ -108,7 +108,7 @@ impl<'ir> Interpreter<'ir> {
                 .await?;
             if let StepAction::Override(val) = action {
                 let value =
-                    super::from_model_json(val, &prompt.return_ty, &self.types_by_id).map_err(|e| {
+                    self.whole_answer_value(&prompt.return_ty, val).map_err(|e| {
                         InterpError::new(
                             InterpErrorKind::Marshal(format!(
                                 "prompt `{callee_name}` override: {e}"
@@ -121,7 +121,7 @@ impl<'ir> Interpreter<'ir> {
                         prompt, &value,
                     ),
                     tokens: super::super::effect_compose::estimate_tokens(
-                        &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
+                        &self.answer_model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
                     cost: super::super::add_spend(super::super::add_spend(proposed.cost, challenge.cost, span)?, verdict.cost, span)?,
                     value,
