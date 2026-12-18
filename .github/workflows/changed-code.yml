@@ -12,13 +12,23 @@ name: changed code
 # README is built into the corvid binary.
 #
 # What still runs for documentation alone, because it reads documentation:
-# the workspace tests (they compile the examples in every page and hold
-# the generated references), the signed-artifact launch gates (claims and
+# the workspace tests but their native shard (they compile the examples
+# in every page and hold the generated references; the native shard reads
+# no documentation and passes at once), the signed-artifact launch gates (claims and
 # core-semantics.md) and the effect-system gates (docs/internals/effect-spec).
 #
 # A draft pull request answers code=false on purpose: it cannot be merged,
 # so it does not take runners from pull requests that can. Marking it
 # ready runs its workflows again (`ready_for_review`), in full.
+#
+# It also answers long_checks: 'false' for every pull request, 'true' for
+# everything else. The long checks (local models, ONNX Runtime, llama.cpp,
+# tables on PostgreSQL, the Windows record/replay guard, platform parity,
+# the demo gates, deploy manifests and the bit-identical rebuild) run in
+# the merge queue, on main and nightly, not on each push to a pull request.
+# Main requires them, so on a pull request they skip, which GitHub counts
+# as passed, and the merge queue runs them in full before anything reaches
+# main: a pull request whose long check fails is taken out of the queue.
 #
 # Otherwise it can only ever answer "run everything" by mistake, never "skip":
 #   - a push to main, a manual run and any event that is not a pull
@@ -37,6 +47,9 @@ on:
       dependencies:
         description: "'false' when the pull request changes no file the dependency advisories read, otherwise 'true'"
         value: ${{ jobs.decide.outputs.dependencies }}
+      long_checks:
+        description: "'false' on a pull request, whose long checks run in the merge queue; otherwise 'true'"
+        value: ${{ jobs.decide.outputs.long_checks }}
 
 # No permissions block here: a called workflow may not ask for more than its
 # caller has, and listing a public pull request's files needs nothing more.
@@ -48,6 +61,7 @@ jobs:
     outputs:
       code: ${{ steps.decide.outputs.code }}
       dependencies: ${{ steps.decide.outputs.dependencies }}
+      long_checks: ${{ steps.decide.outputs.long_checks }}
     steps:
       - id: decide
         env:
@@ -58,6 +72,10 @@ jobs:
         run: |
           code=true
           dependencies=true
+          long_checks=true
+          if [ "$EVENT" = "pull_request" ]; then
+            long_checks=false
+          fi
           if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
             echo "a draft: the code jobs wait until it is marked ready"
             code=false
@@ -81,6 +99,7 @@ jobs:
               echo "the pull request's files could not be listed; running everything"
             fi
           fi
-          echo "code=$code dependencies=$dependencies"
+          echo "code=$code dependencies=$dependencies long_checks=$long_checks"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "dependencies=$dependencies" >> "$GITHUB_OUTPUT"
+          echo "long_checks=$long_checks" >> "$GITHUB_OUTPUT"

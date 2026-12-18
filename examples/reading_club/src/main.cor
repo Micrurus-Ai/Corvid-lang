@@ -1,0 +1,50 @@
+import "std:ui" as ui
+import "std:ui" use View
+
+identity club:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("club")
+    roles:
+        member: "books.nominate"
+
+database library:
+    engine: sqlite
+    location: "club.sqlite"
+
+choice Book:
+    Dracula
+    Emma
+
+type Pick:
+    book: Book
+
+table Nomination:
+    key id: Int numbered
+    title: String
+    question: String
+
+prompt discuss(title: String) -> String:
+    "Ask a book club one question about {title}."
+
+action nominate(pick: Pick) -> Nomination requires permission("books.nominate"):
+    assistants: allow "Nominate a book for the club and suggest a discussion question."
+    title = match pick.book:
+        Dracula -> "Dracula"
+        Emma -> "Emma"
+    question = discuss(title)
+    return Nomination.add(title, question)
+
+agent reading_list() -> String:
+    parts = [ui.h1("Reading club"), ui.text("Which book should we read next?"), View(form_for(nominate, "Nominate"))]
+    for entry in Nomination.all().order_by(row -> row.id):
+        parts.append(ui.h2(entry.title))
+        parts.append(ui.text(entry.question))
+    return ui.page("Reading club", parts)
+
+traces: none
+
+server reading_club:
+    route GET "/" -> html requires permission("books.nominate"):
+        return reading_list()

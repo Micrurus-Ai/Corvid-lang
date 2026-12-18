@@ -34,6 +34,7 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
     ("E0339", "model import", "An imported model file could not be opened: it is missing, not a model Corvid reads, invalid, or its backend was not built into this corvid."),
     ("E0340", "model import", "An imported model file does not match its pinned `hash:sha256:`."),
     ("E0341", "model declaration", "Two files of the program declare different models under one name; a model is known by its name across the program."),
+    ("E0343", "ModuleLoadError::ImportNeedsAFile", "A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file."),
     ("E0650", "table schema", "Two modules of the program declare a table with the same name."),
     ("E0651", "table schema", "A table's indexes cannot be derived from its keys, unique rules and queries."),
     ("E0652", "table schema", "A `searched approximately` column's approximate index cannot be named within Postgres's identifier limit."),
@@ -202,25 +203,10 @@ mod tests {
         }
     }
 
-    /// A meaning is read by a user in the error reference, so it names no
-    /// piece of the project's own work: forty read "(slice 45k)",
-    /// "B09 P2 —" or "(B51)" until 2026-12-15 (market readiness item 99).
-    #[test]
-    fn no_meaning_names_an_internal_task() {
-        let followed_by_a_digit = |text: &str, word: &str| text.match_indices(word).any(|(at, _)| text[at + word.len()..].starts_with(|c: char| c.is_ascii_digit()));
-        let task_code = |text: &str| {
-            let bytes = text.as_bytes();
-            (0..bytes.len().saturating_sub(2)).any(|at| bytes[at] == b'B' && (at == 0 || !bytes[at - 1].is_ascii_alphanumeric()) && bytes[at + 1].is_ascii_digit() && bytes[at + 2].is_ascii_digit())
-        };
-        for (code, entry) in entries() {
-            let meaning = &entry.meaning;
-            assert!(
-                !followed_by_a_digit(meaning, "slice ") && !followed_by_a_digit(meaning, "Phase ") && !task_code(meaning),
-                "{code} ({}) names an internal task in what it means: {meaning}",
-                entry.kind
-            );
-        }
-    }
+    // That no meaning names a piece of the project's own work is held by
+    // `corvid-cli/tests/messages_name_no_internal_tasks.rs`, which reads
+    // the committed reference this module writes with the one check every
+    // message is held to.
 
     /// Every code the driver and its startup checks write literally is in
     /// the table above, and the table names no code nothing writes.

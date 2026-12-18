@@ -78,7 +78,7 @@ pub fn compile_program_at_path(
             .cloned()
             .map(Diagnostic::from),
     );
-    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -109,13 +109,20 @@ pub fn compile_to_ir_with_config(
         }
     };
     let (file, parse_errs) = parse_file(&tokens);
+    // A program that imports Corvid modules compiles as a file does, at a
+    // path that names no file: `std:` imports resolve from the standard
+    // library bundled with the compiler, and a relative import says it
+    // needs the program's file.
+    if super::has_corvid_imports(&file) {
+        return compile_to_ir_with_config_at_path(source, crate::modules::no_file(), config);
+    }
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let syntax_errors = diagnostics.len();
     let resolved = resolve(&file);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let checked = typecheck_with_config(&file, &resolved, config);
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
-    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }

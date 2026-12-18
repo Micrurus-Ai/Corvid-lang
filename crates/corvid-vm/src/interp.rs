@@ -63,8 +63,9 @@ pub use run_validate::{
     run_agent_with_env,
 };
 pub use tables::WrittenKeys;
+pub use form::{refused_action_form, FormField};
 pub use constant_eval::evaluate_constant;
-pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded};
+pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded, hold_decoded_every, RuleRefusal, RulesRefused};
 pub use rekey::{rekey_table, RekeyOutcome};
 pub use table_presence::{table_presence, TablePresence};
 pub use undo::{undo_changes, UndoOutcome};
@@ -1827,8 +1828,12 @@ impl<'ir> Interpreter<'ir> {
                             // A fallback that answers for a question nobody
                             // recorded says so, with the line to paste: the
                             // author may have meant to record it.
-                            if let InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { message, .. }) = &err.kind {
-                                eprintln!("corvid: answered by a `try ... else` fallback: {message}");
+                            if let InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { prompt, message }) = &err.kind {
+                                if self.runtime.brief_fallback_notices() {
+                                    eprintln!("corvid: prompt `{prompt}` has no recorded answer, so its `try ... else` fallback answered");
+                                } else {
+                                    eprintln!("corvid: answered by a `try ... else` fallback: {message}");
+                                }
                             }
                             if let Some(local) = failure {
                                 let caught = self.failure_value(&err);

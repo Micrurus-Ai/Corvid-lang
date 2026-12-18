@@ -51,7 +51,7 @@ agent describe(term: String) -> String:
 ",
     );
     assert!(
-        errors.iter().any(|k| matches!(k, TypeErrorKind::UnknownField { struct_name, field }
+        errors.iter().any(|k| matches!(k, TypeErrorKind::UnknownField { struct_name, field, .. }
             if struct_name == "Failure" && field == "reason")),
         "got {errors:?}"
     );

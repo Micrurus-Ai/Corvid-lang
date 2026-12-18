@@ -11,21 +11,26 @@
 //! outside tests and comments, so a new message cannot bring one back. It
 //! reads strings, not what is printed: a refusal for something not built is
 //! reached only by a program that uses it, and one test per refusal would
-//! miss the next one added.
+//! miss the next one added. A string is read whole however many lines it
+//! runs over, so a message whose task name sat on its second line, as
+//! `(slice 41M pending ...)` did, is found.
+//!
+//! It also reads the reference pages a user reads that come from source
+//! the string check cannot see as a message: the error reference, written
+//! from the diagnostics' doc comments, and the core semantics page, written
+//! from the guarantee registry that `corvid contract list` and `corvid
+//! claim --explain` also print.
 
 use std::path::{Path, PathBuf};
 
-/// Files whose strings with such names are not shown to a user as a
-/// message, each with why. Filed on the readiness list (item 99) to be
-/// brought under the rule.
-const NOT_MESSAGES: &[(&str, &str)] = &[
-    ("corvid-guarantees/src/", "the guarantee registry records the piece of work a guarantee came from"),
-];
-
 /// A tour's `roadmap` field records the work the tour came from, and
-/// `corvid tour` does not print it. Its other fields are printed and are
-/// held to the rule.
+/// neither `corvid tour` (`render_topic_card` in `corvid-cli/src/tour.rs`)
+/// nor the playground (`ExampleMeta` in `corvid-browser/src/examples.rs`)
+/// shows it. Its other fields are shown and are held to the rule.
 const NOT_PRINTED: (&str, &str) = ("corvid-tour-catalog/src/lib.rs", "roadmap: ");
+
+/// Pages under `docs/reference/` held to the same rule as a message.
+const PAGES: &[&str] = &["errors.md", "core-semantics.md", "cli.md"];
 
 fn crates() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("crates/").to_path_buf()
@@ -45,10 +50,17 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// Whether `text` has `word` followed directly by a digit: `Phase 21`,
-/// `slice 9`, `33S3`.
-fn followed_by_a_digit(text: &str, word: &str) -> bool {
-    text.match_indices(word).any(|(at, _)| text[at + word.len()..].starts_with(|c: char| c.is_ascii_digit()))
+/// Whether `text` has `word`, in any case, followed directly by a number
+/// or a lettered part: `Phase 21`, `slice 9`, `Slice 38K`, `slice C-2`.
+fn followed_by_a_number(text: &str, word: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.match_indices(word).any(|(at, _)| {
+        let starts_a_word = at == 0 || !lower.as_bytes()[at - 1].is_ascii_alphanumeric();
+        let after = &text.as_bytes()[at + word.len()..];
+        starts_a_word
+            && (after.first().is_some_and(u8::is_ascii_digit)
+                || after.len() >= 3 && after[0].is_ascii_uppercase() && after[1] == b'-' && after[2].is_ascii_digit())
+    })
 }
 
 /// `B09 P6`, `B14 RT-3`, `B10-3b`: a capital B, two digits, then a part.
@@ -113,9 +125,9 @@ fn is_a_timestamp(text: &str) -> bool {
 
 /// The internal name `text` carries, if any.
 fn internal_name(text: &str) -> Option<&'static str> {
-    if followed_by_a_digit(text, "Phase ") {
+    if followed_by_a_number(text, "phase ") {
         Some("a phase number")
-    } else if followed_by_a_digit(text, "slice ") {
+    } else if followed_by_a_number(text, "slice ") {
         Some("a slice number")
     } else if text.contains("-inv-") {
         Some("an invention task's name")
@@ -132,14 +144,92 @@ fn internal_name(text: &str) -> Option<&'static str> {
     }
 }
 
-/// The parts of `line` inside double quotes. Close enough for a search: a
-/// line whose string runs over from the line before is read whole.
-fn quoted(line: &str) -> Vec<&str> {
-    let parts: Vec<&str> = line.split('"').collect();
-    if parts.len() < 3 {
-        return if line.trim_start().starts_with(|c: char| c.is_alphanumeric() || c == '`') && line.trim_end().ends_with('\\') { vec![line] } else { Vec::new() };
+/// Every string literal in `code`, with the line it starts on, read whole
+/// across lines. A `\` that ends a line joins the next line's text to it,
+/// as Rust does. Comments are skipped, a character literal such as `'"'`
+/// opens no string, and a raw string `r#"…"#` is read to its own end.
+fn string_literals(code: &str) -> Vec<(usize, String)> {
+    let chars: Vec<char> = code.chars().collect();
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = Vec::new();
+    let (mut at, mut line) = (0, 1);
+    while at < chars.len() {
+        let c = chars[at];
+        let next = chars.get(at + 1).copied();
+        if c == '\n' {
+            line += 1;
+            at += 1;
+        } else if c == '/' && next == Some('/') {
+            while at < chars.len() && chars[at] != '\n' {
+                at += 1;
+            }
+        } else if c == '/' && next == Some('*') {
+            at += 2;
+            while at < chars.len() && !(chars[at] == '*' && chars.get(at + 1) == Some(&'/')) {
+                line += usize::from(chars[at] == '\n');
+                at += 1;
+            }
+            at += 2;
+        } else if c == '\'' {
+            if next == Some('\\') {
+                // `'\''`, `'\n'`, `'\u{2014}'`: past the escaped character.
+                at += 3;
+                while at < chars.len() && chars[at] != '\'' {
+                    at += 1;
+                }
+                at += 1;
+            } else if chars.get(at + 2) == Some(&'\'') {
+                at += 3;
+            } else {
+                at += 1;
+            }
+        } else if c == 'r'
+            && (at == 0 || !ident(chars[at - 1]) || chars[at - 1] == 'b' && (at < 2 || !ident(chars[at - 2])))
+            && matches!(next, Some('"' | '#'))
+        {
+            let hashes = chars[at + 1..].iter().take_while(|&&c| c == '#').count();
+            if chars.get(at + 1 + hashes) != Some(&'"') {
+                at += 1;
+                continue;
+            }
+            let start = at + 2 + hashes;
+            let closes = |end: usize| chars[end] == '"' && (1..=hashes).all(|k| chars.get(end + k) == Some(&'#'));
+            let mut end = start;
+            while end < chars.len() && !closes(end) {
+                end += 1;
+            }
+            let text: String = chars[start..end].iter().collect();
+            let lines = text.matches('\n').count();
+            found.push((line, text));
+            line += lines;
+            at = end + 1 + hashes;
+        } else if c == '"' {
+            let (start, mut end, mut lines) = (line, at + 1, 0);
+            let mut text = String::new();
+            while end < chars.len() && chars[end] != '"' {
+                if chars[end] == '\\' && matches!(chars.get(end + 1), Some('\n' | '\r')) {
+                    end += 1;
+                    while end < chars.len() && chars[end].is_whitespace() {
+                        lines += usize::from(chars[end] == '\n');
+                        end += 1;
+                    }
+                } else if chars[end] == '\\' {
+                    text.extend(chars[end..(end + 2).min(chars.len())].iter());
+                    end += 2;
+                } else {
+                    lines += usize::from(chars[end] == '\n');
+                    text.push(chars[end]);
+                    end += 1;
+                }
+            }
+            found.push((start, text));
+            line += lines;
+            at = end + 1;
+        } else {
+            at += 1;
+        }
     }
-    parts.iter().skip(1).step_by(2).copied().collect()
+    found
 }
 
 #[test]
@@ -151,30 +241,50 @@ fn no_string_outside_tests_names_an_internal_task() {
     let mut found = Vec::new();
     for file in files {
         let shown = file.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-        if NOT_MESSAGES.iter().any(|(part, _)| shown.contains(part)) {
-            continue;
-        }
         let text = std::fs::read_to_string(&file).unwrap();
-        for (number, line) in text.lines().enumerate() {
-            // A file's own tests follow its code.
-            if line.trim_start().starts_with("#[cfg(test)]") {
-                break;
-            }
-            let code = line.trim_start();
-            if code.starts_with("//") || code.starts_with("#[doc") || code.starts_with("#![doc") {
+        // A file's own tests follow its code.
+        let lines: Vec<&str> = text.lines().take_while(|line| !line.trim_start().starts_with("#[cfg(test)]")).collect();
+        for (number, string) in string_literals(&lines.join("\n")) {
+            let code = lines[number - 1].trim_start();
+            if code.starts_with("#[doc") || code.starts_with("#![doc") {
                 continue;
             }
             if shown.contains(NOT_PRINTED.0) && code.starts_with(NOT_PRINTED.1) {
                 continue;
             }
-            for string in quoted(line) {
-                if let Some(what) = internal_name(string) {
-                    found.push(format!("{shown}:{}: {what}: {}", number + 1, string.trim()));
-                }
+            if let Some(what) = internal_name(&string) {
+                found.push(format!("{shown}:{number}: {what}: {}", string.trim()));
             }
         }
     }
     assert!(found.is_empty(), "{} strings name an internal task; say what is not built and what to do instead:\n{}", found.len(), found.join("\n"));
+}
+
+#[test]
+fn no_reference_page_names_an_internal_task() {
+    let reference = crates().parent().expect("the repository").join("docs/reference");
+    let mut found = Vec::new();
+    for page in PAGES {
+        let text = std::fs::read_to_string(reference.join(page)).unwrap_or_else(|error| panic!("docs/reference/{page}: {error}"));
+        for (number, line) in text.lines().enumerate() {
+            if let Some(what) = internal_name(line) {
+                found.push(format!("docs/reference/{page}:{}: {what}: {}", number + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "{} lines of the reference name an internal task; a generated page changes where it is written from (a diagnostic's doc comment, a guarantee's description) and is then regenerated:\n{}",
+        found.len(),
+        found.join("\n")
+    );
+}
+
+#[test]
+fn a_string_is_read_whole_across_its_lines() {
+    let code = "fn f() {\n    let c = '\"';\n    // \"Phase 9\" in a comment\n    anyhow!(\n        \"not yet wired \\\n         (slice 41M pending)\"\n    );\n    let raw = r#\"a \"quoted\" word\"#;\n}\n";
+    let strings = string_literals(code);
+    assert_eq!(strings, vec![(5, "not yet wired (slice 41M pending)".to_string()), (8, "a \"quoted\" word".to_string())]);
 }
 
 #[test]
@@ -193,6 +303,13 @@ fn the_names_refused_are_the_ones_that_were_shown() {
         "bundled via the 33Q4 presence-conditional COPY",
         "local models in the browser are a placement decision (B37)",
         "an encrypted table column is tracked in B09.",
+        "not yet wired (slice 41M pending for ms365/calendar/files)",
+        "Slice 50i — UNTRUSTED content reached",
+        "Slice 38K's `WorkerPool`",
+        "records a per-job trace (slice C-2)",
+        "phase 35-E test-coverage gap",
+        "the retired declarations (RD-1)",
+        "## Jobs (Phase 38)",
     ] {
         assert!(internal_name(shown).is_some(), "not refused: {shown}");
     }
@@ -200,6 +317,8 @@ fn the_names_refused_are_the_ones_that_were_shown() {
         "`replay` expressions are not compiled to native code yet",
         "Phase one of the migration",
         "a slice of the list",
+        "a Slice of 3 rows",
+        "the subphase 2 of",
         "send 1 to 80 characters",
         "the B2B plan",
         "a BLOB of 10 bytes",

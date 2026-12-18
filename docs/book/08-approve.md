@@ -21,6 +21,12 @@ escalates at runtime) derives no requirement. The `trust:` dimension
 additionally feeds `@trust(...)` constraints and runtime approval
 routing.
 
+When you run a program with `corvid run --target interpreter`, the prompt
+shows the active action's `@approval` risk, including when a helper asks
+for approval. Outside that policy it says `risk: not declared`. The
+prompt never infers a risk from the label or the size of an argument.
+Native calls currently pass only the label and arguments to the prompt.
+
 ## The shape
 
 ```corvid-fragment

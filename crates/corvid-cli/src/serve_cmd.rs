@@ -60,7 +60,8 @@ mod approvals_page;
 mod approve_reach;
 mod action_runs;
 mod durable_runs;
-mod granted_approval;
+/// The one-call approver a held request re-runs under, the runtime's.
+use corvid_runtime::granted_approval;
 mod begun_decision;
 mod decision_claims;
 mod durable_settings;
@@ -73,6 +74,7 @@ mod actions;
 mod assistant_endpoint;
 mod browser_asset;
 mod browser_form;
+mod refused_form;
 mod caller;
 mod delegations;
 mod live_assets;
@@ -523,6 +525,12 @@ pub(crate) fn cmd_serve(
         "text/css; charset=utf-8",
         Bytes::from_static(browser_asset::LOOK_CSS.as_bytes()),
     ));
+    // The app's icon, which every page links unless it names its own.
+    compiled_assets.push((
+        corvid_runtime::page_icon::ICON_NAME,
+        corvid_runtime::page_icon::ICON_TYPE,
+        Bytes::from_static(corvid_runtime::page_icon::ICON_SVG.as_bytes()),
+    ));
     {
         let mime = "text/javascript; charset=utf-8";
         let ordinary: Vec<_> = contract.actions.iter().filter(|action| !action.callable.capabilities.streaming)
@@ -761,6 +769,16 @@ pub(crate) fn cmd_serve(
         }
     }
 
+    // A browser asks for `/favicon.ico` without reading a page; it is
+    // answered the app's icon, unless the program answers it itself.
+    let favicon = corvid_runtime::page_icon::FAVICON_PATH;
+    if !state.ir.servers.iter().flat_map(http_routes).any(|r| r.path == favicon && r.method == HttpMethod::Get) {
+        app = app.route(
+            favicon,
+            browser_asset(Bytes::from_static(corvid_runtime::page_icon::ICON_SVG.as_bytes()), corvid_runtime::page_icon::ICON_TYPE, false),
+        );
+    }
+
     for (name, mime, bytes) in compiled_assets {
         let route = format!("/target/wasm/{name}");
         if state.ir.servers.iter().flat_map(http_routes).any(|r| r.path == route && r.method == HttpMethod::Get) {
@@ -934,7 +952,7 @@ pub(crate) fn cmd_serve(
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
-        missing_tables::refuse_missing_tables(&state_for_banner.ir, &state_for_banner.runtime, &declared_tables).await?;
+        missing_tables::refuse_missing_tables(&state_for_banner.ir, &state_for_banner.runtime, &declared_tables, &source, file).await?;
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
         if state_for_banner.durable_runs.is_some() {
             durable_runs::spawn_worker(state_for_banner.clone());
@@ -1143,7 +1161,8 @@ async fn serve_openapi(State(state): State<Arc<ServeState>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use crate::request_text::{coerce_str_to_value, urldecode, urlencoded_record};
+    use crate::request_text::{coerce_str_to_value, urlencoded_record};
+    use corvid_text::decode_form_component as urldecode;
     use corvid_driver::Value;
     use corvid_resolve::DefId;
     use corvid_types::Type;

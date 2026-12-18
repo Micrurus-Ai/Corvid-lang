@@ -22,6 +22,11 @@ mod warning_kind;
 pub use warning_kind::{TypeWarningKind, STOPS_COMPILING};
 mod display;
 
+/// The name a "did you mean" offers for a misspelt `name` (`corvid_ast::spelling::nearest_name`).
+pub(crate) fn nearest_name<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    corvid_ast::spelling::nearest_name(name, candidates)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeError {
     pub kind: TypeErrorKind,
@@ -56,7 +61,7 @@ impl TypeError {
             corvid_guarantees::lookup(guarantee_id).is_some(),
             "TypeError::with_guarantee called with unregistered id `{guarantee_id}` \
              — every contract-enforcing diagnostic must reference a row in \
-             corvid_guarantees::GUARANTEE_REGISTRY (Phase 35-A)"
+             corvid_guarantees::GUARANTEE_REGISTRY"
         );
         Self {
             kind,

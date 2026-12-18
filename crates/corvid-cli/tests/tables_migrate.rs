@@ -239,6 +239,8 @@ fn indexes_follow_the_queries() {
 
     // The query changes, so its index does.
     write("    return Job.where(fn (j) -> j.owner == owner and j.budget >= 3)");
+    let missing = refused(&corvid(&["migrate", "status", "--program", "src/main.cor"], root, &engine));
+    assert!(missing.contains("Job") && missing.contains("owner, budget"), "{missing}");
     plan();
     let second = migration("002");
     assert!(second.contains("DROP INDEX IF EXISTS \"Job_by_owner_job\";"), "{second}");
@@ -286,6 +288,26 @@ fn each_database_of_a_program_has_its_own_migrations() {
     ok(&corvid(&["migrate", "up", "--program", "src/main.cor", "--state", "target/state.json"], root, &engine));
     assert!(root.join("target/state.orders.json").exists() && root.join("target/state.analytics.json").exists());
     assert_eq!(ok(&corvid(&["run", "--target", "interp", "src/main.cor"], root, &engine)).trim(), "8");
+}
+
+/// A hand-written migration that declares its key `INTEGER PRIMARY KEY`
+/// without `NOT NULL`, as the reading list's first migration does, holds a
+/// key that can never be NULL, so it matches a key declared `Int` and
+/// `corvid serve` starts on it.
+#[test]
+fn a_hand_written_integer_key_without_not_null_matches_its_declaration() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("migrations")).unwrap();
+    let engine = Engine::Sqlite { database: "library.sqlite".into() };
+    std::fs::write(root.join("src/main.cor"), source(&engine.settings(), "    title: String", READ_TITLE)).unwrap();
+    std::fs::write(
+        root.join("migrations/001_shelves.sql"),
+        "CREATE TABLE \"Shelf\" (\"shelf\" INTEGER PRIMARY KEY, \"title\" TEXT NOT NULL, \"revision\" INTEGER NOT NULL);\n",
+    )
+    .unwrap();
+    assert!(ok(&corvid(&["migrate", "plan", "src/main.cor"], root, &engine)).contains("already match every declared table"));
 }
 
 /// One database shared by import (B09 P11): planning the program from
@@ -426,8 +448,12 @@ fn an_embedding_column_records_its_model_and_a_swapped_model_is_refused() {
     assert!(ok(&plan()).contains("already match"), "the record is part of the history");
 
     write(program("text-embedding-3-large", "meaning: Embedding<text_small>"));
-    let refusal = refused(&plan());
-    assert!(refusal.contains("column `meaning` was made for another embedding model"), "{refusal}");
+    for refusal in [
+        refused(&plan()),
+        refused(&corvid(&["migrate", "status", "--program", "src/main.cor"], dir.path(), &engine)),
+    ] {
+        assert!(refusal.contains("column `meaning` was made for another embedding model"), "{refusal}");
+    }
 
     write(program("text-embedding-3-small", "vector: Embedding<text_small> renamed from meaning"));
     let renamed = ok(&plan());

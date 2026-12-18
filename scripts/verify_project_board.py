@@ -191,7 +191,9 @@ def trial(cli, browser, root, renamed):
             assert row() == (title, "Done", 0, original_revision + 2)
 
             status, result = request(url + pending, editor, {})
-            assert status == 200 and result["tag"] == "err" and "Changed" in json.dumps(result), result
+            # The card changed since the assistant proposed the move: the
+            # action ran and returned its conflict, which answers 409.
+            assert status == 409 and result["tag"] == "err" and "Changed" in json.dumps(result), result
             assert request(url + pending, editor, {})[0] == 404
             pending = propose(row()[3])
             status, result = request(url + pending, editor, {})

@@ -305,10 +305,9 @@ Prompt bodies also accept structured clauses (`requires:`, `route:`,
 the prompt chapters and the effect spec; their EBNF lands with a
 future grammar-expansion pass rather than being half-specified here.
 
-The `with` modifier lines include the sampling overrides shipped in
-slice 46a: `with temperature F` (0..=2) and `with top_p F` (0..=1),
-beside the existing `with max_tokens N` — plus `with repair N`
-(slice 46h): when a structured response fails typed decode, the
+The `with` modifier lines include the sampling overrides
+`with temperature F` (0..=2) and `with top_p F` (0..=1),
+beside `with max_tokens N`, plus `with repair N`: when a structured response fails typed decode, the
 runtime re-asks with the schema-violation feedback appended, up to
 N extra attempts, each fully traced (replay reproduces the
 sequence) and cost-accounted (failed attempts still cost). `with provider_cache`
@@ -730,7 +729,7 @@ check_approvals   ::= 'approvals' ':' ('approve' | 'deny') 'all' NEWLINE
 
 # `assert similar` (deterministic word-set similarity, no LLM
 # cost) and `assert judged` (LLM-judge score through the normal
-# traced + cost-accounted LLM path) shipped in slice 46h; both
+# traced + cost-accounted LLM path); both
 # take a `min` threshold in 0..=1.
 # `assert <call> stops at <Label>`: the call asked for the approval
 # `<Label>`, was told no, and stopped there.

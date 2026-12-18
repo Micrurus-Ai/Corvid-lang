@@ -1669,7 +1669,7 @@ agent fill(i: Int) -> Int:
     return xs[0] + xs[1] + xs[2]
 
 pub extern "c"
-agent rename(i: Int) -> String:
+agent rename_second(i: Int) -> String:
     names = ["ada", "grace"]
     names[i] = "linus"
     return names[0] + names[1]
@@ -1735,8 +1735,8 @@ agent resize(n: Int) -> Int:
         failed("fill", "[7]", "out of bounds");
         failed("fill", "[-1]", "out of bounds");
         ok("fill", "[2]", "14");
-        failed("rename", "[2]", "out of bounds");
-        ok("rename", "[1]", "\"adalinus\"");
+        failed("rename_second", "[2]", "out of bounds");
+        ok("rename_second", "[1]", "\"adalinus\"");
         failed("tally", r#"["c"]"#, "missing key `c`");
         ok("tally", r#"["b"]"#, "2");
         failed("resize", "[500]", "`Page.limit` must be between(1, 50), but this value is 500");

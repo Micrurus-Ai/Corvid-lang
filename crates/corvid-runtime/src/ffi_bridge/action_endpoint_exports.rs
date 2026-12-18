@@ -69,6 +69,10 @@ pub(super) struct ActionEntry {
     /// How the source offers the action to assistants, when it does.
     #[serde(default)]
     assistants: Option<corvid_ast::AssistantMode>,
+    /// The action's form, as `form_for` draws it, for a browser whose form
+    /// was refused.
+    #[serde(default)]
+    form: Option<ActionForm>,
 }
 
 impl ActionEntry {
@@ -76,6 +80,26 @@ impl ActionEntry {
     pub(super) fn name(&self) -> &str {
         &self.name
     }
+
+    /// The action's form, when the compiler wrote it.
+    pub(super) fn form(&self) -> Option<&ActionForm> {
+        self.form.as_ref()
+    }
+}
+
+/// An action's form as the route table carries it: its one input record,
+/// or one field per input parameter, each type by its decode plan text.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ActionForm {
+    Record(String),
+    Parameters(Vec<FormParameter>),
+}
+
+#[derive(Deserialize)]
+pub(super) struct FormParameter {
+    pub(super) name: String,
+    pub(super) plan: String,
 }
 
 /// A parameter or field by name, with how it is written as text; `None`
@@ -145,15 +169,7 @@ impl ActionCall {
 /// Form-encoded `text` by name, or nothing when it does not read: the CSRF
 /// check comes before the input is refused, as under `corvid serve`.
 fn lenient_pairs(text: &str) -> HashMap<String, Vec<String>> {
-    let mut given: HashMap<String, Vec<String>> = HashMap::new();
-    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let (Ok(key), Ok(value)) = (corvid_text::decode_form_component(key), corvid_text::decode_form_component(value)) else {
-            return HashMap::new();
-        };
-        given.entry(key).or_default().push(value);
-    }
-    given
+    corvid_text::form_values(text).unwrap_or_default()
 }
 
 fn read_line() -> String {

@@ -32,7 +32,7 @@ agent main() -> Int:
 
 /// Decode `json` as the type named `name`, in the public JSON form a
 /// request body has, through `decode_holding_rules`.
-fn decoded(ir: &corvid_ir::IrFile, name: &str, json: serde_json::Value) -> Result<Result<Value, String>, InterpError> {
+fn decoded(ir: &corvid_ir::IrFile, name: &str, json: serde_json::Value) -> Result<Result<Value, String>, RulesRefused> {
     let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let ty = corvid_types::Type::Struct(ir.types.iter().find(|ty| ty.name == name).expect("declared").id);
     decode_holding_rules(ir, &empty_runtime(), || {
@@ -98,4 +98,51 @@ fn a_variants_payload_is_held_too() {
     assert!(refused.contains("`Boxed.sku` must satisfy `valid_sku`"), "{refused}");
     // A program with no calc rule has nothing to walk.
     assert!(!has_calc_rules(&ir_of("agent main() -> Int:\n    return 0\n")));
+}
+
+/// Every value a rule refuses is reported, each where it sits in what was
+/// sent, so a form can mark every field at once and a caller fixes them
+/// all in one more request (docs/proposals/one-answer-for-every-refused-value.md).
+#[test]
+fn every_value_a_rule_refuses_is_reported_where_it_was_sent() {
+    let ir = ir_of(SHOP);
+    let good = json!({"sku": "SKU-123456", "pairs": 2});
+    let refused = decoded(&ir, "Basket", json!({"lines": [good.clone(), {"sku": "nope", "pairs": 3}], "gift": {"sku": "SKU-123456", "pairs": 5}}))
+        .unwrap_err();
+    let where_and_what: Vec<(String, String)> = refused.every.iter().map(|one| (one.path.clone(), one.entry()["message"].as_str().unwrap().to_string())).collect();
+    assert_eq!(
+        where_and_what,
+        [
+            ("lines[1].sku".to_string(), "Use the format SKU-123456".to_string()),
+            ("lines[1].pairs".to_string(), "must satisfy `even`".to_string()),
+            ("gift.pairs".to_string(), "must satisfy `even`".to_string()),
+        ]
+    );
+    // The first is the error it always was, so every key read today stays.
+    assert!(refused.to_string().contains("`Line.sku`: Use the format SKU-123456"), "{refused}");
+    let entry = refused.every[0].entry();
+    assert_eq!((entry["found"].as_str(), entry["rule"].as_str()), (Some("\"nope\""), Some("valid_sku")));
+
+    // A variant's field is named as the decoder names it, under its root.
+    let shipment = ir.types.iter().find(|ty| ty.name == "Shipment").unwrap();
+    let boxed = Value::Enum(crate::value::EnumValue::new(shipment.id, "Shipment", 0, "Boxed", vec![Value::String("bad".into()), Value::Int(3)]));
+    let refused = hold_decoded_every(&ir, &empty_runtime(), &boxed, "shipment").unwrap();
+    assert_eq!(refused.iter().map(|one| one.path.as_str()).collect::<Vec<_>>(), ["shipment.fields[0]"]);
+}
+
+/// The walk names a field exactly as the decoder does: the same value
+/// refused for its kind by the decoder and by a rule is at one path.
+#[test]
+fn a_rule_and_the_decoder_name_a_field_alike() {
+    let ir = ir_of(SHOP);
+    let good = json!({"sku": "SKU-123456", "pairs": 2});
+    let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let basket = corvid_types::Type::Struct(ir.types.iter().find(|ty| ty.name == "Basket").unwrap().id);
+    let wrong_kind = json!({"lines": [good.clone(), {"sku": "SKU-123456", "pairs": "two"}], "gift": null});
+    let by_decoder = corvid_public_json::leaving_calc_rules_to_the_caller(|| {
+        crate::public_json::decode_public_json(&wrong_kind, &basket, &types, corvid_public_json::UnknownFields::Reject)
+    })
+    .unwrap_err();
+    let by_rule = decoded(&ir, "Basket", json!({"lines": [good, {"sku": "SKU-123456", "pairs": 3}], "gift": null})).unwrap_err();
+    assert_eq!(by_decoder.path, by_rule.every[0].path);
 }

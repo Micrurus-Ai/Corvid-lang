@@ -64,20 +64,101 @@ pub(crate) struct DriverTypecheckOutcome {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Keep the syntax errors and drop what was reported after them, when a
-/// file has any. `syntax_errors` is how many of `diagnostics` came from
-/// the lexer and parser; they are first in the list.
+/// Keep the syntax errors, and of what was reported after them drop only
+/// what follows from them. `syntax_errors` is how many of `diagnostics`
+/// came from the lexer and parser; they are first in the list.
 ///
 /// A declaration that does not parse is left out of the program, so the
 /// checks that run next report its uses as undefined names, wrong
 /// argument counts and unknown fields. Those errors are consequences:
 /// they go when the syntax error is fixed, and shown beside it they send
-/// the reader to lines that are not wrong. A file with no syntax error
-/// keeps every error.
-pub(crate) fn syntax_errors_alone(diagnostics: &mut Vec<Diagnostic>, syntax_errors: usize) {
-    if syntax_errors > 0 {
-        diagnostics.truncate(syntax_errors);
+/// the reader to lines that are not wrong. So an error is dropped when it
+/// lies in a declaration that holds a syntax error, or names one. Any
+/// other error is a mistake of its own and is shown, so a file with a
+/// syntax error is not fixed one round at a time (readiness 193).
+pub(crate) fn syntax_errors_alone(diagnostics: &mut Vec<Diagnostic>, syntax_errors: usize, source: &str) {
+    if syntax_errors == 0 {
+        return;
     }
+    let broken = broken_declarations(source, diagnostics[..syntax_errors].iter().map(|d| d.span.start));
+    let mut index = 0;
+    diagnostics.retain(|diagnostic| {
+        index += 1;
+        index <= syntax_errors || !broken.iter().any(|declaration| declaration.touches(diagnostic))
+    });
+}
+
+/// A top-level declaration that holds a syntax error: where its text is,
+/// and the name it declares, when it declares one.
+struct BrokenDeclaration {
+    start: usize,
+    end: usize,
+    name: Option<String>,
+}
+
+impl BrokenDeclaration {
+    /// Whether `diagnostic` follows from this declaration not parsing: it
+    /// lies in the declaration's text, or names what it declares.
+    fn touches(&self, diagnostic: &Diagnostic) -> bool {
+        if (self.start..self.end).contains(&diagnostic.span.start) {
+            return true;
+        }
+        let Some(name) = &self.name else { return false };
+        let quoted = format!("`{name}");
+        diagnostic.message.match_indices(&quoted).any(|(at, _)| {
+            let after = diagnostic.message[at + quoted.len()..].chars().next();
+            !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    }
+}
+
+/// The top-level declarations of `source` that hold one of `errors`
+/// (byte offsets). A declaration runs from its first unindented line, with
+/// any `@` lines above it, to the next unindented line.
+fn broken_declarations(source: &str, errors: impl Iterator<Item = usize>) -> Vec<BrokenDeclaration> {
+    // Each unindented line that is not blank or a comment, by its offset.
+    let mut tops: Vec<(usize, &str)> = Vec::new();
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let text = line.trim_end();
+        if !text.is_empty() && !text.starts_with([' ', '\t']) && !text.starts_with('#') {
+            tops.push((offset, text));
+        }
+        offset += line.len();
+    }
+    let mut broken: Vec<BrokenDeclaration> = Vec::new();
+    for error in errors {
+        let Some(at) = tops.iter().rposition(|(start, _)| *start <= error) else { continue };
+        // An `@` line belongs to the declaration below it.
+        let mut first = at;
+        while first > 0 && tops[first - 1].1.starts_with('@') {
+            first -= 1;
+        }
+        let mut last = at;
+        while tops[last].1.starts_with('@') && last + 1 < tops.len() {
+            last += 1;
+        }
+        let start = tops[first].0;
+        if broken.iter().any(|declaration| declaration.start == start) {
+            continue;
+        }
+        let end = tops.get(last + 1).map_or(source.len(), |(next, _)| *next);
+        broken.push(BrokenDeclaration { start, end, name: declared_name(tops[last].1) });
+    }
+    broken
+}
+
+/// The name a top-level line declares: `agent lend(...)` declares `lend`,
+/// `public type Loan:` declares `Loan`.
+fn declared_name(line: &str) -> Option<String> {
+    let mut words = line.split(|c: char| c.is_whitespace() || c == '(' || c == ':' || c == '<').filter(|word| !word.is_empty());
+    let mut keyword = words.next()?;
+    if keyword == "public" {
+        keyword = words.next()?;
+    }
+    let _ = keyword;
+    let name = words.next()?;
+    name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_').then(|| name.to_string())
 }
 
 pub(crate) fn typecheck_driver_file(
@@ -373,7 +454,7 @@ fn typecheck_imported_modules(
     (checked_by_path, schema_imports, models_by_path, diagnostics)
 }
 
-fn has_corvid_imports(file: &File) -> bool {
+pub(crate) fn has_corvid_imports(file: &File) -> bool {
     file.decls.iter().any(|decl| {
         matches!(
             decl,
@@ -540,6 +621,17 @@ fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
             code: "E0338",
         }]
         }
+        ModuleLoadError::ImportNeedsAFile { requested } => vec![Diagnostic {
+            origin: None,
+            span: top,
+            message: format!(
+                "import `{requested}` is found from the folder of the program's file, and this source was compiled with no file"
+            ),
+            hint: Some(format!(
+                "compile the program from its file, as `corvid check app.cor` does, so `{requested}` is read from beside it; a `std:` import needs no file"
+            )),
+            code: "E0343",
+        }],
     }
 }
 

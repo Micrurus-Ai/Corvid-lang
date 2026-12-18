@@ -39,6 +39,7 @@ mod runtime;
 use runtime::*;
 pub use runtime::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod expr;
+pub use expr::native_form_call;
 use expr::*;
 mod stmt;
 use stmt::*;
@@ -70,7 +71,7 @@ pub(crate) fn lower_file(
     // as checked, before any agent was left out or lifted.
     job_runner_table: Option<&job_runner::RunnerTable>,
     // A built server's routes, for its route runner.
-    route_runner: Option<(&[crate::route_runner::RunnerRoute], Option<&crate::route_runner::RunnerIdentity>)>,
+    route_runner: Option<(&[crate::route_runner::RunnerRoute], &crate::route_runner::RunnerFacts)>,
     // Each agent's caller parameters, by position, from the program as
     // checked (`route_parameter_record::caller_parameters`).
     caller_params: HashMap<DefId, Vec<usize>>,
@@ -175,9 +176,9 @@ pub(crate) fn lower_file(
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
-    // A built program reads its tables; a library, a built server and a job
-    // runner refuse a table operation by name for now.
-    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_)) && !tools_via_registry;
+    // A built program and a built server's route runner read their tables;
+    // a library and a job runner refuse a table operation by name for now.
+    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_)) && !tools_via_registry;
     runtime.tables = tables;
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
     runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
@@ -332,14 +333,10 @@ pub(crate) fn lower_file(
         func_ids_by_def.insert(agent.id, id);
     }
 
-    // The unified ownership pass is active by
-    // default (see `runtime.dup_drop_enabled` populated from
-    // `CORVID_DUP_DROP_PASS` in `declare_runtime_funcs`). When on,
-    // each agent's IR gets the `insert_dup_drop` transformation
-    // BEFORE codegen sees it, and every scattered
-    // `emit_retain`/`emit_release` site in the expression lowerings
-    // guards itself on `runtime.dup_drop_enabled` so the two paths
-    // don't double-count.
+    // Each agent's IR gets the ownership pass (`insert_dup_drop`)
+    // before codegen sees it: the pass places every Dup and Drop, and
+    // the expression lowerings retain and release only where it leaves
+    // that to them.
 
     // Which calls can raise an outage, for the expansion below and the
     // call lowerings (recoverable failures TE-3).
@@ -362,19 +359,13 @@ pub(crate) fn lower_file(
         let &func_id = func_ids_by_def
             .get(&agent.id)
             .expect("declared in pass 1");
-        if runtime.dup_drop_enabled {
-            let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop_with(agent, &runtime.outage_plan));
-            let effect_info = crate::scope_reduce::analyze_effects(&transformed);
-            let transformed = crate::scope_reduce::reduce_scope(transformed, &effect_info);
-            runtime.prompt_pins = crate::latency_rc::analyze_prompt_pins(&transformed)
-                .pinned_by_span()
-                .clone();
-            define_agent(module, &transformed, func_id, &func_ids_by_def, &runtime)?;
-        } else {
-            runtime.prompt_pins.clear();
-            let (expanded, _) = crate::dup_drop::expand_propagation(agent, &runtime.outage_plan);
-            define_agent(module, &expanded, func_id, &func_ids_by_def, &runtime)?;
-        }
+        let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop_with(agent, &runtime.outage_plan));
+        let effect_info = crate::scope_reduce::analyze_effects(&transformed);
+        let transformed = crate::scope_reduce::reduce_scope(transformed, &effect_info);
+        runtime.prompt_pins = crate::latency_rc::analyze_prompt_pins(&transformed)
+            .pinned_by_span()
+            .clone();
+        define_agent(module, &transformed, func_id, &func_ids_by_def, &runtime)?;
     }
 
     streaming::define_streaming_entries(module, ir, &func_ids_by_def, &runtime)?;
@@ -431,8 +422,8 @@ pub(crate) fn lower_file(
         )?;
     }
 
-    if let Some((routes, identity)) = route_runner {
-        route_main::emit_route_runner_main(module, ir, routes, identity, &func_ids_by_def, &runtime, connector_specs)?;
+    if let Some((routes, facts)) = route_runner {
+        route_main::emit_route_runner_main(module, ir, routes, facts, &func_ids_by_def, &runtime, connector_specs)?;
     }
     if let Some(table) = job_runner_table {
         job_runner::emit_job_runner_main(module, ir, table, &func_ids_by_def, &runtime, connector_specs)?;

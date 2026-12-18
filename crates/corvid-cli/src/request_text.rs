@@ -148,12 +148,7 @@ pub(crate) fn record_from_values(
 /// Every value under each name of form-encoded text, in order: a `List`
 /// reads them all, and a name of one value refuses being given twice.
 pub(crate) fn urlencoded_values(encoded: &str) -> Result<HashMap<String, Vec<String>>, String> {
-    let mut given: HashMap<String, Vec<String>> = HashMap::new();
-    for pair in encoded.split('&').filter(|s| !s.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        given.entry(urldecode(key)?).or_default().push(urldecode(value)?);
-    }
-    Ok(given)
+    corvid_text::form_values(encoded)
 }
 
 /// One named value of form-encoded text, read as `ty` by the request
@@ -187,12 +182,6 @@ pub(crate) fn urlencoded_value(
     }
 }
 
-/// Decode form-encoded query text as UTF-8 after expanding percent escapes.
-/// A query-string or form-body value: `corvid_text::decode_form_component`,
-/// where `+` is a space.
-pub(crate) fn urldecode(s: &str) -> Result<String, String> {
-    corvid_text::decode_form_component(s)
-}
 
 pub(crate) fn coerce_str_to_value(raw: &str, ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Result<Value, String> {
     corvid_vm::public_json::decode_request_text(raw, ty, types_by_id)

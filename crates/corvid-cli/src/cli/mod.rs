@@ -32,6 +32,8 @@ pub mod migrate;
 pub mod observe;
 pub mod ops;
 pub mod package;
+#[cfg(test)]
+mod reader_page_commands;
 pub mod receipt;
 pub mod release;
 pub mod review_queue;

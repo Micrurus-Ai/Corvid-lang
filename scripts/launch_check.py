@@ -13,8 +13,10 @@ and says so: a gate that did not run is not a pass.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -109,7 +111,7 @@ def gate_pages_in_the_test(root: Path) -> Gate:
 def gate_cargo_test(name: str, arguments: list[str], skip: bool) -> Gate:
     if skip:
         return Gate(name, False, "not run (--skip-tests); a gate that did not run is not a pass")
-    ran = subprocess.run(["cargo", "test", "--locked", *arguments], cwd=REPO, capture_output=True, text=True)
+    ran = subprocess.run(["cargo", "test", "--locked", *arguments], cwd=REPO, capture_output=True, encoding="utf-8", errors="replace")
     if ran.returncode != 0:
         tail = "\n".join((ran.stdout + ran.stderr).strip().splitlines()[-12:])
         return Gate(name, False, "cargo test " + " ".join(arguments) + " failed:\n" + tail)
@@ -338,6 +340,7 @@ def gate_playground(root: Path, skip: bool, run_command=subprocess.run) -> Gate:
             try:
                 ran = run_command(
                     command,
+                    executable=shutil.which(command[0]),
                     cwd=root / where,
                     capture_output=True,
                     text=True,
@@ -354,12 +357,55 @@ def gate_playground(root: Path, skip: bool, run_command=subprocess.run) -> Gate:
     return Gate(name, True, f"{len(steps)} steps, ending in a headless browser")
 
 
-def run(root: Path, skip_tests: bool) -> list[Gate]:
+def gate_book_runs(root: Path, skip: bool) -> Gate:
+    name = "book programs run offline"
+    if skip:
+        return Gate(name, False, "not run (--skip-tests)")
+    build = subprocess.run(
+        ["cargo", "build", "--locked", "-p", "corvid-cli", "--bin", "corvid", "--message-format=json-render-diagnostics"],
+        cwd=root, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    if build.returncode == 0:
+        for line in build.stdout.splitlines():
+            artifact = json.loads(line)
+            if artifact.get("executable") and artifact["target"]["name"] == "corvid":
+                return check_book_examples(root, Path(artifact["executable"]))
+    return Gate(name, False, "could not build corvid for the book examples")
+
+
+def check_book_examples(root: Path, cli: Path) -> Gate:
+    from book_runs import programs, run_example
+    from queue import Empty
+
+    failures = []
+    count = 0
+    pages = sorted((root / "docs/book").rglob("*.md"))
+    if (root / "README.md").is_file():
+        pages.append(root / "README.md")
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        entries = list(programs(text, COMPILED_FENCE))
+        # readme_example_runs checks the lead server against the printed requests.
+        if page == root / "README.md" and entries and "server " in entries[0][1]:
+            entries = entries[1:]
+        for index, (line, body) in enumerate(entries):
+            # The driver runs this listing against its loopback HTTP fixture.
+            if index == 0 and page.name == "18-talking-to-the-outside-world.md" and "connector users:" in body:
+                continue
+            count += 1
+            try:
+                run_example(cli, body, text)
+            except (OSError, ValueError, Empty, subprocess.TimeoutExpired) as error:
+                failures.append(f"{page.relative_to(root)}:{line}: {str(error) or 'server timed out'}")
+    return Gate("book programs run offline", count > 0 and not failures,
+                "\n".join(failures) or f"{count} programs found")
+
+
+def example_gates(root: Path, skip_tests: bool) -> list[Gate]:
     return [
         gate_wrong_results(root),
         gate_pages_in_the_test(root),
-        gate_cargo_test("every example in the checked pages compiles", ["-p", "corvid-driver", "--test", "book_snippets_compile"], skip_tests),
-        gate_cargo_test("every tour topic plays to the end", ["-p", "corvid-cli", "--test", "tour_plays"], skip_tests),
+        gate_cargo_test("every example in the checked pages compiles", ["-p", "corvid-driver", "--test", "book_snippets_compile", "--test", "book_outside_world_pipeline"], skip_tests),
         # Two claims on the front page. The lead example is run with the
         # README's own commands and its replies compared with the ones the
         # README prints, a stand-in answering for the model the README says
@@ -371,6 +417,13 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
             skip_tests,
         ),
         gate_front_page_claims(root),
+    ]
+
+
+def run(root: Path, skip_tests: bool) -> list[Gate]:
+    return example_gates(root, skip_tests) + [
+        gate_book_runs(root, skip_tests),
+        gate_cargo_test("every tour topic plays to the end", ["-p", "corvid-cli", "--test", "tour_plays"], skip_tests),
         gate_what_works_today(root),
         gate_front_page_excerpt(root),
         # Waived for 0.2.2 by the owner (2026-12-11) while the playground
@@ -408,6 +461,9 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--skip-tests", action="store_true", help="do not run the gates that run tests or build the playground; they are then reported as not passing")
     parser.add_argument("--on-a-pull-request", action="store_true", help="run only the gates one change can break without failing a test: pages outside the docs test, and front-page claims without evidence")
     options = parser.parse_args(arguments)
+    if not (REPO / LIST).is_file() or not (REPO / "README.md").is_file():
+        print("Run this script from a complete Corvid repository.", file=sys.stderr)
+        return 1
     gates = run_on_a_pull_request(REPO) if options.on_a_pull_request else run(REPO, options.skip_tests)
     print(report(gates))
     return 0 if all(gate.passed for gate in gates) else 1
