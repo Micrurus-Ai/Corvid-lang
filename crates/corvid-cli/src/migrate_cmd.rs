@@ -26,13 +26,11 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn cmd_migrate(
-    action: &str,
-    dir: &Path,
-    state: &Path,
+    request: &crate::migrate_target::MigrateRequest<'_>,
     database: &Path,
-    dry_run: bool,
-    details: bool,
+    schemas: &[corvid_runtime::tables::TableSchema],
 ) -> Result<u8> {
+    let crate::migrate_target::MigrateRequest { action, dir, state, dry_run, details, .. } = *request;
     let migrations = scan_migration_files(dir)?;
     let writing = action == "up" && !dry_run;
     let mut connection = open_database(database, writing)?;
@@ -56,6 +54,19 @@ pub(crate) fn cmd_migrate(
         apply_pending_sql_migrations(&tx, &migrations, &mut migration_state)?;
         commit_history(tx, &migration_state, "up")?;
         export_history(connection.as_mut().unwrap(), state)?;
+    }
+    // A changed file already has its own refusal. Do not replay it.
+    if !outcome.drifted {
+        if let Some(reason) = crate::migrate_plan_cmd::unplanned_sqlite(&migrations, schemas)? {
+            if outcome.applies() && !outcome.pending.is_empty() {
+                println!("{}", outcome.sentence());
+            }
+            eprintln!("{reason}");
+            if details {
+                outcome.report_details(state, &migrations, &migration_state);
+            }
+            return Ok(1);
+        }
     }
     Ok(outcome.report(details, state, &migrations, &migration_state))
 }
@@ -130,6 +141,10 @@ impl<'a> Outcome<'a> {
             }
             return u8::from(!drift.is_empty());
         }
+        self.report_details(state_path, migrations, state)
+    }
+
+    fn report_details(&self, state_path: &Path, migrations: &[MigrationFile], state: &MigrationState) -> u8 {
         if report_migrations(self.action, self.dir, state_path, self.database, self.dry_run, migrations, state).is_none() {
             return 1;
         }

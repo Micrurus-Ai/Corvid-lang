@@ -38,7 +38,7 @@ use crate::abi::CorvidString;
 use crate::db::DbValue;
 use crate::errors::RuntimeError;
 use crate::change_log::ChangeKind;
-use crate::tables::{column_from_json, json_from_row, row_from_json, ColumnKind, DeclaredTable, WriteConflict};
+use crate::tables::{column_from_json, json_from_row, row_from_json, ColumnKind, DeclaredDatabase, DeclaredTable, TableTransaction, WriteConflict};
 use crate::Runtime;
 
 /// The tables a built program declared, by number: the index is the
@@ -97,6 +97,13 @@ fn table_numbered(table: i64) -> Arc<DeclaredTable> {
         .unwrap_or_else(|| panic!("internal compiler error: no table has the number {table}; {} are registered", tables.len()))
 }
 
+/// The database named `name` that a registered table lives in, for an
+/// `atomic:` block to begin a transaction on.
+pub(super) fn database_named(name: &str) -> Option<DeclaredDatabase> {
+    let tables = TABLES.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    tables.as_ref()?.iter().find(|table| table.database.name == name).map(|table| table.database.clone())
+}
+
 /// The key's column values, from one public-JSON value per key field in
 /// declaration order.
 fn key_columns(table: &DeclaredTable, key: &[J]) -> Result<Vec<DbValue>, String> {
@@ -117,8 +124,8 @@ fn key_columns(table: &DeclaredTable, key: &[J]) -> Result<Vec<DbValue>, String>
 /// `Book.get(key)` as public JSON: the row, or `null` for no row (an
 /// `Option`'s public form). The operation is the runtime's own, so it is
 /// recorded and replayed as the interpreter's is.
-async fn answer_get(runtime: &Runtime, table: &DeclaredTable, key: &[J]) -> Result<J, RuntimeError> {
-    let target = table.target(None).map_err(RuntimeError::Other)?;
+async fn answer_get(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, key: &[J]) -> Result<J, RuntimeError> {
+    let target = table.target(transaction).map_err(RuntimeError::Other)?;
     let key = key_columns(table, key).map_err(RuntimeError::Other)?;
     match runtime.table_get(&target, key).await? {
         Some(row) => json_from_row(table, row).map_err(RuntimeError::Other),
@@ -192,12 +199,12 @@ fn added_values(table: &DeclaredTable, values: &[J]) -> Result<Vec<DbValue>, Str
 
 /// `Book.insert(row)`, `Book.add(...)`, `Book.save(row)`,
 /// `Book.delete(row)` as public JSON, through the runtime's own writes.
-async fn answer_write(runtime: &Runtime, table: &DeclaredTable, write: Write, args: &[J]) -> Result<J, RuntimeError> {
+async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, write: Write, args: &[J]) -> Result<J, RuntimeError> {
     let fail = RuntimeError::Other;
     let log = runtime.change_log().cloned();
     if write == Write::Add {
         let values = added_values(table, args).map_err(fail)?;
-        let target = table.target(None).map_err(fail)?;
+        let target = table.target(transaction).map_err(fail)?;
         let outcome = match runtime.table_add(&target, values).await? {
             Ok(stored) => {
                 let stored = json_from_row(table, stored).map_err(fail)?;
@@ -216,7 +223,7 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, write: Write, ar
     let row = row_from_json(table, given).map_err(fail)?;
     // How a live subscription names the row, so the commit names it.
     let key = table.live_key(given).map_err(fail)?;
-    let target = table.target(None).map_err(fail)?;
+    let target = table.target(transaction).map_err(fail)?;
     let target = crate::tables::TableRef { row_key: Some(&key), ..target };
     // A reversible run records the row as it was before a save.
     let before = match (&log, write) {
@@ -279,7 +286,9 @@ unsafe fn table_write(
     let runtime = state.corvid_runtime();
     let task_runtime = runtime.clone();
     let task_table = declared.clone();
-    let answer = super::outage::within_deadline(&state.tokio_handle(), async move { answer_write(&task_runtime, &task_table, write, &given).await });
+    // A write inside an `atomic:` block runs in the block's transaction.
+    let transaction = super::atomic_exports::open_transaction();
+    let answer = super::outage::within_deadline(&state.tokio_handle(), async move { answer_write(&task_runtime, &task_table, transaction.as_deref(), write, &given).await });
     let answer = match answer {
         Ok(answer) => answer,
         Err(err) => {
@@ -381,7 +390,8 @@ pub unsafe extern "C" fn corvid_table_get(
     let runtime = state.corvid_runtime();
     let task_runtime = runtime.clone();
     let task_table = declared.clone();
-    let answer = super::outage::within_deadline(&state.tokio_handle(), async move { answer_get(&task_runtime, &task_table, &key).await });
+    let transaction = super::atomic_exports::open_transaction();
+    let answer = super::outage::within_deadline(&state.tokio_handle(), async move { answer_get(&task_runtime, &task_table, transaction.as_deref(), &key).await });
     let answer = match answer {
         Ok(answer) => answer,
         Err(err) => {
@@ -480,20 +490,42 @@ mod tests {
     async fn get_answers_the_rows_public_json_or_null() {
         let (_dir, table) = shelf();
         let runtime = Runtime::builder().build();
-        let found = answer_get(&runtime, &table, &[serde_json::json!("978-1")]).await.unwrap();
+        let found = answer_get(&runtime, &table, None, &[serde_json::json!("978-1")]).await.unwrap();
         assert_eq!(found, serde_json::json!({ "isbn": "978-1", "title": "Dune", "copies": 3, "note": null, "revision": 1 }));
-        let missing = answer_get(&runtime, &table, &[serde_json::json!("978-9")]).await.unwrap();
+        let missing = answer_get(&runtime, &table, None, &[serde_json::json!("978-9")]).await.unwrap();
         assert_eq!(missing, J::Null);
+    }
+
+    /// A write inside an open `atomic:` block runs in its transaction, and
+    /// a run that ends with the block still open keeps none of it: the
+    /// block is taken from the thread, named, and rolled back.
+    #[tokio::test]
+    async fn a_block_left_open_when_the_run_ends_keeps_nothing() {
+        let (_dir, table) = shelf();
+        let runtime = Runtime::builder().build();
+        let engine = crate::tables::TableEngine::Sqlite;
+        let transaction = runtime.table_begin(&table.database.name, &table.database.location, engine).await.unwrap();
+        super::super::atomic_exports::hold_open(transaction);
+        let open = super::super::atomic_exports::open_transaction();
+        let row = serde_json::json!({ "isbn": "978-2", "title": "Emma", "copies": 1, "note": null, "revision": 0 });
+        let written = answer_write(&runtime, &table, open.as_deref(), Write::Insert, &[row]).await.unwrap();
+        assert_eq!(written["tag"], "ok", "{written}");
+        drop(open);
+        let left = super::super::atomic_exports::take_left_open().expect("the block was left open");
+        assert!(super::super::atomic_exports::open_transaction().is_none(), "the thread holds no block now");
+        runtime.table_rollback(left).await.unwrap();
+        let read = answer_get(&runtime, &table, None, &[serde_json::json!("978-2")]).await.unwrap();
+        assert_eq!(read, J::Null, "the write inside the block was not kept");
     }
 
     #[tokio::test]
     async fn a_key_of_the_wrong_shape_is_refused_by_name() {
         let (_dir, table) = shelf();
         let runtime = Runtime::builder().build();
-        let none = answer_get(&runtime, &table, &[]).await.unwrap_err().to_string();
+        let none = answer_get(&runtime, &table, None, &[]).await.unwrap_err().to_string();
         assert!(none.contains("`Book.get` takes 1 key values, and was given 0"), "{none}");
         // A number where the key is text: refused, never stored or looked up as something else.
-        assert!(answer_get(&runtime, &table, &[serde_json::json!(7)]).await.is_err());
+        assert!(answer_get(&runtime, &table, None, &[serde_json::json!(7)]).await.is_err());
     }
 
     /// The tables read back as the compiler wrote them, in order; a table
@@ -544,11 +576,11 @@ mod tests {
         let (_dir, table) = shelf();
         let runtime = Runtime::builder().build();
         let new = serde_json::json!({ "isbn": "978-2", "title": "Emma", "copies": 1, "note": null, "revision": 0 });
-        let inserted = answer_write(&runtime, &table, Write::Insert, &[new.clone()]).await.unwrap();
+        let inserted = answer_write(&runtime, &table, None, Write::Insert, &[new.clone()]).await.unwrap();
         assert_eq!(inserted["tag"], "ok", "{inserted}");
         assert_eq!(inserted["ok"]["revision"], 1, "{inserted}");
         // The same key again is taken by the row that holds it.
-        let taken = answer_write(&runtime, &table, Write::Insert, &[new]).await.unwrap();
+        let taken = answer_write(&runtime, &table, None, Write::Insert, &[new]).await.unwrap();
         assert_eq!((taken["tag"].as_str(), taken["err"]["variant"].as_str()), (Some("err"), Some("Taken")), "{taken}");
         assert_eq!(taken["err"]["fields"][0]["title"], "Emma", "{taken}");
 
@@ -557,15 +589,15 @@ mod tests {
         let read = inserted["ok"].clone();
         let mut edited = read.clone();
         edited["copies"] = serde_json::json!(2);
-        let saved = answer_write(&runtime, &table, Write::Save, &[edited]).await.unwrap();
+        let saved = answer_write(&runtime, &table, None, Write::Save, &[edited]).await.unwrap();
         assert_eq!((saved["tag"].as_str(), saved["ok"]["revision"].as_i64()), (Some("ok"), Some(2)), "{saved}");
-        let stale = answer_write(&runtime, &table, Write::Save, &[read.clone()]).await.unwrap();
+        let stale = answer_write(&runtime, &table, None, Write::Save, &[read.clone()]).await.unwrap();
         assert_eq!(stale["err"]["variant"], "Changed", "{stale}");
         assert_eq!(stale["err"]["fields"][0]["copies"], 2, "{stale}");
 
-        let deleted = answer_write(&runtime, &table, Write::Delete, &[saved["ok"].clone()]).await.unwrap();
+        let deleted = answer_write(&runtime, &table, None, Write::Delete, &[saved["ok"].clone()]).await.unwrap();
         assert_eq!(deleted["tag"], "ok", "{deleted}");
-        let gone = answer_write(&runtime, &table, Write::Delete, &[saved["ok"].clone()]).await.unwrap();
+        let gone = answer_write(&runtime, &table, None, Write::Delete, &[saved["ok"].clone()]).await.unwrap();
         assert_eq!((gone["err"]["variant"].as_str(), gone["err"]["fields"].as_array().map(Vec::len)), (Some("Deleted"), Some(0)), "{gone}");
     }
 
@@ -574,11 +606,11 @@ mod tests {
     async fn add_answers_the_numbered_row() {
         let (_dir, table) = notes();
         let runtime = Runtime::builder().build();
-        let first = answer_write(&runtime, &table, Write::Add, &[serde_json::json!("milk")]).await.unwrap();
-        let second = answer_write(&runtime, &table, Write::Add, &[serde_json::json!("eggs")]).await.unwrap();
+        let first = answer_write(&runtime, &table, None, Write::Add, &[serde_json::json!("milk")]).await.unwrap();
+        let second = answer_write(&runtime, &table, None, Write::Add, &[serde_json::json!("eggs")]).await.unwrap();
         assert_eq!(first, serde_json::json!({ "id": 1, "text": "milk", "revision": 1 }));
         assert_eq!(second["id"], 2, "{second}");
-        let wrong = answer_write(&runtime, &table, Write::Add, &[]).await.unwrap_err().to_string();
+        let wrong = answer_write(&runtime, &table, None, Write::Add, &[]).await.unwrap_err().to_string();
         assert!(wrong.contains("`Note.add` takes 1 values and was given 0"), "{wrong}");
     }
 
@@ -590,10 +622,10 @@ mod tests {
         let log = Arc::new(crate::change_log::ChangeLog::default());
         let runtime = Runtime::builder().build().with_change_log(log.clone());
         let row = serde_json::json!({ "isbn": "978-3", "title": "Ulysses", "copies": 1, "note": null, "revision": 0 });
-        let inserted = answer_write(&runtime, &table, Write::Insert, &[row]).await.unwrap();
+        let inserted = answer_write(&runtime, &table, None, Write::Insert, &[row]).await.unwrap();
         let mut edited = inserted["ok"].clone();
         edited["copies"] = serde_json::json!(5);
-        answer_write(&runtime, &table, Write::Save, &[edited]).await.unwrap();
+        answer_write(&runtime, &table, None, Write::Save, &[edited]).await.unwrap();
         let changes = log.changes();
         assert_eq!(changes.len(), 2, "{changes:?}");
         assert_eq!((changes[0].kind, changes[0].before.is_none(), changes[0].after), (ChangeKind::Inserted, true, 1));

@@ -66,7 +66,11 @@ the type carries a number's range, a text's smallest length and
 `not_blank` to the browser, which checks before sending; the server
 checks either way.
 
-A refused value from a request is answered `400`, naming the field.
+A refused value from a request is answered `400`. Its `refused` list
+names every value a rule refused, each where it sits in what was sent
+(`link`, `orders[1].sku`), with the rule's message. A form a person
+posted comes back with each of those messages beside its field. The
+[backend guide](../guides/backend.md) shows the whole answer.
 
 ## What is not built yet
 

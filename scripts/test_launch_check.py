@@ -3,6 +3,8 @@
     python scripts/test_launch_check.py
 """
 
+import io
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -326,6 +328,14 @@ class Ran:
 
 
 class Playground(unittest.TestCase):
+    def test_playground_respects_the_build_tools_on_path(self):
+        def run_command(command, **options):
+            self.assertEqual(options.get("executable"), "tools/" + command[0])
+            return Ran(0)
+
+        with patch("shutil.which", side_effect=lambda name: "tools/" + name):
+            launch_check.gate_playground(Path("checkout"), False, run_command)
+
     def test_every_step_is_run_in_order_and_the_browser_is_told_where_the_playground_is(self):
         seen = []
 
@@ -422,6 +432,28 @@ class Report(unittest.TestCase):
         self.assertIn("  WAIVED  two", said)
         self.assertNotIn("ok    two", said)
         self.assertTrue(said.endswith("every gate that is held passes; 1 waived"))
+
+
+class LaunchScript(unittest.TestCase):
+    def test_missing_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(launch_check, "REPO", Path(tmp)), \
+                patch("sys.stderr", new_callable=io.StringIO) as error:
+            self.assertEqual(1, launch_check.main(["--on-a-pull-request"]))
+            self.assertIn("Corvid repository", error.getvalue())
+
+    def test_default_reports_book_result_and_returns_its_status(self):
+        ok = launch_check.Gate("passed", True, "")
+        with patch.object(launch_check, "example_gates", return_value=[ok]), \
+                patch.object(launch_check, "gate_cargo_test", return_value=ok), \
+                patch.object(launch_check, "gate_playground", return_value=ok), \
+                patch.object(launch_check, "gate_what_works_today", return_value=ok), \
+                patch.object(launch_check, "gate_front_page_excerpt", return_value=ok), \
+                patch.object(launch_check, "gate_book_runs") as book:
+            for status in (1, 0):
+                book.return_value = launch_check.Gate("book", status == 0, "checked")
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(status, launch_check.main([]))
+                    self.assertIn("checked", out.getvalue())
 
 
 if __name__ == "__main__":

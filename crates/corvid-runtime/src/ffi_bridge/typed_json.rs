@@ -85,6 +85,30 @@ pub(crate) unsafe fn native_value_from_json(json: &J, plan: *const u8, plan_len:
     }
 }
 
+/// A native `Map<String, V>`, the plan's root type, holding `entries` in
+/// the order given, each value decoded as `V`. Public JSON writes such a
+/// map as an object, whose keys this build's JSON reader sorts; a map the
+/// runtime makes in a known order is built here instead, so a built
+/// program keeps the order the interpreter keeps.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn native_string_map_in_order(entries: &[(String, J)], plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let Type::Map(_, item) = &plan.root else {
+        panic!("internal compiler error: an ordered map's plan is not a map")
+    };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut built = Vec::with_capacity(entries.len());
+    for (key, json) in entries {
+        let value = corvid_public_json::decode(json, item, &types_by_id, UnknownFields::Reject, &mut builder)
+            .unwrap_or_else(|error| panic!("internal compiler error: the runtime's own map value does not decode: {}", error.message()));
+        built.push((builder.string(key), value));
+    }
+    builder.map(&plan.root, built).bits
+}
+
 /// [`native_value_from_json`] for a value the runtime did not make itself,
 /// such as a model's outputs, which can fail the type the program declared:
 /// the decoder's message instead of a panic.
@@ -412,7 +436,7 @@ pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, t
 
 /// Plans live in the program's read-only data, so their address
 /// identifies them; each is parsed once.
-unsafe fn cached_plan(plan: *const u8, plan_len: i64) -> Arc<DecodePlan> {
+pub(super) unsafe fn cached_plan(plan: *const u8, plan_len: i64) -> Arc<DecodePlan> {
     static PLANS: OnceLock<Mutex<HashMap<usize, Arc<DecodePlan>>>> = OnceLock::new();
     let plans = PLANS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut plans = plans.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -83,7 +83,8 @@ Use mock or replay mode during development:
 ```bash
 corvid connectors list                 # show every manifest
 corvid connectors check                # validate every manifest, exits non-zero on the first invalid one
-corvid connectors run gmail send-email --mock '{"to":"a@b","subject":"hi"}'
+corvid connectors run --connector gmail --operation search --scope gmail.search --payload search.json --mock reply.json
+                                       # search.json is the request; reply.json is the canned answer the mock returns
 ```
 
 Move to real provider mode only after scope minimization, write approval, webhook signature verification, and rate-limit behavior have explicit tests — or explicit non-scope notes filed in `docs/phases/`. See [`docs/guides/connectors.md`](guides/connectors.md) for manifest schema and webhook contract.

@@ -18,7 +18,7 @@ pub(super) fn emit_route_runner_main(
     module: &mut ObjectModule,
     ir: &IrFile,
     routes: &[crate::route_runner::RunnerRoute],
-    identity: Option<&crate::route_runner::RunnerIdentity>,
+    facts: &crate::route_runner::RunnerFacts,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     runtime: &RuntimeFuncs,
     connector_specs: Option<&str>,
@@ -48,7 +48,7 @@ pub(super) fn emit_route_runner_main(
         builder.ins().call(init_ref, &[]);
         super::entry::emit_runtime_start(&mut builder, module, runtime, true, connector_specs, span)?;
 
-        let table = crate::route_runner::runner_table_json(routes, identity);
+        let table = crate::route_runner::runner_table_json(routes, facts);
         let table_text = super::prompt::emit_string_const(&mut builder, module, runtime, &table, span)?;
         let select = module.declare_func_in_func(runtime.route_select, builder.func);
         let call = builder.ins().call(select, &[table_text]);
@@ -104,7 +104,6 @@ fn emit_route_run(
     action: bool,
 ) -> Result<(), CodegenError> {
     let mut args = Vec::with_capacity(agent.params.len());
-    let mut refcounted = Vec::with_capacity(agent.params.len());
     // An action's input parameters are numbered with its callers left out,
     // as the runner's table lists them.
     let mut input = 0i64;
@@ -145,7 +144,6 @@ fn emit_route_run(
             F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
             _ => bits,
         });
-        refcounted.push(is_refcounted_type(&param.ty));
     }
     // The input is decoded: the call is admitted and recorded for its
     // person before the body runs.
@@ -153,7 +151,7 @@ fn emit_route_run(
         let begin = module.declare_func_in_func(runtime.action_begin, builder.func);
         builder.ins().call(begin, &[]);
     }
-    let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, &refcounted, true)?
+    let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, true)?
         .ok_or_else(|| CodegenError::cranelift(format!("route handler `{}` answers nothing", agent.name), agent.span))?;
     // A stream is answered item by item as Server-Sent Events (NR-4), and
     // released once read; the run records it as `Nothing`, as nothing of

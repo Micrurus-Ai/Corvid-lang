@@ -87,8 +87,9 @@ impl<'a> Checker<'a> {
                     None => Type::Nothing,
                 };
                 if let Some(expected) = self.current_return.clone() {
-                    // `return doc + note` from a `-> Grounded<T>` agent: say
-                    // which operand has no source.
+                    // `return doc + note` or `return doc.replace("x", note)`
+                    // from a `-> Grounded<T>` agent: say which value has no
+                    // source.
                     let unsourced = match value {
                         Some(e) if matches!(expected, Type::Grounded(_)) => self.unsourced_operands.get(&e.span()).copied(),
                         _ => None,

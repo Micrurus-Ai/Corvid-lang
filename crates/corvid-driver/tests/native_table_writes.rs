@@ -151,3 +151,27 @@ async fn a_stored_value_that_breaks_its_rule_reads_the_same_both_ways() {
     }
     eprintln!("both tiers: {interpreted:?}");
 }
+
+/// The starter board's shape: a row read, changed with a named record that
+/// keeps the rest of it (`Card { title: to, ..card }`), and saved, all in a
+/// `match` arm, with `Err(Deleted)` when there is no row. A changed field
+/// outside its rule stops the run before the row is written, on both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_changed_and_saved_in_a_match_arm_is_the_same_on_both() {
+    let moved = "agent moved(id: Int, to: String) -> String:\n    saved = match Card.get(id):\n        Some(card) -> Card.save(Card { title: to, ..card })\n        None -> Err(Deleted)\n    return match saved:\n        Ok(card) -> card.title + \" r\" + card.revision.to_string() + \" with \" + card.points.to_string()\n        Err(Deleted) -> \"no card \" + id.to_string()\n        Err(_) -> \"conflict\"\n\n";
+    let main = format!("{moved}agent main() -> String:\n    design = added(\"Design\", 3)\n    return moved(1, \"Plan\") + \" | \" + moved(1, \"Ship\") + \" | \" + moved(7, \"Lost\")\n");
+    let expected = "Plan r2 with 3 | Ship r3 with 3 | no card 7";
+    let (interpreted, (succeeded, printed, stderr)) = both_ways(&main).await;
+    assert_eq!(interpreted.as_deref(), Ok(expected), "the interpreter's answer");
+    assert!(succeeded, "stderr={stderr}");
+    assert_eq!(printed, expected, "the built binary's answer");
+    assert_eq!(count(&stderr, "ALLOCS"), count(&stderr, "RELEASES"), "{stderr}");
+
+    let main = "calc fifty() -> Int:\n    return 50\n\nagent main() -> String:\n    design = added(\"Design\", 3)\n    saved = match Card.get(1):\n        Some(card) -> Card.save(Card { points: fifty(), ..card })\n        None -> Err(Deleted)\n    return match saved:\n        Ok(_) -> \"saved\"\n        Err(_) -> \"conflict\"\n";
+    let (interpreted, (succeeded, printed, stderr)) = both_ways(main).await;
+    let refused = interpreted.expect_err("the interpreter stops the run");
+    let sentence = "`Card.points` must be between(0, 10), but this value is 50";
+    assert!(refused.contains(sentence), "the interpreter said: {refused}");
+    assert!(!succeeded, "the built binary stops: printed {printed}");
+    assert!(stderr.contains(sentence), "the built binary said: {stderr}");
+}

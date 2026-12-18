@@ -72,7 +72,7 @@ corvid new hello && cd hello && corvid run
 
 **Nothing to install:** the [playground](https://demo.corvid-lang.org/) checks a Corvid program in your browser as you type, and shows what the checker says when you change it. It checks a program; it does not run it.
 
-## A whole service in 28 lines
+## A whole service in 26 lines
 
 A smaller program, whole, that you can paste and run:
 
@@ -82,7 +82,7 @@ database desk:
     location: "desk.sqlite"
 
 table Ticket in desk:
-    key id: Int
+    key id: Int numbered
     customer: String
     message: String
     priority: String
@@ -95,10 +95,8 @@ prompt triage(message: String) -> String:
     "Label this support message Low, Normal or Urgent: {message}"
 
 agent open_ticket(input: NewTicket) -> String:
-    row = Ticket(Ticket.all().count() + 1, input.customer, input.message, triage(input.message))
-    return match Ticket.insert(row):
-        Ok(saved) -> "Ticket " + saved.id.to_string() + " is " + saved.priority
-        Err(_) -> "Could not save the ticket"
+    saved = Ticket.add(input.customer, input.message, triage(input.message))
+    return "Ticket " + saved.id.to_string() + " is " + saved.priority
 
 traces: none
 
@@ -116,6 +114,8 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"customer":"","message":"hi"}'
 {"detail":"at `customer`: expected text of 1 to 80 characters, found \"\"","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","path":"customer","refused":[{"found":"\"\"","message":"must be text of 1 to 80 characters","path":"customer","rule":"len_between(1, 80)"}]}
 ```
+
+**Now build a [reading club](examples/reading_club/README.md).** Sign in, nominate a book from the page or an assistant, and save a discussion question in SQLite. Recorded answers need no key. Use `corvid serve`. The built server still refuses `form_for`.
 
 ## Run the example above
 

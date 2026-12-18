@@ -830,6 +830,101 @@ async fn a_judge_scores_a_streamed_answer_before_the_loop_reads_it_on_both_tiers
     }
 }
 
+/// A streamed prompt with an `ensemble` asks its members and votes on both
+/// tiers, then the loop reads the winning answer as one item: each tier
+/// records the same vote and the same calls. Native code once refused an
+/// ensemble on a streamed prompt by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_ensemble_votes_before_the_loop_reads_it_on_both_tiers() {
+    let program = "model a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nmodel c:\n    temperature: 0.9\n\nprompt explain(topic: String) -> Stream<String>:\n    ensemble [a, b, c] vote majority\n    \"\"\"Explain {topic}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for piece in explain(\"tides\"):\n        out = out + \"[\" + piece + \"]\"\n    return out\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a streamed ensemble runs natively");
+
+    // The vote in order, then every call sorted: the members are asked at
+    // once, so their calls are recorded in any order.
+    let recorded = |trace: &std::path::Path| -> (Vec<String>, Vec<String>) {
+        let events = read_events_from_path(trace).unwrap();
+        let votes = events
+            .iter()
+            .filter_map(|event| match event {
+                TraceEvent::EnsembleVote { prompt, members, results, winner, agreement_rate, strategy, .. } => {
+                    Some(format!("{prompt}: {members:?} answered {results:?}; {winner} won at {agreement_rate} by {strategy}"))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut calls: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                TraceEvent::LlmCall { prompt, model, rendered, .. } => Some(format!("{prompt} {model:?} {}", rendered.clone().unwrap_or_default())),
+                _ => None,
+            })
+            .collect();
+        calls.sort();
+        (votes, calls)
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let text = |value: &str| serde_json::json!(value);
+    let runtime = Runtime::builder()
+        .llm(Arc::new(corvid_runtime::MockAdapter::new("a").reply("explain", text("Tides rise."))))
+        .llm(Arc::new(corvid_runtime::MockAdapter::new("b").reply("explain", text("Tides fall."))))
+        .llm(Arc::new(corvid_runtime::MockAdapter::new("c").reply("explain", text("Tides rise."))))
+        .trace_to(traces.path())
+        .build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "[Tides rise.]", "two of three agree, and the loop reads the winner as one item");
+    let interpreted_record = recorded(runtime.tracer().path());
+    assert_eq!(interpreted_record.0.len(), 1, "one vote: {interpreted_record:#?}");
+
+    let binary = built(&source, program, &ir);
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain@a": "Tides rise.", "explain@b": "Tides fall.", "explain@c": "Tides rise."}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the winning answer");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers ask and vote alike");
+
+    // A stream of typed items with an ensemble is refused by name in native
+    // code: the interpreter does not run one yet (its vote hands the loop
+    // the winning list where an item is expected), so there is no answer
+    // to match. When the interpreter runs it, this fails, and native code
+    // is widened to match.
+    let typed = "type Step:\n    text: String\n\nmodel a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nprompt plan(goal: String) -> Stream<Step>:\n    ensemble [a, b] vote majority\n    \"\"\"Plan {goal}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for step in plan(\"a trip\"):\n        out = out + step.text\n    return out\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, typed);
+    let ir = compile_to_ir_with_config_at_path(typed, &source, None).expect("program compiles");
+    assert!(
+        matches!(corvid_driver::native_ability(&ir), Err(corvid_driver::NotNativeReason::PromptClauseNotNative { ref clause, .. }) if clause.contains("typed items with an `ensemble`")),
+        "a streamed ensemble of typed items is refused by name: {:?}",
+        corvid_driver::native_ability(&ir)
+    );
+    let steps = serde_json::json!({ "items": [{ "text": "pack" }] });
+    let runtime = Runtime::builder()
+        .llm(Arc::new(corvid_runtime::MockAdapter::new("a").reply("plan", steps.clone())))
+        .llm(Arc::new(corvid_runtime::MockAdapter::new("b").reply("plan", steps)))
+        .build();
+    assert!(
+        run_ir_with_runtime(&ir, None, vec![], &runtime).await.is_err(),
+        "the interpreter now runs a streamed ensemble of typed items: widen native code to match"
+    );
+}
+
 /// A stream of typed items that names its model is answered whole and
 /// read item by item on both tiers: the same items, records and whole
 /// numbers, and the same recorded calls. An answer that is not a list of

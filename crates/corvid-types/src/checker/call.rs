@@ -1257,6 +1257,9 @@ impl<'a> Checker<'a> {
             use crate::builtin_methods::BuiltinMethodKind;
             let mut sig = sig;
             let mut first_arg_ty = Type::Unknown;
+            // Each argument's checked type, and whether the method takes it
+            // grounded, for the grounded rule below.
+            let mut arg_types: Vec<(Type, bool)> = Vec::with_capacity(args.len());
             for i in 0..args.len() {
                 let param_ty = sig.params[i].clone();
                 let arg = &args[i];
@@ -1273,6 +1276,7 @@ impl<'a> Checker<'a> {
                 if matches!(got, Type::Grounded(_)) && !matches!(param_ty, Type::Grounded(_)) {
                     grounded_call = true;
                 }
+                arg_types.push((got.clone(), matches!(param_ty, Type::Grounded(_))));
                 // An uncertain argument where the plain type is taken is
                 // read as that type, and the result is as uncertain.
                 let got = match got {
@@ -1342,6 +1346,9 @@ impl<'a> Checker<'a> {
             }
             if sig.kind == BuiltinMethodKind::CallerToken {
                 self.check_kept_provider(args, span);
+            }
+            if grounded_call {
+                grounded_call = self.method_result_stays_grounded(target, through_grounded, args, &arg_types, sig.kind, &sig.ret, span);
             }
             return wrapped(sig.ret, grounded_call, tainted_call);
         }

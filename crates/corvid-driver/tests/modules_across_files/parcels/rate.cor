@@ -1,0 +1,5 @@
+import "./money" as money
+
+public type Rate:
+    | Included
+    | Extra(amount: money.Coins)

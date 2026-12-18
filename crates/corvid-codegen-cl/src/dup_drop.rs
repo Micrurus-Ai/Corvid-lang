@@ -271,24 +271,47 @@ fn apply_plan_owned(mut out: IrAgent, plan: &OwnershipPlan, mut next_local: u32)
     // place it BEFORE any trailing Return so the drop actually
     // executes.
     if let Some(locals) = plan.drops_at_block_exit.get(&0) {
+        // An unused parameter is let go on every way out of the agent:
+        // before each `return`, however deep in an `if` or a loop, and
+        // at the end of a body that falls off without one.
+        let locals: Vec<LocalId> = locals.iter().copied().collect();
+        drop_before_every_return(&mut out.body, &locals);
         let stmts = &mut out.body.stmts;
-        let ret_pos = stmts
-            .iter()
-            .rposition(|s| matches!(s, IrStmt::Return { .. }));
-        let insert_at = ret_pos.unwrap_or(stmts.len());
-        // Iterate in stable order (BTreeSet) for deterministic output.
-        for &l in locals {
-            stmts.insert(
-                insert_at,
-                IrStmt::Drop {
-                    local_id: l,
-                    span: zero_span(),
-                },
-            );
+        if !matches!(stmts.last(), Some(IrStmt::Return { .. })) {
+            // Iterate in stable order (BTreeSet) for deterministic output.
+            for &l in locals.iter().rev() {
+                stmts.push(IrStmt::Drop { local_id: l, span: zero_span() });
+            }
         }
     }
 
     out
+}
+
+/// Put a `Drop` of each of `locals` before every `return` in `block` and
+/// the blocks inside it. The locals are parameters the agent never reads,
+/// so no `return` reads them.
+fn drop_before_every_return(block: &mut IrBlock, locals: &[LocalId]) {
+    let mut index = 0;
+    while index < block.stmts.len() {
+        match &mut block.stmts[index] {
+            IrStmt::Return { .. } => {
+                for &l in locals.iter().rev() {
+                    block.stmts.insert(index, IrStmt::Drop { local_id: l, span: zero_span() });
+                }
+                index += locals.len();
+            }
+            IrStmt::If { then_block, else_block, .. } => {
+                drop_before_every_return(then_block, locals);
+                if let Some(else_block) = else_block {
+                    drop_before_every_return(else_block, locals);
+                }
+            }
+            IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => drop_before_every_return(body, locals),
+            _ => {}
+        }
+        index += 1;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -730,6 +753,7 @@ fn find_block<'a>(root: &'a IrBlock, parent: &IrPath) -> Option<&'a IrBlock> {
             ) => eb,
             (IrStmt::For { body, .. }, IrNavStep::ForBody) => body,
             (IrStmt::While { body, .. }, IrNavStep::WhileBody) => body,
+            (IrStmt::Atomic { body, .. }, IrNavStep::AtomicBody) => body,
             _ => return None,
         };
         i += 2;
@@ -766,6 +790,7 @@ fn navigate_mut<'a>(root: &'a mut IrBlock, parent: &IrPath) -> &'a mut IrBlock {
             ) => eb,
             (IrStmt::For { body, .. }, IrNavStep::ForBody) => body,
             (IrStmt::While { body, .. }, IrNavStep::WhileBody) => body,
+            (IrStmt::Atomic { body, .. }, IrNavStep::AtomicBody) => body,
             _ => panic!("IrPath descent doesn't match IR shape"),
         };
         i += 2;

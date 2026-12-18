@@ -29,6 +29,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0059` | `ParseErrorKind::BlockInMatchArm` | A match arm whose body is an indented block of statements. |
 | `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. |
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. |
+| `E0062` | `ParseErrorKind::MockOfModuleMember` | A `mock` that names a tool or prompt through a module imported whole, `mock ai.lookup(...)`. Not built yet: the name is imported with `use` and the mock names it. `module` and `member` are the two halves written. |
 
 ## E01xx: Effects, approval and secrets
 
@@ -48,18 +49,18 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0112` | `TypeErrorKind::NonReplayableCall` | An agent marked `@replayable` calls a function that introduces nondeterminism the trace schema cannot capture. See `crate::determinism` for the catalog of nondeterministic builtins and `docs/phases/phase-21-determinism-sources.md` for which trace events must capture each source. |
 | `E0113` | `TypeErrorKind::NonDeterministicCall` | An agent marked `@deterministic` calls something the compiler cannot prove is pure: an LLM prompt, a tool, an approve block, a catalog-registered nondeterministic builtin, or another agent not itself marked `@deterministic`. `@deterministic` is strictly stronger than `@replayable` — it requires the agent body to be a pure function of its parameters, trace or no trace. |
 | `E0114` | `TypeErrorKind::GroundedPureLaundering` | An agent marked `@grounded_pure` launders a `Grounded<T>` value somewhere in its body — either via a silent `Grounded<T> -> T` coercion (a recorded site), an explicit `.unwrap_discarding_sources()` call, or a transitive call into a non-`@grounded_pure` agent that might launder internally. The proof obligation composes through the call graph the same way `@deterministic` does. |
-| `E0115` | `TypeErrorKind::TaintedDangerousArgument` | Slice 50i — UNTRUSTED content (a `data: untrusted` source or a prompt output derived from one) reached an approval-requiring call's arguments. The injection sink rule. |
+| `E0115` | `TypeErrorKind::TaintedDangerousArgument` | UNTRUSTED content (a `data: untrusted` source or a prompt output derived from one) reached an approval-requiring call's arguments. The injection sink rule. |
 | `E0116` | `TypeErrorKind::ReplayTraceNotATraceId` | The `<expr>` in `replay <expr>:` didn't evaluate to `TraceId` (or `String`, which coerces to `TraceId` inside a replay context). |
 | `E0117` | `TypeErrorKind::ReplayArmTypeMismatch` | A replay arm body's type doesn't match the first arm's type, so the replay expression can't have a single result type. `context` points at whether this arm is a `when` or `else`. |
 | `E0118` | `TypeErrorKind::SecretKeyPrefixNotLiteral` | `secret.decode_base64_after(prefix)` with a prefix that is not a string literal. |
-| `E0119` | `TypeErrorKind::UntrustedBranchDangerousCall` | An approval-requiring call inside a branch an untrusted value chose, or after one that can leave its block (tainted methods TM-1): untrusted content would decide whether the call runs. `through` names the agent called there, when the call is reached through one. |
+| `E0119` | `TypeErrorKind::UntrustedBranchDangerousCall` | An approval-requiring call inside a branch an untrusted value chose, or after one that can leave its block: untrusted content would decide whether the call runs. `through` names the agent called there, when the call is reached through one. |
 
 ## E02xx: Types
 
 | Code | Error | Meaning |
 | --- | --- | --- |
 | `E0201` | `TypeErrorKind::ArityMismatch` | Wrong number of arguments in a call. |
-| `E0202` | `TypeErrorKind::UnknownField` | A field that doesn't exist on the given struct. |
+| `E0202` | `TypeErrorKind::UnknownField` | A field that doesn't exist on the given struct. `nearest` is a declared field within two edits of `field`, for the help's "did you mean". |
 | `E0203` | `TypeErrorKind::NotCallable` | Calling something that isn't callable (e.g. a primitive value). |
 | `E0204` | `TypeErrorKind::NotAStruct` | Field access on a non-struct value. |
 | `E0205` | `TypeErrorKind::TypeAsValue` | A type name used where a value was expected. E.g. `x = String` or `greet(Int)`. |
@@ -112,20 +113,21 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0253` | `TypeErrorKind::EmbeddingColumn` | An `Embedding<m>` where a table cannot store it: inside a JSON column, rather than as a column of its own (embeddings E2b). |
 | `E0254` | `TypeErrorKind::CacheWritePriceMissing` | `with provider_cache` on a prompt that can reach a model priced without `cache_write_cost_per_million` (AI breadth B6c). |
 | `E0255` | `TypeErrorKind::PromptResultUnreadable` | A prompt whose result a model's answer cannot be read into: a type with no JSON form to decode, such as `RegexMatch` or `TextChunk`. |
-| `E0256` | `TypeErrorKind::BudgetModelUnpriced` | `@budget` on an agent that can reach a prompt routed to a declared model whose provider bills per token, with no price. Its calls would cost an unknown amount, so the budget could not hold them (model prices MP-2). |
+| `E0256` | `TypeErrorKind::BudgetModelUnpriced` | `@budget` on an agent that can reach a prompt routed to a declared model whose provider bills per token, with no price. Its calls would cost an unknown amount, so the budget could not hold them. |
 | `E0257` | `TypeErrorKind::ApproximateSearchUnavailable` | `searched approximately` where no approximate index can serve it: not an embedding column, or not on PostgreSQL (embeddings E3b-3). |
-| `E0259` | `TypeErrorKind::MediaRouteFormatMismatch` | A route answering `-> audio mp3` returns a `speak` or `draw` call of a model whose declared format differs (routes with media MR-1). |
-| `E0260` | `TypeErrorKind::BatchPromptUnusable` | `with batch` on a prompt a batch API cannot answer: one that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is routed to a local model (batch requests BR-3). |
-| `E0261` | `TypeErrorKind::RoutingCandidateUnpriced` | A prompt routes by `requires:` and could choose a declared model a billed provider serves with no price: routing picks the cheapest, and an unknown price would rank as free (declared model routing DM-1). |
-| `E0262` | `TypeErrorKind::PromptPlaceholderTypo` | A brace in a prompt's template that is a near miss of one of its parameters, such as `{nmae}` beside `name` (prompt placeholder typos PT-1). Every other brace is text, so the model would be sent the typo. |
-| `E0263` | `TypeErrorKind::UncertainNotWritableHere` | `Uncertain<T>` written where it has no defined form (confidence on values CV-3b, CV-6a). It may be written in the parameters and the return type of a `fn` or an `agent`, on a local, in a record or variant field and as a route's response. A tool, a prompt, a route's parameters and body, and a table wait for their form; and it is never written around `Grounded` or itself. `place` completes "cannot be written ...". |
-| `E0264` | `TypeErrorKind::ConfidenceLostBeforeGate` | An `Uncertain<T>` read as its plain `T` in a file where a call is gated on confidence (confidence on values CV-5). The value would go on as a sure one, and a gate it reaches later would not ask a person. `effect` is the gating effect. A condition, and an argument to a tool or a prompt, are not such a place. |
+| `E0259` | `TypeErrorKind::MediaRouteFormatMismatch` | A route answering `-> audio mp3` returns a `speak` or `draw` call of a model whose declared format differs. |
+| `E0260` | `TypeErrorKind::BatchPromptUnusable` | `with batch` on a prompt a batch API cannot answer: one that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is routed to a local model. |
+| `E0261` | `TypeErrorKind::RoutingCandidateUnpriced` | A prompt routes by `requires:` and could choose a declared model a billed provider serves with no price: routing picks the cheapest, and an unknown price would rank as free. |
+| `E0262` | `TypeErrorKind::PromptPlaceholderTypo` | A brace in a prompt's template that is a near miss of one of its parameters, such as `{nmae}` beside `name`. Every other brace is text, so the model would be sent the typo. |
+| `E0263` | `TypeErrorKind::UncertainNotWritableHere` | `Uncertain<T>` written where it has no defined form. It may be written in the parameters and the return type of a `fn` or an `agent`, on a local, in a record or variant field and as a route's response. A tool, a prompt, a route's parameters and body, and a table wait for their form; and it is never written around `Grounded` or itself. `place` completes "cannot be written ...". |
+| `E0264` | `TypeErrorKind::ConfidenceLostBeforeGate` | An `Uncertain<T>` read as its plain `T` in a file where a call is gated on confidence. The value would go on as a sure one, and a gate it reaches later would not ask a person. `effect` is the gating effect. A condition, and an argument to a tool or a prompt, are not such a place. |
 | `E0265` | `TypeErrorKind::VariantThroughItsType` | `Color.Blue` or `Color.Shade(3)`: a variant written through its type's name. A variant is written on its own; `write` is the form. |
 | `E0266` | `TypeErrorKind::ModuleHasNoVariant` | `lib.Blue` in a pattern, where no sum type of the module imported as `lib` has a variant `Blue`. |
-| `E0267` | `TypeErrorKind::OperandWithoutSource` | `return doc + note` where `Grounded<T>` is declared: one operand of the operator has no source, so the result is not grounded. |
+| `E0267` | `TypeErrorKind::OperandWithoutSource` | `return doc + note` or `return doc.replace("x", note)` where `Grounded<T>` is declared: a value that goes into the operator or the method has no source, so the result is not grounded. |
 | `E0268` | `TypeErrorKind::ConstantArithmeticFault` | `Int` arithmetic on constants that can never succeed: `9223372036854775807 + 1`, `total = 10 / 0`. It was found only when the line ran. |
 | `E0269` | `constant evaluation` | An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range). |
-| `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one (schedule policy SP-1). `missing` names each line. |
+| `E0270` | `TypeErrorKind::ExternCNameTaken` | `pub extern "c" agent read(...)`: an exported agent named for a C library function, `main`, or a `corvid_` runtime entry point. Exported under that name, it would replace that function in the host's process. Rename the agent. |
+| `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. |
 
 ## E03xx: Names and imports
 
@@ -133,7 +135,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. |
 | `E0302` | `ResolveErrorKind::DuplicateDecl` | Two top-level declarations share the same name. `first_span` points to the first declaration; `span` (on the outer `ResolveError`) points to the duplicate. |
-| `E0303` | `TypeErrorKind::CorvidImportNotYetResolved` | `alias.TypeName` type reference encountered, but the Corvid `.cor` import-resolver is not yet wired up. The grammar parses cleanly; what's missing is module loading + qualified-name resolution, which lands in `lang-cor-imports-basic-resolve`. |
+| `E0303` | `TypeErrorKind::ImportsNotLoaded` | `alias.Name` names something in an imported Corvid module, but the file was checked alone, without the modules it imports. Imports are read by the compiler's driver (`corvid check`, `corvid run`, and its compile functions, with or without a file); the type checker called on one file has nothing to look the name up in. |
 | `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. |
 | `E0305` | `TypeErrorKind::ImportedDeclIsPrivate` | `alias.Name` references an imported file that exists, but the declaration `Name` in that file is `Private` (no `public` / `public(package)` modifier). The `lang-pub-toplevel` private-by-default rule means imports only see declarations their owner opted to expose. |
 | `E0306` | `TypeErrorKind::UnknownImportMember` | `alias.Name` references a name that isn't declared in the imported file at all (publicly or privately). |
@@ -162,6 +164,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0340` | `model import` | An imported model file does not match its pinned `hash:sha256:`. |
 | `E0341` | `model declaration` | Two files of the program declare different models under one name; a model is known by its name across the program. |
 | `E0342` | `ResolveErrorKind::NoSignedInPerson` | `actor` is used where nobody is known to be signed in. `actor` is the signed-in person inside a route that `requires` one, and whoever is signed in, if anyone, inside a route that says `requires anyone`. A route with no `requires` line has no person to name; `in_route` says the name is in such a route. Anywhere else, an action or an agent that wants to know who called it takes a parameter of type `Caller`. |
+| `E0343` | `ModuleLoadError::ImportNeedsAFile` | A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file. |
 
 ## E04xx: JSON and records
 
@@ -170,7 +173,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0401` | `TypeErrorKind::NonExhaustiveMatch` | A `match` doesn't cover every case of its scrutinee . |
 | `E0402` | `TypeErrorKind::RefinementOutOfRange` | A constant given to a refined field breaks its refinement: `Search("dune", 500)` where `limit: Int where between(1, 50)`. |
 | `E0403` | `TypeErrorKind::ParamRefinementInvalid` | A parameter refinement whose form does not fit the parameter's type, or whose bounds are inverted. |
-| `E0404` | `TypeErrorKind::RefinementInvalid` | Slice 50j — a field refinement whose form does not fit the field's type (or whose bounds are inverted). |
+| `E0404` | `TypeErrorKind::RefinementInvalid` | A field refinement whose form does not fit the field's type (or whose bounds are inverted). |
 | `E0405` | `TypeErrorKind::JsonKeyInvalid` | A type's JSON keys (`@json(key:)` / `@json(case:)`) are empty or name one key twice. |
 | `E0406` | `TypeErrorKind::ArgumentOutOfRange` | A constant argument outside its parameter's refinement: `random_token(8)` where `bytes: Int where between(16, 1024)`. |
 | `E0407` | `TypeErrorKind::NoJsonForm` | `T.from_json(text)` or `value.to_json()` on a type that has no public JSON form, or whose JSON form would drop a guarantee (`Grounded` provenance, `Tainted` marking). |
@@ -248,13 +251,13 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0720` | `TypeErrorKind::DuplicateServerRoute` | A backend server declared the same method/path pair more than once. |
 | `E0721` | `TypeErrorKind::GetRouteBody` | A GET route declared a request body. |
 | `E0722` | `TypeErrorKind::RouteMethodAnsweredByServer` | A route declared with `HEAD` or `OPTIONS`, which the server answers itself (the methods exist for connector operations). |
-| `E0723` | `TypeErrorKind::TracesPolicyInvalid` | A served program's `traces:` declaration (lineage L3) is missing, declared twice, or asks for recording not built yet. |
+| `E0723` | `TypeErrorKind::TracesPolicyInvalid` | A served program's `traces:` declaration is missing, declared twice, or asks for recording not built yet. |
 | `E0725` | `TypeErrorKind::RouteQueryFieldType` | A route's `query` record with a field the server cannot read from a query string; `field` is empty when the query type is not a record at all. |
 | `E0729` | `TypeErrorKind::InvalidStreamView` | A browser renderer cannot consume the declared route in this view. |
-| `E0730` | `TypeErrorKind::RunRetentionInvalid` | `runs kept:` on a server is not a fixed, positive duration (durable action runs DR-1). |
-| `E0731` | `TypeErrorKind::RunsAtOnceInvalid` | A server's `runs at once:` (durable run concurrency DC-1) is not a whole number from 1 to 256. `owner` is "server `api`" or "action `summarize_archive`". |
+| `E0730` | `TypeErrorKind::RunRetentionInvalid` | `runs kept:` on a server is not a fixed, positive duration. |
+| `E0731` | `TypeErrorKind::RunsAtOnceInvalid` | A server's `runs at once:` is not a whole number from 1 to 256. `owner` is "server `api`" or "action `summarize_archive`". |
 | `E0732` | `TypeErrorKind::KeptTokensNeedKey` | A provider declares `keep_token:` and the identity block declares no `encryption:` key to seal the kept tokens under (user credentials C3a). |
-| `E0733` | `TypeErrorKind::RetriesAnsweredInvalid` | `retries answered for:` outside 1 minute to 720 hours (RA-1). |
+| `E0733` | `TypeErrorKind::RetriesAnsweredInvalid` | `retries answered for:` outside 1 minute to 720 hours. |
 
 ## E08xx: Connectors
 
@@ -281,6 +284,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0913` | `TypeErrorKind::RouteGuardNotBool` | A `route:` arm's guard expression is not a Bool. |
 | `E0914` | `TypeErrorKind::ModelOutputFormatMismatch` | A prompt routed to a model whose declared output format cannot produce the prompt's return type. |
 | `E0915` | `TypeErrorKind::AdversarialAdjudicatorMissingContradictionField` | The `adjudicate` stage's return type is not a struct, or the struct it returns has no `contradiction: Bool` field. The runtime reads this field to decide whether to emit `TraceEvent::AdversarialContradiction`. |
+| `E0916` | `TypeErrorKind::NotAMockTarget` | A `mock` names something a mock cannot replace. A mock replaces a tool or a prompt, declared in the test's file or imported by name with `use`. `target` is the name written; `what` says what it is. |
 
 ## E10xx: Builds and targets
 
@@ -309,10 +313,11 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `W0201` | `TypeWarningKind::UnsafePythonImport` | `effects: unsafe` on a Python import is explicit but should be reviewed. |
 | `W0202` | `TypeWarningKind::InferenceNeedsAnnotation` | An unannotated binding whose initializer cannot determine its full type: `x = []` (element type Unknown) or `x = None` (payload type Unknown). Downstream checking weakens to Unknown-accepts-everything; an annotation restores full checking. |
-| `W0210` | `TypeWarningKind::RetiredCall` | A call to a declaration marked `@retired("…")` (retired declarations RD-1). It still works; the warning names the reason, so the program learns where to change and to what. |
+| `W0210` | `TypeWarningKind::RetiredCall` | A call to a declaration marked `@retired("…")`. It still works; the warning names the reason, so the program learns where to change and to what. |
 | `W0211` | `TypeWarningKind::FnKeywordDeprecated` | A function declared with `fn`, the spelling before `calc`. It compiles for the warning period `docs/stability.md` gives: two releases and six months. |
 | `W0212` | `TypeWarningKind::LambdaKeywordDeprecated` | A lambda written `fn (x) -> ...`, the spelling before `x -> ...`. It compiles for the same period. |
 | `W0213` | `constant evaluation` | A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run. |
+| `W0214` | `TypeWarningKind::UnusedParameter` | A parameter the function's body never reads. A name that starts with `_` says it is unused on purpose and is not warned about. |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. |
 
 ## W03xx: Warnings: names

@@ -623,7 +623,6 @@ pub(super) fn define_agent(
 
         let mut env: HashMap<LocalId, (Variable, clir::Type)> = HashMap::new();
         runtime.next_variable.set(0);
-        let mut scope_stack: Vec<Vec<(LocalId, Variable)>> = vec![Vec::new()];
         let mut loop_stack: Vec<LoopCtx> = Vec::new();
 
         // The agent's trace frame (native agent nesting NN-1): entered here,
@@ -646,20 +645,6 @@ pub(super) fn define_agent(
             }
             builder.def_var(var, block_arg);
             env.insert(p.local_id, (var, ty));
-            if is_refcounted_type(&p.ty) {
-                let is_borrowed = agent
-                    .borrow_sig
-                    .as_ref()
-                    .and_then(|v| v.get(i).copied())
-                    .map(|b| matches!(b, corvid_ir::ParamBorrow::Borrowed))
-                    .unwrap_or(false);
-                if !is_borrowed {
-                    if !runtime.dup_drop_enabled {
-                        emit_retain(&mut builder, module, runtime, block_arg);
-                    }
-                    scope_stack[0].push((p.local_id, var));
-                }
-            }
         }
         // An action that takes a `Caller` holds it against its `requires`
         // before anything else runs, as the interpreter checks every call
@@ -706,7 +691,6 @@ pub(super) fn define_agent(
             let nothing = builder.ins().iconst(cl_ty, 0);
             builder.def_var(var, nothing);
             env.insert(local_id, (var, cl_ty));
-            scope_stack[0].push((local_id, var));
         }
 
         let lowered = lower_block(
@@ -714,7 +698,6 @@ pub(super) fn define_agent(
             &agent.body,
             &agent.return_ty,
             &mut env,
-            &mut scope_stack,
             &mut loop_stack,
             func_ids_by_def,
             module,
@@ -734,11 +717,11 @@ pub(super) fn define_agent(
                         // end: its stream has no more items (NS-6b).
                         if crate::streaming_agent::agent_yields(agent) {
                             let none = builder.ins().iconst(I64, 0);
-                            super::stmt::emit_function_return(&mut builder, none, &scope_stack, module, runtime);
+                            super::stmt::emit_function_return(&mut builder, none, module, runtime);
                         } else if matches!(agent.return_ty, Type::Nothing) {
                             // A `-> Nothing` body that ends without a
                             // `return` has returned, as on the interpreter.
-                            super::stmt::emit_function_return_void(&mut builder, &scope_stack, module, runtime);
+                            super::stmt::emit_function_return_void(&mut builder, module, runtime);
                         } else {
                             builder
                                 .ins()

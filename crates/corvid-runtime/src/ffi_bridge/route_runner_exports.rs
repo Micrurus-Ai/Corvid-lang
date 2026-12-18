@@ -75,9 +75,18 @@ pub(super) struct RouteTable {
     /// The program's `identity` facts, when it declares the block.
     #[serde(default)]
     pub(super) identity: Option<IdentityEntry>,
+    /// Every table the program declares, which the server asks about
+    /// before it listens (`CORVID_TABLES_CHECK`).
+    #[serde(default)]
+    checked_tables: Vec<crate::tables::DeclaredTable>,
 }
 
 impl RouteTable {
+    /// The action called `name`, when the program has one.
+    pub(super) fn action(&self, name: &str) -> Option<&super::action_endpoint_exports::ActionEntry> {
+        self.routes.iter().filter_map(|entry| entry.action.as_ref()).find(|action| action.name() == name)
+    }
+
     /// The permissions the action called `name` names in `requires`: none
     /// when it names none, or when the program has no such action.
     pub(super) fn action_permissions(&self, name: &str) -> &[String] {
@@ -198,6 +207,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
         check_sign_in(&table);
     }
+    if std::env::var("CORVID_TABLES_CHECK").ok().as_deref() == Some("1") {
+        check_tables(&table);
+    }
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
@@ -299,6 +311,30 @@ fn check_sign_in(table: &RouteTable) -> ! {
     }
 }
 
+/// The server's check at start that every table the program declares is
+/// in its database as declared: the questions and the words are the
+/// runtime's (`TablePresence`), as under `corvid serve`, with the server's
+/// own name (`CORVID_SERVER_NAME`) in the refusal. Each warning goes to
+/// stderr; a refusal goes there too and ends the run with 1.
+fn check_tables(table: &RouteTable) -> ! {
+    use crate::tables::TablePresence;
+    let server = std::env::var("CORVID_SERVER_NAME").ok().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "this server".to_string());
+    let state = super::bridge();
+    let runtime = state.corvid_runtime();
+    let tables = table.checked_tables.clone();
+    let found = super::wait(&state.tokio_handle(), async move { TablePresence::of_tables(&runtime, &tables).await });
+    for warning in found.warnings() {
+        eprintln!("{warning}");
+    }
+    match found.refusal(&server) {
+        Some(refusal) => {
+            eprintln!("{refusal}");
+            std::process::exit(1)
+        }
+        None => std::process::exit(0),
+    }
+}
+
 /// Answer one sign-in request through the sign-in answers `corvid serve`
 /// gives (`corvid_runtime::sign_in::answers`), print the answer as one
 /// JSON envelope, and end the run with [`ANSWER_EXIT`].
@@ -313,13 +349,15 @@ fn answer_sign_in(table: &RouteTable) -> ! {
     let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
     let host = request.host.as_deref();
     let cookie = request.cookie.as_deref();
+    let mut given = form_pairs(&request.query_string, "invalid_query");
+    let mut take = |name: &str| given.remove(name).and_then(|mut values| (!values.is_empty()).then(|| values.remove(0)));
     let answer = match request.route.as_str() {
-        "login" => answers::login(&ctx, &request.provider, host),
+        // `next`, the page to return to once signed in, as `corvid serve`
+        // keeps it.
+        "login" => answers::remembering_return(&ctx, answers::login(&ctx, &request.provider, host), take("next").as_deref()),
         "callback" => {
-            let mut given = form_pairs(&request.query_string, "invalid_query");
-            let mut take = |name: &str| given.remove(name).and_then(|mut values| (!values.is_empty()).then(|| values.remove(0)));
             let query = answers::CallbackQuery { code: take("code"), state: take("state"), error: take("error") };
-            answers::callback(&ctx, &request.provider, query, host)
+            answers::callback(&ctx, &request.provider, query, host, cookie)
         }
         "logout" => answers::logout(&ctx, cookie),
         "session" => answers::session(&ctx, cookie),
@@ -510,13 +548,7 @@ fn announce_run(label: &str) {
 /// body), in order, as `corvid serve` collects them; a bad escape is a 400
 /// of `kind`.
 pub(super) fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>> {
-    let mut given: HashMap<String, Vec<String>> = HashMap::new();
-    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let decode = |text: &str| corvid_text::decode_form_component(text).unwrap_or_else(|problem| bad_request(kind, &problem));
-        given.entry(decode(key)).or_default().push(decode(value));
-    }
-    given
+    corvid_text::form_values(text).unwrap_or_else(|problem| bad_request(kind, &problem))
 }
 
 /// The raw text the decoder refused at `place` (`id`, `tags[1]`), for the

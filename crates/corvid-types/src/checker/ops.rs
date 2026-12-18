@@ -32,6 +32,49 @@ impl<'a> Checker<'a> {
         false
     }
 
+    /// The operator rule for a builtin method whose receiver or an
+    /// argument is grounded: its result stays grounded only when every
+    /// argument that goes into it ([`argument_goes_into_result`]) is
+    /// grounded or written in the program. `doc.replace("limited", note)`
+    /// with `note` unsourced was grounded by `doc` alone. Otherwise the
+    /// sources end at each grounded input, recorded as the visible drop
+    /// the operator's is, so lowering calls the method on the plain values
+    /// on both tiers and `@grounded_pure` refuses it.
+    ///
+    /// [`argument_goes_into_result`]: crate::builtin_methods::argument_goes_into_result
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn method_result_stays_grounded(
+        &mut self,
+        receiver: &Expr,
+        receiver_grounded: bool,
+        args: &[Expr],
+        arg_types: &[(Type, bool)],
+        kind: crate::builtin_methods::BuiltinMethodKind,
+        result: &Type,
+        call: Span,
+    ) -> bool {
+        // The receiver is always part of the result, as an operand is:
+        // `note.replace("NAME", doc)` is `note`'s text.
+        let receiver_sourced = receiver_grounded || written_in_the_program(receiver);
+        let unsourced = (!receiver_sourced).then(|| receiver.span()).or_else(|| {
+            args.iter().zip(arg_types).enumerate().find_map(|(index, (arg, (ty, _)))| {
+                let sourced = matches!(ty, Type::Grounded(_)) || matches!(ty.bare(), Type::Unknown) || written_in_the_program(arg);
+                (!sourced && crate::builtin_methods::argument_goes_into_result(kind, result, index, ty)).then(|| arg.span())
+            })
+        });
+        let Some(unsourced) = unsourced else { return true };
+        if receiver_grounded {
+            self.grounded_coercion_sites.insert(receiver.span());
+        }
+        for (arg, (ty, taken_grounded)) in args.iter().zip(arg_types) {
+            if matches!(ty, Type::Grounded(_)) && !taken_grounded {
+                self.grounded_coercion_sites.insert(arg.span());
+            }
+        }
+        self.unsourced_operands.insert(call, unsourced);
+        false
+    }
+
     pub(super) fn check_binop(
         &mut self,
         op: BinaryOp,

@@ -45,36 +45,38 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.dependencies != 'false' }}
     uses: ./.github/workflows/dependency-advisories.yml
 
-  # The workspace's tests, split across three runners (2026-12-06). Run as
-  # one job they took about 39 minutes, 28 of them running test binaries
-  # one after another, and every job below waits for them. Each shard
-  # runs the tests of its packages; `rest` takes every package the other
-  # two do not name, so a new crate is tested without touching this list.
-  # The shards were balanced from measured runs. The first split left
-  # `rest` at 26 minutes against 12 and 17, so the ABI and differential
-  # verifier tests and the whole-workspace check moved to `cli`.
+  # The workspace's tests, split across four runners. Run as one job they
+  # took about 39 minutes, 28 of them running test binaries one after
+  # another, and every job below waits for them. What each shard runs is
+  # written once, in .github/scripts/workspace-test-shard.sh; `rest` takes
+  # every package the others do not name, so a new crate is tested
+  # without touching the list. The shards were balanced from measured
+  # runs: on 2026-12-17 `cli` took 30 to 46 minutes against about 20 for
+  # the others, 13.5 of them in one test file, so the corvid-cli tests
+  # that build and run a program moved to `built-programs`.
+  #
+  # The `native` shard reads no documentation, so for a change to
+  # documentation alone its steps are skipped and it passes at once. A
+  # leg of a matrix cannot be skipped on its own, and the check main
+  # requires is the one below, so the leg stays and does nothing.
   workspace-test-shards:
     name: workspace tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() }}
+    env:
+      SKIPPED_FOR_DOCUMENTATION: ${{ matrix.shard == 'native' && needs.changes.outputs.code == 'false' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # `--tests` alone covers each package's library, binary and
-          # integration tests, as `--lib --tests` does; corvid-cli has no
-          # library, and `--lib` is an error when no selected package
-          # has one.
-          - shard: cli
-            packages: -p corvid-cli -p corvid-abi -p corvid-differential-verify
-            targets: --tests
-          - shard: native
-            packages: -p corvid-host-compliance-tests -p corvid-codegen-cl
-            targets: --lib --tests
-          - shard: rest
-            packages: --workspace --exclude corvid-cli --exclude corvid-abi --exclude corvid-differential-verify --exclude corvid-host-compliance-tests --exclude corvid-codegen-cl
-            targets: --lib --tests
+        shard: [cli, built-programs, native, rest]
     steps:
-      - uses: actions/checkout@v4
+      - name: Nothing to test for a change to documentation alone
+        if: env.SKIPPED_FOR_DOCUMENTATION == 'true'
+        run: echo "The native shard reads no documentation, and this change is to documentation alone, so its tests are skipped."
+
+      - uses: actions/checkout@v7
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
 
       # GitHub-hosted ubuntu-latest runners ship with ~14 GB free on
       # the root partition. `cargo test --workspace --lib --tests`
@@ -88,6 +90,7 @@ jobs:
       # paid larger runner and keeps the build matrix on the free
       # tier.
       - name: Free disk space on runner
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |
           set -euo pipefail
           echo "=== before cleanup ==="
@@ -104,12 +107,14 @@ jobs:
           df -h /
 
       - name: Install Rust toolchain
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       - name: Cache downloaded Cargo dependencies
-        uses: actions/cache@v4
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -118,6 +123,7 @@ jobs:
           restore-keys: ${{ runner.os }}-workspace-deps-
 
       - name: Build the runtime archive for native integration tests
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: cargo build --locked -p corvid-native-runtime -p corvid-python
 
       # The whole workspace is checked once, on the shard with the most
@@ -139,6 +145,7 @@ jobs:
       # the workspace crashes with a signal, the next run gets
       # the diagnostic data needed to fix it.
       - name: Configure coredumps for workspace tests
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |
           set -e
           sudo bash -c 'echo /tmp/cores/core.%e.%p.%t > /proc/sys/kernel/core_pattern'
@@ -147,10 +154,11 @@ jobs:
           cat /proc/sys/kernel/core_pattern
 
       - name: cargo test (${{ matrix.shard }})
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |
           ulimit -c unlimited
           set +e
-          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" cargo test --locked ${{ matrix.packages }} ${{ matrix.targets }} --no-fail-fast
+          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" bash .github/scripts/workspace-test-shard.sh ${{ matrix.shard }}
           EXIT=$?
           if [ $EXIT -ne 0 ]; then
             echo ""
@@ -242,7 +250,7 @@ jobs:
 
       - name: Upload workspace-test coredumps on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: workspace-test-coredumps-${{ matrix.shard }}
           path: /tmp/cores/
@@ -281,7 +289,7 @@ jobs:
     # `tls: required` refuses a server offering no TLS.
     name: Tables on PostgreSQL (with pgvector)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.long_checks != 'false' }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -300,7 +308,7 @@ jobs:
     env:
       CORVID_TEST_POSTGRES_URL: postgres://corvid:corvid@localhost:5432/corvid_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -324,10 +332,10 @@ jobs:
     # compiles llama.cpp with CMake, which the runner has.
     name: llama.cpp backend (--features llama-cpp)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.long_checks != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -345,10 +353,10 @@ jobs:
     # Both backends must give the same outputs.
     name: ONNX Runtime backend (--features onnxruntime)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.long_checks != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -371,10 +379,10 @@ jobs:
     # request, not only by the release workflow.
     name: Local models (--features onnx,tokenizer,gguf,whisper and local-models)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.long_checks != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -403,10 +411,10 @@ jobs:
   windows-runtime-record:
     name: Windows runtime record/replay guard
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.long_checks != 'false' }}
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -433,22 +441,24 @@ jobs:
       - name: cargo check for Windows on Arm (the runtime and the command line)
         run: cargo check --locked --target aarch64-pc-windows-msvc -p corvid-native-runtime -p corvid-cli
 
-  # The three platform-parity checks for a pull request that changes only
-  # documentation. The job below is a matrix; a matrix job that is skipped
-  # as a whole reports one check under its unexpanded name, and main
-  # requires the three names. This twin has the same names and one step,
-  # and runs only when the job below does not.
+  # The three platform-parity checks when the job below does not run: for
+  # every pull request, since platform parity is a long check that runs in
+  # the merge queue (changed-code.yml, long_checks), and for a change to
+  # documentation alone. The job below is a matrix; a matrix job that is
+  # skipped as a whole reports one check under its unexpanded name, and
+  # main requires the three names. This twin has the same names and one
+  # step, and runs exactly when the job below does not.
   platform-parity-for-documentation:
     name: 33 platform parity (${{ matrix.os }})
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'false' }}
+    if: ${{ needs.changes.outputs.code == 'false' || needs.changes.outputs.long_checks == 'false' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - name: Nothing to check for a change to documentation alone
-        run: echo "This pull request changes only documentation; the installer, doctor and parity harness read none of it."
+      - name: Platform parity runs in the merge queue
+        run: echo "Platform parity runs in the merge queue and on main, before this reaches main; for a change to documentation alone it does not run, since the installer, doctor and parity harness read none of it."
 
   platform-parity:
     # Phase 33I: the installer, doctor, and cross-platform parity
@@ -457,7 +467,7 @@ jobs:
     # clear of the pre-existing native whoami linker baseline.
     name: 33 platform parity (${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.long_checks != 'false' }}
     # Every leg runs on GitHub's own runners, macOS included. The macOS
     # leg ran on the project's Mac (the runner labelled `corvid-mac`) for
     # a while; when that machine slept, the required check waited for it
@@ -470,7 +480,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -480,7 +490,7 @@ jobs:
       # person who owns it.
       - name: Cache cargo registry + target
         if: ${{ !matrix.runner }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -526,7 +536,7 @@ jobs:
       # was verified with.
       - name: JDK for the Kotlin SDK check
         if: runner.os == 'Linux'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -539,7 +549,7 @@ jobs:
 
       - name: Cache the Kotlin toolchain downloads
         if: runner.os == 'Linux'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/kotlin-downloads
           key: kotlin-downloads-${{ env.KOTLIN_VERSION }}-serialization-${{ env.KOTLINX_SERIALIZATION_VERSION }}
@@ -592,13 +602,13 @@ jobs:
     runs-on: ubuntu-latest
     needs: workspace-tests
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -667,6 +677,12 @@ jobs:
         run: python3 scripts/test_playground_publishing.py
       - name: The measure's own rules
         run: python3 scripts/test_measure_actions_against_screenshots.py
+      # Main requires the long checks; a pull request skips them and the
+      # merge queue runs them. This holds both halves.
+      - name: The long checks wait for the merge queue, and it runs them
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/test_merge_queue_checks.py
       - name: The measure runs both arms on a served board, scripted
         run: |
           python3 -m pip install --quiet playwright
@@ -696,7 +712,7 @@ jobs:
       - name: The demo records, and each beat happens
         run: python3 scripts/record_board_demo.py --cli target/debug/corvid --out board-demo --pace 0.2
       - name: Keep the demo recording
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: board-demo
           path: board-demo
@@ -723,13 +739,13 @@ jobs:
     runs-on: ubuntu-latest
     needs: workspace-tests
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -849,13 +865,13 @@ jobs:
     needs: [changes, workspace-tests]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -874,7 +890,7 @@ jobs:
         run: bash examples/browser_refund_approval/verify.sh
 
       - name: Set up Node 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -909,7 +925,7 @@ jobs:
     needs: [changes, workspace-tests]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain (with wasm32 target)
         uses: dtolnay/rust-toolchain@stable
@@ -917,7 +933,7 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -968,7 +984,7 @@ jobs:
       # file with `export` is a module; this one does not, so the checks
       # below fail unless the built playground says what it is.
       - name: Set up Node 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -996,7 +1012,7 @@ jobs:
 
       # The whole playground as static files: what a host serves.
       - name: Keep the playground
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playground
           path: playground
@@ -1013,18 +1029,18 @@ jobs:
     needs: [changes, workspace-tests]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install pinned CPython
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -1062,10 +1078,10 @@ jobs:
     needs: [changes, workspace-tests]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -1100,10 +1116,10 @@ jobs:
     needs: [changes, workspace-tests]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -1130,13 +1146,13 @@ jobs:
     needs: [changes, workspace-tests]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -1146,7 +1162,7 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-moat-
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -1157,7 +1173,7 @@ jobs:
           python -m pip install -r requirements.txt
 
       - name: Set up Node 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -1195,13 +1211,13 @@ jobs:
     needs: [changes, workspace-tests]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -1211,7 +1227,7 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-replay-
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -1247,10 +1263,10 @@ jobs:
     needs: [changes, workspace-tests]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 

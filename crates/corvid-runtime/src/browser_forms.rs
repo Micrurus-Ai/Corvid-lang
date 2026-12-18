@@ -1,0 +1,460 @@
+//! Forms for a person to use an application's routes and actions:
+//! `form_for`, `button_for`, `address_for` and the fields a page script
+//! reads. One drawing for every tier that runs a program: the
+//! interpreter calls it with a value's public JSON, and a built program
+//! calls it with the public JSON native code writes, so the two draw the
+//! same controls byte for byte (docs/proposals/forms-in-native-code.md).
+//!
+//! A value's text in a control is the request text a server reads back
+//! (`json_request_text`, the reverse of the reading both servers do), so
+//! no second mapping from a value to text is written here. What kind of
+//! control a field is comes from the field's declared type.
+
+use crate::browser_answers::{REFUSED_FIELD_ID, REFUSED_SENTENCE_ID};
+use crate::readable_label::readable_label;
+use corvid_ir::IrType;
+use corvid_public_json::request_text::json_request_text;
+use corvid_resolve::DefId;
+use corvid_types::Type;
+use serde_json::{json, Value as J};
+use std::{collections::HashMap, fmt::Write};
+
+/// The declared types a form reads, by id.
+pub type Types<'a> = HashMap<DefId, &'a IrType>;
+
+/// Why a form could not be drawn, when its target or value is not one.
+pub const INVALID_FORM: &str = "form requires a declared route or action and a record of form fields";
+
+/// Why the fields a page script reads could not be listed.
+pub const INVALID_BROWSER_STATE: &str = "expected a bounded integer record for browser state";
+
+fn invalid() -> String {
+    INVALID_FORM.to_string()
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// `form_for("POST /save", initial, label)`: a form for a declared route,
+/// one labelled control per field of the record `record`, holding the
+/// field's value in `initial`.
+pub fn route_form(target: &str, record: DefId, initial: &J, label: &str, types: &Types<'_>) -> Result<String, String> {
+    let mut html = route_form_open(target)?;
+    edit_fields(&mut html, record, initial, types)?;
+    write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
+    Ok(html)
+}
+
+/// `form_for(action, initial, label)`: a form editing the action's input.
+pub fn action_form(path: &str, record: DefId, initial: &J, label: &str, types: &Types<'_>) -> Result<String, String> {
+    let mut html = action_form_open(path);
+    edit_fields(&mut html, record, initial, types)?;
+    write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
+    Ok(html)
+}
+
+/// `address_for("GET /notes/{id}", id, values)`: the route's path with
+/// each `{part}` filled from `given` in order, then its query written
+/// from the record that follows them, field by field in declared order.
+/// Each value comes with its type. Each is the text a form would send
+/// and the server reads back; a path part is encoded so that it stays
+/// one part.
+pub fn route_address(target: &str, given: &[(Type, J)], types: &Types<'_>) -> Result<String, String> {
+    let (_, path) = target.split_once(' ').ok_or_else(invalid)?;
+    let mut given = given.iter();
+    let mut address = String::new();
+    for (index, segment) in path.split('/').enumerate() {
+        if index > 0 {
+            address.push('/');
+        }
+        if segment.starts_with('{') && segment.ends_with('}') {
+            let (ty, value) = given.next().ok_or_else(invalid)?;
+            let text = field_text(ty, value, types)?;
+            // An empty part would make another path: `/notes/` is not a note.
+            if text.is_empty() {
+                return Err(format!(
+                    "`address_for(\"{target}\", ...)` was given an empty `{}`, which would be the address of another page",
+                    &segment[1..segment.len() - 1]
+                ));
+            }
+            address.push_str(&corvid_text::encode_url_component(&text));
+        } else {
+            address.push_str(segment);
+        }
+    }
+    if let Some((ty, values)) = given.next() {
+        let record = types.get(&record_id(ty).ok_or_else(invalid)?).ok_or_else(invalid)?;
+        for (index, field) in record.fields.iter().enumerate() {
+            let text = field_text(&field.ty, values.get(&field.name).ok_or_else(invalid)?, types)?;
+            address.push(if index == 0 { '?' } else { '&' });
+            address.push_str(&corvid_text::encode_url_component(&field.name));
+            address.push('=');
+            address.push_str(&corvid_text::encode_url_component(&text));
+        }
+    }
+    if given.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(address)
+}
+
+/// The opening of a form that sends to a route, written `"POST /path"`.
+///
+/// A form that changes something carries the reserved CSRF field, as a
+/// form to an action does: a route that requires a signed-in person
+/// refuses a post without the token, and a plain form has no other way to
+/// send it. The page script fills the field from the `corvid_csrf` cookie
+/// on submit; without the script it stays empty and such a route refuses
+/// the post, which fails closed. A route that requires nobody ignores the
+/// field. A form that only reads (`GET`) carries none: its fields go in
+/// the address, where a token would be kept in history and logs.
+fn route_form_open(target: &str) -> Result<String, String> {
+    let (method, path) = target.split_once(' ').ok_or_else(invalid)?;
+    if method.eq_ignore_ascii_case("GET") {
+        return Ok(format!("<form method=\"{}\" action=\"{}\">", escape(method), escape(path)));
+    }
+    Ok(format!(
+        "<form method=\"{}\" action=\"{}\" {}><input type=\"hidden\" name=\"{}\" value=\"\">",
+        escape(method),
+        escape(path),
+        corvid_types::action_input::ROUTE_FORM_MARK,
+        corvid_types::action_input::CSRF_FORM_FIELD
+    ))
+}
+
+/// The opening of a form that posts to an action. It carries the
+/// reserved CSRF field, which the page script fills from the
+/// `corvid_csrf` cookie on submit; without the script the field stays
+/// empty and the server refuses the post, which fails closed. The
+/// `data-corvid-action` attribute is how the page script finds the form.
+fn action_form_open(path: &str) -> String {
+    let action = path.strip_prefix(corvid_types::action_input::ACTIONS_PATH).unwrap_or(path);
+    format!(
+        "<form method=\"POST\" action=\"{}\" data-corvid-action=\"{}\"><input type=\"hidden\" name=\"{}\" value=\"\">",
+        escape(path),
+        escape(action),
+        corvid_types::action_input::CSRF_FORM_FIELD
+    )
+}
+
+/// `button_for(action, value, label)`: one button that posts `value` (of
+/// type `ty`) as the action's input, in hidden fields. A record travels
+/// field by field when `field` is empty; a single value travels in
+/// `field`, the action's one input.
+pub fn action_button(path: &str, ty: &Type, value: &J, label: &str, field: &str, types: &Types<'_>) -> Result<String, String> {
+    let mut html = action_form_open(path);
+    if field.is_empty() {
+        let record = types.get(&record_id(ty).ok_or_else(invalid)?).ok_or_else(invalid)?;
+        for field in &record.fields {
+            let text = field_text(&field.ty, value.get(&field.name).ok_or_else(invalid)?, types)?;
+            write!(html, "<input type=\"hidden\" name=\"{}\" value=\"{}\">", escape(&field.name), escape(&text)).unwrap();
+        }
+    } else {
+        let text = field_text(ty, value, types)?;
+        write!(html, "<input type=\"hidden\" name=\"{}\" value=\"{}\">", escape(field), escape(&text)).unwrap();
+    }
+    write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
+    Ok(html)
+}
+
+fn record_id(ty: &Type) -> Option<DefId> {
+    match ty {
+        Type::Struct(id) => Some(*id),
+        Type::ImportedStruct(record) => Some(record.def_id),
+        _ => None,
+    }
+}
+
+/// A value of type `ty` as the server reads it back: the text
+/// `text_parameters::query_field_shape` decodes. Only a type a control
+/// holds has one; any other (a record, a list, a secret) refuses.
+fn field_text(ty: &Type, value: &J, types: &Types<'_>) -> Result<String, String> {
+    kind(ty, types)?;
+    json_request_text(value).ok_or_else(invalid)
+}
+
+/// One labelled control per field of `record`, holding its value.
+fn edit_fields(html: &mut String, record: DefId, initial: &J, types: &Types<'_>) -> Result<(), String> {
+    let record = types.get(&record).ok_or_else(invalid)?;
+    let initial = initial.as_object().ok_or_else(invalid)?;
+    for field in &record.fields {
+        let value = initial.get(&field.name).ok_or_else(invalid)?;
+        let text = field_text(&field.ty, value, types)?;
+        control(html, &field.name, Some(&text), &field.ty, field.refinement.as_ref(), None, types)?;
+    }
+    Ok(())
+}
+
+/// One field of a form drawn again after a refusal: its name, its declared
+/// type and the rule declared on it.
+pub struct FormField<'a> {
+    pub name: &'a str,
+    pub ty: &'a Type,
+    pub rule: Option<&'a corvid_ast::Refinement>,
+}
+
+/// A form posted to the action at `path` and refused, drawn again
+/// (docs/proposals/a-refused-form-comes-back.md, slice 2): the same
+/// controls `form_for` draws, each holding the text that was sent in
+/// `given`, and each field named in `refused` (`(field, sentence)`)
+/// marked, tied to its sentence written below it, and the first of them
+/// focused. The button says `label`.
+///
+/// `None` when a field has a type no form control holds, so the caller
+/// answers as it would without the form.
+pub fn refused_action_form(
+    path: &str,
+    fields: &[FormField<'_>],
+    given: &HashMap<String, Vec<String>>,
+    refused: &[(String, String)],
+    label: &str,
+    types: &Types<'_>,
+) -> Option<String> {
+    let mut html = action_form_open(path);
+    let first = fields.iter().find(|field| refused.iter().any(|(name, _)| name == field.name)).map(|field| field.name);
+    for field in fields {
+        // The text a person sent is held exactly as typed: a refused
+        // `four` in a number field has no value, and comes back as `four`.
+        let held = given.get(field.name).and_then(|texts| texts.first()).map(String::as_str);
+        let note = refused
+            .iter()
+            .find(|(name, _)| name == field.name)
+            .map(|(_, sentence)| Refused { sentence, first: first == Some(field.name) });
+        control(&mut html, field.name, held, field.ty, field.rule, note, types).ok()?;
+    }
+    write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
+    Some(html)
+}
+
+/// `form_for(target, label)`: the form for `record` with nothing filled
+/// in. A route's form opens as [`route_form`] opens it and an action's as
+/// [`action_form`] does; the controls come from the record's declared
+/// fields, so no value of the record is needed. A record with a refined
+/// field has no valid empty value, and still has a blank form.
+pub fn blank_form(target: &str, record: DefId, label: &str, for_action: bool, types: &Types<'_>) -> Result<String, String> {
+    let mut html = if for_action { action_form_open(target) } else { route_form_open(target)? };
+    let record = types.get(&record).ok_or_else(invalid)?;
+    for field in &record.fields {
+        control(&mut html, &field.name, None, &field.ty, field.refinement.as_ref(), None, types)?;
+    }
+    write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
+    Ok(html)
+}
+
+/// The most characters a line of text is taken to hold. A text field
+/// that allows more is drawn as a box that grows.
+const ONE_LINE: u64 = 100;
+
+/// The mark on a text box that grows with what is written in it, for the
+/// page's look and its script.
+const GROWS: &str = "data-corvid-grows";
+
+/// A refused field's control: the sentence that says why, and whether it
+/// is the first refused field, where focus starts.
+struct Refused<'a> {
+    sentence: &'a str,
+    first: bool,
+}
+
+/// What kind of control a field is.
+enum Kind {
+    Text,
+    Int,
+    Float,
+    Truth,
+    Choice(Vec<String>),
+    Decimal,
+    Instant,
+}
+
+/// The control a field of declared type `ty` is drawn as, or a refusal
+/// for a type no control holds.
+fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
+    Ok(match ty {
+        Type::String => Kind::Text,
+        Type::Int => Kind::Int,
+        Type::Float => Kind::Float,
+        Type::Bool => Kind::Truth,
+        // A type of plain variants: one option per variant, by name.
+        Type::Struct(id) => {
+            let declared = types.get(id).filter(|declared| !declared.variants.is_empty()).ok_or_else(invalid)?;
+            Kind::Choice(declared.variants.iter().map(|variant| variant.name.clone()).collect())
+        }
+        Type::Decimal => Kind::Decimal,
+        Type::Instant => Kind::Instant,
+        _ => return Err(invalid()),
+    })
+}
+
+/// One labelled control for a field of type `ty`: holding the text
+/// `held`, or blank. The one place a field becomes a control, for every
+/// form.
+///
+/// A blank number, `Bool` or variant has no empty value to send, so its
+/// control is `required`, and a blank choice opens on an empty option
+/// that cannot be chosen, so no value is picked on the person's behalf.
+/// Blank text is sent as written; the server checks it as any input.
+///
+/// The label is the field's name as a person reads it (`due_date` is
+/// "Due date"). A rule declared on the field reaches the control where
+/// the browser's check is exactly the server's: text that must not be
+/// empty is `required` with its least length, and a number's range is
+/// its `min` and `max`. The server checks every value again.
+fn control(
+    html: &mut String,
+    field: &str,
+    held: Option<&str>,
+    ty: &Type,
+    rule: Option<&corvid_ast::Refinement>,
+    refused: Option<Refused<'_>>,
+    types: &Types<'_>,
+) -> Result<(), String> {
+    let kind = kind(ty, types)?;
+    let name = escape(field);
+    write!(html, "<label>{}", escape(&readable_label(field))).unwrap();
+    // No `maxlength`: a browser counts UTF-16 units where Corvid counts
+    // characters, so it would refuse text the server accepts.
+    // Text that must not be blank is held by the browser too: a field's
+    // `pattern` must be the whole of what is typed, so the one pattern is
+    // wrapped. A box of several lines has no `pattern`, which HTML defines
+    // on a one-line field only; the server's check is the one that decides
+    // either way.
+    let (text_rule, one_line_pattern) = match rule {
+        Some(rule) if rule.refuses_blank() => (
+            format!(" required minlength=\"{}\"", rule.length_bounds().map_or(1, |(min, _)| min.max(1))),
+            format!(" pattern=\"[\\s\\S]*{}[\\s\\S]*\"", corvid_ast::NOT_BLANK_PATTERN),
+        ),
+        Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => (format!(" required minlength=\"{min}\""), String::new()),
+        _ => (String::new(), String::new()),
+    };
+    let number_rule = match rule {
+        Some(corvid_ast::Refinement::Between { min, max }) => format!(" min=\"{min}\" max=\"{max}\""),
+        _ => String::new(),
+    };
+    // Text that may run past a line is written in a box that grows with
+    // it, so the whole of it stays in view. A field's own rule says which:
+    // one that allows more than `ONE_LINE` characters. The page's look
+    // sizes the box to its text, and the page script sends on Enter.
+    let long = rule.and_then(corvid_ast::Refinement::length_bounds).is_some_and(|(_, max)| max > ONE_LINE);
+    // A refused field is marked refused, tied to the sentence that says
+    // why, and the first one is where focus starts, so a keyboard and a
+    // screen reader arrive at what to fix.
+    let marks = match &refused {
+        Some(refused) => format!(
+            " id=\"{REFUSED_FIELD_ID}{name}\" aria-invalid=\"true\" aria-describedby=\"{REFUSED_SENTENCE_ID}{name}\"{}",
+            if refused.first { " autofocus" } else { "" }
+        ),
+        None => String::new(),
+    };
+    let value = held.map(|held| format!(" value=\"{}\"", escape(held))).unwrap_or_default();
+    match kind {
+        Kind::Text if long => {
+            // The line end after the tag is dropped by a browser; without
+            // it, text that itself starts with one would lose it.
+            write!(html, "<textarea rows=\"1\" {GROWS}{text_rule}{marks} name=\"{name}\">\n{}</textarea>", escape(held.unwrap_or_default())).unwrap()
+        }
+        Kind::Text => write!(html, "<input{text_rule}{one_line_pattern}{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Int => write!(html, "<input required type=\"number\" step=\"1\"{number_rule}{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Float => write!(html, "<input required type=\"number\" step=\"any\"{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Truth => choice(html, &name, &["true".to_string(), "false".to_string()], held, &marks),
+        Kind::Choice(options) => choice(html, &name, &options, held, &marks),
+        // Exact text. A `Decimal` is not a `type="number"` control, which
+        // may rewrite what was typed; the pattern only saves a round trip,
+        // and the server reads the text with the `Decimal` parser.
+        Kind::Decimal => write!(html, "<input required {DECIMAL_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
+        // An `Instant` is written with its offset, so the form never
+        // guesses a time zone for the person.
+        Kind::Instant => write!(html, "<input required {INSTANT_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
+    }
+    html.push_str("</label>");
+    if let Some(refused) = refused {
+        write!(html, "<p id=\"{REFUSED_SENTENCE_ID}{name}\" class=\"corvid-refused\">{}</p>", escape(refused.sentence)).unwrap();
+    }
+    Ok(())
+}
+
+/// A `Decimal` control: a numeric keypad on a phone, and digits with an
+/// optional point.
+const DECIMAL_CONTROL: &str = r#"inputmode="decimal" pattern="-?[0-9]+(\.[0-9]+)?""#;
+
+/// An `Instant` control: text, showing the form the time is written in.
+const INSTANT_CONTROL: &str = "placeholder=\"2026-01-31T09:30:00Z\"";
+
+/// A choice among `options`, opened on `chosen`, or on nothing: an empty
+/// first option that cannot be chosen, in a control that must be. Text
+/// that names no option (a refused value sent back) opens on nothing, so
+/// no option is picked on the person's behalf. `marks` are a refused
+/// field's attributes.
+fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str>, marks: &str) {
+    let chosen = chosen.filter(|chosen| options.iter().any(|option| option == chosen));
+    match chosen {
+        Some(_) => write!(html, "<select{marks} name=\"{name}\">").unwrap(),
+        None => write!(html, "<select required{marks} name=\"{name}\"><option value=\"\" selected disabled></option>").unwrap(),
+    }
+    for option in options {
+        let selected = if chosen == Some(option.as_str()) { " selected" } else { "" };
+        write!(html, "<option{selected}>{}</option>", escape(option)).unwrap();
+    }
+    html.push_str("</select>");
+}
+
+/// The fields a page script reads for the record `record` holding
+/// `initial`, by path (`settings.volume`): a bounded `Int` as
+/// `["integer", value, min, max]`, and a text, truth or choice field as
+/// `["field", its JSON schema and value]`. A nested record is listed
+/// field by field under its own name.
+pub fn browser_fields(record: DefId, initial: &J, types: &Types<'_>) -> Result<Vec<(String, Vec<String>)>, String> {
+    let mut fields = Vec::new();
+    collect_browser_fields(record, initial, types, "", &mut fields)?;
+    Ok(fields)
+}
+
+fn collect_browser_fields(record: DefId, initial: &J, types: &Types<'_>, prefix: &str, fields: &mut Vec<(String, Vec<String>)>) -> Result<(), String> {
+    let invalid = || INVALID_BROWSER_STATE.to_string();
+    let record = types.get(&record).ok_or_else(invalid)?;
+    let initial = initial.as_object().ok_or_else(invalid)?;
+    for field in &record.fields {
+        let path = format!("{prefix}{}", field.name);
+        let value = initial.get(&field.name).ok_or_else(invalid)?;
+        let row = match &field.ty {
+            Type::Struct(id) if types.get(id).is_some_and(|declared| declared.variants.is_empty()) => {
+                collect_browser_fields(*id, value, types, &format!("{path}."), fields)?;
+                continue;
+            }
+            Type::Int => {
+                let Some(corvid_ast::Refinement::Between { min, max }) = field.refinement else {
+                    return Err(invalid());
+                };
+                let n = value.as_i64().ok_or_else(invalid)?;
+                vec!["integer".into(), n.to_string(), min.to_string(), max.to_string()]
+            }
+            ty => {
+                let (schema, initial) = match ty {
+                    Type::String => {
+                        let mut schema = json!({"type":"string"});
+                        if let Some((min, max)) = field.refinement.as_ref().and_then(corvid_ast::Refinement::length_bounds) {
+                            schema["minLength"] = json!(min);
+                            schema["maxLength"] = json!(max);
+                        }
+                        if field.refinement.as_ref().is_some_and(corvid_ast::Refinement::refuses_blank) {
+                            schema["pattern"] = json!(corvid_ast::NOT_BLANK_PATTERN);
+                        }
+                        (schema, json!(value.as_str().ok_or_else(invalid)?))
+                    }
+                    Type::Bool => (json!({"type":"boolean"}), json!(value.as_bool().ok_or_else(invalid)?)),
+                    Type::Struct(id) => {
+                        let choice = types.get(id).ok_or_else(invalid)?;
+                        let names: Vec<_> = choice.variants.iter().map(|v| &v.name).collect();
+                        let chosen = value.get("variant").and_then(J::as_str).ok_or_else(invalid)?;
+                        (json!({"type":"string","enum":names}), json!(chosen))
+                    }
+                    _ => return Err(invalid()),
+                };
+                vec!["field".into(), json!({"name":path,"schema":schema,"value":initial}).to_string()]
+            }
+        };
+        fields.push((path, row));
+    }
+    Ok(())
+}

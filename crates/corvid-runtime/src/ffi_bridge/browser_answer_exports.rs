@@ -27,6 +27,9 @@ use crate::browser_answers::{self, Answered, Asked};
 #[derive(Deserialize)]
 struct BrowserRequest {
     method: String,
+    /// The path the request asked for.
+    #[serde(default)]
+    path: Option<String>,
     #[serde(default)]
     accept: Option<String>,
     #[serde(default)]
@@ -46,6 +49,9 @@ struct BrowserRequest {
     /// Whether the action's answer is a declared error it returned.
     #[serde(default)]
     returned_error: bool,
+    /// The form the request posted, as it was sent, when it posted one.
+    #[serde(default)]
+    posted: Option<String>,
 }
 
 /// Answer the server's question when this run was started for one, and end
@@ -75,6 +81,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         content_type: request.content_type.as_deref(),
         referer: request.referer.as_deref(),
         host: request.host.as_deref(),
+        path: request.path.as_deref(),
     };
     let answered = Answered {
         status: request.status,
@@ -86,7 +93,9 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         permissions: request.action.as_deref().map_or(&[], |action| table.action_permissions(action)),
         may_decide: false,
     };
-    let Some(answer) = browser_answers::for_browser(&asked, &answered, &ways, public_base.as_deref()) else {
+    let answer = refused_form_again(table, &request, &asked, public_base.as_deref())
+        .or_else(|| browser_answers::for_browser(&asked, &answered, &ways, public_base.as_deref()));
+    let Some(answer) = answer else {
         std::process::exit(0);
     };
     let line = serde_json::to_string(&answer).unwrap_or_else(|error| stop(format!("the browser's answer does not write: {error}")));
@@ -95,4 +104,34 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     let _ = out.write_all(line.as_bytes());
     let _ = out.flush();
     std::process::exit(ANSWER_EXIT)
+}
+
+/// A browser's form an action refused, drawn again holding what was typed,
+/// as `corvid serve` draws it (`crate::refused_form`): the answer stays
+/// `400`. `None` when the request was not a browser's form, or the form
+/// cannot be drawn, so the page that says what to fix answers instead.
+fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Asked<'_>, public_base: Option<&str>) -> Option<browser_answers::BrowserAnswer> {
+    use super::action_endpoint_exports::ActionForm;
+    use crate::refused_form::{refused_form_page, FormInput};
+    use corvid_public_json::DecodePlan;
+    if request.status != 400 || !browser_answers::accepts_page(asked.accept) || !browser_answers::is_form(asked.content_type) {
+        return None;
+    }
+    let name = request.action.as_deref()?;
+    let read = |text: &str| DecodePlan::from_text(text).unwrap_or_else(|reason| stop(format!("internal compiler error: an action's form does not read: {reason}")));
+    let (plans, input): (Vec<DecodePlan>, Option<Vec<String>>) = match table.action(name)?.form()? {
+        ActionForm::Record(plan) => (vec![read(plan)], None),
+        ActionForm::Parameters(params) => (params.iter().map(|param| read(&param.plan)).collect(), Some(params.iter().map(|param| param.name.clone()).collect())),
+    };
+    let types = plans.iter().flat_map(|plan| plan.types.iter()).map(|ty| (ty.id, ty)).collect();
+    let parameters: Vec<(String, corvid_types::Type)> = input.iter().flatten().cloned().zip(plans.iter().map(|plan| plan.root.clone())).collect();
+    let input = match input {
+        None => FormInput::Record(&plans[0].root),
+        Some(_) => FormInput::Parameters(&parameters),
+    };
+    let refusal = serde_json::from_str(&request.body).unwrap_or(serde_json::Value::Null);
+    let back = browser_answers::back_path(asked.referer, asked.host, public_base);
+    let path = format!("{}{name}", corvid_types::action_input::ACTIONS_PATH);
+    let page = refused_form_page(name, &path, input, request.posted.as_deref()?, &refusal, &back, &types)?;
+    Some(browser_answers::BrowserAnswer { status: 400, location: None, page: Some(page) })
 }

@@ -849,7 +849,7 @@ Use `import "std:ui" as ui` inside a component that will be published. The compi
 
 The booking screen imports its picker on one line.
 
-```corvid
+```corvid-fragment
 import "./pickers" use calendar_picker as picker
 ```
 

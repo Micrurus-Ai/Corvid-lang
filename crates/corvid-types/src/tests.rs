@@ -16,6 +16,8 @@ mod typed_path_parameters;
 mod try_else;
 mod uncertain_answers;
 mod failure_values;
+mod misspelt_fields;
+mod unused_parameters;
 mod text_methods;
 mod function_value_calls;
 mod bytes;
@@ -25,6 +27,8 @@ mod comparison_literals;
 mod passwords;
 mod signatures;
 mod parameter_refinements;
+mod mock_targets;
+mod exported_agent_names;
 
 fn check(src: &str) -> Checked {
     let tokens = lex(src).expect("lex failed");
@@ -7715,7 +7719,7 @@ agent f(r: p.Receipt) -> Int:
         .find(|e| matches!(e.kind, TypeErrorKind::UnknownField { .. }))
         .expect("expected UnknownField");
     match &err.kind {
-        TypeErrorKind::UnknownField { struct_name, field } => {
+        TypeErrorKind::UnknownField { struct_name, field, .. } => {
             assert_eq!(struct_name, "Receipt");
             assert_eq!(field, "missing");
         }
@@ -7920,13 +7924,10 @@ agent f(x: p.DoesNotExist) -> Bool:
 }
 
 #[test]
-fn qualified_type_ref_emits_not_yet_resolved_error() {
-    // `policy.Receipt` parses cleanly as a `TypeRef::Qualified`,
-    // but the cross-file resolver hasn't shipped yet. The checker
-    // emits a typed `CorvidImportNotYetResolved` so users see
-    // precise feedback rather than a downstream "unknown type"
-    // cascade. Once `lang-cor-imports-basic-resolve` lands, this
-    // test flips to an "import resolves cleanly" test.
+fn a_qualified_type_checked_without_its_imports_says_they_were_not_loaded() {
+    // `policy.Receipt` names a type in an imported module. The checker
+    // called on the file alone has no modules to look it up in, and says
+    // so, never that imports are not implemented: the driver reads them.
     let src = r#"
 import "./default_policy" as policy
 
@@ -7941,15 +7942,18 @@ agent uses_qualified(r: policy.Receipt) -> String:
     let err = checked
         .errors
         .iter()
-        .find(|e| matches!(e.kind, TypeErrorKind::CorvidImportNotYetResolved { .. }))
-        .expect("expected CorvidImportNotYetResolved error");
+        .find(|e| matches!(e.kind, TypeErrorKind::ImportsNotLoaded { .. }))
+        .expect("expected ImportsNotLoaded error");
     match &err.kind {
-        TypeErrorKind::CorvidImportNotYetResolved { alias, name } => {
+        TypeErrorKind::ImportsNotLoaded { alias, name } => {
             assert_eq!(alias, "policy");
             assert_eq!(name, "Receipt");
         }
         other => panic!("unexpected: {other:?}"),
     }
+    let message = err.kind.message();
+    assert!(!message.contains("not yet implemented"), "{message}");
+    assert!(message.contains("without the modules it imports"), "{message}");
 }
 
 // ---------------------------------------------------------------
@@ -9241,7 +9245,8 @@ agent keep(id: String, other: String, first: Bool) -> Grounded<String>:
 // ------------------------------------------------------------------
 // Grounded methods GM-1: a builtin method on a grounded value is the
 // method on the value inside, and its result is grounded by the receiver's
-// sources and by any grounded argument's, as an operator's is.
+// sources and by any grounded argument's, as an operator's is, when every
+// other value that goes into it is written in the program (8a).
 // ------------------------------------------------------------------
 
 #[test]
@@ -9257,8 +9262,8 @@ agent size(id: String) -> Grounded<Int>:
     return fetch(id).title.length()
 
 @grounded_pure
-agent swapped(id: String, text: String) -> Grounded<String>:
-    return text.replace(\"title\", fetch(id).title)
+agent swapped(id: String) -> Grounded<String>:
+    return \"by title\".replace(\"title\", fetch(id).title)
 
 agent long_title(id: String) -> String:
     doc = fetch(id)

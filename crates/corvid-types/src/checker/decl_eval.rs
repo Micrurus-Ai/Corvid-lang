@@ -46,23 +46,32 @@ impl<'a> Checker<'a> {
             Some(Binding::Decl(def_id)) => match self.symbols.get(def_id).kind {
                 DeclKind::Tool => {
                     let tool = *self.tools_by_id.get(&def_id).expect("tool DefId not indexed");
-                    Some((MockTargetSig { params: tool.params.clone(), return_ty: tool.return_ty.clone() }, None))
+                    Ok((MockTargetSig { params: tool.params.clone(), return_ty: tool.return_ty.clone() }, None))
                 }
                 DeclKind::Prompt => {
                     let prompt = *self.prompts_by_id.get(&def_id).expect("prompt DefId not indexed");
-                    Some((MockTargetSig { params: prompt.params.clone(), return_ty: prompt.return_ty.clone() }, None))
+                    Ok((MockTargetSig { params: prompt.params.clone(), return_ty: prompt.return_ty.clone() }, None))
                 }
                 DeclKind::ImportedUse => self.imported_mock_target(m),
-                _ => None,
+                kind => Err(Some(what_a_mock_cannot_replace(kind, false))),
             },
-            _ => None,
+            Some(Binding::BuiltIn(_)) => Err(Some("it is built into Corvid".to_string())),
+            Some(Binding::Local(_)) => Err(Some("it is a local name".to_string())),
+            // The name is declared nowhere, and the resolver has said so.
+            None => Err(None),
         };
-        if target.is_none() {
-            self.errors.push(TypeError::new(
-                TypeErrorKind::NotCallable { got: format!("mock target `{}`", m.target.name) },
-                m.target.span,
-            ));
-        }
+        let target = match target {
+            Ok(target) => Some(target),
+            Err(what) => {
+                if let Some(what) = what {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::NotAMockTarget { target: m.target.name.clone(), what },
+                        m.target.span,
+                    ));
+                }
+                None
+            }
+        };
         if let Some((tool, declared_in)) = target {
             if tool.params.len() != m.params.len() {
                 self.errors.push(TypeError::new(
@@ -127,11 +136,15 @@ impl<'a> Checker<'a> {
     /// of which declaration the mock stands in for. A mock could once
     /// name only a declaration of its own file, so a test could not
     /// replace anything it imported.
-    fn imported_mock_target(&mut self, m: &MockDecl) -> Option<(MockTargetSig, Option<&'a corvid_resolve::ResolvedModule>)> {
-        let modules = self.module_resolution?;
-        let used = modules.lookup_imported_use(&m.target.name)?;
-        let module = modules.lookup_by_path(&used.module_path)?;
-        let (sig, kind) = module.file.decls.iter().find_map(|decl| match decl {
+    ///
+    /// When the name is not one a mock can replace, what it is instead.
+    /// `Err(None)` when the import itself failed, which is reported where
+    /// it is written.
+    fn imported_mock_target(&mut self, m: &MockDecl) -> Result<(MockTargetSig, Option<&'a corvid_resolve::ResolvedModule>), Option<String>> {
+        let modules = self.module_resolution.ok_or(None)?;
+        let used = modules.lookup_imported_use(&m.target.name).ok_or(None)?;
+        let module = modules.lookup_by_path(&used.module_path).ok_or(None)?;
+        let found = module.file.decls.iter().find_map(|decl| match decl {
             corvid_ast::Decl::Tool(tool) if tool.name.name == used.export.name => {
                 Some((MockTargetSig { params: tool.params.clone(), return_ty: tool.return_ty.clone() }, super::ImportedCallKind::Tool))
             }
@@ -139,7 +152,10 @@ impl<'a> Checker<'a> {
                 Some((MockTargetSig { params: prompt.params.clone(), return_ty: prompt.return_ty.clone() }, super::ImportedCallKind::Prompt))
             }
             _ => None,
-        })?;
+        });
+        let Some((sig, kind)) = found else {
+            return Err(Some(what_a_mock_cannot_replace(used.export.kind, true)));
+        };
         self.imported_calls.insert(
             m.target.span,
             super::ImportedCallTarget {
@@ -149,7 +165,7 @@ impl<'a> Checker<'a> {
                 kind,
             },
         );
-        Some((sig, Some(module)))
+        Ok((sig, Some(module)))
     }
 
     fn resolve_effect_row_in_mock(&mut self, row: &corvid_ast::EffectRow) {
@@ -291,5 +307,26 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
+    }
+}
+
+/// What a name a mock cannot replace is, for the message that refuses it:
+/// "it is an agent, not a tool or a prompt". `imported` when it came in
+/// with `use`.
+fn what_a_mock_cannot_replace(kind: DeclKind, imported: bool) -> String {
+    if kind == DeclKind::Import {
+        return "it names a module imported whole, not a tool or a prompt in it".to_string();
+    }
+    let label = match kind {
+        DeclKind::Fn => "function",
+        kind => kind.label(),
+    };
+    let article = if label.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    let from = if imported { " imported with `use`" } else { "" };
+    let what = format!("it is {article} {label}{from}, not a tool or a prompt");
+    match kind {
+        DeclKind::Agent => format!("{what}; a test runs an agent as written, so mock the tools and prompts it calls"),
+        DeclKind::Model => format!("{what}; mock the prompts that use it"),
+        _ => what,
     }
 }

@@ -60,7 +60,8 @@ mod approvals_page;
 mod approve_reach;
 mod action_runs;
 mod durable_runs;
-mod granted_approval;
+/// The one-call approver a held request re-runs under, the runtime's.
+use corvid_runtime::granted_approval;
 mod begun_decision;
 mod decision_claims;
 mod durable_settings;
@@ -73,6 +74,7 @@ mod actions;
 mod assistant_endpoint;
 mod browser_asset;
 mod browser_form;
+mod refused_form;
 mod caller;
 mod delegations;
 mod live_assets;
@@ -950,7 +952,7 @@ pub(crate) fn cmd_serve(
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
-        missing_tables::refuse_missing_tables(&state_for_banner.ir, &state_for_banner.runtime, &declared_tables).await?;
+        missing_tables::refuse_missing_tables(&state_for_banner.ir, &state_for_banner.runtime, &declared_tables, &source, file).await?;
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
         if state_for_banner.durable_runs.is_some() {
             durable_runs::spawn_worker(state_for_banner.clone());
@@ -1159,7 +1161,8 @@ async fn serve_openapi(State(state): State<Arc<ServeState>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use crate::request_text::{coerce_str_to_value, urldecode, urlencoded_record};
+    use crate::request_text::{coerce_str_to_value, urlencoded_record};
+    use corvid_text::decode_form_component as urldecode;
     use corvid_driver::Value;
     use corvid_resolve::DefId;
     use corvid_types::Type;

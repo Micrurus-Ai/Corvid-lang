@@ -80,7 +80,7 @@ tokio-stream = "0.1"
     )
 }
 
-pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool) -> String {
+pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool, checks_tables: bool) -> String {
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
     // Whether the program answers `/favicon.ico` itself.
     let declares_favicon = routes
@@ -101,6 +101,7 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let handler_not_started_detail = format!("{:?}", handler_not_started().detail);
     let (timeout_before, timeout_after) = (format!("{:?}", TIMEOUT_DETAIL[0]), format!("{:?}", TIMEOUT_DETAIL[1]));
     let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
+    let actions_path = format!("{:?}", corvid_types::action_input::ACTIONS_PATH);
     // What the route runner tells the server, from the runtime that says it.
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
     let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
@@ -176,6 +177,9 @@ const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // answer envelope the runner printed: a sign-in answer, or a route's stop
 // on a limit the program declared, answered with that stop's own code.
 const SIGNS_IN: bool = {signs_in};
+/// Whether the runner checks the program's tables before this server
+/// listens, as `corvid serve` does.
+const CHECKS_TABLES: bool = {checks_tables};
 const ANSWER_EXIT: i32 = {answer_exit};
 // The start of the route runner's first line on standard error when it
 // records its run: the run's id follows, returned in `Corvid-Run`.
@@ -209,6 +213,8 @@ const HANDLER_TIMEOUT_DETAIL: [&str; 2] = [{timeout_before}, {timeout_after}];
 // The largest body either Corvid server reads
 // (`corvid_driver::request_limits`).
 const MAX_REQUEST_BYTES: usize = {body_limit};
+// Where an action is served (`corvid_types::action_input::ACTIONS_PATH`).
+const ACTIONS_PATH: &str = {actions_path};
 // Mirrors `corvid-runtime::auth::csrf` (the canonical
 // implementation + adversarial tests live there). Inlined here
 // so the rendered server stays standalone; the `build_server`
@@ -268,6 +274,7 @@ async fn main() -> std::io::Result<()> {{
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_sign_in()?;
+    check_tables()?;
     let listener = TcpListener::bind(format!("{{host}}:{{port}}")).await?;
     let addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -330,6 +337,38 @@ struct AnsweredAction {{
     returned_error: bool,
 }}
 
+/// Read a request's body to keep, no further than one byte past the
+/// largest body this server reads, and hand the request on with the same
+/// bytes in the same order. A body past that limit, or one that fails to
+/// arrive, is not kept, and the route answers it as it would have.
+async fn keep_body(request: Request<axum::body::Body>) -> (Request<axum::body::Body>, Option<String>) {{
+    use tokio_stream::StreamExt;
+    let (parts, body) = request.into_parts();
+    let mut stream = body.into_data_stream();
+    let mut read: Vec<axum::body::Bytes> = Vec::new();
+    let mut length = 0;
+    let mut whole = false;
+    while length <= MAX_REQUEST_BYTES {{
+        match stream.next().await {{
+            Some(Ok(chunk)) => {{
+                length += chunk.len();
+                read.push(chunk);
+            }}
+            Some(Err(error)) => {{
+                let rest = tokio_stream::iter(read.into_iter().map(Ok).chain(std::iter::once(Err(error))));
+                return (Request::from_parts(parts, axum::body::Body::from_stream(rest)), None);
+            }}
+            None => {{
+                whole = true;
+                break;
+            }}
+        }}
+    }}
+    let kept = whole.then(|| String::from_utf8(read.concat()).ok()).flatten();
+    let body = tokio_stream::iter(read.into_iter().map(Ok::<_, axum::Error>)).chain(stream);
+    (Request::from_parts(parts, axum::body::Body::from_stream(body)), kept)
+}}
+
 /// A browser's answer as the runner prints it
 /// (`corvid_runtime::browser_answers::BrowserAnswer`).
 #[derive(serde::Deserialize)]
@@ -355,7 +394,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     }}
     // Read whole before the answer is awaited, so no borrow of the request
     // is held across it.
-    let (method, path, accept, content_type, referer, host) = {{
+    let (method, path, asked_path, accept, content_type, referer, host) = {{
         let first = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
         // A header sent more than once is not read, as `corvid serve` reads
         // the two that say where the request came from.
@@ -364,7 +403,15 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
             let value = values.next()?.to_str().ok()?;
             values.next().is_none().then(|| value.to_string())
         }};
-        (request.method().as_str().to_string(), request.uri().path().to_string(), first("accept"), first("content-type"), only("referer"), only("host"))
+        (request.method().as_str().to_string(), request.uri().path().to_string(), request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |p| p.as_str().to_string()), first("accept"), first("content-type"), only("referer"), only("host"))
+    }};
+    // A browser's form posted to an action is kept, so a refused one can be
+    // drawn again holding what was typed, as `corvid serve` draws it.
+    let is_form = content_type.as_deref().is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
+    let (request, posted) = if method == "POST" && path.starts_with(ACTIONS_PATH) && is_form {{
+        keep_body(request).await
+    }} else {{
+        (request, None)
     }};
     let response = next.run(request).await;
     let status = response.status().as_u16();
@@ -380,6 +427,8 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     let answer_content_type = parts.headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_string);
     let asked = serde_json::json!({{
         "method": method,
+        // With its query: the page to return to once signed in.
+        "path": asked_path,
         "accept": accept,
         "content_type": content_type,
         "referer": referer,
@@ -389,6 +438,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         "body": String::from_utf8_lossy(&bytes),
         "action": action.as_ref().map(|action| action.name.as_str()),
         "returned_error": action.as_ref().is_some_and(|action| action.returned_error),
+        "posted": posted,
     }});
     let payload = format!("{{asked}}\n").into_bytes();
     let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), Run::Browser(payload))).await {{
@@ -1294,6 +1344,36 @@ fn check_sign_in() -> std::io::Result<()> {{
     }}
     let reason = String::from_utf8_lossy(&out.stderr).trim().to_string();
     Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("this server cannot sign people in: {{reason}}")))
+}}
+
+/// Whether every table the program declares is in its database as
+/// declared. The runner asks, through the runtime `corvid serve` asks with
+/// (`corvid_runtime::tables::TablePresence`), and names this server in its
+/// refusal; a table that is missing or behind stops the server here,
+/// before it listens, never at the first request that reads it. A database
+/// that cannot be asked is a warning, as under `corvid serve`.
+fn check_tables() -> std::io::Result<()> {{
+    if !CHECKS_TABLES {{
+        return Ok(());
+    }}
+    let name = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "this server".to_string());
+    let out = Command::new(HANDLER)
+        .env("CORVID_TABLES_CHECK", "1")
+        .env("CORVID_SERVER_NAME", &name)
+        .stdin(Stdio::null())
+        .output()?;
+    let said = String::from_utf8_lossy(&out.stderr);
+    if out.status.success() {{
+        if !said.trim().is_empty() {{
+            eprintln!("{{}}", said.trim_end());
+        }}
+        return Ok(());
+    }}
+    eprintln!("{{}}", said.trim_end());
+    std::process::exit(1);
 }}
 
 fn error_response(

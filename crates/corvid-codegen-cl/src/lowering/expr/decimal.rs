@@ -37,7 +37,6 @@ fn lower_operand(
     consumed: bool,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -46,17 +45,17 @@ fn lower_operand(
         Type::Decimal => {
             let (value, borrowed) = if consumed {
                 lower_string_operand_maybe_borrowed(
-                    builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, expr, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?
             } else {
                 lower_container_maybe_borrowed(
-                    builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, expr, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?
             };
             Ok((value, !borrowed))
         }
         Type::Int => {
-            let n = lower_expr(builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let n = lower_expr(builder, expr, current_return_ty, env, func_ids_by_def, module, runtime)?;
             Ok((call(builder, module, runtime, DecimalOperation::FromInt, &[n], expr.span)?, true))
         }
         other => Err(CodegenError::cranelift(
@@ -76,16 +75,15 @@ fn lower_pair(
     consumed: bool,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<[(ClValue, bool); 2], CodegenError> {
-    let first = lower_operand(builder, left, consumed, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+    let first = lower_operand(builder, left, consumed, current_return_ty, env, func_ids_by_def, module, runtime)?;
     if first.1 {
         runtime.return_temporaries.borrow_mut().push(first.0);
     }
-    let second = lower_operand(builder, right, consumed, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
+    let second = lower_operand(builder, right, consumed, current_return_ty, env, func_ids_by_def, module, runtime);
     if first.1 {
         runtime.return_temporaries.borrow_mut().pop();
     }
@@ -111,7 +109,6 @@ pub(super) fn lower_decimal_binop(
     span: Span,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -119,7 +116,7 @@ pub(super) fn lower_decimal_binop(
     let operation = DecimalOperation::for_binary(op).ok_or_else(|| {
         CodegenError::cranelift(format!("`{op:?}` has no Decimal form; the checker fuses `/` with its rounding"), span)
     })?;
-    let operands = lower_pair(builder, left, right, true, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+    let operands = lower_pair(builder, left, right, true, current_return_ty, env, func_ids_by_def, module, runtime)?;
     let result = call(builder, module, runtime, operation, &[operands[0].0, operands[1].0], span)?;
     let result = match op {
         BinaryOp::Eq => builder.ins().icmp_imm(IntCC::Equal, result, 0),
@@ -143,12 +140,11 @@ pub(super) fn lower_decimal_unop(
     span: Span,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
-    let (value, owned) = lower_operand(builder, operand, true, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+    let (value, owned) = lower_operand(builder, operand, true, current_return_ty, env, func_ids_by_def, module, runtime)?;
     match op {
         UnaryOp::Neg => {
             let result = call(builder, module, runtime, DecimalOperation::Negate, &[value], span)?;
@@ -176,7 +172,6 @@ pub(super) fn lower_decimal_method(
     args: &[IrExpr],
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -186,7 +181,7 @@ pub(super) fn lower_decimal_method(
         // The value already is its canonical text: return it with the
         // +1 the method result owns.
         NativeDecimalMethod::CanonicalText => {
-            let (text, owned) = lower_operand(builder, receiver, false, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let (text, owned) = lower_operand(builder, receiver, false, current_return_ty, env, func_ids_by_def, module, runtime)?;
             if !owned {
                 emit_retain(builder, module, runtime, text);
             }
@@ -195,7 +190,7 @@ pub(super) fn lower_decimal_method(
         NativeDecimalMethod::Call(operation) => operation,
     };
     let lower_plain = |builder: &mut FunctionBuilder, module: &mut ObjectModule, expr: &IrExpr| {
-        lower_expr(builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
+        lower_expr(builder, expr, current_return_ty, env, func_ids_by_def, module, runtime)
     };
     match operation {
         DecimalOperation::FromInt | DecimalOperation::FromFloat => {
@@ -204,7 +199,7 @@ pub(super) fn lower_decimal_method(
         }
         DecimalOperation::ParseText => {
             let (text, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             let placeholder = builder.ins().iconst(I64, 0);
             let result = emit_result_wrapper_value(
@@ -223,7 +218,7 @@ pub(super) fn lower_decimal_method(
                 return Err(CodegenError::cranelift("a rounded Decimal division takes a divisor and places", span));
             };
             let operands = lower_pair(
-                builder, receiver, divisor_expr, false, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, divisor_expr, false, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             for (value, owned) in &operands {
                 if *owned {
@@ -244,7 +239,7 @@ pub(super) fn lower_decimal_method(
             let [places_expr] = args else {
                 return Err(CodegenError::cranelift("a Decimal rounding takes places", span));
             };
-            let receiver = lower_operand(builder, receiver, false, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let receiver = lower_operand(builder, receiver, false, current_return_ty, env, func_ids_by_def, module, runtime)?;
             if receiver.1 {
                 runtime.return_temporaries.borrow_mut().push(receiver.0);
             }
@@ -260,7 +255,7 @@ pub(super) fn lower_decimal_method(
         | DecimalOperation::Scale
         | DecimalOperation::ToFloat
         | DecimalOperation::ToIntTruncated => {
-            let receiver = lower_operand(builder, receiver, false, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let receiver = lower_operand(builder, receiver, false, current_return_ty, env, func_ids_by_def, module, runtime)?;
             let result = call(builder, module, runtime, operation, &[receiver.0], span)?;
             release_owned(builder, module, runtime, &[receiver]);
             Ok(result)
