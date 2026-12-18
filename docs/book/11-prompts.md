@@ -89,8 +89,7 @@ carry the conversation. Each block's template interpolates
 receives its native shape (Anthropic: top-level `system` +
 messages array; OpenAI: role-tagged array; Gemini:
 `systemInstruction` + contents). At least one non-`system` message
-is required. First-class conversation history follows in slice
-46c. (Compiled in CI:)
+is required. The example below pairs a system instruction with a user message.
 
 ```corvid
 effect llm_call:

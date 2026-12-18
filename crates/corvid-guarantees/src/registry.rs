@@ -2126,11 +2126,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              (`sbom.spdx.json`) naming the app's Corvid source (by \
              SHA-256) and the Corvid runtime the image links \
              against, with the relationship between them declared. \
-             A future slice expands this to enumerate every \
-             transitively-linked Rust dependency via `cargo metadata` \
-             — the full-dep-enumeration completeness check tracks \
-             separately at the dep-enumeration registry row that \
-             lands when 43V wires `cargo metadata` into the SBOM.",
+             The list does not include every indirect Rust dependency.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_is_structurally_valid_spdx_2_3",
@@ -2305,15 +2301,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              absent from the JSON so the pre-existing \
              `{line, claim, reason}` shape stays \
              backward-compatible for CI scripts that read the \
-             legacy output. The narration layer never \
-             synthesises explanations for rows that aren't \
-             flagged. Same deterministic-narrator pattern as \
-             `corvid connectors check --narrate` and \
-             `corvid release notes`; the audit's \
-             \"adversarial — narrates each failed claim with \
-             the specific evidence path + suggested fix\" \
-             framing in the 43T umbrella refers to this typed-\
-             remediation property, not to a live LLM round-trip.",
+             legacy output. Only flagged rows get an explanation. The audit uses the evidence in each row without calling a model.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-cli/src/claim_cmd.rs::explain_failures_classifies_missing_evidence_with_line_grounded_fix",

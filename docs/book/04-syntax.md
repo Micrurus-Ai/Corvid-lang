@@ -60,9 +60,8 @@ Identifiers are snake_case. Type names are PascalCase. Effect names are
 snake_case (they look like values, not types — they ARE values).
 
 Built-in types: `Int`, `Float`, `Bool`, `String`, `Nothing`,
-`List<T>`, `Stream<T>`, `Option<T>`, `Result<T,E>`, `Grounded<T>`.
-
-`Map<K,V>` (shipped in 45g) rounds out the container heads.
+`List<T>`, `Stream<T>`, `Option<T>`, `Result<T,E>`, `Grounded<T>`,
+`Map<K,V>`.
 
 ## Declarations
 
