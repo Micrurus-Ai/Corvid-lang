@@ -147,8 +147,9 @@ pub(crate) fn cmd_jobs_run_one(
 ///   job runs its agent.
 ///
 /// `corvid schedule run` once built its own, with none of these.
-pub(crate) fn job_worker(
+pub(crate) async fn job_worker(
     ir: corvid_ir::IrFile,
+    source: &str,
     source_path: &Path,
     queue: std::sync::Arc<DurableQueueRuntime>,
     tools_cdylib: Option<&Path>,
@@ -165,6 +166,7 @@ pub(crate) fn job_worker(
         .http_policy(corvid_driver::load_http_egress_policy(source_path));
     let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
     let runtime_handle = Arc::new(corvid_driver::apply_model_wiring(builder, answers).build());
+    crate::missing_tables::refuse_missing_tables(command, &ir, &runtime_handle, source, source_path).await?;
     let ir = Arc::new(ir);
     // Where the project runs its jobs (native durable jobs ND-3): with
     // `[jobs] run = "native"`, every job that names no action runs in its
@@ -244,7 +246,11 @@ pub(crate) fn cmd_jobs_run(
         })?;
 
     let queue = Arc::new(DurableQueueRuntime::open(state)?);
-    let job_executor = job_worker(ir, source_path, queue.clone(), tools_cdylib, "corvid jobs run")?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(crate::CLI_STACK_BYTES)
+        .enable_all()
+        .build()?;
+    let job_executor = runtime.block_on(job_worker(ir, &source_text, source_path, queue.clone(), tools_cdylib, "corvid jobs run"))?;
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
@@ -266,10 +272,6 @@ pub(crate) fn cmd_jobs_run(
         println!("max_runtime_ms: 0 (run until Ctrl-C)");
     }
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .thread_stack_size(crate::CLI_STACK_BYTES)
-        .enable_all()
-        .build()?;
     runtime.block_on(async move {
         // Best-effort Ctrl-C handler (Unix + Windows): signal
         // drain when received. If signal::ctrl_c is unavailable

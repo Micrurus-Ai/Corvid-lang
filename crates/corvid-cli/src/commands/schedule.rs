@@ -78,6 +78,10 @@ pub(crate) fn cmd_schedule_run(
     })?;
 
     let queue = Arc::new(DurableQueueRuntime::open(state)?);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let job_executor = runtime.block_on(super::jobs::job_worker(ir, &source_text, source, queue.clone(), tools_cdylib, "corvid schedule run"))?;
 
     println!("corvid schedule run");
     println!("state: {}", state.display());
@@ -106,10 +110,6 @@ pub(crate) fn cmd_schedule_run(
             if schedule.args.len() == 1 { "" } else { "s" },
         );
     }
-
-    // The one worker `corvid jobs run` uses: durable, with the project's
-    // policies and model wiring, and the action path.
-    let job_executor = super::jobs::job_worker(ir, source, queue.clone(), tools_cdylib, "corvid schedule run")?;
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
@@ -157,9 +157,6 @@ pub(crate) fn cmd_schedule_run(
         }
     });
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
     runtime.block_on(async move {
         tokio::spawn(async move {
             if (tokio::signal::ctrl_c().await).is_ok() {
