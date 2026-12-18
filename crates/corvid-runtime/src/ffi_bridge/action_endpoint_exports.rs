@@ -73,6 +73,10 @@ pub(super) struct ActionEntry {
     /// was refused.
     #[serde(default)]
     form: Option<ActionForm>,
+    /// Whether a run can be undone by restoring the rows it wrote: a
+    /// signed-in call records its changes and offers undo.
+    #[serde(default)]
+    reversible: bool,
 }
 
 impl ActionEntry {
@@ -354,6 +358,17 @@ static REFUSED: Mutex<Option<(Value, Vec<Value>)>> = Mutex::new(None);
 /// The call's entry in the activity store, while the run has not ended it.
 static ACTIVITY: Mutex<Option<(ActivityStore, String)>> = Mutex::new(None);
 
+/// The rows a reversible action's run changes, recorded by every table
+/// write while the run lasts, as `corvid serve` gives such a run's runtime
+/// a change log. A route runner serves one call, so the log is the
+/// process's.
+static CHANGES: OnceLock<std::sync::Arc<crate::change_log::ChangeLog>> = OnceLock::new();
+
+/// The change log of the reversible action this run serves, if it is one.
+pub(super) fn change_log() -> Option<std::sync::Arc<crate::change_log::ChangeLog>> {
+    CHANGES.get().cloned()
+}
+
 /// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`.
 fn activity_store() -> Result<ActivityStore, String> {
     let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).ok_or("CORVID_SERVE_DATA_DIR is not set")?;
@@ -407,6 +422,11 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             Ok((store, id)) => {
                 eprintln!("{ACTIVITY_LINE}{id}");
                 *ACTIVITY.lock().unwrap() = Some((store, id));
+                // A reversible action's run records the rows it changes, so
+                // the person can undo it.
+                if entry.reversible {
+                    let _ = CHANGES.set(crate::change_log::ChangeLog::new());
+                }
             }
             // The history must not stop the work, as under `corvid serve`.
             Err(reason) => eprintln!("corvid: the activity store failed: {reason}"),
@@ -428,6 +448,17 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         runtime.emit_host_event("action", event);
     }
     0
+}
+
+/// The action answered with success: a reversible run's changes are kept
+/// on its entry and undo is offered, by the store's one rule.
+fn offer_undo() {
+    let Some(log) = CHANGES.get() else { return };
+    if let Some((store, id)) = ACTIVITY.lock().unwrap().as_ref() {
+        if let Err(error) = store.offer_undo(id, log) {
+            eprintln!("corvid: the activity store failed: {error}");
+        }
+    }
 }
 
 /// End the call's entry with `execution`, once.
@@ -452,6 +483,9 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
     let declared_error = error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
+    if !declared_error {
+        offer_undo();
+    }
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
     // Said before the answer is complete, which is when the server answers.
     if declared_error {
@@ -508,6 +542,9 @@ struct FeedRequest {
     id: Option<String>,
     #[serde(default)]
     query_string: String,
+    /// `POST /__activity/<id>/undo`: undo the entry's change.
+    #[serde(default)]
+    undo: bool,
     #[serde(flatten)]
     credentials: Credentials,
 }
@@ -523,6 +560,9 @@ fn answer_feed(table: &RouteTable) -> ! {
         answer_policy_refusal(crate::route_policy::PolicyRefusal::UNAUTHENTICATED);
     }
     let signed_in = PolicyEntry { authenticated: true, roles: Vec::new(), permissions: Vec::new() };
+    if feed.undo {
+        answer_undo(table, &signed_in, feed);
+    }
     let caller = authorize(table, &signed_in, "GET /__activity", feed.credentials);
     let (tenant, actor) = (&caller.actor.tenant_id, &caller.actor.id);
     let answer = match activity_store() {
@@ -536,4 +576,36 @@ fn answer_feed(table: &RouteTable) -> ! {
         },
     };
     answer_envelope(answer.status, answer.body)
+}
+
+/// Answer `POST /__activity/<id>/undo` as `corvid serve` does: the person
+/// signed in, their own entry offering undo, their authority for its action
+/// now, since undoing is calling it again, then the runtime's undo over the
+/// program's declared tables (`crate::tables::undo_changes`).
+fn answer_undo(table: &RouteTable, signed_in: &PolicyEntry, feed: FeedRequest) -> ! {
+    use crate::activity_feed;
+    let id = feed.id.clone().unwrap_or_else(|| stop("an undo request names no activity entry".into()));
+    let caller = authorize(table, signed_in, &format!("POST /__activity/{id}/undo"), feed.credentials.clone());
+    let (tenant, actor) = (caller.actor.tenant_id.clone(), caller.actor.id.clone());
+    let store = match activity_store() {
+        Ok(store) => store,
+        Err(reason) => {
+            let answer = activity_feed::store_failure(crate::errors::RuntimeError::Other(reason));
+            answer_envelope(answer.status, answer.body)
+        }
+    };
+    let answered = |answer: activity_feed::FeedAnswer| -> ! { answer_envelope(answer.status, answer.body) };
+    let action = activity_feed::undo_requested(&store, &tenant, &actor, &id).unwrap_or_else(|answer| answered(answer));
+    let Some((label, policy)) = table.action_route(&action) else {
+        answered(activity_feed::not_undoable("the action no longer exists"))
+    };
+    if let Some(policy) = policy {
+        authorize(table, policy, label, feed.credentials);
+    }
+    let changes = activity_feed::changes_to_undo(&store, &id).unwrap_or_else(|answer| answered(answer));
+    let state = super::bridge();
+    let runtime = state.corvid_runtime();
+    let tables = table.checked_tables().to_vec();
+    let outcome = super::wait(&state.tokio_handle(), async move { crate::tables::undo_changes(&runtime, &tables, &changes).await });
+    answered(activity_feed::undo_answered(&store, &tenant, &actor, &id, outcome, now_ms()))
 }

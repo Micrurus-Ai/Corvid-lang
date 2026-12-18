@@ -240,7 +240,8 @@ fn added_values(table: &DeclaredTable, values: &[J]) -> Result<Vec<DbValue>, Str
 /// `Book.delete(row)` as public JSON, through the runtime's own writes.
 async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, write: Write, args: &[J]) -> Result<J, RuntimeError> {
     let fail = RuntimeError::Other;
-    let log = runtime.change_log().cloned();
+    // A built server's reversible action records into its run's log.
+    let log = runtime.change_log().cloned().or_else(super::action_endpoint_exports::change_log);
     if write == Write::Add {
         let values = added_values(table, args).map_err(fail)?;
         let target = table.target(transaction).map_err(fail)?;

@@ -1,6 +1,6 @@
 # Undo in a built server
 
-Status: proposed 2026-12-18, building.
+Status: built 2026-12-18, both slices.
 
 ## What is missing
 

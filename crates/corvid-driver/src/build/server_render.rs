@@ -814,14 +814,16 @@ async fn handle_app(
     // The signed-in person's record of what their actions did, answered by
     // the runner as `corvid serve` answers it.
     if !ROUTES.is_empty() {{
-        if let Some(entry) = activity_feed_route(&path) {{
-            if method != Method::GET {{
+        if let Some((entry, undo)) = activity_feed_route(&path) {{
+            // Reading the feed is a GET; undoing an entry's change a POST.
+            if method != if undo {{ Method::POST }} else {{ Method::GET }} {{
                 return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
             }}
             let payload = {{
                 let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
                 let feed = serde_json::json!({{
                     "id": entry,
+                    "undo": undo,
                     "query_string": query,
                     "cookie": header("cookie"),
                     "csrf_header": header("x-csrf-token"),
@@ -1256,12 +1258,14 @@ enum SignInEnvelopeBody {{
     Json(serde_json::Value),
 }}
 
-/// The person's activity feed `path` names: the list, or one entry by id.
-fn activity_feed_route(path: &str) -> Option<Option<String>> {{
+/// The person's activity feed `path` names: the list, or one entry by id,
+/// and whether it asks to undo that entry's change.
+fn activity_feed_route(path: &str) -> Option<(Option<String>, bool)> {{
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     match parts.as_slice() {{
-        ["__activity"] => Some(None),
-        ["__activity", id] => Some(Some(id.to_string())),
+        ["__activity"] => Some((None, false)),
+        ["__activity", id] => Some((Some(id.to_string()), false)),
+        ["__activity", id, "undo"] => Some((Some(id.to_string()), true)),
         _ => None,
     }}
 }}
