@@ -223,6 +223,7 @@ pub(super) async fn get_approval(
         Ok((reader, view)) => answer(view, reader == corvid_runtime::approval_decisions::Reader::Reviewer),
         Err(response) => response,
     }
+    answered(decided)
 }
 
 /// The `requires` policy and path of the route or action whose handler is

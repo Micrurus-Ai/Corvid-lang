@@ -102,6 +102,7 @@ fn response(answer: SignInAnswer) -> Response {
         SignInBody::Empty => status.into_response(),
         SignInBody::Text(text) => (status, text.into_owned()).into_response(),
         SignInBody::Json(value) => (status, Json(value)).into_response(),
+        SignInBody::Html(page) => (status, axum::response::Html(page)).into_response(),
     };
     if let Some(location) = answer.location {
         match header::HeaderValue::from_str(&location) {

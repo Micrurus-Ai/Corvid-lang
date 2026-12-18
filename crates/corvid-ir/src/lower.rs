@@ -1130,6 +1130,7 @@ impl<'a> Lowerer<'a> {
                     name: f.name.name.clone(),
                     ty: self.type_ref_keeping_confidence(&f.ty),
                     refinement: self.lowered_refinement(&f.refinement),
+                    label: f.label.clone(),
                     json_key: (key != f.name.name).then_some(key),
                     span: f.span,
                 }
@@ -1147,6 +1148,7 @@ impl<'a> Lowerer<'a> {
                         name: f.name.name.clone(),
                         ty: self.type_ref_keeping_confidence(&f.ty),
                         refinement: self.lowered_refinement(&f.refinement),
+                        label: None,
                         json_key: None,
                         span: f.span,
                     })

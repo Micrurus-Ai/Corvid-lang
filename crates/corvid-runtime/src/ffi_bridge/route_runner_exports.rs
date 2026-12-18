@@ -792,6 +792,7 @@ pub(super) unsafe fn text_record(
         record.insert(field.name.clone(), value);
     }
     if let Some(detail) = first {
+        let detail = refused.first().and_then(|entry| crate::refused_form::labelled_sentence(&declared, entry)).unwrap_or(detail);
         answer_refused(&text_refusal(kind, &detail, refused));
     }
     let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));
@@ -866,8 +867,12 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
     }
     let text = match (page != 0, answer) {
         (true, Value::String(mut document)) => {
-            // The script that sends the page's forms, by the rule
-            // `corvid serve` follows; the server passes its tag.
+            // The form-controls script, then the script that sends the
+            // page's forms, by the rules `corvid serve` follows, in its
+            // order; the server passes their tags.
+            if let Some(tag) = std::env::var(crate::page_scripts::EVENTS_SCRIPT_TAG_ENV).ok().filter(|tag| !tag.is_empty()) {
+                crate::page_scripts::attach_events_script(&mut document, Some(&tag), None);
+            }
             if let Ok(tag) = std::env::var(crate::page_forms::FORMS_SCRIPT_TAG_ENV) {
                 crate::page_forms::attach_forms_script(&mut document, &tag);
             }
@@ -878,6 +883,17 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
             if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document) {
                 eprintln!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
+            }
+            // A page that moves the browser on is a redirect to a program
+            // too: `303` and where to, with the page still its body, by the
+            // rule `corvid serve` follows.
+            if let Some(destination) = crate::moved_on::destination(&document) {
+                send_answer(crate::sign_in::answers::SignInAnswer {
+                    status: 303,
+                    location: Some(destination),
+                    set_cookies: Vec::new(),
+                    body: crate::sign_in::answers::SignInBody::Html(document),
+                });
             }
             document
         }
@@ -890,7 +906,11 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
 /// Print an answer envelope whose body is plain text, and end the run with
 /// [`ANSWER_EXIT`].
 fn answer_text(status: u16, text: String) -> ! {
-    let answer = crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Text(text.into()) };
+    send_answer(crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Text(text.into()) })
+}
+
+/// Print an answer envelope, and end the run with [`ANSWER_EXIT`].
+fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());

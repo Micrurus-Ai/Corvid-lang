@@ -173,6 +173,7 @@ pub(super) fn create(
                 name: index.to_string(),
                 ty,
                 refinement: None,
+                label: None,
                 json_key: None,
                 span: expr.span,
             })

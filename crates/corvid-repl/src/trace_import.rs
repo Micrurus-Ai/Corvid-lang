@@ -299,6 +299,7 @@ fn infer_typeref(
                     refinement: None,
                     ui: Vec::new(),
                     upload: None,
+                    label: None,
                     json_key: None,
                     span: *sp,
                 }

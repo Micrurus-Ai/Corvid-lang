@@ -246,6 +246,7 @@ impl<'a> Parser<'a> {
                     refinement,
                     ui: Vec::new(),
                     upload: None,
+                    label: None,
                     json_key: None,
                     span: fstart.merge(fend),
                 });
@@ -322,9 +323,17 @@ impl<'a> Parser<'a> {
         let (name, name_span) = self.expect_ident()?;
         self.expect(TokKind::Colon, "`:` between field name and type")?;
         let ty = self.parse_type_ref()?;
+        let label = if matches!(self.peek(), TokKind::Ident(word) if word == "shown") {
+            self.bump();
+            self.expect(TokKind::KwAs, "`as` after `shown`")?;
+            Some(self.expect_string_literal("the field label in quotes")?.0)
+        } else {
+            None
+        };
         let refinement = self.parse_field_refinement()?;
         let end = self.prev_span();
         Ok(Field {
+            label,
             name: Ident::new(name, name_span),
             ty,
             refinement,

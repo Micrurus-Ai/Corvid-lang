@@ -338,6 +338,9 @@ fn write_fields(fields: &[IrField]) -> Result<J, String> {
                 }
             };
             let mut written = json!({ "name": field.name, "type": write_type(&field.ty)?, "refinement": refinement });
+            if let Some(label) = &field.label {
+                written["label"] = json!(label);
+            }
             if let Some(key) = &field.json_key {
                 written["key"] = json!(key);
             }
@@ -369,7 +372,8 @@ fn read_fields(json: &J) -> Result<Vec<IrField>, String> {
                 length.map(|(min, max)| Refinement::LenBetween { min, max })
             };
             let json_key = field.get("key").and_then(J::as_str).map(str::to_string);
-            Ok(IrField { name: text(field, "name")?.to_string(), ty: read_type(member(field, "type")?)?, refinement, json_key, span })
+            let label = field.get("label").and_then(J::as_str).map(str::to_string);
+            Ok(IrField { label, name: text(field, "name")?.to_string(), ty: read_type(member(field, "type")?)?, refinement, json_key, span })
         })
         .collect()
 }

@@ -539,20 +539,13 @@ pub(crate) fn cmd_serve(
         let forms = Bytes::from(corvid_driver::forms_script::forms_script_for(&contract));
         page_scripts.action_forms = Some(browser_asset::PageScripts::tag(FORMS_SCRIPT_NAME, &forms));
         compiled_assets.push((FORMS_SCRIPT_NAME, mime, forms));
-        compiled_assets.push(("action-progress.js", mime, Bytes::from_static(include_bytes!(
-            "serve_cmd/action-progress.js"
-        ))));
-        if !ir.servers.iter().flat_map(http_routes).any(|route|
-            route.method == HttpMethod::Get && route.path == "/target/wasm/project-board.js") {
-            compiled_assets.push(("project-board.js", mime, Bytes::from_static(include_bytes!(
-                "serve_cmd/project-board.js"
-            ))));
+        // The fixed scripts a page loads: the same list, and the same
+        // bytes, a built server sends (`corvid_runtime::page_scripts`).
+        for script in corvid_runtime::page_scripts::served_by(|path| {
+            ir.servers.iter().flat_map(http_routes).any(|route| route.method == HttpMethod::Get && route.path == path)
+        }) {
+            compiled_assets.push((script.name, mime, Bytes::from_static(script.body.as_bytes())));
         }
-        // The person's activity panel, which `ui.activity_history` places
-        // (agent activity AA-3).
-        compiled_assets.push(("activity-history.js", mime, Bytes::from_static(include_bytes!(
-            "serve_cmd/activity-history.js"
-        ))));
         // The modules the forms script imports, the same bytes a built
         // server sends (`corvid_runtime::page_forms`).
         for &(name, module) in corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS {
@@ -1210,6 +1203,7 @@ mod tests {
                     name: "limit".into(),
                     ty: Type::Int,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },
@@ -1217,6 +1211,7 @@ mod tests {
                     name: "q".into(),
                     ty: Type::String,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },
@@ -1245,6 +1240,7 @@ mod tests {
                 name: "limit".into(),
                 ty: Type::Int,
                 refinement: None,
+                label: None,
                 json_key: None,
                 span: Span::new(0, 0),
             }],

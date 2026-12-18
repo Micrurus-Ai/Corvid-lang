@@ -2,7 +2,7 @@ use super::*;
 use crate::{decode, UnknownFields, ValueBuilder};
 
 fn field(name: &str, ty: Type) -> IrField {
-    IrField { name: name.into(), ty, refinement: None, json_key: None, span: Span::new(0, 0) }
+    IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span: Span::new(0, 0) }
 }
 
 /// `Line { sku: Tainted<String>, quantity: Int where between(1, 99) }`,
@@ -12,6 +12,8 @@ fn field(name: &str, ty: Type) -> IrField {
 fn decls() -> Vec<IrType> {
     let span = Span::new(0, 0);
     let mut quantity = field("quantity", Type::Int);
+    quantity.label = Some("Copies ordered".into());
+    quantity.json_key = Some("count".into());
     quantity.refinement = Some(Refinement::Between { min: 1, max: 99 });
     let mut sku = field("sku", Type::Tainted(Box::new(Type::String)));
     sku.refinement = Some(Refinement::LenBetween { min: 1, max: 8 });
@@ -57,7 +59,7 @@ fn a_plan_reads_back_exactly_as_written() {
     for (a, b) in read.types.iter().zip(&plan.types) {
         assert_eq!((a.id, &a.name), (b.id, &b.name));
         let fields = |t: &IrType| t.fields.iter().chain(t.variants.iter().flat_map(|v| &v.fields))
-            .map(|f| (f.name.clone(), f.ty.clone(), f.refinement.clone())).collect::<Vec<_>>();
+            .map(|f| (f.name.clone(), f.ty.clone(), f.refinement.clone(), f.label.clone(), f.key().to_string())).collect::<Vec<_>>();
         assert_eq!(fields(a), fields(b));
         assert_eq!(a.variants.iter().map(|v| &v.name).collect::<Vec<_>>(), b.variants.iter().map(|v| &v.name).collect::<Vec<_>>());
     }
@@ -110,8 +112,8 @@ fn the_plan_names_every_shape_the_decoder_builds() {
     let by_id: HashMap<DefId, &IrType> = decls.iter().map(|t| (t.id, t)).collect();
     let planned: HashSet<Shape> = builder_shapes(&ORDER, &by_id).into_iter().collect();
     let inputs = [
-        json!({"lines": [{"sku": "a", "quantity": 2}], "tags": {"x": [1, 2]}, "note": "n",
-               "outcome": {"ok": {"variant": "Changed", "fields": [{"sku": "b", "quantity": 3}]}}, "origin": 4}),
+        json!({"lines": [{"sku": "a", "count": 2}], "tags": {"x": [1, 2]}, "note": "n",
+               "outcome": {"ok": {"variant": "Changed", "fields": [{"sku": "b", "count": 3}]}}, "origin": 4}),
         json!({"lines": [], "tags": {}, "note": null, "outcome": {"err": "no"}, "origin": null}),
         // `note` is absent; an absent `Option` field decodes as `None`.
         json!({"lines": [], "tags": {}, "outcome": {"ok": {"variant": "Saved", "fields": [1]}}, "origin": null}),

@@ -467,8 +467,8 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
         Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         Type::Map(_, _) if crate::native_string_map(ty) => Ok(I64),
         Type::Map(_, _) => Err(CodegenError::not_supported(
-            crate::NATIVE_MAP_REQUIREMENTS,
-            Span::new(0, 0),
+            crate::native_map_refusal(ty, &|ty| ty.display_name()),
+            span,
         )),
         Type::Int => Ok(I64),
         Type::Bool => Ok(I8),

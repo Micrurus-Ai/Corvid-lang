@@ -274,6 +274,9 @@ pub struct Field {
     /// always uses the field name. See [`json_key`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_key: Option<String>,
+    /// Words shown to a person for this field. Never used as a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub span: Span,
 }
 

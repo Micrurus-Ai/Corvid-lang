@@ -36,43 +36,8 @@ impl PageScripts {
     }
 
     fn attach_handlers(&self, document: &mut String) {
-        const ENTRY: &str =
-            r#"<script type="module" data-corvid-ui src="/target/wasm/events.js"></script>"#;
-        let Some(main) = document.strip_suffix("</main></body></html>") else {
-            return;
-        };
-        let Some(content) = main.strip_suffix(ENTRY) else {
-            return;
-        };
-        let tag = self
-            .quantity
-            .as_ref()
-            .filter(|_| is_quantity_page(content))
-            .or(self.events.as_ref());
-        if let Some(tag) = tag {
-            document.replace_range(content.len()..main.len(), tag);
-        }
+        corvid_runtime::page_scripts::attach_events_script(document, self.events.as_deref(), self.quantity.as_deref());
     }
-}
-
-/// Recognize the standard document footer and only the controls this smaller entrypoint binds.
-fn is_quantity_page(content: &str) -> bool {
-    if !content.contains("<div data-corvid-quantity-field>") {
-        return false;
-    }
-    let normalized = content.to_ascii_lowercase();
-    if normalized.contains("<script") || normalized.contains("<corvid-") {
-        return false;
-    }
-    normalized.split("data-").skip(1).all(|suffix| {
-        let name = suffix
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .next();
-        matches!(
-            name,
-            Some("corvid-quantity-field" | "corvid-quantity" | "corvid-list" | "corvid-key" | "corvid-move")
-        )
-    })
 }
 
 pub(super) fn browser_asset(

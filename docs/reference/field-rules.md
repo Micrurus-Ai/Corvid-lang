@@ -1,5 +1,22 @@
 # Rules a field can carry
 
+## What a person reads
+
+Write `shown as` after the type and before any `where` rule.
+
+```corvid
+type Expense:
+    value_eur: Decimal shown as "Value (€)"
+    note: String shown as "What it was for" where not_blank
+    paid_by: String
+```
+
+`form_for` uses the label on a blank form, a filled form and a form sent back for correction. A refusal names the field by that label. An assistant sees it as the field description in the action's input schema. The name in code and the JSON key stay the same. A separate `@json(key: "...")` still controls the JSON key.
+
+The quoted label must contain more than spaces. Without a label, the form turns `paid_by` into “Paid by”.
+
+## Which values a field accepts
+
 A field can say which values it accepts, after its type, with `where`.
 This page lists every rule there is. The
 [types chapter](../book/05-types.md#field-refinements) explains them with

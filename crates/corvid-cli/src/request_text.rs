@@ -135,7 +135,10 @@ pub(crate) fn record_from_values(
         }
         fields.push((field.name.clone(), value));
     }
-    if let Some(refused) = refusals.into_refusal() {
+    if let Some(mut refused) = refusals.into_refusal() {
+        if let Some(words) = refused.refused.first().and_then(|entry| corvid_runtime::refused_form::labelled_sentence(&ir_type.fields, entry)) {
+            refused.detail = words;
+        }
         return Err(refused);
     }
     Ok(Value::Struct(corvid_driver::StructValue::new(

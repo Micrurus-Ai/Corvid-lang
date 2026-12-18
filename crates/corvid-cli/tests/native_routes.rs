@@ -1506,8 +1506,10 @@ fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
         // never a paragraph inside a paragraph, which a browser breaks
         // apart (readiness 196).
         ("/plain", vec!["<h1>Plain</h1>", "<p>No styling was written.</p>"]),
-        ("/own", vec!["rebeccapurple", "The author's look."]),
-        ("/none", vec!["No look at all."]),
+        // A page whose content has no top-level heading is named by its
+        // title, so a screen reader can jump to it.
+        ("/own", vec!["rebeccapurple", "<main><h1>Own</h1>", "The author's look."]),
+        ("/none", vec!["<main><h1>None</h1>", "No look at all."]),
     ] {
         let served = request(&served_addr, "GET", path);
         let built = request(&built_addr, "GET", path);
@@ -1515,6 +1517,8 @@ fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
         for word in words {
             assert!(served.body.contains(word), "{path}: `corvid serve` does not say `{word}`: {served:?}");
         }
+        // A page with its own heading gets no second one.
+        assert_eq!(served.body.matches("<h1").count(), 1, "{path}: one top-level heading: {served:?}");
         assert_eq!(
             (built.status, &built.content_type, &built.body),
             (served.status, &served.content_type, &served.body),
