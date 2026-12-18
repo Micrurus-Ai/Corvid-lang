@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 mod conflict;
 mod declared;
+mod declared_query;
 mod dialect;
 mod embedding_record;
 mod live;
@@ -47,6 +48,7 @@ pub(crate) use shared_commits::new_instance_id;
 pub use shared_commits::{listener_name, LISTENER_NAME};
 pub use conflict::WriteConflict;
 pub use declared::{column_kinds, DeclaredDatabase, DeclaredTable};
+pub use declared_query::{compared_value, refuse_too_many_values, DeclaredFilter, DeclaredQuery, QueryOperands};
 pub use row_json::{column_from_json, json_from_column, json_from_row, row_from_json, stored_row_breaks_its_rule};
 pub use live::{apply_live_changes, live_changes, live_key_of, live_key_text, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
