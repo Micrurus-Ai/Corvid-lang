@@ -104,7 +104,6 @@ fn emit_route_run(
     action: bool,
 ) -> Result<(), CodegenError> {
     let mut args = Vec::with_capacity(agent.params.len());
-    let mut refcounted = Vec::with_capacity(agent.params.len());
     // An action's input parameters are numbered with its callers left out,
     // as the runner's table lists them.
     let mut input = 0i64;
@@ -125,15 +124,9 @@ fn emit_route_run(
                 "path" => runtime.route_path,
                 "query" => runtime.route_query,
                 "body" => runtime.route_body,
-                // Under `requires anyone`, `actor` is whoever is signed in,
-                // if anyone; a built server does not pass that yet
+                // The verified caller; under `requires anyone`, an
+                // `Option<Caller>` that is `None` when nobody is signed in
                 // (docs/proposals/a-public-page-knows-who-is-signed-in.md).
-                "actor" if matches!(param.ty, corvid_types::Type::Option(_)) => {
-                    return Err(CodegenError::not_supported(
-                        "`actor` in a route that `requires anyone`, in a built server",
-                        param.span,
-                    ))
-                }
                 "actor" => runtime.route_actor,
                 other => {
                     return Err(CodegenError::not_supported(
@@ -151,7 +144,6 @@ fn emit_route_run(
             F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
             _ => bits,
         });
-        refcounted.push(is_refcounted_type(&param.ty));
     }
     // The input is decoded: the call is admitted and recorded for its
     // person before the body runs.
@@ -159,7 +151,7 @@ fn emit_route_run(
         let begin = module.declare_func_in_func(runtime.action_begin, builder.func);
         builder.ins().call(begin, &[]);
     }
-    let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, &refcounted, true)?
+    let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, true)?
         .ok_or_else(|| CodegenError::cranelift(format!("route handler `{}` answers nothing", agent.name), agent.span))?;
     // A stream is answered item by item as Server-Sent Events (NR-4), and
     // released once read; the run records it as `Nothing`, as nothing of

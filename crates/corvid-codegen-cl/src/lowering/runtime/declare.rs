@@ -1309,22 +1309,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         library_arithmetic_failed: library_arithmetic_failed_id,
         library_index_failed: library_index_failed_id,
         literal_counter: std::cell::Cell::new(0),
-        // The unified ownership pass is the default. It produces
-        // refcount-correct code
-        // across all 106 parity fixtures + 9 verifier-audit classes,
-        // with systematically lower RC op counts than the peephole-
-        // optimized predecessor.
-        //
-        // Set `CORVID_DUP_DROP_PASS=0` to fall back to the legacy
-        // scattered-emit codegen for A/B comparison. That fallback
-        // path will be removed once the unified pass has fully
-        // stabilized in production.
         in_match_operand: Default::default(),
         next_variable: Default::default(),
         agent_enter: agent_enter_id,
         agent_leave: agent_leave_id,
         in_agent_body: Default::default(),
-        dup_drop_enabled: crate::dup_drop_pass_enabled(),
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).
         tools_via_registry: false,

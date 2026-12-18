@@ -203,25 +203,10 @@ mod tests {
         }
     }
 
-    /// A meaning is read by a user in the error reference, so it names no
-    /// piece of the project's own work: forty read "(slice 45k)",
-    /// "B09 P2 —" or "(B51)" until 2026-12-15 (market readiness item 99).
-    #[test]
-    fn no_meaning_names_an_internal_task() {
-        let followed_by_a_digit = |text: &str, word: &str| text.match_indices(word).any(|(at, _)| text[at + word.len()..].starts_with(|c: char| c.is_ascii_digit()));
-        let task_code = |text: &str| {
-            let bytes = text.as_bytes();
-            (0..bytes.len().saturating_sub(2)).any(|at| bytes[at] == b'B' && (at == 0 || !bytes[at - 1].is_ascii_alphanumeric()) && bytes[at + 1].is_ascii_digit() && bytes[at + 2].is_ascii_digit())
-        };
-        for (code, entry) in entries() {
-            let meaning = &entry.meaning;
-            assert!(
-                !followed_by_a_digit(meaning, "slice ") && !followed_by_a_digit(meaning, "Phase ") && !task_code(meaning),
-                "{code} ({}) names an internal task in what it means: {meaning}",
-                entry.kind
-            );
-        }
-    }
+    // That no meaning names a piece of the project's own work is held by
+    // `corvid-cli/tests/messages_name_no_internal_tasks.rs`, which reads
+    // the committed reference this module writes with the one check every
+    // message is held to.
 
     /// Every code the driver and its startup checks write literally is in
     /// the table above, and the table names no code nothing writes.

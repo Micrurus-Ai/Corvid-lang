@@ -128,6 +128,9 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
         for (status, schema) in error_status_responses(&route.response_type, contract) {
             responses.entry(status).or_insert(schema);
         }
+        if operation.contains_key("requestBody") || operation.contains_key("parameters") {
+            add_input_refusal(&mut responses);
+        }
         if let Some(verified) = &route.verified {
             responses.entry("401".to_string()).or_insert(json!({
                 "description": "The signature did not verify, or the signed time is outside the window (`webhook_signature_invalid`, `webhook_expired`)."
@@ -269,6 +272,50 @@ pub fn action_input_schema(action: &ContractAction) -> Value {
     }
 }
 
+/// A malformed request has only the common fields. Located refusals can
+/// also name a parameter and carry a list of individual field messages.
+/// Project the keys from the actual wire builders, including list entries.
+fn input_refusal_schema() -> Value {
+    use corvid_public_json::{action_input_refusals as refusals, schema, JsonDecodeError};
+
+    let error = JsonDecodeError::new("term", "String", "number");
+    let located = refusals::parameter_refused("search", refusals::invalid_body(&error), &error.message());
+    let common = refusals::not_an_object();
+    let fields = located.as_object().unwrap().iter().map(|(name, value)| {
+        let field_schema = if let Value::Array(entries) = value {
+            let entry = entries[0].as_object().unwrap();
+            schema::list(schema::record(entry.keys().map(|key| schema::RecordField {
+                name: key.clone(),
+                schema: json!({"type": "string"}),
+                optional: false,
+            }).collect()))
+        } else {
+            json!({"type": "string"})
+        };
+        schema::RecordField {
+            name: name.clone(),
+            schema: field_schema,
+            optional: common.get(name).is_none(),
+        }
+    });
+    schema::record(fields.collect())
+}
+
+fn add_input_refusal(responses: &mut Map<String, Value>) {
+    let description = "Invalid request input";
+    let refusal = input_refusal_schema();
+    if let Some(response) = responses.get_mut("400") {
+        let declared = &mut response["content"]["application/json"]["schema"];
+        *declared = json!({ "anyOf": [declared.take(), refusal] });
+        response["description"] = json!(format!("{} or {description}", response["description"].as_str().unwrap()));
+    } else {
+        responses.insert("400".into(), json!({
+            "description": description,
+            "content": { "application/json": { "schema": refusal } }
+        }));
+    }
+}
+
 /// `POST /actions/<name>`: the input as JSON or a form, the result as JSON.
 fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> Value {
     let input = action_input_schema(action);
@@ -283,6 +330,7 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> 
     for (status, schema) in error_status_responses(&action.callable.output_type, contract) {
         responses.entry(status).or_insert(schema);
     }
+    add_input_refusal(&mut responses);
     let mut operation = Map::new();
     operation.insert("operationId".into(), json!(action.callable.name));
     operation.insert("tags".into(), json!(["actions"]));
@@ -758,6 +806,14 @@ mod tests {
         // Variants sharing a status collapse to one response listing both.
         let desc = responses["410"]["description"].as_str().unwrap();
         assert!(desc.contains("RefundWindowExpired") && desc.contains("AlreadyGone"), "{desc}");
+
+        c.types.last_mut().unwrap().variants[0].status = Some(400);
+        let openapi = emit_openapi(&c);
+        let bad = &openapi["paths"]["/refund"]["post"]["responses"]["400"];
+        assert!(bad["description"].as_str().unwrap().contains("PaymentNotFound"));
+        let choices = &bad["content"]["application/json"]["schema"]["anyOf"];
+        assert_eq!(choices[0]["$ref"], "#/components/schemas/RefundError");
+        assert_eq!(choices[1]["type"], "object");
     }
 
     #[test]

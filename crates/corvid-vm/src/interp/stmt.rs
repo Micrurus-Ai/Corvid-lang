@@ -12,6 +12,14 @@ use std::sync::Arc;
 
 impl<'ir> Interpreter<'ir> {
     pub(super) async fn run_body(&mut self, agent: &'ir IrAgent) -> Result<Value, InterpError> {
+        let risk = self.ir.actions.iter()
+            .find(|action| action.agent == agent.id)
+            .and_then(|action| action.approval.as_ref())
+            .map(|policy| policy.risk.clone());
+        corvid_runtime::approvals::with_declared_risk(risk, self.run_agent_body(agent)).await
+    }
+
+    async fn run_agent_body(&mut self, agent: &'ir IrAgent) -> Result<Value, InterpError> {
         if matches!(&agent.return_ty, Type::Stream(_)) {
             return self.spawn_stream_agent(agent).await;
         }
@@ -75,6 +83,7 @@ impl<'ir> Interpreter<'ir> {
         let enclosing = self.budgets_for_callee();
         let spend: super::StreamSpend = Arc::new(std::sync::Mutex::new(super::Decimal::ZERO));
         self.opened_streams.push(spend.clone());
+        let risk = corvid_runtime::approvals::declared_risk();
         stream.spawn_producer(async move {
             let mut sub = Interpreter::new(&ir, &runtime);
             if mocks_enabled {
@@ -87,7 +96,7 @@ impl<'ir> Interpreter<'ir> {
             sub.enclosing_budgets = enclosing;
             sub.cost_budget = cost_budget;
             sub.stream_spend_sink = Some(spend);
-            let outcome = sub.eval_block(&body).await;
+            let outcome = corvid_runtime::approvals::with_declared_risk(risk, sub.eval_block(&body)).await;
             let maybe_sender = sub.stream_sender.take();
             match outcome {
                 // `return <stream>` from a Stream-returning agent

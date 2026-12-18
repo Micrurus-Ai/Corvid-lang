@@ -84,13 +84,6 @@ pub(super) fn define_streaming_entries(
             }
             // Without the ownership pass, a callee retains what it owns and
             // its caller releases what it passed; the entry is that caller.
-            if !runtime.dup_drop_enabled {
-                for (value, param) in args.iter().zip(&agent.params) {
-                    if is_refcounted_type(&param.ty) {
-                        emit_release(&mut builder, module, runtime, *value);
-                    }
-                }
-            }
             builder.ins().return_(&[]);
             builder.finalize();
         }

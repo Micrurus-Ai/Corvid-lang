@@ -96,7 +96,7 @@ pub fn compile_with_config(source: &str, config: Option<&CorvidConfig>) -> Compi
         .map(Diagnostic::from)
         .collect();
 
-    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return CompileResult {
             diagnostics,
@@ -187,7 +187,7 @@ fn compile_front_at_path(
         .map(Diagnostic::from)
         .collect();
 
-    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return (
             CompileResult {

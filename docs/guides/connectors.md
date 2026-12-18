@@ -112,46 +112,49 @@ corvid connectors check --live                      # also detect drift against 
                                                     # (CORVID_PROVIDER_LIVE=1; the --live drift
                                                     # path is filed as launch-readiness
                                                     # 35V2-P41-D-LR-connector-drift-narration)
-corvid connectors run <connector> <op> [--mode=mock|replay|real]
-corvid connectors oauth <provider>                  # OAuth2 token lifecycle (issue / refresh)
-corvid connectors verify-webhook --provider github|slack|linear --signature <sig>
+corvid connectors run --connector <name> --operation <op> --scope <scope> [--mode=mock|replay|real]
+corvid connectors oauth init <provider> --client-id <id>   # start an OAuth2 sign-in (gmail, slack, ms365)
+corvid connectors oauth rotate <provider> --token-id <id> --access-token <t> --refresh-token <t> --client-id <id> --client-secret <s>
+corvid connectors verify-webhook --provider github|slack|linear --secret-env <VAR> --body-file <file> --header <Name=value>
                                                     # HMAC-SHA256 webhook signature verification
 ```
 
 ## OAuth setup
 
 ```sh
-export CORVID_GMAIL_OAUTH_CLIENT_ID=<id>
-export CORVID_GMAIL_OAUTH_CLIENT_SECRET=<secret>
-corvid connectors oauth google
+corvid connectors oauth init gmail --client-id "$GMAIL_CLIENT_ID"
 ```
 
-This walks the PKCE-required OAuth code flow + stores the
-refresh token Argon2id-hashed (see `auth.api_key_at_rest_hashed`
-+ `auth.oauth_pkce_required`). Refresh-token rotation is
-automatic; a revoked refresh token surfaces as
-`BearerTokenError::Revoked` on the next refresh attempt.
+This starts the PKCE-required OAuth code flow: it prints the
+provider's authorization URL to open, with the `state` and
+`code_verifier` to keep for the callback. Exchanging the code for
+tokens and storing them from the command line is not built yet;
+`corvid connectors oauth rotate` refreshes a token pair you already
+hold and prints the new pair.
 
 ## Webhook signature verification
 
 ```sh
 # GitHub webhook (X-Hub-Signature-256: sha256=<hex>)
 corvid connectors verify-webhook --provider github \
-    --signature "$X_HUB_SIGNATURE_256" \
-    --body @webhook-body.json \
+    --header "X-Hub-Signature-256=$X_HUB_SIGNATURE_256" \
+    --body-file webhook-body.json \
     --secret-env GITHUB_WEBHOOK_SECRET
 
-# Slack webhook (v0:<ts>:<body> with 5-min replay window)
+# Slack webhook (v0:<ts>:<body>, signed requests at most 5 minutes old)
 corvid connectors verify-webhook --provider slack \
-    --signature "$X_SLACK_SIGNATURE" \
-    --timestamp "$X_SLACK_REQUEST_TIMESTAMP" \
-    --body @webhook-body.json \
+    --header "X-Slack-Signature=$X_SLACK_SIGNATURE" \
+    --header "X-Slack-Request-Timestamp=$X_SLACK_REQUEST_TIMESTAMP" \
+    --within-seconds 300 \
+    --body-file webhook-body.json \
     --secret-env SLACK_WEBHOOK_SECRET
 ```
 
 Exit 0 on a valid signature, exit 1 on mismatch / stale
-timestamp / malformed header. Comparison is constant-time; the
-five-minute window catches Slack-style replay attacks.
+timestamp / malformed header. Comparison is constant-time. A
+provider that signs a timestamp (Slack, Stripe, Standard Webhooks)
+needs `--within-seconds`, the oldest signed request you accept: the
+replay window is yours to state, never a default.
 
 ## Adversarial corpus (7 named threats, 14 tests)
 

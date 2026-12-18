@@ -195,6 +195,8 @@ See `corvid-types/src/errors.rs` for the pattern. If you add a new error kind, g
 
 Before a change merges, the whole suite must be green. CI runs it on every pull request; locally, run the tests next to your change.
 
+A pull request runs the quick checks on every push: the workspace tests, check, lint and the documentation gates. The long checks (local models, ONNX Runtime, llama.cpp, tables on PostgreSQL, the Windows record/replay guard, platform parity, the demo gates, deploy manifests, the bit-identical rebuild and the release archive) show as skipped on a pull request. They run when the pull request enters the merge queue, before it reaches main, and a failure there takes it out of the queue. They also run on main and nightly.
+
 ### Invention shipping contract
 
 Corvid-specific inventions must be public, runnable, and test-backed when they

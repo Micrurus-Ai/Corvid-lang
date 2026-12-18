@@ -522,6 +522,7 @@ pub fn run_generate_sdk(
         match lang {
             SdkLanguage::TypeScript =>
                 "import `@corvid/client` (and `@corvid/react` for hooks) for the transport.",
+            SdkLanguage::Python => "import CorvidClient and your models from models.py.",
             _ => "typed models track the contract; the transport is a scaffold to extend.",
         }
     );

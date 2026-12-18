@@ -78,7 +78,7 @@ pub fn compile_program_at_path(
             .cloned()
             .map(Diagnostic::from),
     );
-    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -122,7 +122,7 @@ pub fn compile_to_ir_with_config(
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let checked = typecheck_with_config(&file, &resolved, config);
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
-    super::syntax_errors_alone(&mut diagnostics, syntax_errors);
+    super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }

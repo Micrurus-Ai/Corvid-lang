@@ -46,6 +46,11 @@ pub enum ParseErrorKind {
     /// A line indented further than the line above it, where no block
     /// starts.
     UnexpectedIndent,
+    /// A `mock` that names a tool or prompt through a module imported
+    /// whole, `mock ai.lookup(...)`. Not built yet: the name is imported
+    /// with `use` and the mock names it. `module` and `member` are the
+    /// two halves written.
+    MockOfModuleMember { module: String, member: String },
 }
 
 impl ParseErrorKind {
@@ -65,6 +70,7 @@ impl ParseErrorKind {
             Self::BlockInMatchArm => "E0059",
             Self::SetupAfterAssertion { .. } => "E0060",
             Self::UnexpectedIndent => "E0061",
+            Self::MockOfModuleMember { .. } => "E0062",
         }
     }
 }
@@ -101,6 +107,10 @@ impl fmt::Display for ParseErrorKind {
             Self::SetupAfterAssertion { declaration } => write!(
                 f,
                 "every line after the first `assert` of this {declaration} must be an assertion, and setup between assertions is not supported yet; move this line above the first `assert`, or start another {declaration}"
+            ),
+            Self::MockOfModuleMember { module, member } => write!(
+                f,
+                "a mock cannot name `{module}.{member}` yet: mocking a name inside a module imported whole is not built. Import the name with `use`, by adding `use {member}` to the line that imports `{module}`, and write `mock {member}(...)`; a mock replaces a tool or a prompt, declared in this file or imported with `use`"
             ),
         }
     }

@@ -48,8 +48,26 @@ public calc preformatted_text(value: String) -> View:
     # HTML parsers discard the first newline after a pre start tag.
     return View("<pre dir=\"auto\">\n" + escaped(value) + "</pre>")
 
+# A child written as a paragraph of its own, as `text` writes one, is
+# written inline inside a paragraph: a browser closes a paragraph early at
+# a paragraph inside it, and the text ends up outside. `inline_text` is
+# the view to use there; this keeps the other form from breaking the page.
+calc inline_in_paragraph(view: View) -> String:
+    html = view.html
+    if html.starts_with("<p>") and html.ends_with("</p>"):
+        inner = html.substring(3, html.length() - 4)
+        if not inner.contains("<p>"):
+            return inner
+    return html
+
+calc paragraph_children(views: List<View>) -> String:
+    parts: List<String> = []
+    for item in views:
+        parts.append(inline_in_paragraph(item))
+    return parts.join("")
+
 public calc paragraph(content: List<View>) -> View:
-    return View("<p>" + children(content) + "</p>")
+    return View("<p>" + paragraph_children(content) + "</p>")
 
 public calc strong(content: List<View>) -> View:
     return View("<strong>" + children(content) + "</strong>")
