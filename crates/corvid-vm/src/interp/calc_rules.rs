@@ -5,11 +5,11 @@
 //! A calc rule is a calc the program declares: `sku: String where
 //! valid_sku`. Every value of the field satisfies it, so each place a
 //! record or a variant is built, or a field assigned, comes here. The
-//! rule runs under a step budget and with little room to nest calls, so
+//! rule runs under a budget of rounds and with little room to nest calls, so
 //! a rule that loops or recurses on some value ends that run with an
 //! error and can neither hang it nor overflow the interpreter's stack.
 
-use super::{hold_refinement, Interpreter, BUDGETED_CALL_DEPTH};
+use super::{hold_refinement, BudgetUnit, Interpreter, BUDGETED_CALL_DEPTH};
 use crate::conv::value_to_json;
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::Value;
@@ -19,7 +19,9 @@ use corvid_resolve::DefId;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
-/// Steps one rule may use on one value, when it runs in a program.
+/// Rounds one rule may use on one value, when it runs in a program: one
+/// for each function body entered and each pass of a loop, as native
+/// code counts them (`corvid_runtime::ffi_bridge::rule_budget`).
 const RULE_STEPS: u64 = 1_000_000;
 /// Calls a rule may nest, when it runs in a program. A rule runs on
 /// whatever thread the program is on, whose stack is not sized for deep
@@ -47,10 +49,12 @@ impl<'ir> Interpreter<'ir> {
         match &self.step_budget {
             Some(budget) => {
                 sub.step_budget = Some(Arc::clone(budget));
+                sub.budget_unit = self.budget_unit;
                 sub.call_depth = self.call_depth + 1;
             }
             None => {
                 sub.step_budget = Some(Arc::new(AtomicU64::new(RULE_STEPS)));
+                sub.budget_unit = BudgetUnit::Rounds;
                 sub.call_depth = BUDGETED_CALL_DEPTH.saturating_sub(RULE_CALL_DEPTH);
             }
         }

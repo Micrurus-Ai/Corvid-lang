@@ -145,6 +145,67 @@ agent main(id: Int) -> Int:
     assert!(stopped.contains("`Job.id`: the rule `stuck` did not finish for this value"), "{stopped}");
 }
 
+/// A rule's budget is 1,000,000 rounds: its own body is one, and each
+/// pass of a loop is one, however many expressions the pass evaluates.
+/// Native code counts the same rounds, so both stop a rule at the same
+/// value.
+///
+/// Run on a stack the size the command line gives the interpreter, as a
+/// nested call takes more of it than a test thread has.
+#[test]
+fn a_rule_is_given_a_million_rounds_and_sixteen_nested_calls() {
+    let source = "
+calc passes(n: Int) -> Bool:
+    i = 0
+    while i < n:
+        i = i + 1
+    return true
+
+calc down(n: Int) -> Bool:
+    if n == 0:
+        return true
+    return down(n - 1)
+
+calc nests(n: Int) -> Bool:
+    return down(n)
+
+type Job:
+    id: Int where passes
+
+type Tree:
+    depth: Int where nests
+
+agent job(id: Int) -> Int:
+    return Job(id).id
+
+agent tree(depth: Int) -> Int:
+    return Tree(depth).depth
+";
+    let ir = compile_to_ir(source).unwrap_or_else(|e| panic!("{e:#?}"));
+    let run = move |agent: &'static str, n: i64| -> Result<Value, String> {
+        let ir = ir.clone();
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(move || {
+                let runtime = Runtime::builder().build();
+                tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+                    run_ir_with_runtime(&ir, Some(agent), vec![Value::Int(n)], &runtime).await.map_err(|e| e.to_string())
+                })
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    // The body and 999,999 passes: every round of the budget.
+    assert!(run("job", 999_999).is_ok());
+    let stopped = run("job", 1_000_000).unwrap_err();
+    assert!(stopped.contains("`Job.id`: the rule `passes` did not finish for this value"), "{stopped}");
+    // `down(15)` nests sixteen calls under the rule; `down(16)` one more.
+    assert!(run("tree", 15).is_ok());
+    let stopped = run("tree", 16).unwrap_err();
+    assert!(stopped.contains("`Tree.depth`: the rule `nests` did not finish for this value"), "{stopped}");
+}
+
 /// Native code does not run a rule yet, and says so by name.
 #[test]
 fn a_native_build_is_refused_by_name() {
