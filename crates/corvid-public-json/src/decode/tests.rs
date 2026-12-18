@@ -207,7 +207,7 @@ fn a_list_fields_length_refinement_is_checked() {
 /// never decoded unchecked (calc refinements, slice 1).
 #[test]
 fn a_field_refined_by_a_calc_is_refused_whatever_its_value() {
-    let rule = corvid_ast::CalcRule { name: "valid_sku".into(), span: Span::new(0, 0), message: None, def_id: Some(9) };
+    let rule = corvid_ast::CalcRule { name: "valid_sku".into(), span: Span::new(0, 0), message: None, def_id: Some(9), refuses_empty_text: false };
     for (ty, raw) in [
         (Type::String, json!("SKU-123456")),
         (Type::Int, json!(4)),

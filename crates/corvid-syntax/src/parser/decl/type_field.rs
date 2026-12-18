@@ -583,7 +583,7 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            return Ok(Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule { name: form, span: form_span, message, def_id: None })));
+            return Ok(Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule { name: form, span: form_span, message, def_id: None, refuses_empty_text: false })));
         }
         if form == "len_between" {
             let (min, max) = self.length_bounds(form_span)?;

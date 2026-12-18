@@ -306,6 +306,7 @@ pub(crate) fn lower_driver_file_with_notes(
     // expressions that call a calc do (calcs at compile time).
     let constants = constant_calls::evaluate_constant_calls(&ir, source);
     if constants.errors.is_empty() {
+        constant_calls::mark_rules_that_refuse_empty_text(&mut ir);
         Ok((ir, constants.notes))
     } else {
         Err(constants.errors)

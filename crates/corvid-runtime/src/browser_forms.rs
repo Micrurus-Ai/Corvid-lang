@@ -299,7 +299,8 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
 /// The label is the field's name as a person reads it (`due_date` is
 /// "Due date"). A rule declared on the field reaches the control where
 /// the browser's check is exactly the server's: text that must not be
-/// empty is `required` with its least length, and a number's range is
+/// empty is `required` with its least length, a rule of the program's
+/// own that refuses empty text is `required`, and a number's range is
 /// its `min` and `max`. The server checks every value again.
 fn control(
     html: &mut String,
@@ -326,6 +327,10 @@ fn control(
             format!(" pattern=\"[\\s\\S]*{}[\\s\\S]*\"", corvid_ast::NOT_BLANK_PATTERN),
         ),
         Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => (format!(" required minlength=\"{min}\""), String::new()),
+        // A rule of the program's own that refuses empty text, as the
+        // compiler found by running it: the browser refuses that text too.
+        // Nothing else the rule refuses is checked here.
+        Some(rule) if rule.refuses_empty_text() => (" required".to_string(), String::new()),
         _ => (String::new(), String::new()),
     };
     let number_rule = match rule {
