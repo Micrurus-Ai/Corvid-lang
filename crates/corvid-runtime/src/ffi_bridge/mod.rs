@@ -116,6 +116,7 @@ mod prompt_exports;
 mod prompt_stream_object;
 mod state;
 mod refinement_hold;
+pub mod rule_budget;
 mod strings;
 mod table_exports;
 mod atomic_exports;
