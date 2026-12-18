@@ -161,6 +161,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+          # llvm-objcopy, which takes the embedded bitcode out of the macOS
+          # runtime archive (install/package_release.sh).
+          components: llvm-tools
 
       - name: Check version tag against CLI package version
         if: needs.prepare.outputs.channel != 'nightly'

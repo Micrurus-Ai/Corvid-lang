@@ -53,12 +53,23 @@ case "$target" in
   *windows-msvc*) cp "$release/corvid_native_runtime.lib" "$stage/lib/" ;;
   *)              cp "$release/libcorvid_native_runtime.a" "$stage/lib/" ;;
 esac
-# The Linux linker consumes the object code, not Rust's embedded bitcode.
+# The linker consumes the object code, not Rust's embedded bitcode, which
+# is most of the runtime archive (on macOS 408 of its 549 MB in v0.2.4).
 # Keep the archive's link symbols and the original build outputs.
 case "$target" in
   *-linux-gnu)
     objcopy --strip-debug --remove-section=.llvmbc --remove-section=.llvmcmd \
       "$stage/lib/libcorvid_native_runtime.a"
+    strip "$stage/bin/corvid" "$stage/bin/corvid-lsp"
+    ;;
+  *-apple-darwin)
+    # GNU objcopy does not read Mach-O; the LLVM one from the Rust
+    # toolchain's llvm-tools component does (release.yml installs it).
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    llvm_objcopy="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy"
+    "$llvm_objcopy" --strip-debug --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
+      "$stage/lib/libcorvid_native_runtime.a"
+    # strip keeps the ad-hoc signature valid, so the binaries still start.
     strip "$stage/bin/corvid" "$stage/bin/corvid-lsp"
     ;;
 esac

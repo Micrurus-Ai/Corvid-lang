@@ -179,6 +179,16 @@ def check_linux_sections(cli, lsp, runtime):
                 raise RuntimeError(f"Could not inspect {binary.name}")
 
 
+def check_macos_sections(runtime):
+    """Keep compiler intermediates out of the installed Mach-O runtime."""
+    sections = subprocess.run(["otool", "-l", runtime], stdout=subprocess.PIPE, text=True, check=True).stdout
+    for unwanted in ("__bitcode", "__debug_info"):
+        if any(line.split() == ["sectname", unwanted] for line in sections.splitlines()):
+            raise RuntimeError(f"{runtime.name} still contains {unwanted}")
+    if "__text" not in sections:
+        raise RuntimeError(f"{runtime.name} has no machine code left")
+
+
 def exercise_installation(root, expected_version, work, browser_matrix):
     windows = os.name == "nt"
     cli = root / "bin" / ("corvid.exe" if windows else "corvid")
@@ -195,6 +205,8 @@ def exercise_installation(root, expected_version, work, browser_matrix):
 
     if sys.platform == "linux":
         check_linux_sections(cli, lsp, runtime)
+    if sys.platform == "darwin":
+        check_macos_sections(runtime)
 
     env = dict(os.environ, CORVID_HOME=str(root))
     env.pop("CORVID_STD_PATH", None)
