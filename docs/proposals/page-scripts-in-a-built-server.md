@@ -46,7 +46,7 @@ server project_board:
 2. The built server: embed the scripts, attach the tag in the runner, write `action-forms.js` at build, answer a page that moves on with `303`, and refuse compiled event scripts by name. Test: the starter-board test compares the pages whole, with no named exception, and fetches each linked script from both servers. A second test drives the built board's form in a browser and sees the card added.
 3. Compiled event scripts in a built server.
 
-Progress, 2026-12-18. Slice 2 was built in three parts. The forms script and its two imports came first (`corvid_runtime::page_forms`, with `corvid_driver::forms_script` writing it from the contract). Then the fixed scripts (`corvid_runtime::page_scripts::FIXED_SCRIPTS`, one list both servers serve) and the `303` (`corvid_runtime::moved_on`, applied by the route runner after the look). Still open: the default `events.js` and its quantity entry point, with the refusal for compiled event scripts.
+Progress, 2026-12-18. Slice 2 was built in three parts. The forms script and its two imports came first (`corvid_runtime::page_forms`, with `corvid_driver::forms_script` writing it from the contract). Then the fixed scripts (`corvid_runtime::page_scripts::FIXED_SCRIPTS`, one list both servers serve) and the `303` (`corvid_runtime::moved_on`, applied by the route runner after the look). Then the default `events.js`, attached by `corvid_runtime::page_scripts::attach_events_script`, with a project's own compiled event scripts refused at build by name. Slice 3 remains.
 
 ## Out of scope
 

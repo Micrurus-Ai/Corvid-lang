@@ -8,4 +8,6 @@ A server made by `corvid build --target=server` now sends the scripts a `std:ui`
 
 A page from `ui.redirect_page` that moves on to an address of the application is now answered `303 See Other` with `Location` on both servers. Its body is still the page. A destination on another site stays a page on both.
 
-Not yet on a built server: the form-controls script (`events.js`) that a page with quantity or event controls loads.
+A page from `ui.interactive_page` gets the default form-controls script on both servers.
+
+A project with its own compiled event scripts (built from `src/events.cor`) cannot be built as a server yet. `corvid build --target=server` says so, by name. Serve it with `corvid serve`, which sends them.

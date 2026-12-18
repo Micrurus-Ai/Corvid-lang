@@ -6,7 +6,8 @@
 //! None of them depends on the program, so `corvid serve` and a server
 //! `corvid build --target=server` makes send these same bytes at the same
 //! addresses, under `/target/wasm/`, from this one list
-//! (`docs/proposals/page-scripts-in-a-built-server.md`).
+//! (`docs/proposals/page-scripts-in-a-built-server.md`). The rule that puts
+//! the form-controls script into a page is here too, for both servers.
 
 /// One fixed script: its file name under `/target/wasm/`, its bytes, and
 /// whether a program's own `GET` route at that address answers in its place.
@@ -46,6 +47,51 @@ pub fn served_by(program_answers_get: impl Fn(&str) -> bool) -> Vec<FixedScript>
         .collect()
 }
 
+/// The variable a built server passes its route runner the tag of the
+/// form-controls script in, so the runner attaches it as `corvid serve`
+/// does. Empty: the program answers that address itself, and the page
+/// keeps the entry it was written with.
+pub const EVENTS_SCRIPT_TAG_ENV: &str = "CORVID_EVENTS_SCRIPT_TAG";
+
+/// Put the form-controls script into a page `std:ui` drew with its entry
+/// at the end: `quantity`, the smaller script, on a page whose only
+/// controls it binds, otherwise `events`. A page with no such entry, or
+/// with no script to give it, is left as it is.
+pub fn attach_events_script(document: &mut String, events: Option<&str>, quantity: Option<&str>) {
+    const ENTRY: &str = r#"<script type="module" data-corvid-ui src="/target/wasm/events.js"></script>"#;
+    let Some(main) = document.strip_suffix("</main></body></html>") else {
+        return;
+    };
+    let Some(content) = main.strip_suffix(ENTRY) else {
+        return;
+    };
+    let tag = quantity.filter(|_| is_quantity_page(content)).or(events);
+    if let Some(tag) = tag {
+        let (start, end) = (content.len(), main.len());
+        document.replace_range(start..end, tag);
+    }
+}
+
+/// Recognize the standard document footer and only the controls this smaller entrypoint binds.
+fn is_quantity_page(content: &str) -> bool {
+    if !content.contains("<div data-corvid-quantity-field>") {
+        return false;
+    }
+    let normalized = content.to_ascii_lowercase();
+    if normalized.contains("<script") || normalized.contains("<corvid-") {
+        return false;
+    }
+    normalized.split("data-").skip(1).all(|suffix| {
+        let name = suffix
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .next();
+        matches!(
+            name,
+            Some("corvid-quantity-field" | "corvid-quantity" | "corvid-list" | "corvid-key" | "corvid-move")
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,5 +104,40 @@ mod tests {
         assert_eq!(own_board, ["action-progress.js", "activity-history.js"]);
         let own_progress: Vec<_> = served_by(|path| path == "/target/wasm/action-progress.js").iter().map(|script| script.name).collect();
         assert_eq!(own_progress, all, "the forms script's progress is never replaced");
+    }
+
+    const ENTRY: &str = r#"<script type="module" data-corvid-ui src="/target/wasm/events.js"></script>"#;
+
+    fn page(content: &str) -> String {
+        format!("<!doctype html><html><body><main>{content}{ENTRY}</main></body></html>")
+    }
+
+    #[test]
+    fn the_entry_std_ui_wrote_is_replaced_by_the_script_the_page_needs() {
+        let counter = r#"<label>Count <output data-corvid-read="count"></output></label>"#;
+        let mut document = page(counter);
+        attach_events_script(&mut document, Some("<events>"), Some("<quantity>"));
+        assert_eq!(document, format!("<!doctype html><html><body><main>{counter}<events></main></body></html>"));
+
+        // A page whose only controls the smaller script binds gets that one.
+        let quantity = r#"<div data-corvid-quantity-field><input data-corvid-quantity="n"></div>"#;
+        let mut document = page(quantity);
+        attach_events_script(&mut document, Some("<events>"), Some("<quantity>"));
+        assert_eq!(document, format!("<!doctype html><html><body><main>{quantity}<quantity></main></body></html>"));
+        // With no smaller script, it gets the whole one.
+        let mut document = page(quantity);
+        attach_events_script(&mut document, Some("<events>"), None);
+        assert!(document.ends_with("<events></main></body></html>"), "{document}");
+    }
+
+    #[test]
+    fn a_page_without_the_entry_or_without_a_script_is_left_as_it_is() {
+        let mut document = page("<p>hi</p>");
+        attach_events_script(&mut document, None, None);
+        assert_eq!(document, page("<p>hi</p>"));
+        let plain = "<!doctype html><html><body><main><p>hi</p></main></body></html>".to_string();
+        let mut document = plain.clone();
+        attach_events_script(&mut document, Some("<events>"), Some("<quantity>"));
+        assert_eq!(document, plain);
     }
 }

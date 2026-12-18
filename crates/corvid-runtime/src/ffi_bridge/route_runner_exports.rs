@@ -797,8 +797,12 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
     let text = match (page != 0, answer) {
         (true, Value::String(mut document)) => {
-            // The script that sends the page's forms, by the rule
-            // `corvid serve` follows; the server passes its tag.
+            // The form-controls script, then the script that sends the
+            // page's forms, by the rules `corvid serve` follows, in its
+            // order; the server passes their tags.
+            if let Some(tag) = std::env::var(crate::page_scripts::EVENTS_SCRIPT_TAG_ENV).ok().filter(|tag| !tag.is_empty()) {
+                crate::page_scripts::attach_events_script(&mut document, Some(&tag), None);
+            }
             if let Ok(tag) = std::env::var(crate::page_forms::FORMS_SCRIPT_TAG_ENV) {
                 crate::page_forms::attach_forms_script(&mut document, &tag);
             }

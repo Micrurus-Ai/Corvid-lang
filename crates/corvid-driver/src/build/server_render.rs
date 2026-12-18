@@ -86,6 +86,7 @@ pub(super) fn render_axum_server_source(
     signs_in: bool,
     checks_tables: bool,
     forms_script: &str,
+    events_script: Option<&str>,
 ) -> String {
     // The script that sends a page's forms: the bytes `corvid serve` sends
     // (`crate::forms_script`), at the same address, with the tag a page
@@ -140,6 +141,14 @@ pub(super) fn render_axum_server_source(
     let fixed_scripts = corvid_runtime::page_scripts::served_by(|path| {
         routes_declared.iter().any(|(method, route_path)| method.eq_ignore_ascii_case("GET") && route_path == path)
     });
+    // The form-controls script a page with controls loads, when the program
+    // does not answer its address itself: served, and its tag passed to the
+    // runner, which attaches it by `corvid serve`'s rule. Empty: none.
+    let events_script_tag_env = format!("{:?}", corvid_runtime::page_scripts::EVENTS_SCRIPT_TAG_ENV);
+    let events_script_tag = format!("{:?}", events_script.map_or(String::new(), |script| corvid_runtime::page_forms::script_tag("events.js", script.as_bytes())));
+    let events_script_route = events_script.map_or(String::new(), |script| format!(
+        "\n        .route(\"/target/wasm/events.js\", get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {script:?}).into_response() }}))"
+    ));
     let fixed_script_routes: String = fixed_scripts
         .iter()
         .map(|script| format!(
@@ -238,6 +247,11 @@ const FORMS_SCRIPT_PATH: &str = {forms_script_path};
 const FORMS_SCRIPT: &str = {forms_script};
 const FORMS_SCRIPT_TAG_ENV: &str = {forms_script_tag_env};
 const FORMS_SCRIPT_TAG: &str = {forms_script_tag};
+// The form-controls script's tag, passed to the route runner in the
+// variable it reads (`corvid_runtime::page_scripts`); empty when the
+// program answers that address itself.
+const EVENTS_SCRIPT_TAG_ENV: &str = {events_script_tag_env};
+const EVENTS_SCRIPT_TAG: &str = {events_script_tag};
 // What every answer of the person's activity feed is sent with.
 const FEED_CACHE_CONTROL: &str = {feed_cache_control};
 // A failure's public answer is a fixed sentence (the mapping in
@@ -338,7 +352,7 @@ async fn main() -> std::io::Result<()> {{
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
         .route(ICON_PATH, get(page_icon))
-        .route(FORMS_SCRIPT_PATH, get(forms_script)){fixed_script_routes}{favicon_route}
+        .route(FORMS_SCRIPT_PATH, get(forms_script)){fixed_script_routes}{events_script_route}{favicon_route}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -1063,7 +1077,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         .env("CORVID_ROUTE", index.to_string())
         .env("CORVID_ROUTE_PATH", segments)
         .env("CORVID_ROUTE_QUERY", query)
-        .env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG);
+        .env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG);
     let mut child = match command.spawn() {{
         Ok(child) => child,
         Err(err) => {{
@@ -1633,7 +1647,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let mut body = None;
     match run {{
         Run::Route((index, segments, query, given)) => {{
-            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG);
+            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG);
             command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
             body = given;
         }}
