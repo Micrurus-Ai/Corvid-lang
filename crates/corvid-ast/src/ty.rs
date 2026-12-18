@@ -545,6 +545,12 @@ pub fn calc_rule_did_not_finish(slot: &str, rule: &str) -> String {
     )
 }
 
+/// The sentence for a rule whose calc the running program does not hold,
+/// so the value at `slot` could not be checked.
+pub fn calc_rule_not_compiled(slot: &str, rule: &str) -> String {
+    format!("`{slot}`: the rule `{rule}` is not in the compiled program")
+}
+
 impl Refinement {
     /// Render for diagnostics and repair feedback.
     pub fn describe(&self) -> String {

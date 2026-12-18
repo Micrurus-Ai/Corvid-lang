@@ -32,6 +32,7 @@
 //! report the same path, expectation and finding for every failure.
 
 pub mod action_input_refusals;
+pub mod calc_rule_answers;
 mod calc_fields;
 mod calc_rules;
 mod decode;
