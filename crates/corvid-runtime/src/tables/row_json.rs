@@ -99,6 +99,23 @@ pub fn stored_row_breaks_its_rule(record: &str, field: &str, rule: &str, shown: 
     format!("a stored `{record}` row breaks `{record}.{field}` must be {rule}: it holds {shown}")
 }
 
+/// The key's column values, from one public-JSON value per key field in
+/// declaration order.
+pub fn key_columns(table: &DeclaredTable, key: &[J]) -> Result<Vec<DbValue>, String> {
+    if key.len() != table.keys.len() {
+        return Err(format!("`{}.get` takes {} key values, and was given {}", table.name, table.keys.len(), key.len()));
+    }
+    table
+        .keys
+        .iter()
+        .zip(key)
+        .map(|(name, value)| {
+            let at = table.columns.iter().position(|column| column == name).ok_or_else(|| format!("table `{}` has no key column `{name}`", table.name))?;
+            column_from_json(table.kinds[at], table.nullable[at], value)
+        })
+        .collect()
+}
+
 /// A record's public JSON as the row `table` stores, in column order.
 pub fn row_from_json(table: &DeclaredTable, record: &J) -> Result<Row, String> {
     let fields = record.as_object().ok_or_else(|| format!("a `{}` row is {record}, not a record", table.name))?;
