@@ -197,18 +197,65 @@ fn a_hosted_model_named_for_unrecorded_questions_is_refused_before_anything_runs
     }
 }
 
-/// A test that takes the fallback on purpose is told so in one line, not
-/// with the lines to paste every time it runs: `corvid test` often means
-/// the fallback (readiness item 154). `corvid run` still shows them all.
-#[test]
-fn a_test_that_takes_the_fallback_is_told_in_one_line() {
-    let dir = project(
-        "agent label(message: String) -> String:\n    return try name(triage(message)) else \"not triaged yet\"\n\ntest an_unknown_ticket_waits:\n    assert label(\"My printer is on fire\") == \"not triaged yet\"\n",
-    );
+const LABEL: &str = r#"agent label(message: String) -> String:
+    return try name(triage(message)) else "not triaged yet"
+"#;
+
+fn test_notices(tests: &str, passes: bool) -> Vec<String> {
+    let dir = project(&format!("{LABEL}\n{tests}"));
     let ran = corvid(dir.path()).args(["test", "src/main.cor"]).output().unwrap();
-    let (out, err) = (String::from_utf8_lossy(&ran.stdout).to_string(), String::from_utf8_lossy(&ran.stderr).to_string());
-    assert!(ran.status.success(), "the test passes:\n{out}\n{err}");
-    let notices: Vec<&str> = err.lines().filter(|line| line.contains("fallback")).collect();
-    assert_eq!(notices, vec!["corvid: prompt `triage` has no recorded answer, so its `try ... else` fallback answered"], "{err}");
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.success(), passes, "{ran:?}");
     assert!(!err.contains("add this line to"), "no lines to paste for a check: {err}");
+    err.lines().filter(|line| line.contains("fallback")).map(str::to_owned).collect()
+}
+
+const NOTICE: &str = "corvid: prompt `triage` has no recorded answer, so its `try ... else` fallback answered";
+
+#[test]
+fn checking_the_fallback_answer_is_quiet() {
+    let notices = test_notices(r#"test an_unknown_ticket_waits:
+    answer = label("Printer")
+    assert label("Screen") == "not triaged yet"
+    assert "not triaged yet" == answer
+"#, true);
+    assert!(notices.is_empty(), "{notices:?}");
+}
+
+#[test]
+fn only_the_call_whose_answer_was_checked_is_quiet() {
+    let notices = test_notices(r#"test two_identical_answers:
+    first = label("Printer")
+    second = label("Screen")
+    assert first == "not triaged yet"
+    assert second != ""
+"#, true);
+    assert_eq!(notices, [NOTICE]);
+}
+
+#[test]
+fn a_wrong_expectation_or_two_missing_answers_still_say_what_happened() {
+    assert_eq!(test_notices(r#"test a_surprise:
+    assert label("Printer") == "Urgent"
+"#, false), [NOTICE]);
+    assert_eq!(test_notices(r#"test two_surprises:
+    assert label("Printer") == label("Screen")
+"#, true), [NOTICE, NOTICE]);
+}
+
+#[test]
+fn checking_a_different_value_does_not_hide_a_missing_recording() {
+    assert_eq!(test_notices(r#"test the_length_is_not_the_answer:
+    answer = label("Printer")
+    assert answer.length() == 15
+"#, true), [NOTICE]);
+    // A value changed after the call is not the answer either.
+    assert_eq!(test_notices(r#"test the_answer_was_changed:
+    answer = label("Printer")
+    answer += "!"
+    assert answer == "not triaged yet!"
+"#, true), [NOTICE]);
+    assert_eq!(test_notices(r#"eval score_the_model:
+    assert label("Printer") == "not triaged yet"
+"#, true), [NOTICE]);
 }

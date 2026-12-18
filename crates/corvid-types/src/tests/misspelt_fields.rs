@@ -30,6 +30,25 @@ fn a_misspelt_field_names_the_one_it_most_likely_meant() {
 }
 
 #[test]
+fn a_misspelt_field_in_a_named_literal_names_the_one_it_most_likely_meant() {
+    let source = "\
+type Book:
+    title: String
+    author: String
+
+agent main() -> String:
+    b = Book { titel: \"Dune\", author: \"Herbert\" }
+    return b.title
+";
+    let checked = check(source);
+    let messages: Vec<String> = checked.errors.iter().map(|e| e.message()).collect();
+    assert!(
+        messages.iter().any(|m| m.contains("no field named `titel`") && m.contains("did you mean `title`?")),
+        "{messages:?}"
+    );
+}
+
+#[test]
 fn a_name_close_to_no_field_is_not_guessed() {
     let (nearest, help) = unknown_field("publisher");
     assert_eq!(nearest, None);

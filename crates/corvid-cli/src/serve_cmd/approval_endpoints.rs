@@ -328,7 +328,7 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
         // the record says so: the approval is closed as not needed.
         Ok(value) if !granted.used() => {
             let actor = reviewer_context(&reviewer, &record);
-            let reason = "not needed: the request ran without reaching the approved call";
+            let reason = corvid_runtime::approval_queue::NOT_NEEDED_REASON;
             if let Err(e) = decision.deny_after_running(&actor, reason) {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -590,20 +590,31 @@ pub(super) async fn get_approval(
 ) -> Response {
     // A reviewer reads the whole record; the person who made the request
     // reads the state of their own (`approval_reader`).
+    // A person's browser, which "See where it stands" brought here, is
+    // shown a page; a program keeps the JSON.
+    let browser = corvid_runtime::browser_answers::accepts_page(headers.get(axum::http::header::ACCEPT).and_then(|value| value.to_str().ok()));
+    let answer = |view: serde_json::Value, may_decide: bool| -> Response {
+        if browser {
+            axum::response::Html(corvid_runtime::browser_answers::approval_page(&view, may_decide)).into_response()
+        } else {
+            (StatusCode::OK, Json(view)).into_response()
+        }
+    };
     let actor = match approval_reader::approval_reader(&state, &id, &headers) {
         Ok(approval_reader::ApprovalReader::Reviewer(actor)) => actor,
-        Ok(approval_reader::ApprovalReader::Requester(view)) => return (StatusCode::OK, Json(view)).into_response(),
+        Ok(approval_reader::ApprovalReader::Requester(view)) => return answer(view, false),
         Err(response) => return response,
     };
     let found = state.approval_queue.get(&id).and_then(|record| match record {
         Some(record) if record.tenant_id == actor.tenant_id => {
             let arguments = state.approval_queue.arguments(&record.tenant_id, &record.id)?;
-            Ok(Some((record, arguments)))
+            let ran = state.approval_queue.whether_it_ran(&record)?;
+            Ok(Some((record, arguments, ran)))
         }
         _ => Ok(None),
     });
     match found {
-        Ok(Some((record, arguments))) => {
+        Ok(Some((record, arguments, ran))) => {
             // 33Q2 — surface the captured `last_handler_error` (if any)
             // from the held request so a reviewer probing why an
             // approval is still `pending` after they POSTed /approve
@@ -615,6 +626,7 @@ pub(super) async fn get_approval(
                 "action": record.action,
                 "arguments": arguments,
                 "status": record.status,
+                "ran": ran.as_str(),
                 "tenant_id": record.tenant_id,
                 "requester_actor_id": record.requester_actor_id,
                 "created_ms": record.created_ms,
@@ -627,7 +639,7 @@ pub(super) async fn get_approval(
             // A reviewer was sent the result when they approved; it is
             // here when they come back to the request.
             approved_results::add_to(&mut body, &state, &record, approved_results::Reader::Reviewer);
-            (StatusCode::OK, Json(body)).into_response()
+            answer(body, true)
         }
         Ok(None) => (
             StatusCode::NOT_FOUND,

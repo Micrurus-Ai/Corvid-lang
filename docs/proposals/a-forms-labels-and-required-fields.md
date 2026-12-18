@@ -40,9 +40,11 @@ Considered and left:
 
 ## Part 2: `required` from the field's own rule
 
-A field whose rule refuses an empty value is `required` in the form, whatever the rule is. For a rule Corvid knows, that is decided as today. For a rule of the author's own, a calc, the form asks the rule: it runs the calc on the empty value when it draws the field, and marks the field `required` when the calc refuses it.
+A field whose rule refuses an empty value is `required` in the form, whatever the rule is. For a rule Corvid knows, that is decided as today. For a rule of the author's own, a calc, the compiler asks the rule: once the program is lowered, it runs the calc on the empty text, as it runs any constant call to a calc, and marks the field when the calc refuses it (answers `false`, or fails the way a constant that can never succeed fails). The form draws a marked field `required`.
 
-A calc is a pure function, so running it at drawing time cannot do anything else, and gives the answer the server will give. The browser's check stays exactly the server's: a field is `required` in the browser only when the server would refuse it empty.
+A calc is a pure function, so running it while compiling cannot do anything else, and gives the answer the server will give. The browser's check stays exactly the server's: a field is `required` in the browser only when the server would refuse it empty. A rule that does not finish within the compiler's budget is left unmarked, and the server decides.
+
+*Built 2026-12-18.* This first said the form would run the calc as it draws the field. Running it while compiling was chosen instead: a built program's drawing has no interpreter to run a calc with, and the mark travels with the lowered types that both tiers draw from, so one answer serves both.
 
 Considered and left: **`required` for every text field that is not an `Option`**, which the tester suggested. Today an empty `String` is a valid value, and a program may accept one. Refusing it in the browser would make the browser stricter than the server. Refusing it on both would change what a correct program does. Corvid already has a way to say a text must be filled in, `where not_blank`, and the testing chapter and the guide will point to it.
 
