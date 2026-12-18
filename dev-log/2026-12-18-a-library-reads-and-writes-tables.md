@@ -21,3 +21,5 @@
 - PostgreSQL. The test runs on SQLite.
 - `--target=staticlib`, which takes the same library path, linked into a host.
 - A host other than Rust's `libloading`. The C interface is the same one the generated bindings call.
+
+**Also held, in the same pull request.** The roadmap listed one more gap: a built server answering 500 with the public failure text when a route's table operation fails. Checking showed it was already built, because an uncaught failure in a route's run is answered as `handler_failed`. It had no test. `built_server_tables.rs::a_route_whose_table_fails_is_answered_as_corvid_serve_answers_it` drops the table under both running servers. A read and a write each get `500 {"error": "handler_failed", "detail": "the request handler failed; the server log has the details"}` from both, and the database's own words stay in the log.
