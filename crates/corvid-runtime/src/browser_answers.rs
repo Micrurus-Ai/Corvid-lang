@@ -17,6 +17,7 @@
 //! The way back is only ever a path on this server's own origin
 //! ([`back_path`]), so an answer can never send a browser elsewhere.
 
+use crate::route_policy::PolicyRefusal;
 use reqwest::Url;
 
 /// A browser's answer: a status, and a redirect or a page.
@@ -72,10 +73,14 @@ pub fn refusal_detail(json: &serde_json::Value, status: u16) -> String {
 /// in words, with a link to sign in as someone else (`ways`): "Forbidden"
 /// and a way back to the same page left them nowhere to go.
 pub fn failure_page(status: u16, json: &serde_json::Value, loading_a_page: bool, ways: &[String], back: Option<&str>, next: Option<&str>) -> String {
-    if status == 403 && json.get("error").and_then(|v| v.as_str()) == Some(NOT_ALLOWED) {
+    let refused_as = |refusal: PolicyRefusal| status == refusal.status && json.get("error").and_then(|v| v.as_str()) == Some(refusal.message);
+    if refused_as(PolicyRefusal::INSUFFICIENT_AUTHORITY) {
         let heading = if loading_a_page { "You cannot open this page" } else { "You cannot do this" };
         let detail = "Your account does not have the permission this needs.";
         return page_with_steps(heading, detail, &sign_in_steps(ways, "Sign in as someone else", next), back);
+    }
+    if refused_as(PolicyRefusal::CSRF_FAILED) {
+        return page_with_a_note(NOT_SENT, PAGE_TOO_OLD, &[], back, Some(crate::route_policy::CSRF_HOW_TO_SEND));
     }
     page_with_steps(reason(status).unwrap_or("The request failed"), &refusal_detail(json, status), &[], back)
 }
@@ -149,10 +154,19 @@ pub fn sign_in(ways: &[String], loading_a_page: bool, next: Option<&str>) -> Opt
 /// take, each a link, and "Back" when there is somewhere to go back to.
 /// `steps` are `(address, words)`.
 fn page_with_steps(heading: &str, detail: &str, steps: &[(String, String)], back: Option<&str>) -> String {
+    page_with_a_note(heading, detail, steps, back, None)
+}
+
+/// [`page_with_steps`], with `note` for the app's developer, folded away
+/// under "For the app's developer" after what a person reads: a person
+/// is told what to do, and a developer trying their own page in a browser
+/// still learns why.
+fn page_with_a_note(heading: &str, detail: &str, steps: &[(String, String)], back: Option<&str>, note: Option<&str>) -> String {
     let steps: String = steps.iter().map(|(to, words)| format!("<p><a href=\"{}\">{}</a></p>", escape(to), escape(words))).collect();
     let back = back.map(|to| format!("<p><a href=\"{}\">Back</a></p>", escape(to))).unwrap_or_default();
+    let note = note.map(|note| format!("<details><summary>For the app's developer</summary><p>{}</p></details>", escape(note))).unwrap_or_default();
     let mut page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}</main></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}{note}</main></body></html>",
         h = escape(heading),
         d = escape(detail),
     );
@@ -282,10 +296,17 @@ pub struct ActionFacts<'a> {
     pub may_decide: bool,
 }
 
-/// The `error` a signed-in person without the authority is answered.
-const NOT_ALLOWED: &str = "insufficient authority";
 /// Where a person who may decide approvals reads and decides them.
 const APPROVALS_PAGE: &str = "/__approvals";
+
+/// The heading and sentence for a form refused for want of the session's
+/// CSRF token. The page script puts the token in every form it draws, so a
+/// person meets this only when the page was opened before they signed in
+/// again, was left open past their session, or its script did not run.
+/// What a program is told (`route_policy::CSRF_HOW_TO_SEND`) is about
+/// headers and cookies, which a person can do nothing with.
+const NOT_SENT: &str = "This was not sent";
+const PAGE_TOO_OLD: &str = "The page was out of date, so nothing was changed. Go back, reload the page, and try again.";
 
 /// The links that sign a person in, worded `one` when there is one way
 /// and by provider when there are several.
@@ -366,23 +387,74 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
     } else if status == 401 {
         steps = sign_in_steps(facts.ways, "Sign in", Some(&back));
         ("Sign in to continue".to_string(), format!("{name} needs you to be signed in."))
-    } else if status == 403 && text("error") == NOT_ALLOWED {
+    } else if status == 403 && text("error") == PolicyRefusal::INSUFFICIENT_AUTHORITY.message {
         steps = sign_in_steps(facts.ways, "Sign in as someone else", Some(&back));
+        // A permission is named as the program declares it, without the
+        // marks code is written in, which a person would read as part of it.
         let needs = match facts.permissions {
             [] => "a permission your account does not have".to_string(),
-            [one] => format!("the permission `{one}`, which your account does not have"),
-            several => {
-                let named: Vec<String> = several.iter().map(|permission| format!("`{permission}`")).collect();
-                format!("the permissions {}, and your account does not have them all", named.join(", "))
-            }
+            [one] => format!("the permission {one}, which your account does not have"),
+            several => format!("the permissions {}, and your account does not have them all", several.join(", ")),
         };
         ("You cannot do this".to_string(), format!("{name} needs {needs}."))
+    } else if status == PolicyRefusal::CSRF_FAILED.status && text("error") == PolicyRefusal::CSRF_FAILED.message {
+        let page = page_with_a_note(NOT_SENT, PAGE_TOO_OLD, &[], Some(&back), Some(crate::route_policy::CSRF_HOW_TO_SEND));
+        return BrowserAnswer { status, location: None, page: Some(page) };
     } else if status == 400 {
         (format!("{name}: one thing to fix"), refused_value_sentence(&json))
     } else {
         (format!("{name} did not run"), without_position(&refusal_detail(&json, status)).to_string())
     };
     BrowserAnswer { status, location: None, page: Some(page_with_steps(&heading, &detail, &steps, Some(&back))) }
+}
+
+/// The page a person reads at an approval's address
+/// ([`crate::approval_answers::poll_address`]): where their request
+/// stands, in words, from what a reader of the approval is given as JSON
+/// (`view`): `action`, `status`, and once it ran, what it returned. The
+/// "See where it stands" link on [`action_form`]'s page leads here; it led
+/// to the JSON. `may_decide` adds the way to the approvals page.
+pub fn approval_page(view: &serde_json::Value, may_decide: bool) -> String {
+    let text = |key: &str| match view.get(key) {
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(serde_json::Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    };
+    let asked = crate::readable_label::readable_label(&text("action"));
+    let (heading, mut detail) = match text("status").as_str() {
+        "pending" => ("Waiting for approval".to_string(), format!("{asked} is waiting for someone to approve it. Reload this page to see whether it has been decided.")),
+        "approved" => ("Approved".to_string(), format!("{asked} was approved and has run.")),
+        // A denied request may still have run: one that no longer needed
+        // the approval ran to its end, and one a server stopped deciding
+        // may have. The view says which (`WhetherItRan`).
+        "denied" => match text("ran").as_str() {
+            "yes" => ("Done".to_string(), format!("{asked} has run. It turned out not to need approval, so there is no need to send it again.")),
+            "unknown" => (
+                "Not known whether it ran".to_string(),
+                format!("The server stopped while {asked} was being decided, so it may have run. Check whether it did before you send it again."),
+            ),
+            _ => ("Not approved".to_string(), format!("{asked} was not approved, so it did not run.")),
+        },
+        "expired" => ("No longer waiting".to_string(), format!("Nobody decided {asked} in time, so it did not run. Send it again if it is still needed.")),
+        other => (readable_label_of_status(other), format!("{asked}: {other}.")),
+    };
+    // What it returned, when the server kept it for this reader. A page a
+    // route answered is not shown here: it is the program's markup.
+    if text("result_kind") != "page" && !text("result").is_empty() {
+        detail.push_str(&format!(" It returned: {}", text("result")));
+    } else if view.get("result_too_large").is_some() {
+        detail.push_str(" What it returned was too large to keep.");
+    }
+    let mut steps = Vec::new();
+    if may_decide {
+        steps.push((APPROVALS_PAGE.to_string(), "Open approvals".to_string()));
+    }
+    page_with_steps(&heading, &detail, &steps, Some("/"))
+}
+
+/// A status the approval page has no sentence for, as a heading.
+fn readable_label_of_status(status: &str) -> String {
+    if status.is_empty() { "Where it stands".to_string() } else { crate::readable_label::readable_label(status) }
 }
 
 /// What a server knows of the request it is answering, as plain text.
@@ -661,14 +733,69 @@ mod tests {
         let permissions = ["shelf.remove".to_string()];
         let page = form_page(403, refused.clone(), &ActionFacts { permissions: &permissions, ways: &ways, may_decide: false });
         assert!(page.contains("<h1>You cannot do this</h1>"), "{page}");
-        assert!(page.contains("Add item needs the permission `shelf.remove`, which your account does not have."), "{page}");
+        assert!(page.contains("Add item needs the permission shelf.remove, which your account does not have."), "{page}");
+        let several = ["shelf.remove".to_string(), "shelf.edit".to_string()];
+        let page = form_page(403, refused.clone(), &ActionFacts { permissions: &several, ways: &ways, may_decide: false });
+        assert!(page.contains("the permissions shelf.remove, shelf.edit, and your account"), "{page}");
         assert!(page.contains("<a href=\"/auth/google/login?next=%2Fshelf\">Sign in as someone else</a>"), "{page}");
         // No permission declared to name: none is invented.
         let unnamed = form_page(403, refused, &ActionFacts::default());
         assert!(unnamed.contains("Add item needs a permission your account does not have."), "{unnamed}");
         // Another 403, such as a missing form token, is not called a missing permission.
-        let token = form_page(403, serde_json::json!({ "error": "csrf validation failed", "detail": "send the token" }), &ActionFacts::default());
-        assert!(token.contains("<h1>Add item did not run</h1>") && token.contains("send the token") && !token.contains("permission"), "{token}");
+        let token = form_page(403, PolicyRefusal::CSRF_FAILED.public_json(), &ActionFacts::default());
+        assert!(!token.contains("permission"), "{token}");
+    }
+
+    /// A form without the session's token was answered with a sentence
+    /// about cookies and headers, which a person can do nothing with.
+    #[test]
+    fn a_form_without_its_token_tells_a_person_to_reload() {
+        let refused = PolicyRefusal::CSRF_FAILED.public_json();
+        let page = form_page(403, refused.clone(), &ActionFacts::default());
+        assert!(page.contains("<h1>This was not sent</h1>"), "{page}");
+        assert!(page.contains("Go back, reload the page, and try again."), "{page}");
+        assert!(page.contains("<a href=\"/shelf\">Back</a>"), "{page}");
+        // What a person reads first says nothing of tokens, cookies or
+        // headers; the developer's explanation is folded away after it.
+        let (for_a_person, for_the_developer) = page.split_once("<details>").expect("a note for the developer");
+        for word in ["CSRF", "csrf", "cookie", "header"] {
+            assert!(!for_a_person.contains(word), "a person is shown `{word}`: {page}");
+        }
+        assert!(for_the_developer.starts_with("<summary>For the app's developer</summary>") && for_the_developer.contains("X-CSRF-Token"), "{page}");
+        // A form posted to a route, not an action, says the same.
+        let page = failure_page(403, &refused, false, &[], Some("/shelf"), None);
+        assert!(page.contains("<h1>This was not sent</h1>") && page.contains("<details><summary>For the app's developer</summary>"), "{page}");
+    }
+
+    /// "See where it stands" led to the approval's JSON. A person reads
+    /// where their request stands, and what it returned once it ran.
+    #[test]
+    fn an_approval_reads_as_where_the_request_stands() {
+        let page = |view: serde_json::Value| approval_page(&view, false);
+        let waiting = page(serde_json::json!({ "id": "serve-1-0", "action": "CloseAsRefunded", "status": "pending" }));
+        assert!(waiting.contains("<h1>Waiting for approval</h1>"), "{waiting}");
+        assert!(waiting.contains("Close as refunded is waiting for someone to approve it."), "{waiting}");
+        assert!(waiting.contains("<a href=\"/\">Back</a>") && !waiting.contains("Open approvals"), "{waiting}");
+        let approved = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "approved", "result": "Ticket 1 refunded" }));
+        assert!(approved.contains("<h1>Approved</h1>") && approved.contains("Close as refunded was approved and has run. It returned: Ticket 1 refunded"), "{approved}");
+        let denied = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "denied" }));
+        assert!(denied.contains("<h1>Not approved</h1>") && denied.contains("so it did not run"), "{denied}");
+        // Closed as denied, but it ran: it no longer needed the approval.
+        // Telling the person it did not run would have them send it again.
+        let not_needed = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "denied", "ran": "yes", "result": "Ticket 1 refunded" }));
+        assert!(not_needed.contains("<h1>Done</h1>") && not_needed.contains("Close as refunded has run.") && !not_needed.contains("did not run"), "{not_needed}");
+        let unknown = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "denied", "ran": "unknown" }));
+        assert!(unknown.contains("may have run") && !unknown.contains("did not run"), "{unknown}");
+        let expired = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "expired" }));
+        assert!(expired.contains("<h1>No longer waiting</h1>") && expired.contains("Send it again"), "{expired}");
+        // A page a route answered is the program's markup: not put here.
+        let a_page = page(serde_json::json!({ "action": "Publish", "status": "approved", "result_kind": "page", "result": "<script>x</script>" }));
+        assert!(!a_page.contains("<script>x") && !a_page.contains("It returned"), "{a_page}");
+        // What it returned is escaped like every word on the page.
+        let marked = page(serde_json::json!({ "action": "Note", "status": "approved", "result": "<b>done</b>" }));
+        assert!(marked.contains("&lt;b&gt;done&lt;/b&gt;"), "{marked}");
+        // A reviewer is offered the approvals page.
+        assert!(approval_page(&serde_json::json!({ "action": "Note", "status": "pending" }), true).contains("<a href=\"/__approvals\">Open approvals</a>"));
     }
 
     /// A person signed in without the permission a page needs was shown

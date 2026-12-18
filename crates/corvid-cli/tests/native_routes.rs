@@ -1281,7 +1281,7 @@ fn a_browser_is_answered_alike_by_both_servers() {
         // A page the person may not open says why, offers to sign in as
         // someone else, and leads back somewhere other than itself.
         ("a page the person may not open", "GET", "/ledger", JSON, "", reloading, 403, None, &["<h1>You cannot open this page</h1>", "href=\"/auth/google/login?next=%2Fledger\">Sign in as someone else</a>", "<a href=\"/\">Back</a>"]),
-        ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission `board.edit`, which your account does not have."]),
+        ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission board.edit, which your account does not have."]),
         // Successes that are not an action's form are untouched.
         ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),
         // Forms, a button and an address, drawn by each server.
