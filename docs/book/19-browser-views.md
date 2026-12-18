@@ -1,5 +1,55 @@
 # Browser views
 
+## One page with a list, a table and a form
+
+Most first pages show some records and let a person add one. This whole program serves such a page:
+
+```corvid
+# src/main.cor
+import "std:ui" as ui
+import "std:ui" use View
+
+type Book:
+    title: String where len_between(1, 80)
+    author: String where len_between(1, 80)
+
+traces: none
+
+calc shelf() -> List<Book>:
+    return [Book("Dune", "Frank Herbert"), Book("Emma", "Jane Austen")]
+
+server library:
+    route GET "/" -> html:
+        books = shelf()
+        titles = ui.unordered_list(books.map(b -> ui.list_item([ui.inline_text(b.title)])))
+        table = ui.table("On the shelf", ["Title", "Author"], books.map(b -> [ui.inline_text(b.title), ui.inline_text(b.author)]))
+        adding = View(form_for("POST /books", "Add book"))
+        return ui.page("Library", [titles, table, adding])
+
+    route POST "/books" form Book -> html:
+        return ui.page("Added", [ui.text(body.title + " by " + body.author), ui.link("Back to the shelf", "/")])
+```
+
+Run it with `corvid serve src/main.cor` and open <http://127.0.0.1:8080/>.
+
+- `ui.page("Library", ...)` is the whole page. Its title is the browser tab's name, and the page's heading when the content has none of its own.
+- `ui.unordered_list` and `ui.table` draw the records. Each row of the table is a list of views, one per column.
+- `form_for("POST /books", "Add book")` draws a field for each field of `Book`, with nothing filled in. The rule `len_between(1, 80)` makes each field required in the browser, and the server checks it again.
+- The `POST /books` route reads what was sent as `body`, a `Book`. A text that breaks a rule never reaches it: the server answers with a page naming the field and the rule, and a link back.
+
+Corvid's look is applied for you, in light and dark. Renaming a field of `Book` is a compile error at each line that reads it, such as `b.title` or `body.title`, and the form follows the new name by itself.
+
+The records here live in the program. To keep what people add, put them in a table: [Your first application](21-your-first-app.md) builds the same kind of page on a database, with sign-in, an approval and a test.
+
+The rest of this chapter is the reference. Where to look next:
+
+- [Serve a page and an API](#serve-a-page-and-an-api): routes, how a served page looks, side panels and columns of cards.
+- [Serving a form and its result](#serving-a-form-and-its-result): forms with values, forms for an action, buttons and refused forms.
+- [Write a list with text and links](#write-a-list-with-text-and-links) and [Build a data table](#build-a-data-table): every option for lists and tables.
+- [Package an interactive page](#package-an-interactive-page): controls that react in the browser without a round trip.
+- [Displaying a streamed answer](#displaying-a-streamed-answer): a model's answer as it is written.
+- [Let an assistant read part of a screen](#let-an-assistant-read-part-of-a-screen): what an assistant may see of a page.
+
 ## Preview your first web project
 
 ```sh
