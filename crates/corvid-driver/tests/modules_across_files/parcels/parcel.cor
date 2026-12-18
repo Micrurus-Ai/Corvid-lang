@@ -1,0 +1,5 @@
+import "./money" as money
+
+public type Parcel:
+    city: String
+    price: money.Coins
