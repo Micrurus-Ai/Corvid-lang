@@ -214,7 +214,12 @@ Each lands with the test that runs both. Order agreed with the reviewer's expect
 4. **Write:** `insert`, `add`, `save`, `delete`, with each conflict and each refined field held.
 5. **Queries:** `where`, `order_by`, `take`, then aggregates.
 6. **`atomic:`**, with the runtime's second line for a transaction left open.
-7. **A built server checks its tables before it listens** (#730).
+7. **A built server runs table operations, and checks its tables before it listens** (#730). Designed 2026-12-17:
+   - **The operations.** The route runner registers the tables its operations reach at start, as a built program does, and the code generator lowers a table operation in a route's handler as it does in a built program's agent. Each request is its own runner process, so each opens its database for that request.
+   - **The check.** The server cannot ask a database itself: it is a standalone crate that does not link the runtime. So it asks its runner, as it already does for sign-in (`CORVID_SIGN_IN_CHECK`). Before it listens, it runs the runner once with `CORVID_TABLES_CHECK=1` and `CORVID_SERVER_NAME` set to its own binary's name. The runner asks the runtime's `TablePresence` about each table and prints any warning on stderr. If a table is missing or behind, it prints the refusal and exits 1, and the server prints that refusal and exits 1 without listening.
+   - **Which tables.** The same set `corvid serve` checks: every table the program declares (`corvid_driver::program_tables`), not only those an operation reaches. The driver writes them as `DeclaredTable`s into the runner's table (`checked_tables`), so the runner reads plain data and no second walk over the program exists.
+   - **The sentence.** It is the runtime's (`TablePresence::refusal`), with the server's binary name in place of `corvid serve`.
+   - **Proof.** The three tests in `serve_missing_tables.rs`, run against a built server too, and a both-servers case in `native_routes.rs` where a route reads and writes a row on each server and the answers match.
 8. **The three widenings**, each its own slice: sealed `Secret` columns; `Embedding` columns and `nearest`; a `grounded` table's `get`.
 
 Slices 1 and the runtime entry points are the session's that wrote this; the code generator and `native_ability.rs` are the native session's. Neither starts on the other's files without a message.

@@ -45,6 +45,16 @@ impl TablePresence {
         }
     }
 
+    /// Ask about each of `tables`, as the runtime describes them, in order.
+    pub async fn of_tables(runtime: &Runtime, tables: &[super::DeclaredTable]) -> Self {
+        let mut found = Self::default();
+        for table in tables {
+            let target = table.target(None);
+            found.ask(runtime, &table.name, &table.database.name, target.as_ref().map_err(String::clone)).await;
+        }
+        found
+    }
+
     /// One warning for each database that could not be asked. Such a
     /// database does not refuse the start, because nothing is known about
     /// its tables: each request that uses it fails with the database
