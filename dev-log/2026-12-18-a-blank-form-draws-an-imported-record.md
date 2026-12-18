@@ -23,7 +23,8 @@ The running form could already do that. Since #878 the drawing (`corvid_runtime:
 On Ubuntu 24.04 (WSL2):
 
 - `native_forms::a_form_for_an_imported_record_is_drawn_alike_on_both_tiers`: a two-file program draws four forms, a blank action form and a blank route form for an imported record, and a blank and a filled form for a local record with an imported choice field. It runs on the interpreter and as a built binary, which must agree and release every allocation. It failed before the change, on the checker's refusal, and passes after.
-- The other form tests: see the pull request.
+- Passed: the rest of `native_forms` (5 in all), `blank_forms` (6), the checker's tests (617), the runtime's `browser_forms` tests, and the IR tests (45).
+- `verify --corpus tests/corpus` exits 1 on the deliberate `should_fail/tier_disagree.cor` only.
 
 Not tested:
 
