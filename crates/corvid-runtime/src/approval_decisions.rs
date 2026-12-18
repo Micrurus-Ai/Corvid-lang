@@ -110,6 +110,21 @@ pub trait DecisionServer {
     fn log_internal(&self, route: &str, code: &str, cause: &str);
 }
 
+/// The answer to a decided run: its `status` (`approved` or `not_needed`),
+/// the handler's `result`, a `detail` when there is one, and, when the
+/// handler answers a page, `result_kind: "page"`, so a reader shows it as
+/// one. Every server shapes [`DecisionServer::decided_answer`] with this.
+pub fn decided(status: &str, detail: Option<String>, result: serde_json::Value, page: bool) -> serde_json::Value {
+    let mut answer = serde_json::json!({ "status": status, "result": result });
+    if let Some(detail) = detail {
+        answer["detail"] = serde_json::json!(detail);
+    }
+    if page {
+        answer["result_kind"] = serde_json::json!("page");
+    }
+    answer
+}
+
 /// What is asked, written as the source wrote it: `CloseAsRefunded(7,
 /// "charged twice")`. A record or a list argument is its JSON.
 pub fn call_text(action: &str, arguments: &[serde_json::Value]) -> String {
