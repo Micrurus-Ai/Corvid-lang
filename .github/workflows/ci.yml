@@ -719,6 +719,9 @@ jobs:
         run: |
           python3 -m pip install --quiet pyyaml
           python3 scripts/test_merge_queue_checks.py
+      # corvid-lang.org's docs are built from a release tag, never from main.
+      - name: The site's docs follow releases
+        run: python3 scripts/test_release_site_docs.py
       - name: The measure runs both arms on a served board, scripted
         run: |
           python3 -m pip install --quiet playwright
