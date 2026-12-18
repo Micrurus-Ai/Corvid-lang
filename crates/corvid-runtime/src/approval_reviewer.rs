@@ -114,12 +114,9 @@ pub fn reviewer_of(
     trace: &str,
     at: u64,
 ) -> Result<(AuthActor, ApprovalQueueRecord), ReviewerRefusal> {
-    let record = match queue.get(id) {
-        Ok(Some(record)) if record.status == "pending" => record,
-        Ok(Some(record)) => return Err(ReviewerRefusal::AlreadyDecided { id: id.to_string(), status: record.status }),
-        Ok(None) => return Err(ReviewerRefusal::NotFound { id: id.to_string() }),
-        Err(error) => return Err(ReviewerRefusal::QueueFailed { detail: error.to_string() }),
-    };
+    // Who is calling is settled before the approval is looked up, so a
+    // caller who may decide no approval learns nothing about this one:
+    // not whether the id exists, nor how it ended.
     let Some(SignIn { auth, role_permissions, csrf_secret }) = sign_in else { return Err(ReviewerRefusal::NoSignIn) };
     let route = format!("POST /__approvals/{id}");
     let summary = format!("permission:{APPROVALS_DECIDE_PERMISSION}");
@@ -133,21 +130,31 @@ pub fn reviewer_of(
         ReviewerRefusal::NotAllowed(reason)
     };
 
-    if actor.tenant_id != record.tenant_id {
-        return Err(refuse("cross-tenant approval"));
-    }
     // The role is checked against what the person holds now. It is never
     // taken from the record, which would be granting it to whoever asks.
     let roles = match auth.actor_roles(&actor.id) {
         Ok(roles) => roles,
         Err(_) => return Err(refuse("authorization failed")),
     };
-    if !roles.iter().any(|role| role == &record.required_role) {
-        return Err(refuse("reviewer lacks the approval's required role"));
-    }
     let requirement = RoutePolicyRequirement { authenticated: true, roles: Vec::new(), permissions: vec![APPROVALS_DECIDE_PERMISSION.to_string()] };
     if let RouteAuthzOutcome::Denied(_) = authorize_route(&roles, role_permissions, &requirement) {
         return Err(refuse("reviewer lacks the approvals.decide permission"));
+    }
+
+    // An approval of another tenant is answered as one that does not
+    // exist, so an id is never confirmed across tenants.
+    let record = match queue.get(id) {
+        Ok(Some(record)) if record.tenant_id != actor.tenant_id => {
+            audit(false);
+            return Err(ReviewerRefusal::NotFound { id: id.to_string() });
+        }
+        Ok(Some(record)) if record.status == "pending" => record,
+        Ok(Some(record)) => return Err(ReviewerRefusal::AlreadyDecided { id: id.to_string(), status: record.status }),
+        Ok(None) => return Err(ReviewerRefusal::NotFound { id: id.to_string() }),
+        Err(error) => return Err(ReviewerRefusal::QueueFailed { detail: error.to_string() }),
+    };
+    if !roles.iter().any(|role| role == &record.required_role) {
+        return Err(refuse("reviewer lacks the approval's required role"));
     }
     // Separation of duties.
     if actor.id == record.requester_actor_id {

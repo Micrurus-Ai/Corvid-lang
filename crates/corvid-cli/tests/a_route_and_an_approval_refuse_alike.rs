@@ -135,15 +135,21 @@ fn a_route_and_an_approval_endpoint_refuse_the_same_requests_the_same_way() {
 
     // What only an approval checks. A route has no tenant of its own, and
     // names no role here, so it lets these callers in.
-    let only_an_approval: [(&str, &Person, &str); 3] = [
-        ("a session from another tenant", &elsewhere, "cross-tenant approval"),
+    let only_an_approval: [(&str, &Person, &str); 2] = [
         ("the permission without the approval's role", &auditor, "reviewer lacks the approval's required role"),
-        ("the person who asked", &hana, "reviewer lacks the approval's required role"),
+        ("the person who asked, who may decide no approval", &hana, "reviewer lacks the approvals.decide permission"),
     ];
     for (case, who, message) in only_an_approval {
         let (status, body) = post(&app, who, &deny);
         assert_eq!((status, &body), (403, &json!({ "error": message })), "{case}");
     }
+    // A session from another tenant is answered as for an id that does not
+    // exist, so the approval is never confirmed to it.
+    let missing = "/__approvals/apr-does-not-exist/deny".to_string();
+    let (status, body) = post(&app, &elsewhere, &deny);
+    let (missing_status, missing_body) = post(&app, &elsewhere, &missing);
+    assert_eq!(status, 404, "{body}");
+    assert_eq!((status, body["error"].clone()), (missing_status, missing_body["error"].clone()), "an existing approval of another tenant reads as a missing one");
     // Lacking the permission is 403 at both, each in its own words today.
     let (status, body) = post(&app, &hana, "/reviewed");
     assert_eq!((status, body), (403, json!({ "error": "insufficient authority" })));
@@ -151,7 +157,13 @@ fn a_route_and_an_approval_endpoint_refuse_the_same_requests_the_same_way() {
     // None of that decided anything: the reviewer still can.
     let (status, body) = post(&app, &mo, &deny);
     assert_eq!((status, body["status"].as_str()), (200, Some("denied")), "{body}");
-    // And once decided, the id answers before the caller is known.
+    // Once decided, a caller who is not known learns nothing about it: not
+    // that it exists, nor how it ended. Nor about an id that does not exist.
     let (status, body) = post(&app, &Vec::new(), &deny);
+    assert_eq!((status, &body), (401, &unauthenticated), "a decided approval is not told to an unknown caller");
+    let (status, body) = post(&app, &Vec::new(), &missing);
+    assert_eq!((status, &body), (401, &unauthenticated), "nor is a missing one");
+    // The reviewer is told it was decided.
+    let (status, body) = post(&app, &mo, &deny);
     assert_eq!((status, body["error"].as_str()), (409, Some("approval_already_decided")), "{body}");
 }
