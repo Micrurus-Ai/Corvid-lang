@@ -32,6 +32,8 @@
 //! report the same path, expectation and finding for every failure.
 
 pub mod action_input_refusals;
+pub mod calc_rule_answers;
+mod calc_fields;
 mod calc_rules;
 mod decode;
 mod encode;
@@ -42,6 +44,7 @@ pub mod schema;
 pub mod text_scalar;
 
 pub use calc_rules::{calc_rule_expected, calc_rule_unchecked, caller_checks_calc_rules, leaving_calc_rules_to_the_caller};
+pub use calc_fields::{for_each_calc_field, CalcField};
 pub use decode::{decode, decode_entries_in_order, decode_every_refusal, decode_text, no_json_form, push_path_key, refinement_violation, ValueBuilder};
 pub use encode::{encode, encode_shown_to_a_model, encode_text, variant_json, ValueReader};
 pub use error::{conflict_decl, failure_decl, failure_kind_decl, json_error_decl, model_outputs_decl, parse_json_text, ranked_decl, declared_name, response_mismatch, segment_decl, text_chunk_decl, unusable_answer, JsonDecodeError, UnknownFields, MOST_REFUSED};

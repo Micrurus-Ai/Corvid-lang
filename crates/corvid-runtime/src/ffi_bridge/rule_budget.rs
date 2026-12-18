@@ -14,7 +14,7 @@
 //! says whether any thread is in one, so compiled code outside every rule
 //! tests one word and goes on.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use super::strings::borrow_corvid_string;
@@ -43,13 +43,31 @@ struct Running {
 
 thread_local! {
     static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
+    /// Who answers for a rule that runs out, while the runtime checks a
+    /// value it decoded from a request: that request's server answers.
+    static WHEN_SPENT: Cell<Option<fn(&str) -> !>> = const { Cell::new(None) };
 }
 
 /// The rule ran out of steps or room to nest: the run stops with the
-/// interpreter's sentence, naming the outermost rule.
+/// interpreter's sentence, naming the outermost rule. While the runtime
+/// checks a request's value, the request is answered with that sentence,
+/// as `corvid serve` answers it.
 fn spent(running: &Running) -> ! {
-    eprintln!("corvid: runtime error: {}", corvid_ast::calc_rule_did_not_finish(&running.slot, &running.rule));
+    let sentence = corvid_ast::calc_rule_did_not_finish(&running.slot, &running.rule);
+    if let Some(answer) = WHEN_SPENT.with(Cell::get) {
+        answer(&sentence);
+    }
+    eprintln!("corvid: runtime error: {sentence}");
     std::process::exit(1)
+}
+
+/// Run `check` with a rule that runs out answered by `answer`, which ends
+/// the run: how the runtime checks a value it decoded from a request.
+pub(crate) fn answering_when_spent<R>(answer: fn(&str) -> !, check: impl FnOnce() -> R) -> R {
+    let before = WHEN_SPENT.with(|slot| slot.replace(Some(answer)));
+    let result = check();
+    WHEN_SPENT.with(|slot| slot.set(before));
+    result
 }
 
 /// A rule starts on this thread: `slot` (`Order.sku`) is held to `rule`.
@@ -62,6 +80,11 @@ fn spent(running: &Running) -> ! {
 #[no_mangle]
 pub unsafe extern "C" fn corvid_rule_begin(slot: CorvidString, rule: CorvidString) {
     let (slot, rule) = unsafe { (borrow_corvid_string(&slot).to_string(), borrow_corvid_string(&rule).to_string()) };
+    begin(slot, rule);
+}
+
+/// [`corvid_rule_begin`], for the runtime's own run of a rule.
+pub(crate) fn begin(slot: String, rule: String) {
     RUNNING.with(|running| {
         let mut running = running.borrow_mut();
         match running.as_mut() {
