@@ -910,20 +910,32 @@ impl Resolver {
             self.current_scope_mut().insert("body", body_id);
             route_locals.body = Some(body_id);
         }
-        // A route with an auth policy (slice 51h) binds the
-        // authenticated `actor` in its body.
-        if route.policy.as_ref().is_some_and(|p| p.requires_auth()) {
+        // A route with a `requires` line binds `actor` in its body: the
+        // signed-in person a policy requires (slice 51h), or, under
+        // `requires anyone`, whoever is signed in, if anyone.
+        if route.policy.is_some() {
             let actor_id = self.fresh_local();
             self.current_scope_mut().insert("actor", actor_id);
             route_locals.actor = Some(actor_id);
         }
         // Slice 52a: expose the route's request-local ids so IR lowering
         // can build a synthetic handler agent the runtime executes.
+        let actor_bound = route_locals.actor;
         self.route_locals.insert(route.span, route_locals);
         self.in_route = true;
         self.resolve_block(&route.body);
         self.in_route = false;
         self.pop_scope();
+        // A route that lets anyone in and never reads `actor` takes no
+        // `actor`: its handler stays as it was, on both servers.
+        let lets_anyone_in = route.policy.as_ref().is_some_and(|policy| !policy.requires_auth());
+        if let (true, Some(actor_id)) = (lets_anyone_in, actor_bound) {
+            if !self.bindings.values().any(|binding| matches!(binding, Binding::Local(id) if *id == actor_id)) {
+                if let Some(locals) = self.route_locals.get_mut(&route.span) {
+                    locals.actor = None;
+                }
+            }
+        }
     }
 
     fn resolve_eval_decl(&mut self, e: &EvalDecl) {
@@ -984,6 +996,7 @@ impl Resolver {
             EvalAssert::Judged { expr, .. } => self.resolve_expr(expr),
             EvalAssert::Called { tool, .. } => self.resolve_ident(tool),
             EvalAssert::Approved { .. } => {}
+            EvalAssert::StopsAt { call, .. } => self.resolve_expr(call),
             EvalAssert::Cost { .. } => {}
             EvalAssert::Ordering { before, after, .. } => {
                 self.resolve_ident(before);
@@ -1215,14 +1228,11 @@ impl Resolver {
     /// The variant in scope whose name is closest to `name`, when one is
     /// within two edits of it.
     fn nearest_variant(&self, name: &str) -> Option<String> {
-        self.symbols
-            .entries()
-            .iter()
-            .filter(|entry| entry.kind == DeclKind::Variant)
-            .map(|entry| (edit_distance(name, &entry.name), entry.name.clone()))
-            .filter(|(distance, _)| *distance <= 2)
-            .min()
-            .map(|(_, variant)| variant)
+        let entries = self.symbols.entries();
+        corvid_ast::spelling::nearest_name(
+            name,
+            entries.iter().filter(|entry| entry.kind == DeclKind::Variant).map(|entry| entry.name.as_str()),
+        )
     }
 
     fn bind_pattern_local(&mut self, name: &Ident) {
@@ -1441,7 +1451,7 @@ impl Resolver {
                                 kind: ResolveErrorKind::ReplayPatternKindMismatch {
                                     name: prompt.clone(),
                                     expected_kind: "prompt",
-                                    actual_kind: decl_kind_label(entry.kind),
+                                    actual_kind: entry.kind.label(),
                                 },
                                 span: *span,
                             });
@@ -1469,7 +1479,7 @@ impl Resolver {
                                 kind: ResolveErrorKind::ReplayPatternKindMismatch {
                                     name: tool.clone(),
                                     expected_kind: "tool",
-                                    actual_kind: decl_kind_label(entry.kind),
+                                    actual_kind: entry.kind.label(),
                                 },
                                 span: *span,
                             });
@@ -1582,32 +1592,6 @@ impl Resolver {
     }
 }
 
-/// Human-readable label for a `DeclKind`, used in replay
-/// pattern-kind-mismatch diagnostics ("`get_order` is a tool, not
-/// a prompt").
-fn decl_kind_label(kind: DeclKind) -> &'static str {
-    match kind {
-        DeclKind::Import => "import",
-        DeclKind::Variant => "sum-type variant",
-        DeclKind::ImportedUse => "imported use",
-        DeclKind::Type => "type",
-        DeclKind::Store => "store",
-        DeclKind::Tool => "tool",
-        DeclKind::Prompt => "prompt",
-        DeclKind::Agent => "agent",
-        DeclKind::Fn => "fn",
-        DeclKind::Eval => "eval",
-        DeclKind::Test => "test",
-        DeclKind::Fixture => "fixture",
-        DeclKind::Mock => "mock",
-        DeclKind::Effect => "effect",
-        DeclKind::Model => "model",
-        DeclKind::Server => "server",
-        DeclKind::Identity => "identity",
-        DeclKind::Database => "database",
-    }
-}
-
 /// Recursively walk a block collecting every `approve Label(...)`
 /// site's label name into `out`. The label is the callee of a
 /// `Call` expression inside a `Stmt::Approve`.
@@ -1643,19 +1627,3 @@ fn collect_approval_labels_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
     }
 }
 
-/// How many single-character insertions, deletions and substitutions turn
-/// `a` into `b`.
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, from) in a.chars().enumerate() {
-        let mut previous = row[0];
-        row[0] = i + 1;
-        for (j, to) in b.iter().enumerate() {
-            let substituted = previous + usize::from(from != *to);
-            previous = row[j + 1];
-            row[j + 1] = substituted.min(row[j] + 1).min(previous + 1);
-        }
-    }
-    row[b.len()]
-}

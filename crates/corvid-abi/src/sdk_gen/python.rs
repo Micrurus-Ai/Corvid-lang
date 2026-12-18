@@ -11,7 +11,6 @@
 //! walks those descriptions.
 
 use super::type_name::TypeName;
-use super::NOTE_SCAFFOLD;
 use crate::app_contract::{ApplicationContract, ContractField};
 use corvid_types::Type;
 
@@ -24,7 +23,7 @@ fn fields_of(fields: &[ContractField]) -> Vec<Field> {
 
 pub(super) fn emit_python(contract: &ApplicationContract) -> String {
     let mut out = String::from("\"\"\"");
-    out.push_str(NOTE_SCAFFOLD);
+    out.push_str("Typed models and client generated from the Corvid application contract.");
     out.push_str("\"\"\"\nfrom __future__ import annotations\n\nimport math\nimport re\nfrom dataclasses import dataclass\nfrom typing import Any, Generic, Optional, TypeVar, Union\n\nT = TypeVar(\"T\")\nE = TypeVar(\"E\")\n\n");
     out.push_str(BUILTIN_MODELS);
     if super::mentions_tensor(contract) {
@@ -311,7 +310,7 @@ fn descriptor(ty: &TypeName) -> String {
 }
 
 /// The Python annotation for a type.
-fn annotation(ty: &TypeName) -> String {
+pub(super) fn annotation(ty: &TypeName) -> String {
     match (ty.head.as_str(), ty.args.len()) {
         ("Int", 0) => "int".into(),
         ("Float", 0) => "float".into(),

@@ -27,6 +27,9 @@ use crate::browser_answers::{self, Answered, Asked};
 #[derive(Deserialize)]
 struct BrowserRequest {
     method: String,
+    /// The path the request asked for.
+    #[serde(default)]
+    path: Option<String>,
     #[serde(default)]
     accept: Option<String>,
     #[serde(default)]
@@ -75,6 +78,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         content_type: request.content_type.as_deref(),
         referer: request.referer.as_deref(),
         host: request.host.as_deref(),
+        path: request.path.as_deref(),
     };
     let answered = Answered {
         status: request.status,

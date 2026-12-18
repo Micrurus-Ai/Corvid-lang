@@ -291,14 +291,21 @@ impl OutagePlan {
     /// Whether evaluating `expr` can raise an outage anywhere inside it.
     pub fn can_fail(&self, expr: &IrExpr) -> bool {
         let mut found = false;
-        corvid_ir::for_each_subexpr(expr, &mut |e| {
-            if let IrExprKind::Call { kind, .. } = &e.kind {
-                found |= self.call_can_fail(kind);
-            }
-            found |= self.runs_failing_callback(e);
-            found |= runs_fan_out(e);
-        });
+        corvid_ir::for_each_subexpr(expr, &mut |e| found |= self.op_can_fail(e));
         found
+    }
+
+    /// Whether this one node, ignoring its children, can raise an outage:
+    /// a call that can, a list method whose callback can, a fan-out, or a
+    /// table operation, whose database can fail (`DatabaseFailed`, an
+    /// outage the interpreter's `try` catches). The expansion pass hoists
+    /// and tests each.
+    pub fn op_can_fail(&self, expr: &IrExpr) -> bool {
+        match &expr.kind {
+            IrExprKind::Call { kind, .. } => self.call_can_fail(kind),
+            IrExprKind::TableOp { .. } => true,
+            _ => self.runs_failing_callback(expr) || runs_fan_out(expr),
+        }
     }
 
     /// Whether `expr` is a native list method (`map`, `filter`, `any`,
@@ -349,12 +356,8 @@ impl OutagePlan {
         block.stmts.iter().any(|stmt| {
             let mut found = false;
             corvid_ir::for_each_stmt_expr(stmt, &mut |e| {
-                if let IrExprKind::Call { kind, .. } = &e.kind {
-                    found |= self.call_can_fail(kind);
-                }
+                found |= self.op_can_fail(e);
                 found |= self.traps(e);
-                found |= self.runs_failing_callback(e);
-                found |= runs_fan_out(e);
                 // A stream can fail at any item its loop reads (native
                 // streamed prompts NS-2).
                 found |= crate::native_stream_type(&e.ty);
@@ -438,6 +441,13 @@ impl OutagePlan {
         if runs_fan_out(expr) {
             return (!hoisted).then(|| {
                 "it runs a `parallel for` inside a lambda or a `parallel` statement, where native code cannot yet unwind an outage".to_owned()
+            });
+        }
+        // A database's failure is an outage, hoisted and tested like a
+        // failing call's; where nothing is hoisted, it stops the program.
+        if let IrExprKind::TableOp { table, op, .. } = &expr.kind {
+            return (!hoisted).then(|| {
+                format!("it {} table `{}` where native code cannot yet unwind an outage (an `atomic` block, or a lambda in a program with no `try`)", op.verb(), table.name)
             });
         }
         let IrExprKind::Call { kind, callee_name, .. } = &expr.kind else {

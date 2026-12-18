@@ -81,6 +81,11 @@ pub(super) const APPROVAL_TOKEN_TTL_MS: u64 = 5 * 60 * 1000;
 
 #[derive(Clone)]
 pub struct Runtime {
+    /// A `try ... else` fallback that answers for a prompt with no
+    /// recorded answer is announced in one line, not with the lines to
+    /// paste: a check (`corvid test`, `corvid eval`) often takes the
+    /// fallback on purpose, and passes.
+    brief_fallback_notices: bool,
     /// How many times each protocol callsite has executed in THIS run,
     /// giving every invocation of a callsite a distinct identity so a
     /// loop does not collapse into one intent. A resumed run re-executes
@@ -295,6 +300,19 @@ impl Runtime {
     /// stores, policies, and tracing state but delegates approval
     /// requests to `approver`. HTTP servers use this to bind approval
     /// creation to the verified actor for one request.
+    /// This runtime, announcing a fallback for an unrecorded prompt in
+    /// one line: the runtime a check runs on.
+    pub fn with_brief_fallback_notices(&self) -> Self {
+        let mut clone = self.clone();
+        clone.brief_fallback_notices = true;
+        clone
+    }
+
+    /// Whether a fallback for an unrecorded prompt is announced in one line.
+    pub fn brief_fallback_notices(&self) -> bool {
+        self.brief_fallback_notices
+    }
+
     pub fn with_approver(&self, approver: Arc<dyn crate::approvals::Approver>) -> Self {
         let mut clone = self.clone();
         clone.approver = approver;

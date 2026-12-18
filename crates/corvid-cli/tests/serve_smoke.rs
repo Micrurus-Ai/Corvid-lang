@@ -1452,8 +1452,8 @@ server test_serve_q9_api:
             && banner
                 .lines()
                 .any(|l| l.contains("/reset")
-                    && l.contains("approval-gated -> 202 + queued")),
-        "POST /reset MUST be labeled `approval-gated -> 202 + queued` \
+                    && l.contains("can wait for approval: answers 202 while it waits")),
+        "POST /reset MUST be labeled `can wait for approval` \
          (its agent execute_reset has an `approve` boundary). \
          banner=\n{banner}"
     );
@@ -1472,7 +1472,7 @@ server test_serve_q9_api:
         banner.contains("POST   /classify")
             && banner
                 .lines()
-                .any(|l| l.contains("/classify") && !l.contains("approval-gated")),
+                .any(|l| l.contains("/classify") && !l.contains("can wait for approval")),
         "POST /classify MUST NOT be labeled `approval-gated` (its agent \
          execute_classify has NO approve boundary). Pre-33Q9 every \
          body-dispatch route was unconditionally labeled approval-gated \

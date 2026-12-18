@@ -52,7 +52,7 @@ jobs:
       short_sha: ${{ steps.tag.outputs.short_sha }}
       commit_date: ${{ steps.tag.outputs.commit_date }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Compute the release tag + channel + prerelease flag from
       # the workflow trigger. Three cases:
       #   - version tag → stable for vX.Y.Z or beta for vX.Y.Z-beta.N.
@@ -138,7 +138,7 @@ jobs:
           - { os: windows-11-arm,   target: aarch64-pc-windows-msvc,   archive: zip    }
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Select the documented macOS Python framework
         if: runner.os == 'macOS'
@@ -153,7 +153,7 @@ jobs:
 
       - name: Select Windows Python for the release architecture
         if: runner.os == 'Windows'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.14'
           architecture: ${{ matrix.target == 'aarch64-pc-windows-msvc' && 'arm64' || 'x64' }}
@@ -177,7 +177,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
           cache: npm
@@ -284,7 +284,7 @@ jobs:
 
       - name: Retain release workload samples
         if: ${{ !cancelled() && (steps.profile.outcome == 'success' || steps.profile.outcome == 'failure') }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: application-profile-windows-x64
           path: |
@@ -382,7 +382,7 @@ jobs:
         run: python3 install/test_upgrade.py
 
       - name: Retain candidate archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: corvid-package-${{ matrix.target }}
           path: dist/corvid-${{ matrix.target }}.${{ matrix.archive }}
@@ -395,10 +395,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: corvid-package-x86_64-pc-windows-msvc
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
       - name: Exercise the archive without a source checkout
@@ -429,14 +429,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       # The Node the pull-request job uses for the same steps. On the
       # runner's default Node the browser test did not exit.
       - name: Set up Node 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
       # What the playground gate needs: the bindings tool at the version
@@ -457,8 +457,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: corvid-package-*
           path: dist
@@ -487,14 +487,14 @@ jobs:
             python3 ../install/archive_sbom.py "$archive" "$archive.cdx.json"
           done
           sha256sum -- *.cdx.json > SBOM-SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: corvid-archive-sboms
           path: |
             dist/*.cdx.json
             dist/SBOM-SHA256SUMS.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: corvid-archive-checksums
           path: dist/SHA256SUMS.txt
@@ -521,7 +521,7 @@ jobs:
       # provided" (owner, 2026-12-15). It now says what it is, that it is
       # not a release, and how to install it, and GitHub adds the list of
       # what was merged since the build before.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: needs.prepare.outputs.channel != 'nightly'
         with:
           sparse-checkout: docs/releases
@@ -535,16 +535,16 @@ jobs:
             echo "Write docs/releases/$RELEASE_TAG.md before tagging $RELEASE_TAG." >&2
             exit 1
           }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: corvid-package-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: corvid-archive-checksums
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: corvid-archive-sboms
           path: dist

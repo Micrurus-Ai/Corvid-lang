@@ -124,6 +124,9 @@ fn emit_route_run(
                 "path" => runtime.route_path,
                 "query" => runtime.route_query,
                 "body" => runtime.route_body,
+                // The verified caller; under `requires anyone`, an
+                // `Option<Caller>` that is `None` when nobody is signed in
+                // (docs/proposals/a-public-page-knows-who-is-signed-in.md).
                 "actor" => runtime.route_actor,
                 other => {
                     return Err(CodegenError::not_supported(

@@ -31,7 +31,7 @@ agent main(text: String) -> String:
 fn json_error_fields_are_typed_in_a_parameter_too() {
     let checked = check("agent where_(problem: JsonError) -> Int:\n    return problem.position\n");
     assert!(
-        checked.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::UnknownField { struct_name, field }
+        checked.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::UnknownField { struct_name, field, .. }
             if struct_name == "JsonError" && field == "position")),
         "got {:?}",
         checked.errors

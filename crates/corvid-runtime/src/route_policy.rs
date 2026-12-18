@@ -204,6 +204,38 @@ pub fn enforce_session(
     authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace)
 }
 
+/// Who is signed in, on a route that lets anyone in (`requires anyone`,
+/// docs/proposals/a-public-page-knows-who-is-signed-in.md): `None` when the
+/// request carries no session, or one that no longer resolves; otherwise
+/// the person, with their roles and permissions. A request that changes
+/// something and carries a session must carry the CSRF token, as for a
+/// route that requires a signed-in person, or it is refused: a page on
+/// another site must not act as the person through an open route.
+#[allow(clippy::too_many_arguments)]
+pub fn optional_session(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    csrf_secret: &[u8],
+    policy: &IrRoutePolicy,
+    method: &str,
+    route_path: &str,
+    credentials: SessionCredentials<'_>,
+    trace: &str,
+    at: u64,
+) -> Result<Option<AuthorizedCaller>, PolicyRefusal> {
+    let Some(token) = credentials.session else { return Ok(None) };
+    let Ok(resolution) = auth.resolve_session_cookie(token, trace, at) else { return Ok(None) };
+    let actor = resolution.actor;
+    let summary = requirement_summary(policy);
+    if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
+        && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
+    {
+        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), &summary, false, trace);
+        return Err(PolicyRefusal::CSRF_FAILED);
+    }
+    authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace).map(Some)
+}
+
 /// A caller presenting a delegation grant (`Authorization: Bearer`, B11):
 /// the grant must be live and its person must still exist in its tenant;
 /// then the person's own authority is checked as a session caller's is. A

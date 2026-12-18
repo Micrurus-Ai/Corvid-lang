@@ -56,7 +56,7 @@ async fn a_computed_value_is_held_to_the_refinement_of_an_aliased_field() {
 /// does not fit the alias's target is still refused.
 #[test]
 fn parameters_follow_the_rule_and_a_wrong_refinement_is_still_refused() {
-    let param = compile_errors("fn tip(amount: Cents where between(0, 20)) -> Int:\n    return amount\n\nagent main() -> Int:\n    return tip(5)\n");
+    let param = compile_errors("calc tip(amount: Cents where between(0, 20)) -> Int:\n    return amount\n\nagent main() -> Int:\n    return tip(5)\n");
     assert!(param.is_empty(), "{param:#?}");
     let wrong = compile_errors("type Tag:\n    name: Label where between(1, 5)\n\nagent main() -> Int:\n    return 0\n");
     assert!(wrong.iter().any(|m| m.contains("requires an Int field")), "{wrong:#?}");

@@ -41,7 +41,7 @@ pub mod value;
 pub use conv::{json_to_value, value_to_json, ConvError};
 pub use printed_result::printed_result;
 pub use public_json::{
-    decode_public_json, decode_public_json_text, encode_public_json, encode_public_json_text, JsonDecodeError,
+    decode_public_json, decode_public_json_every_refusal, decode_public_json_text, encode_public_json, encode_public_json_text, JsonDecodeError,
     UnknownFields,
 };
 pub use cycle_collector::collect_cycles;
@@ -50,6 +50,7 @@ pub use errors::{InterpError, InterpErrorKind};
 pub use interp::{
     bind_and_run_agent, build_struct, run_agent, run_agent_reading_written_rows, run_agent_stepping,
     run_agent_with_env, undo_changes, rekey_table, table_presence, TablePresence, RekeyOutcome, UndoOutcome, WrittenKeys, evaluate_constant, decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded,
+    refused_action_form, FormField,
     run_all_tests, run_all_tests_with_options, run_test, SnapshotOptions, TestAssertionExecution,
     TestAssertionStatus, TestExecution, TestRunOptions, TraceFixtureOptions,
 };

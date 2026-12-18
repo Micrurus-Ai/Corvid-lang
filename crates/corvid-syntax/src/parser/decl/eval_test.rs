@@ -91,6 +91,16 @@ impl<'a> Parser<'a> {
         self.bump(); // mock
 
         let (target, target_span) = self.expect_ident()?;
+        // `mock ai.lookup(...)`, through a module imported whole, is not
+        // built yet: say so, and what works, instead of "expected `(`".
+        if matches!(self.peek(), TokKind::Dot) {
+            self.bump();
+            let (member, member_span) = self.expect_ident()?;
+            return Err(ParseError {
+                kind: ParseErrorKind::MockOfModuleMember { module: target, member },
+                span: target_span.merge(member_span),
+            });
+        }
         let params = self.parse_params()?;
         self.expect(TokKind::Arrow, "`->` before mock return type")?;
         let return_ty = self.parse_type_ref()?;
@@ -360,24 +370,37 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let expr = self.parse_expr()?;
-                let mut confidence = None;
-                let mut runs = None;
-                let mut end = expr.span();
-                if self.peek_ident_is("with") {
+                // `assert refund("o1") stops at IssueRefund`: the call was
+                // told no at that approval and stopped there.
+                if self.peek_ident_is("stops") {
                     self.bump();
-                    self.expect_contextual_ident("confidence")?;
-                    confidence = Some(self.parse_confidence_literal()?);
-                    self.expect_contextual_ident("over")?;
-                    let (run_count, run_span) = self.expect_positive_int_literal("a positive run count")?;
-                    self.expect_contextual_ident("runs")?;
-                    runs = Some(run_count);
-                    end = end.merge(run_span);
-                }
-                EvalAssert::Value {
-                    expr,
-                    confidence,
-                    runs,
-                    span: start.merge(end),
+                    self.expect_contextual_ident("at")?;
+                    let (label, label_span) = self.expect_ident()?;
+                    EvalAssert::StopsAt {
+                        call: expr,
+                        label: Ident::new(label, label_span),
+                        span: start.merge(label_span),
+                    }
+                } else {
+                    let mut confidence = None;
+                    let mut runs = None;
+                    let mut end = expr.span();
+                    if self.peek_ident_is("with") {
+                        self.bump();
+                        self.expect_contextual_ident("confidence")?;
+                        confidence = Some(self.parse_confidence_literal()?);
+                        self.expect_contextual_ident("over")?;
+                        let (run_count, run_span) = self.expect_positive_int_literal("a positive run count")?;
+                        self.expect_contextual_ident("runs")?;
+                        runs = Some(run_count);
+                        end = end.merge(run_span);
+                    }
+                    EvalAssert::Value {
+                        expr,
+                        confidence,
+                        runs,
+                        span: start.merge(end),
+                    }
                 }
             }
         };

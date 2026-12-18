@@ -186,7 +186,10 @@ fn an_actions_input_is_held_to_its_rules() {
     .expect("the server answers");
     let html = page.2.as_str().unwrap_or_default().to_string();
     assert_eq!(page.0, 400, "{html}");
-    assert!(html.contains("<h1>Place: one thing to fix</h1>") && html.contains("<p>Use the format SKU-123456</p>"), "{html}");
+    assert!(html.contains("<h1>Place: one thing to fix</h1>"), "{html}");
+    // The form comes back with the sentence under the field it is about.
+    assert!(html.contains(r#"<p id="corvid-refused-sku" class="corvid-refused">Use the format SKU-123456</p>"#), "{html}");
+    assert!(html.contains(r#"name="sku" value="bad""#) && html.contains(r#"name="pairs" value="2""#), "{html}");
     for hidden in ["Order.sku", "valid_sku", "[0..0]"] {
         assert!(!html.contains(hidden), "a person is shown `{hidden}`: {html}");
     }
@@ -207,4 +210,59 @@ fn corvid_act_refuses_an_input_a_rule_refuses() {
     let (ok, said) = act(r#"{"sku": "bad", "pairs": 2}"#);
     assert!(!ok && said.contains("Use the format SKU-123456") && said.contains("Order.sku"), "{said}");
     assert!(!said.contains("[0..0]"), "a person reading the terminal is shown no place in the source: {said}");
+}
+
+/// Every refused field of a request is named in one answer, in one shape,
+/// whichever rule refused it, and the keys the answer had before still
+/// describe the first (readiness 166 and 168).
+#[test]
+fn every_refused_field_is_named_in_one_answer() {
+    let app = serve();
+    // A route's body: two fields of the wrong kind and one missing.
+    let (status, _, refused) = serve_support::request(app.port, "POST", "/order", &json!({ "sku": 7 }).to_string(), &[]).expect("the server answers");
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!((refused["error"].as_str(), refused["path"].as_str()), (Some("invalid_body"), Some("sku")), "the first, as before: {refused}");
+    let paths: Vec<&str> = refused["refused"].as_array().expect("a refused list").iter().filter_map(|entry| entry["path"].as_str()).collect();
+    assert_eq!(paths, ["sku", "pairs"], "{refused}");
+    for entry in refused["refused"].as_array().unwrap() {
+        for key in ["path", "message", "found", "rule"] {
+            assert!(entry.get(key).is_some(), "every entry has `{key}`: {entry}");
+        }
+    }
+    assert_eq!(refused["refused"][1]["message"], "is required", "{refused}");
+
+    // An action's parameters: each refused one, its path under its name.
+    let (status, _, refused) = serve_support::request(app.port, "POST", "/actions/label", &json!({ "sku": 3, "order": { "sku": "SKU-123456", "pairs": "two" } }).to_string(), &[]).expect("the server answers");
+    assert_eq!(status, 400, "{refused}");
+    let paths: Vec<&str> = refused["refused"].as_array().expect("a refused list").iter().filter_map(|entry| entry["path"].as_str()).collect();
+    assert_eq!(paths, ["sku", "order.pairs"], "{refused}");
+    assert_eq!(refused["parameter"], "sku", "the first parameter, as before: {refused}");
+}
+
+/// A form and a query name every refused field too, in the same shape as
+/// a JSON body's, and keep their `detail` as before.
+#[test]
+fn a_form_and_a_query_name_every_refused_field() {
+    let app = serve();
+    let form = serve_support::request_as(app.port, "POST", "/order-form", "application/x-www-form-urlencoded", "sku=bad&pairs=many", &[]).expect("the server answers");
+    let (status, refused) = (form.0, form.2);
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(refused["error"], "invalid_form", "{refused}");
+    assert!(refused["detail"].as_str().is_some_and(|detail| detail.starts_with("form param")), "the first, as before: {refused}");
+    let paths: Vec<&str> = refused["refused"].as_array().expect("a refused list").iter().filter_map(|entry| entry["path"].as_str()).collect();
+    assert_eq!(paths, ["pairs"], "the calc rule on `sku` is held after the fields are read, so `pairs` is what the text refuses: {refused}");
+    for entry in refused["refused"].as_array().unwrap() {
+        for key in ["path", "message", "found", "rule"] {
+            assert!(entry.get(key).is_some(), "every entry has `{key}`: {entry}");
+        }
+    }
+
+    // A query missing a field and giving another of the wrong kind.
+    let (status, _, refused) = serve_support::request(app.port, "GET", "/find?pairs=x", "", &[]).expect("the server answers");
+    assert_eq!(status, 400, "{refused}");
+    let entries = refused["refused"].as_array().expect("a refused list");
+    let paths: Vec<&str> = entries.iter().filter_map(|entry| entry["path"].as_str()).collect();
+    assert_eq!(paths, ["sku", "pairs"], "{refused}");
+    assert_eq!((entries[0]["message"].as_str(), entries[0]["found"].as_str()), (Some("is required"), Some("nothing")), "{refused}");
+    assert_eq!(entries[1]["found"], "x", "{refused}");
 }

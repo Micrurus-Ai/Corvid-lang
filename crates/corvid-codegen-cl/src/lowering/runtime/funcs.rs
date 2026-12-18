@@ -440,6 +440,28 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_runtime_call(name, args, arg_count, plan, plan_len,
     /// typeinfos, payload) -> tag`: a runtime-owned call.
     pub runtime_call: FuncId,
+    /// `corvid_register_tables(tables)`: hand the runtime the tables the
+    /// program reaches, before the runtime is built.
+    pub register_tables: FuncId,
+    /// `corvid_table_get(table, args, arg_count, plan, plan_len,
+    /// typeinfos, payload) -> tag`: read one row by its key.
+    pub table_get: FuncId,
+    /// `corvid_table_insert`, `_add`, `_save` and `_delete`: the same
+    /// arguments as `table_get`, the row's public JSON (for `add`, each of
+    /// its values), answering the operation's result type.
+    pub table_insert: FuncId,
+    pub table_add: FuncId,
+    pub table_save: FuncId,
+    pub table_delete: FuncId,
+    /// The tables the program reaches, read from the program as checked:
+    /// the declaration `corvid_register_tables` installs and each table's
+    /// number in a call.
+    pub tables: crate::native_tables::NativeTables,
+    /// Whether this build runs table operations: a built program does. A
+    /// library, a built server and a job runner refuse them by name until
+    /// each has what the interpreter gives it (a library's held failure, a
+    /// server's start-up check that its tables exist).
+    pub tables_run_here: bool,
     /// Tool declarations, keyed by `DefId`. The codegen
     /// needs to know the declared signature (param types, return type)
     /// to emit a correctly-typed direct call to the `#[tool]` wrapper

@@ -84,7 +84,7 @@ A built server does not hold a request for approval yet: `corvid build` refuses 
 
 ## Slices
 
-1. `assert <call> stops at <Label>`: grammar, checker, runner, the testing chapter, and the correction to the earlier proposal. After one working day with no objection.
+1. `assert <call> stops at <Label>`: grammar, checker, runner, the testing chapter, and the correction to the earlier proposal. After one working day with no objection. **Built 2026-12-17**, after the day passed with none.
 2. Development sign-ins kept in the data directory.
 3. The message and the paragraph for 155.
 4. Asking twice, as the owner chooses, on both servers.

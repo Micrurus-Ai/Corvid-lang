@@ -93,11 +93,11 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              correctly, which is only possible because the marker was \
              preserved through the alias. The cited test_refs assert \
              that parent-diagnostic firing through the alias path. \
-             Phase 35V-T1-B (2026-05-08) downgraded this row from \
-             `Static` to `OutOfScope` because no separate diagnostic \
+             This row was moved from `Static` to `OutOfScope` on \
+             2026-05-08 because no separate diagnostic \
              site exists to tag with this id; the property remains \
              documentary, the enforcement remains structural via the \
-             parent diagnostic. A future syntax slice that introduces \
+             parent diagnostic. A later syntax change that introduces \
              an explicit alias-effect-override surface would promote \
              this row back to `Static` with a tagged diagnostic at the \
              override-rejection site.",
@@ -165,13 +165,13 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              body call or from a transitive callee — the unified \
              analysis treats them identically. The user's mitigation \
              is the same in both cases: widen the declared effect \
-             row to cover the composed value. Phase 35V-T1-B \
-             (2026-05-08) downgraded this row from `Static` to \
-             `OutOfScope` because the analyzer's `ConstraintViolation` \
+             row to cover the composed value. This row was moved \
+             from `Static` to `OutOfScope` on 2026-05-08 because \
+             the analyzer's `ConstraintViolation` \
              struct does not carry a body-vs-callee source field, so \
              there is no discriminable diagnostic site to tag with \
              this id; the property is documentary, the enforcement \
-             is via the parent's unified diagnostic. A future slice \
+             is via the parent's unified diagnostic. A later change \
              that extends `ConstraintViolation` with a `source` field \
              plus per-violation discrimination at the firing site \
              would promote this row back to `Static`.",
@@ -495,11 +495,10 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              calls through to the live `DbHandleRegistry` — \
              SQLite reads don't escape the process so the \
              write-quarantine flag is the floor for mutations \
-             only. A follow-up slice will add the trace-\
-             substitution upper gate (replay db_query against a \
-             recorded row event yields the recorded rows; a \
-             missing event diverges); 33S3d pins the \
-             dispatch-side read-passthrough property so a future \
+             only. Substituting recorded rows (replay db_query \
+             against a recorded row event yields the recorded rows; \
+             a missing event diverges) is not built yet; a test \
+             pins the dispatch-side read-passthrough property so a future \
              refactor can't silently flip the policy and start \
              blocking reads during replay.",
         out_of_scope_reason: "",
@@ -676,12 +675,12 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              framing: provenance must be preserved across calls). \
              The user's mitigation is the same in both cases: ensure \
              the returned value carries a non-empty provenance chain. \
-             Phase 35V-T1-B (2026-05-08) downgraded this row from \
-             `Static` to `OutOfScope` because the analyzer fires one \
+             This row was moved from `Static` to `OutOfScope` on \
+             2026-05-08 because the analyzer fires one \
              diagnostic for both perspectives; there is no \
              discriminable site to tag separately. The property is \
              documentary; the enforcement is via the parent's unified \
-             diagnostic. A future slice that splits the analyzer to \
+             diagnostic. A later change that splits the analyzer to \
              distinguish construction-site failures from \
              call-boundary propagation failures would promote this \
              row back to `Static`.",
@@ -789,7 +788,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              confidence-gated variant treats `autonomous_if_confident(t)` \
              as `autonomous` at typecheck and routes to `human_required` \
              at runtime when composed confidence < t. Added 2026-06-05 \
-             under slice 33Q3 so `@trust` annotations participate in \
+             so `@trust` annotations participate in \
              `corvid build --sign`'s claim coverage and surface in \
              `claim --explain` output.",
         out_of_scope_reason: "",
@@ -810,8 +809,8 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
         phase: Phase::Runtime,
         description:
             "A `parallel:` block fails fast, but a branch past a \
-             NON-REVERSIBLE effect boundary is never cancelled (slice \
-             52d): the moment an arm dispatches an irreversible tool \
+             NON-REVERSIBLE effect boundary is never cancelled: \
+             the moment an arm dispatches an irreversible tool \
              (composed `reversible: false`) it is shielded and runs to \
              completion even when a sibling fails; only arms that have \
              done nothing irreversible are cancelled, and they stop at a \
@@ -1059,7 +1058,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
         description:
             "A `schedule \"cron\" zone \"…\" -> job(args)` declaration \
              persists to the durable queue store and survives process \
-             restart. Slice 35-N walks `Decl::Schedule` so a signed \
+             restart. Claim coverage walks `Decl::Schedule` so a signed \
              cdylib that declares a cron schedule cannot ship without \
              this guarantee in its descriptor.",
         out_of_scope_reason: "",
@@ -1083,11 +1082,10 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
             "The runtime queue and lease envelopes are shipped and the \
              retry policy is configurable at enqueue time via the host \
              API + `corvid jobs limit`. `@retry` as a Corvid source-level \
-             attribute is filed as a post-v1.0 ergonomic improvement \
-             (35V2-P38-H), not a launch-blocker — the runtime behaviour \
-             the attribute would surface is already shipped. Slice 38K \
-             promoted the runtime; the syntactic promotion of this row \
-             tracks with the post-v1.0 syntax slice.",
+             attribute is planned for after v1.0, not a launch-blocker \
+             — the runtime behaviour the attribute would surface is \
+             already shipped. This row becomes `Static` when the \
+             attribute is built.",
         positive_test_refs: &[],
         adversarial_test_refs: &[],
     },
@@ -1120,14 +1118,14 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
         phase: Phase::Runtime,
         description:
             "A job lease prevents two workers from running the same \
-             job concurrently. Slice 38K's `WorkerPool` over \
+             job concurrently. The `WorkerPool` over \
              `DurableQueueRuntime` runs N tokio tasks each \
              contesting `lease_next_at`; the SQLite UPDATE that \
              flips `pending` → `leased` is atomic, so exactly one \
              worker wins each contention round. Lease expiry plus \
-             a fresh worker re-leasing is shipped (slice 38L's D3 \
-             test); heartbeat extension for long-running steps \
-             remains a follow-up.",
+             a fresh worker re-leasing is shipped and tested; \
+             extending a lease for a long-running step is not \
+             built yet.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-runtime/src/worker_pool.rs::t38k_pool_runs_each_job_exactly_once",
@@ -1149,9 +1147,9 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              opens the same SQLite file after the lease TTL elapses \
              can re-lease the job and resume from those checkpoints. \
              SQLite WAL fsync makes this property structural. The \
-             count-bounded `no double LLM call` extension joins the \
-             Phase 21 Replay corpus when step-skip semantics land at \
-             the VM layer.",
+             count-bounded `no double LLM call` extension is not \
+             built yet: it needs the VM to skip a step already \
+             recorded.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-runtime/src/queue/tests/checkpoints.rs::durable_queue_records_ordered_agent_checkpoints",
@@ -1194,8 +1192,8 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
             "Runtime approval-wait state ships and is reachable via \
              `corvid jobs wait-approval` + `corvid jobs approval \
              approve/deny` (the shipped surface). `await_approval` \
-             as a Corvid source-level keyword is filed as a post-v1.0 \
-             ergonomic improvement (35V2-P38-H), not a launch-blocker \
+             as a Corvid source-level keyword is planned for after \
+             v1.0, not a launch-blocker \
              — the runtime behaviour already ships, the syntax just \
              surfaces it more compactly.",
         positive_test_refs: &[],
@@ -1252,14 +1250,13 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
         phase: Phase::Runtime,
         description:
             "A job marked `@replayable` records a per-job JSONL trace \
-             (slice C-2) at `<trace_dir>/<job_id>.jsonl`, and a later \
+             at `<trace_dir>/<job_id>.jsonl`, and a later \
              `corvid jobs replay --source <path>.cor --job <job_id>` \
-             (slice C-3) drives the same agent body against a runtime \
+             drives the same agent body against a runtime \
              in `RuntimeMode::Replay(source)` with every side-effect \
              surface quarantined — LLM adapters wrap into \
-             `QuarantinedLlmAdapter` (slice C-4); HTTP / store writes / \
-             file writes refuse with typed `QuarantineViolation` (slice \
-             C-5). The recorded substitution path consumes recorded \
+             `QuarantinedLlmAdapter`; HTTP / store writes / \
+             file writes refuse with typed `QuarantineViolation`. The recorded substitution path consumes recorded \
              `LlmCall` / `LlmResult` events for matched dispatch; any \
              call that bypasses substitution and reaches the manager \
              layer fails closed. The durable queue uses raw rusqlite \
@@ -1366,9 +1363,8 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              JWKS, whose alg does not match the contract, whose \
              signature fails to verify, whose exp/iss/aud do not \
              align with the contract, or whose required \
-             subject/tenant claim is missing. Out-of-scope at \
-             Phase 39 base; promoted to `RuntimeChecked` by slice \
-             39K when `corvid-runtime/src/jwt_verify/` shipped.",
+             subject/tenant claim is missing. The verifier is \
+             `corvid-runtime/src/jwt_verify/`.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-runtime/src/jwt_verify/verifier.rs::parse_alg_accepts_supported_and_refuses_others",
@@ -1391,7 +1387,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
         class: GuaranteeClass::Static,
         phase: Phase::AbiEmit,
         description:
-            "The emitted Application Contract (slice 51) describes \
+            "The emitted Application Contract describes \
              exactly the surface the compiler checked: only PUBLIC \
              agents/prompts/types appear, each callable's declared \
              inputs + return type + AI-native capabilities (streaming, \
@@ -1425,17 +1421,17 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
         description:
             "Before `corvid serve` / `corvid dev` bind a listener, they \
              walk the public HTTP surface the Application Contract \
-             advertises (slice 52b) and assert a runtime execution path \
+             advertises and assert a runtime execution path \
              exists for every route. A route the contract describes but \
              the interpreter tier cannot yet execute is a startup error \
              (`E5204 Contract not executable`) that names the offending \
              element and the capability it needs — never a silent \
              runtime `501`: the developer's source is the forcing \
              function. The closure surface is driven by a \
-             `RuntimeCapabilities` snapshot that each Phase 52 slice \
-             flips as it lands the capability, so the running backend \
-             can never advertise more than it delivers. As of slice \
-             52f the interpreter tier is complete — it serves route \
+             `RuntimeCapabilities` snapshot that is switched on only \
+             for a capability that is built, so the running backend \
+             can never advertise more than it delivers. The \
+             interpreter tier is complete — it serves route \
              execution, `Stream<T>` responses (Server-Sent Events), \
              `Upload<Format>` bodies (multipart), `Page<Item>` responses \
              (cursor envelope), and authorization enforcement (a \
@@ -1562,11 +1558,9 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              pins the runtime half). The parser-level `tenant Org \
              { ... }` block + the typechecker reachability that \
              would refuse a cross-tenant value at compile time \
-             does not exist yet. Filed as post-v1.0 \
-             `35V2-P39-I-post-v1.0-auth-syntax-sugar` — the \
-             runtime behaviour ships today, the syntactic \
-             promotion of this row tracks with the post-v1.0 \
-             parser surface slice.",
+             does not exist yet and is planned for after v1.0 — \
+             the runtime behaviour ships today, and this row \
+             becomes `Static` when the syntax is built.",
         positive_test_refs: &[],
         adversarial_test_refs: &[],
     },
@@ -1610,8 +1604,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              span >1 data class unless `--require-data-class` pins \
              the batch. The typecheck-time `batch_with: same_tool, \
              same_data_class, same_role` source-level clause is \
-             post-v1.0 ergonomic surface — filed as \
-             `35V2-P39-I-post-v1.0-auth-syntax-sugar`. The runtime \
+             planned for after v1.0. The runtime \
              check prevents the threat today; the source-level \
              sugar lets contracts declare the batch shape directly.",
         positive_test_refs: &[],
@@ -1676,21 +1669,10 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              (`approval.dangerous_call_requires_token` + \
              `approval.token_lexical_only`). The role-coverage \
              extension needs a typechecker pass that walks the \
-             call graph from every route / job entry point AND \
-             a source-level role-declaration syntax for the pass \
-             to reason over. Recon under slice \
-             `35V2-P39-J-LR-role-coverage-reachability` found the \
-             role syntax does not exist in the AST today \
-             (`AgentAttribute` variants today are `Replayable`, \
-             `Deterministic`, `Wrapping`, `GroundedPure` — no \
-             `@requires(role)` or `@approval(role)` variant). \
-             The required source-level surface is filed at \
-             post-v1.0 `35V2-P39-I-post-v1.0-auth-syntax-sugar` \
-             (the `auth` / `tenant` / `role` / `permission` / \
-             `approval Name:` / `@requires` / `@approval` \
-             keyword set). The role-coverage typechecker pass \
-             therefore moves to post-v1.0 too, blocked on the \
-             same syntax dependency. The runtime half of the \
+             call graph from every route / job entry point and \
+             checks that the role an `approve` token requires \
+             covers every caller that reaches it. That pass is not \
+             built yet and is planned for after v1.0. The runtime half of the \
              confused-deputy threat — approve-presence check + \
              role-fingerprint match at request time — already \
              ships (test: \
@@ -1766,8 +1748,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              uses dangerous` declaration that would let typecheck \
              refuse a call without a lexical-scope `approve` does \
              not exist yet — connectors are configured by Rust data, \
-             not Corvid source. Filed as post-v1.0 \
-             `35V2-P41-I-post-v1.0-connector-syntax-sugar` — the \
+             not Corvid source. It is planned for after v1.0 — the \
              runtime behaviour (manifest enforcement at write time) \
              ships today; the typecheck-time form is the syntax \
              sugar that promotes this row to Static.",
@@ -1816,11 +1797,10 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              not require a manifest schema change). The CLI \
              wires it via the file-input flow — capture the \
              provider response separately in CI and pipe it \
-             through the command. The live-HTTP fetch path that \
-             would compute `observed` from a real provider call \
-             stays operational scope at \
-             `35V2-P41-E-LR-live-provider-ci-matrix` (provider \
-             credentials live in CI secrets, not local config).",
+             through the command. Fetching `observed` from a real \
+             provider call is not built into the command: it needs \
+             provider credentials, which live in CI secrets, not \
+             local config.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-connector-runtime/src/contract_drift.rs::identical_shapes_produce_empty_drift_report",
@@ -1851,14 +1831,10 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              bucket + path the narration summarised. The order \
              is breaking-first so an operator triaging CI \
              output reads the most consequential items first. \
-             Deterministic + LLM-free; the slice's \
-             \"RAG-grounded\" framing refers to the \
-             evidence-citation property, not to a live LLM \
-             round-trip. The first sub-slice of \
-             `35V2-P41-H-LR-connectors-ai-helpers` to ship; \
-             `mock-fixture-gen` (generative) and `fail-sim` \
-             (adversarial) need LLM work and remain filed under \
-             the umbrella.",
+             Deterministic + LLM-free: \"grounded\" here means \
+             every narration cites its evidence, not that a live \
+             LLM is called. Generating mock fixtures and simulating \
+             failures need a model and are not built yet.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-connector-runtime/src/contract_drift.rs::every_drift_narration_carries_grounded_sources",
@@ -2206,14 +2182,10 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              property at the release-notes layer. Empty ranges \
              produce a typed \"No changes between X and Y\" stub \
              rather than a partially-rendered section header \
-             with no entries. The slice's \"RAG-grounded\" \
-             framing in the 43T umbrella refers to this \
-             commit-history citation property, not to a live LLM \
-             round-trip: the renderer is deterministic, the \
-             generative half of the audit's helper set stays \
-             filed under `35V2-P43-T-LR-phase-43-ai-helpers` for \
-             the other four sub-helpers that need LLM \
-             prompt-grounding.",
+             with no entries. \"Grounded\" here means every line \
+             cites a commit, not that a live LLM is called: the \
+             renderer is deterministic. Release helpers that would \
+             need a model are not built yet.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-cli/src/release_cmd.rs::release_notes_categorise_commits_routes_each_prefix",
@@ -2261,7 +2233,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
         class: GuaranteeClass::RuntimeChecked,
         phase: Phase::Runtime,
         description:
-            "The Phase 36-generated axum server exposes a \
+            "The generated axum server exposes a \
              `/__ops` endpoint returning a signed DSSE envelope \
              over a typed `OpsShowSnapshot` (build_id, \
              started_unix_ms, generated_unix_ms, request_count, \
@@ -2399,7 +2371,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
             "Reproducible builds across heterogeneous toolchains are a \
              post-v1.0 hardening goal. Today Corvid trusts the rustc and \
              Cranelift releases the user installs; the bilateral verifier \
-             (Slice 35-H) is the closest approximation of \
+             is the closest approximation of \
              toolchain-independence available pre-v1.0.",
         positive_test_refs: &[],
         adversarial_test_refs: &[],
@@ -2432,12 +2404,8 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              count drops on a same-name type is Breaking. \
              Replay-stable: two invocations on the same \
              `(base, head)` pair produce byte-identical \
-             output. Deterministic + LLM-free; the helper's \
-             \"generative\" framing describes its purpose \
-             (generating PR-description text) not an LLM \
-             round-trip. The third sub-slice of \
-             `35V2-P42-H-LR-per-app-ai-helpers` to ship; the \
-             umbrella closes with it.",
+             output. Deterministic + LLM-free: it generates the \
+             description's text without calling a model.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-abi/src/pr_describe.rs::pr_describe_emits_bullets_grounded_to_descriptor_fields",
@@ -2485,8 +2453,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              the helper's purpose is to make every surface \
              element's adversarial coverage requirements visible \
              so no surface ships without its named adversarial \
-             counterpart. The second sub-slice of \
-             `35V2-P42-H-LR-per-app-ai-helpers` to ship.",
+             counterpart.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-abi/src/adversarial_refresh.rs::every_suggestion_carries_non_empty_sources",
@@ -2519,10 +2486,7 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              mirroring the Grounded<T> sources posture that \
              `connector.drift_narration_grounded` uses for the \
              drift narrator. Replay-stable: two invocations on \
-             the same source produce byte-identical output. The \
-             first sub-slice of `35V2-P42-H-LR-per-app-ai-helpers` \
-             to ship; `adversarial-refresh` and `pr-describe` \
-             remain filed under the umbrella as the next slices.",
+             the same source produce byte-identical output.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-abi/src/boot_summary.rs::boot_summary_grounds_every_derived_field_to_a_descriptor_source",

@@ -341,7 +341,7 @@ RUN set -eux; \
     elif [ "$CORVID_VERSION" = "nightly" ]; then \
       # Mirror `install/install.sh`'s nightly resolver: query the GitHub Releases \
       # API and pull the first `tag_name` matching `nightly-*`. No jq dep — \
-      # grep + sed since `jq` isn't in the install stage. See slice 33Q5. \
+      # grep + sed since `jq` isn't in the install stage. \
       api="https://api.github.com/repos/${{CORVID_REPO}}/releases?per_page=30"; \
       api_body="$(curl -fsSL --proto '=https' --tlsv1.2 "$api")"; \
       nightly_tag="$(printf '%s\n' "$api_body" \

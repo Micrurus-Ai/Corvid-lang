@@ -239,6 +239,8 @@ fn indexes_follow_the_queries() {
 
     // The query changes, so its index does.
     write("    return Job.where(fn (j) -> j.owner == owner and j.budget >= 3)");
+    let missing = refused(&corvid(&["migrate", "status", "--program", "src/main.cor"], root, &engine));
+    assert!(missing.contains("Job") && missing.contains("owner, budget"), "{missing}");
     plan();
     let second = migration("002");
     assert!(second.contains("DROP INDEX IF EXISTS \"Job_by_owner_job\";"), "{second}");
@@ -426,8 +428,12 @@ fn an_embedding_column_records_its_model_and_a_swapped_model_is_refused() {
     assert!(ok(&plan()).contains("already match"), "the record is part of the history");
 
     write(program("text-embedding-3-large", "meaning: Embedding<text_small>"));
-    let refusal = refused(&plan());
-    assert!(refusal.contains("column `meaning` was made for another embedding model"), "{refusal}");
+    for refusal in [
+        refused(&plan()),
+        refused(&corvid(&["migrate", "status", "--program", "src/main.cor"], dir.path(), &engine)),
+    ] {
+        assert!(refusal.contains("column `meaning` was made for another embedding model"), "{refusal}");
+    }
 
     write(program("text-embedding-3-small", "vector: Embedding<text_small> renamed from meaning"));
     let renamed = ok(&plan());

@@ -230,13 +230,22 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         _ => None,
     };
     let caller = granted.or_else(|| {
-        table.routes[route].policy.as_ref().map(|policy| {
-            let credentials = match &action {
-                Some(call) => call.credentials(),
-                None => read_credentials(),
-            };
-            authorize(&table, policy, &label, credentials)
-        })
+        let policy = table.routes[route].policy.as_ref()?;
+        // A route that lets anyone in reads who is signed in only when the
+        // program signs people in; otherwise its server sends no
+        // credentials and there is nobody to read (`reads_a_session`).
+        if !reads_a_session(policy, table.identity.as_ref()) {
+            return None;
+        }
+        let credentials = match &action {
+            Some(call) => call.credentials(),
+            None => read_credentials(),
+        };
+        if policy.as_ir().requires_auth() {
+            Some(authorize(&table, policy, &label, credentials))
+        } else {
+            optional_caller(&table, policy, &label, credentials)
+        }
     });
     if REQUEST.set(Request { route, path, query, table, caller, action }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
@@ -349,19 +358,53 @@ fn read_credentials() -> Credentials {
 /// serve` checks it (`corvid_runtime::route_policy`), or answer the
 /// refusal and end the run.
 pub(super) fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials) -> crate::route_policy::AuthorizedCaller {
-    use crate::route_policy::{cookie_value, enforce_session, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
+    checked_session(table, policy, label, credentials, crate::route_policy::enforce_session)
+}
+
+/// Whether a route with `policy` reads the request's session: one that
+/// requires a signed-in caller always does; one that lets anyone in does
+/// when the program signs people in, to say who is signed in, if anyone.
+/// The built server sends a route's credentials by the same rule
+/// (`server_render`, from `RunnerPolicy::requires_auth` and whether the
+/// program declares an `identity` block).
+fn reads_a_session(policy: &PolicyEntry, identity: Option<&IdentityEntry>) -> bool {
+    policy.as_ir().requires_auth() || identity.is_some_and(IdentityEntry::signs_in)
+}
+
+/// Who is signed in, on a route that lets anyone in, as `corvid serve`
+/// reads it (`corvid_runtime::route_policy::optional_session`): nobody
+/// without a session, or the person; a changing request with a session and
+/// no CSRF token is answered with the refusal and ends the run.
+fn optional_caller(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials) -> Option<crate::route_policy::AuthorizedCaller> {
+    checked_session(table, policy, label, credentials, crate::route_policy::optional_session)
+}
+
+/// The shared session `check` (`enforce_session` or `optional_session`)
+/// run on the request's credentials against the program's session store
+/// and the route's `policy`; a refusal is answered and ends the run.
+type SessionCheck<T> = fn(
+    &crate::SessionAuthRuntime,
+    &std::collections::HashMap<String, Vec<String>>,
+    &[u8],
+    &corvid_ir::IrRoutePolicy,
+    &str,
+    &str,
+    crate::route_policy::SessionCredentials<'_>,
+    &str,
+    u64,
+) -> Result<T, crate::route_policy::PolicyRefusal>;
+
+fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials, check: SessionCheck<T>) -> T {
+    use crate::route_policy::{cookie_value, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
     let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a signed-in route checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
     let auth = session_store();
     let role_permissions = table.identity.as_ref().map(|identity| identity.role_permissions.clone()).unwrap_or_default();
-    let ir_policy = policy.as_ir();
     let (method, route_path) = label.split_once(' ').unwrap_or(("GET", label));
     let cookie = credentials.cookie.unwrap_or_default();
     let session = cookie_value(&cookie, SESSION_COOKIE);
     let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
     let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
-    let trace = authorization_trace();
-    let at = now_ms();
-    match enforce_session(&auth, &role_permissions, csrf_secret.as_bytes(), &ir_policy, method, route_path, session_credentials, &trace, at) {
+    match check(&auth, &role_permissions, csrf_secret.as_bytes(), &policy.as_ir(), method, route_path, session_credentials, &authorization_trace(), now_ms()) {
         Ok(caller) => caller,
         Err(refusal) => answer_policy_refusal(refusal),
     }
@@ -422,26 +465,30 @@ fn write_envelope(status: u16, body: Value) {
 }
 
 /// The verified caller, as the handler's `actor` record, decoded through
-/// its plan. It is built from the session alone,
-/// never from anything else the request supplies.
+/// its plan, or nobody, for a route that lets anyone in. It is built from
+/// the session alone, never from anything else the request supplies.
 ///
 /// # Safety
 /// `plan`, `plan_len` and `typeinfos` describe the handler's `actor` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
     let request = request();
-    let Some(caller) = &request.caller else {
-        stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route))
+    // Nobody signed in is `null`, which only an `Option<Caller>`, the
+    // `actor` of a route that lets anyone in, decodes.
+    let actor = match &request.caller {
+        Some(caller) => json!({
+            "id": caller.actor.id,
+            "tenant": caller.actor.tenant_id,
+            "display_name": caller.actor.display_name,
+            "roles": caller.roles,
+            "permissions": caller.permissions,
+        }),
+        None => Value::Null,
     };
-    let actor = json!({
-        "id": caller.actor.id,
-        "tenant": caller.actor.tenant_id,
-        "display_name": caller.actor.display_name,
-        "roles": caller.roles,
-        "permissions": caller.permissions,
-    });
-    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }
-        .unwrap_or_else(|error| stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())))
+    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }.unwrap_or_else(|error| match request.caller {
+        Some(_) => stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())),
+        None => stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route)),
+    })
 }
 
 /// Root the run at the route it serves, as `corvid serve` does, and tell the
@@ -535,21 +582,40 @@ pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typei
 }
 
 /// One field's public JSON from the form-encoded `given` texts under its
-/// name, by the request-text rule (`field_texts`). A text not of the
-/// field's shape is a 400 of `kind`, naming the field as from `source`.
-fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>>, source: &str, kind: &str) -> Value {
-    let refused = |name: &str, problem: &str| bad_request(kind, &field_text_refused(source, name, problem));
+/// name, by the request-text rule (`field_texts`), or the sentence a text
+/// not of the field's shape is refused with, naming the field as from
+/// `source`.
+pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>>, source: &str) -> Result<Value, String> {
     let texts = given.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
     let text = |shape: QueryFieldShape| match shape {
         QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
     };
-    let one = |raw: &str| request_text_json(raw, text(field.shape)).unwrap_or_else(|problem| refused(&field.name, &problem));
-    match field_texts(texts, field.shape, source, &field.name) {
-        Ok(FieldTexts::One(raw)) => one(raw),
-        Ok(FieldTexts::Absent) => Value::Null,
-        Ok(FieldTexts::Many(values)) => Value::Array(values.iter().map(|raw| one(raw)).collect()),
-        Err(problem) => bad_request(kind, &problem),
+    let one = |raw: &str| request_text_json(raw, text(field.shape)).map_err(|problem| field_text_refused(source, &field.name, &problem));
+    Ok(match field_texts(texts, field.shape, source, &field.name)? {
+        FieldTexts::One(raw) => one(raw)?,
+        FieldTexts::Absent => Value::Null,
+        FieldTexts::Many(values) => Value::Array(values.iter().map(|raw| one(raw)).collect::<Result<_, _>>()?),
+    })
+}
+
+/// The `refused` entry for `field` of request text from `source`, refused
+/// with `sentence`, as `corvid serve` writes it: the first text sent under
+/// its name (a list refused as a whole too, whose sentence says what was
+/// measured), and the rule that refused it or else the type it holds.
+pub(super) fn text_refused_entry(field: &str, given: &HashMap<String, Vec<String>>, source: &str, sentence: &str, rule: &str) -> Value {
+    let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
+    corvid_public_json::request_text::refused_text_entry(source, field, sentence, raw, rule)
+}
+
+/// The 400 that answers request text with refused fields: the first
+/// refusal's sentence as `detail`, as before, and every refused field in
+/// `refused`, as `corvid serve` answers it.
+pub(super) fn text_refusal(kind: &str, detail: &str, refused: Vec<Value>) -> Value {
+    let mut body = json!({ "error": kind, "detail": detail });
+    if !refused.is_empty() {
+        body["refused"] = Value::Array(refused);
     }
+    body
 }
 
 /// One value read from the form-encoded `given` texts under `field`'s
@@ -567,7 +633,7 @@ pub(super) unsafe fn text_value(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> i64 {
-    let value = field_json(field, given, source, kind);
+    let value = field_json(field, given, source).unwrap_or_else(|sentence| bad_request(kind, &sentence));
     match unsafe { super::typed_json::native_value_from_json_located(&value, plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
         Err(error) => {
@@ -582,8 +648,10 @@ pub(super) unsafe fn text_value(
 
 /// The record whose `fields` are read from form-encoded `given` texts, by
 /// the request-text rule `corvid serve` reads a query or a form by
-/// (`field_texts`), decoded through its plan. A field not of its type is a
-/// 400 of `kind`, naming the field as from `source`.
+/// (`field_texts`), decoded through its plan. Every field is read, as
+/// `corvid serve` reads them: a text not of its field's type, or a value
+/// outside its field's rule, is refused, and the 400 of `kind` names each
+/// refused field, up to `MOST_REFUSED`.
 ///
 /// # Safety
 /// As for `corvid_json_decode_typed`.
@@ -596,9 +664,39 @@ pub(super) unsafe fn text_record(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> i64 {
+    let (declared, _) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
     let mut record = serde_json::Map::new();
+    let mut first: Option<String> = None;
+    let mut refused: Vec<Value> = Vec::new();
     for field in fields {
-        record.insert(field.name.clone(), field_json(field, given, source, kind));
+        if refused.len() >= corvid_public_json::MOST_REFUSED {
+            break;
+        }
+        let declared = declared.iter().find(|declared| declared.name == field.name);
+        let type_name = declared.map(|declared| declared.ty.display_name()).unwrap_or_default();
+        let value = match field_json(field, given, source) {
+            Ok(value) => value,
+            Err(sentence) => {
+                refused.push(text_refused_entry(&field.name, given, source, &sentence, &type_name));
+                first.get_or_insert(sentence);
+                continue;
+            }
+        };
+        // The field's `where` rule, checked by the one function serve's
+        // reading calls, so the next field is read too.
+        if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation(&field.name, declared, &value)) {
+            let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
+            let sentence = field_text_refused(source, &field.name, &decoded_text_refused(raw, &error));
+            // The shared entry for a field its rule refused: a list
+            // measured as a whole is found as what was measured.
+            refused.push(corvid_public_json::request_text::refused_rule_entry(source, &field.name, &sentence, raw, &error));
+            first.get_or_insert(sentence);
+            continue;
+        }
+        record.insert(field.name.clone(), value);
+    }
+    if let Some(detail) = first {
+        answer_refused(&text_refusal(kind, &detail, refused));
     }
     let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));
     unsafe { decode_record(Value::Object(record), given, &repeated, plan, plan_len, typeinfos) }
@@ -638,16 +736,11 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         return unsafe { text_record(fields, &given, "form", "invalid_form", plan, plan_len, typeinfos) };
     }
     let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
-    match unsafe { super::typed_json::native_value_from_json_located(&json, plan, plan_len, typeinfos) } {
+    match unsafe { super::typed_json::native_value_from_json_every_refusal(&json, plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
-        Err(error) => {
-            // `corvid serve`'s answer to a body not of its type: the
-            // decoder's located error, with `error` and `detail`.
-            let mut body = error.to_json();
-            body["error"] = json!("invalid_body");
-            body["detail"] = json!(error.message());
-            answer_refused(&body)
-        }
+        // `corvid serve`'s answer to a body not of its type, from the one
+        // function both servers call: the first refusal and every one.
+        Err(error) => answer_refused(&corvid_public_json::action_input_refusals::invalid_body(&error)),
     }
 }
 

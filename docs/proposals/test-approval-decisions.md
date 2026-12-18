@@ -21,7 +21,7 @@ test refund_is_refused_without_a_yes:
     assert refund("o1") == "refunded o1"   # fails: approval denied for `IssueRefund`
 ```
 
-**Corrected 2026-12-16.** This example first read `result = try refund("o1") else "not refunded"`. That never worked and no test held it: `try` catches outages, and a person saying no is not one. Under `deny all` a test that reaches the approval fails, as above. Holding that a call *was* refused is designed in [approvals a developer can try and test](approvals-a-developer-can-try-and-test.md).
+**Corrected 2026-12-16.** This example first read `result = try refund("o1") else "not refunded"`. That never worked and no test held it: `try` catches outages, and a person saying no is not one. Under `deny all` a test that reaches the approval fails, as above. Holding that a call *was* refused is designed in [approvals a developer can try and test](approvals-a-developer-can-try-and-test.md), and built on 2026-12-17: `assert refund("o1") stops at IssueRefund`.
 
 - `approvals: approve all` or `approvals: deny all`, as the first line of a `test` or an `eval`, decides every `approve` its body reaches.
 - A test or an eval that reaches an `approve` with no such line **fails at once**, naming the approval and both lines it can write. It never asks a person, on a terminal or off one.

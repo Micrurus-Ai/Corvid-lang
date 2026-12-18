@@ -1,0 +1,246 @@
+//! Python method signatures and calls share the model generator's types.
+use super::{python::annotation, SdkRefusal, TypeName};
+use crate::app_contract::{
+    ApplicationContract, ContractAction, ContractRoute, RAW_BODY_MEDIA_TYPE,
+};
+use std::collections::BTreeSet;
+
+const FORM: &str = "application/x-www-form-urlencoded";
+const JSON: &str = "application/json";
+const STREAM: &str = "text/event-stream";
+
+pub(super) fn emit(contract: &ApplicationContract) -> Result<String, SdkRefusal> {
+    let mut out = format!("\n\n{}", include_str!("python_http.py"));
+    let mut names = BTreeSet::new();
+    let mut places = Vec::new();
+    for ty in &contract.types {
+        if matches!(
+            ty.name.as_str(),
+            "CorvidClient" | "CorvidHTTPError" | "CorvidApprovalPending"
+        ) {
+            places.push(format!(
+                "type {} would replace a Python client type",
+                ty.name
+            ));
+        }
+    }
+    // The OpenAPI projection already resolves uploads inside records.
+    let api = crate::openapi::emit_openapi(contract);
+    for route in &contract.routes {
+        let endpoint = format!("{} {}", route.method, route.path);
+        let name = endpoint
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("_")
+            .to_ascii_lowercase();
+        let operation = &api["paths"][&route.path][route.method.to_ascii_lowercase()];
+        let content = &operation["requestBody"]["content"];
+        if route.verified.is_some() {
+            places.push(format!(
+                "{endpoint} needs a provider signature, which the Python client cannot create yet"
+            ));
+        } else if content.get("multipart/form-data").is_some() {
+            places.push(format!(
+                "{endpoint} needs multipart input, which the Python client cannot send yet"
+            ));
+        } else if !names.insert(name.clone()) {
+            places.push(format!("{endpoint} repeats Python method {name}"));
+        } else {
+            out.push_str(&route_method(route, &name));
+        }
+    }
+    for action in &contract.actions {
+        let name = identifier(&action.callable.name);
+        let parameters: BTreeSet<_> = action
+            .callable
+            .inputs
+            .iter()
+            .map(|p| identifier(&p.name))
+            .collect();
+        if parameters.len() != action.callable.inputs.len() {
+            places.push(format!(
+                "{} has two inputs with the same Python name",
+                action.path()
+            ));
+        } else if action.progress.as_ref().is_some_and(|p| p.durable) {
+            places.push(format!(
+                "{} needs a durable run receipt, which the Python client cannot read yet",
+                action.path()
+            ));
+        } else if !names.insert(name.clone()) {
+            places.push(format!(
+                "{} conflicts with Python client method {name}",
+                action.path()
+            ));
+        } else {
+            out.push_str(&action_method(action, &name));
+        }
+    }
+    if places.is_empty() {
+        Ok(out)
+    } else {
+        Err(SdkRefusal { places })
+    }
+}
+
+fn identifier(name: &str) -> String {
+    if name.starts_with('_') {
+        return format!("corvid{name}");
+    }
+    match name {
+        "False" | "None" | "True" | "and" | "as" | "assert" | "async" | "await" | "break"
+        | "class" | "continue" | "def" | "del" | "elif" | "else" | "except" | "finally" | "for"
+        | "from" | "global" | "if" | "import" | "in" | "is" | "lambda" | "nonlocal" | "not"
+        | "or" | "pass" | "raise" | "return" | "try" | "while" | "with" | "yield" | "self"
+        | "to_json" => format!("{name}_"),
+        _ => name.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sdk_gen::tests::contract_for;
+
+    #[test]
+    fn a_multipart_route_is_named_in_the_refusal() {
+        let contract = contract_for(
+            r#"traces: none
+
+server imports:
+    @upload(max_bytes: 32, mime: "text/csv")
+    route POST "/imports" body Upload<Csv> -> json Int:
+        return body.size()
+"#,
+        );
+        let refusal = emit(&contract).unwrap_err();
+        assert!(refusal.to_string().contains("POST /imports"));
+    }
+
+    #[test]
+    fn a_route_cannot_silently_replace_an_action() {
+        let contract = contract_for(
+            r#"action get_cards() -> Int requires anyone:
+    return 1
+
+traces: none
+
+server board:
+    route GET "/cards" -> json Int:
+        return 2
+"#,
+        );
+        let refusal = emit(&contract).unwrap_err();
+        assert!(refusal.to_string().contains("/actions/get_cards"));
+    }
+}
+
+fn route_method(route: &ContractRoute, name: &str) -> String {
+    let mut args = vec!["self".to_string()];
+    let mut path = serde_json::to_string(&route.path).unwrap();
+    for input in &route.path_params {
+        let param = format!("path_{}", input.name);
+        args.push(format!(
+            "{param}: {}",
+            annotation(&TypeName::parse(&input.type_name))
+        ));
+        path.push_str(&format!(
+            ".replace(\"{{{}}}\", _segment(to_json({param}, {:?})))",
+            input.name, input.type_name
+        ));
+    }
+    let mut call = format!("{:?}, {path}, {:?}", route.method, route.response_type);
+    if let Some(query) = &route.query_type {
+        args.push(format!("query: {}", annotation(&TypeName::parse(query))));
+        call.push_str(&format!(", query=_fields(query, {query:?})"));
+    }
+    if let Some(body) = &route.body_type {
+        let media = route.request_media_type.as_deref().unwrap_or(JSON);
+        let (ty, value) = match media {
+            RAW_BODY_MEDIA_TYPE => ("bytes".into(), "body".into()),
+            FORM => (
+                annotation(&TypeName::parse(body)),
+                format!("_fields(body, {body:?})"),
+            ),
+            _ => (
+                annotation(&TypeName::parse(body)),
+                format!("to_json(body, {body:?})"),
+            ),
+        };
+        args.push(format!("body: {ty}"));
+        call.push_str(&format!(", body={value}, media={media:?}"));
+    }
+    method(
+        name,
+        args,
+        call,
+        &route.response_type,
+        route.response_media_type.as_deref(),
+        route.approval.is_some(),
+    )
+}
+
+fn action_method(action: &ContractAction, name: &str) -> String {
+    let callable = &action.callable;
+    let mut args = vec!["self".to_string()];
+    let mut values = Vec::new();
+    for input in &callable.inputs {
+        let param = identifier(&input.name);
+        args.push(format!(
+            "{param}: {}",
+            annotation(&TypeName::parse(&input.type_name))
+        ));
+        let value = format!("to_json({param}, {:?})", input.type_name);
+        if action.input_type.is_some() {
+            values.push(value);
+        } else {
+            values.push(format!("{:?}: {value}", input.name));
+        }
+    }
+    let mut body = values.join(", ");
+    if action.input_type.is_none() {
+        body = format!("{{{body}}}");
+    }
+    let call = format!(
+        "\"POST\", {:?}, {:?}, body={body}, media={JSON:?}",
+        action.path(),
+        callable.output_type
+    );
+    let reply = callable.capabilities.streaming.then_some(STREAM);
+    method(
+        name,
+        args,
+        call,
+        &callable.output_type,
+        reply,
+        action.approval.is_some(),
+    )
+}
+
+fn method(
+    name: &str,
+    args: Vec<String>,
+    mut call: String,
+    output: &str,
+    media: Option<&str>,
+    approval: bool,
+) -> String {
+    let ty = TypeName::parse(output);
+    let mut result = match media {
+        Some(STREAM) => format!("_Iterator[{}]", annotation(&ty)),
+        Some("text/html") => "str".into(),
+        Some(_) => "bytes".into(),
+        None => annotation(&ty),
+    };
+    if let Some(media) = media {
+        call.push_str(&format!(", reply={media:?}"));
+    }
+    if approval {
+        result = format!("Union[{result}, CorvidApprovalPending]");
+    }
+    format!(
+        "\n    def {name}({}) -> {result}:\n        return self._call({call})\n",
+        args.join(", ")
+    )
+}

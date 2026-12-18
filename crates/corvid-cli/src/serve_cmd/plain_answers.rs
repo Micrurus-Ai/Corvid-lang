@@ -56,10 +56,7 @@ pub(super) fn holding_rules<E>(
 }
 
 pub(super) fn invalid_body(error: &JsonDecodeError) -> Response {
-    let mut body = error.to_json();
-    body["error"] = serde_json::json!("invalid_body");
-    body["detail"] = serde_json::json!(error.message());
-    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+    (StatusCode::BAD_REQUEST, Json(corvid_public_json::action_input_refusals::invalid_body(error))).into_response()
 }
 
 pub(super) fn internal_error(error: &str, detail: &str) -> Response {

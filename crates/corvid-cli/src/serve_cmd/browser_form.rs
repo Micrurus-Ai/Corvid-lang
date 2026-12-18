@@ -78,6 +78,7 @@ pub(super) async fn failures_as_pages(
     }
     let asked = request.headers().clone();
     let loading_a_page = request.method() == axum::http::Method::GET;
+    let path = request.uri().path().to_string();
     let answer = next.run(request).await;
     let status = answer.status();
     let is_json = browser_answers::is_json(text(answer.headers(), header::CONTENT_TYPE));
@@ -94,7 +95,11 @@ pub(super) async fn failures_as_pages(
             return response(answer);
         }
     }
-    let mut page = (status, Html(browser_answers::failure_page(status.as_u16(), &json, &back_path(&asked, base)))).into_response();
+    let single = |name: &str| super::own_origin::single_header(&asked, name);
+    let request = browser_answers::Asked { loading_a_page, referer: single("referer"), host: single("host"), path: Some(&path), ..Default::default() };
+    let back = browser_answers::way_back(&request, base);
+    let ways = ways_to_sign_in(&state);
+    let mut page = (status, Html(browser_answers::failure_page(status.as_u16(), &json, loading_a_page, &ways, back.as_deref()))).into_response();
     for (name, value) in &parts.headers {
         if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
             page.headers_mut().append(name.clone(), value.clone());
@@ -183,7 +188,7 @@ pub(super) async fn page_answer(
 /// The path of the page the form came from, when `Referer` has this
 /// server's own origin (the rule the live endpoint checks `Origin` with);
 /// `/` otherwise. Only a path is ever returned, never a host.
-fn back_path(request: &HeaderMap, public_base: Option<&str>) -> String {
+pub(super) fn back_path(request: &HeaderMap, public_base: Option<&str>) -> String {
     let single = |name: &str| super::own_origin::single_header(request, name);
     browser_answers::back_path(single("referer"), single("host"), public_base)
 }

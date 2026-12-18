@@ -16,7 +16,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod approver_impls;
-pub use approver_impls::{ProgrammaticApprover, StdinApprover, UndeclaredCheckApprover};
+pub use approver_impls::{declared_risk, with_declared_risk, ProgrammaticApprover, StdinApprover, UndeclaredCheckApprover};
 // Approval data types and the `Approver` trait moved to
 // `corvid-runtime-core` across slices 33J7b-3b (token), 33J7b-3c
 // (card + request + decision), and 33J7b-3e (trait). Re-exported
@@ -100,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn approval_card_humanizes_risk_and_redacts_sensitive_values() {
+    fn approval_card_does_not_guess_risk_and_redacts_sensitive_values() {
         let req = ApprovalRequest {
             label: "ChargeCard".into(),
             args: vec![json!("4242424242424242"), json!(125.00)],
@@ -109,14 +109,15 @@ mod tests {
         let card = req.card();
 
         assert_eq!(card.title, "Charge Card");
-        assert_eq!(card.risk, ApprovalRisk::MoneyMovement);
+        assert_eq!(card.risk, ApprovalRisk::NotDeclared);
         assert_eq!(card.arguments[0].value, json!("<redacted>"));
         assert!(card.arguments[0].redacted);
         let rendered = card.render_text();
         assert!(rendered.contains("corvid approval card"));
         assert!(rendered.contains("why: program requested approval"));
         assert!(rendered.contains("preview:"));
-        assert!(rendered.contains("money-moving operation"));
+        assert!(rendered.contains("risk: not declared"));
+        assert!(!rendered.contains("money-moving operation"));
         assert!(rendered.contains("arg 0 [string] (redacted) = \"<redacted>\""));
         let html = card.render_html();
         assert!(html.contains("<!doctype html>"));

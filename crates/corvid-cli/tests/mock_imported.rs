@@ -57,5 +57,5 @@ fn a_mock_of_an_imported_declaration_is_held_to_its_signature() {
 
     let (code, shown) = corvid_test("import \"./ai\" use describe\n\nmock describe(id: String) -> String:\n    return \"x\"\n\ntest t:\n    assert describe(\"7\") == \"x\"\n");
     assert_ne!(code, Some(0), "{shown}");
-    assert!(shown.contains("mock target `describe`"), "{shown}");
+    assert!(shown.contains("a mock cannot replace `describe`: it is an agent imported with `use`"), "{shown}");
 }

@@ -950,7 +950,10 @@ impl<'a> Lowerer<'a> {
             params.push(IrParam {
                 name: "actor".to_string(),
                 local_id: actor_local,
-                ty: actor_route_params_type(),
+                ty: match &ast_route.policy {
+                    Some(policy) if !policy.requires_auth() => Type::Option(Box::new(actor_route_params_type())),
+                    _ => actor_route_params_type(),
+                },
                 refinement: None,
                 span: ast_route.span,
             });
@@ -1054,6 +1057,11 @@ impl<'a> Lowerer<'a> {
                 }
             }
             EvalAssert::Approved { label, span } => IrEvalAssert::Approved {
+                label: label.name.clone(),
+                span: *span,
+            },
+            EvalAssert::StopsAt { call, label, span } => IrEvalAssert::StopsAt {
+                call: self.lower_expr(call),
                 label: label.name.clone(),
                 span: *span,
             },

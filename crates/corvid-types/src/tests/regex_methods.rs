@@ -98,7 +98,7 @@ fn regex_match_fields_are_typed_and_unknown_fields_are_refused() {
 ",
     );
     assert!(
-        errors.iter().any(|kind| matches!(kind, TypeErrorKind::UnknownField { struct_name, field }
+        errors.iter().any(|kind| matches!(kind, TypeErrorKind::UnknownField { struct_name, field, .. }
             if struct_name == "RegexMatch" && field == "position")),
         "got {errors:?}"
     );

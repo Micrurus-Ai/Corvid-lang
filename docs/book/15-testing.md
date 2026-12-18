@@ -175,11 +175,27 @@ agent main() -> String:
 test refund_is_paid:
     approvals: approve all
     assert refund("o1") == "refunded o1"
+
+test refund_is_refused_without_a_yes:
+    approvals: deny all
+    assert refund("o1") stops at IssueRefund
 ```
 
-`approvals: deny all` answers no to every approval instead. A test that
-reaches an `approve` with neither line fails straight away and names the
-approval and the line to add. An `eval` takes the same line.
+`approvals: deny all` answers no to every approval instead. A call told no
+stops at its `approve` line, so the refund tool is never called.
+`assert <call> stops at <Label>` holds exactly that: it passes when the call
+asked for the approval `<Label>`, was told no, and stopped there. It fails,
+and says which, when the call returned a value, stopped at another approval,
+or stopped for another reason.
+
+A test that reaches an `approve` with neither line fails straight away and
+names the approval and the line to add. An `eval` takes the same line.
+
+## Who is calling
+
+A test calls an action as it calls any function: `archive(3)` runs the action with `3`. What the action's `requires` line asks is checked when a person or an assistant calls it through a server, not when a test calls it, so a test reaches the action's logic directly.
+
+An action that takes a `Caller`, to know who called it, cannot be called from a test yet. A `Caller` is filled in by the server from the signed-in person, and a test has no way to make one. Test such an action through `corvid serve`, signed in (see [the authentication guide](../guides/auth.md#trying-it-on-your-own-computer---dev-sign-in)), or keep the logic it needs in an agent that takes plain values, and test that. A way for a test to say who is calling is planned.
 
 ## Mocks
 
@@ -265,6 +281,8 @@ without the recording environment. A missing fixture or changed model
 input fails the test.
 
 A mock can replace a tool or prompt the test file imported with `use`. It must match the imported declaration's signature, and it answers every call to it, including calls made inside the module that declares it. A mock applies to the tests of the file it is written in.
+
+A mock replaces only a tool or a prompt. A test runs an agent or a calc as written, so mock the tools and prompts it calls. A tool in a module imported whole (`import "./ai" as ai`) cannot be mocked as `ai.lookup` yet: add `use lookup` to that import line, `import "./ai" as ai use lookup`, and write `mock lookup(...)`.
 
 ## CI integration
 

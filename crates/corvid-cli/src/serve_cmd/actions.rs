@@ -75,6 +75,16 @@ async fn run_action(
         // Whether the person may decide approvals is not passed yet: "Open
         // approvals" is shown by neither server until both can answer it.
         let facts = corvid_runtime::browser_answers::ActionFacts { permissions, ways: &ways, may_decide: false };
+        // A refused value: the form comes back with what was typed.
+        let answer = if answer.status() == StatusCode::BAD_REQUEST {
+            let back = super::browser_form::back_path(&headers, base);
+            match super::refused_form::answer(&state.ir, &endpoint, &body, answer, &back).await {
+                Ok(page) => return page,
+                Err(answer) => answer,
+            }
+        } else {
+            answer
+        };
         return super::browser_form::page_answer(answer, &headers, base, &endpoint.name, &facts).await;
     }
     answer
@@ -432,7 +442,7 @@ fn decode_input(
             given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
             decode_text_input(endpoint, &given, types_by_id, "form", rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
-                TextInputRefusal::Refused(detail) => bad_request("invalid_form", &detail),
+                TextInputRefusal::RefusedFields(refused) => (StatusCode::BAD_REQUEST, Json(refused.body("invalid_form"))).into_response(),
                 TextInputRefusal::RuleRefused(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
             })
         }
