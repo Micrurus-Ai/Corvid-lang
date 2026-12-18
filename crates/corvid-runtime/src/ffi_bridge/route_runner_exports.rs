@@ -145,6 +145,9 @@ pub(super) struct RouteEntry {
     /// one and not a route.
     #[serde(default)]
     pub(super) action: Option<super::action_endpoint_exports::ActionEntry>,
+    /// What the entry declares with `@approval`, when it does.
+    #[serde(default)]
+    approval: Option<super::approval_wait_exports::ApprovalEntry>,
 }
 
 #[derive(Deserialize)]
@@ -172,14 +175,19 @@ pub(super) struct Request {
 }
 
 impl Request {
-    /// `METHOD /path`, the route the request was matched to.
-    fn label(&self) -> &str {
-        &self.table.routes[self.route].route
-    }
-
     /// The action the request calls, when its entry is one.
     pub(super) fn action_entry(&self) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.table.routes[self.route].action.as_ref()
+    }
+
+    /// What the request's entry declares with `@approval`, when it does.
+    pub(super) fn approval_entry(&self) -> Option<&super::approval_wait_exports::ApprovalEntry> {
+        self.table.routes[self.route].approval.as_ref()
+    }
+
+    /// `METHOD /path`, as the entry is named in messages and records.
+    pub(super) fn label(&self) -> &str {
+        &self.table.routes[self.route].route
     }
 }
 
@@ -497,12 +505,17 @@ pub(super) fn answer_policy_refusal(refusal: crate::route_policy::PolicyRefusal)
 /// Print an answer envelope, `status` with a JSON `body`, and end the run
 /// with [`ANSWER_EXIT`]: the server relays the status and the body.
 pub(super) fn answer_envelope(status: u16, body: Value) -> ! {
-    write_envelope(status, body);
+    answer_envelope_at(status, None, body)
+}
+
+/// [`answer_envelope`], with the `Location` the answer names.
+pub(super) fn answer_envelope_at(status: u16, location: Option<String>, body: Value) -> ! {
+    write_envelope(status, location, body);
     std::process::exit(ANSWER_EXIT)
 }
 
-fn write_envelope(status: u16, body: Value) {
-    let answer = crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Json(body) };
+fn write_envelope(status: u16, location: Option<String>, body: Value) {
+    let answer = crate::sign_in::answers::SignInAnswer { status, location, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Json(body) };
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
@@ -879,8 +892,13 @@ pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) 
     // that stop's status, code and sentence, as serve answers it, rather
     // than as a failure the mapping has no code for.
     let stop = typed.filter(|_| ROUTE_RUNNER.load(Ordering::Acquire))?;
-    write_envelope(stop.status(), json!({ "error": stop.code(), "detail": stop.detail() }));
+    write_envelope(stop.status(), None, json!({ "error": stop.code(), "detail": stop.detail() }));
     Some(ANSWER_EXIT)
+}
+
+/// Whether this run serves a route's request.
+pub(super) fn serving_a_route() -> bool {
+    ROUTE_RUNNER.load(std::sync::atomic::Ordering::Acquire) && REQUEST.get().is_some()
 }
 
 /// Whether this run serves a route, set when the route is selected.

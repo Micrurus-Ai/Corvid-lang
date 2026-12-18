@@ -470,6 +470,18 @@ fn end_activity(execution: impl FnOnce() -> Execution) {
     }
 }
 
+/// The call waits for a reviewer: its entry names the approval, pending,
+/// and its execution stays pending until the approval is decided, as
+/// `corvid serve` records it.
+pub(super) fn waits_for_approval(approval_id: &str) {
+    if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
+        let approval = crate::activity::Approval { id: approval_id.to_string(), status: "pending".into(), reviewer: None, at_ms: None };
+        if let Err(error) = store.set_approval(&id, &approval) {
+            eprintln!("corvid: the activity store failed: {error}");
+        }
+    }
+}
+
 /// The action's answer: recorded on the call's entry, then printed for the
 /// server as a route's is. `error_status` is the status an `Err` the
 /// action returns is answered with (`crate::action_status`), from the type

@@ -1101,7 +1101,7 @@ async fn shutdown_signal() -> std::io::Result<()> {
 /// The approval queue `corvid serve` keeps in its data directory.
 /// `corvid approvals` opens this same file when no other is named.
 pub(crate) fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
-    data_dir.join("approvals.sqlite")
+    corvid_runtime::approval_queue::approval_store_in(data_dir)
 }
 
 pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {

@@ -32,7 +32,18 @@ pub unsafe extern "C" fn corvid_approve_sync(
     let runtime = state.corvid_runtime();
     let label_for_call = label.clone();
     let asked = args.clone();
+    // A route runner's request is decided as `corvid serve` decides it: by
+    // the queue for a verified caller of an entry behind `@approval`, and
+    // refused otherwise. What does not pass is answered there, and ends
+    // the run.
+    let serving = super::route_runner_exports::serving_a_route();
+    let runtime = if serving {
+        std::sync::Arc::new(runtime.with_approver(super::approval_wait_exports::approver(super::route_runner_exports::request().label())))
+    } else {
+        runtime
+    };
     let result = super::wait(&state.tokio_handle(), async move { runtime.approval_gate(&label_for_call, args).await });
+    let result = if serving { result.map_err(super::approval_wait_exports::answer) } else { result };
     match result {
         Ok(()) => true,
         // Inside a call a library's host made, the refusal is held and the

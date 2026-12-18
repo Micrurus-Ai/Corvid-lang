@@ -77,6 +77,8 @@ mod generator_stream {
 mod route_runner_exports;
 mod action_caller_exports;
 mod action_endpoint_exports;
+mod approval_wait_exports;
+pub use approval_wait_exports::corvid_route_hold_argument;
 mod browser_answer_exports;
 mod form_exports;
 pub use action_endpoint_exports::{ACTIVITY_LINE, RETURNED_ERROR_LINE};
