@@ -174,18 +174,9 @@ fn the_starter_board_builds_and_serves_a_morning_as_corvid_serve_does() {
     };
 
     for ((what, served), (_, built)) in served.iter().zip(&built) {
-        // The one difference, held by name: `corvid serve` attaches the page
-        // script that puts the session's token in each form, and a built
-        // server attaches no page script yet (the backend roadmap's "A built
-        // server's page gets no scripts"). When it does, this fails, and the
-        // pages are compared whole.
-        let mut served = Answer { status: served.status, location: served.location.clone(), body: served.body.clone() };
-        if let Some(start) = served.body.find("<script type=\"module\" data-corvid-ui") {
-            assert!(!built.body.contains("data-corvid-ui"), "{what}: the built server now attaches the page script; compare the pages whole");
-            let end = start + served.body[start..].find("</script>").expect("the script ends") + "</script>".len();
-            served.body.replace_range(start..end, "");
-        }
-        assert_eq!(built, &served, "{what}: the built server answered differently from `corvid serve`");
+        // Compared whole: both servers attach the page script that puts the
+        // session's token in each form (`corvid_runtime::page_forms`).
+        assert_eq!(built, served, "{what}: the built server answered differently from `corvid serve`");
     }
     // What the morning holds, so a change both servers make alike is still seen.
     let answer = |what: &str| &served.iter().find(|(said, _)| *said == what).unwrap().1;

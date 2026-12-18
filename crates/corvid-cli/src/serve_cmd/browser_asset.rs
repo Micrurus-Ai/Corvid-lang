@@ -4,7 +4,6 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::routing::MethodRouter;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -24,30 +23,15 @@ pub(super) struct PageScripts {
 
 impl PageScripts {
     pub(super) fn tag(name: &str, bytes: &[u8]) -> String {
-        let digest = STANDARD.encode(Sha256::digest(bytes));
-        format!(
-            r#"<script type="module" data-corvid-ui integrity="sha256-{digest}" src="/target/wasm/{name}"></script>"#
-        )
+        corvid_runtime::page_forms::script_tag(name, bytes)
     }
 
     pub(super) fn attach(&self, document: &mut String) {
         self.attach_handlers(document);
-        // The script fills a form's CSRF field: a form to an action, and a
-        // form to a route that changes something.
-        if !document.contains("data-corvid-action")
-            && !document.contains("data-corvid-form-region")
-            && !document.contains(corvid_types::action_input::ROUTE_FORM_MARK)
-        {
-            return;
-        }
-        let Some(tag) = &self.action_forms else { return };
-        // A page that is a fragment (`"<main>" + button_for(...) + "</main>"`)
-        // has no `</body>`: the script goes at its end, where a browser runs
-        // it the same. Without it the form's token field stayed empty, and
-        // a signed-in person could never send the form.
-        match document.rfind("</body>") {
-            Some(end) => document.insert_str(end, tag),
-            None => document.push_str(tag),
+        // The script fills a form's CSRF field. Which pages get it, and
+        // where, is the one rule a built server follows too.
+        if let Some(tag) = &self.action_forms {
+            corvid_runtime::page_forms::attach_forms_script(document, tag);
         }
     }
 

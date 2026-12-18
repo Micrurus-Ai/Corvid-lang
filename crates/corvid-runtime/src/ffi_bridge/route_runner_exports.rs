@@ -797,6 +797,11 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
     let text = match (page != 0, answer) {
         (true, Value::String(mut document)) => {
+            // The script that sends the page's forms, by the rule
+            // `corvid serve` follows; the server passes its tag.
+            if let Ok(tag) = std::env::var(crate::page_forms::FORMS_SCRIPT_TAG_ENV) {
+                crate::page_forms::attach_forms_script(&mut document, &tag);
+            }
             // Corvid's look, for a page that brings none of its own, with
             // the values the page declares. A value Corvid cannot use is
             // not put back to the default: the page is not sent, as under

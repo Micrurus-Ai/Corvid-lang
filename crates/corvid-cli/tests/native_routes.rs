@@ -1337,6 +1337,15 @@ fn a_browser_is_answered_alike_by_both_servers() {
     assert_eq!((served.status, served.content_type.as_str()), (200, "text/css; charset=utf-8"), "{:?}", served.status);
     assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "the stylesheet");
     assert_eq!(built.body, corvid_runtime::page_look::LOOK_CSS);
+
+    // The script that sends a page's forms, which fills a signed-in
+    // person's CSRF token, is sent by both, the same bytes at the same
+    // address. Without it a built server's forms were refused.
+    let forms = corvid_runtime::page_forms::FORMS_SCRIPT_PATH;
+    let served = request(&served_addr, "GET", forms);
+    let built = request(&built_addr, "GET", forms);
+    assert_eq!(served.status, 200, "{served:?}");
+    assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "the forms script");
 }
 
 // The pages are written out, with the marks `std:ui`'s `ui.accent` and

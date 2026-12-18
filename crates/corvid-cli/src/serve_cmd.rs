@@ -532,19 +532,12 @@ pub(crate) fn cmd_serve(
     ));
     {
         let mime = "text/javascript; charset=utf-8";
-        let ordinary: Vec<_> = contract.actions.iter().filter(|action| !action.callable.capabilities.streaming)
-            .map(|action| &action.callable.name).collect();
-        let progress: Vec<_> = contract.actions.iter().filter_map(|action| {
-            action.progress.as_ref().map(|capability| (&action.callable.name, capability))
-        }).collect();
-        let forms = Bytes::from(format!(
-            "const liveFormActions = new Set({});\nconst progressCapabilities = new Map({});\n{}",
-            serde_json::to_string(&ordinary)?,
-            serde_json::to_string(&progress)?,
-            include_str!("serve_cmd/action-forms.js")
-        ));
-        page_scripts.action_forms = Some(browser_asset::PageScripts::tag("action-forms.js", &forms));
-        compiled_assets.push(("action-forms.js", mime, forms));
+        // The script that sends a page's forms: the same bytes a built
+        // server sends (`corvid_driver::forms_script`).
+        use corvid_runtime::page_forms::FORMS_SCRIPT_NAME;
+        let forms = Bytes::from(corvid_driver::forms_script::forms_script_for(&contract));
+        page_scripts.action_forms = Some(browser_asset::PageScripts::tag(FORMS_SCRIPT_NAME, &forms));
+        compiled_assets.push((FORMS_SCRIPT_NAME, mime, forms));
         compiled_assets.push(("action-progress.js", mime, Bytes::from_static(include_bytes!(
             "serve_cmd/action-progress.js"
         ))));
