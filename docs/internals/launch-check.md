@@ -1,6 +1,6 @@
 # Check the examples before a launch
 
-From the root of a trusted Corvid source checkout, run `corvid launch-check`. This executes code from that checkout. Install Python 3, Cargo and the normal build dependencies first. The first run may need to download build dependencies. You do not need a model account.
+From the root of a trusted Corvid source checkout, run `python scripts/launch_check.py`. This executes code from that checkout. Install Python 3, Cargo and the normal build dependencies first. The first run may need to download build dependencies. You do not need a model account.
 
 The command exits unsuccessfully if the Wrong results list has open items, a reader page escapes the snippet checks, a checked snippet fails, a runnable example fails offline or a front-page claim lacks evidence. A book failure gives the chapter and the line of the opening fence. Run the command again after correcting the example or its fixture.
 
@@ -9,4 +9,4 @@ The command exits unsuccessfully if the Wrong results list has open items, a rea
 * Model, browser and refund examples use recorded answers or stand-ins. The connector example reads from a local HTTP server and writes to SQLite. The checks do not contact a live provider.
 * Declarations and excerpts with no entry point are checked by the snippet compiler. Fences explicitly labelled as fragments or planned syntax do not promise a runnable program.
 
-The broader release check remains `python scripts/launch_check.py`. It also checks the tour and the playground. Neither command publishes a release.
+The same script checks the tour and builds the playground for a browser test. Install the playground build and browser dependencies before running the full check. On Windows, put Git Bash first on PATH and set `PLAYWRIGHT_CHANNEL` to `msedge` to use an installed Edge browser. The script does not publish a release.

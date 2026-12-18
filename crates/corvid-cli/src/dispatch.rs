@@ -68,29 +68,6 @@ pub(crate) use approvals::cmd_approvals;
 pub(crate) use auth::cmd_auth;
 pub(crate) use connectors::cmd_connectors;
 
-/// The checkout supplies both the examples and their checks.
-fn launch_check() -> Result<u8> {
-    let script = std::path::Path::new("scripts/launch_check.py");
-    if !script.is_file() {
-        anyhow::bail!("Run this command from the root of the Corvid repository, where scripts/launch_check.py lives.");
-    }
-    let cli = std::env::current_exe()?;
-    for python in if cfg!(windows) { ["python", "python3"] } else { ["python3", "python"] } {
-        match std::process::Command::new(python)
-            .args(["-X", "utf8"])
-            .arg(script)
-            .arg("--examples")
-            .arg(&cli)
-            .status()
-        {
-            Ok(status) => return Ok(u8::from(!status.success())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).context("could not start the launch checks"),
-        }
-    }
-    anyhow::bail!("Install Python 3 to run the launch checks.")
-}
-
 /// Dispatch the parsed CLI into the per-command implementations.
 /// Returns the process exit code; the caller wraps it in
 /// `std::process::ExitCode`.
@@ -534,7 +511,6 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
         },
         Some(Command::Repl) => cmd_repl(),
         Some(Command::Doctor) => cmd_doctor(),
-        Some(Command::LaunchCheck) => launch_check(),
         Some(Command::Ship { app, plan, connector_mode, to, name, access, region, volume_size, yes, rollback, image_only, tag }) => {
             crate::ship_cmd::cmd_ship(&app, &crate::ship_cmd::ShipArgs {
                 plan,

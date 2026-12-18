@@ -859,9 +859,6 @@ pub enum Command {
     Repl,
     /// Check the local environment for required tools.
     Doctor,
-    /// Check the Corvid repository for open wrong results, offline examples and unsupported claims.
-    /// Run from the root of a trusted Corvid checkout with Python 3 and Cargo installed.
-    LaunchCheck,
     /// Audit a Corvid project surface for launch-relevant risks.
     Audit {
         /// Root Corvid source file.

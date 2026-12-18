@@ -16,7 +16,7 @@ use clap::Command;
 /// Each group's heading and its commands, in the order they are shown.
 pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ("Start", &["new", "doctor", "tour", "repl"]),
-    ("Write and check", &["check", "fmt", "test", "verify", "graph", "launch-check"]),
+    ("Write and check", &["check", "fmt", "test", "verify", "graph"]),
     ("Run", &["run", "serve", "act", "dev", "build"]),
     ("Database and background work", &["migrate", "keys", "jobs", "schedule"]),
     ("AI calls", &["replay", "trace", "eval", "eval-drift", "eval-from-feedback", "cost-frontier", "routing-report", "observe"]),

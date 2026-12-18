@@ -1,4 +1,4 @@
-"""Offline checks for the contributor launch command."""
+"""Offline checks for the launch script."""
 import os
 import subprocess
 import tempfile
@@ -17,9 +17,9 @@ class BookRuns(unittest.TestCase):
             book.mkdir(parents=True)
             (book / "chapter.md").write_text(source, encoding="utf-8")
             with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), patch(
-                "subprocess.run", return_value=subprocess.CompletedProcess([], status)
+                "subprocess.run", return_value=subprocess.CompletedProcess([], status, stdout=b'{"tag":"err","err":"refused"}')
             ) as run:
-                gate = launch_check.gate_book_runs(root, Path("corvid"))
+                gate = launch_check.check_book_examples(root, Path("corvid"))
                 return gate, run
 
     def test_a_runtime_failure_fails_the_check_and_names_the_example(self):
@@ -27,6 +27,10 @@ class BookRuns(unittest.TestCase):
         self.assertFalse(gate.passed)
         self.assertIn("chapter.md:2", gate.detail)
         self.assertNotIn("OPENAI_API_KEY", run.call_args.kwargs["env"])
+
+    def test_a_refused_file_read_is_a_failure_even_with_exit_zero(self):
+        gate, _ = self.check('```corvid\nagent main() -> Result<String, String>:\n    file = io_read_text("note.txt")?\n    return Ok(file.contents)\n```\n', 0)
+        self.assertIn("did not return the note", gate.detail)
 
     def test_a_fragment_is_not_a_program(self):
         gate, run = self.check("```corvid-fragment\nagent main()\n```\n", 0)

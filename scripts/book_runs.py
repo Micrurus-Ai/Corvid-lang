@@ -1,4 +1,5 @@
 """Run standalone book examples in disposable projects, without provider credentials."""
+import json
 import os
 import re
 import subprocess
@@ -102,6 +103,7 @@ def run_example(cli, body, chapter):
             result = subprocess.run([cli, *args], timeout=45, capture_output=True, **options)
             if result.returncode:
                 raise ValueError(f"{args[0]} exited with {result.returncode}")
+            return result.stdout
 
         if "tool refund(" in body:
             body += REFUND
@@ -116,7 +118,10 @@ def run_example(cli, body, chapter):
             if len(traces) != 1:
                 raise ValueError("could not record the example trace")
             traces[0].rename(root / "traces/golden.trace")
-        (root / "note.txt").write_text("A local note.", encoding="utf-8")
+        reads_note = 'io_read_text("note.txt")' in body
+        if reads_note:
+            (root / "corvid.toml").write_text('[io]\nroot = "."\n', encoding="utf-8")
+            (root / "note.txt").write_text("A local note.", encoding="utf-8")
         (root / "main.cor").write_text(body, encoding="utf-8")
         if "database " in body:
             run("migrate", "plan", "main.cor")
@@ -136,6 +141,8 @@ def run_example(cli, body, chapter):
             if "connector " in body:
                 raise ValueError("needs a recorded connector response")
             args = ["example"] if re.search(r"agent main\(\w+: String\)", body) else []
-            run("run", "--target", "interp", "main.cor", *args)
+            output = run("run", "--target", "interp", "main.cor", *args)
+            if reads_note and json.loads(output) != {"ok": "A local note.", "tag": "ok"}:
+                raise ValueError("the file example did not return the note")
         if re.search(r"^server ", body, re.M):
             serve(cli, body, options)
