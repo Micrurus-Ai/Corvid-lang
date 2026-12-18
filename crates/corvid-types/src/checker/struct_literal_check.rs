@@ -157,9 +157,13 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let Some((_, field_tr)) = decl_fields.iter().find(|(n, _)| *n == f.name.name) else {
+                // A misspelt field is offered the declared one it is
+                // nearest, as reading `b.pagse` is offered `pages`.
+                let nearest = crate::errors::nearest_name(&f.name.name, decl_fields.iter().map(|(n, _)| n.as_str()));
+                let suggestion = nearest.map(|nearest| format!("; did you mean `{nearest}`?")).unwrap_or_default();
                 self.errors.push(TypeError::new(
                     invalid(&format!(
-                        "`{}` has no field named `{}`",
+                        "`{}` has no field named `{}`{suggestion}",
                         name.name, f.name.name
                     )),
                     f.span,
