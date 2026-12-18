@@ -16,8 +16,8 @@ use corvid_ast::Span;
 use corvid_ir::{IrTable, IrTableFilter, IrType};
 use corvid_runtime::db::DbValue;
 use corvid_runtime::tables::{
-    column_kind, column_kinds, parse_zoned_time_column_text, untainted, zoned_time_column_text, ColumnKind, DeclaredTable, Row, TableEngine, TableFilter,
-    TableQuery, TableRef,
+    column_kind, compared_value, parse_zoned_time_column_text, refuse_too_many_values, untainted, zoned_time_column_text, ColumnKind, DeclaredFilter, DeclaredTable,
+    QueryOperands, Row, TableEngine, TableFilter, TableQuery, TableRef,
 };
 use corvid_types::{TableOp, Type};
 use std::sync::Arc;
@@ -194,11 +194,7 @@ impl<'ir> Interpreter<'ir> {
             .types_by_id
             .get(&table.def_id)
             .ok_or_else(|| fail(format!("table `{}` has no record type", table.name)))?;
-        let mut operands = operands.into_iter();
-        let mut filter = match filter {
-            Some(filter) => Some(self.table_filter(record, filter, &mut operands).map_err(fail)?),
-            None => None,
-        };
+        let (mut filter, mut operands) = self.table_filter(table, record, filter, operands).map_err(fail)?;
         if let Some(written) = self.written_keys.as_ref().filter(|w| w.table == table.name) {
             let only = self.written_keys_filter(record, table, &written.keys).map_err(fail)?;
             filter = Some(match filter {
@@ -389,11 +385,7 @@ impl<'ir> Interpreter<'ir> {
             .types_by_id
             .get(&table.def_id)
             .ok_or_else(|| fail(format!("table `{}` has no record type", table.name)))?;
-        let mut operands = operands.into_iter();
-        let filter = match filter {
-            Some(filter) => Some(self.table_filter(record, filter, &mut operands).map_err(fail)?),
-            None => None,
-        };
+        let (filter, _) = self.table_filter(table, record, filter, operands).map_err(fail)?;
         let declared = DeclaredTable::from_ir(table, record);
         let target = declared.target(self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
@@ -588,81 +580,37 @@ impl<'ir> Interpreter<'ir> {
         Ok(any.unwrap_or(TableFilter::Const(false)))
     }
 
-    /// A lowered condition with its values converted to column values.
+    /// A lowered condition with its values converted to column values,
+    /// built by the runtime's one builder ([`DeclaredFilter::filter`]),
+    /// and the values the condition did not use, in order.
     fn table_filter(
         &self,
+        table: &IrTable,
         record: &IrType,
-        filter: &IrTableFilter,
-        operands: &mut std::vec::IntoIter<Value>,
-    ) -> Result<TableFilter, String> {
-        let column_type = |column: &str| {
-            record
-                .fields
-                .iter()
-                .find(|f| f.name == column)
-                .map(|f| &f.ty)
-                .ok_or_else(|| format!("table `{}` has no column `{column}`", record.name))
-        };
-        Ok(match filter {
-            IrTableFilter::Const(b) => TableFilter::Const(*b),
-            IrTableFilter::Column(column) => TableFilter::Column(column.clone()),
-            IrTableFilter::And(left, right) => {
-                let left = self.table_filter(record, left, operands)?;
-                TableFilter::And(Box::new(left), Box::new(self.table_filter(record, right, operands)?))
-            }
-            IrTableFilter::Or(left, right) => {
-                let left = self.table_filter(record, left, operands)?;
-                TableFilter::Or(Box::new(left), Box::new(self.table_filter(record, right, operands)?))
-            }
-            IrTableFilter::Not(inner) => TableFilter::Not(Box::new(self.table_filter(record, inner, operands)?)),
-            IrTableFilter::Compare { column, op, .. } => {
-                let value = self.query_value(&next_operand(operands)?, column_type(column)?)?;
-                TableFilter::Compare { column: column.clone(), op: *op, value }
-            }
-            IrTableFilter::Text { column, test, .. } => {
-                let value = self.query_value(&next_operand(operands)?, column_type(column)?)?;
-                TableFilter::Text { column: column.clone(), test: *test, value }
-            }
-            IrTableFilter::InList { column, .. } => {
-                let Value::List(items) = next_operand(operands)? else {
-                    return Err(format!("`contains` on column `{column}` needs a list"));
-                };
-                let items = items.iter_cloned();
-                if items.len() > corvid_runtime::tables::MOST_LIST_VALUES {
-                    return Err(format!(
-                        "`contains` on column `{column}` was given {} values; a query sends at most {} to the database",
-                        items.len(),
-                        corvid_runtime::tables::MOST_LIST_VALUES
-                    ));
-                }
-                let ty = column_type(column)?;
-                let values = items.iter().map(|item| self.query_value(item, ty)).collect::<Result<Vec<_>, _>>()?;
-                TableFilter::In { column: column.clone(), values }
-            }
-            IrTableFilter::InQuery { column, inner } => {
-                let inner_record = *self
-                    .types_by_id
-                    .get(&inner.table.def_id)
-                    .ok_or_else(|| format!("table `{}` has no record type", inner.table.name))?;
-                let [key] = inner.table.keys.as_slice() else {
-                    return Err(format!("`keys` needs table `{}` keyed by one column", inner.table.name));
-                };
-                let filter = match &inner.filter {
-                    Some(condition) => Some(self.table_filter(inner_record, condition, operands)?),
-                    None => None,
-                };
-                TableFilter::InQuery {
-                    column: column.clone(),
-                    inner: Box::new(corvid_runtime::tables::InnerQuery {
-                        table: inner.table.name.clone(),
-                        key: key.clone(),
-                        columns: inner.table.columns.clone(),
-                        kinds: column_kinds(inner_record),
-                        filter,
-                    }),
-                }
-            }
-        })
+        filter: Option<&IrTableFilter>,
+        operands: Vec<Value>,
+    ) -> Result<(Option<TableFilter>, std::vec::IntoIter<Value>), String> {
+        let mut values = ValueOperands { interp: self, values: operands.into_iter() };
+        let Some(filter) = filter else { return Ok((None, values.values)) };
+        let records = |table: &IrTable| self.types_by_id.get(&table.def_id).copied();
+        let declared = DeclaredFilter::from_ir(filter, &records)?;
+        let built = declared.filter(&DeclaredTable::from_ir(table, record), &mut values)?;
+        Ok((Some(built), values.values))
+    }
+
+    /// The declared type of `column` in `table`'s record.
+    fn column_type(&self, table: &DeclaredTable, column: &str) -> Result<&Type, String> {
+        let record = self
+            .types_by_id
+            .values()
+            .find(|ty| ty.name == table.name)
+            .ok_or_else(|| format!("table `{}` has no record type", table.name))?;
+        record
+            .fields
+            .iter()
+            .find(|f| f.name == column)
+            .map(|f| &f.ty)
+            .ok_or_else(|| format!("table `{}` has no column `{column}`", record.name))
     }
 
     /// A value compared with a column, stored the way the column is. A
@@ -670,10 +618,11 @@ impl<'ir> Interpreter<'ir> {
     /// compares the two as numbers, as the agent would.
     fn query_value(&self, value: &Value, column_ty: &Type) -> Result<DbValue, String> {
         let (kind, _) = column_kind(untainted(column_ty));
-        match (kind, value) {
-            (ColumnKind::Integer, Value::Float(f)) => Ok(DbValue::Float(*f)),
-            _ => self.to_column(value, column_ty),
-        }
+        let float = match value {
+            Value::Float(f) => Some(*f),
+            _ => None,
+        };
+        compared_value(kind, float, || self.to_column(value, column_ty))
     }
 
     /// `atomic:` (B09 P7a). The body's table writes commit when it
@@ -1020,6 +969,37 @@ fn exact_value(kind: ColumnKind, text: &str) -> Result<Value, String> {
         ColumnKind::Locale => Value::Locale(Arc::new(corvid_currency::Locale::parse(text).map_err(|e| refused(e.to_string()))?)),
         other => return Err(format!("{other:?} is not a money or time column")),
     })
+}
+
+/// The interpreter's computed values, each converted as its column
+/// stores it, for the runtime's query builder.
+struct ValueOperands<'i, 'ir> {
+    interp: &'i Interpreter<'ir>,
+    values: std::vec::IntoIter<Value>,
+}
+
+impl QueryOperands for ValueOperands<'_, '_> {
+    fn value(&mut self, table: &DeclaredTable, column: &str) -> Result<DbValue, String> {
+        let value = next_operand(&mut self.values)?;
+        self.interp.query_value(&value, self.interp.column_type(table, column)?)
+    }
+
+    fn list(&mut self, table: &DeclaredTable, column: &str) -> Result<Vec<DbValue>, String> {
+        let Value::List(items) = next_operand(&mut self.values)? else {
+            return Err(format!("`contains` on column `{column}` needs a list"));
+        };
+        let items = items.iter_cloned();
+        refuse_too_many_values(column, items.len())?;
+        let ty = self.interp.column_type(table, column)?;
+        items.iter().map(|item| self.interp.query_value(item, ty)).collect()
+    }
+
+    fn count(&mut self) -> Result<i64, String> {
+        match next_operand(&mut self.values)? {
+            Value::Int(n) => Ok(n),
+            other => Err(format!("`take` needs an Int, got {}", other.type_name())),
+        }
+    }
 }
 
 fn next_operand(operands: &mut std::vec::IntoIter<Value>) -> Result<Value, String> {

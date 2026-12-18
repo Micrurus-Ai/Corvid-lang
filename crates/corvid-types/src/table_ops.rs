@@ -349,7 +349,7 @@ pub fn query_column(table: &TableDecl, row: &str, expr: &Expr) -> Option<String>
 }
 
 /// A comparison of a column with a value, written column first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum QueryCompare {
     Eq,
     NotEq,
@@ -385,7 +385,7 @@ impl QueryCompare {
 }
 
 /// A string test on a text column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum QueryTextTest {
     Contains,
     StartsWith,

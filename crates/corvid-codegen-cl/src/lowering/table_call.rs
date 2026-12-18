@@ -1,5 +1,7 @@
 //! A table operation from native code: `Note.get(id)`, `Note.insert(row)`,
-//! `Note.add(text)`, `Note.save(row)` and `Note.delete(row)`.
+//! `Note.add(text)`, `Note.save(row)` and `Note.delete(row)`, and a query
+//! of its rows: `Note.where(n -> n.done == false).order_by(n -> n.due)
+//! .take(10)`.
 //!
 //! Native code does not open the database itself. It encodes each argument
 //! with the public JSON mapping (the key values for `get`, the row for
@@ -7,8 +9,12 @@
 //! to the runtime (`corvid_table_get`, `_insert`, `_add`, `_save`,
 //! `_delete`), which runs it through the same table code the interpreter
 //! uses and decodes the answer into the call's type with the plan embedded
-//! here: the row, `Option<Row>` or `Result<Row, Conflict<Row>>`. The table is named by its number in the declaration the
-//! program registered at start-up (`crate::native_tables`). See
+//! here: the row, `Option<Row>`, `Result<Row, Conflict<Row>>` or
+//! `List<Row>`. The table is named by its number in the declaration the
+//! program registered at start-up (`crate::native_tables`). A query's
+//! condition never runs here: it is the runtime's `DeclaredQuery`, written
+//! as JSON beside the call, and only the values it compares are computed,
+//! in the order `corvid_ir::table_query_operands` gives them. See
 //! `docs/proposals/tables-in-native-code.md`.
 
 use super::*;
@@ -40,22 +46,7 @@ pub(super) fn lower_table_op(
     // database failure stops the program after the call, as a failing
     // call's does.
     let checked = runtime.outage_checked.replace(false);
-    if !runtime.tables_run_here {
-        return Err(CodegenError::not_supported(
-            format!(
-                "`{}.{}` {verb} a table, which this build cannot do, because it registers no tables before its runtime starts; it runs on the interpreter (`corvid run --target interp`, `corvid serve`) and in a built program, server, job runner or library",
-                table.name,
-                op.name(),
-            ),
-            expr.span,
-        ));
-    }
-    let number = *runtime.tables.numbers.get(&table.def_id).ok_or_else(|| {
-        CodegenError::cranelift(
-            format!("table `{}` was not numbered for the runtime; internal compiler error", table.name),
-            expr.span,
-        )
-    })?;
+    let number = table_number(runtime, table, &format!("`{}.{}` {verb} a table", table.name, op.name()), expr.span)?;
 
     // `add` takes the row's values without its numbered key and its
     // revision. The runtime takes them as given, so each is held here
@@ -82,11 +73,87 @@ pub(super) fn lower_table_op(
         _ => Vec::new(),
     };
 
+    let args: Vec<&IrExpr> = args.iter().collect();
+    call_table(builder, entry, number, None, &args, table, &added_fields, expr, checked, current_return_ty, env, func_ids_by_def, module, runtime)
+}
+
+/// `Book.where(...).order_by(...).take(n)`: the query's rows, through
+/// `corvid_table_query`. Aggregates and `nearest` are refused before
+/// lowering, by name (`native_ability.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_table_query(
+    builder: &mut FunctionBuilder,
+    table: &corvid_ir::IrTable,
+    filter: &Option<corvid_ir::IrTableFilter>,
+    order: Option<&str>,
+    descending: bool,
+    take: &Option<Box<IrExpr>>,
+    expr: &IrExpr,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<ClValue, CodegenError> {
+    let checked = runtime.outage_checked.replace(false);
+    let number = table_number(runtime, table, &format!("a query of `{}` reads a table", table.name), expr.span)?;
+    let records = |table: &corvid_ir::IrTable| runtime.ir_types.get(&table.def_id);
+    let declared = corvid_runtime::tables::DeclaredQuery::from_ir(filter.as_ref(), order, descending, take.is_some(), &records)
+        .map_err(|why| CodegenError::cranelift(format!("{why}; internal compiler error"), expr.span))?;
+    let declared = serde_json::to_string(&declared).expect("a declared query is written as JSON");
+    let query = super::expr::lower_string_literal(builder, module, runtime, &declared, expr.span)?;
+    let operands = corvid_ir::table_query_operands(filter, &None, take);
+    call_table(builder, runtime.table_query, number, Some(query), &operands, table, &[], expr, checked, current_return_ty, env, func_ids_by_def, module, runtime)
+}
+
+/// The table's number for the runtime, or the refusal for a build that
+/// registers no tables. `what` says what the call does, for the refusal.
+fn table_number(runtime: &RuntimeFuncs, table: &corvid_ir::IrTable, what: &str, span: Span) -> Result<i64, CodegenError> {
+    if !runtime.tables_run_here {
+        return Err(CodegenError::not_supported(
+            format!(
+                "{what}, which this build cannot do, because it registers no tables before its runtime starts; it runs on the interpreter (`corvid run --target interp`, `corvid serve`) and in a built program, server, job runner or library",
+            ),
+            span,
+        ));
+    }
+    runtime.tables.numbers.get(&table.def_id).copied().ok_or_else(|| {
+        CodegenError::cranelift(format!("table `{}` was not numbered for the runtime; internal compiler error", table.name), span)
+    })
+}
+
+/// Call a table entry point: `entry(table, [leading], texts, count, plan,
+/// plan_len, typeinfos, payload)`, each of `args` encoded as public JSON
+/// text, and the answer decoded into `expr`'s type. `added_fields` holds
+/// `add`'s fields, each value held against its rule before the call.
+#[allow(clippy::too_many_arguments)]
+fn call_table(
+    builder: &mut FunctionBuilder,
+    entry: FuncId,
+    number: i64,
+    leading: Option<ClValue>,
+    args: &[&IrExpr],
+    table: &corvid_ir::IrTable,
+    added_fields: &[&corvid_ir::IrField],
+    expr: &IrExpr,
+    checked: bool,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<ClValue, CodegenError> {
     // Each argument as public JSON text, in the call's order. A computed
     // value lives until the call returns.
     let outer_temporaries = runtime.return_temporaries.borrow().len();
     let mut encoded = Vec::with_capacity(args.len());
     for (index, arg) in args.iter().enumerate() {
+        // A bare `None` (`b.due == None`) has no element type to encode
+        // by, and its public JSON is `null` whatever the type.
+        if matches!(arg.kind, IrExprKind::OptionNone) {
+            encoded.push(super::expr::lower_string_literal(builder, module, runtime, "null", arg.span)?);
+            continue;
+        }
         let (value, borrowed) = lower_container_maybe_borrowed(
             builder, arg, current_return_ty, env, func_ids_by_def, module, runtime,
         )?;
@@ -121,9 +188,10 @@ pub(super) fn lower_table_op(
     let payload = builder.ins().stack_addr(I64, payload_slot, 0);
 
     let call_ref = module.declare_func_in_func(entry, builder.func);
-    builder
-        .ins()
-        .call(call_ref, &[table_number, args_ptr, arg_count, plan, plan_len, typeinfos, payload]);
+    let mut call_args = vec![table_number];
+    call_args.extend(leading);
+    call_args.extend([args_ptr, arg_count, plan, plan_len, typeinfos, payload]);
+    builder.ins().call(call_ref, &call_args);
 
     for text in encoded {
         emit_release(builder, module, runtime, text);

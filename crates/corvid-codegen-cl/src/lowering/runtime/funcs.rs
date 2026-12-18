@@ -455,6 +455,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub table_add: FuncId,
     pub table_save: FuncId,
     pub table_delete: FuncId,
+    /// `corvid_table_query(table, query, args, arg_count, plan, plan_len,
+    /// typeinfos, payload) -> tag`: a query's rows, `query` the
+    /// `DeclaredQuery` the compiler wrote.
+    pub table_query: FuncId,
     /// `corvid_atomic_begin(database)`, `corvid_atomic_commit()` and
     /// `corvid_atomic_rollback()`: an `atomic:` block's transaction, which
     /// the runtime holds for the table calls the block makes.
