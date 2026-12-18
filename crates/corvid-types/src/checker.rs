@@ -37,8 +37,10 @@ pub struct Checked {
     pub stream_views: HashMap<Span, String>,
     /// The record each blank form, `form_for(target, label)`, draws its
     /// controls from, keyed by the callee's span: the one resolution of
-    /// the target, which lowering reads and never repeats.
-    pub blank_forms: HashMap<Span, DefId>,
+    /// the target, which lowering reads and never repeats. A record of
+    /// this module or one imported from another, as the checker named it;
+    /// lowering finds it in the merged program.
+    pub blank_forms: HashMap<Span, Type>,
     /// The calc each `where <calc>` refinement runs, keyed by where the
     /// calc's name is written: resolved once, here, and read by lowering.
     pub calc_rules: HashMap<Span, DefId>,
@@ -529,7 +531,7 @@ struct Checker<'a> {
     /// retires a family at once.
     inside_retired: bool,
     stream_views: HashMap<Span, String>,
-    blank_forms: HashMap<Span, DefId>,
+    blank_forms: HashMap<Span, Type>,
     calc_rules: HashMap<Span, DefId>,
     imported_calls: HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7): every value-expression

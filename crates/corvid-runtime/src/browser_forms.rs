@@ -276,8 +276,15 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
         Type::Int => Kind::Int,
         Type::Float => Kind::Float,
         Type::Bool => Kind::Truth,
-        // A type of plain variants: one option per variant, by name.
-        Type::Struct(id) => {
+        // A type of plain variants: one option per variant, by name. One
+        // imported from another module is found by its id in the merged
+        // program, as a record of this module is.
+        Type::Struct(_) | Type::ImportedStruct(_) => {
+            let id = match ty {
+                Type::ImportedStruct(record) => &record.def_id,
+                Type::Struct(id) => id,
+                _ => unreachable!(),
+            };
             let declared = types.get(id).filter(|declared| !declared.variants.is_empty()).ok_or_else(invalid)?;
             Kind::Choice(declared.variants.iter().map(|variant| variant.name.clone()).collect())
         }
