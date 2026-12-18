@@ -900,30 +900,49 @@ async fn a_streamed_ensemble_votes_before_the_loop_reads_it_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the winning answer");
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers ask and vote alike");
 
-    // A stream of typed items with an ensemble runs on the interpreter
-    // (#862) and is refused by name in native code until native code runs
-    // it too (#924). When it does, this compares the two tiers' answers and
-    // votes, as the untyped stream above does.
-    let typed = "type Step:\n    text: String\n\nmodel a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nprompt plan(goal: String) -> Stream<Step>:\n    ensemble [a, b] vote majority\n    \"\"\"Plan {goal}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for step in plan(\"a trip\"):\n        out = out + step.text\n    return out\n";
+    // A stream of typed items with an ensemble: each member's whole answer
+    // is the list of items, the vote picks the list most members gave, and
+    // the loop reads it item by item, on both tiers alike.
+    let typed = "type Step:\n    text: String\n\nmodel a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nmodel c:\n    temperature: 0.9\n\nprompt plan(goal: String) -> Stream<Step>:\n    ensemble [a, b, c] vote majority\n    \"\"\"Plan {goal}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for step in plan(\"a trip\"):\n        out = out + \"[\" + step.text + \"]\"\n    return out\n";
     let dir = tempfile::tempdir().unwrap();
     let source = written(&dir, typed);
     let ir = compile_to_ir_with_config_at_path(typed, &source, None).expect("program compiles");
-    assert!(
-        matches!(corvid_driver::native_ability(&ir), Err(corvid_driver::NotNativeReason::PromptClauseNotNative { ref clause, .. }) if clause.contains("typed items with an `ensemble`")),
-        "a streamed ensemble of typed items is refused by name: {:?}",
-        corvid_driver::native_ability(&ir)
-    );
-    let steps = serde_json::json!({ "items": [{ "text": "pack" }] });
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a streamed ensemble of typed items runs natively");
+    let agreed = serde_json::json!({ "items": [{ "text": "pack" }, { "text": "go" }] });
+    let other = serde_json::json!({ "items": [{ "text": "stay" }] });
+    let traces = tempfile::tempdir().unwrap();
     let runtime = Runtime::builder()
-        .llm(Arc::new(corvid_runtime::MockAdapter::new("a").reply("plan", steps.clone())))
-        .llm(Arc::new(corvid_runtime::MockAdapter::new("b").reply("plan", steps)))
+        .llm(Arc::new(corvid_runtime::MockAdapter::new("a").reply("plan", agreed.clone())))
+        .llm(Arc::new(corvid_runtime::MockAdapter::new("b").reply("plan", other.clone())))
+        .llm(Arc::new(corvid_runtime::MockAdapter::new("c").reply("plan", agreed.clone())))
+        .trace_to(traces.path())
         .build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the interpreter runs a streamed ensemble of typed items");
     let interpreted = match interpreted {
         corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
         plain => plain,
     };
-    assert_eq!(interpreted, corvid_driver::Value::String("pack".into()), "the agreed list, read item by item");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "[pack][go]", "the agreed list, read item by item");
+    let interpreted_record = recorded(runtime.tracer().path());
+    assert_eq!(interpreted_record.0.len(), 1, "one vote: {interpreted_record:#?}");
+
+    let binary = built(&source, typed, &ir);
+    let native_trace = traces.path().join("native-typed.jsonl");
+    let replies = serde_json::json!({ "plan@a": agreed, "plan@b": other, "plan@c": agreed }).to_string();
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", &replies)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the winning list");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers ask and vote alike");
 }
 
 /// A stream of typed items that names its model is answered whole and
