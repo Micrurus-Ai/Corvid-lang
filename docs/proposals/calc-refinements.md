@@ -88,6 +88,17 @@ One design constraint drives this: the places that check a refinement today do i
 
 Each slice is a pull request with its tests. After each one the reference states which tiers enforce a calc refinement and which refuse it.
 
+## Native code, in detail (slice 4, planned 2026-12-18)
+
+A native build must refuse exactly the values the interpreter refuses, with the same words, and must stop a rule that loops or recurses where the interpreter stops it. Otherwise a crafted value would hang a built server that `corvid serve` answers.
+
+- **The rule runs as compiled code.** A rule calc is compiled like any calc. Where a record or variant is built, or a field assigned, the code calls it on the value and, when it answers `false`, stops with the interpreter's `RuleRefused` sentence: `` `Order.sku`: Use the format SKU-123456 (this value is "x", which `valid_sku` refuses) ``, or `` `Order.sku` must satisfy `valid_sku`, and this value does not: "x" `` without a message. The value is shown as its public JSON, as the interpreter shows it.
+- **The same budget, counted the same way.** The interpreter gives a rule 1,000,000 steps, one per expression it evaluates, and 16 nested calls. Native code counts the same: every function reachable from a rule calc is compiled with a step counted at each expression the interpreter would evaluate, and a depth counted at each call, against a budget the runtime opens when a rule starts and closes when it ends. Outside a rule the count is not spent, so a calc called from ordinary code runs as fast as before. A rule that runs out stops with the interpreter's sentence: `` `Order.sku`: the rule `valid_sku` did not finish for this value: it needs more than 1000000 steps, or nests more than 16 calls ``.
+- **Decoding.** The decode plan names each calc-refined field's rule by its position in a table of compiled rules the program carries. The runtime's typed decoder calls the compiled rule on each decoded value, inside the same budget, and a refusal is the same `400` entry the interpreter's walk gives: `path`, `message`, `found`, `rule`.
+- **Alternatives.** Running the calc through an interpreter inside the built program would carry the interpreter into every native binary, which a built program does not do. Counting time instead of steps would make the answer depend on the machine. Leaving the budget out would let one request hang a built server.
+
+Steps, each its own pull request: (a) construction and assignment, with the budget, and a parity test over slice 1's cases; (b) decoding, with the parity test over slice 2's cases; then the native refusal goes.
+
 ## Composition with the guarantees
 
 - **Effects and cost.** A rule calc has none.
