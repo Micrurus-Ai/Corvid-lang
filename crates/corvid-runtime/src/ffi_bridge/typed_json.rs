@@ -143,6 +143,19 @@ pub(crate) unsafe fn native_value_to_json(value: i64, plan: *const u8, plan_len:
     corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
 }
 
+/// [`native_value_to_json`], with each `Secret` written as the redaction
+/// marker, as the interpreter shows a value in an error: for a sentence a
+/// person reads, which must never hold a secret's text.
+///
+/// # Safety
+/// As for [`native_value_to_json`].
+pub(crate) unsafe fn native_value_to_shown_json(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<J, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Recorded) };
+    corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
+}
+
 /// [`native_value_from_json_checked`] keeping the decoder's whole error,
 /// with the place in `json` it refused: a built server's route runner words
 /// a refused request field from it as `corvid serve` does (native route

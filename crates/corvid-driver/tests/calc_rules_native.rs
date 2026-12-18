@@ -67,6 +67,15 @@ async fn both_ways(main: &str) -> (Result<String, String>, (bool, String, String
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("main.cor");
     std::fs::write(&path, &source).expect("write");
+    // The standard library, for a program that imports it.
+    let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    std::fs::create_dir(dir.path().join("std")).expect("std dir");
+    for entry in std::fs::read_dir(&std_dir).expect("std") {
+        let entry = entry.expect("std entry");
+        if entry.file_type().expect("type").is_file() {
+            std::fs::copy(entry.path(), dir.path().join("std").join(entry.file_name())).expect("copy std");
+        }
+    }
     let ir = compile_to_ir_with_config_at_path(&source, &path, None).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
     let interpreted = {
         let ir = ir.clone();
@@ -193,4 +202,28 @@ async fn a_rule_nests_sixteen_calls_on_both() {
         "`Tree.depth`: the rule `nests` did not finish for this value: it needs more than 1000000 steps, or nests more than 16 calls",
     )
     .await;
+}
+
+/// A refused value that holds a `Secret` shows it as `<redacted>` on
+/// both: a refusal is read by a person, and never holds a secret's text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_value_never_shows_a_secret() {
+    let main = "\
+import \"./std/crypto\" use random_token
+
+type Login:
+    user: String
+    key: Secret
+
+calc named(login: Login) -> Bool:
+    return login.user.length() > 0
+
+type Session:
+    login: Login where named
+
+agent main() -> String:
+    held = Session(Login(given(\"\"), random_token(16)))
+    return \"built\"
+";
+    both_stop(main, "`Session.login` must satisfy `named`, and this value does not: {\"key\":\"<redacted>\",\"user\":\"\"}").await;
 }

@@ -6,7 +6,8 @@
 //! calls [`corvid_rule_refused`] with the sentence around the value, which
 //! the compiler takes from the one place the interpreter takes it
 //! ([`corvid_ast::CalcRule::refusal`]), and the value's own type plan. The
-//! value is shown as its public JSON, as the interpreter shows it.
+//! value is shown as its public JSON, as the interpreter shows it, with
+//! every `Secret` in it written as `<redacted>`.
 
 use std::ffi::c_void;
 
@@ -30,7 +31,7 @@ pub unsafe extern "C" fn corvid_rule_refused(
     before: CorvidString,
     after: CorvidString,
 ) {
-    let shown = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
+    let shown = unsafe { super::typed_json::native_value_to_shown_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|error| super::native_scalar::runtime_trap(&format!("internal compiler error: a refused value does not read: {error}")))
         .to_string();
     let sentence = unsafe { format!("{}{shown}{}", borrow_corvid_string(&before), borrow_corvid_string(&after)) };
