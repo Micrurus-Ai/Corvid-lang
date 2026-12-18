@@ -810,6 +810,17 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
                 eprintln!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
             }
+            // A page that moves the browser on is a redirect to a program
+            // too: `303` and where to, with the page still its body, by the
+            // rule `corvid serve` follows.
+            if let Some(destination) = crate::moved_on::destination(&document) {
+                send_answer(crate::sign_in::answers::SignInAnswer {
+                    status: 303,
+                    location: Some(destination),
+                    set_cookies: Vec::new(),
+                    body: crate::sign_in::answers::SignInBody::Html(document),
+                });
+            }
             document
         }
         (_, answer) => answer.to_string(),
@@ -821,7 +832,11 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
 /// Print an answer envelope whose body is plain text, and end the run with
 /// [`ANSWER_EXIT`].
 fn answer_text(status: u16, text: String) -> ! {
-    let answer = crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Text(text.into()) };
+    send_answer(crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Text(text.into()) })
+}
+
+/// Print an answer envelope, and end the run with [`ANSWER_EXIT`].
+fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());

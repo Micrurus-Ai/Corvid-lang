@@ -99,6 +99,9 @@ pub(super) fn render_axum_server_source(
     let declares_favicon = routes
         .iter()
         .any(|route| route.method.eq_ignore_ascii_case("GET") && route.path == corvid_runtime::page_icon::FAVICON_PATH);
+    // The `GET` addresses the program answers itself, which a fixed script
+    // that yields to a route leaves to it.
+    let routes_declared: Vec<(String, String)> = routes.iter().map(|route| (route.method.clone(), route.path.clone())).collect();
     // The routes the handler, a route runner, serves, by the position it
     // reads. None: the handler is the
     // program's entry, run for every GET, as before routes ran natively.
@@ -132,6 +135,19 @@ pub(super) fn render_axum_server_source(
     let icon_path = format!("{:?}", corvid_runtime::page_icon::ICON_PATH);
     let icon_svg = format!("{:?}", corvid_runtime::page_icon::ICON_SVG);
     let icon_type = format!("{:?}", corvid_runtime::page_icon::ICON_TYPE);
+    // The fixed scripts a page loads (`corvid_runtime::page_scripts`): the
+    // list, and the bytes, `corvid serve` sends, each at its own address.
+    let fixed_scripts = corvid_runtime::page_scripts::served_by(|path| {
+        routes_declared.iter().any(|(method, route_path)| method.eq_ignore_ascii_case("GET") && route_path == path)
+    });
+    let fixed_script_routes: String = fixed_scripts
+        .iter()
+        .map(|script| format!(
+            "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {:?}).into_response() }}))",
+            script.path(),
+            script.body
+        ))
+        .collect();
     let favicon_route = if declares_favicon {
         String::new()
     } else {
@@ -322,7 +338,7 @@ async fn main() -> std::io::Result<()> {{
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
         .route(ICON_PATH, get(page_icon))
-        .route(FORMS_SCRIPT_PATH, get(forms_script)){favicon_route}
+        .route(FORMS_SCRIPT_PATH, get(forms_script)){fixed_script_routes}{favicon_route}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -1283,6 +1299,7 @@ enum SignInEnvelopeBody {{
     Empty,
     Text(String),
     Json(serde_json::Value),
+    Html(String),
 }}
 
 /// The person's activity feed `path` names: the list, or one entry by id,
@@ -1347,6 +1364,7 @@ fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: Stri
         SignInEnvelopeBody::Empty => status.into_response(),
         SignInEnvelopeBody::Text(text) => (status, text).into_response(),
         SignInEnvelopeBody::Json(value) => (status, axum::Json(value)).into_response(),
+        SignInEnvelopeBody::Html(page) => (status, axum::response::Html(page)).into_response(),
     }};
     let headers = response.headers_mut();
     if let Some(location) = envelope.location.and_then(|location| HeaderValue::from_str(&location).ok()) {{
