@@ -39,7 +39,10 @@ pub enum TypeErrorKind {
         got: usize,
     },
 
-    /// An argument's type doesn't match the parameter's declared type.
+    /// The two values of `a if condition else b` do not agree.
+    ConditionalSides { then_type: String, else_type: String },
+
+    /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
         expected: String,
         got: String,
@@ -902,7 +905,7 @@ impl TypeErrorKind {
             Self::ImpossibleConflictCase { .. } => "E0210",
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
-            Self::TypeMismatch { .. } => "E0208",
+            Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1113,6 +1116,9 @@ impl TypeErrorKind {
                 got,
             } => {
                 format!("wrong number of arguments to `{callee}`: expected {expected}, got {got}")
+            }
+            Self::ConditionalSides { then_type, else_type } => {
+                format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
             }
             Self::TypeMismatch {
                 expected,
@@ -1812,6 +1818,9 @@ impl TypeErrorKind {
                 "`{callee}` takes {expected} argument{}",
                 if *expected == 1 { "" } else { "s" }
             )),
+            Self::ConditionalSides { .. } => Some(
+                "give both sides the same type, converting one value if needed".into(),
+            ),
             Self::TypeMismatch { expected, got, .. } => Some(match (expected.as_str(), got.as_str()) {
                 ("Decimal", "Int") => "convert with `.to_decimal()`, which is exact".into(),
                 ("Decimal", "Float") => "convert with `.to_decimal()`, which keeps the digits the Float shows, or declare the value as a `Decimal` from the start".into(),

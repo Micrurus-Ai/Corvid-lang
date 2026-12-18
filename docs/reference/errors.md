@@ -66,7 +66,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0205` | `TypeErrorKind::TypeAsValue` | A type name used where a value was expected. E.g. `x = String` or `greet(Int)`. |
 | `E0206` | `TypeErrorKind::BareFunctionReference` | A tool or agent referenced without `()`. E.g. `x = get_order` instead of `x = get_order(id)`. |
 | `E0207` | `TypeErrorKind::ReturnTypeMismatch` | The return type declared doesn't match what the body returns. |
-| `E0208` | `TypeErrorKind::TypeMismatch` | An argument's type doesn't match the parameter's declared type. |
+| `E0208` | `TypeErrorKind::TypeMismatch` | A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types. |
 | `E0209` | `TypeErrorKind::UngroundedReturn` | An agent returns `Grounded<T>` but the compiler cannot prove a provenance path from a `data: grounded` source feeds into the return value. |
 | `E0210` | `TypeErrorKind::ImpossibleConflictCase` | A pattern names a conflict case the matched value can never be: `Err(Changed(_))` on an `insert`, which only returns `Taken`. |
 | `E0211` | `TypeErrorKind::InvalidAssignTarget` | The target of a place assignment (`x.field = v`, `xs[i] = v`, compound `+=`) is not assignable — e.g. its root is not a local variable. |
