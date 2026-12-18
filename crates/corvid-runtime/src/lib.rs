@@ -110,6 +110,7 @@ pub mod held_upload;
 pub mod process_lock;
 pub mod approval_decider;
 pub mod approval_decision;
+pub mod approval_decisions;
 pub mod granted_approval;
 pub mod approved_results;
 pub mod private_file;
