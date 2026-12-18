@@ -79,6 +79,11 @@ enum Total {
 }
 
 impl DeclaredAggregate {
+    /// The stage the IR holds.
+    pub fn from_ir(aggregate: &corvid_ir::IrQueryAggregate) -> Self {
+        Self { op: aggregate.op, column: aggregate.column.clone(), key: aggregate.key.as_ref().map(|(key, _)| key.clone()) }
+    }
+
     fn name(&self) -> &'static str {
         self.op.name()
     }

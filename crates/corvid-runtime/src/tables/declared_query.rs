@@ -28,6 +28,10 @@ pub struct DeclaredQuery {
     pub descending: bool,
     /// Whether the chain ends in `take(n)`, whose count is the last value.
     pub take: bool,
+    /// The aggregate stage that ends the chain, if any: then the query
+    /// answers that one value, and `order` and `take` do not apply.
+    #[serde(default)]
+    pub aggregate: Option<super::DeclaredAggregate>,
 }
 
 /// A `where` condition whose compared values are holes, filled in order.
@@ -90,6 +94,7 @@ impl DeclaredQuery {
         order: Option<&str>,
         descending: bool,
         take: bool,
+        aggregate: Option<&corvid_ir::IrQueryAggregate>,
         records: &dyn Fn(&IrTable) -> Option<&'a IrType>,
     ) -> Result<Self, String> {
         Ok(Self {
@@ -97,6 +102,7 @@ impl DeclaredQuery {
             order: order.map(str::to_string),
             descending,
             take,
+            aggregate: aggregate.map(super::DeclaredAggregate::from_ir),
         })
     }
 
@@ -254,6 +260,7 @@ mod tests {
             order: Some("copies".into()),
             descending: true,
             take: true,
+            aggregate: None,
         };
         let written = serde_json::to_string(&declared).unwrap();
         assert_eq!(serde_json::from_str::<DeclaredQuery>(&written).unwrap(), declared);

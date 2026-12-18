@@ -12,8 +12,9 @@
 //! tiers, and each operation is recorded and replayed under the same name,
 //! `table:<Table>.<op>`.
 //!
-//! Built so far: registration, `get`, the four writes, and a query's rows
-//! (`where`, `order_by`, `take`). Aggregates follow, in the same shape.
+//! Built so far: registration, `get`, the four writes, a query's rows
+//! (`where`, `order_by`, `take`) and its aggregate stage, answered by the
+//! runtime's one implementation ([`Runtime::answer_aggregate`]).
 //! A query's condition crosses as a [`DeclaredQuery`] the compiler wrote,
 //! filled by the runtime's one builder, as the interpreter's is.
 //!
@@ -41,8 +42,8 @@ use crate::db::DbValue;
 use crate::errors::RuntimeError;
 use crate::change_log::ChangeKind;
 use crate::tables::{
-    column_from_json, compared_value, json_from_row, refuse_too_many_values, row_from_json, ColumnKind, DeclaredDatabase, DeclaredQuery, DeclaredTable, QueryOperands,
-    TableTransaction, WriteConflict,
+    column_from_json, compared_value, json_from_row, refuse_too_many_values, row_from_json, AggregateAnswer, AggregateFailure, ColumnKind, DeclaredDatabase,
+    DeclaredQuery, DeclaredTable, QueryOperands, TableTransaction, WriteConflict,
 };
 use crate::Runtime;
 
@@ -182,11 +183,31 @@ impl QueryOperands for JsonOperands {
 /// `Book.where(...).order_by(...).take(n)` as public JSON: the rows, in
 /// the query's order. The query is the runtime's own, so it is recorded
 /// and replayed as the interpreter's is.
-async fn answer_query(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, query: &DeclaredQuery, operands: Vec<J>) -> Result<J, RuntimeError> {
-    let query = query.query(table, &mut JsonOperands(operands.into_iter())).map_err(RuntimeError::Other)?;
-    let target = table.target(transaction).map_err(RuntimeError::Other)?;
-    let rows = runtime.table_query(&target, &query).await?;
-    rows.into_iter().map(|row| json_from_row(table, row)).collect::<Result<Vec<_>, _>>().map(J::Array).map_err(RuntimeError::Other)
+async fn answer_query(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, query: &DeclaredQuery, operands: Vec<J>) -> Result<J, AggregateFailure> {
+    let other = AggregateFailure::Other;
+    let declared = query;
+    let query = declared.query(table, &mut JsonOperands(operands.into_iter())).map_err(other)?;
+    let target = table.target(transaction).map_err(other)?;
+    let Some(aggregate) = &declared.aggregate else {
+        let rows = runtime.table_query(&target, &query).await?;
+        return rows.into_iter().map(|row| json_from_row(table, row)).collect::<Result<Vec<_>, _>>().map(J::Array).map_err(other);
+    };
+    // An aggregate reads the rows the condition keeps, as on the
+    // interpreter; the answer is the stage's type in its public form.
+    Ok(match runtime.answer_aggregate(table, &target, query.filter, aggregate).await? {
+        AggregateAnswer::Value(json) => json,
+        AggregateAnswer::Entries(entries) => J::Array(entries.into_iter().map(|(key, value)| J::Array(vec![key, value])).collect()),
+        AggregateAnswer::Rows(rows) => {
+            let key = aggregate.column.as_deref().ok_or_else(|| other(format!("`{}` names no column", aggregate.op.name())))?;
+            let mut entries = Vec::with_capacity(rows.len());
+            for row in rows {
+                let row = json_from_row(table, row).map_err(other)?;
+                let held = row.get(key).cloned().ok_or_else(|| other(format!("a `{}` row has no `{key}`", table.name)))?;
+                entries.push(J::Array(vec![held, row]));
+            }
+            J::Array(entries)
+        }
+    })
 }
 
 /// The four writes, as the code generator names them.
@@ -501,14 +522,31 @@ pub unsafe extern "C" fn corvid_table_query(
     let task_runtime = runtime.clone();
     let task_table = declared.clone();
     let transaction = super::atomic_exports::open_transaction();
+    // The deadline's own failure is the database's, as for every table call.
     let answer = super::outage::within_deadline(&state.tokio_handle(), async move {
-        answer_query(&task_runtime, &task_table, transaction.as_deref(), &query, operands).await
-    });
+        Ok(answer_query(&task_runtime, &task_table, transaction.as_deref(), &query, operands).await)
+    })
+    .unwrap_or_else(|err| Err(AggregateFailure::Database(err)));
     let answer = match answer {
         Ok(answer) => answer,
-        Err(err) => {
+        // A database that fails is an outage, as for every table call.
+        Err(AggregateFailure::Database(err)) => {
             super::panic_if_replay_runtime_error(&format!("corvid: `{call}`"), &err);
             super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
+            unsafe { payload.write(0) };
+            return 0;
+        }
+        // A total past its type's range stops the run, as `+` does, with
+        // the interpreter's words.
+        Err(AggregateFailure::Arithmetic(message)) => {
+            if !super::outage::hold_runtime_error(&message) {
+                super::native_scalar::runtime_trap(&message);
+            }
+            unsafe { payload.write(0) };
+            return 0;
+        }
+        Err(AggregateFailure::Other(message)) => {
+            super::outage::fail(format!("corvid: `{call}`: {message}"), None);
             unsafe { payload.write(0) };
             return 0;
         }
@@ -682,14 +720,15 @@ mod tests {
             order: Some("title".into()),
             descending: true,
             take: true,
+            aggregate: None,
         };
         let rows = answer_query(&runtime, &table, None, &query, vec![serde_json::json!(3.5), serde_json::json!(5)]).await.unwrap();
         let titles: Vec<&str> = rows.as_array().unwrap().iter().map(|row| row["title"].as_str().unwrap()).collect();
         assert_eq!(titles, ["Emma", "Dune"]);
         let limited = answer_query(&runtime, &table, None, &query, vec![serde_json::json!(3.5), serde_json::json!(1)]).await.unwrap();
         assert_eq!(limited.as_array().map(Vec::len), Some(1));
-        let short = answer_query(&runtime, &table, None, &query, vec![serde_json::json!(3.5)]).await.unwrap_err().to_string();
-        assert!(short.contains("missing a value"), "{short}");
+        let short = answer_query(&runtime, &table, None, &query, vec![serde_json::json!(3.5)]).await.unwrap_err();
+        assert!(matches!(&short, AggregateFailure::Other(message) if message.contains("missing a value")), "{short:?}");
     }
 
     /// A table that numbers its rows, for `add`.

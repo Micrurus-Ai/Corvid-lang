@@ -390,11 +390,7 @@ impl<'ir> Interpreter<'ir> {
         self.check_embedding_models(record, &target).await.map_err(fail)?;
         // The stage is answered by the runtime, the one implementation a
         // built program answers with too.
-        let stage = DeclaredAggregate {
-            op: aggregate.op,
-            column: aggregate.column.clone(),
-            key: aggregate.key.as_ref().map(|(key, _)| key.clone()),
-        };
+        let stage = DeclaredAggregate::from_ir(aggregate);
         let answer = self.runtime.answer_aggregate(&declared, &target, filter, &stage).await.map_err(|failure| match failure {
             AggregateFailure::Database(e) => InterpError::new(InterpErrorKind::Runtime(e), span),
             AggregateFailure::Arithmetic(message) => InterpError::new(InterpErrorKind::Arithmetic(message), span),
