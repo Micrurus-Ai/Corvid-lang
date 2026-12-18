@@ -204,14 +204,26 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             Type::List(element) => match json {
                 J::Array(items) => {
                     let mut out = Vec::with_capacity(items.len());
+                    // Refusals so far. Without `every` the first one ends the decode.
+                    let mut refused = Refused::default();
                     for (index, item) in items.iter().enumerate() {
+                        if refused.full() {
+                            break;
+                        }
                         let mark = path.len();
                         path.push_str(&format!("[{index}]"));
-                        match self.decode(item, element, path) {
-                            Ok(value) => out.push(value),
-                            Err(error) => return Err(self.discard_all(out, error)),
-                        }
+                        let outcome = self.decode(item, element, path);
                         path.truncate(mark);
+                        match outcome {
+                            Ok(value) => out.push(value),
+                            Err(error) if !self.every => return Err(self.discard_all(out, error)),
+                            Err(error) => refused.take(error),
+                        }
+                    }
+                    // The whole list is refused if any item is, so what was
+                    // built for the others goes back to the builder.
+                    if let Some(error) = refused.into_error() {
+                        return Err(self.discard_all(out, error));
                     }
                     Ok(self.builder.list(expected, out))
                 }
@@ -299,58 +311,100 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         path: &mut String,
     ) -> Result<B::Value, JsonDecodeError> {
         let mut entries: Vec<(B::Value, B::Value)> = Vec::new();
+        // Refusals so far. Without `every` the first one ends the decode.
+        let mut refused = Refused::default();
         match (key, json) {
             (Type::String, J::Object(object)) => {
                 for (name, raw) in object {
+                    if refused.full() {
+                        break;
+                    }
                     let mark = path.len();
                     push_key(path, name);
-                    match self.decode(raw, item, path) {
+                    let outcome = self.decode(raw, item, path);
+                    path.truncate(mark);
+                    match outcome {
                         Ok(value) => {
                             let key = self.builder.string(name);
                             entries.push((key, value));
                         }
-                        Err(error) => return Err(self.discard_entries(entries, error)),
+                        Err(error) if !self.every => return Err(self.discard_entries(entries, error)),
+                        Err(error) => refused.take(error),
                     }
-                    path.truncate(mark);
                 }
             }
             (_, J::Array(pairs)) if !matches!(key, Type::String) => {
                 for (index, pair) in pairs.iter().enumerate() {
+                    if refused.full() {
+                        break;
+                    }
                     let mark = path.len();
                     path.push_str(&format!("[{index}]"));
-                    let J::Array(kv) = pair else {
-                        let error = mismatch(path, "a [key, value] pair", pair);
-                        return Err(self.discard_entries(entries, error));
-                    };
-                    if kv.len() != 2 {
-                        let error = JsonDecodeError::new(
-                            path,
-                            "a [key, value] pair",
-                            format!("an array of length {}", kv.len()),
-                        );
-                        return Err(self.discard_entries(entries, error));
+                    let outcome = self.decode_pair(pair, key, item, path);
+                    path.truncate(mark);
+                    match outcome {
+                        Ok(entry) => entries.push(entry),
+                        Err(error) if !self.every => return Err(self.discard_entries(entries, error)),
+                        Err(error) => refused.take(error),
                     }
-                    path.push_str("[0]");
-                    let decoded_key = match self.decode(&kv[0], key, path) {
-                        Ok(value) => value,
-                        Err(error) => return Err(self.discard_entries(entries, error)),
-                    };
-                    path.truncate(mark);
-                    path.push_str(&format!("[{index}][1]"));
-                    let decoded_item = match self.decode(&kv[1], item, path) {
-                        Ok(value) => value,
-                        Err(error) => {
-                            self.builder.discard(decoded_key);
-                            return Err(self.discard_entries(entries, error));
-                        }
-                    };
-                    path.truncate(mark);
-                    entries.push((decoded_key, decoded_item));
                 }
             }
             (_, other) => return Err(mismatch(path, &self.type_name(expected), other)),
         }
+        // The whole map is refused if any entry is, so what was built for
+        // the others goes back to the builder.
+        if let Some(error) = refused.into_error() {
+            return Err(self.discard_entries(entries, error));
+        }
         Ok(self.builder.map(expected, entries))
+    }
+
+    /// One `[key, value]` pair of a map whose keys are not text, at `path`
+    /// (which names the pair). A refused key and a refused value are both
+    /// reported when the decode reads on past refusals.
+    fn decode_pair(
+        &mut self,
+        pair: &J,
+        key: &Type,
+        item: &Type,
+        path: &mut String,
+    ) -> Result<(B::Value, B::Value), JsonDecodeError> {
+        let J::Array(kv) = pair else {
+            return Err(mismatch(path, "a [key, value] pair", pair));
+        };
+        if kv.len() != 2 {
+            return Err(JsonDecodeError::new(path, "a [key, value] pair", format!("an array of length {}", kv.len())));
+        }
+        let mark = path.len();
+        path.push_str("[0]");
+        let decoded_key = self.decode(&kv[0], key, path);
+        path.truncate(mark);
+        if let Err(error) = decoded_key {
+            if !self.every {
+                return Err(error);
+            }
+            let mut refused = Refused::default();
+            refused.take(error);
+            path.push_str("[1]");
+            let decoded_item = self.decode(&kv[1], item, path);
+            path.truncate(mark);
+            match decoded_item {
+                Ok(value) => self.builder.discard(value),
+                Err(error) => refused.take(error),
+            }
+            return Err(refused.into_error().expect("the key was refused"));
+        }
+        let decoded_key = decoded_key.expect("an error returned above");
+        path.push_str("[1]");
+        let decoded_item = self.decode(&kv[1], item, path);
+        path.truncate(mark);
+        match decoded_item {
+            Ok(value) => Ok((decoded_key, value)),
+            Err(error) => {
+                self.builder.discard(decoded_key);
+                Err(error)
+            }
+        }
     }
 
     fn decode_result(

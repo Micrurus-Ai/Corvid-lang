@@ -313,6 +313,39 @@ fn nested_refusals_join_and_the_first_refusal_decode_is_unchanged() {
     assert!(builder.live.is_empty());
 }
 
+/// Every refused item of a list, and every refused entry of a map, is
+/// named, not only the first: a form or request with two bad lines is
+/// told about both (readiness 166).
+#[test]
+fn every_refused_item_of_a_list_and_entry_of_a_map_is_named() {
+    let order = json!({
+        "id": 1,
+        "lines": [{ "sku": "A", "quantity": 0 }, { "sku": "B", "quantity": 3 }, { "sku": 9, "quantity": 100 }],
+        "tags": { "a": "one", "b": 2, "c": "three" },
+        "note": null
+    });
+    let (every, builder) = run_every(order.clone(), &ORDER);
+    let every = every.unwrap_err();
+    let paths: Vec<&str> = every.refusals().map(|refused| refused.path.as_str()).collect();
+    assert_eq!(paths, ["lines[0].quantity", "lines[2].sku", "lines[2].quantity", "tags.a", "tags.c"], "{every:?}");
+    assert!(builder.live.is_empty(), "every value built is released: {:?}", builder.live);
+
+    // The decode that stops at the first refusal still stops there.
+    let (first, builder) = run(order, &ORDER);
+    let first = first.unwrap_err();
+    assert_eq!((first.path.as_str(), first.also.len()), ("lines[0].quantity", 0), "{first:?}");
+    assert!(builder.live.is_empty());
+
+    // A map whose keys are not text is read as [key, value] pairs: a bad
+    // key and a bad value in one pair are both named, and so is a later pair.
+    let scores = Type::Map(Box::new(Type::Int), Box::new(Type::Int));
+    let (every, builder) = run_every(json!([["x", "y"], [1, 2], [3, "z"], [4]]), &scores);
+    let every = every.unwrap_err();
+    let paths: Vec<&str> = every.refusals().map(|refused| refused.path.as_str()).collect();
+    assert_eq!(paths, ["[0][0]", "[0][1]", "[2][1]", "[3]"], "{every:?}");
+    assert!(builder.live.is_empty(), "{:?}", builder.live);
+}
+
 /// Past MOST_REFUSED the decode stops reading, and says so.
 #[test]
 fn the_decode_stops_at_the_most_refusals_it_reports() {
