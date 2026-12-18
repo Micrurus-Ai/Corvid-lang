@@ -332,7 +332,7 @@ try {
             $libDir = New-Item -ItemType Directory -Path (Join-Path $stage 'lib')
             # The runtime archive's own profile leaves out LLVM bitcode no link
             # reads (Cargo.toml says why). A tag from before it uses release.
-            $runtimeProfile = if (Select-String -Path Cargo.toml -Pattern '^\[profile\.native-runtime\]' -Quiet) { 'native-runtime' } else { 'release' }
+            $runtimeProfile = if ((Test-Path -LiteralPath Cargo.toml) -and (Select-String -LiteralPath Cargo.toml -Pattern '^\[profile\.native-runtime\]' -Quiet)) { 'native-runtime' } else { 'release' }
             cargo build --locked --profile $runtimeProfile --target $target --target-dir $buildDir -p corvid-native-runtime
             if ($LASTEXITCODE -ne 0) { throw "Corvid runtime build failed" }
             Copy-Item -LiteralPath (Join-Path $buildDir "$target/$runtimeProfile/corvid_native_runtime.lib") -Destination $libDir.FullName
