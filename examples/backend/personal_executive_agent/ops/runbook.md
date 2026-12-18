@@ -297,7 +297,7 @@ start, naming the variable, when `CORVID_OAUTH_GOOGLE_CLIENT_ID` or
 `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` is unset (see
 `crates/corvid-cli/src/serve_auth/context.rs`), and refuses with `E5205
 Connector mode not selected` when `--mode` is missing (see
-`check_connector_startup` in `crates/corvid-cli/src/serve_cmd.rs`). The eval prints
+`check_connector_startup` in `crates/corvid-driver/src/connector_startup.rs`). The eval prints
 `1 passed, 0 failed` (tested in `crates/corvid-cli/tests/reference_apps.rs`).
 
 Expected: `GET /schema` returns
@@ -471,7 +471,7 @@ and the app's `src/`, plus whichever of `corvid.toml`, `tools.py`,
    `corvid serve` opens the approval queue and activity store, then checks
    the connector mode, and refuses with `E5205` before it binds the
    listener if none is named (see `check_connector_startup` in
-   `crates/corvid-cli/src/serve_cmd.rs`). It then opens the held-request
+   `crates/corvid-driver/src/connector_startup.rs`). It then opens the held-request
    store; with a data directory it refuses to start if an approval-gated
    route or action has a parameter that cannot be stored faithfully (a
    `Secret` or an upload), naming it. This app has none (see
@@ -1208,7 +1208,7 @@ POST /__approvals/<id>/deny    # deny and discard it
 The reviewer must be signed in with the `approvals.decide` permission (the
 identity block's `reviewer` role), in the approval's tenant, and must not
 be the person who made the request (see `enforce_approval_reviewer` in
-`crates/corvid-cli/src/serve_cmd.rs`). Nobody holds the role on sign-in;
+`crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`). Nobody holds the role on sign-in;
 once a reviewer has signed in, grant it with `corvid auth actors` (to find
 their actor id) and `corvid auth grant reviewer --to <actor id>` (see
 `crates/corvid-cli/src/auth_cmd/roles.rs`).
