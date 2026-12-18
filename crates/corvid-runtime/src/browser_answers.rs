@@ -417,7 +417,17 @@ pub fn approval_page(view: &serde_json::Value, may_decide: bool) -> String {
     let (heading, mut detail) = match text("status").as_str() {
         "pending" => ("Waiting for approval".to_string(), format!("{asked} is waiting for someone to approve it. Reload this page to see whether it has been decided.")),
         "approved" => ("Approved".to_string(), format!("{asked} was approved and has run.")),
-        "denied" => ("Not approved".to_string(), format!("{asked} was not approved, so it did not run.")),
+        // A denied request may still have run: one that no longer needed
+        // the approval ran to its end, and one a server stopped deciding
+        // may have. The view says which (`WhetherItRan`).
+        "denied" => match text("ran").as_str() {
+            "yes" => ("Done".to_string(), format!("{asked} has run. It turned out not to need approval, so there is no need to send it again.")),
+            "unknown" => (
+                "Not known whether it ran".to_string(),
+                format!("The server stopped while {asked} was being decided, so it may have run. Check whether it did before you send it again."),
+            ),
+            _ => ("Not approved".to_string(), format!("{asked} was not approved, so it did not run.")),
+        },
         "expired" => ("No longer waiting".to_string(), format!("Nobody decided {asked} in time, so it did not run. Send it again if it is still needed.")),
         other => (readable_label_of_status(other), format!("{asked}: {other}.")),
     };
@@ -761,6 +771,12 @@ mod tests {
         assert!(approved.contains("<h1>Approved</h1>") && approved.contains("Close as refunded was approved and has run. It returned: Ticket 1 refunded"), "{approved}");
         let denied = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "denied" }));
         assert!(denied.contains("<h1>Not approved</h1>") && denied.contains("so it did not run"), "{denied}");
+        // Closed as denied, but it ran: it no longer needed the approval.
+        // Telling the person it did not run would have them send it again.
+        let not_needed = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "denied", "ran": "yes", "result": "Ticket 1 refunded" }));
+        assert!(not_needed.contains("<h1>Done</h1>") && not_needed.contains("Close as refunded has run.") && !not_needed.contains("did not run"), "{not_needed}");
+        let unknown = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "denied", "ran": "unknown" }));
+        assert!(unknown.contains("may have run") && !unknown.contains("did not run"), "{unknown}");
         let expired = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "expired" }));
         assert!(expired.contains("<h1>No longer waiting</h1>") && expired.contains("Send it again"), "{expired}");
         // A page a route answered is the program's markup: not put here.

@@ -100,7 +100,7 @@ fn the_requester_reads_the_state_of_their_own_request_and_nothing_else() {
     // The requester: the state of what they asked for, and no more.
     let (status, mine) = read(&app, &hana, &first);
     assert_eq!(status, 200, "{mine}");
-    assert_eq!(fields(&mine), ["action", "created_ms", "id", "status", "updated_ms"], "{mine}");
+    assert_eq!(fields(&mine), ["action", "created_ms", "id", "ran", "status", "updated_ms"], "{mine}");
     assert_eq!((mine["action"].as_str(), mine["status"].as_str()), (Some("CloseAsRefunded"), Some("pending")), "{mine}");
     assert!(!mine.to_string().contains("charged twice"), "the arguments are the reviewer's to see: {mine}");
 
@@ -131,10 +131,12 @@ fn the_requester_reads_the_state_of_their_own_request_and_nothing_else() {
         // (`the_requester_reads_what_their_request_returned.rs`); a denied
         // one returned nothing.
         if outcome == "approved" {
-            assert_eq!(fields(&mine), ["action", "created_ms", "id", "result", "status", "updated_ms"], "{mine}");
+            assert_eq!(fields(&mine), ["action", "created_ms", "id", "ran", "result", "status", "updated_ms"], "{mine}");
             assert_eq!(mine["result"], "Ticket 7 refunded", "{mine}");
+            assert_eq!(mine["ran"], "yes", "{mine}");
         } else {
-            assert_eq!(fields(&mine), ["action", "created_ms", "id", "status", "updated_ms"], "{mine}");
+            assert_eq!(fields(&mine), ["action", "created_ms", "id", "ran", "status", "updated_ms"], "{mine}");
+            assert_eq!(mine["ran"], "no", "a request a reviewer refused did not run: {mine}");
         }
         let (status, other) = read(&app, &bo, address);
         assert_eq!(status, 403, "{other}");

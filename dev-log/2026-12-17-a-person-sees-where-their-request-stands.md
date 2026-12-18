@@ -19,6 +19,7 @@
 - **A permission is named without code marks.**
 - **An `approve`'s label reads as words.** `readable_label` turns a name written as a type is (`CloseAsRefunded`) into "Close as refunded". A field's or an action's name starts with a small letter and is unchanged, so no form label changes.
 - The approvals chapter says what the person sees, and that a built server does not serve approvals yet.
+- **Whether a request ran is read from one place.** Review found that "denied" covers three endings: a reviewer said no; the request, run on approval, never reached its `approve` and so did its work without needing the approval; or a server stopped while deciding, and it may have run. The page would have told the person in the second case that it did not run, and they would have sent it again. `ApprovalQueueRuntime::whether_it_ran` (new file `approval_queue/whether_it_ran.rs`) tells them apart from the reason the queue recorded. It keeps both reasons it reads, so the writer and the reader cannot drift. Both views of `GET /__approvals/<id>` gain `ran` (`yes`, `no`, `unknown`), as an addition, and the page reads it: "Done ... has run", or "Not known whether it ran ... check".
 
 Both servers answer an action's form and a route's failure from `browser_answers`, so the token page and the permission wording are the same on a built server (`native_routes.rs` holds the permission sentence on both). The approval page is served by `corvid serve` only: a built server does not serve approvals yet ("Sign-in, approvals and actions in a native server" in what works today); the page is in the runtime so it uses the same function when it does.
 
@@ -30,6 +31,8 @@ On Ubuntu 24.04 (WSL2), Rust 1.100.1:
 - `the_requester_can_read_their_own_approval.rs::a_person_reads_where_their_request_stands_as_a_page` (new, a real server): the requester's page while waiting and after approval with what it returned, a reviewer's link to the approvals page, and the JSON a program still reads. 2 of 2.
 - `corvid-runtime` `browser_answers` 17, including `a_form_without_its_token_tells_a_person_to_reload` and `an_approval_reads_as_where_the_request_stands`; `readable_label` 2.
 - `native_routes.rs::a_browser_is_answered_alike_by_both_servers`: `corvid serve` and a built server give the same permission sentence, now without code marks.
+
+- For `ran`: `whether_it_ran::each_ending_says_whether_the_request_ran` (all five endings); `serve_approval_as_shown.rs::a_request_that_no_longer_needs_approval_is_closed_and_not_run_twice` now reads the closed approval as the reviewer, as the requester and as the requester's page (`ran: "yes"`, "Done", never "did not run"); `the_requester_can_read_their_own_approval.rs` 2 of 2 with `ran` in the requester's keys. Also run and passing: `serve_held_requests`, `serve_approver_page`, `serve_approval_arguments`, `the_requester_reads_what_their_request_returned`, `an_approved_page_is_shown_as_a_page`, `a_request_asked_twice_waits_once`, `a_route_and_an_approval_refuse_alike`, `decision_in_progress` 8. `two_servers_run_an_approved_request_once` failed once in a run alongside other test binaries, and passed three times out of three on its own; the failure's output was not kept.
 
 ## Not tested
 

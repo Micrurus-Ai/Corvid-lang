@@ -328,7 +328,7 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
         // the record says so: the approval is closed as not needed.
         Ok(value) if !granted.used() => {
             let actor = reviewer_context(&reviewer, &record);
-            let reason = "not needed: the request ran without reaching the approved call";
+            let reason = corvid_runtime::approval_queue::NOT_NEEDED_REASON;
             if let Err(e) = decision.deny_after_running(&actor, reason) {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -608,12 +608,13 @@ pub(super) async fn get_approval(
     let found = state.approval_queue.get(&id).and_then(|record| match record {
         Some(record) if record.tenant_id == actor.tenant_id => {
             let arguments = state.approval_queue.arguments(&record.tenant_id, &record.id)?;
-            Ok(Some((record, arguments)))
+            let ran = state.approval_queue.whether_it_ran(&record)?;
+            Ok(Some((record, arguments, ran)))
         }
         _ => Ok(None),
     });
     match found {
-        Ok(Some((record, arguments))) => {
+        Ok(Some((record, arguments, ran))) => {
             // 33Q2 — surface the captured `last_handler_error` (if any)
             // from the held request so a reviewer probing why an
             // approval is still `pending` after they POSTed /approve
@@ -625,6 +626,7 @@ pub(super) async fn get_approval(
                 "action": record.action,
                 "arguments": arguments,
                 "status": record.status,
+                "ran": ran.as_str(),
                 "tenant_id": record.tenant_id,
                 "requester_actor_id": record.requester_actor_id,
                 "created_ms": record.created_ms,

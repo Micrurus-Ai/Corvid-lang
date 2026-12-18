@@ -142,7 +142,7 @@ impl ApprovalQueueRuntime {
         begun_by: &str,
         at_ms: u64,
     ) -> Result<ApprovalQueueRecord, RuntimeError> {
-        let reason = format!("closed after the decision begun by decider `{begun_by}` was interrupted; its request may have run");
+        let reason = super::whether_it_ran::interrupted_reason(begun_by);
         self.transition_status_at(id, tenant_id, actor, ApprovalTransitionKind::Deny, "denied", "denied", Some(&reason), at_ms, Some(begun_by))
     }
 }
@@ -183,12 +183,12 @@ fn in_progress_tx(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<Option<Dec
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::approval_queue::{ApprovalContractRecord, ApprovalCreate};
     use crate::tracing::now_ms;
 
-    fn queued(queue: &ApprovalQueueRuntime, id: &str) {
+    pub(crate) fn queued(queue: &ApprovalQueueRuntime, id: &str) {
         let contract = ApprovalContractRecord {
             id: "contract-1".to_string(),
             version: "v1".to_string(),
@@ -216,7 +216,7 @@ mod tests {
             .unwrap();
     }
 
-    fn reviewer() -> ApprovalActorContext {
+    pub(crate) fn reviewer() -> ApprovalActorContext {
         ApprovalActorContext { actor_id: "reviewer-1".to_string(), tenant_id: "org-1".to_string(), role: "Reviewer".to_string() }
     }
 
