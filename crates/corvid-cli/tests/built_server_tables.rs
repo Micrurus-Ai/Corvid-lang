@@ -1,5 +1,6 @@
 //! A built server's tables: a route reads and writes rows as under
-//! `corvid serve`, and the server refuses to start while a table the
+//! `corvid serve`, a route whose table fails is answered as there, and the
+//! server refuses to start while a table the
 //! program declares is not in its database, in `corvid serve`'s words with
 //! its own name. Each test runs the real `corvid` and the server it builds.
 
@@ -231,4 +232,29 @@ fn a_built_server_refuses_to_start_until_its_tables_are_migrated() {
     migrate(dir.path());
     let (_built, addr) = start_built(dir.path());
     assert_eq!(send(&addr, "GET", "/tickets/1", ""), (200, serde_json::json!("no ticket 1")));
+}
+
+/// A table that goes away while both servers run: a route that reads it
+/// fails, and each server answers that request as `corvid serve` does,
+/// then answers the next.
+#[test]
+fn a_route_whose_table_fails_is_answered_as_corvid_serve_answers_it() {
+    let served_dir = project(DESK);
+    migrate(served_dir.path());
+    let built_dir = project(DESK);
+    migrate(built_dir.path());
+    build(built_dir.path());
+
+    let (_served, served_addr) = start_served(served_dir.path());
+    let (_built, built_addr) = start_built(built_dir.path());
+    let mut answers = Vec::new();
+    for (dir, addr) in [(served_dir.path(), &served_addr), (built_dir.path(), &built_addr)] {
+        rusqlite::Connection::open(dir.join("desk.sqlite")).unwrap().execute("DROP TABLE \"Ticket\"", []).unwrap();
+        answers.push(vec![send(addr, "GET", "/tickets/1", ""), send(addr, "POST", "/tickets", r#"{"subject":"Printer jams"}"#)]);
+    }
+    let (served, built) = (&answers[0], &answers[1]);
+    // The public failure text: the database's words stay in the log.
+    let failed = (500, serde_json::json!({"error": "handler_failed", "detail": "the request handler failed; the server log has the details"}));
+    assert_eq!(served, &vec![failed.clone(), failed], "corvid serve's answers");
+    assert_eq!(built, served, "the built server answers as corvid serve does");
 }
