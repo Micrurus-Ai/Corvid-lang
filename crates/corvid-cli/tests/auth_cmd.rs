@@ -47,10 +47,8 @@ fn auth_migrate_initialises_both_stores() {
     assert!(approvals.exists());
 }
 
-/// Slice 39L integration: `corvid auth keys issue` mints a key and
-/// returns the raw value once. Exits 0.
 #[test]
-fn auth_keys_issue_returns_raw_key() {
+fn auth_keys_issue_returns_metadata_without_the_key() {
     let temp = tempfile::tempdir().expect("temp");
     let auth = temp.path().join("auth.db");
     let approvals = temp.path().join("approvals.db");
@@ -75,19 +73,17 @@ fn auth_keys_issue_returns_raw_key() {
         "--tenant",
         "tenant-int",
         "--raw-key",
-        "ck_test_integration_value",
+        "dummy-legacy-only",
         "--scope-fingerprint",
         "scope:read",
     ]);
-    assert!(
-        output.status.success(),
-        "issue failed: stderr={}",
-        String::from_utf8_lossy(&output.stderr),
-    );
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stdout.contains("dummy-legacy-only") && !stderr.contains("dummy-legacy-only"));
+    assert!(output.status.success());
     let parsed: serde_json::Value = serde_json::from_str(&stdout).expect("json");
     assert_eq!(parsed["key_id"], "k-int-1");
-    assert_eq!(parsed["raw_key"], "ck_test_integration_value");
+    assert!(parsed["raw_key"].is_null());
     assert_eq!(parsed["scope_fingerprint"], "scope:read");
 }
 
