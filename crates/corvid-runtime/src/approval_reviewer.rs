@@ -53,18 +53,26 @@ pub enum ReviewerRefusal {
     /// `since_ms` ago by the clock, so its request may have run. Approving
     /// is refused; a denial closes it.
     DecisionInterrupted { id: String, since_ms: u64 },
+    /// The reviewer may decide, but the decision could not be written to
+    /// the access record, so it is not made: the approval stays pending.
+    /// An approval exists to leave a record of who decided.
+    NotRecorded { detail: String },
 }
 
 /// What a person is told when the approval store cannot be read or
 /// written. The cause goes to the server's log.
 pub const APPROVAL_STORE_FAILED: &str = "the approvals could not be read or saved; the server's log says why";
 
+/// What a reviewer is told when their decision cannot be recorded.
+pub const DECISION_NOT_RECORDED: &str =
+    "this decision could not be recorded, so it was not made, and the approval is still pending; try again shortly. The server's log says why";
+
 impl ReviewerRefusal {
     /// What the server's operator should see in the log, beside the
     /// answer: the store's own error, when there is one.
     pub fn log_detail(&self) -> Option<&str> {
         match self {
-            Self::QueueFailed { detail } => Some(detail),
+            Self::QueueFailed { detail } | Self::NotRecorded { detail } => Some(detail),
             _ => None,
         }
     }
@@ -74,7 +82,7 @@ impl ReviewerRefusal {
         match self {
             Self::NotFound { .. } => 404,
             Self::AlreadyDecided { .. } => 409,
-            Self::QueueFailed { .. } => 500,
+            Self::QueueFailed { .. } | Self::NotRecorded { .. } => 500,
             Self::NoSignIn => 401,
             Self::Session(refusal) => refusal.status,
             Self::NotAllowed(_) => 403,
@@ -98,6 +106,7 @@ impl ReviewerRefusal {
                 "id": id,
                 "detail": "another decision on this approval is being made now; read the approval again to see how it ended",
             }),
+            Self::NotRecorded { .. } => serde_json::json!({ "error": "approval_decision_not_recorded", "detail": DECISION_NOT_RECORDED }),
             Self::DecisionInterrupted { id, since_ms } => serde_json::json!({
                 "error": "decision_interrupted",
                 "id": id,
@@ -111,14 +120,16 @@ impl ReviewerRefusal {
 /// The verified reviewer of approval `id` and its still-pending record, or
 /// the refusal.
 ///
-/// An unknown or already decided id is answered first, before the caller
-/// is known. Then, in order:
+/// Who is calling is settled before the approval is looked up. In order:
 /// 1. and 2. the session and, for a request that changes something, its
 ///    CSRF token, by [`route_policy::verify_session`];
-/// 3. the reviewer is in the approval's tenant;
-/// 4. they hold the role the approval's source asks for, and
-///    [`APPROVALS_DECIDE_PERMISSION`];
-/// 5. they are not the person who made the request.
+/// 3. they hold [`APPROVALS_DECIDE_PERMISSION`];
+/// 4. the approval exists in their tenant (another tenant's reads as
+///    missing) and is still pending;
+/// 5. they hold the role the approval's source asks for;
+/// 6. they are not the person who made the request;
+/// 7. the decision is written to the access record. If it cannot be, the
+///    decision is refused and the approval stays pending.
 #[allow(clippy::too_many_arguments)]
 pub fn reviewer_of(
     queue: &ApprovalQueueRuntime,
@@ -137,8 +148,10 @@ pub fn reviewer_of(
     let summary = format!("permission:{APPROVALS_DECIDE_PERMISSION}");
 
     let actor = route_policy::verify_session(auth, csrf_secret, method, &route, &summary, credentials, trace, at).map_err(ReviewerRefusal::Session)?;
+    // A refusal that cannot be recorded is still a refusal; the gap is
+    // said in the log.
     let audit = |allowed: bool| {
-        let _ = auth.record_authorization_decision(&route, Some(&actor.id), Some(&actor.tenant_id), &summary, allowed, trace);
+        auth.record_authorization_decision_or_say_why(&route, Some(&actor.id), Some(&actor.tenant_id), &summary, allowed, trace);
     };
     let refuse = |reason: &'static str| {
         audit(false);
@@ -175,7 +188,10 @@ pub fn reviewer_of(
     if actor.id == record.requester_actor_id {
         return Err(refuse("a requester cannot decide their own approval"));
     }
-    audit(true);
+    // A decision is made only once it is recorded.
+    if let Err(error) = auth.record_authorization_decision(&route, Some(&actor.id), Some(&actor.tenant_id), &summary, true, trace) {
+        return Err(ReviewerRefusal::NotRecorded { detail: error.to_string() });
+    }
     Ok((actor, record))
 }
 

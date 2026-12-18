@@ -59,7 +59,8 @@ fn enforce_approval_reviewer(
     let trace = format!("approval-authz-{}", crate::serve_auth::pkce::random_token());
     reviewer_of(&state.approval_queue, sign_in, id, method.as_str(), credentials, &trace, epoch_ms()).map_err(|refusal| {
         if let Some(cause) = refusal.log_detail() {
-            super::public_failure::log_internal_failure(&format!("{} /__approvals/{id}", method.as_str()), "approval_queue_get_failed", cause);
+            let code = refusal.public_json()["error"].as_str().unwrap_or("approval_refused").to_string();
+            super::public_failure::log_internal_failure(&format!("{} /__approvals/{id}", method.as_str()), &code, cause);
         }
         let status = StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::FORBIDDEN);
         (status, [(axum::http::header::CONTENT_TYPE, "application/json")], refusal.public_json().to_string()).into_response()
