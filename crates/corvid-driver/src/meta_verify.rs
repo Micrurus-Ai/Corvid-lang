@@ -29,7 +29,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 use corvid_ast::{CompositionRule, DimensionValue};
-use corvid_resolve::resolve;
 use corvid_syntax::{lex, parse_file};
 use corvid_types::{analyze_effects, typecheck_with_config, EffectRegistry};
 
@@ -203,7 +202,8 @@ fn composed_values(
     if !parse_errors.is_empty() {
         bail!("parse failed: {parse_errors:?}");
     }
-    let resolved = resolve(&file);
+    // Imported names resolve as `compile` resolves them, with no file.
+    let resolved = crate::modules::resolve_at_path(&file, crate::modules::no_file(), &|_| None);
     if !resolved.errors.is_empty() {
         bail!("resolve failed: {:?}", resolved.errors);
     }
