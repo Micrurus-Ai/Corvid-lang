@@ -29,7 +29,7 @@ pub(crate) fn decoded_calc_rule(ir: &IrFile) -> Option<(String, String)> {
             match &expr.kind {
                 IrExprKind::BuiltinMethod { kind: BuiltinMethodKind::JsonDecode | BuiltinMethodKind::JsonDecodeStrict, .. } => {}
                 // A table's rows are decoded from what the database holds.
-                IrExprKind::TableOp { table, .. } | IrExprKind::TableQuery { table, .. } => decoded.push(Type::Struct(table.def_id)),
+                IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => {}
                 _ => {}
             }
         });
