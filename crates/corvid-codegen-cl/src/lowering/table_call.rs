@@ -44,7 +44,7 @@ pub(super) fn lower_table_op(
     if !runtime.tables_run_here {
         return Err(CodegenError::not_supported(
             format!(
-                "`{}.{}` {verb} a table, which a built program and a built server do and a library or a job runner does not yet; it runs on the interpreter (`corvid run --target interp`, `corvid serve`)",
+                "`{}.{}` {verb} a table, which a built program, a built server and a job runner do and a library does not yet; it runs on the interpreter (`corvid run --target interp`, `corvid serve`)",
                 table.name,
                 op.name(),
             ),

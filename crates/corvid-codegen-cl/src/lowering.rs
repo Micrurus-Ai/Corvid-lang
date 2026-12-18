@@ -176,9 +176,9 @@ pub(crate) fn lower_file(
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
-    // A built program and a built server's route runner read their tables;
-    // a library and a job runner refuse a table operation by name for now.
-    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_)) && !tools_via_registry;
+    // A built program, a built server's route runner and a job runner read
+    // their tables; a library refuses a table operation by name for now.
+    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner) && !tools_via_registry;
     runtime.tables = tables;
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
     runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
