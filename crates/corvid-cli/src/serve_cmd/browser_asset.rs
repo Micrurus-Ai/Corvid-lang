@@ -40,8 +40,14 @@ impl PageScripts {
         {
             return;
         }
-        if let (Some(tag), Some(end)) = (&self.action_forms, document.rfind("</body>")) {
-            document.insert_str(end, tag);
+        let Some(tag) = &self.action_forms else { return };
+        // A page that is a fragment (`"<main>" + button_for(...) + "</main>"`)
+        // has no `</body>`: the script goes at its end, where a browser runs
+        // it the same. Without it the form's token field stayed empty, and
+        // a signed-in person could never send the form.
+        match document.rfind("</body>") {
+            Some(end) => document.insert_str(end, tag),
+            None => document.push_str(tag),
         }
     }
 
