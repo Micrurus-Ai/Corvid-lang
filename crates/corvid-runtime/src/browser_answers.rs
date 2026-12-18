@@ -136,7 +136,7 @@ pub fn sign_in(ways: &[String], loading_a_page: bool, next: Option<&str>) -> Opt
                 })
                 .collect();
             let mut page = format!(
-                "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><main><h1>Sign in</h1><p>You need to sign in to do that.</p>{links}</main></body></html>"
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><main><h1>Sign in</h1><p>You need to sign in to do that.</p>{links}</main></body></html>"
             );
             crate::page_look::with_look(&mut page);
             Some(BrowserAnswer { status: 401, location: None, page: Some(page) })
@@ -152,7 +152,7 @@ fn page_with_steps(heading: &str, detail: &str, steps: &[(String, String)], back
     let steps: String = steps.iter().map(|(to, words)| format!("<p><a href=\"{}\">{}</a></p>", escape(to), escape(words))).collect();
     let back = back.map(|to| format!("<p><a href=\"{}\">Back</a></p>", escape(to))).unwrap_or_default();
     let mut page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}</main></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}</main></body></html>",
         h = escape(heading),
         d = escape(detail),
     );
@@ -212,7 +212,7 @@ pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)],
         })
         .collect();
     let mut page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><ul>{items}</ul>{form}<p><a href=\"{b}\">Back</a></p></main></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><ul>{items}</ul>{form}<p><a href=\"{b}\">Back</a></p></main></body></html>",
         h = escape(&heading),
         b = escape(back),
     );
@@ -492,6 +492,22 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every page the server writes in its own words says they are
+    /// English, so a screen reader reads them in the right voice. Before,
+    /// none of them said, and a reader fell back to its own language.
+    #[test]
+    fn every_page_the_server_writes_itself_says_its_language() {
+        let ways = ["/auth/google/login".to_string(), "/auth/github/login".to_string()];
+        let pages = [
+            sign_in(&ways, false, None).and_then(|answer| answer.page).expect("a sign-in page"),
+            page_with_steps("Not found", "Nothing is here.", &[], Some("/")),
+            refused_form_page("Place", "<form></form>", &[("sku".to_string(), "Use the format SKU-123456".to_string())], "/"),
+        ];
+        for page in pages {
+            assert!(page.starts_with("<!doctype html><html lang=\"en\">"), "{page}");
+        }
+    }
 
     #[test]
     fn a_refused_fields_message_is_a_sentence_for_a_person() {
