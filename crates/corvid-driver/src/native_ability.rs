@@ -32,8 +32,9 @@ pub enum NotNativeReason {
         why: String,
     },
     /// A field refined by a calc, in a type the program decodes (calc
-    /// refinements). Native code runs the rule where a value is built, and
-    /// not yet where one is decoded; it never decodes a value unchecked.
+    /// refinements). Native code runs the rule where a value is built and on
+    /// a route's or an action's input, and not yet where a value is decoded
+    /// elsewhere; it never decodes a value unchecked.
     CalcRefinement {
         slot: String,
         calc: String,
@@ -225,7 +226,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::CalcRefinement { slot, calc } => write!(
                 f,
-                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built, not yet where one is decoded. It runs on the interpreter (`corvid run --target interp`)"
+                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built and on a route's or an action's input, not yet where a value is decoded elsewhere (`json.decode`, a tool's or a model's answer, a table's row, a job's argument). It runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,

@@ -10,8 +10,12 @@
 //! calc rule is refused for native code, by the rule's name, until the
 //! decoder calls the compiled rule. The interpreter runs it.
 //!
-//! The decoded types are judged generously: every agent's parameters, as
-//! any agent may be an entry point, a route, an action or a job.
+//! A built server's route runner decodes a route's `query`, form and
+//! `body`, and an action's input, with the rules left to it, and runs each
+//! rule through the program's compiled entries, as `corvid serve` does
+//! (step b). Those agents' parameters are held, so they are not counted.
+//! Every other agent's parameters are judged generously, as any agent may
+//! be a job, whose arguments both engines' decoders refuse alike for now.
 
 use corvid_ir::{IrExprKind, IrFile, IrType};
 use corvid_resolve::DefId;
@@ -22,9 +26,15 @@ use std::collections::HashMap;
 /// native code would decode in `ir`.
 pub(crate) fn decoded_calc_rule(ir: &IrFile) -> Option<(String, String)> {
     let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let held_by_the_route_runner = |agent: &corvid_ir::IrAgent| {
+        ir.actions.iter().any(|action| action.agent == agent.id)
+            || ir.servers.iter().flat_map(|server| &server.routes).any(|route| route.handler_agent == agent.name)
+    };
     let mut decoded: Vec<Type> = Vec::new();
     for agent in &ir.agents {
-        decoded.extend(agent.params.iter().map(|param| param.ty.clone()));
+        if !held_by_the_route_runner(agent) {
+            decoded.extend(agent.params.iter().map(|param| param.ty.clone()));
+        }
         corvid_ir::for_each_agent_expr(agent, &mut |expr| {
             match &expr.kind {
                 IrExprKind::BuiltinMethod { kind: BuiltinMethodKind::JsonDecode | BuiltinMethodKind::JsonDecodeStrict, .. } => {
