@@ -84,3 +84,8 @@ web/playground/test/node_modules/
 web/playground/test/test-results/
 web/playground/test/playwright-report/
 web/playground/test/package-lock.json
+
+# A database a program or a test creates in the repository root by
+# running there (notes.db came in by accident with #809).
+/*.db
+/*.sqlite

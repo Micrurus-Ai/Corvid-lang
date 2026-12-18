@@ -122,6 +122,19 @@ fn plan_database(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>
 }
 
 /// Where the migrations are applied while planning.
+/// A table's only key column, declared exactly `INTEGER`, is SQLite's
+/// rowid and can never hold NULL, though `pragma_table_info` reports it
+/// without `NOT NULL` when a hand-written migration leaves that out. A key
+/// of several columns, or one declared `INT` or `BIGINT`, is not the rowid
+/// and can hold NULL, so it is left as stored.
+fn mark_sqlite_rowid_key_not_null(columns: &mut [StoredColumn]) {
+    if let [key] = columns.iter_mut().filter(|column| column.primary_key).collect::<Vec<_>>().as_mut_slice() {
+        if key.sql_type.eq_ignore_ascii_case("INTEGER") {
+            key.not_null = true;
+        }
+    }
+}
+
 enum History<'a, 'c> {
     Sqlite(Connection),
     Postgres(&'a mut postgres::Transaction<'c>),
@@ -149,7 +162,9 @@ impl History<'_, '_> {
                         primary_key: row.get::<_, i64>(3)? != 0,
                     })
                 })?;
-                Ok(columns.collect::<rusqlite::Result<_>>()?)
+                let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
+                mark_sqlite_rowid_key_not_null(&mut columns);
+                Ok(columns)
             }
             History::Postgres(tx) => migrate_postgres::stored_columns(tx, table),
         }
@@ -430,6 +445,32 @@ fn next_version(migrations: &[crate::migrate_cmd::MigrationFile]) -> String {
 mod tests {
     use super::*;
     use corvid_runtime::tables::{create_table_sql, TableSchema};
+
+    fn stored_after(sql: &str) -> Vec<StoredColumn> {
+        let mut history = History::Sqlite(Connection::open_in_memory().unwrap());
+        history.run(sql).unwrap();
+        history.stored_columns("t").unwrap()
+    }
+
+    fn not_null(columns: &[StoredColumn], name: &str) -> bool {
+        columns.iter().find(|column| column.name == name).unwrap().not_null
+    }
+
+    #[test]
+    fn a_sqlite_integer_key_is_read_as_never_null() {
+        let columns = stored_after("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);");
+        assert!(not_null(&columns, "id"));
+        assert!(!not_null(&columns, "name"));
+        assert!(not_null(&stored_after("CREATE TABLE t (id integer primary key);"), "id"));
+    }
+
+    #[test]
+    fn a_sqlite_key_that_is_not_the_rowid_keeps_its_stored_nullability() {
+        assert!(!not_null(&stored_after("CREATE TABLE t (id INT PRIMARY KEY);"), "id"));
+        assert!(!not_null(&stored_after("CREATE TABLE t (id BIGINT PRIMARY KEY);"), "id"));
+        let two = stored_after("CREATE TABLE t (id INTEGER, part INTEGER, PRIMARY KEY (id, part));");
+        assert!(!not_null(&two, "id") && !not_null(&two, "part"));
+    }
 
     fn schema() -> TableSchema {
         use corvid_types::Type;

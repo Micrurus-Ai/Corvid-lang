@@ -159,7 +159,6 @@ fn define_arm_entry(
     inner.seal_block(entry);
     let params = inner.block_params(entry).to_vec();
     let (env, out) = (params[0], params[1]);
-    let borrows = runtime.agent_borrow_sigs.get(&callee);
     let mut values = Vec::with_capacity(args.len());
     for (index, arg) in args.iter().enumerate() {
         let layout = cl_type_for(&arg.ty, arg.span)?;
@@ -167,17 +166,11 @@ fn define_arm_entry(
         if is_refcounted_type(&arg.ty) {
             inner.declare_value_needs_stack_map(value);
             // The parent keeps its own reference until the join, so the
-            // agent gets one of its own wherever it ends the parameter
-            // itself. With the ownership pass on that is every parameter:
-            // an agent moves each into what it returns or drops it, one it
-            // never reads included, whatever was inferred for a direct
-            // caller. Without the pass a borrowed one is left as it came.
-            let borrowed = borrows
-                .and_then(|sig| sig.get(index))
-                .is_some_and(|slot| matches!(slot, corvid_ir::ParamBorrow::Borrowed));
-            if !borrowed || runtime.dup_drop_enabled {
-                emit_retain(&mut inner, module, runtime, value);
-            }
+            // agent gets one of its own: the ownership pass makes an agent
+            // end every parameter itself, moving it into what it returns or
+            // dropping it, one it never reads included, whatever was
+            // inferred for a direct caller.
+            emit_retain(&mut inner, module, runtime, value);
         }
         values.push(value);
     }
@@ -207,12 +200,6 @@ pub(super) fn lower_parallel(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<(), CodegenError> {
-    if !runtime.dup_drop_enabled {
-        return Err(CodegenError::not_supported(
-            "a `parallel:` block compiles natively only under the unified ownership pass",
-            span,
-        ));
-    }
     let callees: Vec<DefId> = arms
         .iter()
         .map(|arm| {
@@ -329,12 +316,6 @@ pub(super) fn lower_fan_out(
     };
     let span = expr.span;
     let checked = runtime.outage_checked.replace(false);
-    if !runtime.dup_drop_enabled {
-        return Err(CodegenError::not_supported(
-            "a `parallel for` compiles natively only under the unified ownership pass",
-            span,
-        ));
-    }
     // Lifting reaches a fan-out wherever a failing call is hoisted from;
     // one anywhere else is refused by name, as the tier picker refuses it.
     let Some(callee) = crate::outage_lift::lifted_call(body) else {

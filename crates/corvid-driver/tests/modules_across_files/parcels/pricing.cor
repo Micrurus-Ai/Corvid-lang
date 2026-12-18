@@ -1,0 +1,7 @@
+import "./rate" use Rate
+import "./speed" use Speed
+
+public calc rate_for(speed: Speed) -> Rate:
+    return match speed:
+        Standard -> Included
+        Express -> Extra(5)

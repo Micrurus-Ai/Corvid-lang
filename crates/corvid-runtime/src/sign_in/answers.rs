@@ -140,7 +140,9 @@ pub fn login(ctx: &AuthContext, provider: &str, host: Option<&str>) -> SignInAns
 /// `GET /auth/{provider}/callback` — the strict callback order. It blocks
 /// (the database, the code exchange and JWKS or userinfo over HTTP), so an
 /// async server runs it off its executor.
-pub fn callback(ctx: &AuthContext, provider: &str, query: CallbackQuery, host: Option<&str>) -> SignInAnswer {
+/// `cookie_header` is the request's `Cookie` header, which may carry the
+/// page to return to.
+pub fn callback(ctx: &AuthContext, provider: &str, query: CallbackQuery, host: Option<&str>, cookie_header: Option<&str>) -> SignInAnswer {
     let Some(config) = ctx.providers.get(provider).cloned() else {
         return SignInAnswer::text(404, "unknown login provider");
     };
@@ -153,7 +155,7 @@ pub fn callback(ctx: &AuthContext, provider: &str, query: CallbackQuery, host: O
     let redirect_uri = callback_redirect_uri(ctx, host, provider);
     let trace_id = format!("oauth-callback-{}", random_token());
     match run_callback(ctx, &config, provider, &code, &state, &redirect_uri, &trace_id) {
-        Ok(login) => signed_in(ctx, &login),
+        Ok(login) => signed_in(ctx, &login, cookie_header),
         // A login failure is deliberately opaque to the caller; the
         // specific reason is in the audit log.
         Err(_) => SignInAnswer::text(401, "login failed"),
@@ -163,7 +165,11 @@ pub fn callback(ctx: &AuthContext, provider: &str, query: CallbackQuery, host: O
 /// The answer to a completed sign-in: the two cookies of the session and
 /// a redirect into the application. Every way of signing in answers with
 /// this, so a session is the same whichever way it was made.
-pub fn signed_in(ctx: &AuthContext, login: &LoginSession) -> SignInAnswer {
+///
+/// The redirect goes back to the page kept while the person signed in
+/// ([`remembering_return`]) when the request's `Cookie` header carries
+/// one, and clears it; otherwise to the configured page after sign-in.
+pub fn signed_in(ctx: &AuthContext, login: &LoginSession, cookie_header: Option<&str>) -> SignInAnswer {
     let session_cookie = session_cookie(ctx, &login.session_token, ctx.session_lifetime_secs);
     // The CSRF token is a readable (non-HttpOnly) cookie the client
     // echoes in a header on mutations; double-submit binds it to the
@@ -173,7 +179,72 @@ pub fn signed_in(ctx: &AuthContext, login: &LoginSession) -> SignInAnswer {
     // Each cookie is its own `Set-Cookie`. Sent as one list of header
     // pairs, the second once replaced the first, and the browser was never
     // sent the session cookie.
-    SignInAnswer { set_cookies: vec![session_cookie, csrf_cookie], ..SignInAnswer::redirect(&ctx.post_login_redirect) }
+    let mut set_cookies = vec![session_cookie, csrf_cookie];
+    let kept = cookie_header.and_then(|raw| crate::route_policy::cookie_value(raw, RETURN_COOKIE));
+    if kept.is_some() {
+        set_cookies.push(return_cookie(ctx, "", 0));
+    }
+    let to = kept.as_deref().and_then(kept_return).unwrap_or_else(|| ctx.post_login_redirect.clone());
+    SignInAnswer { set_cookies, ..SignInAnswer::redirect(&to) }
+}
+
+/// The cookie that holds the page to return to while a person signs in
+/// (docs/proposals/sign-in-returns-to-the-page-asked-for.md). It is sent
+/// only to the sign-in routes under `/auth`, and lives as long as a
+/// pending login does.
+const RETURN_COOKIE: &str = "corvid_return_to";
+const RETURN_PATH_SCOPE: &str = "/auth";
+
+/// `next` when it is a page of this server a person may be returned to:
+/// a path that starts with one `/`, is not a sign-in route, and holds no
+/// backslash or control character. A full address, `//host` and `/\host`
+/// never pass, so a return can never lead to another site.
+pub fn return_path(next: &str) -> Option<&str> {
+    let sign_in_route = next == RETURN_PATH_SCOPE || next.starts_with("/auth/") || next.starts_with("/auth?");
+    let passes = next.starts_with('/')
+        && !next.starts_with("//")
+        && !sign_in_route
+        && !next.contains('\\')
+        && !next.chars().any(char::is_control);
+    passes.then_some(next)
+}
+
+/// A login's answer, remembering `next` (the page that sent the person to
+/// sign in) when it passes [`return_path`]. Every way into signing in
+/// answers through this: a provider's login, and the development sign-in
+/// a provider without credentials stands for.
+pub fn remembering_return(ctx: &AuthContext, mut answer: SignInAnswer, next: Option<&str>) -> SignInAnswer {
+    if answer.location.is_some() {
+        answer.set_cookies.extend(return_cookie_for(ctx, next));
+    }
+    answer
+}
+
+/// The `Set-Cookie` that keeps `next` while the person signs in, when it
+/// passes [`return_path`]. The development sign-in page, reached
+/// directly, sets it too.
+pub fn return_cookie_for(ctx: &AuthContext, next: Option<&str>) -> Option<String> {
+    let path = next.and_then(return_path)?;
+    let mut encoded = reqwest::Url::parse("http://return.invalid/").expect("a fixed address");
+    encoded.query_pairs_mut().append_pair("to", path);
+    let value = encoded.query().unwrap_or_default().trim_start_matches("to=").to_string();
+    Some(return_cookie(ctx, &value, LOGIN_STATE_TTL_MS / 1000))
+}
+
+/// The page a [`remembering_return`] cookie's value names, checked again.
+fn kept_return(value: &str) -> Option<String> {
+    let decoded = reqwest::Url::parse(&format!("http://return.invalid/?to={value}")).ok()?;
+    let path = decoded.query_pairs().find(|(name, _)| name == "to")?.1.into_owned();
+    return_path(&path).map(str::to_string)
+}
+
+fn return_cookie(ctx: &AuthContext, value: &str, max_age_secs: u64) -> String {
+    let mut cookie = format!("{RETURN_COOKIE}={value}; Path={RETURN_PATH_SCOPE}; Max-Age={max_age_secs}; HttpOnly");
+    if ctx.cookie.secure {
+        cookie.push_str("; Secure");
+    }
+    cookie.push_str("; SameSite=Lax");
+    cookie
 }
 
 /// The CSRF cookie name — readable by client JS (not HttpOnly), so it can
@@ -398,12 +469,55 @@ mod tests {
     fn a_completed_sign_in_sends_the_session_cookie_and_the_csrf_cookie() {
         let ctx = ctx_with_cookie(true, true, "Strict");
         let login = LoginSession { session_token: "the-session".into(), csrf_binding: "the-binding".into() };
-        let answer = signed_in(&ctx, &login);
+        let answer = signed_in(&ctx, &login, None);
         assert_eq!(answer.status, 302);
         let cookies: Vec<&str> = answer.set_cookies.iter().map(String::as_str).collect();
         assert_eq!(cookies.len(), 2, "{cookies:?}");
         assert!(cookies[0].starts_with("corvid_session=the-session; ") && cookies[0].contains("HttpOnly"), "{cookies:?}");
         assert!(cookies[1].starts_with("corvid_csrf=") && !cookies[1].contains("HttpOnly"), "{cookies:?}");
+    }
+
+    /// A person sent to sign in from `/orders/7?tab=2` comes back to it:
+    /// the login keeps the page in a cookie scoped to `/auth`, and the
+    /// completed sign-in goes there and clears it. Until 2026-12-17 every
+    /// sign-in ended on the configured page, `/`.
+    #[test]
+    fn a_completed_sign_in_returns_to_the_page_asked_for() {
+        let ctx = ctx_with_cookie(true, true, "Strict");
+        let login = LoginSession { session_token: "the-session".into(), csrf_binding: "the-binding".into() };
+        let started = remembering_return(&ctx, SignInAnswer::redirect("https://provider.example/authorize"), Some("/orders/7?tab=2"));
+        assert_eq!(started.location.as_deref(), Some("https://provider.example/authorize"));
+        let kept = started.set_cookies.last().expect("the page is kept").clone();
+        assert!(kept.starts_with("corvid_return_to=") && kept.contains("Path=/auth;") && kept.contains("HttpOnly") && kept.contains("Secure"), "{kept}");
+        // What the browser sends back to the callback.
+        let value = kept.split(';').next().unwrap();
+        let answer = signed_in(&ctx, &login, Some(&format!("corvid_session=old; {value}")));
+        assert_eq!(answer.location.as_deref(), Some("/orders/7?tab=2"));
+        let cleared = answer.set_cookies.last().unwrap();
+        assert!(cleared.starts_with("corvid_return_to=;") && cleared.contains("Max-Age=0"), "{cleared}");
+        // No page kept: the configured page, and nothing to clear.
+        let plain = signed_in(&ctx, &login, Some("corvid_session=old"));
+        assert_eq!((plain.location.as_deref(), plain.set_cookies.len()), (Some("/"), 2));
+    }
+
+    /// A page to return to is only ever a path of this server: anything
+    /// else is never kept, and a cookie that names one is not followed.
+    #[test]
+    fn a_return_never_leads_off_this_server() {
+        let ctx = ctx_with_cookie(false, true, "Lax");
+        for next in ["https://evil.example/", "//evil.example/x", "/\\evil.example", "evil", "/auth/google/login", "/auth", "/a\nb", ""] {
+            assert_eq!(return_path(next), None, "{next:?}");
+            let answer = remembering_return(&ctx, SignInAnswer::redirect("/auth/dev"), Some(next));
+            assert!(answer.set_cookies.is_empty(), "{next:?} was kept: {:?}", answer.set_cookies);
+        }
+        assert_eq!(return_path("/"), Some("/"));
+        assert_eq!(return_path("/authors/3"), Some("/authors/3"), "a page whose name starts like `/auth` is a page");
+        // A cookie set by someone else that names another site: the configured page.
+        let login = LoginSession { session_token: "s".into(), csrf_binding: "b".into() };
+        let answer = signed_in(&ctx, &login, Some("corvid_return_to=%2F%2Fevil.example"));
+        assert_eq!(answer.location.as_deref(), Some("/"));
+        // A login that failed keeps nothing.
+        assert!(remembering_return(&ctx, SignInAnswer::text(404, "unknown login provider"), Some("/orders/7")).set_cookies.is_empty());
     }
 
     fn ctx_with_cookie(secure: bool, http_only: bool, same_site: &'static str) -> AuthContext {

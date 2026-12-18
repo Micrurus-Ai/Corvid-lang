@@ -4,6 +4,7 @@ mod callback;
 mod binop;
 mod constructors;
 mod decimal;
+mod form;
 mod grounded_number;
 mod grounded_option;
 mod list_append;
@@ -15,6 +16,7 @@ mod scalar_call;
 mod try_propagate;
 mod try_retry;
 mod unwrap_or;
+pub use form::native_form_call;
 pub(super) use binop::{
     lower_binop_strict, lower_binop_wrapping, lower_short_circuit, lower_unop, lower_unop_wrapping,
 };
@@ -353,10 +355,9 @@ pub(super) fn lower_expr(
             "lambdas run on the interpreter only",
             expr.span,
         )),
-        IrExprKind::StructLiteral { .. } => Err(CodegenError::not_supported(
-            "named struct literals run on the interpreter only (positional construction compiles natively)",
-            expr.span,
-        )),
+        IrExprKind::StructLiteral { def_id, fields, spread, .. } => constructors::lower_named_struct_literal(
+            builder, module, runtime, *def_id, fields, spread.as_deref(), current_return_ty, env, scope_stack, func_ids_by_def, expr.span,
+        ),
         IrExprKind::PageNew { .. } => Err(CodegenError::not_supported(
             "Page<Item> responses run on the interpreter only (`corvid serve` serves them)",
             expr.span,
@@ -883,6 +884,9 @@ pub(super) fn lower_expr(
             }
             Ok(result)
         }
+        IrExprKind::BuiltinMethod { kind, receiver, args } if form::is_native_form_builtin(*kind) => form::lower_form_builtin(
+            builder, expr, *kind, receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        ),
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, .. } => {
             if is_refcounted_type(&receiver.ty) {
                 let (value, borrowed) = lower_container_maybe_borrowed(
@@ -955,7 +959,7 @@ pub(super) fn lower_expr(
             // insertion at non-last consuming uses instead of
             // retaining on every read — the last use of a local
             // consumes the existing +1 directly.
-            if (!runtime.dup_drop_enabled || runtime.in_match_operand.get()) && is_refcounted_type(&expr.ty) {
+            if runtime.in_match_operand.get() && is_refcounted_type(&expr.ty) {
                 emit_retain(builder, module, runtime, v);
             }
             Ok(v)
@@ -1476,13 +1480,6 @@ pub(super) fn lower_expr(
                 } else {
                     results[0]
                 };
-                if !runtime.dup_drop_enabled {
-                    for (v, needs) in arg_vals.iter().zip(needs_post_release.iter()) {
-                        if *needs {
-                            emit_release(builder, module, runtime, *v);
-                        }
-                    }
-                }
                 if runtime.outage_plan.fallible.contains(def_id) {
                     emit_outage_stop_unless_checked(builder, module, runtime, checked);
                 }
@@ -1826,9 +1823,6 @@ pub(super) fn lower_expr(
             let weak_new_ref = module.declare_func_in_func(runtime.weak_new, builder.func);
             let call = builder.ins().call(weak_new_ref, &[strong_val]);
             let weak_ptr = builder.inst_results(call)[0];
-            if !runtime.dup_drop_enabled && is_refcounted_type(&strong.ty) {
-                emit_release(builder, module, runtime, strong_val);
-            }
             Ok(weak_ptr)
         }
         IrExprKind::WeakUpgrade { weak } => {
@@ -1846,9 +1840,6 @@ pub(super) fn lower_expr(
                 module.declare_func_in_func(runtime.weak_upgrade, builder.func);
             let call = builder.ins().call(weak_upgrade_ref, &[weak_val]);
             let upgraded = builder.inst_results(call)[0];
-            if !runtime.dup_drop_enabled && is_refcounted_type(&weak.ty) {
-                emit_release(builder, module, runtime, weak_val);
-            }
             Ok(upgraded)
         }
         IrExprKind::ResultOk { inner } if is_native_result_type(&expr.ty) => lower_result_constructor(

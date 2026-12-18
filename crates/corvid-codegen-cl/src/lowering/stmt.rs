@@ -9,25 +9,26 @@ pub(super) enum BlockOutcome {
 pub(super) fn emit_function_return(
     builder: &mut FunctionBuilder,
     value: ClValue,
-    scope_stack: &[Vec<(LocalId, Variable)>],
+    _scope_stack: &[Vec<(LocalId, Variable)>],
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) {
     for &value in runtime.return_temporaries.borrow().iter().rev() {
         emit_release(builder, module, runtime, value);
     }
-    if !runtime.dup_drop_enabled {
-        for scope in scope_stack.iter().rev() {
-            for (_, var) in scope.iter().rev() {
-                let v_local = builder.use_var(*var);
-                // A returned expression owns its own reference, even when the
-                // local and the return value share the same descriptor.
-                emit_release(builder, module, runtime, v_local);
-            }
-        }
-    }
+    roll_back_open_block(builder, module, runtime);
     leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[value]);
+}
+
+/// A return inside an `atomic:` block, which only a `?` makes (the checker
+/// refuses a plain `return` there), leaves it through an error: its writes
+/// are undone, as the interpreter undoes them.
+fn roll_back_open_block(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    if runtime.in_atomic_block.get() {
+        let rollback = module.declare_func_in_func(runtime.table_rollback, builder.func);
+        builder.ins().call(rollback, &[]);
+    }
 }
 
 /// An agent's return leaves its trace frame (native agent nesting NN-1).
@@ -40,21 +41,14 @@ fn leave_agent_frame(builder: &mut FunctionBuilder, module: &mut ObjectModule, r
 
 pub(super) fn emit_function_return_void(
     builder: &mut FunctionBuilder,
-    scope_stack: &[Vec<(LocalId, Variable)>],
+    _scope_stack: &[Vec<(LocalId, Variable)>],
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) {
     for &value in runtime.return_temporaries.borrow().iter().rev() {
         emit_release(builder, module, runtime, value);
     }
-    if !runtime.dup_drop_enabled {
-        for scope in scope_stack.iter().rev() {
-            for (_, var) in scope.iter().rev() {
-                let v_local = builder.use_var(*var);
-                emit_release(builder, module, runtime, v_local);
-            }
-        }
-    }
+    roll_back_open_block(builder, module, runtime);
     leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[]);
 }
@@ -327,7 +321,7 @@ fn lower_stmt(
             //     the pass has no Local to drop.
             if is_refcounted_type(&expr.ty) {
                 let is_bare_local = matches!(&expr.kind, IrExprKind::Local { .. });
-                if !is_bare_local || !runtime.dup_drop_enabled {
+                if !is_bare_local {
                     emit_release(builder, module, runtime, v);
                 }
             }
@@ -454,10 +448,9 @@ fn lower_stmt(
             super::parallel::lower_parallel(builder, arms, *span, env, scope_stack, func_ids_by_def, module, runtime)?;
             Ok(BlockOutcome::Normal)
         }
-        IrStmt::Atomic { span, .. } => Err(CodegenError::not_supported(
-            "atomic blocks run on the interpreter for now; native tables are planned. Use `corvid run --target interp`",
-            *span,
-        )),
+        IrStmt::Atomic { database, body, span } => lower_atomic(
+            builder, database.as_ref(), body, *span, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime,
+        ),
         IrStmt::While { cond, body, span } => lower_while(
             builder,
             cond,
@@ -533,13 +526,6 @@ fn lower_stmt(
             for owned in trace_payload.owned_values {
                 emit_release(builder, module, runtime, owned);
             }
-            if !runtime.dup_drop_enabled {
-                for (v, arg) in approve_arg_vals.iter().zip(args.iter()) {
-                    if is_refcounted_type(&arg.ty) {
-                        emit_release(builder, module, runtime, *v);
-                    }
-                }
-            }
 
             // In a library the runtime holds a refusal, and the test the
             // expansion put after this statement unwinds to the host, which
@@ -569,7 +555,6 @@ fn lower_stmt(
             builder,
             true,
             *span,
-            scope_stack,
             loop_stack,
             module,
             runtime,
@@ -578,7 +563,6 @@ fn lower_stmt(
             builder,
             false,
             *span,
-            scope_stack,
             loop_stack,
             module,
             runtime,
@@ -786,11 +770,9 @@ fn lower_for(
     let step_b = builder.create_block();
     let exit_b = builder.create_block();
 
-    let scope_depth_at_entry = scope_stack.len();
     loop_stack.push(LoopCtx {
         step_block: step_b,
         exit_block: exit_b,
-        scope_depth_at_entry,
         loop_owned_local: string_iter_needs_manual_cleanup.then_some(loop_var),
     });
 
@@ -807,10 +789,6 @@ fn lower_for(
             // A stream's failure is tested by the body's first statement,
             // which the ownership pass's expansion places; without that
             // pass nothing tests it, so the program stops here.
-            if !runtime.dup_drop_enabled {
-                let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
-                builder.ins().call(stop, &[]);
-            }
             builder.ins().icmp_imm(IntCC::NotEqual, got, 0)
         }
         None => builder.ins().icmp(IntCC::SignedLessThan, i_now, length),
@@ -858,17 +836,8 @@ fn lower_for(
     if elem_refcounted {
         builder.declare_value_needs_stack_map(elem_val);
     }
-    if !runtime.dup_drop_enabled && elem_refcounted {
-        let old = builder.use_var(loop_var);
-        if !string_iter {
-            emit_release(builder, module, runtime, old);
-            if !fresh_item {
-                emit_retain(builder, module, runtime, elem_val);
-            }
-        }
-    }
     // A loop binding consumes its own reference. The list still owns the slot.
-    if runtime.dup_drop_enabled && elem_refcounted && !string_iter {
+    if elem_refcounted && !string_iter {
         if uses_item {
             if !fresh_item {
                 emit_retain(builder, module, runtime, elem_val);
@@ -893,7 +862,7 @@ fn lower_for(
     }
     let outer_temporaries = runtime.return_temporaries.borrow().len();
     runtime.return_temporaries.borrow_mut().push(iter_ptr);
-    if runtime.dup_drop_enabled && string_iter_needs_manual_cleanup {
+    if string_iter_needs_manual_cleanup {
         runtime.return_temporaries.borrow_mut().push(elem_val);
     }
     let body_outcome = lower_block(
@@ -910,13 +879,8 @@ fn lower_for(
     runtime.return_temporaries.borrow_mut().truncate(outer_temporaries);
     match body_outcome? {
         BlockOutcome::Normal => {
-            let body_scope = scope_stack.pop().unwrap_or_default();
-            if !runtime.dup_drop_enabled {
-                for (_, v) in body_scope.iter().rev() {
-                    let x = builder.use_var(*v);
-                    emit_release(builder, module, runtime, x);
-                }
-            } else if string_iter_needs_manual_cleanup {
+            scope_stack.pop();
+            if string_iter_needs_manual_cleanup {
                 let current = builder.use_var(loop_var);
                 emit_release(builder, module, runtime, current);
             }
@@ -963,14 +927,12 @@ fn lower_while(
     let header_b = builder.create_block();
     let body_b = builder.create_block();
     let exit_b = builder.create_block();
-    let scope_depth_at_entry = scope_stack.len();
 
     loop_stack.push(LoopCtx {
         // `continue` re-checks the condition — the header IS the
         // step block for a while loop.
         step_block: header_b,
         exit_block: exit_b,
-        scope_depth_at_entry,
         loop_owned_local: None,
     });
 
@@ -1008,13 +970,7 @@ fn lower_while(
     )?;
     match body_outcome {
         BlockOutcome::Normal => {
-            let body_scope = scope_stack.pop().unwrap_or_default();
-            if !runtime.dup_drop_enabled {
-                for (_, v) in body_scope.iter().rev() {
-                    let x = builder.use_var(*v);
-                    emit_release(builder, module, runtime, x);
-                }
-            }
+            scope_stack.pop();
             builder.ins().jump(header_b, &[]);
         }
         BlockOutcome::Terminated => {
@@ -1035,7 +991,6 @@ fn lower_break_or_continue(
     builder: &mut FunctionBuilder,
     is_break: bool,
     span: Span,
-    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
     loop_stack: &mut Vec<LoopCtx>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -1049,18 +1004,9 @@ fn lower_break_or_continue(
             span,
         )
     })?;
-    // Walk scopes deeper than `scope_depth_at_entry`, releasing
-    // refcounted locals. Don't pop — the lower_block that created
-    // those scopes is still on the stack above us.
-    if !runtime.dup_drop_enabled {
-        for depth in (ctx.scope_depth_at_entry..scope_stack.len()).rev() {
-            let scope = &scope_stack[depth];
-            for (_, v) in scope.iter().rev() {
-                let x = builder.use_var(*v);
-                emit_release(builder, module, runtime, x);
-            }
-        }
-    } else if let Some(loop_var) = ctx.loop_owned_local {
+    // The ownership pass drops the body's locals itself; only a loop
+    // variable the pass does not see is released here.
+    if let Some(loop_var) = ctx.loop_owned_local {
         let current = builder.use_var(loop_var);
         emit_release(builder, module, runtime, current);
     }
@@ -1277,22 +1223,11 @@ fn lower_if(
         runtime,
     )?;
     if matches!(then_outcome, BlockOutcome::Normal) {
-        // Release branch-scope refcounted locals before jumping to merge.
-        // Under the .6d pass, the analysis handles branch-scope drops
-        // via block-exit drops on locals with different last-use
-        // points across branches — skip the scattered emission.
-        let scope = scope_stack.pop().unwrap_or_default();
-        if !runtime.dup_drop_enabled {
-            for (_, var) in scope.iter().rev() {
-                let v = builder.use_var(*var);
-                emit_release(builder, module, runtime, v);
-            }
-        }
+        // The ownership pass already dropped this branch's locals.
+        scope_stack.pop();
         builder.ins().jump(merge_b, &[]);
         any_fell_through = true;
     } else {
-        // Branch terminated (return) — its return path already emitted
-        // releases for all live locals across all scopes. Just pop.
         scope_stack.pop();
     }
 
@@ -1313,13 +1248,7 @@ fn lower_if(
             runtime,
         )?;
         if matches!(else_outcome, BlockOutcome::Normal) {
-            let scope = scope_stack.pop().unwrap_or_default();
-            if !runtime.dup_drop_enabled {
-                for (_, var) in scope.iter().rev() {
-                    let v = builder.use_var(*var);
-                    emit_release(builder, module, runtime, v);
-                }
-            }
+            scope_stack.pop();
             builder.ins().jump(merge_b, &[]);
             any_fell_through = true;
         } else {
@@ -1340,4 +1269,47 @@ fn lower_if(
         return Ok(BlockOutcome::Terminated);
     }
     Ok(BlockOutcome::Normal)
+}
+
+/// `atomic:`: the body's table writes commit together when it reaches its
+/// end, and a `?` that leaves it undoes them (`roll_back_open_block`), as
+/// on the interpreter (`Interpreter::eval_atomic`). The runtime begins,
+/// commits and rolls back through the same functions the interpreter
+/// calls, so the trace is the same. A body that touches no table has
+/// nothing to commit and runs as a plain block.
+#[allow(clippy::too_many_arguments)]
+fn lower_atomic(
+    builder: &mut FunctionBuilder,
+    database: Option<&corvid_ir::IrDatabase>,
+    body: &IrBlock,
+    span: Span,
+    current_return_ty: &Type,
+    env: &mut HashMap<LocalId, (Variable, clir::Type)>,
+    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
+    loop_stack: &mut Vec<LoopCtx>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<BlockOutcome, CodegenError> {
+    let Some(database) = database else {
+        return lower_block(builder, body, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime);
+    };
+    let name = lower_string_literal(builder, module, runtime, &database.name, span)?;
+    let begin = module.declare_func_in_func(runtime.table_begin, builder.func);
+    builder.ins().call(begin, &[name]);
+    // A block that could not begin stops the run before its body writes
+    // anything outside a transaction, as the interpreter's does.
+    let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+    builder.ins().call(stop, &[]);
+    let enclosing = runtime.in_atomic_block.replace(true);
+    let outcome = lower_block(builder, body, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime);
+    runtime.in_atomic_block.set(enclosing);
+    let outcome = outcome?;
+    if let BlockOutcome::Normal = outcome {
+        let commit = module.declare_func_in_func(runtime.table_commit, builder.func);
+        builder.ins().call(commit, &[]);
+        let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+        builder.ins().call(stop, &[]);
+    }
+    Ok(outcome)
 }

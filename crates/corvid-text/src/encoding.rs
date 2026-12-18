@@ -149,6 +149,21 @@ pub fn decode_form_component(text: &str) -> Result<String, String> {
     decode_percent(text, true)
 }
 
+/// Every value under each name of form-encoded text (a query string or a
+/// form body), in order: `a=1&b=2&a=3` gives `a` both `1` and `3`. A pair
+/// without `=` is a name with an empty value. The first name or value
+/// that is not URL-encoded refuses the whole text with why. The one
+/// reader `corvid serve` and a built server read a form and a query with.
+pub fn form_values(text: &str) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
+    let mut given: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let name = decode_form_component(name)?;
+        given.entry(name).or_default().push(decode_form_component(value)?);
+    }
+    Ok(given)
+}
+
 fn decode_percent(text: &str, plus_is_space: bool) -> Result<String, String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut chars = text.char_indices().enumerate().peekable();
@@ -200,6 +215,17 @@ fn describe_char_at(text: &str, offset: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn form_values_keep_every_value_of_a_name_in_order() {
+        let given = super::form_values("title=Plan+it&tag=a&tag=b%26c&empty&=x").unwrap();
+        assert_eq!(given["title"], vec!["Plan it"]);
+        assert_eq!(given["tag"], vec!["a", "b&c"]);
+        assert_eq!(given["empty"], vec![""]);
+        assert_eq!(given[""], vec!["x"]);
+        assert!(super::form_values("ok=1&bad=%zz").unwrap_err().contains("not URL-encoded"));
+        assert!(super::form_values("").unwrap().is_empty());
+    }
+
     use super::*;
 
     #[test]

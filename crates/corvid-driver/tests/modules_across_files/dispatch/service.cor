@@ -1,0 +1,5 @@
+import "./providers" use random_int, describe
+
+public agent status_line() -> String:
+    number = random_int(7, 7)
+    return "Parcel " + number.to_string() + ": " + describe(number)

@@ -58,6 +58,11 @@ pub struct RunnerAction {
     /// How the source offers the action to assistants, when it does: a
     /// grant calls it only at `allow`.
     pub assistants: Option<corvid_ast::AssistantMode>,
+    /// The action's form, as `form_for` draws it, so the runner can draw it
+    /// again for a browser whose form was refused: `{"record": plan}` for a
+    /// whole-input record, or `{"parameters": [{"name", "plan"}]}`, each
+    /// plan the decode plan text of the input's type.
+    pub form: serde_json::Value,
 }
 
 /// A route's `requires`, as the runner checks it.
@@ -227,6 +232,27 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             params: inputs.iter().map(|param| (param.name.clone(), query_field_shape(&param.ty, plain))).collect(),
             record,
             assistants: action.assistants.as_ref().map(|line| line.mode),
+            form: action_form(ir, whole, &inputs)?,
+        }),
+    })
+}
+
+/// An action's form for the route table (see [`RunnerAction::form`]).
+fn action_form(ir: &IrFile, whole: Option<&Type>, inputs: &[&corvid_ir::IrParam]) -> Result<serde_json::Value, String> {
+    let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let plan = |root: &Type| {
+        let types = corvid_public_json::reachable_types(root, &types_by_id).into_iter().cloned().collect();
+        corvid_public_json::DecodePlan { root: root.clone(), types, shapes: Default::default(), owning_maps: Vec::new() }
+            .to_text()
+            .map_err(|reason| format!("internal compiler error: the action's form has no plan: {reason}"))
+    };
+    Ok(match whole {
+        Some(record) => serde_json::json!({ "record": plan(record)? }),
+        None => serde_json::json!({
+            "parameters": inputs
+                .iter()
+                .map(|param| Ok(serde_json::json!({ "name": param.name, "plan": plan(&param.ty)? })))
+                .collect::<Result<Vec<_>, String>>()?,
         }),
     })
 }
@@ -340,7 +366,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 },
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
-                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants })
+                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants, "form": action.form })
                 }),
             })
         })

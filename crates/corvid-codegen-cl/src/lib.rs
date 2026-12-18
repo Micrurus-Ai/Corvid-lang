@@ -16,6 +16,8 @@
 //! See `ARCHITECTURE.md` §4 (pipeline).
 
 #![forbid(unsafe_code)]
+// A merge that leaves a match arm twice fails to build, not only warns.
+#![deny(unreachable_patterns)]
 
 pub mod host_tools;
 pub mod streaming_agent;
@@ -59,7 +61,7 @@ pub use time_methods::is_native_time_method;
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_local_compound, native_record_assignment};
 
-pub use lowering::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
+pub use lowering::{native_form_call, native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod conflict_record;
 mod failure_record;
@@ -655,10 +657,3 @@ pub fn native_numeric_conversion(kind: corvid_types::BuiltinMethodKind) -> bool 
     matches!(kind, IntToFloat | FloatToIntTruncated | FloatFloor | FloatCeil | FloatRound)
 }
 
-/// Whether the unified ownership pass runs: on unless `CORVID_DUP_DROP_PASS`
-/// is `0` or `false`, which selects the legacy ownership path. Lowering and
-/// `corvid run`'s native cache key both read the setting here, so a binary
-/// built under one setting is never reused under the other.
-pub fn dup_drop_pass_enabled() -> bool {
-    std::env::var("CORVID_DUP_DROP_PASS").map(|v| v != "0" && v != "false").unwrap_or(true)
-}

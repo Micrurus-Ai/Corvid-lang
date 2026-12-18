@@ -60,27 +60,11 @@ pub(super) fn create(
                 .ok_or_else(|| CodegenError::cranelift("missing callback definition", expr.span))?;
             let target = module.declare_func_in_func(*id, inner.func);
             // Each counted argument was given to this function, and is
-            // passed on as it came. With the ownership pass on, a named
-            // function ends every parameter itself: it moves it into what
-            // it returns or drops it, read or not, whatever the pass
-            // inferred for a direct caller. Without the pass a named
-            // function leaves each count as it found it, so the reference
-            // given is released here once it returns.
-            let given: Vec<ClValue> = types
-                .iter()
-                .zip(&arguments[1..])
-                .filter(|(ty, _)| is_refcounted_type(ty) && !runtime.dup_drop_enabled)
-                .map(|(_, value)| *value)
-                .collect();
-            for value in &given {
-                inner.declare_value_needs_stack_map(*value);
-            }
+            // passed on as it came: a named function ends every parameter
+            // itself (the ownership pass makes it move each into what it
+            // returns or drop it, read or not).
             let call = inner.ins().call(target, &arguments[1..]);
-            let result = inner.inst_results(call).first().copied();
-            for value in given {
-                emit_release(&mut inner, module, runtime, value);
-            }
-            result
+            inner.inst_results(call).first().copied()
         }
         IrExprKind::Lambda { params, body } => {
             captures = crate::native_lambda_locals(body).ok_or_else(|| {

@@ -753,6 +753,7 @@ fn find_block<'a>(root: &'a IrBlock, parent: &IrPath) -> Option<&'a IrBlock> {
             ) => eb,
             (IrStmt::For { body, .. }, IrNavStep::ForBody) => body,
             (IrStmt::While { body, .. }, IrNavStep::WhileBody) => body,
+            (IrStmt::Atomic { body, .. }, IrNavStep::AtomicBody) => body,
             _ => return None,
         };
         i += 2;
@@ -789,6 +790,7 @@ fn navigate_mut<'a>(root: &'a mut IrBlock, parent: &IrPath) -> &'a mut IrBlock {
             ) => eb,
             (IrStmt::For { body, .. }, IrNavStep::ForBody) => body,
             (IrStmt::While { body, .. }, IrNavStep::WhileBody) => body,
+            (IrStmt::Atomic { body, .. }, IrNavStep::AtomicBody) => body,
             _ => panic!("IrPath descent doesn't match IR shape"),
         };
         i += 2;

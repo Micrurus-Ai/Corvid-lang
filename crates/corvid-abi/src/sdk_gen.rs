@@ -1,15 +1,8 @@
 //! Multi-language SDK model generation from the Application Contract
 //! (slice 51o).
 //!
-//! TypeScript is the fully-realized target (client + React hooks,
-//! slices 51l/51n). Swift, Kotlin, and Python get typed MODELS — one
-//! native type per contract type, mapping records to structs/data
-//! classes/dataclasses and sum types to enums/sealed classes/tagged
-//! unions — plus a minimal client stub. These are deliberately
-//! scaffolds: the model layer (the part that must track the contract
-//! exactly) is generated, and the transport is a thin stub extended as
-//! demand proves. Every language reads the SAME contract, so the types
-//! can never drift between platforms.
+//! Python and TypeScript include HTTP clients. All targets derive
+//! their models from the same application contract.
 
 use crate::app_contract::ApplicationContract;
 use crate::ts_client::GeneratedFile;
@@ -27,6 +20,7 @@ mod kotlin;
 use kotlin::emit_kotlin;
 
 mod python;
+mod python_client;
 use python::emit_python;
 
 /// A target SDK language.
@@ -77,7 +71,7 @@ pub fn emit_sdk(contract: &ApplicationContract, lang: SdkLanguage) -> Result<Vec
         }],
         SdkLanguage::Python => vec![GeneratedFile {
             filename: "models.py".to_string(),
-            contents: emit_python(contract),
+            contents: emit_python(contract) + &python_client::emit(contract)?,
         }],
     })
 }
