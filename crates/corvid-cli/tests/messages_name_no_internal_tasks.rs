@@ -15,11 +15,15 @@
 //! runs over, so a message whose task name sat on its second line, as
 //! `(slice 41M pending ...)` did, is found.
 //!
-//! It also reads the reference pages a user reads that come from source
-//! the string check cannot see as a message: the error reference, written
-//! from the diagnostics' doc comments, and the core semantics page, written
-//! from the guarantee registry that `corvid contract list` and `corvid
-//! claim --explain` also print.
+//! It also reads every page a reader reads: the README, the reference, the
+//! guides and the book. Among them are pages written from source the
+//! string check cannot see as a message: the error reference, written from
+//! the diagnostics' doc comments; the core semantics page, written from
+//! the guarantee registry that `corvid contract list` and `corvid claim
+//! --explain` also print; and the function reference, written from the
+//! standard library's comments. A page that said a feature "shipped (slice
+//! 46g)" or pointed at "Roadmap: Phase 20b" on a roadmap that names no
+//! phases told a reader nothing they could follow.
 
 use std::path::{Path, PathBuf};
 
@@ -29,8 +33,36 @@ use std::path::{Path, PathBuf};
 /// shows it. Its other fields are shown and are held to the rule.
 const NOT_PRINTED: (&str, &str) = ("corvid-tour-catalog/src/lib.rs", "roadmap: ");
 
-/// Pages under `docs/reference/` held to the same rule as a message.
-const PAGES: &[&str] = &["errors.md", "core-semantics.md", "cli.md"];
+/// The pages a reader reads, held to the same rule as a message: every
+/// page under these folders, read through every folder below them.
+///
+/// Three of them are written from source the string check cannot see as
+/// a message: `docs/reference/errors.md` from the diagnostics' doc
+/// comments, `docs/reference/core-semantics.md` from the guarantee
+/// registry, and `docs/reference/functions.md` from the comments in
+/// `std/*.cor` and the builtin methods' doc comments. A line there
+/// changes where it is written from, and the page is then regenerated.
+///
+/// The project's own records are not held to it, because they are
+/// histories of the work, read by the people who do it, and a task's name
+/// is how they find it: `dev-log/`, `learnings/`, and under `docs/` the
+/// `archive/`, `proposals/`, `roadmap/`, `launch/`, `internals/`,
+/// `meta/`, `releases/` and `phases/` folders and the roadmaps.
+const READER_FOLDERS: &[&str] = &["docs/reference", "docs/guides", "docs/book"];
+
+/// Single reader pages outside those folders.
+const READER_PAGES: &[&str] = &["README.md"];
+
+fn markdown_pages(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display())).flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            markdown_pages(&path, found);
+        } else if path.extension().is_some_and(|extension| extension == "md") {
+            found.push(path);
+        }
+    }
+}
 
 fn crates() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("crates/").to_path_buf()
@@ -261,20 +293,26 @@ fn no_string_outside_tests_names_an_internal_task() {
 }
 
 #[test]
-fn no_reference_page_names_an_internal_task() {
-    let reference = crates().parent().expect("the repository").join("docs/reference");
+fn no_reader_page_names_an_internal_task() {
+    let repository = crates().parent().expect("the repository").to_path_buf();
+    let mut pages: Vec<PathBuf> = READER_PAGES.iter().map(|page| repository.join(page)).collect();
+    for folder in READER_FOLDERS {
+        markdown_pages(&repository.join(folder), &mut pages);
+    }
+    assert!(pages.len() > 80, "the reader pages were not found: {} pages", pages.len());
     let mut found = Vec::new();
-    for page in PAGES {
-        let text = std::fs::read_to_string(reference.join(page)).unwrap_or_else(|error| panic!("docs/reference/{page}: {error}"));
+    for page in pages {
+        let shown = page.strip_prefix(&repository).unwrap().to_string_lossy().replace('\\', "/");
+        let text = std::fs::read_to_string(&page).unwrap_or_else(|error| panic!("{shown}: {error}"));
         for (number, line) in text.lines().enumerate() {
             if let Some(what) = internal_name(line) {
-                found.push(format!("docs/reference/{page}:{}: {what}: {}", number + 1, line.trim()));
+                found.push(format!("{shown}:{}: {what}: {}", number + 1, line.trim()));
             }
         }
     }
     assert!(
         found.is_empty(),
-        "{} lines of the reference name an internal task; a generated page changes where it is written from (a diagnostic's doc comment, a guarantee's description) and is then regenerated:\n{}",
+        "{} lines of the pages a reader reads name an internal task; say what is true today, or link the list where the work now lives. A generated page changes where it is written from (a diagnostic's doc comment, a guarantee's description, a comment in std/*.cor) and is then regenerated:\n{}",
         found.len(),
         found.join("\n")
     );

@@ -127,8 +127,7 @@ This agent:
 - Returns a scalar (`Float`).
 - Declares an `@budget` cap (signable under
   `budget.compile_time_ceiling`) and an `@trust` constraint
-  (signable under `trust.constraint_enforcement` per slice
-  33Q3).
+  (signable under `trust.constraint_enforcement`).
 - Has an `approve` boundary (signable under
   `approval.dangerous_call_requires_token`).
 
@@ -137,7 +136,7 @@ DSSE-signed descriptor whose `claim_guarantees` array carries the
 three guarantee ids above. `corvid claim --explain <output.so>`
 enumerates them as the binary's enforced surface.
 
-## Worked example — struct boundary (33Q8)
+## Worked example — struct boundary
 
 ```corvid
 type Ticket:
@@ -186,8 +185,5 @@ UTF-8 + null-terminated; the return must be freed via
 - [`core-semantics.md`](./core-semantics.md) — the full
   guarantee registry, including the three ids the worked example
   above signs against.
-- [`inventions.md`](./inventions.md) — Phase 20n-C "native
-  struct returns" entry, the internal codegen work this slice
-  builds on.
-- ROADMAP slice **33Q8** — the closed slice that shipped the
-  struct boundary.
+- [`inventions.md`](./inventions.md) — each invention and the
+  test that proves it.

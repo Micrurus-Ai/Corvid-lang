@@ -1050,6 +1050,10 @@ database's folder.
 
 ## Not yet
 
-These are later slices of [B09](../proposals/typed-persistence.md):
-MySQL and the native target. Programs that use tables run
-on the interpreter.
+MySQL is not built yet, nor all of the native target. A built program
+reads and writes a table's row (`get`, `insert`, `add`, `save`, `delete`)
+when the table is not `grounded` and its columns hold no `Secret`,
+`Embedding` or `Grounded` value; a query, an `atomic:` block and a `try`
+around a table operation are refused by name and run on the interpreter.
+The work is on the [backend and AI roadmap](../backend-ai-roadmap.md), and
+the design is in [typed persistence](../proposals/typed-persistence.md).

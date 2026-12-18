@@ -180,8 +180,8 @@ grounded number natively too. Native code writes a grounded value as JSON too,
 in the interpreter's form. **Narrowed for now:** in native code, a grounded
 number inside a map, and
 `contains`, `sort` or `==` on a list or record of grounded numbers are
-refused by name; such a program runs on the interpreter until the rest of
-grounded methods GM-4c is built.
+refused by name; such a program runs on the interpreter until native code
+supports it.
 
 ## Looping over a grounded list
 

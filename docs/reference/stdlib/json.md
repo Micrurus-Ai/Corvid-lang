@@ -1,6 +1,6 @@
 # `std.json` — Executing JSON surface
 
-> **Status:** Phase 33R5b (closed 2026-06-10) and B01 typed JSON.
+> **Status:** shipped 2026-06-10, and typed decoding since.
 > 13 executing tools plus `T.from_json` / `value.to_json()`. Two
 > RuntimeChecked guarantees: parse-safety (malformed input is
 > recoverable, never panics) and field-type-safety (shape and
@@ -376,7 +376,7 @@ applies to all tool calls regardless of effect.
 
 ## Worked example — typed user store pipeline
 
-The 33S4 batteries-quickstart tutorial weaves the JSON, HTTP,
+This example weaves the JSON, HTTP,
 and SQLite surfaces into a single pipeline:
 
 ```corvid
@@ -433,10 +433,9 @@ gates the URL through `[http] allow`. End-to-end through
   are field-level only (`json_get_int(value, "field")`). Nested
   access requires `json_get_object` + chained `json_get_*`. A
   query-language layer is post-v1.0.
-- **cdylib codegen.** `JsonValue` / `JsonBuilder` are
-  interpreter-only today (the codegen-cl backend emits a
-  structured "interpreter-only in 33R5b; cdylib bridging lands
-  in a follow-up slice" diagnostic). The C-ABI exports already
+- **Native code.** `JsonValue` / `JsonBuilder` are
+  interpreter-only today (native code refuses them by name,
+  saying a JSON value is not compiled to native code yet). The C-ABI exports already
   exist in `crates/corvid-runtime/src/ffi_bridge/json_exports.rs`,
   so the cdylib wire-up is plumbing rather than primitives.
 
