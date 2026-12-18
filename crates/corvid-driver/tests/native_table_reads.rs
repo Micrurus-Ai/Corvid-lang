@@ -1,6 +1,6 @@
 //! Native code reads a table's row with `get`, and refuses by name what it
 //! does not read yet: a table with a column it cannot store, a `grounded`
-//! table, a write or a query. The driver and
+//! table, or a query's aggregate. The driver and
 //! the runtime ask one rule (`corvid_ir::table_not_native`).
 //!
 //! The read itself runs the same program on the interpreter and as a built
@@ -62,11 +62,13 @@ fn a_grounded_column_is_refused_by_name() {
 }
 
 #[test]
-fn a_query_is_refused_by_name() {
+fn an_aggregate_is_refused_by_name_and_a_query_of_rows_runs_natively() {
     let main = "agent main() -> Int:\n    return Note.all().count()\n";
     let refused = ability(&notes("", "    text: String\n", main)).unwrap_err();
-    assert!(refused.contains("program queries table `Note`"), "{refused}");
-    assert!(refused.contains("native code reads and writes one row at a time"), "{refused}");
+    assert!(refused.contains("program asks table `Note` for `count`"), "{refused}");
+    assert!(refused.contains("`count` runs on the interpreter for now"), "{refused}");
+    let rows = "agent main() -> Int:\n    return Note.where(n -> n.text == \"a\").order_by(n -> n.text).take(2).length()\n";
+    assert_eq!(ability(&notes("", "    text: String\n", rows)), Ok(()));
 }
 
 

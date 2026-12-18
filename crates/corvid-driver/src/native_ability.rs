@@ -19,10 +19,12 @@ use corvid_types::Type;
 /// Why a program can't run via the native tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
-    /// A table query. Native code reads and writes one row at a time; a
-    /// query runs on the interpreter until it is built.
-    TableOperation {
+    /// A query's aggregate stage (`count`, `sum`, ...) or `nearest`.
+    /// Native code reads a query's rows; these run on the interpreter
+    /// until they are built.
+    TableAggregate {
         table: String,
+        stage: String,
     },
     /// A table's `get` that native code does not run yet, with the rule's
     /// own words (`corvid_ir::table_not_native`).
@@ -210,9 +212,9 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses a tagged-union or retry shape outside the current native subset - native AOT supports nullable-pointer `Option<T>`, wide scalar `Option<Int|Bool|Float>`, compositional native `Result<T, E>`, postfix `?`, and `try ... retry` over native `Result<T, E>` and `Option<T>` bodies; wider shapes still run in the interpreter"
             ),
-            Self::TableOperation { table } => write!(
+            Self::TableAggregate { table, stage } => write!(
                 f,
-                "program queries table `{table}` - native code reads and writes one row at a time (`get`, `insert`, `add`, `save`, `delete`), and a query runs on the interpreter for now (`corvid run --target interp`)"
+                "program asks table `{table}` for `{stage}` - native code reads and writes rows and reads a query's rows (`where`, `order_by`, `take`), and `{stage}` runs on the interpreter for now (`corvid run --target interp`)"
             ),
             Self::TableNotNative { why } => write!(
                 f,
@@ -803,7 +805,32 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             }
             Ok(())
         }
-        IrExprKind::TableQuery { table, .. } => Err(NotNativeReason::TableOperation { table: table.name.clone() }),
+        // A query's rows, read through the runtime with its condition as
+        // plain data; every table it reads, the inner query's too, under
+        // the same rule.
+        IrExprKind::TableQuery { table, filter, aggregate, nearest, take, .. } => {
+            let stage = match (aggregate, nearest) {
+                (Some(aggregate), _) => Some(aggregate.op.name().to_string()),
+                (None, Some(_)) => Some("nearest".to_string()),
+                (None, None) => None,
+            };
+            if let Some(stage) = stage {
+                return Err(NotNativeReason::TableAggregate { table: table.name.clone(), stage });
+            }
+            let mut tables = vec![table];
+            if let Some(filter) = filter {
+                filter.for_each_subquery(&mut |inner| tables.push(&inner.table));
+            }
+            for table in tables {
+                if let Some(why) = corvid_ir::table_not_native(table, context.types) {
+                    return Err(NotNativeReason::TableNotNative { why });
+                }
+            }
+            for operand in corvid_ir::table_query_operands(filter, nearest, take) {
+                scan_expr(operand, current_return_ty, context)?;
+            }
+            Ok(())
+        }
         IrExprKind::BuiltinMethod {
             kind: corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast,
             receiver,

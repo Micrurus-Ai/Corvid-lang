@@ -272,6 +272,17 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let table_add_id = declare_table_op(module, "corvid_table_add")?;
     let table_save_id = declare_table_op(module, "corvid_table_save")?;
     let table_delete_id = declare_table_op(module, "corvid_table_delete")?;
+    // corvid_table_query(table, query, args, arg_count, plan, plan_len,
+    // typeinfos, payload) -> tag: a query's rows, its condition the
+    // `DeclaredQuery` text the compiler wrote.
+    let mut table_query_sig = module.make_signature();
+    for _ in 0..8 {
+        table_query_sig.params.push(AbiParam::new(I64));
+    }
+    table_query_sig.returns.push(AbiParam::new(I64));
+    let table_query_id = module
+        .declare_function("corvid_table_query", Linkage::Import, &table_query_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_table_query: {e}"), Span::new(0, 0)))?;
     // corvid_atomic_begin(database), corvid_atomic_commit() and
     // corvid_atomic_rollback(): an `atomic:` block's transaction.
     let mut table_begin_sig = module.make_signature();
@@ -1206,6 +1217,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         table_add: table_add_id,
         table_save: table_save_id,
         table_delete: table_delete_id,
+        table_query: table_query_id,
         table_begin: table_begin_id,
         table_commit: table_commit_id,
         table_rollback: table_rollback_id,
