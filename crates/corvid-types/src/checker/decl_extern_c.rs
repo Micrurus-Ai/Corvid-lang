@@ -5,6 +5,15 @@ use corvid_ast::{AgentDecl, OwnershipAnnotation, OwnershipMode};
 
 impl<'a> Checker<'a> {
     pub(super) fn check_extern_c_signature(&mut self, a: &AgentDecl) {
+        if let Some(taken_by) = exported_name_taken_by(&a.name.name) {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::ExternCNameTaken {
+                    agent: a.name.name.clone(),
+                    taken_by: taken_by.into(),
+                },
+                a.name.span,
+            ));
+        }
         for param in &a.params {
             let ty = self.type_ref_to_type(&param.ty);
             if !self.extern_c_param_type_supported(&ty) {
@@ -145,6 +154,21 @@ impl<'a> Checker<'a> {
             ty if ty.crosses_c_abi_as_json() => self.json_wire_problem(ty, true).is_none(),
             _ => false,
         }
+    }
+}
+
+/// Whose name an exported agent's name already is, if anyone's: the C
+/// library's (`main` included) or the runtime's. An agent exported under
+/// it would replace that symbol in the host's process.
+fn exported_name_taken_by(name: &str) -> Option<&'static str> {
+    if crate::c_library_names::is_runtime_name(name) {
+        Some("the runtime's own entry points (names starting `corvid_`)")
+    } else if name == "main" {
+        Some("a program's entry point `main`")
+    } else if crate::c_library_names::is_c_library_name(name) {
+        Some("a C library function")
+    } else {
+        None
     }
 }
 
