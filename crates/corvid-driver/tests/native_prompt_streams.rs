@@ -900,11 +900,10 @@ async fn a_streamed_ensemble_votes_before_the_loop_reads_it_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the winning answer");
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers ask and vote alike");
 
-    // A stream of typed items with an ensemble is refused by name in native
-    // code: the interpreter does not run one yet (its vote hands the loop
-    // the winning list where an item is expected), so there is no answer
-    // to match. When the interpreter runs it, this fails, and native code
-    // is widened to match.
+    // A stream of typed items with an ensemble runs on the interpreter
+    // (#862) and is refused by name in native code until native code runs
+    // it too (#924). When it does, this compares the two tiers' answers and
+    // votes, as the untyped stream above does.
     let typed = "type Step:\n    text: String\n\nmodel a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nprompt plan(goal: String) -> Stream<Step>:\n    ensemble [a, b] vote majority\n    \"\"\"Plan {goal}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for step in plan(\"a trip\"):\n        out = out + step.text\n    return out\n";
     let dir = tempfile::tempdir().unwrap();
     let source = written(&dir, typed);
@@ -919,10 +918,12 @@ async fn a_streamed_ensemble_votes_before_the_loop_reads_it_on_both_tiers() {
         .llm(Arc::new(corvid_runtime::MockAdapter::new("a").reply("plan", steps.clone())))
         .llm(Arc::new(corvid_runtime::MockAdapter::new("b").reply("plan", steps)))
         .build();
-    assert!(
-        run_ir_with_runtime(&ir, None, vec![], &runtime).await.is_err(),
-        "the interpreter now runs a streamed ensemble of typed items: widen native code to match"
-    );
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the interpreter runs a streamed ensemble of typed items");
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    assert_eq!(interpreted, corvid_driver::Value::String("pack".into()), "the agreed list, read item by item");
 }
 
 /// A stream of typed items that names its model is answered whole and
