@@ -246,7 +246,7 @@ impl<'ir> Interpreter<'ir> {
             let action = self
                 .maybe_yield(StepEvent::AfterPromptCall {
                     prompt_name: callee_name.to_string(),
-                    result: self.answer_model_json(&winner_value, &prompt.return_ty, span)?,
+                    result: self.recorded_answer_json(&winner_value, &prompt.return_ty, span)?,
                     result_confidence: final_confidence,
                     elapsed_ms: ensemble_start.elapsed().as_millis() as u64,
                     span,

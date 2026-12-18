@@ -1562,6 +1562,32 @@ agent run(goal: String) -> String:
         other => other,
     };
     assert_eq!(text, Value::String(Arc::from("pack, go")), "the two agreeing members' list, item by item");
+
+    // A replay feeds the recorded answer back in, so it reads what the
+    // vote recorded: `{"items": [...]}`, not a bare list it would refuse.
+    let hook = Arc::new(RecordingHook::new(Arc::new(BoundaryHook)));
+    let trace_ref = hook.trace_ref();
+    run_agent_stepping(&ir, "run", vec![Value::String(Arc::from("a trip"))], &rt, hook, StepMode::Boundary).await.expect("recorded");
+    let trace = trace_ref.lock().unwrap().clone();
+    let changed = json!({ "items": [{ "text": "stay" }] });
+    let elsewhere = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("a").reply("plan", changed.clone())))
+        .llm(Arc::new(MockAdapter::new("b").reply("plan", changed.clone())))
+        .llm(Arc::new(MockAdapter::new("c").reply("plan", changed)))
+        .model(RegisteredModel::new("a").capability("basic"))
+        .model(RegisteredModel::new("b").capability("standard"))
+        .model(RegisteredModel::new("c").capability("expert"))
+        .default_model("a")
+        .build();
+    let replay = Arc::new(crate::step::ReplayForkHook::new(trace, usize::MAX, None, Arc::new(BoundaryHook)));
+    let (replayed, _) = run_agent_stepping(&ir, "run", vec![Value::String(Arc::from("a trip"))], &elsewhere, replay, StepMode::Boundary)
+        .await
+        .expect("the recorded vote replays");
+    let replayed = match replayed {
+        Value::Grounded(grounded) => grounded.inner.get(),
+        other => other,
+    };
+    assert_eq!(replayed, Value::String(Arc::from("pack, go")), "the recorded answer, not the models' new one");
 }
 
 #[tokio::test]

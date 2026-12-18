@@ -92,6 +92,14 @@ impl<'ir> Interpreter<'ir> {
             .map_err(|e| InterpError::new(InterpErrorKind::Marshal(e), span))
     }
 
+    /// A prompt's whole answer as a step event records it: the JSON
+    /// [`Self::whole_answer_value`] reads back, so a replay or a fork that
+    /// feeds the recorded answer in reads what was recorded. A typed
+    /// stream's is `{"items": [...]}`.
+    pub(super) fn recorded_answer_json(&self, value: &Value, return_ty: &Type, span: Span) -> Result<serde_json::Value, InterpError> {
+        Ok(corvid_prompt_format::into_whole_answer_json(return_ty, self.answer_model_json(value, return_ty, span)?))
+    }
+
     /// A prompt's whole answer read from JSON: unwrapped by [`answer_json`]
     /// and read as [`answer_type`]. A typed stream's answer is
     /// `{"items": [...]}`, read as its list. Every path that reads a whole

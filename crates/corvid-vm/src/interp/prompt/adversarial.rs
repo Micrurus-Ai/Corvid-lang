@@ -97,7 +97,7 @@ impl<'ir> Interpreter<'ir> {
             let action = self
                 .maybe_yield(StepEvent::AfterPromptCall {
                     prompt_name: callee_name.to_string(),
-                    result: verdict_json.clone(),
+                    result: self.recorded_answer_json(&verdict.value, &prompt.return_ty, span)?,
                     result_confidence: proposed
                         .confidence
                         .min(challenge.confidence)

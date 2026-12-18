@@ -28,3 +28,5 @@ A built program refuses a typed stream with an ensemble by name. Mac widens nati
 
 - The adversarial and escalation paths with a typed stream have no test of their own; they share the corrected helpers.
 - Native code, which refuses this case by name today.
+
+**Review fix.** The step event after a vote and after an adversarial check recorded the answer as a bare list, while a replay or fork feeds the recorded answer back through the reader that wants `{"items": [...]}`. Both now record it through `recorded_answer_json`, which writes it with the shared `corvid_prompt_format::into_whole_answer_json`. The ensemble test now records a run and replays it against models that answer differently; it failed before the fix.
