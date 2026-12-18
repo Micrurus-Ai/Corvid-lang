@@ -34,4 +34,10 @@ On Ubuntu 24.04 (WSL2):
 
 - `browser_views`: four new Corvid tests. A page with no heading is named by its title. A page with its own `ui.h1` gets no second one. Escaped text that mentions `<h1>` does not count. An `<h1>` in the header counts. Two existing assertions were updated for the new heading. With the `std/ui.cor` change set aside, the new tests and the two updated ones fail. With it, they pass.
 - `native_routes::a_built_server_answers_a_std_ui_page_as_corvid_serve_does` now requires `<main><h1>Own</h1>` and `<main><h1>None</h1>`, and exactly one `<h1` on each page. It compares `corvid serve` with the built server byte for byte, so the same rule holds in native code.
-- The other test files that draw a `ui.page`, the spec site's tests and the corpus check: see the pull request for results.
+- Passed: `pages_look_good_by_default` (2), `keep_the_look_change_a_colour` (1), `an_approved_page_is_shown_as_a_page` (1), `a_form_to_a_signed_in_route_carries_its_token` (1), the spec site's test (1).
+- `verify --corpus tests/corpus` exits 1 on the deliberate `should_fail/tier_disagree.cor` only.
+
+Not tested here:
+
+- `serve_smoke` (2 of 34) and `examples_gallery` (1 of 6) failed on this machine because they call Python. The Python plugin `libcorvid_python.so` is not built in this machine's target directory, and numpy is not installed. Neither test draws a page. CI runs them.
+- The 9 example apps were not walked again with `scripts/accessibility_walk.py` after the change.
