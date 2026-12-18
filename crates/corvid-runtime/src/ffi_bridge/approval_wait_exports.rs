@@ -30,6 +30,29 @@ pub(super) struct ApprovalEntry {
     /// The handler the held request runs.
     handler: String,
     policy: corvid_ast::ApprovalSpec,
+    /// Whether the handler answers a page.
+    #[serde(default)]
+    page: bool,
+    /// How many arguments the handler takes, all held.
+    #[serde(default)]
+    arguments: usize,
+}
+
+impl ApprovalEntry {
+    /// The handler a held request for this entry runs.
+    pub(super) fn handler(&self) -> &str {
+        &self.handler
+    }
+
+    /// Whether the handler answers a page.
+    pub(super) fn page(&self) -> bool {
+        self.page
+    }
+
+    /// How many arguments the handler takes.
+    pub(super) fn arguments(&self) -> usize {
+        self.arguments
+    }
 }
 
 /// The handler's arguments as public JSON, in order, as they will be held.

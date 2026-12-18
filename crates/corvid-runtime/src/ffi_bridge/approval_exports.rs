@@ -36,13 +36,21 @@ pub unsafe extern "C" fn corvid_approve_sync(
     // the queue for a verified caller of an entry behind `@approval`, and
     // refused otherwise. What does not pass is answered there, and ends
     // the run.
-    let serving = super::route_runner_exports::serving_a_route();
-    let runtime = if serving {
+    // A held request run again once approved is decided by the one-call
+    // approver, which says what it saw after each `approve`.
+    let held = super::held_run_exports::granted();
+    let serving = held.is_none() && super::route_runner_exports::serving_a_route();
+    let runtime = if let Some(granted) = held.clone() {
+        std::sync::Arc::new(runtime.with_approver(granted))
+    } else if serving {
         std::sync::Arc::new(runtime.with_approver(super::approval_wait_exports::approver(super::route_runner_exports::request().label())))
     } else {
         runtime
     };
     let result = super::wait(&state.tokio_handle(), async move { runtime.approval_gate(&label_for_call, args).await });
+    if held.is_some() {
+        super::held_run_exports::tell_grant();
+    }
     let result = if serving { result.map_err(super::approval_wait_exports::answer) } else { result };
     match result {
         Ok(()) => true,

@@ -1606,8 +1606,9 @@ server board:
     assert!(!out.status.success(), "the build should refuse: {said}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("action `watch`: an action that answers a stream runs under `corvid serve` only for now"), "{said}");
-    // Approvals are not served by a built server yet ("what works today").
-    assert!(said.contains("action `wipe`: an action that asks for approval runs under `corvid serve` only for now"), "{said}");
+    // A built server serves an action behind `@approval` as `corvid serve`
+    // does, so it is not refused.
+    assert!(!said.contains("action `wipe`"), "an action behind `@approval` is served: {said}");
     assert!(said.contains("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now"), "{said}");
     assert!(said.contains("action `digest`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"), "{said}");
     assert!(!said.contains("action `ping`"), "an action a built server serves is not refused: {said}");
@@ -1938,4 +1939,87 @@ fn a_built_server_queues_an_approval_and_holds_its_request_as_corvid_serve_does(
     // Approved under `corvid serve`, the call the built server recorded ends.
     let approved = json(&send_as(&served_addr, "POST", &format!("/__approvals/{by_built}/approve"), "", &mo));
     assert_eq!((approved["status"].as_str(), approved["result"].as_str()), (Some("approved"), Some("Ticket 11 refunded for hana")), "{approved}");
+}
+
+/// What each server answers a reviewer and the requester as one approval
+/// is listed, read, refused, approved and denied, with what differs between
+/// any two requests (ids and times) taken out.
+fn approvals_as_answered(addr: &str, requester: &[(String, String)], reviewer: &[(String, String)]) -> Vec<(String, u16, serde_json::Value)> {
+    fn without_ids(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                for differs in ["id", "approval_id", "created_ms", "updated_ms", "expires_ms", "result_kept_until_ms"] {
+                    fields.remove(differs);
+                }
+                fields.values_mut().for_each(without_ids);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_ids),
+            serde_json::Value::String(text) if text.starts_with("/__approvals/") => *text = "/__approvals/<id>".into(),
+            _ => {}
+        }
+    }
+    let mut answers = Vec::new();
+    let mut said = |what: &str, answer: Answer| -> serde_json::Value {
+        let mut body: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("{what}: JSON, not {:?}", answer.body));
+        let kept = body.clone();
+        without_ids(&mut body);
+        answers.push((what.to_string(), answer.status, body));
+        kept
+    };
+    let ask = |path: &str, body: &str| send_as(addr, "POST", path, body, requester);
+    let refund = r#"{"reason":"charged twice","amount":"12.50"}"#;
+    let route = said("a route waits", ask("/tickets/7/refund", refund))["approval_id"].as_str().expect("an id").to_string();
+    let action = said("an action waits", ask("/actions/refund", r#"{"ticket":8,"reason":"never arrived"}"#))["approval_id"].as_str().expect("an id").to_string();
+    let denied = said("another waits", ask("/tickets/9/refund", refund))["approval_id"].as_str().expect("an id").to_string();
+
+    said("the reviewer lists them", send_as(addr, "GET", "/__approvals", "", reviewer));
+    said("nobody signed in lists them", send(addr, "GET", "/__approvals", None, ""));
+    said("the requester may not list them", send_as(addr, "GET", "/__approvals", "", requester));
+    said("the reviewer reads one", send_as(addr, "GET", &format!("/__approvals/{route}"), "", reviewer));
+    said("the requester reads their own", send_as(addr, "GET", &format!("/__approvals/{route}"), "", requester));
+    said("an unknown id", send_as(addr, "GET", "/__approvals/apr-none", "", reviewer));
+    said("the requester may not approve", send_as(addr, "POST", &format!("/__approvals/{route}/approve"), "", requester));
+    said("the reviewer approves the route", send_as(addr, "POST", &format!("/__approvals/{route}/approve"), "", reviewer));
+    said("approved twice", send_as(addr, "POST", &format!("/__approvals/{route}/approve"), "", reviewer));
+    said("the requester reads what it returned", send_as(addr, "GET", &format!("/__approvals/{route}"), "", requester));
+    said("the reviewer approves the action", send_as(addr, "POST", &format!("/__approvals/{action}/approve"), "", reviewer));
+    said("the reviewer denies one", send_as(addr, "POST", &format!("/__approvals/{denied}/deny"), "", reviewer));
+    said("the reviewer reads the denied one", send_as(addr, "GET", &format!("/__approvals/{denied}"), "", reviewer));
+    said("nothing waits", send_as(addr, "GET", "/__approvals", "", reviewer));
+    answers
+}
+
+/// A built server lists, reads, approves and denies an approval exactly as
+/// `corvid serve` does: the same status and body at every step, from the
+/// same runtime code, with the held request run by the handler each was
+/// built with.
+#[test]
+fn a_built_server_decides_an_approval_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), REFUNDS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let hana = serve_support::seed_actor(&data, "hana", "helper");
+    let mo = serve_support::seed_actor(&data, "mo", "manager");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    let served = approvals_as_answered(&served_addr, &hana, &mo);
+    let built = approvals_as_answered(&built_addr, &hana, &mo);
+    for (by_serve, by_built) in served.iter().zip(&built) {
+        assert_eq!(by_serve, by_built, "corvid serve and the built server answered differently");
+    }
+    assert_eq!(served.len(), built.len());
+    // The run each approval released is the handler's own answer.
+    let approved = &built.iter().find(|(what, ..)| what == "the reviewer approves the route").expect("approved").2;
+    assert_eq!((approved["status"].as_str(), approved["result"].as_str()), (Some("approved"), Some("Ticket 7 refunded for hana")), "{approved}");
+    let approved = &built.iter().find(|(what, ..)| what == "the reviewer approves the action").expect("approved").2;
+    assert_eq!(approved["result"].as_str(), Some("Ticket 8 refunded for hana"), "{approved}");
+
+    // A person's browser asking for the reviewer's page is told the page is
+    // not built yet, and how to get the answer.
+    let mut browser = mo.clone();
+    browser.push(("Accept".into(), "text/html".into()));
+    let page = send_as(&built_addr, "GET", "/__approvals", "", &browser);
+    assert_eq!(page.status, 501, "{}", page.body);
+    assert!(page.body.contains("a built server answers approvals as JSON only for now"), "{}", page.body);
 }

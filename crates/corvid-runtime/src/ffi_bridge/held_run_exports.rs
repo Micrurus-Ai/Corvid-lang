@@ -1,0 +1,196 @@
+//! A held request, run again by a built server's runner once a reviewer
+//! approved it.
+//!
+//! The runner that answers `POST /__approvals/<id>/approve` decides through
+//! `crate::approval_decisions::approve`, the code `corvid serve` decides
+//! with. That code awaits the held request's run and then records the
+//! decision. A compiled handler runs inside the runner's own `main`, which
+//! it cannot call back into, so the runner starts itself again for the run,
+//! with [`HELD_RUN_ENV`] set and the held request on standard input
+//! (`docs/proposals/native-callers.md`, "How the runner decides").
+//!
+//! In that run each argument the handler reads, where a request reads its
+//! path, query, body, caller or an action's input, is the next held
+//! argument, decoded through the parameter's own plan. Its `approve`
+//! statements are decided by the one-call approver
+//! (`crate::granted_approval`), and what that approver saw is said on
+//! standard error after each one, so a run that stops still tells its
+//! parent. Its answer is printed as one [`HeldOutcome`] line.
+//!
+//! A run asked only to check the held arguments decodes them all and ends
+//! before the handler runs: the program can have changed since the
+//! request was held.
+
+use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::route_runner_exports::{stop, RouteTable};
+use crate::granted_approval::{GrantedApprover, NotGranted};
+
+/// Set, to `1`, on a runner started to run a held request.
+pub const HELD_RUN_ENV: &str = "CORVID_HELD_RUN";
+
+/// The line on standard error that says what the one-call approver saw.
+pub const GRANT_LINE: &str = "corvid-grant: ";
+
+/// The held request a run is started with, on one line of standard input.
+#[derive(Serialize, Deserialize)]
+pub struct HeldRun {
+    /// The handler the request calls.
+    pub handler: String,
+    /// Its arguments, in order, as public JSON.
+    pub arguments: Vec<Value>,
+    /// The one call the reviewer was shown, as `(label, arguments)`.
+    #[serde(default)]
+    pub granted: Option<(String, Vec<Value>)>,
+    /// Only check that every argument still reads, then end.
+    #[serde(default)]
+    pub check: bool,
+}
+
+/// What a held run printed when it answered.
+#[derive(Serialize, Deserialize)]
+pub struct HeldOutcome {
+    /// The handler's answer, as public JSON.
+    pub answered: Value,
+    /// Whether the answer is an error the handler returned.
+    pub returned_error: bool,
+}
+
+/// What a check run printed.
+#[derive(Serialize, Deserialize)]
+pub struct HeldCheck {
+    /// Why the held arguments no longer read, or `None` when they all do.
+    pub changed: Option<String>,
+}
+
+/// What the one-call approver saw, on a [`GRANT_LINE`].
+#[derive(Serialize, Deserialize, Default)]
+pub struct GrantSeen {
+    pub used: bool,
+    pub not_granted: Option<(String, Vec<Value>)>,
+    pub asked_again: bool,
+}
+
+impl GrantSeen {
+    fn of(granted: &GrantedApprover) -> Self {
+        match granted.not_granted() {
+            None => Self { used: granted.used(), not_granted: None, asked_again: false },
+            Some(NotGranted::Again) => Self { used: granted.used(), not_granted: None, asked_again: true },
+            Some(NotGranted::Other { label, arguments }) => Self { used: granted.used(), not_granted: Some((label, arguments)), asked_again: false },
+        }
+    }
+
+    /// The same as the approver the run saw, for the decision.
+    pub fn onto(&self, granted: &GrantedApprover) {
+        granted.settle(self.used, match (&self.not_granted, self.asked_again) {
+            (Some((label, arguments)), _) => Some(NotGranted::Other { label: label.clone(), arguments: arguments.clone() }),
+            (None, true) => Some(NotGranted::Again),
+            (None, false) => None,
+        });
+    }
+}
+
+struct Running {
+    arguments: Mutex<VecDeque<Value>>,
+    granted: Option<Arc<GrantedApprover>>,
+    check: bool,
+}
+
+static RUNNING: OnceLock<Running> = OnceLock::new();
+
+/// Whether this run is a held request's.
+pub(super) fn running() -> bool {
+    RUNNING.get().is_some()
+}
+
+/// The approver a held run's `approve` statements are decided by.
+pub(super) fn granted() -> Option<Arc<GrantedApprover>> {
+    RUNNING.get().and_then(|running| running.granted.clone())
+}
+
+/// Say what the one-call approver has seen so far.
+pub(super) fn tell_grant() {
+    if let Some(granted) = granted() {
+        let seen = serde_json::to_string(&GrantSeen::of(&granted)).unwrap_or_default();
+        eprintln!("{GRANT_LINE}{seen}");
+    }
+}
+
+/// Read the held request from standard input, when this run is one, and
+/// give the position of the entry whose handler it calls.
+pub(super) fn select(table: &RouteTable) -> Option<usize> {
+    if std::env::var(HELD_RUN_ENV).ok().as_deref() != Some("1") {
+        return None;
+    }
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the held request could not be read: {error}")));
+    }
+    let held: HeldRun = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the held request does not read: {error}")));
+    let route = table
+        .held_entry(&held.handler)
+        .unwrap_or_else(|| stop(format!("internal compiler error: no entry behind `@approval` calls `{}`", held.handler)));
+    let check = held.check;
+    if check && held.arguments.is_empty() {
+        print_line(&HeldCheck { changed: None });
+        std::process::exit(0);
+    }
+    let granted = held.granted.map(|(label, arguments)| Arc::new(GrantedApprover::new(label, arguments)));
+    if RUNNING.set(Running { arguments: Mutex::new(held.arguments.into()), granted, check }).is_err() {
+        stop("internal compiler error: a held request was read twice".into());
+    }
+    Some(route)
+}
+
+/// The next held argument, decoded through its parameter's plan, when this
+/// run is a held request's.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the parameter's type.
+pub(super) unsafe fn next_argument(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Option<i64> {
+    let running = RUNNING.get()?;
+    let (next, last) = {
+        let mut arguments = running.arguments.lock().unwrap();
+        let next = arguments.pop_front();
+        (next, arguments.is_empty())
+    };
+    let Some(json) = next else {
+        changed("the handler now takes more arguments than were held".into())
+    };
+    let bits = match unsafe { super::typed_json::native_value_from_json_checked(&json, plan, plan_len, typeinfos) } {
+        Ok(bits) => bits,
+        Err(why) => changed(format!("a held argument no longer reads: {why}")),
+    };
+    if running.check && last {
+        print_line(&HeldCheck { changed: None });
+        std::process::exit(0);
+    }
+    Some(bits)
+}
+
+/// The held arguments no longer read: said, and the run ends before the
+/// handler runs.
+fn changed(why: String) -> ! {
+    print_line(&HeldCheck { changed: Some(why) });
+    std::process::exit(0)
+}
+
+/// The handler answered: its answer, printed for the runner that started
+/// this run, with what the approver saw.
+pub(super) fn answered(answer: Value, returned_error: bool) {
+    tell_grant();
+    print_line(&HeldOutcome { answered: answer, returned_error });
+}
+
+fn print_line(value: &impl Serialize) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{}", serde_json::to_string(value).unwrap_or_default());
+    let _ = out.flush();
+}

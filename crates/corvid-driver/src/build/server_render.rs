@@ -114,6 +114,7 @@ pub(super) fn render_axum_server_source(
     // The routes the handler, a route runner, serves, by the position it
     // reads. None: the handler is the
     // program's entry, run for every GET, as before routes ran natively.
+    let holds_approvals = routes.iter().any(|route| route.approval.is_some());
     let routes = routes
         .iter()
         .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.as_ref().is_some_and(|policy| policy.reads_a_session(signs_in))))
@@ -150,6 +151,9 @@ pub(super) fn render_axum_server_source(
         format!("\n        .route({:?}, get(page_icon))", corvid_runtime::page_icon::FAVICON_PATH)
     };
     let feed_cache_control = format!("{:?}", corvid_runtime::activity_feed::CACHE_CONTROL);
+    // Whether any entry waits for approval, and how its runner is asked
+    // to answer the approvals (`corvid_runtime::ffi_bridge::APPROVALS_ENV`).
+    let approvals_env = format!("{:?}", corvid_runtime::ffi_bridge::APPROVALS_ENV);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     format!(
@@ -202,6 +206,9 @@ const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // answer envelope the runner printed: a sign-in answer, or a route's stop
 // on a limit the program declared, answered with that stop's own code.
 const SIGNS_IN: bool = {signs_in};
+// Whether a route or action of the program waits for approval: the server
+// then hands `/__approvals` to its runner, as `corvid serve` answers it.
+const HOLDS_APPROVALS: bool = {holds_approvals};
 /// Whether the runner checks the program's tables before this server
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
@@ -849,6 +856,29 @@ async fn handle_app(
             return runner_answer(state, method_text, path, request_id, started, Run::SignIn(payload), false).await;
         }}
     }}
+    // The approvals a reviewer lists, reads and decides, answered by the
+    // runner from the code `corvid serve` answers them with.
+    if HOLDS_APPROVALS {{
+        if let Some((action, id, allowed)) = approvals_route(&path) {{
+            if method != allowed {{
+                return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+            }}
+            let payload = {{
+                let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+                let form = header("content-type").is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
+                let asked = serde_json::json!({{
+                    "action": action,
+                    "id": id,
+                    "accept": header("accept"),
+                    "form": form,
+                    "cookie": header("cookie"),
+                    "csrf_header": header("x-csrf-token"),
+                }});
+                format!("{{asked}}\n").into_bytes()
+            }};
+            return runner_answer(state, method_text, path, request_id, started, Run::Approvals(payload), true).await;
+        }}
+    }}
     // The signed-in person's record of what their actions did, answered by
     // the runner as `corvid serve` answers it.
     if !ROUTES.is_empty() {{
@@ -1297,6 +1327,19 @@ enum SignInEnvelopeBody {{
     Json(serde_json::Value),
 }}
 
+/// The approvals request `path` names: what is asked, of which approval,
+/// and the method it is asked with.
+fn approvals_route(path: &str) -> Option<(&'static str, Option<String>, Method)> {{
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match parts.as_slice() {{
+        ["__approvals"] => Some(("list", None, Method::GET)),
+        ["__approvals", id] => Some(("read", Some(id.to_string()), Method::GET)),
+        ["__approvals", id, "approve"] => Some(("approve", Some(id.to_string()), Method::POST)),
+        ["__approvals", id, "deny"] => Some(("deny", Some(id.to_string()), Method::POST)),
+        _ => None,
+    }}
+}}
+
 /// The person's activity feed `path` names: the list, or one entry by id,
 /// and whether it asks to undo that entry's change.
 fn activity_feed_route(path: &str) -> Option<(Option<String>, bool)> {{
@@ -1600,6 +1643,7 @@ enum Run {{
     Route(MatchedRequest),
     SignIn(Vec<u8>),
     Feed(Vec<u8>),
+    Approvals(Vec<u8>),
     Browser(Vec<u8>),
 }}
 
@@ -1637,6 +1681,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         }}
         Run::Feed(request) => {{
             command.env("CORVID_ACTIVITY_FEED", "1").stdin(Stdio::piped());
+            body = Some(request);
+        }}
+        Run::Approvals(request) => {{
+            command.env({approvals_env}, "1").stdin(Stdio::piped());
             body = Some(request);
         }}
         Run::Browser(request) => {{
