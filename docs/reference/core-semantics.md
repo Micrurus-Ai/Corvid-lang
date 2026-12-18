@@ -1348,7 +1348,7 @@ Building the same `corvid deploy package` input twice on the same host with two 
 - **class**: runtime_checked
 - **phase**: platform
 
-`corvid deploy package` emits an SPDX 2.3 JSON SBOM (`sbom.spdx.json`) naming the app's Corvid source (by SHA-256) and the Corvid runtime the image links against, with the relationship between them declared. A future slice expands this to enumerate every transitively-linked Rust dependency via `cargo metadata` — the full-dep-enumeration completeness check tracks separately at the dep-enumeration registry row that lands when 43V wires `cargo metadata` into the SBOM.
+`corvid deploy package` emits an SPDX 2.3 JSON SBOM (`sbom.spdx.json`) naming the app's Corvid source (by SHA-256) and the Corvid runtime the image links against, with the relationship between them declared. The list does not yet include every indirect Rust dependency. A complete list of direct and indirect Rust dependencies is planned.
 
 **Positive tests:**
 
@@ -1454,7 +1454,7 @@ Every claim listed in `docs/meta/launch-claim-audit.md` points at either a runna
 - **class**: runtime_checked
 - **phase**: platform
 
-`corvid claim audit --explain-failures` pairs every finding with a typed `ClaimFindingKind` (`missing_evidence` or `aspirational_wording`) + a `suggested_fix` string that back-references the inventory line (Grounded<T> shape: every remediation cites the row it addresses). Without the flag, the `kind` + `suggested_fix` fields are absent from the JSON so the pre-existing `{line, claim, reason}` shape stays backward-compatible for CI scripts that read the legacy output. The narration layer never synthesises explanations for rows that aren't flagged. Same deterministic-narrator pattern as `corvid connectors check --narrate` and `corvid release notes`; the audit's "adversarial — narrates each failed claim with the specific evidence path + suggested fix" framing in the 43T umbrella refers to this typed-remediation property, not to a live LLM round-trip.
+`corvid claim audit --explain-failures` pairs every finding with a typed `ClaimFindingKind` (`missing_evidence` or `aspirational_wording`) + a `suggested_fix` string that back-references the inventory line (Grounded<T> shape: every remediation cites the row it addresses). Without the flag, the `kind` + `suggested_fix` fields are absent from the JSON so the pre-existing `{line, claim, reason}` shape stays backward-compatible for CI scripts that read the legacy output. Only flagged rows get an explanation. The audit uses the evidence in each row without calling a model.
 
 **Positive tests:**
 

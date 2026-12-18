@@ -207,23 +207,23 @@ pub enum TypeErrorKind {
     LocalModelPrompt { prompt: String, model: String, problem: String },
 
     /// `Embedding<m>` whose argument is not a declared model that says
-    /// `embeds: N` (embeddings E1).
+    /// `embeds: N`.
     EmbeddingModelInvalid { got: String, reason: String },
 
     /// `with provider_cache` on a prompt with no fixed text to cache, or one
-    /// routed to a local model, which has no provider cache (AI breadth B6b).
+    /// routed to a local model, which has no provider cache.
     ProviderCacheUnusable { prompt: String, reason: String },
 
     /// `Ranked<T>` where a score would be claimed rather than measured: a
-    /// prompt's result, a table column or a store field (embeddings E2).
+    /// prompt's result, a table column or a store field.
     RankedOutsideSearch { place: String },
 
     /// An `Embedding<m>` where a table cannot store it: inside a JSON
-    /// column, rather than as a column of its own (embeddings E2b).
+    /// column, rather than as a column of its own.
     EmbeddingColumn { table: String, column: String, reason: String },
 
     /// `with provider_cache` on a prompt that can reach a model priced
-    /// without `cache_write_cost_per_million` (AI breadth B6c).
+    /// without `cache_write_cost_per_million`.
     CacheWritePriceMissing { prompt: String, model: String },
 
     /// A prompt whose result a model's answer cannot be read into: a type
@@ -231,7 +231,7 @@ pub enum TypeErrorKind {
     PromptResultUnreadable { prompt: String, result: String, reason: String },
 
     /// `searched approximately` where no approximate index can serve it:
-    /// not an embedding column, or not on PostgreSQL (embeddings E3b-3).
+    /// not an embedding column, or not on PostgreSQL.
     ApproximateSearchUnavailable { table: String, column: String, reason: String },
 
     /// A route answering `-> audio mp3` returns a `speak` or `draw` call of
@@ -388,11 +388,11 @@ pub enum TypeErrorKind {
     /// a form's CSRF token: the two would collide in a form.
     ActionInputReservedName { action: String, name: String },
     /// `by.token("...")` names a provider the identity block does not
-    /// declare with `keep_token: scopes(...)` (user credentials C2), or does
+    /// declare with `keep_token: scopes(...)`, or does
     /// not name it with a string literal.
     TokenNotKept { provider: String },
     /// A provider declares `keep_token:` and the identity block declares no
-    /// `encryption:` key to seal the kept tokens under (user credentials C3a).
+    /// `encryption:` key to seal the kept tokens under.
     KeptTokensNeedKey { identity: String, provider: String },
     /// A `Caller` where a request, a client or a model supplies the value.
     ActorFromInput { place: String, at: String },

@@ -292,6 +292,80 @@ fn no_string_outside_tests_names_an_internal_task() {
     assert!(found.is_empty(), "{} strings name an internal task; say what is not built and what to do instead:\n{}", found.len(), found.join("\n"));
 }
 
+#[path = "support/reader_lines.rs"]
+mod reader_lines;
+
+/// Only the words a reader sees. Keep link labels, skip their destinations
+/// and code spans, including spans delimited by more than one backtick.
+fn short_task(line: &str) -> Option<&str> {
+    let mut rest = line;
+    while !rest.is_empty() {
+        let end = rest.find(['`', ']']).unwrap_or(rest.len());
+        for word in rest[..end].split(|c: char| !c.is_alphanumeric() && c != '_') {
+            let word = word.trim_matches('_');
+            if is_short_task(word) {
+                return Some(word);
+            }
+        }
+        rest = &rest[end..];
+        if let Some(after) = rest.strip_prefix("](") {
+            rest = after.split_once(')').map_or(after, |(_, tail)| tail);
+        } else if let Some(after) = rest.strip_prefix(']') {
+            rest = after;
+        } else if !rest.is_empty() {
+            let after = rest.trim_start_matches('`');
+            let ticks = &rest[..rest.len() - after.len()];
+            rest = after.split_once(ticks).map_or(after, |(_, tail)| tail);
+        }
+    }
+    None
+}
+
+fn is_short_task(word: &str) -> bool {
+    match word {
+        "MP3" => return false, // Audio format.
+        "MD5" => return false, // Digest algorithm.
+        "4o" => return false, // Model name in gpt-4o.
+        "00Z" => return false, // UTC seconds in the Unix epoch.
+        _ => {}
+    }
+    let bytes = word.as_bytes();
+    let Some(first) = bytes.first() else { return false };
+    if first.is_ascii_digit() {
+        let suffix = word.trim_start_matches(|c: char| c.is_ascii_digit());
+        return suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_alphabetic();
+    }
+    if !first.is_ascii_uppercase() {
+        return false;
+    }
+    let tail = &word[1..];
+    let suffix = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+    // E followed by four digits identifies a diagnostic a reader can look up.
+    if *first == b'E' && tail.len() == 4 && suffix.is_empty() {
+        return false;
+    }
+    suffix.len() < tail.len() && (suffix.is_empty() || suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_lowercase())
+}
+
+#[test]
+fn short_names_are_refused_in_prose_only() {
+    for name in ["52i", "46g", "20h", "45m", "43Q", "B09", "B05", "G3a", "N4", "P7a"] {
+        assert_eq!(short_task(&format!("see [{name}](guide.md)")), Some(name));
+    }
+    assert_eq!(short_task("MP3 MD5 E0242 45 minutes `B09` ``a ` 52i`` [plan](50i-plan.md)"), None);
+    assert_eq!(short_task("`46b` and (51a)"), Some("51a"));
+    assert_eq!(short_task("_20h_"), Some("20h"));
+    let mut fences = reader_lines::Fences::default();
+    for line in ["~~~~text", "52i", "~~~", "N4", "~~~~"] {
+        match fences.read(line) {
+            reader_lines::Line::Code(language) => assert_eq!(language, "text"),
+            reader_lines::Line::Boundary => {}
+            reader_lines::Line::Prose => panic!("read code as prose"),
+        }
+    }
+    assert!(matches!(fences.read("52i"), reader_lines::Line::Prose));
+}
+
 #[test]
 fn no_reader_page_names_an_internal_task() {
     let repository = crates().parent().expect("the repository").to_path_buf();
@@ -304,8 +378,13 @@ fn no_reader_page_names_an_internal_task() {
     for page in pages {
         let shown = page.strip_prefix(&repository).unwrap().to_string_lossy().replace('\\', "/");
         let text = std::fs::read_to_string(&page).unwrap_or_else(|error| panic!("{shown}: {error}"));
+        let mut fences = reader_lines::Fences::default();
         for (number, line) in text.lines().enumerate() {
-            if let Some(what) = internal_name(line) {
+            let short = match fences.read(line) {
+                reader_lines::Line::Prose => short_task(line),
+                _ => None,
+            };
+            if let Some(what) = internal_name(line).or(short) {
                 found.push(format!("{shown}:{}: {what}: {}", number + 1, line.trim()));
             }
         }

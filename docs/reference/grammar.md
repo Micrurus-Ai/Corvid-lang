@@ -992,8 +992,7 @@ Contextual words (parsed positionally, NOT reserved — they are valid
 identifiers elsewhere): `use` (import lists), `Nothing` (the unit
 literal/type), `system`/`user`/`assistant` (planned role clauses),
 `python` (import source). There is no `let` keyword: bindings are
-bare or annotated assignment (decision recorded at ROADMAP slice
-45a), so `let` remains an ordinary identifier permanently.
+bare or annotated assignments. You can use `let` as an identifier.
 
 Identifiers: `[A-Za-z_][A-Za-z0-9_]*` excluding keywords.
 
