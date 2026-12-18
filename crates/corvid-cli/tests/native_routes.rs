@@ -1346,6 +1346,16 @@ fn a_browser_is_answered_alike_by_both_servers() {
     let built = request(&built_addr, "GET", forms);
     assert_eq!(served.status, 200, "{served:?}");
     assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "the forms script");
+    // And every module it imports: a browser runs none of the script when
+    // one of them cannot be fetched.
+    for (name, module) in corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS {
+        let path = format!("/target/wasm/{name}");
+        let served = request(&served_addr, "GET", &path);
+        let built = request(&built_addr, "GET", &path);
+        assert_eq!(served.status, 200, "{name}: {served:?}");
+        assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "{name}");
+        assert_eq!(built.body, *module, "{name}: the built server sends the shared bytes");
+    }
 }
 
 // The pages are written out, with the marks `std:ui`'s `ui.accent` and

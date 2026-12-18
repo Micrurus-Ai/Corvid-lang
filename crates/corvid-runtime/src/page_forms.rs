@@ -25,6 +25,15 @@ pub const FORMS_SCRIPT_TAG_ENV: &str = "CORVID_FORMS_SCRIPT_TAG";
 /// The part of the script that does not depend on the program.
 const FORMS_SCRIPT_BODY: &str = include_str!("page_forms/action-forms.js");
 
+/// The modules the script imports, each served beside it under
+/// `/target/wasm/`: a browser fails the whole script when one of them is
+/// missing, so every server that sends the script sends these too, the
+/// same bytes. `live-actions.js` imports only `csrf.js`.
+pub const FORMS_SCRIPT_IMPORTS: &[(&str, &str)] = &[
+    ("live-actions.js", include_str!("../../../sdk/typescript/client/browser/live-actions.js")),
+    ("csrf.js", include_str!("../../../sdk/typescript/client/browser/csrf.js")),
+];
+
 /// The whole script: what it is told about the program's actions, as JSON
 /// (`live_actions`: the names of actions a form may send and read back;
 /// `progress`: each action's progress capability), then its body.
@@ -80,6 +89,31 @@ mod tests {
         let mut no_form = "<main>Hello</main>".to_string();
         attach_forms_script(&mut no_form, &tag);
         assert_eq!(no_form, "<main>Hello</main>");
+    }
+
+    /// The `./name.js` modules a script imports statically. A browser fails
+    /// a module whose static import cannot be fetched, so each must be sent.
+    fn static_imports(script: &str) -> Vec<String> {
+        script
+            .lines()
+            .filter(|line| line.trim_start().starts_with("import "))
+            .filter_map(|line| line.split("from \"./").nth(1))
+            .filter_map(|rest| rest.split('"').next())
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn every_module_the_script_imports_is_sent_with_it() {
+        let sent: Vec<&str> = FORMS_SCRIPT_IMPORTS.iter().map(|(name, _)| *name).collect();
+        let mut reached = static_imports(FORMS_SCRIPT_BODY);
+        assert!(!reached.is_empty(), "the script imports its helpers");
+        for (_, module) in FORMS_SCRIPT_IMPORTS {
+            reached.extend(static_imports(module));
+        }
+        for name in reached {
+            assert!(sent.contains(&name.as_str()), "`{name}` is imported but not in FORMS_SCRIPT_IMPORTS, so a built server would not send it");
+        }
     }
 
     #[test]
