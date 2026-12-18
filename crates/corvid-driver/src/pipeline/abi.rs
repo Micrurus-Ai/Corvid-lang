@@ -41,6 +41,24 @@ pub fn compile_to_abi_with_config(
     let (file, parse_errs) = parse_file(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let syntax_errors = diagnostics.len();
+    // A program that imports Corvid modules is checked with them, as a
+    // file is, at a path that names no file: its `std:` imports resolve
+    // from the standard library bundled with the compiler, and a relative
+    // import says it needs the program's file (as `compile` does).
+    if super::has_corvid_imports(&file) {
+        let path = crate::modules::no_file();
+        let resolved = crate::modules::resolve_at_path(&file, path, &|_| None);
+        diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+        let outcome = super::typecheck_with_sources(&file, &resolved, path, config, &|_| None);
+        diagnostics.extend(outcome.diagnostics);
+        diagnostics.extend(outcome.result.checked.errors.iter().cloned().map(Diagnostic::from));
+        super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        let ir = super::lower_driver_file(&file, &resolved, &outcome.result, Some(path), source)?;
+        return Ok(emit(&file, &resolved, &outcome.result.checked, &ir, source, source_path_for_descriptor, generated_at, config));
+    }
     let resolved = resolve(&file);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
     let checked = typecheck_with_config(&file, &resolved, config);
@@ -49,6 +67,22 @@ pub fn compile_to_abi_with_config(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
+    let ir = lower(&file, &resolved, &checked);
+    Ok(emit(&file, &resolved, &checked, &ir, source, source_path_for_descriptor, generated_at, config))
+}
+
+/// The descriptor of a checked and lowered program.
+#[allow(clippy::too_many_arguments)]
+fn emit(
+    file: &corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+    checked: &corvid_types::Checked,
+    ir: &corvid_ir::IrFile,
+    source: &str,
+    source_path_for_descriptor: &str,
+    generated_at: &str,
+    config: Option<&CorvidConfig>,
+) -> corvid_abi::CorvidAbi {
     let effect_decls = file
         .decls
         .iter()
@@ -59,12 +93,11 @@ pub fn compile_to_abi_with_config(
         .collect::<Vec<_>>();
     let effect_registry =
         corvid_types::EffectRegistry::from_decls_with_config(&effect_decls, config);
-    let ir = lower(&file, &resolved, &checked);
-    Ok(corvid_abi::emit_abi(
-        &file,
-        &resolved,
-        &checked,
-        &ir,
+    corvid_abi::emit_abi(
+        file,
+        resolved,
+        checked,
+        ir,
         &effect_registry,
         &corvid_abi::EmitOptions {
             source_path: source_path_for_descriptor,
@@ -72,7 +105,7 @@ pub fn compile_to_abi_with_config(
             compiler_version: env!("CARGO_PKG_VERSION"),
             generated_at,
         },
-    ))
+    )
 }
 
 /// Slice 51a — compile a source file to its Application Contract
