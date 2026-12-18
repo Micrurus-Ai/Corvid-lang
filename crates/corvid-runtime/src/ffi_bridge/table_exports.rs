@@ -535,7 +535,8 @@ pub unsafe extern "C" fn corvid_table_query(
             return 0;
         }
     };
-    let bits = unsafe { decoded_or_stopped(&declared, &call, &answer, plan, plan_len, typeinfos) };
+    let decoded = unsafe { super::typed_json::decode_query_answer(&answer, plan, plan_len, typeinfos) };
+    let bits = stopped_unless_decoded(&declared, &call, decoded);
     unsafe { payload.write(bits) };
     0
 }
@@ -556,7 +557,13 @@ unsafe fn decoded_or_stopped(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> i64 {
-    match unsafe { super::typed_json::decode_answer(answer, plan, plan_len, typeinfos) } {
+    stopped_unless_decoded(table, call, unsafe { super::typed_json::decode_answer(answer, plan, plan_len, typeinfos) })
+}
+
+/// The decoded bits, or zero once the run is stopped, as for
+/// [`decoded_or_stopped`].
+fn stopped_unless_decoded(table: &DeclaredTable, call: &str, decoded: Result<i64, corvid_public_json::JsonDecodeError>) -> i64 {
+    match decoded {
         Ok(bits) => bits,
         Err(err) => match stored_rule_broken(table, &err) {
             Some(sentence) => {
