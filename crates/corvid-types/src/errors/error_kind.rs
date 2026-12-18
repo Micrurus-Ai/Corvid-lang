@@ -271,10 +271,12 @@ pub enum TypeErrorKind {
     /// signature for.
     DirectPythonCallUnsupported { module: String, member: String },
 
-    /// `alias.Name` names something in an imported `.cor` file, but the
-    /// source was checked on its own, without its imports loaded. Checking
-    /// it as a file, such as `corvid check app.cor`, reads them.
-    CorvidImportNotYetResolved { alias: String, name: String },
+    /// `alias.Name` names something in an imported Corvid module, but the
+    /// file was checked alone, without the modules it imports. Imports are
+    /// read by the compiler's driver (`corvid check`, `corvid run`, and
+    /// its compile functions, with or without a file); the type checker
+    /// called on one file has nothing to look the name up in.
+    ImportsNotLoaded { alias: String, name: String },
 
     /// `alias.Name` references an import alias that isn't declared
     /// in the current file's `import` statements. Either a typo or
@@ -840,6 +842,12 @@ pub enum TypeErrorKind {
         position: String,
     },
 
+    /// `pub extern "c" agent read(...)`: an exported agent named for a C
+    /// library function, `main`, or a `corvid_` runtime entry point.
+    /// Exported under that name, it would replace that function in the
+    /// host's process. Rename the agent.
+    ExternCNameTaken { agent: String, taken_by: String },
+
     /// The compiler cannot infer a sound ownership contract for an
     /// extern-visible boundary slot without an explicit annotation.
     AmbiguousExternOwnership { agent: String, position: String },
@@ -953,7 +961,7 @@ impl TypeErrorKind {
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
             Self::ReturnTypeMismatch { .. } => "E0207",
             Self::DirectPythonCallUnsupported { .. } => "E0220",
-            Self::CorvidImportNotYetResolved { .. } => "E0303",
+            Self::ImportsNotLoaded { .. } => "E0303",
             Self::UnknownImportAlias { .. } => "E0304",
             Self::ImportedDeclIsPrivate { .. } => "E0305",
             Self::UnknownImportMember { .. } => "E0306",
@@ -1064,6 +1072,7 @@ impl TypeErrorKind {
             Self::ReplayTraceNotATraceId { .. } => "E0116",
             Self::ReplayArmTypeMismatch { .. } => "E0117",
             Self::NonScalarInExternC { .. } => "E0237",
+            Self::ExternCNameTaken { .. } => "E0270",
             Self::AmbiguousExternOwnership { .. } => "E0238",
             Self::ExternOwnershipMismatch { .. } => "E0239",
         }
@@ -1303,12 +1312,10 @@ impl TypeErrorKind {
             Self::DirectPythonCallUnsupported { module, member } => {
                 format!("Python function `{module}.{member}` has no declared signature")
             }
-            Self::CorvidImportNotYetResolved { alias, name } => {
+            Self::ImportsNotLoaded { alias, name } => {
                 format!(
-                    "`{alias}.{name}` names something in an imported file, \
-                     but this source was checked without its imports; check \
-                     it as a file, such as `corvid check app.cor`, so \
-                     `{alias}` is read"
+                    "`{alias}.{name}` names something in an imported module, \
+                     but this file was checked alone, without the modules it imports"
                 )
             }
             Self::UnknownImportAlias { alias } => {
@@ -1750,6 +1757,11 @@ impl TypeErrorKind {
                     "extern \"c\" agent `{agent}` uses unsupported ABI type `{offender_type}` in {position}"
                 )
             }
+            Self::ExternCNameTaken { agent, taken_by } => {
+                format!(
+                    "extern \"c\" agent `{agent}` takes the name of {taken_by}, and would replace it in every program that loads the library"
+                )
+            }
             Self::AmbiguousExternOwnership { agent, position } => {
                 format!(
                     "extern \"c\" agent `{agent}` has ambiguous ownership in {position}; annotate it explicitly"
@@ -1982,8 +1994,8 @@ impl TypeErrorKind {
             Self::DirectPythonCallUnsupported { .. } => Some(
                 "declare a bodyless `fn` signature in the indented Python import block".into(),
             ),
-            Self::CorvidImportNotYetResolved { .. } => Some(
-                "for now, use an unqualified local type or wait for cross-file Corvid import resolution to land"
+            Self::ImportsNotLoaded { .. } => Some(
+                "check the program with `corvid check`, or through the compiler's driver, which reads what it imports"
                     .into(),
             ),
             Self::UnknownImportAlias { alias } => Some(format!(
@@ -2315,6 +2327,9 @@ impl TypeErrorKind {
             Self::NonScalarInExternC { .. } => Some(
                 "extern \"c\" takes `Int`, `Float`, `Bool` and `String` as C scalars, returns those, `Grounded<scalar>` or `Nothing`, and passes any record, variant, list, option, result or map that has a JSON form as a JSON string; a type with no JSON form (a stream, a handle, a secret) cannot cross. See docs/reference/exported-abi.md".into(),
             ),
+            Self::ExternCNameTaken { agent, .. } => Some(format!(
+                "rename the agent, for example `{agent}_value` or a name that says what it does; a host calls the agent by the name it is given"
+            )),
             Self::AmbiguousExternOwnership { .. } => Some(
                 "add an explicit ownership annotation such as `@owned`, `@borrowed`, `@shared`, or `@static` after the boundary type".into(),
             ),

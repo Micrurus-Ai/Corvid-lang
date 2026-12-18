@@ -195,6 +195,60 @@ fn an_actions_input_is_held_to_its_rules() {
     }
 }
 
+/// Every value a rule refuses is in `refused`, in the shape a value its
+/// type refused is listed in, each where it sits in what was sent: one
+/// shape for a program to read, whichever rule refused the value, and a
+/// form whose every refused field is marked at once.
+#[test]
+fn every_value_a_rule_refuses_is_listed_where_it_was_sent() {
+    let app = serve();
+    let post = |path: &str, body: serde_json::Value| serve_support::request(app.port, "POST", path, &body.to_string(), &[]).expect("the server answers");
+    let listed = |refused: &serde_json::Value| -> Vec<(String, String)> {
+        refused["refused"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no `refused` list: {refused}"))
+            .iter()
+            .map(|entry| (entry["path"].as_str().unwrap_or("").to_string(), entry["message"].as_str().unwrap_or("").to_string()))
+            .collect()
+    };
+    let pair = |path: &str, message: &str| (path.to_string(), message.to_string());
+
+    // A route's body: both fields, by where they were sent.
+    let (status, _, refused) = post("/order", json!({"sku": "bad", "pairs": 3}));
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(listed(&refused), [pair("sku", "Use the format SKU-123456"), pair("pairs", "must satisfy `even`")], "{refused}");
+    let entry = &refused["refused"][0];
+    assert_eq!((entry["found"].as_str(), entry["rule"].as_str()), (Some("\"bad\""), Some("valid_sku")), "{refused}");
+    // What was read before is still there, about the first.
+    assert_eq!((refused["field"].as_str(), refused["message"].as_str()), (Some("Order.sku"), Some("Use the format SKU-123456")), "{refused}");
+
+    // Inside a list: by position, never by the type's name.
+    let good = json!({"sku": "SKU-123456", "pairs": 2});
+    let (_, _, refused) = post("/basket", json!({"orders": [good, {"sku": "nope", "pairs": 2}]}));
+    assert_eq!(listed(&refused), [pair("orders[1].sku", "Use the format SKU-123456")], "{refused}");
+
+    // An action's parameter is named as it was sent.
+    let (_, _, refused) = post("/actions/label", json!({"sku": "A", "order": {"sku": "SKU-123456", "pairs": 7}}));
+    assert_eq!(listed(&refused), [pair("order.pairs", "must satisfy `even`")], "{refused}");
+
+    // A form posted by a person comes back with both fields marked.
+    let (status, _, page) = serve_support::request_as(
+        app.port,
+        "POST",
+        "/actions/place",
+        "application/x-www-form-urlencoded",
+        "sku=bad&pairs=3",
+        &[("Accept".to_string(), "text/html".to_string())],
+    )
+    .expect("the server answers");
+    let html = page.as_str().unwrap_or_default();
+    assert_eq!(status, 400, "{html}");
+    assert!(html.contains("<h1>Place: two things to fix</h1>"), "{html}");
+    assert!(html.contains(r#"<p id="corvid-refused-sku" class="corvid-refused">Use the format SKU-123456</p>"#), "{html}");
+    assert!(html.contains(r#"id="corvid-refused-pairs""#), "{html}");
+    assert!(html.contains(r#"name="sku" value="bad""#) && html.contains(r#"name="pairs" value="3""#), "{html}");
+}
+
 /// `corvid act` holds the input before it runs the action.
 #[test]
 fn corvid_act_refuses_an_input_a_rule_refuses() {

@@ -1,0 +1,6 @@
+import "./speed" use Speed
+
+public calc label(speed: Speed) -> String:
+    return match speed:
+        Standard -> "standard"
+        Express -> "express"

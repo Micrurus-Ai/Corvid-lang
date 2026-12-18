@@ -12,8 +12,9 @@ name: changed code
 # README is built into the corvid binary.
 #
 # What still runs for documentation alone, because it reads documentation:
-# the workspace tests (they compile the examples in every page and hold
-# the generated references), the signed-artifact launch gates (claims and
+# the workspace tests but their native shard (they compile the examples
+# in every page and hold the generated references; the native shard reads
+# no documentation and passes at once), the signed-artifact launch gates (claims and
 # core-semantics.md) and the effect-system gates (docs/internals/effect-spec).
 #
 # A draft pull request answers code=false on purpose: it cannot be merged,

@@ -93,6 +93,7 @@ fn build_native_entry(
             source,
             output_path: None,
             server_routes: Vec::new(),
+            checks_tables: false,
             diagnostics,
         }),
         Ok(mut ir) => {
@@ -112,7 +113,7 @@ fn build_native_entry(
                 } else {
                     match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
                         Ok(contract) => contract.durable_action_names(),
-                        Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), diagnostics }),
+                        Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics }),
                     }
                 };
                 let durable: Vec<String> = durable
@@ -131,6 +132,7 @@ fn build_native_entry(
                             source,
                             output_path: None,
                             server_routes: Vec::new(),
+                            checks_tables: false,
                             diagnostics: refused
                                 .into_iter()
                                 .map(|reason| Diagnostic {
@@ -185,6 +187,7 @@ fn build_native_entry(
                     source,
                     output_path: None,
                     server_routes: Vec::new(),
+                    checks_tables: false,
                     diagnostics: vec![Diagnostic {
                         origin: None,
                         span: corvid_ast::Span::new(0, 0),
@@ -212,6 +215,11 @@ fn build_native_entry(
             // Empty tools-lib list = no user tool crates linked — tool-using
             // programs fail at link time with an unresolved-symbol
             // error that surfaces the missing tool by name.
+            let checked = if matches!(product, NativeProduct::ServerEntry) && serves_routes {
+                checked_tables(&ir, &source, source_path)
+            } else {
+                Vec::new()
+            };
             let produced = match product {
                 NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs),
                 NativeProduct::ServerEntry if serves_routes => {
@@ -222,7 +230,10 @@ fn build_native_entry(
                             role_permissions: identity.role_permissions(),
                             declaration: serde_json::to_value(&identity).unwrap_or(serde_json::Value::Null),
                         });
-                    corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, identity.as_ref())
+                    // The server asks its runner about these before it
+                    // listens: the tables `corvid serve` checks at start.
+                    let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone() };
+                    corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &facts)
                 }
                 NativeProduct::Entry | NativeProduct::ServerEntry => {
                     corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
@@ -237,6 +248,7 @@ fn build_native_entry(
             Ok(NativeBuildOutput {
                 source,
                 output_path: Some(produced),
+                checks_tables: !checked.is_empty(),
                 server_routes,
                 diagnostics: Vec::new(),
             })
@@ -250,6 +262,9 @@ pub struct NativeBuildOutput {
     /// The routes a server build's route runner serves, by position;
     /// empty for any other build.
     pub server_routes: Vec<corvid_codegen_cl::route_runner::RunnerRoute>,
+    /// Whether a server build's runner checks the program's tables before
+    /// the server listens: it serves routes and declares a table.
+    pub checks_tables: bool,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -536,6 +551,19 @@ pub fn build_wasm_with_component_locations(
     }
 }
 
+/// Every table the program declares, as the runtime describes it: the
+/// tables `corvid serve` checks before it listens
+/// (`serve_cmd::missing_tables`), and a built server's runner checks the same.
+fn checked_tables(ir: &corvid_ir::IrFile, source: &str, source_path: &Path) -> Vec<corvid_runtime::tables::DeclaredTable> {
+    crate::program_tables(ir, source, source_path)
+        .iter()
+        .filter_map(|table| {
+            let record = ir.types.iter().find(|ty| ty.id == table.def_id)?;
+            Some(corvid_runtime::tables::DeclaredTable::from_ir(table, record))
+        })
+        .collect()
+}
+
 pub fn build_server_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
@@ -562,7 +590,9 @@ pub fn build_server_to_disk(
     // A program with routes and an `identity` block signs people in through
     // its runner.
     let signs_in = !native.server_routes.is_empty() && crate::declared_identity(&native.source).is_some();
-    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in))?;
+    // A program with routes and tables has its runner check the tables
+    // before the server listens, as `corvid serve` does.
+    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in, native.checks_tables))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

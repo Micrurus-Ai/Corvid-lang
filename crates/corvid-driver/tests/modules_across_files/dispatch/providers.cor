@@ -1,0 +1,7 @@
+public effect draw:
+    reversible: true
+
+public tool random_int(min: Int, max: Int) -> Int uses draw
+
+public prompt describe(number: Int) -> String:
+    "Where is parcel {number}?"

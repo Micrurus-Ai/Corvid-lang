@@ -1,0 +1,5 @@
+import "./orders" use sample
+import "./report" as report
+
+agent main() -> String:
+    return report.summary(sample())

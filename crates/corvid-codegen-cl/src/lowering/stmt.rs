@@ -9,15 +9,25 @@ pub(super) enum BlockOutcome {
 pub(super) fn emit_function_return(
     builder: &mut FunctionBuilder,
     value: ClValue,
-    _scope_stack: &[Vec<(LocalId, Variable)>],
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) {
     for &value in runtime.return_temporaries.borrow().iter().rev() {
         emit_release(builder, module, runtime, value);
     }
+    roll_back_open_block(builder, module, runtime);
     leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[value]);
+}
+
+/// A return inside an `atomic:` block, which only a `?` makes (the checker
+/// refuses a plain `return` there), leaves it through an error: its writes
+/// are undone, as the interpreter undoes them.
+fn roll_back_open_block(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    if runtime.in_atomic_block.get() {
+        let rollback = module.declare_func_in_func(runtime.table_rollback, builder.func);
+        builder.ins().call(rollback, &[]);
+    }
 }
 
 /// An agent's return leaves its trace frame (native agent nesting NN-1).
@@ -30,13 +40,13 @@ fn leave_agent_frame(builder: &mut FunctionBuilder, module: &mut ObjectModule, r
 
 pub(super) fn emit_function_return_void(
     builder: &mut FunctionBuilder,
-    _scope_stack: &[Vec<(LocalId, Variable)>],
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) {
     for &value in runtime.return_temporaries.borrow().iter().rev() {
         emit_release(builder, module, runtime, value);
     }
+    roll_back_open_block(builder, module, runtime);
     leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[]);
 }
@@ -46,7 +56,6 @@ pub(super) fn lower_block(
     block: &IrBlock,
     current_return_ty: &Type,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
     loop_stack: &mut Vec<LoopCtx>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
@@ -58,7 +67,6 @@ pub(super) fn lower_block(
             stmt,
             current_return_ty,
             env,
-            scope_stack,
             loop_stack,
             func_ids_by_def,
             module,
@@ -76,7 +84,6 @@ fn lower_stmt(
     stmt: &IrStmt,
     current_return_ty: &Type,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
     loop_stack: &mut Vec<LoopCtx>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
@@ -93,10 +100,10 @@ fn lower_stmt(
         let (var, _) = env.get(&id).copied().ok_or_else(|| CodegenError::cranelift("unbound indexed assignment target", *span))?;
         let mut indices = Vec::with_capacity(keys.len());
         for key in keys {
-            indices.push(lower_expr(builder, key, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?);
+            indices.push(lower_expr(builder, key, current_return_ty, env, func_ids_by_def, module, runtime)?);
         }
         let index = indices.pop().expect("indexed assignment has at least one index");
-        let mut item = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        let mut item = lower_expr(builder, value, current_return_ty, env, func_ids_by_def, module, runtime)?;
         let mut container = builder.use_var(var);
         for outer_index in indices {
             hold_next(true);
@@ -192,13 +199,13 @@ fn lower_stmt(
         // A streaming agent hands its item to the reader (NS-6b); the
         // outage expansion tests after it.
         IrStmt::Yield { value, .. } => {
-            let item = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let item = lower_expr(builder, value, current_return_ty, env, func_ids_by_def, module, runtime)?;
             super::streaming::lower_yield(builder, module, runtime, item);
             Ok(BlockOutcome::Normal)
         }
         IrStmt::Assign { local_id, op: Some(op), value, span, .. }
             if crate::native_local_compound(stmt) => {
-                let rhs = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+                let rhs = lower_expr(builder, value, current_return_ty, env, func_ids_by_def, module, runtime)?;
                 let (var, _) = env.get(local_id).ok_or_else(|| CodegenError::cranelift("unbound local assignment target", *span))?;
                 let old = builder.use_var(*var);
                 hold_next(true);
@@ -210,7 +217,7 @@ fn lower_stmt(
         IrStmt::Assign { local_id, root_ty, path, op, value, span, .. }
             if crate::native_record_assignment(stmt) => {
                 // The RHS can replace a nested record, so resolve the path afterwards.
-                let mut rhs = lower_expr(builder, value, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+                let mut rhs = lower_expr(builder, value, current_return_ty, env, func_ids_by_def, module, runtime)?;
                 let (var, _) = env.get(local_id).ok_or_else(|| CodegenError::cranelift("unbound record", *span))?;
                 let mut record = builder.use_var(*var);
                 let mut ty = root_ty;
@@ -257,14 +264,13 @@ fn lower_stmt(
                     e,
                     current_return_ty,
                     env,
-                    scope_stack,
                     func_ids_by_def,
                     module,
                     runtime,
                 )?,
                 None => {
                     if matches!(current_return_ty, Type::Nothing) {
-                        emit_function_return_void(builder, scope_stack, module, runtime);
+                        emit_function_return_void(builder, module, runtime);
                         return Ok(BlockOutcome::Terminated);
                     }
                     return Err(CodegenError::not_supported(
@@ -283,7 +289,7 @@ fn lower_stmt(
             // mirror lexical scope exit order (matters only if the
             // `release` call has side effects we care about, which it
             // doesn't, but the ordering is conventional).
-            emit_function_return(builder, v, scope_stack, module, runtime);
+            emit_function_return(builder, v, module, runtime);
             Ok(BlockOutcome::Terminated)
         }
         IrStmt::Expr { expr, .. } => {
@@ -292,7 +298,6 @@ fn lower_stmt(
                 expr,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -362,7 +367,6 @@ fn lower_stmt(
                 value,
                 current_return_ty,
                 env,
-                scope_stack,
                 func_ids_by_def,
                 module,
                 runtime,
@@ -380,14 +384,6 @@ fn lower_stmt(
                 builder.declare_value_needs_stack_map(v);
             }
             builder.def_var(var, v);
-            // Track this binding in the current scope so it gets
-            // released at scope exit. Only on first binding — a
-            // reassignment is already tracked by the original Let.
-            if refcounted && !is_reassignment {
-                if let Some(top) = scope_stack.last_mut() {
-                    top.push((*local_id, var));
-                }
-            }
             Ok(BlockOutcome::Normal)
         }
         IrStmt::If {
@@ -402,7 +398,6 @@ fn lower_stmt(
             else_block.as_ref(),
             current_return_ty,
             env,
-            scope_stack,
             loop_stack,
             func_ids_by_def,
             module,
@@ -422,7 +417,6 @@ fn lower_stmt(
             *span,
             current_return_ty,
             env,
-            scope_stack,
             loop_stack,
             func_ids_by_def,
             module,
@@ -433,13 +427,12 @@ fn lower_stmt(
             *span,
         )),
         IrStmt::Parallel { arms, span } => {
-            super::parallel::lower_parallel(builder, arms, *span, env, scope_stack, func_ids_by_def, module, runtime)?;
+            super::parallel::lower_parallel(builder, arms, *span, env, func_ids_by_def, module, runtime)?;
             Ok(BlockOutcome::Normal)
         }
-        IrStmt::Atomic { span, .. } => Err(CodegenError::not_supported(
-            "atomic blocks run on the interpreter for now; native tables are planned. Use `corvid run --target interp`",
-            *span,
-        )),
+        IrStmt::Atomic { database, body, span } => lower_atomic(
+            builder, database.as_ref(), body, *span, current_return_ty, env, loop_stack, func_ids_by_def, module, runtime,
+        ),
         IrStmt::While { cond, body, span } => lower_while(
             builder,
             cond,
@@ -447,7 +440,6 @@ fn lower_stmt(
             *span,
             current_return_ty,
             env,
-            scope_stack,
             loop_stack,
             func_ids_by_def,
             module,
@@ -465,7 +457,6 @@ fn lower_stmt(
                         a,
                         current_return_ty,
                         env,
-                        scope_stack,
                         func_ids_by_def,
                         module,
                         runtime,
@@ -626,7 +617,6 @@ fn lower_for(
     span: Span,
     current_return_ty: &Type,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
     loop_stack: &mut Vec<LoopCtx>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
@@ -690,7 +680,6 @@ fn lower_for(
         grounded_iter,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,
@@ -744,11 +733,6 @@ fn lower_for(
     };
     builder.def_var(loop_var, zero_elem);
     env.insert(var_local, (loop_var, elem_cl_ty));
-    if elem_refcounted && !string_iter {
-        if let Some(top) = scope_stack.last_mut() {
-            top.push((var_local, loop_var));
-        }
-    }
 
     let i_var = runtime.declare_variable(builder, I64);
     let zero_i = builder.ins().iconst(I64, 0);
@@ -843,12 +827,6 @@ fn lower_for(
         builder.def_var(loop_var, elem_val);
     }
 
-    scope_stack.push(Vec::new());
-    if string_iter {
-        if let Some(scope) = scope_stack.last_mut() {
-            scope.push((var_local, loop_var));
-        }
-    }
     let outer_temporaries = runtime.return_temporaries.borrow().len();
     runtime.return_temporaries.borrow_mut().push(iter_ptr);
     if string_iter_needs_manual_cleanup {
@@ -859,7 +837,6 @@ fn lower_for(
         body,
         current_return_ty,
         env,
-        scope_stack,
         loop_stack,
         func_ids_by_def,
         module,
@@ -868,7 +845,6 @@ fn lower_for(
     runtime.return_temporaries.borrow_mut().truncate(outer_temporaries);
     match body_outcome? {
         BlockOutcome::Normal => {
-            scope_stack.pop();
             if string_iter_needs_manual_cleanup {
                 let current = builder.use_var(loop_var);
                 emit_release(builder, module, runtime, current);
@@ -876,7 +852,6 @@ fn lower_for(
             builder.ins().jump(step_b, &[]);
         }
         BlockOutcome::Terminated => {
-            scope_stack.pop();
         }
     }
 
@@ -907,7 +882,6 @@ fn lower_while(
     _span: Span,
     current_return_ty: &Type,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
     loop_stack: &mut Vec<LoopCtx>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
@@ -936,7 +910,6 @@ fn lower_while(
         cond,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,
@@ -945,13 +918,11 @@ fn lower_while(
 
     builder.switch_to_block(body_b);
     builder.seal_block(body_b);
-    scope_stack.push(Vec::new());
     let body_outcome = lower_block(
         builder,
         body,
         current_return_ty,
         env,
-        scope_stack,
         loop_stack,
         func_ids_by_def,
         module,
@@ -959,11 +930,9 @@ fn lower_while(
     )?;
     match body_outcome {
         BlockOutcome::Normal => {
-            scope_stack.pop();
             builder.ins().jump(header_b, &[]);
         }
         BlockOutcome::Terminated => {
-            scope_stack.pop();
         }
     }
     builder.seal_block(header_b);
@@ -1163,7 +1132,6 @@ fn lower_if(
     else_block_ir: Option<&IrBlock>,
     current_return_ty: &Type,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
     loop_stack: &mut Vec<LoopCtx>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
@@ -1174,7 +1142,6 @@ fn lower_if(
         cond,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,
@@ -1199,13 +1166,11 @@ fn lower_if(
     // branch fell through normally.
     builder.switch_to_block(then_b);
     builder.seal_block(then_b);
-    scope_stack.push(Vec::new());
     let then_outcome = lower_block(
         builder,
         then_block_ir,
         current_return_ty,
         env,
-        scope_stack,
         loop_stack,
         func_ids_by_def,
         module,
@@ -1213,35 +1178,29 @@ fn lower_if(
     )?;
     if matches!(then_outcome, BlockOutcome::Normal) {
         // The ownership pass already dropped this branch's locals.
-        scope_stack.pop();
         builder.ins().jump(merge_b, &[]);
         any_fell_through = true;
     } else {
-        scope_stack.pop();
     }
 
     // Else branch (if present).
     if let (Some(else_b), Some(else_body)) = (else_b, else_block_ir) {
         builder.switch_to_block(else_b);
         builder.seal_block(else_b);
-        scope_stack.push(Vec::new());
         let else_outcome = lower_block(
             builder,
             else_body,
             current_return_ty,
             env,
-            scope_stack,
             loop_stack,
             func_ids_by_def,
             module,
             runtime,
         )?;
         if matches!(else_outcome, BlockOutcome::Normal) {
-            scope_stack.pop();
             builder.ins().jump(merge_b, &[]);
             any_fell_through = true;
         } else {
-            scope_stack.pop();
         }
     }
 
@@ -1258,4 +1217,46 @@ fn lower_if(
         return Ok(BlockOutcome::Terminated);
     }
     Ok(BlockOutcome::Normal)
+}
+
+/// `atomic:`: the body's table writes commit together when it reaches its
+/// end, and a `?` that leaves it undoes them (`roll_back_open_block`), as
+/// on the interpreter (`Interpreter::eval_atomic`). The runtime begins,
+/// commits and rolls back through the same functions the interpreter
+/// calls, so the trace is the same. A body that touches no table has
+/// nothing to commit and runs as a plain block.
+#[allow(clippy::too_many_arguments)]
+fn lower_atomic(
+    builder: &mut FunctionBuilder,
+    database: Option<&corvid_ir::IrDatabase>,
+    body: &IrBlock,
+    span: Span,
+    current_return_ty: &Type,
+    env: &mut HashMap<LocalId, (Variable, clir::Type)>,
+    loop_stack: &mut Vec<LoopCtx>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<BlockOutcome, CodegenError> {
+    let Some(database) = database else {
+        return lower_block(builder, body, current_return_ty, env, loop_stack, func_ids_by_def, module, runtime);
+    };
+    let name = lower_string_literal(builder, module, runtime, &database.name, span)?;
+    let begin = module.declare_func_in_func(runtime.table_begin, builder.func);
+    builder.ins().call(begin, &[name]);
+    // A block that could not begin stops the run before its body writes
+    // anything outside a transaction, as the interpreter's does.
+    let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+    builder.ins().call(stop, &[]);
+    let enclosing = runtime.in_atomic_block.replace(true);
+    let outcome = lower_block(builder, body, current_return_ty, env, loop_stack, func_ids_by_def, module, runtime);
+    runtime.in_atomic_block.set(enclosing);
+    let outcome = outcome?;
+    if let BlockOutcome::Normal = outcome {
+        let commit = module.declare_func_in_func(runtime.table_commit, builder.func);
+        builder.ins().call(commit, &[]);
+        let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+        builder.ins().call(stop, &[]);
+    }
+    Ok(outcome)
 }

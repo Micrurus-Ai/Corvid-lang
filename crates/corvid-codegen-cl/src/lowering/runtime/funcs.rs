@@ -455,14 +455,23 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub table_add: FuncId,
     pub table_save: FuncId,
     pub table_delete: FuncId,
+    /// `corvid_atomic_begin(database)`, `corvid_atomic_commit()` and
+    /// `corvid_atomic_rollback()`: an `atomic:` block's transaction, which
+    /// the runtime holds for the table calls the block makes.
+    pub table_begin: FuncId,
+    pub table_commit: FuncId,
+    pub table_rollback: FuncId,
+    /// Set while an `atomic:` block's body is lowered, so every return
+    /// lowered there, which a `?` makes, rolls the block back first.
+    pub in_atomic_block: std::cell::Cell<bool>,
     /// The tables the program reaches, read from the program as checked:
     /// the declaration `corvid_register_tables` installs and each table's
     /// number in a call.
     pub tables: crate::native_tables::NativeTables,
-    /// Whether this build runs table operations: a built program does. A
-    /// library, a built server and a job runner refuse them by name until
-    /// each has what the interpreter gives it (a library's held failure, a
-    /// server's start-up check that its tables exist).
+    /// Whether this build runs table operations: a built program and a
+    /// built server's route runner do (the server checks its tables before
+    /// it listens). A library and a job runner refuse them by name until
+    /// each has what the interpreter gives it (a library's held failure).
     pub tables_run_here: bool,
     /// Tool declarations, keyed by `DefId`. The codegen
     /// needs to know the declared signature (param types, return type)

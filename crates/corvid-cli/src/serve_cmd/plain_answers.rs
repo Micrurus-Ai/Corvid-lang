@@ -47,7 +47,7 @@ pub(super) fn holding_rules<E>(
     decode: impl FnOnce() -> Result<Value, E>,
 ) -> Result<Result<Value, E>, Response> {
     corvid_vm::decode_holding_rules(&state.ir, &state.runtime, decode).map_err(|refused| {
-        if matches!(refused.kind, corvid_vm::InterpErrorKind::RuleRefused { .. }) {
+        if matches!(refused.first.kind, corvid_vm::InterpErrorKind::RuleRefused { .. }) {
             return (StatusCode::BAD_REQUEST, Json(crate::action_calls::rule_refusal(error, &refused))).into_response();
         }
         // A rule that could not be run is the server's failure, not the caller's.

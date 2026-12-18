@@ -310,7 +310,7 @@ impl<'a> Checker<'a> {
         }
         let Some(modules) = self.module_resolution else {
             self.errors.push(TypeError::new(
-                TypeErrorKind::CorvidImportNotYetResolved {
+                TypeErrorKind::ImportsNotLoaded {
                     alias: alias.to_string(),
                     name: name.to_string(),
                 },

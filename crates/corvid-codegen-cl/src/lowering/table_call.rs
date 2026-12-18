@@ -24,7 +24,6 @@ pub(super) fn lower_table_op(
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -44,7 +43,7 @@ pub(super) fn lower_table_op(
     if !runtime.tables_run_here {
         return Err(CodegenError::not_supported(
             format!(
-                "`{}.{}` {verb} a table, which a built program does and a library, a built server or a job runner does not yet; it runs on the interpreter (`corvid run --target interp`, `corvid serve`)",
+                "`{}.{}` {verb} a table, which a built program and a built server do and a library or a job runner does not yet; it runs on the interpreter (`corvid run --target interp`, `corvid serve`)",
                 table.name,
                 op.name(),
             ),
@@ -89,7 +88,7 @@ pub(super) fn lower_table_op(
     let mut encoded = Vec::with_capacity(args.len());
     for (index, arg) in args.iter().enumerate() {
         let (value, borrowed) = lower_container_maybe_borrowed(
-            builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, arg, current_return_ty, env, func_ids_by_def, module, runtime,
         )?;
         if !borrowed && is_refcounted_type(&arg.ty) {
             runtime.return_temporaries.borrow_mut().push(value);
