@@ -80,7 +80,7 @@ pub fn failure_page(status: u16, json: &serde_json::Value, loading_a_page: bool,
         return page_with_steps(heading, detail, &sign_in_steps(ways, "Sign in as someone else", next), back);
     }
     if refused_as(PolicyRefusal::CSRF_FAILED) {
-        return page_with_steps(NOT_SENT, PAGE_TOO_OLD, &[], back);
+        return page_with_a_note(NOT_SENT, PAGE_TOO_OLD, &[], back, Some(crate::route_policy::CSRF_HOW_TO_SEND));
     }
     page_with_steps(reason(status).unwrap_or("The request failed"), &refusal_detail(json, status), &[], back)
 }
@@ -154,10 +154,19 @@ pub fn sign_in(ways: &[String], loading_a_page: bool, next: Option<&str>) -> Opt
 /// take, each a link, and "Back" when there is somewhere to go back to.
 /// `steps` are `(address, words)`.
 fn page_with_steps(heading: &str, detail: &str, steps: &[(String, String)], back: Option<&str>) -> String {
+    page_with_a_note(heading, detail, steps, back, None)
+}
+
+/// [`page_with_steps`], with `note` for the app's developer, folded away
+/// under "For the app's developer" after what a person reads: a person
+/// is told what to do, and a developer trying their own page in a browser
+/// still learns why.
+fn page_with_a_note(heading: &str, detail: &str, steps: &[(String, String)], back: Option<&str>, note: Option<&str>) -> String {
     let steps: String = steps.iter().map(|(to, words)| format!("<p><a href=\"{}\">{}</a></p>", escape(to), escape(words))).collect();
     let back = back.map(|to| format!("<p><a href=\"{}\">Back</a></p>", escape(to))).unwrap_or_default();
+    let note = note.map(|note| format!("<details><summary>For the app's developer</summary><p>{}</p></details>", escape(note))).unwrap_or_default();
     let mut page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}</main></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}{note}</main></body></html>",
         h = escape(heading),
         d = escape(detail),
     );
@@ -382,7 +391,8 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
         };
         ("You cannot do this".to_string(), format!("{name} needs {needs}."))
     } else if status == PolicyRefusal::CSRF_FAILED.status && text("error") == PolicyRefusal::CSRF_FAILED.message {
-        (NOT_SENT.to_string(), PAGE_TOO_OLD.to_string())
+        let page = page_with_a_note(NOT_SENT, PAGE_TOO_OLD, &[], Some(&back), Some(crate::route_policy::CSRF_HOW_TO_SEND));
+        return BrowserAnswer { status, location: None, page: Some(page) };
     } else if status == 400 {
         (format!("{name}: one thing to fix"), refused_value_sentence(&json))
     } else {
@@ -726,12 +736,16 @@ mod tests {
         assert!(page.contains("<h1>This was not sent</h1>"), "{page}");
         assert!(page.contains("Go back, reload the page, and try again."), "{page}");
         assert!(page.contains("<a href=\"/shelf\">Back</a>"), "{page}");
-        for word in ["CSRF", "csrf", "cookie", "header", "X-CSRF-Token"] {
-            assert!(!page.contains(word), "a person is shown `{word}`: {page}");
+        // What a person reads first says nothing of tokens, cookies or
+        // headers; the developer's explanation is folded away after it.
+        let (for_a_person, for_the_developer) = page.split_once("<details>").expect("a note for the developer");
+        for word in ["CSRF", "csrf", "cookie", "header"] {
+            assert!(!for_a_person.contains(word), "a person is shown `{word}`: {page}");
         }
+        assert!(for_the_developer.starts_with("<summary>For the app's developer</summary>") && for_the_developer.contains("X-CSRF-Token"), "{page}");
         // A form posted to a route, not an action, says the same.
         let page = failure_page(403, &refused, false, &[], Some("/shelf"), None);
-        assert!(page.contains("<h1>This was not sent</h1>") && !page.contains("cookie"), "{page}");
+        assert!(page.contains("<h1>This was not sent</h1>") && page.contains("<details><summary>For the app's developer</summary>"), "{page}");
     }
 
     /// "See where it stands" led to the approval's JSON. A person reads
