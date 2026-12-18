@@ -204,7 +204,7 @@ jobs:
         # native binary runs the models the interpreter runs; the archive's
         # stamp covers them, and the compiler refuses an archive whose
         # engines differ from its own.
-        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-native-runtime --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime,corvid-native-runtime/metal' || 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime' }}
+        run: cargo build --profile native-runtime --locked --target ${{ matrix.target }} -p corvid-native-runtime --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime,corvid-native-runtime/metal' || 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime' }}
 
       # `CORVID_BUILD_SHA` + `CORVID_BUILD_DATE` are env-var
       # overrides honored by `crates/corvid-cli/build.rs` (slice
@@ -248,7 +248,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $build = (Resolve-Path 'target/${{ matrix.target }}/release').Path
           $cli = Join-Path $build 'corvid.exe'
-          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_native_runtime.lib'
+          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = (Resolve-Path 'target/${{ matrix.target }}/native-runtime/corvid_native_runtime.lib').Path
           $project = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'static-tool-check')
           Set-Location $project.FullName
           @'
@@ -279,7 +279,7 @@ jobs:
         shell: pwsh
         run: |
           $build = (Resolve-Path 'target/${{ matrix.target }}/release').Path
-          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_native_runtime.lib'
+          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = (Resolve-Path 'target/${{ matrix.target }}/native-runtime/corvid_native_runtime.lib').Path
           $cli = Join-Path $build 'corvid.exe'
           python benches/analysis/application.py $cli --output baseline.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

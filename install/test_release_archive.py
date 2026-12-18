@@ -18,6 +18,8 @@ import traceback
 from urllib.error import URLError
 from urllib.request import urlopen
 
+import windows_archive
+
 
 def verify(archive, expected_version, work, upgrade_archive=None, upgrade_version=None, browser_matrix=False, reading_list=False):
     # Use the production installer with only its release download supplied
@@ -207,6 +209,11 @@ def exercise_installation(root, expected_version, work, browser_matrix):
         check_linux_sections(cli, lsp, runtime)
     if sys.platform == "darwin":
         check_macos_sections(runtime)
+    if windows:
+        # The Rust standard library's own bitcode is allowed by name; any
+        # other object that carries bitcode fails the check.
+        kept = windows_archive.leftover_bitcode(runtime, windows_archive.standard_library_members())
+        print(f"{runtime.name}: only the {kept} standard-library objects carry bitcode")
 
     env = dict(os.environ, CORVID_HOME=str(root))
     env.pop("CORVID_STD_PATH", None)

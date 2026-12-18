@@ -100,6 +100,9 @@ jobs:
         run: python install/test_upgrade.py
       - name: Build a stable source fallback from a tagged checkout
         run: python install/test_source_install.py
+      # The release check that finds bitcode left in the Windows runtime.
+      - name: Read Windows runtime libraries member by member
+        run: python -m unittest install/test_windows_archive.py
       # install.sh's own nightly selection, which Linux and macOS run.
       - name: Pick the newest nightly by publish time
         if: runner.os != 'Windows'
