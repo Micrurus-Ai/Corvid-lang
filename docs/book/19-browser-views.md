@@ -54,6 +54,8 @@ To show the tips when the page first loads, use `ui.disclosure_with_initial_stat
 
 `ui.text`, `ui.text_field`, `ui.submit`, `ui.disclosure`, and `ui.page` escape their text arguments for HTML. Pass user input through those functions.
 
+A page names itself in a top-level heading, so a screen reader can jump straight to it. When the content you pass has no `ui.h1` (and no `<h1>` in trusted markup or, for `ui.page_with_landmarks`, in the header), `ui.page` draws the title as one at the top of `<main>`. The page above shows **Notes** as its heading. A page with its own `ui.h1` gets no second one. `ui.redirect_page` is the one exception: it moves on at once and shows only its link.
+
 Use `ui.class_group("trail-card river", children)` to give a group of views CSS classes. Pass your application stylesheet to `ui.styled_page(language, title, css, content)`. In the [trail conditions example](../../examples/trail_conditions/src/main.cor), each card sets its own `--trail-accent`. Its heading inherits the value, so the forest and river cards can share a layout and use different colors. A media query puts the same cards side by side at 42rem.
 
 To import optional CSS, put `@import` before the style rules. The trail page embeds a small stylesheet in a data URL so it works offline. Its `screen` import sets `--trail-font` to `system-ui`. In print, or if you remove the import, `var(--trail-font, sans-serif)` selects the fallback font. For a separate stylesheet served by your site, use a rule such as `@import url("/styles/trail-font.css") screen;`.
