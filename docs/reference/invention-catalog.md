@@ -120,7 +120,6 @@ agent refund(id: String) -> Receipt:
 
 Spec: [typing rules](../../docs/internals/effect-spec/03-typing-rules.md)
 Tour: `corvid tour --topic approve-gates`
-Roadmap: [Phase 20 safety wave](../../ROADMAP.md)
 Proof: [approval checker tests](../../crates/corvid-types/src/lib.rs)
 Non-scope: Corvid proves the approval boundary exists; it does not decide whether approval is morally or legally correct.
 
@@ -178,7 +177,6 @@ agent summarize_twice(text: String) -> String:
 
 Spec: [composition algebra](../../docs/internals/effect-spec/02-composition-algebra.md)
 Tour: `corvid tour --topic dimensional-effects`
-Roadmap: [Phase 20a and Phase 20g](../../ROADMAP.md)
 Proof: [effect composition tests](../../crates/corvid-types/src/effects.rs)
 Non-scope: Declared effects are compiler contracts; external providers still need operational verification.
 
@@ -200,7 +198,6 @@ agent research(id: String) -> Grounded<String>:
 
 Spec: [grounding](../../docs/internals/effect-spec/05-grounding.md)
 Tour: `corvid tour --topic grounded-values`
-Roadmap: [Phase 20b](../../ROADMAP.md)
 Proof: [grounded effect tests](../../crates/corvid-types/src/effects/grounded.rs)
 Non-scope: Grounding proves source linkage, not that the source itself is true.
 
@@ -218,7 +215,6 @@ prompt answer(ctx: Grounded<String>) -> Grounded<String>:
 
 Spec: [grounding and citation contracts](../../docs/internals/effect-spec/05-grounding.md)
 Tour: `corvid tour --topic strict-citations`
-Roadmap: [Phase 20b cites ctx strictly](../../ROADMAP.md)
 Proof: [VM citation tests](../../crates/corvid-vm/src/tests/dispatch.rs)
 Non-scope: Citation checks textual evidence, not the truth of the cited document.
 
@@ -245,7 +241,6 @@ agent run() -> Grounded<String>:
 
 Spec: [grounded propagation design](../../docs/meta/grounded-propagation-design.md)
 Tour: `corvid tour --topic provenance-propagation`
-Roadmap: [Provenance Propagation phase](../../ROADMAP.md)
 Proof: [proof tests + corpus fixtures](../../crates/corvid-types/src/tests.rs) (`grounded_pure_*` + `tests/corpus/combined_all.cor`, `tests/corpus/legacy_grounded_coercion.cor`)
 Non-scope: `@grounded_pure` forbids laundering inside an agent's body; it does not validate that the cited source is truthful (citation contracts handle one layer; trust in the upstream retrieval is the operator's responsibility).
 
@@ -270,7 +265,6 @@ agent bounded(text: String) -> String:
 
 Spec: [cost budgets](../../docs/internals/effect-spec/07-cost-budgets.md)
 Tour: `corvid tour --topic cost-budgets`
-Roadmap: [Phase 20d](../../ROADMAP.md)
 Proof: [cost analysis tests](../../crates/corvid-types/src/effects/cost.rs)
 Non-scope: Static budgets use declared costs; provider billing reconciliation is still an operational concern.
 
@@ -297,7 +291,6 @@ agent bot(query: String) -> String:
 
 Spec: [confidence gates](../../docs/internals/effect-spec/06-confidence-gates.md)
 Tour: `corvid tour --topic confidence-gates`
-Roadmap: [Phase 20e](../../ROADMAP.md)
 Proof: [minimum confidence tests](../../crates/corvid-types/src/tests.rs)
 Non-scope: Confidence only means something when model adapters report calibrated signals.
 
@@ -328,9 +321,9 @@ agent issue_api_key(owner: String) -> String:
 
 Spec: [Cryptography: secrets](../../docs/reference/cryptography.md#secrets)
 Tour: `corvid tour --topic secrets`
-Roadmap: [B04 cryptography, slices 2 to 4](../../docs/backend-ai-roadmap.md)
+Roadmap: Cryptography in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [checker refusals](../../crates/corvid-types/src/tests/secrets.rs), [interpreter tests](../../crates/corvid-vm/src/tests/secrets.rs), [trace and replay end to end](../../crates/corvid-driver/tests/secret_values.rs), [webhook verification with a secret signing key](../../crates/corvid-driver/tests/webhook_verification.rs), [tokens and passwords end to end](../../crates/corvid-driver/tests/tokens_and_passwords.rs)
-Non-scope: in native code, a secret cannot yet reach a tool of the program's own, and a library's exported agents never take or return one; secrets come from the environment and `random_token`, not from a request body; a tool's own handling of the text it receives is outside the program. Showing a new key once in a route response is a roadmap item, and an encrypted table column is tracked in B09.
+Non-scope: in native code, a secret cannot yet reach a tool of the program's own, and a library's exported agents never take or return one; secrets come from the environment and `random_token`, not from a request body; a tool's own handling of the text it receives is outside the program. Showing a new key once in a route response is a roadmap item, and an encrypted table column is on the [backend and AI roadmap](../backend-ai-roadmap.md).
 
 ### AI-Native Ergonomics
 
@@ -354,7 +347,6 @@ agent hello(name: String) -> String:
 
 Spec: [dimensional syntax](../../docs/internals/effect-spec/01-dimensional-syntax.md)
 Tour: `corvid tour --topic language-keywords`
-Roadmap: [Phase 20 language surface](../../ROADMAP.md)
 Proof: [parser tests](../../crates/corvid-syntax/src/parser/tests.rs)
 Non-scope: Keywords do not replace ordinary application code; they expose AI-specific boundaries to the compiler.
 
@@ -375,7 +367,6 @@ eval refund_accuracy:
 
 Spec: [verification](../../docs/internals/effect-spec/12-verification.md)
 Tour: `corvid tour --topic eval-traces`
-Roadmap: [Phase 20c](../../ROADMAP.md)
 Proof: [eval assertion tests](../../crates/corvid-types/src/lib.rs)
 In the build: `corvid test` runs a file's evals from its recorded answers, with no key, gives each a score, and fails when one falls below the committed baseline (`corvid test --update-baseline`); see [evals in the build](./evals.md).
 Non-scope: evals run on the interpreter, not natively; a live run (`--live`) is reported, not compared with the baseline.
@@ -655,7 +646,6 @@ agent classify(text: String) -> String:
 
 Spec: [replay](../../docs/internals/effect-spec/14-replay.md) and [bundle format](../../docs/internals/bundle-format.md)
 Tour: `corvid tour --topic replay-receipts`
-Roadmap: [Phase 21 and Phase 22](../../ROADMAP.md)
 Proof: [bundle verification tests](../../crates/corvid-cli/tests/bundle_verify.rs)
 Non-scope: Receipts are evidence of observed behavior, not full formal verification of every possible run.
 
@@ -779,7 +769,6 @@ corvid jobs replay --source app.cor --job <job_id>
 
 Spec: [phase-38 replay-quarantine design](../../docs/phases/phase-38-replay-quarantine.md)
 Tour: `corvid tour --topic replay-quarantine`
-Roadmap: [Phase 38 audit-correction track `35V2-P38-C-replay-quarantine`](../../ROADMAP.md)
 Proof: [replay quarantine corpus](../../crates/corvid-runtime/tests/replay_quarantine_corpus.rs)
 Non-scope: Quarantine ensures no real side effect escapes a Substitute-mode replay; it does not verify the original recording was correct, and it does not cover surfaces the runtime does not own (e.g. raw process spawns outside `IoRuntime`).
 
@@ -807,7 +796,6 @@ prompt answer(q: String) -> String:
 
 Spec: [typed model substrate](../../docs/internals/effect-spec/13-model-substrate-shipped.md)
 Tour: `corvid tour --topic model-routing`
-Roadmap: [Phase 20h](../../ROADMAP.md)
 Proof: [dispatch tests](../../crates/corvid-vm/src/tests/dispatch.rs)
 Non-scope: Routing declarations do not automatically benchmark model quality.
 
@@ -839,7 +827,6 @@ prompt classify(q: String) -> String:
 
 Spec: [progressive refinement](../../docs/internals/effect-spec/13-model-substrate-shipped.md#135-progressive-refinement-slice-e)
 Tour: `corvid tour --topic progressive-routing`
-Roadmap: [Phase 20h slice E](../../ROADMAP.md)
 Proof: [progressive dispatch tests](../../crates/corvid-vm/src/tests/dispatch.rs)
 Non-scope: Thresholds depend on calibrated adapter confidence.
 
@@ -868,7 +855,6 @@ prompt classify(q: String) -> String:
 
 Spec: [ensemble voting](../../docs/internals/effect-spec/13-model-substrate-shipped.md#137-ensemble-voting-slice-f)
 Tour: `corvid tour --topic ensemble-voting`
-Roadmap: [Phase 20h slice F](../../ROADMAP.md)
 Proof: [ensemble tests](../../crates/corvid-vm/src/tests/dispatch.rs)
 Non-scope: Majority voting is shipped; arbitrary custom vote functions require future function-value work.
 
@@ -888,7 +874,6 @@ model eu_private:
 
 Spec: [regulatory dimensions](../../docs/internals/effect-spec/13-model-substrate-shipped.md#134-regulatory--compliance--privacy-dimensions-slice-d)
 Tour: `corvid tour --topic privacy-routing`
-Roadmap: [Phase 20h slice D](../../ROADMAP.md)
 Proof: [dimension law tests](../../crates/corvid-types/src/effects.rs)
 Non-scope: The compiler enforces declared facts; legal compliance still requires operations, contracts, and audits.
 
@@ -908,9 +893,8 @@ agent count() -> Stream<Int>:
 
 Spec: [streaming](../../docs/internals/effect-spec/08-streaming.md)
 Tour: `corvid tour --topic streaming-effects`
-Roadmap: [Phase 20f](../../ROADMAP.md)
 Proof: [stream tests](../../crates/corvid-vm/src/tests/stream.rs)
-Non-scope: Provider token streaming is real as of slice 46d. A plain `-> Stream<String>` prompt streams deltas from every provider adapter, and from local models, through this algebra: mid-stream token limits, confidence floors and budget termination. The trace records chunk boundaries, so replay re-chunks identically. A typed `Stream<T>` yields each item as it is written ([Typed Items As The Model Writes Them](#typed-items-as-the-model-writes-them)). A prompt with a multi-model dispatch clause (route, progressive, rollout, ensemble, adversarial) makes one whole call. Provider-native continuation depends on provider APIs.
+Non-scope: Provider token streaming runs today. A plain `-> Stream<String>` prompt streams deltas from every provider adapter, and from local models, through this algebra: mid-stream token limits, confidence floors and budget termination. The trace records chunk boundaries, so replay re-chunks identically. A typed `Stream<T>` yields each item as it is written ([Typed Items As The Model Writes Them](#typed-items-as-the-model-writes-them)). A prompt with a multi-model dispatch clause (route, progressive, rollout, ensemble, adversarial) makes one whole call. Provider-native continuation depends on provider APIs.
 
 #### Typed Items As The Model Writes Them
 
@@ -950,9 +934,8 @@ agent read(snapshot: Partial<Plan>) -> Option<String>:
 
 Spec: [streaming](../../docs/internals/effect-spec/08-streaming.md)
 Tour: `corvid tour --topic partial-streams`
-Roadmap: [Phase 20f Stream<Partial<T>>](../../ROADMAP.md)
 Proof: [partial stream tests](../../crates/corvid-types/src/tests.rs)
-Non-scope: Full native parity for every partial-stream path remains backend work. Until slice 46d wires provider token streaming, `Partial<T>` values from LLM prompts arrive complete rather than progressively (see the Streaming Effects non-scope above).
+Non-scope: Full native parity for every partial-stream path remains backend work. A `Partial<T>` from a model prompt is read from the model's whole reply, so its fields arrive together rather than one by one; a typed `Stream<T>` yields each item as it is written (see the Streaming Effects non-scope above).
 
 #### Typed Stream Resumption
 
@@ -973,7 +956,6 @@ agent capture(topic: String) -> ResumeToken<String>:
 
 Spec: [streaming](../../docs/internals/effect-spec/08-streaming.md)
 Tour: `corvid tour --topic stream-resume`
-Roadmap: [Phase 20f resumption tokens](../../ROADMAP.md)
 Proof: [stream resume tests](../../crates/corvid-vm/src/tests/stream.rs)
 Non-scope: Provider-native session continuation waits on provider APIs; local fallback is shipped. Live mid-stream interruption of provider tokens requires 46d (see the Streaming Effects non-scope above).
 
@@ -999,7 +981,6 @@ agent fanout() -> Stream<Event>:
 
 Spec: [streaming](../../docs/internals/effect-spec/08-streaming.md)
 Tour: `corvid tour --topic stream-fanout`
-Roadmap: [Phase 20f fan-out/fan-in](../../ROADMAP.md)
 Proof: [stream type tests](../../crates/corvid-types/src/tests.rs)
 Non-scope: Field-keyed split is shipped; first-class lambda extractors wait for function values.
 
@@ -1021,7 +1002,6 @@ tool read_profile(id: String) -> String uses local_policy
 
 Spec: [dimension artifacts](../../docs/internals/effect-spec/dimension-artifacts.md)
 Tour: `corvid tour --topic effect-registry`
-Roadmap: [Phase 20g invention 9](../../ROADMAP.md)
 Proof: [dimension registry tests](../../crates/corvid-driver/src/dimension_registry.rs)
 Non-scope: The registry distributes declarations, not executable code or unverified trust.
 
@@ -1047,7 +1027,6 @@ agent safe_refund(id: String) -> String:
 
 Spec: [adversarial taxonomy](../../docs/internals/effect-spec/adversarial-taxonomy.md)
 Tour: `corvid tour --topic adversarial-tests`
-Roadmap: [Phase 20g adversarial generator](../../ROADMAP.md)
 Proof: [adversarial tests](../../crates/corvid-driver/src/adversarial.rs)
 Non-scope: Live LLM generation expands the corpus; deterministic seeds remain the safety gate.
 
@@ -1069,7 +1048,6 @@ All three tools return `Result` — a missing file, an OS error, or a policy ref
 
 Spec: [`std.io` reference](../../docs/reference/stdlib/io.md)
 Tour: `corvid tour --topic file-io`
-Roadmap: [Phase 33S1](../../ROADMAP.md)
 Proof: [executing I/O tests](../../crates/corvid-runtime/tests/executing_io_tools.rs) + [replay-quarantine corpus](../../crates/corvid-runtime/tests/replay_quarantine_corpus.rs) + [path-confinement tests](../../crates/corvid-runtime/src/io.rs)
 Non-scope: Confines paths to the declared root; does not police what user code does with the contents.
 
@@ -1109,7 +1087,7 @@ A URL whose host is not in `[http] allow` is refused with a diagnostic naming th
 
 Spec: [HTTP client proposal](../../docs/proposals/http-client.md) · [connector grammar](../../docs/reference/grammar.md#connector-declarations)
 Tour: `corvid tour --topic http-client`
-Roadmap: [B05 complete HTTP client](../../docs/backend-ai-roadmap.md)
+Roadmap: Complete HTTP client in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [any-host connectors and `on failure`](../../crates/corvid-driver/tests/connector_any_host.rs) + [redirect, timeout and policy tests](../../crates/corvid-runtime/src/http.rs) + [replay-quarantine corpus](../../crates/corvid-runtime/tests/replay_quarantine_corpus.rs)
 Non-scope: Enforces the declared timeout, redirect policy, SSRF block, allowlist and replay quarantine; does not police what the program does with a response, resolve hostnames before the SSRF check, or run on the native target yet.
 
@@ -1142,7 +1120,6 @@ Calls inside a `@deterministic` agent are rejected at typecheck. Calls during Su
 
 Spec: [`std.db` reference](../../docs/reference/stdlib/db.md)
 Tour: `corvid tour --topic sqlite`
-Roadmap: [Phase 33S3](../../ROADMAP.md)
 Proof: [end-to-end SQLite tests](../../crates/corvid-driver/tests/executing_sqlite_through_driver.rs) + [DbHandleRegistry tests](../../crates/corvid-runtime/src/db.rs) + [replay-quarantine corpus](../../crates/corvid-runtime/tests/replay_quarantine_corpus.rs)
 Non-scope: SQLite only — the Postgres path remains envelope-only. Path confinement reuses `[io] root`; no separate `[db]` allowlist exists.
 
@@ -1152,7 +1129,7 @@ Corvid handles JSON in TWO complementary shapes — the load-bearing "no Python 
 
 1. **Opaque path** — the `std/json` module's 13 executing tools: `json_parse(text) -> Result<JsonValue, String>`, typed accessors (`json_get_int`, `json_get_string`, ...), fluent builder (`json_object_new` → `json_object_set_*` → `json_object_finish`). For dynamic JSON: LLM responses of unknown shape, debug tooling, polymorphic APIs.
 
-2. **Typed decoding** — `User.from_json(text)` decodes into a declared type and returns `Result<User, JsonError>`, where a `JsonError` names the failing field's path, what was expected and what was found. `from_json_strict` also rejects undeclared keys, and `value.to_json()` encodes any value. They use the same public mapping as HTTP routes and the published OpenAPI schemas, need no import, and are pure, so `@deterministic` code may call them. For typed APIs and the 33S4 HTTP→JSON→SQLite tutorial.
+2. **Typed decoding** — `User.from_json(text)` decodes into a declared type and returns `Result<User, JsonError>`, where a `JsonError` names the failing field's path, what was expected and what was found. `from_json_strict` also rejects undeclared keys, and `value.to_json()` encodes any value. They use the same public mapping as HTTP routes and the published OpenAPI schemas, need no import, and are pure, so `@deterministic` code may call them. For typed APIs and the HTTP, JSON and SQLite walk-through in [Talking to the outside world](../book/18-talking-to-the-outside-world.md).
 
 The surface enforces two **load-bearing structural safety properties**:
 
@@ -1181,7 +1158,7 @@ The `std/json` tools are rejected inside a `@deterministic` agent at typecheck, 
 
 Spec: [`std.json` reference](../../docs/reference/stdlib/json.md)
 Tour: `corvid tour --topic json`
-Roadmap: [Phase 33R5b](../../ROADMAP.md) + [B01 typed JSON](../../docs/backend-ai-roadmap.md)
+Roadmap: Typed JSON encode and decode in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [end-to-end JSON tests](../../crates/corvid-driver/tests/executing_json_through_driver.rs) + [typed JSON tests](../../crates/corvid-driver/tests/typed_json_e2e.rs) + [runtime JSON tests](../../crates/corvid-runtime/src/json.rs) + [replay-quarantine corpus](../../crates/corvid-runtime/tests/replay_quarantine_corpus.rs)
 Non-scope: No JSON Path / JSONata / JMESPath query language (nested access via `json_get_object` chains). Native-target support is a follow-up slice.
 
@@ -1201,7 +1178,6 @@ Embedders (OpenAI / Ollama) configure in `corvid.toml` `[rag]`; ingestion chunks
 
 Spec: [`std.rag` reference](../../docs/reference/stdlib/rag.md)
 Tour: `corvid tour --topic governed-retrieval`
-Roadmap: [Slice 46g](../../ROADMAP.md)
 Proof: [end-to-end RAG tests](../../crates/corvid-driver/tests/executing_rag_through_driver.rs)
 Non-scope: No loaders on the tool surface (PDF/HTML loaders exist runtime-side); no reranking; effect-level `Grounded<T>` wrapping waits for cross-module provenance composition (post-v1.0) — provenance travels explicitly in the envelope values.
 
@@ -1209,7 +1185,6 @@ Non-scope: No loaders on the tool surface (PDF/HTML loaders exist runtime-side);
 
 Consume any Model Context Protocol tool server through `mcp_call` — with the moat intact: servers are **untrusted by default** (calls go through the runtime approver before any transport I/O; `trust = "autonomous"` loosens explicitly), every call is traced and **replay-substituted** (replays never contact a server), and every failure including approval denial is an `Err` value. stdio + HTTP transports. Try `corvid tour --topic mcp`.
 
-Roadmap: [Slice 46f](../../ROADMAP.md)
 Proof: [MCP integration tests](../../crates/corvid-runtime/tests/mcp_integration.rs)
 Non-scope: client only (MCP server is post-v1.0); no compile-time tool introspection — pair with `std/json` typed accessors.
 
@@ -1217,7 +1192,6 @@ Non-scope: client only (MCP server is post-v1.0); no compile-time tool introspec
 
 `parallel:` runs named arms concurrently and joins when all complete — with the governance intact: arm costs **sum** into `@budget`, arm traces flush in **arm order** so `corvid replay` reproduces a concurrent run deterministically (zero trace-schema changes), and failures are arm-ordered, not completion-ordered. Try `corvid tour --topic parallel`.
 
-Roadmap: [Slice 46e](../../ROADMAP.md)
 Proof: [parallel tests](../../crates/corvid-vm/src/tests/parallel.rs)
 Non-scope: racing/select, cancellation, streaming arms (post-v1.0); each arm is one call — wrap richer logic in an agent.
 
@@ -1244,7 +1218,6 @@ agent roll() -> Int:
 
 Spec: [`std.time` reference](../../docs/reference/stdlib/time.md) + [`std.random` reference](../../docs/reference/stdlib/random.md)
 Tour: `corvid tour --topic deterministic-time`
-Roadmap: slice 45m in [ROADMAP.md](../../ROADMAP.md)
 Proof: [end-to-end time/math/random test](../../crates/corvid-driver/tests/executing_time_through_driver.rs) + [replay substitution test](../../crates/corvid-runtime/tests/replay_quarantine_corpus.rs)
 Non-scope: UTC only (no timezone database or calendar arithmetic); no seeded PRNG surface — reproducibility comes from replay.
 
@@ -1270,7 +1243,7 @@ agent refund_bot                                 worst case $0.030
 
 Spec: [agent graph reference](./agent-graph.md)
 Tour: `corvid tour --topic agent-graph`
-Roadmap: B47 in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
+Roadmap: The agent graph drawn from the code in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [driver tests](../../crates/corvid-driver/tests/agent_graph.rs) + [command tests](../../crates/corvid-cli/tests/graph_cmd.rs)
 Non-scope: a run's actual path (`corvid trace lineage`); an imported module's own entry points.
 
@@ -1379,7 +1352,6 @@ A running `corvid serve` also advertises its own surface at `/.well-known/corvid
 
 Spec: [Application Surface](../../docs/reference/inventions.md#the-application-surface)
 Tour: `corvid tour --topic application-surface`
-Roadmap: [Phase 51 application surface](../../ROADMAP.md)
 Proof: [contract + OpenAPI + SDK generators](../../crates/corvid-abi/src/app_contract.rs) + [core-semantics `contract.matches_compiled_surface`](../../docs/reference/core-semantics.md)
 Non-scope: Corvid owns the AI-backend↔frontend boundary — it describes the surface precisely enough that existing frontends consume it safely; it does not become a frontend language or design your app's UI.
 
@@ -1387,7 +1359,7 @@ Non-scope: Corvid owns the AI-backend↔frontend boundary — it describes the s
 
 #### The Backend Proves Its Own Contract, Or Refuses To Start
 
-Phase 51 makes a Corvid backend describe its interface; Phase 52 makes the runtime prove it implements it. Every declared route shape executes through the interpreter — a path parameter (`path.id`), a typed query struct (`query.status`), and a typed JSON body (`body.item`) each run their handler body through the ordinary agent machinery, so effects, approval, provenance, and replay apply to route execution automatically. Malformed boundary input is a structured `400`, never a `500`. And the HTTP-boundary types execute: a `Stream<T>` route streams as Server-Sent Events (a `chunk` event per item, `completed` to close, `failed` with a sanitized `{error, detail}` on a server failure); an `Upload<Format>` body is parsed from multipart under its required source-declared `@upload(max_mb: N, mime: "...")` policy and read via `body.text()`/`bytes()`/`filename()`; a `Page<Item>` response built with `Page(items, next_cursor)` serves the `{items, next_cursor, has_more}` cursor envelope. Omitting an upload maximum is a compile error—there is no hidden runtime limit.
+The application surface makes a Corvid backend describe its interface; the complete application runtime proves it implements it. Every declared route shape executes through the interpreter — a path parameter (`path.id`), a typed query struct (`query.status`), and a typed JSON body (`body.item`) each run their handler body through the ordinary agent machinery, so effects, approval, provenance, and replay apply to route execution automatically. Malformed boundary input is a structured `400`, never a `500`. And the HTTP-boundary types execute: a `Stream<T>` route streams as Server-Sent Events (a `chunk` event per item, `completed` to close, `failed` with a sanitized `{error, detail}` on a server failure); an `Upload<Format>` body is parsed from multipart under its required source-declared `@upload(max_mb: N, mime: "...")` policy and read via `body.text()`/`bytes()`/`filename()`; a `Page<Item>` response built with `Page(items, next_cursor)` serves the `{items, next_cursor, has_more}` cursor envelope. Omitting an upload maximum is a compile error—there is no hidden runtime limit.
 
 <!-- corvid-context imports
 type ImportReceipt:
@@ -1416,9 +1388,8 @@ curl -i secure_app/secret                          # 401: the session is resolve
 
 Spec: [The Complete Application Runtime](../../docs/reference/inventions.md#the-complete-application-runtime)
 Tour: `corvid tour --topic contract-closure`
-Roadmap: [Phase 52 the complete application runtime](../../ROADMAP.md)
 Proof: [route execution + authorization enforcement](../../crates/corvid-cli/src/serve_cmd.rs) + [contract closure](../../crates/corvid-driver/src/contract_closure.rs) + [core-semantics `contract.runtime_closure`](../../docs/reference/core-semantics.md)
-Non-scope: Closure grew in lockstep with the runtime — each Phase 52 slice flipped one capability on, and the interpreter tier is now complete; the refuse-to-start mechanism still guards any future capability and the native tier. Native-tier route execution is later work.
+Non-scope: Closure grew in lockstep with the runtime — each step in building the runtime turned one capability on, and the interpreter tier is now complete; the refuse-to-start mechanism still guards any future capability and the native tier. Native-tier route execution is later work.
 
 #### Cancel Fast, But Never Past a Point of No Return
 
@@ -1426,7 +1397,6 @@ A `parallel:` block runs its arms concurrently and fails fast — when one arm e
 
 Spec: [Cancel Fast, But Never Past a Point of No Return](../../docs/reference/inventions.md#parallel-cancellation)
 Tour: `corvid tour --topic parallel-cancellation`
-Roadmap: [Phase 52 effect-aware scheduling](../../ROADMAP.md)
 Proof: [the parallel scheduler](../../crates/corvid-vm/src/interp/stmt.rs) + [replay reproduction](../../crates/corvid-runtime/src/replay/mod.rs) + [core-semantics `parallel.cancellation_reversibility`](../../docs/reference/core-semantics.md)
 Non-scope: Cooperative cancellation at tool-dispatch boundaries (an arm in a tight pure loop is not preempted); a tool is shielded exactly when it declares an irreversible effect.
 
@@ -1445,7 +1415,6 @@ identity users:
 
 Spec: [First Login Is An Explicit Compile-Time Decision](../../docs/reference/inventions.md#first-login-is-an-explicit-compile-time-decision)
 Tour: `corvid tour --topic oauth-login`
-Roadmap: [Phase 52 identity runtime](../../ROADMAP.md)
 Proof: [the login routes](../../crates/corvid-cli/src/serve_auth/routes.rs) + [the provisioning executor](../../crates/corvid-runtime/src/auth/provisioning.rs) + [the E5210 checker gate](../../crates/corvid-types/src/checker/decl.rs)
 Non-scope: The login/session and route-authorization runtime is complete; durable `approval_required` first-login provisioning remains a later slice.
 
@@ -1482,7 +1451,6 @@ connector github:
 
 Spec: [Protocol-Typed Connectors](../../docs/reference/inventions.md#protocol-typed-connectors)
 Tour: `corvid tour --topic connectors`
-Roadmap: [Phase 52 connectors](../../ROADMAP.md)
 Proof: [the connector modes](../../crates/corvid-driver/tests/connector_modes.rs) + [the request builder](../../crates/corvid-runtime/src/connectors.rs) + [status→error coherence](../../crates/corvid-types/src/checker/decl.rs)
 Non-scope: The runtime enforces the Corvid-declared contract (modes, credentials, egress, typed errors, reliability), not provider honesty; provider-drift quarantine is a later 52i slice.
 
@@ -1525,7 +1493,6 @@ operation submit_shipment(order: String) -> Job dangerous uses http_write:
 
 Spec: [Verified Provider Protocols](../../docs/reference/inventions.md#verified-provider-protocols)
 Tour: `corvid tour --topic verified-provider-protocols`
-Roadmap: [Phase 52 verified provider protocols](../../ROADMAP.md)
 Proof: [the durable lifecycle](../../crates/corvid-driver/tests/protocol_lifecycle.rs) + [the transition engine](../../crates/corvid-runtime/src/protocol.rs) + [the simulator](../../crates/corvid-runtime/src/protocol_simulate.rs)
 Non-scope: Validating that a provider's payload matches its declared shape once it arrives — live conformance and drift quarantine are a later 52i slice. The deadline and cadence are declared and checked, never defaulted.
 

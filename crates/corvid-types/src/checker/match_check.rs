@@ -30,6 +30,7 @@ impl<'a> Checker<'a> {
         arms: &[MatchArm],
         span: Span,
         expected: Option<&Type>,
+        from_if_else: bool,
     ) -> Type {
         let scrut_ty = self.check_expr(scrutinee);
         // Tainted methods TM-3: a `match` on an untrusted value takes it
@@ -107,10 +108,17 @@ impl<'a> Checker<'a> {
                         joined
                     } else {
                         self.errors.push(TypeError::new(
-                            TypeErrorKind::TypeMismatch {
-                                expected: self.type_name(&prev),
-                                got: self.type_name(&body_ty),
-                                context: "match arm result".into(),
+                            if from_if_else {
+                                TypeErrorKind::ConditionalSides {
+                                    then_type: self.type_name(&prev),
+                                    else_type: self.type_name(&body_ty),
+                                }
+                            } else {
+                                TypeErrorKind::TypeMismatch {
+                                    expected: self.type_name(&prev),
+                                    got: self.type_name(&body_ty),
+                                    context: "match arm result".into(),
+                                }
                             },
                             arm.body.span(),
                         ));

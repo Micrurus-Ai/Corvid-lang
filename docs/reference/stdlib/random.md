@@ -1,6 +1,6 @@
 # `std.random` — Randomness with deterministic replay
 
-> **Status:** Slice 45m (closed 2026-07-11). Two tools; draws are
+> **Status:** shipped 2026-07-11. Two tools; draws are
 > traced and substituted under replay, so a program that drew 0.42
 > draws 0.42 again on every re-run.
 

@@ -1,6 +1,6 @@
 # `std/rag` — governed retrieval
 
-Slice 46g. The fifth executing stdlib surface (after io, http,
+The fifth executing stdlib surface (after io, http,
 db+json, and time+random): retrieval that composes with the moat —
 path-confined indexes, effect-tagged calls, honest `Result`
 returns, provenance on every retrieved chunk, and trace/replay

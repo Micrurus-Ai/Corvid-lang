@@ -1,9 +1,8 @@
 # `std.io` — Executing file-I/O surface
 
-> **Status:** Phase 33S1 (closed 2026-06-08). Three tools execute
+> **Status:** shipped 2026-06-08. Three tools execute
 > real filesystem operations; three RuntimeChecked guarantees
-> govern their behavior. Earlier slices shipped the envelope types
-> only; 33S1 promotes the module to executing. Since the stdlib
+> govern their behavior. Since the stdlib
 > Result-envelope migration, all three tools return
 > `Result<_, String>` — recoverable failures are Err values.
 

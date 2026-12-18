@@ -62,6 +62,7 @@ mod mcp_protocol;
 mod dev_cmd;
 mod dispatch;
 mod doctor_cmd;
+mod key_input;
 mod keys_cmd;
 mod eval_cmd;
 mod format;

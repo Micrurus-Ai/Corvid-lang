@@ -45,6 +45,7 @@ pub enum PackageCommand {
         json: bool,
     },
     /// Publish a signed source package into a local registry directory.
+    /// Supply the Ed25519 signing seed as 64 hex digits.
     Publish {
         /// Source `.cor` file to publish.
         source: PathBuf,
@@ -60,9 +61,11 @@ pub enum PackageCommand {
         /// Artifact URL prefix: file:// or any http endpoint you run yourself.
         #[arg(long, value_name = "URL")]
         url_base: String,
-        /// 32-byte Ed25519 signing seed as 64 hex chars.
+        #[command(flatten)]
+        input: crate::key_input::KeyInput,
+        /// Deprecated. Use --key-file or --key-env to keep the key private.
         #[arg(long, value_name = "HEX")]
-        key: String,
+        key: Option<String>,
         /// Key identifier embedded in the package signature.
         #[arg(long, default_value = "corvid-package")]
         key_id: String,

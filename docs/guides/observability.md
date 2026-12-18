@@ -91,7 +91,7 @@ The observability surface is the OTel-conformant lineage model, the
 
 ## What ships today
 
-Per the Phase 40 audit (`docs/phases/phase-40-audit-2026-05-17.md`):
+As checked by an audit on 2026-05-17:
 
 - **Lineage events.** A typed `LineageEvent` model for prompt, tool,
   agent, approval, database, retry and error steps, with stable
@@ -219,8 +219,7 @@ Per-app operator runbooks live under each reference app's
 `ops/runbook.md` (`examples/backend/<app>/ops/runbook.md`). The
 v1.0 maturity bar (≥1500 lines per app, covering setup / secrets
 / migrations / backups / logs / metrics / incident response /
-rollback) is filed as per-app launch-readiness slices
-(`35V2-P42-D-LR-app-maturity-{PEA,PKA,Finance,CustomerSupport,CodeMaintenance}`).
+rollback) is not met yet.
 
 ## Pointers to the registry contracts
 
@@ -232,4 +231,4 @@ rollback) is filed as per-app launch-readiness slices
 | Incidents group by contract id (not service.name) | `observability.contract_aware_grouping` | RuntimeChecked | `crates/corvid-runtime/src/lineage_incidents.rs` |
 | Drift attributable into named dimensions | `eval.drift_attribution` | RuntimeChecked | `crates/corvid-cli/src/observe_helpers_cmd/eval_drift.rs` |
 | Promoted evals carry signed lineage | `eval.promotion_signed_lineage` | RuntimeChecked | `crates/corvid-cli/src/observe_helpers_cmd/eval_from_feedback.rs` |
-| Review-queue ranked by cost-of-being-wrong | `review_queue.cost_of_being_wrong_ranking` | OutOfScope | gated on `35V2-P40-C-LR-review-queue-ranking-cli` |
+| Review-queue ranked by cost-of-being-wrong | `review_queue.cost_of_being_wrong_ranking` | OutOfScope | not built yet |

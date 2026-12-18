@@ -1,8 +1,8 @@
 //! A job runner reads and writes a table's rows as the interpreter's job
 //! executor does. Each side runs the same jobs, in order, on its own
 //! database made by the same migration, and every job's outcome is
-//! compared: a row added, the row read back, a conflict, and a table the
-//! database does not hold.
+//! compared: a row added, the row read back and a conflict. A runner
+//! started while a table is missing refuses before it reads its job.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -135,27 +135,13 @@ async fn a_job_reads_and_writes_rows_as_the_interpreter_does() {
     );
 }
 
+/// A job runner started directly, not by `corvid jobs run`, checks the
+/// program's tables before it reads its job, as the worker does before it
+/// takes work: while a table is missing it refuses in the interpreter's
+/// words with its own name, and leaves the job in the queue untouched.
+/// Once the migration has run, the same job runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_job_whose_table_is_missing_fails_as_the_interpreter_does() {
-    let jobs = vec![("a table the database does not hold", "remember", json!(["milk"]), "")];
-    let interpreted = interpreted(false, &jobs).await;
-    let said = match &interpreted[0] {
-        JobOutcome::Failure { failure_fingerprint, .. } => failure_fingerprint.clone(),
-        other => panic!("a job that cannot reach its table fails: {other:?}"),
-    };
-    assert!(said.contains("table `Note` does not exist in its database yet; run `corvid migrate plan`"), "the missing table is named with the commands that create it: {said}");
-    assert!(!said.contains("was created before"), "a missing table is not called a table made before `numbered`: {said}");
-    // A failing job records no outcome: its worker reads the failure from
-    // the exit status and the last line on stderr (`corvid jobs`).
-    let (status, stderr) = built_failure(&jobs[0]).await;
-    assert_eq!(status, Some(1), "{stderr}");
-    let reason = said.split_once("] ").map_or(said.as_str(), |(_, reason)| reason);
-    assert!(stderr.contains(reason), "the runner says what the interpreter says.\ninterpreter: {reason}\nrunner: {stderr}");
-}
-
-/// Run `job` in a built runner on a new database with no tables: its exit
-/// status and what it said on stderr.
-async fn built_failure(job: &(&str, &str, Value, &str)) -> (Option<i32>, String) {
+async fn a_runner_started_directly_refuses_until_its_tables_are_migrated() {
     let database = TestDatabase::sqlite();
     let source = program(&database.settings());
     let dir = tempfile::tempdir().expect("tempdir");
@@ -164,17 +150,37 @@ async fn built_failure(job: &(&str, &str, Value, &str)) -> (Option<i32>, String)
     corvid_test_paths::linked_test_tools_staticlib();
     let build = corvid_driver::build_job_runner_to_disk(&path, &[]).expect("job runner builds");
     let runner = build.output_path.expect("a runner");
+    let name = runner.file_stem().and_then(|stem| stem.to_str()).expect("a runner's name").to_string();
+
+    // What the interpreter's workers check at start, in their words, with
+    // the runner's name.
+    let ir = corvid_driver::compile_to_ir_with_config_at_path(&source, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let tables = corvid_driver::program_tables(&ir, &source, &path);
+    let runtime = corvid_runtime::Runtime::builder().build();
+    let expected = corvid_vm::table_presence(&ir, &runtime, &tables).await.refusal(&name).expect("the interpreter refuses a missing table");
+    assert!(expected.contains("`Note`") && expected.contains("corvid migrate plan"), "{expected}");
+
     let queue_path = dir.path().join("queue.db");
     let queue = DurableQueueRuntime::open(&queue_path).expect("queue");
-    let queued = queue.enqueue(job.1, job.2.clone(), 0, 0.0, None, None).expect("enqueue");
+    let job = queue.enqueue("remember", json!(["milk"]), 0, 0.0, None, None).expect("enqueue");
+    let record = dir.path().join("outcome.json");
     let output = Command::new(&runner)
         .env("CORVID_JOB_QUEUE", &queue_path)
-        .env("CORVID_JOB_ID", &queued.id)
-        .env("CORVID_JOB_OUTCOME", dir.path().join("outcome.json"))
+        .env("CORVID_JOB_ID", &job.id)
+        .env("CORVID_JOB_OUTCOME", &record)
         .env_remove("CORVID_TRACE_PATH")
         .output()
         .expect("run the job runner");
-    assert!(!dir.path().join("outcome.json").exists(), "a failing job records no outcome");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(stderr.trim(), expected, "the runner refuses as the interpreter's workers do, with its own name");
+    assert!(!record.exists(), "a refused start records no outcome");
+    let untouched = queue.get(&job.id).expect("read the job").expect("the job is still there");
+    assert_eq!((untouched.status, untouched.attempts), (job.status.clone(), job.attempts), "the job is left as it was");
+
+    database.create_tables(&source).await;
+    let (outcome, printed) = run_natively(&runner, dir.path(), &queue_path, &job);
+    assert_eq!(kind(&outcome), "success", "{outcome:?}");
+    assert_eq!(printed, "\"note 1 milk\"");
     database.finish().await;
-    (output.status.code(), String::from_utf8_lossy(&output.stderr).to_string())
 }

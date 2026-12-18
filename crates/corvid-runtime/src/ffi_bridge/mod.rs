@@ -49,6 +49,7 @@ mod number_text;
 pub(crate) mod outage;
 mod durable_job;
 mod job_runner_exports;
+mod start_tables;
 // A streaming agent's body runs as a coroutine, which needs corosensei.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 mod generator_stream;

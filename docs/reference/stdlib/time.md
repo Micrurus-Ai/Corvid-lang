@@ -1,6 +1,6 @@
 # `std.time` — Time surface with deterministic replay
 
-> **Status:** Slice 45m (closed 2026-07-11). Four tools; the clock
+> **Status:** shipped 2026-07-11. Four tools; the clock
 > reads are traced and substituted under replay, so time-dependent
 > agents re-run deterministically.
 
@@ -54,7 +54,7 @@ millisecond precision.
 
 ## Durations and instants
 
-B06 adds two exact types. `Instant` is a point on the UTC timeline,
+Corvid has two exact types for time. `Instant` is a point on the UTC timeline,
 to the nanosecond, from 0001-01-01 to 9999-12-31. `Duration` is an
 exact length of elapsed time. Read the clock with `time_now()`:
 

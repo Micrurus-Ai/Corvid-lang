@@ -1,6 +1,6 @@
 # Making HTTP requests
 
-> **Status:** B05 (2026-11-25). Every HTTP request goes through a
+> **Status:** shipped 2026-11-25. Every HTTP request goes through a
 > `connector`. The `http_get` and `http_post_json` tools this page
 > once documented are replaced by connectors; their three
 > RuntimeChecked guarantees now govern every connector request.
@@ -92,8 +92,7 @@ allow = ["api.example.com", "api.anthropic.com"]
 ```
 
 Comparison is exact-host, case-insensitive. No subdomain
-wildcards (yet — `*.example.com` is a planned future-scope
-extension, not in 33S2).
+wildcards (yet — `*.example.com` is planned).
 
 #### Env override
 

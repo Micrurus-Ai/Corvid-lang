@@ -626,6 +626,7 @@ struct Checker<'a> {
 
     /// Type of each local binding, populated as we enter scopes.
     local_types: HashMap<LocalId, Type>,
+    written_locals: HashSet<LocalId>,
     browser_models: HashMap<LocalId, Option<Type>>,
     browser_field_types: HashMap<Span, Type>,
 
@@ -1128,6 +1129,7 @@ impl<'a> Checker<'a> {
             registry,
             models: None,
             local_types: HashMap::new(),
+            written_locals: HashSet::new(),
             browser_models: HashMap::new(),
             browser_field_types: HashMap::new(),
             current_return: None,
@@ -1608,6 +1610,7 @@ mod regex_methods;
 mod request_text;
 mod signature_types;
 mod tables;
+mod written_locals;
 mod ops;
 mod prompt;
 mod stmt;

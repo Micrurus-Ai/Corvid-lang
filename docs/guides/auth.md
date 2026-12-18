@@ -189,6 +189,21 @@ A server built with `corvid build --target=server` that has signed-in routes ref
 
 `corvid auth migrate` creates the stores in the data directory ahead of time; it is safe to run on every deploy.
 
+## Supply an API key privately
+
+Keep the key in your secret manager before issuing it. Give the command
+a file readable only by the service account, a pipe with `--key-file -`,
+or the name of an environment variable that holds the key.
+
+```sh
+corvid auth keys issue --key-id worker --service-actor worker --tenant office --key-file /run/secrets/worker
+corvid auth keys rotate --key-id worker --service-actor worker --tenant office --new-key-id worker-next --key-env NEXT_WORKER_KEY
+```
+
+The commands return metadata. The JSON field `raw_key` is now `null`.
+The old `--raw-key` and `--new-raw-key` options still work with a warning
+because the key can appear in shell history and the process list.
+
 ## Not built yet
 
 - **Calling a route with an API key.** `corvid auth keys issue`, `rotate` and `revoke` keep keys in the store, hashed and scoped to an organisation, but no route reads a key from a request yet: whichever header you send it in, the answer is `401`. A route accepts a signed-in person's session or an assistant's grant, and nothing else.

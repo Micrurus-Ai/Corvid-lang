@@ -50,7 +50,7 @@ The editor calls `GET ./sketch.json` and expects either 404 or a 200 JSON docume
 
 ## The benchmark archives
 
-Phase 33N ships side-by-side benchmark runners against Python and
+Corvid ships side-by-side benchmark runners against Python and
 TypeScript implementations of `refund_bot`, `rag_qa_bot`, and
 `support_escalation_bot`. Results live in
 [`benches/moat/RESULTS.md`](https://github.com/Micrurus-Ai/Corvid-lang/blob/main/benches/moat/RESULTS.md).

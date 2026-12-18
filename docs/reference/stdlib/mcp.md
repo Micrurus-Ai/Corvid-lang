@@ -1,6 +1,6 @@
 # `std.mcp` — MCP client with governance
 
-Slice 46f. Consume Model Context Protocol tool servers as governed
+Consume Model Context Protocol tool servers as governed
 Corvid tools through ONE executing surface.
 
 ## The surface

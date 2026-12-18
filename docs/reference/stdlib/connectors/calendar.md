@@ -12,7 +12,7 @@ CORVID_CONNECTOR_MODE=real
 CORVID_CONNECTOR_TOKEN_STORE=target/connectors/tokens
 ```
 
-Read scopes for 41E1:
+Read scopes:
 
 ```text
 calendar.read

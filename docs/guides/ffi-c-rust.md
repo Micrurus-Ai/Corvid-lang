@@ -1,7 +1,7 @@
 # FFI: C/Rust
 
 Corvid compiles to a signed cdylib that any C-ABI host can dlopen.
-Phase 22 ships the C ABI + library mode; Phase 20n-B ships the
+It has a C ABI, a library mode, and the
 bare `(ptr, len)` UTF-8 string ABI that lets every language with
 a C FFI call Corvid functions without a wrapper.
 
@@ -10,7 +10,7 @@ a C FFI call Corvid functions without a wrapper.
 - Adding Corvid agents into an existing Rust / C / C++ service.
 - Calling Corvid from Go / Java / JS / Swift via their C FFI.
 - A signed-build requirement (the cdylib carries an embedded
-  DSSE attestation Phase 35-H's bilateral verifier independently
+  DSSE attestation that the independent bilateral verifier
   re-derives).
 
 ## Exporting an agent
@@ -30,7 +30,7 @@ agent refund_handler(amount: Float, customer_id: String) -> String uses refund_e
 
 `pub extern "c"` is the FFI marker that exports the agent as a
 C-callable symbol. The agent's parameter and return types use
-the bare `(ptr, len)` UTF-8 ABI for `String` (Phase 20n-B); other
+the bare `(ptr, len)` UTF-8 ABI for `String`; other
 primitive types pass by value with their natural C-ABI shape.
 
 ## Building
@@ -78,7 +78,7 @@ corvid receipt verify-abi target/cdylib/libmy_app.so --key /path/to/signing.pub
 This catches post-link tampering and build-cache drift before the
 host runs the binary. The independent bilateral verifier
 (`corvid-abi-verify`) rebuilds the descriptor from source and
-byte-compares against the embedded one (Phase 35-H).
+byte-compares against the embedded one.
 
 ## Explaining the binary's claims
 
@@ -90,7 +90,7 @@ Prints the embedded ABI descriptor + the signature verification
 status + the enforced guarantee surface. This is the
 operator-facing "what does this binary promise" view; it's also
 what `corvid upgrade --check --claims-current <...> --claims-target
-<...>` consumes when refusing claim-weakening upgrades (slice 43Q).
+<...>` consumes when refusing claim-weakening upgrades.
 
 ## Calling from C
 

@@ -49,7 +49,7 @@ generic `calc first<T>(...)` forms stay post-v1.0 (see
 ```
 
 > **Post-v1.0.** `#:` doc comments (rendered in `--help` and LSP
-> hover) were considered for slice 45q and deferred: the rendering
+> hover) were considered and deferred: the rendering
 > surface belongs with the post-v1.0 LSP-hover work, so shipping the
 > token alone would be a hidden no-op. Today `#:` lexes as an
 > ordinary comment.
