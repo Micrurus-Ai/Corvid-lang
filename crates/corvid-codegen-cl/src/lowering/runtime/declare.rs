@@ -1394,6 +1394,8 @@ fn declare_rule_funcs(module: &mut ObjectModule) -> Result<RuleFuncs, CodegenErr
         call_enter: declare(module, "corvid_rule_call_enter", 0)?,
         call_leave: declare(module, "corvid_rule_call_leave", 0)?,
         refused: declare(module, "corvid_rule_refused", 6)?,
+        register: declare(module, "corvid_register_rules", 2)?,
+        entries: None,
         active: module
             .declare_data("CORVID_ACTIVE_RULES", Linkage::Import, false, false)
             .map_err(|e| CodegenError::cranelift(format!("declare CORVID_ACTIVE_RULES: {e}"), Span::new(0, 0)))?,

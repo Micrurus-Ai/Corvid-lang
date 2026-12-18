@@ -62,6 +62,11 @@ fn spent(running: &Running) -> ! {
 #[no_mangle]
 pub unsafe extern "C" fn corvid_rule_begin(slot: CorvidString, rule: CorvidString) {
     let (slot, rule) = unsafe { (borrow_corvid_string(&slot).to_string(), borrow_corvid_string(&rule).to_string()) };
+    begin(slot, rule);
+}
+
+/// [`corvid_rule_begin`], for the runtime's own run of a rule.
+pub(crate) fn begin(slot: String, rule: String) {
     RUNNING.with(|running| {
         let mut running = running.borrow_mut();
         match running.as_mut() {
