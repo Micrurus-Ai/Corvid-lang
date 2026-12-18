@@ -34,9 +34,14 @@ pub(crate) enum RunnerEntry {
 }
 
 /// The runner's table for `ir`: the agents a job may run; the actions'
-/// bodies, which a job never runs; and the agents native code cannot run as
-/// a job, with why, `excluded` among them (worker tools WT-3).
-pub(crate) fn runner_table(ir: &IrFile, excluded: &std::collections::BTreeMap<DefId, String>) -> RunnerTable {
+/// bodies, which a job never runs; the agents native code cannot run as a
+/// job, with why, `excluded` among them (worker tools WT-3); and
+/// `checked_tables`, which the runner checks before it reads its job.
+pub(crate) fn runner_table(
+    ir: &IrFile,
+    excluded: &std::collections::BTreeMap<DefId, String>,
+    checked_tables: &[corvid_runtime::tables::DeclaredTable],
+) -> RunnerTable {
     let mut agents = Vec::new();
     let mut runnable = Vec::new();
     let mut actions = Vec::new();
@@ -72,7 +77,7 @@ pub(crate) fn runner_table(ir: &IrFile, excluded: &std::collections::BTreeMap<De
             }
         }
     }
-    let json = serde_json::json!({ "agents": agents, "actions": actions, "unsupported": unsupported }).to_string();
+    let json = serde_json::json!({ "agents": agents, "actions": actions, "unsupported": unsupported, "checked_tables": checked_tables }).to_string();
     RunnerTable { json, runnable }
 }
 

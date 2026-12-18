@@ -215,13 +215,15 @@ fn build_native_entry(
             // Empty tools-lib list = no user tool crates linked — tool-using
             // programs fail at link time with an unresolved-symbol
             // error that surfaces the missing tool by name.
-            let checked = if matches!(product, NativeProduct::ServerEntry) && serves_routes {
+            // A job runner checks them before it reads its job, as `corvid
+            // jobs run` checks them before it takes work.
+            let checked = if matches!(product, NativeProduct::JobRunner) || (matches!(product, NativeProduct::ServerEntry) && serves_routes) {
                 checked_tables(&ir, &source, source_path)
             } else {
                 Vec::new()
             };
             let produced = match product {
-                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs),
+                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &checked),
                 NativeProduct::ServerEntry if serves_routes => {
                     // Its signed-in routes are checked by the roles the
                     // program's `identity` block declares.
@@ -553,7 +555,8 @@ pub fn build_wasm_with_component_locations(
 
 /// Every table the program declares, as the runtime describes it: the
 /// tables `corvid serve` checks before it listens
-/// (`serve_cmd::missing_tables`), and a built server's runner checks the same.
+/// (`serve_cmd::missing_tables`), and a built server's runner and a job
+/// runner check the same.
 fn checked_tables(ir: &corvid_ir::IrFile, source: &str, source_path: &Path) -> Vec<corvid_runtime::tables::DeclaredTable> {
     crate::program_tables(ir, source, source_path)
         .iter()
