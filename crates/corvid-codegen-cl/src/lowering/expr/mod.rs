@@ -1486,7 +1486,17 @@ pub(super) fn lower_expr(
                 if let Some(bound) = budget {
                     emit_budget_scope_begin(builder, module, runtime, bound, expr.span)?;
                 }
+                // A call to a calc nests one deeper in a rule that runs it,
+                // as the interpreter counts its calls (`rule_rounds`).
+                let nests = runtime.rules.counting.get() != crate::rule_rounds::Counting::Not
+                    && crate::rule_rounds::is_counted_call(callee_name);
+                if nests {
+                    super::rule_rounds::emit_call_enter(builder, module, runtime);
+                }
                 let call = builder.ins().call(callee_ref, &arg_vals);
+                if nests {
+                    super::rule_rounds::emit_call_leave(builder, module, runtime);
+                }
                 if budget.is_some() {
                     emit_budget_scope_end(builder, module, runtime);
                 }

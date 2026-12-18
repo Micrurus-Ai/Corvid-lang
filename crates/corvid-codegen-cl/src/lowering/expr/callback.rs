@@ -59,14 +59,29 @@ pub(super) fn create(
                 .get(def_id)
                 .ok_or_else(|| CodegenError::cranelift("missing callback definition", expr.span))?;
             let target = module.declare_func_in_func(*id, inner.func);
+            // Calling a named function through a value is a call to it,
+            // which nests one deeper in a calc rule, as on the interpreter
+            // (`rule_rounds`); its body counts its own round.
+            let nests = runtime.rules.counting.get() != crate::rule_rounds::Counting::Not;
+            if nests {
+                crate::lowering::rule_rounds::emit_call_enter(&mut inner, module, runtime);
+            }
             // Each counted argument was given to this function, and is
             // passed on as it came: a named function ends every parameter
             // itself (the ownership pass makes it move each into what it
             // returns or drop it, read or not).
             let call = inner.ins().call(target, &arguments[1..]);
+            if nests {
+                crate::lowering::rule_rounds::emit_call_leave(&mut inner, module, runtime);
+            }
             inner.inst_results(call).first().copied()
         }
         IrExprKind::Lambda { params, body } => {
+            // A lambda's body is a round of a calc rule that reaches it,
+            // as on the interpreter (`rule_rounds`).
+            if runtime.rules.counting.get() != crate::rule_rounds::Counting::Not {
+                crate::lowering::rule_rounds::emit_round(&mut inner, module, runtime);
+            }
             captures = crate::native_lambda_locals(body).ok_or_else(|| {
                 CodegenError::not_supported("this lambda body requires the interpreter", expr.span)
             })?;

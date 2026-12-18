@@ -51,7 +51,9 @@ pub fn emit_grounded_value_attestation(
 }
 
 /// Lower a struct constructor: allocate, store each field at its
-/// offset, return the struct pointer (refcount = 1, Owned).
+/// offset, return the struct pointer (refcount = 1, Owned). Every
+/// argument is evaluated before any field's refinement is checked, as on
+/// the interpreter.
 ///
 /// Each constructor argument is lowered as an Owned temp; the store
 /// transfers ownership into the struct (no extra retain, no release).
@@ -95,9 +97,13 @@ pub fn lower_struct_constructor(
             builder.declare_value_needs_stack_map(value);
             runtime.return_temporaries.borrow_mut().push(value);
         }
-        // Every value of a refined field holds its refinement (B09).
-        super::hold_refinement(builder, module, runtime, owner, field, value, checked, span)?;
         values.push(value);
+    }
+    // Every value of a refined field holds its refinement (B09), checked
+    // once every argument has its value, in the order the fields are
+    // declared, as the interpreter checks them.
+    for (field, value) in fields.iter().zip(&values) {
+        super::hold_refinement(builder, module, runtime, owner, field, *value, checked, span)?;
     }
     runtime.return_temporaries.borrow_mut().truncate(outer_temporaries);
     let header_slots = usize::from(tag.is_some());

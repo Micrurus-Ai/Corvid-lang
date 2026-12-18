@@ -154,3 +154,24 @@ pub(crate) fn written_out(
     }
     Some((params, block(body)))
 }
+
+/// Whether `stmt` is a loop this module wrote with a lambda written into
+/// it, so each pass runs the lambda's body where a call to it would have
+/// been. A calc rule's budget counts a round there, as it counts the call
+/// (`rule_rounds`). The loop's item is numbered here alone, and a pass that
+/// calls the function passed reaches it through [`FUNCTION`].
+pub(crate) fn writes_a_lambda_in(stmt: &IrStmt) -> bool {
+    let IrStmt::For { var_local, body, .. } = stmt else { return false };
+    if *var_local != ITEM {
+        return false;
+    }
+    let mut calls_the_function = false;
+    for stmt in &body.stmts {
+        corvid_ir::for_each_stmt_expr(stmt, &mut |expr| {
+            if let IrExprKind::Call { kind: IrCallKind::ClosureLocal { local_id, .. }, .. } = &expr.kind {
+                calls_the_function |= *local_id == FUNCTION;
+            }
+        });
+    }
+    !calls_the_function
+}

@@ -415,6 +415,7 @@ fn lower_stmt(
             iter,
             body,
             *span,
+            runtime.rules.counting.get().counts_passes_of(stmt),
             current_return_ty,
             env,
             loop_stack,
@@ -438,6 +439,7 @@ fn lower_stmt(
             cond,
             body,
             *span,
+            runtime.rules.counting.get().counts_passes_of(stmt),
             current_return_ty,
             env,
             loop_stack,
@@ -615,6 +617,8 @@ fn lower_for(
     iter: &IrExpr,
     body: &IrBlock,
     span: Span,
+    // Whether each pass is a round of a calc rule's budget (`rule_rounds`).
+    passes_are_rounds: bool,
     current_return_ty: &Type,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
     loop_stack: &mut Vec<LoopCtx>,
@@ -770,6 +774,9 @@ fn lower_for(
 
     builder.switch_to_block(body_b);
     builder.seal_block(body_b);
+    if passes_are_rounds {
+        super::rule_rounds::emit_round(builder, module, runtime);
+    }
     let elem_val = match &iter.ty {
         Type::List(_) => {
             let offset = builder.ins().imul_imm(i_now, 8);
@@ -880,6 +887,8 @@ fn lower_while(
     cond: &IrExpr,
     body: &IrBlock,
     _span: Span,
+    // Whether each pass is a round of a calc rule's budget (`rule_rounds`).
+    passes_are_rounds: bool,
     current_return_ty: &Type,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
     loop_stack: &mut Vec<LoopCtx>,
@@ -918,6 +927,9 @@ fn lower_while(
 
     builder.switch_to_block(body_b);
     builder.seal_block(body_b);
+    if passes_are_rounds {
+        super::rule_rounds::emit_round(builder, module, runtime);
+    }
     let body_outcome = lower_block(
         builder,
         body,
