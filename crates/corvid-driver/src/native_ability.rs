@@ -872,6 +872,16 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             scan_expr(&args[0], current_return_ty, context)
         }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListContains, receiver, args }
+            if args.len() == 1 && corvid_codegen_cl::lowering::supports_list_contains(&receiver.ty, &args[0].ty, context.types) => {
+            scan_expr(receiver, current_return_ty, context)?;
+            scan_expr(&args[0], current_return_ty, context)
+        }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListSlice, receiver, args }
+            if args.len() == 2 && corvid_codegen_cl::native_list_slice(&receiver.ty) => {
+            scan_expr(receiver, current_return_ty, context)?;
+            args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
+        }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListAppend, receiver, args }
             if args.len() == 1 && corvid_codegen_cl::native_list_append(&receiver.ty, &args[0].ty) => {
             scan_expr(receiver, current_return_ty, context)?;
