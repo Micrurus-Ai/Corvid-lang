@@ -69,6 +69,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     structural_sig.returns.push(AbiParam::new(I8));
     let structural_eq = module.declare_function("corvid_structural_eq", Linkage::Import, &structural_sig)
         .map_err(|e| CodegenError::cranelift(e.to_string(), Span::new(0, 0)))?;
+    // `list.contains(value)`: the element's equality layout, the list and
+    // the value, as `==` compares two values.
+    let list_contains = module.declare_function("corvid_list_contains", Linkage::Import, &structural_sig)
+        .map_err(|e| CodegenError::cranelift(e.to_string(), Span::new(0, 0)))?;
     let mut eq_sig = module.make_signature();
     eq_sig.params.push(AbiParam::new(I64));
     eq_sig.params.push(AbiParam::new(I64));
@@ -1161,7 +1165,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         overflow: overflow_func_id,
         retain: retain_id,
         release: release_id,
-        structural_eq, equality_layouts: Default::default(), json_decode_plans: Default::default(),
+        structural_eq, list_contains, equality_layouts: Default::default(), json_decode_plans: Default::default(),
         list_map_int, list_filter_int, list_fold_int, list_test_int,
         list_snapshot, list_concat, list_new, list_append, list_bounds_error, return_temporaries: Default::default(),
         map_new, map_set, map_find, map_require_int, map_snapshot,

@@ -34,6 +34,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub grounded_value_confidence: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
+    /// `corvid_list_contains(element_layout, list, value) -> Bool`.
+    pub list_contains: FuncId,
     pub equality_layouts: std::cell::RefCell<HashMap<Type, cranelift_module::DataId>>,
     /// One embedded decode plan per `from_json` target type: the plan text,
     /// its length, and the typeinfo table the plan indexes.

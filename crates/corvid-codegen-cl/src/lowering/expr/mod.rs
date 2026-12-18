@@ -749,6 +749,10 @@ pub(super) fn lower_expr(
             }
             Ok(value)
         }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListContains, receiver, args }
+            if args.len() == 1 => {
+            super::equality::lower_list_contains(builder, receiver, &args[0], current_return_ty, env, func_ids_by_def, module, runtime, expr.span)
+        }
         IrExprKind::BuiltinMethod { kind, receiver, args }
             if crate::native_string_method(*kind) || crate::text_methods::native_regex_method(*kind)
                 || crate::native_string_list_join(*kind, &receiver.ty) => {
