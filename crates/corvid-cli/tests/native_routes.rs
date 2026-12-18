@@ -1548,9 +1548,16 @@ fn an_action_a_built_server_cannot_serve_yet_is_refused_at_build_by_name() {
     provisioning:
         first_login: open
         tenant: fixed("public")
+    roles:
+        reviewer: "approvals.decide"
 
 agent tick() -> Stream<String>:
     yield "one"
+
+@approval(role: "reviewer", risk: "board_change", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action wipe(column: Int) -> Int requires authenticated:
+    approve Wipe(column)
+    return column
 
 action watch() -> Stream<String> requires anyone:
     return tick()
@@ -1580,6 +1587,8 @@ server board:
     assert!(!out.status.success(), "the build should refuse: {said}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("action `watch`: an action that answers a stream runs under `corvid serve` only for now"), "{said}");
+    // Approvals are not served by a built server yet ("what works today").
+    assert!(said.contains("action `wipe`: an action that asks for approval runs under `corvid serve` only for now"), "{said}");
     assert!(said.contains("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now"), "{said}");
     assert!(said.contains("action `digest`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"), "{said}");
     assert!(!said.contains("action `ping`"), "an action a built server serves is not refused: {said}");
