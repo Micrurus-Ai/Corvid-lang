@@ -14,7 +14,7 @@
 //! with the same connector the runtime uses.
 
 use crate::migrate_cmd::{
-    load_migration_state, now_unix_seconds, report_migrations, rollback_migration_path, Outcome,
+    load_migration_state, now_unix_seconds, report_migrations, Outcome,
     save_migration_state, scan_migration_files, AppliedMigration, MigrationFile, MigrationState,
 };
 use anyhow::{bail, Context, Result};
@@ -67,36 +67,23 @@ pub(crate) fn cmd_migrate_down(
     let migrations = scan_migration_files(dir)?;
     let mut tx = client.transaction()?;
     tx.execute("SELECT pg_advisory_xact_lock($1)", &[&MIGRATION_LOCK])?;
-    let (mut migration_state, _) = read_history(&mut tx, state)?;
-    if report_migrations("down", dir, state, label, dry_run, &migrations, &migration_state).is_none() {
-        return Ok(1);
-    }
-    println!("down_migrations: {}", down_dir.display());
-    let Some(latest) = migration_state.migrations.last().cloned() else {
-        println!("rollback: none");
-        println!("state_updated: false");
-        println!("mutation_intent: none");
-        return Ok(0);
+    let (history, _) = read_history(&mut tx, state)?;
+    let outcome = Outcome::before("down", dry_run, dir, label, &migrations, &history);
+    let details = || {
+        if report_migrations("down", dir, state, label, dry_run, &migrations, &history).is_some() {
+            println!("down_migrations: {}", down_dir.display());
+        }
     };
-    let rollback = rollback_migration_path(down_dir, &latest.name);
-    println!("rollback: {}", latest.name);
-    println!("rollback_sql: {}", rollback.display());
-    if !rollback.exists() {
-        println!("state_updated: false");
-        bail!("missing rollback SQL `{}` for `{}`", rollback.display(), latest.name);
-    }
-    if dry_run {
-        println!("state_updated: false");
-        println!("mutation_intent: rollback_latest");
-        return Ok(0);
-    }
-    let sql = std::fs::read_to_string(&rollback).with_context(|| format!("cannot read rollback SQL `{}`", rollback.display()))?;
-    run_migration_sql(&mut tx, &sql).with_context(|| format!("cannot execute rollback for `{}`", latest.name))?;
-    migration_state.migrations.pop();
-    commit_history(tx, &migration_state, state)?;
-    println!("state_updated: true");
-    println!("mutation_intent: rollback_latest");
-    Ok(0)
+    let rollback = match outcome.rollback(down_dir, &history, details)? {
+        std::ops::ControlFlow::Break(code) => return Ok(code),
+        std::ops::ControlFlow::Continue(rollback) => rollback,
+    };
+    let apply = || {
+        let sql = std::fs::read_to_string(&rollback.path).with_context(|| format!("cannot read rollback SQL `{}`", rollback.path.display()))?;
+        run_migration_sql(&mut tx, &sql).with_context(|| format!("cannot execute rollback for `{}`", rollback.name))?;
+        commit_history(tx, &rollback.remaining(), state)
+    };
+    rollback.finish(label, details, apply())
 }
 
 fn read_history(tx: &mut Transaction<'_>, state: &Path) -> Result<(MigrationState, Option<String>)> {

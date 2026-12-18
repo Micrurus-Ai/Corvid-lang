@@ -4,6 +4,9 @@
 //! because both call the one drawing in `corvid_runtime::browser_forms`.
 //! A refusal stops both with the same sentence.
 
+#[path = "support/printed_text.rs"]
+mod printed_text;
+
 use std::process::Command;
 
 use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, run_ir_with_runtime};
@@ -77,7 +80,7 @@ async fn both_tiers(main: &str) -> (Result<String, String>, Result<String, Strin
         let stderr = String::from_utf8_lossy(&output.stderr);
         let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
         assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
-        Ok(String::from_utf8(output.stdout).unwrap().strip_suffix('\n').expect("the answer is printed on its own line").to_string())
+        Ok(printed_text::answer(&output.stdout))
     } else {
         Err(String::from_utf8(output.stderr).unwrap())
     };
