@@ -20,8 +20,7 @@ use corvid_types::Type;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
     /// `nearest`, which needs an `Embedding` column native code does not
-    /// store yet, or a grouped stage over a `String` key, whose map native
-    /// code does not yet build in the database's order.
+    /// store yet.
     TableAggregate {
         table: String,
         stage: String,
@@ -809,19 +808,14 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         // A query's rows, read through the runtime with its condition as
         // plain data; every table it reads, the inner query's too, under
         // the same rule.
-        IrExprKind::TableQuery { table, filter, aggregate, nearest, take, .. } => {
-            // A grouped stage answers a map in the database's order. A map
-            // keyed by `String` crosses as a JSON object, which would not
-            // keep that order, so native code refuses it until its plan
-            // reads the entries in order.
-            let text_keyed = matches!(&expr.ty, Type::Map(key, _) if matches!(**key, Type::String));
-            let refused = match (aggregate, nearest) {
-                (_, Some(_)) => Some(("nearest".to_string(), "native code does not store an `Embedding` yet")),
-                (Some(aggregate), None) if text_keyed => Some((
-                    aggregate.op.name().to_string(),
-                    "native code does not yet build a map keyed by `String` in the order the database gives its keys",
-                )),
-                _ => None,
+        IrExprKind::TableQuery { table, filter, nearest, take, .. } => {
+            // A grouped stage answers a map in the database's order: its
+            // entries cross as `[key, value]` pairs, read in order whatever
+            // the key's type (`decode_query_answer`). A key native maps do
+            // not hold is refused by the map check below.
+            let refused = match nearest {
+                Some(_) => Some(("nearest".to_string(), "native code does not store an `Embedding` yet")),
+                None => None,
             };
             if let Some((stage, why)) = refused {
                 return Err(NotNativeReason::TableAggregate { table: table.name.clone(), stage, why });

@@ -204,6 +204,8 @@ The test: `tables_aggregates.rs`'s programs run on the interpreter and as a buil
 
 **Built 2026-12-18, the ungrouped stages.** `count`, `sum`, `min`, `max` and `keys` run in a built program, through `corvid_table_query` with the stage in the `DeclaredQuery`. `by_key` too answers its rows as stored (`AggregateAnswer::Rows`), so each tier reads a row as it reads any row, a sealed column included. Building showed a second limit on grouped stages: native maps hold only text-held keys, so a `Bool` or `Int` key is refused by the native map check before the order question arises. All three grouped stages wait on native maps with those keys and on the ordered decode above; the widening is on the backend roadmap.
 
+**Built 2026-12-18, grouped stages over a text-held key.** A table query's answer is decoded with `corvid_public_json::decode_entries_in_order`: its outermost map is read from the ordered pairs whatever its key, and a map inside it, like everything a person or a program sends, keeps its public form. So `count_by`, `sum_by` and `by_key` over a `String`, `Decimal`, time, currency, locale or `Bytes` key run in a built program in the database's order. `Int` and `Bool` keys wait on native maps that hold them.
+
 ## Three tiers
 
 - **What the backend knows that the others can use.** A built server holds its tables as data, so the start-up check, the live rows a page subscribes to and an action's conflict behavior are the same in a binary as under `corvid serve`, from one declaration.
