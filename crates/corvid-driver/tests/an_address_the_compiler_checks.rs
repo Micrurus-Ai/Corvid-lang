@@ -99,14 +99,13 @@ async fn an_empty_part_is_refused_when_the_address_is_made() {
     assert!(refused.contains("was given an empty `id`"), "{refused}");
 }
 
-/// Narrowed for now, by name: a native build does not write an address
-/// yet, and says so with the function as it is written in source.
+/// A native build writes an address too, by the drawing the interpreter
+/// calls; `native_forms.rs` holds that both tiers write the same text.
 #[test]
-fn a_native_build_refuses_it_by_the_name_it_is_written_with() {
+fn a_native_build_writes_an_address() {
     let source = format!("{NOTES}\nagent main() -> String:\n    return address_for(\"GET /\")\n");
     let ir = compile_to_ir(&source).unwrap_or_else(|e| panic!("must compile: {e:#?}"));
-    let refused = corvid_driver::native_ability(&ir).expect_err("not native yet").to_string();
-    assert_eq!(refused, "program calls `address_for`, which native code does not run yet");
+    corvid_driver::native_ability(&ir).unwrap_or_else(|reason| panic!("an address is native: {reason}"));
 }
 
 #[test]

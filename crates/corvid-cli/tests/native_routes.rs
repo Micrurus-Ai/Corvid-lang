@@ -922,6 +922,16 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
     let location = location.expect("a redirect to the provider");
     assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2Flocalhost%2Fauth%2Fgoogle%2Fcallback"), "{location}");
 
+    // The page to return to once signed in is kept alike by both servers,
+    // in a cookie only the sign-in routes are sent; another site never is.
+    for addr in [&served_addr, &built_addr] {
+        let (status, _, cookies, _) = sign_in_request(addr, "GET", "/auth/google/login?next=%2Forders%2F7", &nobody);
+        assert_eq!(status, 302);
+        assert!(cookies.iter().any(|cookie| cookie.starts_with("corvid_return_to=%2Forders%2F7;") && cookie.contains("Path=/auth;")), "{addr}: {cookies:?}");
+        let (_, _, cookies, _) = sign_in_request(addr, "GET", "/auth/google/login?next=%2F%2Fevil.example", &nobody);
+        assert!(!cookies.iter().any(|cookie| cookie.starts_with("corvid_return_to=")), "{addr}: {cookies:?}");
+    }
+
     // Signing out clears the cookie and revokes the session in the store
     // both servers read.
     let (status, location, cookies, _) = sign_in_request(&built_addr, "POST", "/auth/logout", &ana);
@@ -1205,6 +1215,9 @@ server shares:
 
     route GET "/ledger" -> html requires permission("board.edit"):
         return "<h1>Ledger</h1>"
+
+    route GET "/forms" -> html:
+        return form_for("POST /keep", "Keep") + form_for("POST /split", Split(2), "Split") + button_for(settle, 3, "Settle") + address_for("GET /each/{people}", 4)
 "#;
 
 /// A person's browser, which lists `text/html`, is answered by a built
@@ -1254,8 +1267,10 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("a failure reached from another site", "GET", "/each/0", JSON, "", elsewhere, 500, None, &["<a href=\"/\">Back</a>"]),
         // Nobody signed in: loading a page goes to the one way to sign in;
         // a posted form is told where.
-        ("a page nobody is signed in for", "GET", "/mine", JSON, "", browser.clone(), 303, Some("/auth/google/login"), &[]),
-        ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login\""]),
+        ("a page nobody is signed in for", "GET", "/mine", JSON, "", browser.clone(), 303, Some("/auth/google/login?next=%2Fmine"), &[]),
+        // The page it asked for, query and all, is where signing in returns.
+        ("a page with a query nobody is signed in for", "GET", "/mine?tab=2", JSON, "", browser.clone(), 303, Some("/auth/google/login?next=%2Fmine%3Ftab%3D2"), &[]),
+        ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login?next=%2F%3Ffrom%3Dform\""]),
         // A form posted to an action.
         ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
         ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
@@ -1265,10 +1280,12 @@ fn a_browser_is_answered_alike_by_both_servers() {
         // servers read from the action's `requires`.
         // A page the person may not open says why, offers to sign in as
         // someone else, and leads back somewhere other than itself.
-        ("a page the person may not open", "GET", "/ledger", JSON, "", reloading, 403, None, &["<h1>You cannot open this page</h1>", "href=\"/auth/google/login\">Sign in as someone else</a>", "<a href=\"/\">Back</a>"]),
+        ("a page the person may not open", "GET", "/ledger", JSON, "", reloading, 403, None, &["<h1>You cannot open this page</h1>", "href=\"/auth/google/login?next=%2Fledger\">Sign in as someone else</a>", "<a href=\"/\">Back</a>"]),
         ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission `board.edit`, which your account does not have."]),
         // Successes that are not an action's form are untouched.
         ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),
+        // Forms, a button and an address, drawn by each server.
+        ("a page of forms", "GET", "/forms", JSON, "", browser.clone(), 200, None, &["action=\"/keep\"", "action=\"/split\"", "name=\"people\" value=\"2\"", "name=\"amount\" value=\"3\"", "/each/4"]),
         ("a link to a route that answers", "GET", "/each/4", JSON, "", browser.clone(), 200, None, &["25"]),
         ("a signed-in page", "GET", "/mine", JSON, "", signed_in(&browser), 200, None, &["yours, ana"]),
         // A caller that did not ask for a page keeps the JSON.
@@ -1292,21 +1309,24 @@ fn a_browser_is_answered_alike_by_both_servers() {
         assert!(same_body(&served, &built), "{what}: corvid serve gave {served:?}, the built server {built:?}");
     }
 
-    // The one request the two answer differently, on purpose: a form an
-    // action refuses comes back from `corvid serve` holding what was typed,
-    // while a built server, which does not draw forms yet, answers the
-    // page that says what to fix without the form. Both say it in the same
-    // words (docs/proposals/a-refused-form-comes-back.md, "What stays
-    // narrow in slice 2"). When a built server draws the form, this joins
-    // the cases above.
+    // A form an action refuses comes back from both holding what was typed,
+    // drawn by the one answer in `corvid_runtime::refused_form`.
     let refused = |addr: &str| send_typed_as(addr, "POST", "/actions/spend", FORM, "amount=many", &signed_in(&browser));
     let (served, built) = (refused(&served_addr), refused(&built_addr));
-    for (server, answer) in [("corvid serve", &served), ("the built server", &built)] {
-        assert_eq!(answer.status, 400, "{server}: {answer:?}");
-        assert!(answer.body.contains("<h1>Spend: one thing to fix</h1>"), "{server}: {answer:?}");
-    }
+    assert_eq!(served.status, 400, "{served:?}");
+    assert!(served.body.contains("<h1>Spend: one thing to fix</h1>"), "{served:?}");
     assert!(served.body.contains("name=\"amount\" value=\"many\"") && served.body.contains("<a href=\"#corvid-field-amount\">Amount: "), "{served:?}");
-    assert!(built.body.contains("<p>Amount") && !built.body.contains("<form"), "{built:?}");
+    assert_eq!((built.status, &built.content_type, &built.location), (served.status, &served.content_type, &served.location), "a refused form: {built:?}");
+    assert!(same_body(&served, &built), "a refused form: corvid serve gave {served:?}, the built server {built:?}");
+    // A form past the largest body either server reads is still refused as
+    // too large: keeping a form to draw it again never reads past the limit.
+    let too_large = format!("amount={}", "9".repeat(corvid_driver::request_limits::REQUEST_BODY_LIMIT_BYTES));
+    let (served, built) = (
+        send_typed_as(&served_addr, "POST", "/actions/spend", FORM, &too_large, &signed_in(&browser)),
+        send_typed_as(&built_addr, "POST", "/actions/spend", FORM, &too_large, &signed_in(&browser)),
+    );
+    assert_eq!(served.status, 413, "{served:?}");
+    assert_eq!(built.status, served.status, "a form too large: corvid serve gave {served:?}, the built server {built:?}");
 
     // The look every one of those pages links is sent by both.
     let look = corvid_runtime::page_look::LOOK_PATH;

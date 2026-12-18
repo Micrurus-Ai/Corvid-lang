@@ -1,0 +1,8 @@
+import "./rate" use Rate
+import "./parcel" use Parcel
+import "./money" as money
+
+public calc charge(parcel: Parcel, rate: Rate) -> money.Coins:
+    return match rate:
+        Included -> parcel.price
+        Extra(amount) -> parcel.price + amount

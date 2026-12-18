@@ -4,6 +4,7 @@ mod callback;
 mod binop;
 mod constructors;
 mod decimal;
+mod form;
 mod grounded_number;
 mod grounded_option;
 mod list_append;
@@ -15,6 +16,7 @@ mod scalar_call;
 mod try_propagate;
 mod try_retry;
 mod unwrap_or;
+pub use form::native_form_call;
 pub(super) use binop::{
     lower_binop_strict, lower_binop_wrapping, lower_short_circuit, lower_unop, lower_unop_wrapping,
 };
@@ -881,6 +883,9 @@ pub(super) fn lower_expr(
             }
             Ok(result)
         }
+        IrExprKind::BuiltinMethod { kind, receiver, args } if form::is_native_form_builtin(*kind) => form::lower_form_builtin(
+            builder, expr, *kind, receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        ),
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, .. } => {
             if is_refcounted_type(&receiver.ty) {
                 let (value, borrowed) = lower_container_maybe_borrowed(

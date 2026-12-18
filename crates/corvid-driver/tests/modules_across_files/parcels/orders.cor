@@ -1,0 +1,4 @@
+import "./parcel" use Parcel
+
+public calc sample() -> Parcel:
+    return Parcel("Milan", 10)

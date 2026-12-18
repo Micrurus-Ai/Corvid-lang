@@ -104,13 +104,12 @@ agent page() -> String:
 /// Narrowed for now, by name: a native build does not draw a form yet. It
 /// refuses the program and names the function as it is written.
 #[test]
-fn a_native_build_refuses_a_form_by_the_name_it_is_written_with() {
-    // A form for a route of a program with no sign-in, so the form is the
-    // one thing native code lacks.
+fn a_native_build_takes_a_form() {
+    // `corvid build` refused a form by name until forms were drawn by the
+    // runtime; `native_forms.rs` holds that both tiers draw the same text.
     let source = "type Filter:\n    name: String\n\nagent page() -> String:\n    return form_for(\"POST /save\", Filter(\"milk\"), \"Save\")\n\ntraces: none\n\nserver api:\n    route POST \"/save\" form Filter -> html:\n        return page()\n";
     let ir = compile_to_ir(source).unwrap_or_else(|e| panic!("must compile: {e:#?}"));
-    let refused = corvid_driver::native_ability(&ir).expect_err("not native yet").to_string();
-    assert!(refused.contains("`form_for`") && refused.contains("native code does not run yet"), "{refused}");
+    corvid_driver::native_ability(&ir).unwrap_or_else(|reason| panic!("a form is native: {reason}"));
 }
 
 #[test]
@@ -226,4 +225,26 @@ agent page() -> String:
 ",
     );
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// A form holds a value as the text the server reads back, the value's
+/// public JSON as request text. A whole `Float` keeps its point, as
+/// Corvid writes a `Float` everywhere else.
+#[tokio::test]
+async fn a_whole_float_in_a_form_keeps_its_point() {
+    let html = rendered(
+        r#"
+type Weigh:
+    grams: Float
+
+action weigh(weigh: Weigh) -> Float requires permission("board.edit"):
+    return weigh.grams
+
+agent page() -> String:
+    return form_for(weigh, Weigh(2.0), "Weigh") + button_for(weigh, Weigh(0.5), "Half")
+"#,
+    )
+    .await;
+    assert!(html.contains(r#"<input required type="number" step="any" name="grams" value="2.0">"#), "{html}");
+    assert!(html.contains(r#"<input type="hidden" name="grams" value="0.5">"#), "{html}");
 }
