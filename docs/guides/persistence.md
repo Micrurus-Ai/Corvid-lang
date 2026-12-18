@@ -114,8 +114,8 @@ an audit event automatically — your agent doesn't need to call
 To inspect:
 
 ```sh
-corvid approvals inspect <id>            # one approval + its audit trail
-corvid approvals export --tenant <t> --since <iso>   # full audit log
+corvid approvals inspect <id> --tenant <t>             # one approval + its audit trail
+corvid approvals export --tenant <t> --since-ms <ms>   # full audit log, from a time in Unix milliseconds
 ```
 
 The exported JSONL is the source of truth a compliance review

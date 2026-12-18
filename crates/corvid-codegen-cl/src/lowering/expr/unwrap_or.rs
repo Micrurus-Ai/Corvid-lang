@@ -43,16 +43,15 @@ pub(super) fn lower_unwrap_or(
     fallback: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
     let (value, borrowed) =
-        lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
     let held = Operand { value, borrowed, counted: true };
     let (value, borrowed) =
-        lower_container_maybe_borrowed(builder, fallback, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        lower_container_maybe_borrowed(builder, fallback, current_return_ty, env, func_ids_by_def, module, runtime)?;
     let payload_ty = &expr.ty;
     let other = Operand { value, borrowed, counted: is_refcounted_type(payload_ty) };
     let layout = cl_type_for(payload_ty, expr.span)?;

@@ -454,6 +454,12 @@ impl Runtime {
             .db_registry()
             .query_table_rows(handle.handle_id, "SELECT \"sql\" AS text FROM sqlite_master WHERE type = 'table' AND name = ?1", &[DbValue::Text(table.name.to_string())])
             .map_err(|e| named(table, e))?;
+        // No table at all is not a table made before `numbered`: the write
+        // that follows fails as every operation on a missing table does,
+        // and the check runs again once the table is there.
+        if stored.rows.is_empty() {
+            return Ok(());
+        }
         let numbered = stored
             .rows
             .iter()

@@ -21,6 +21,12 @@ escalates at runtime) derives no requirement. The `trust:` dimension
 additionally feeds `@trust(...)` constraints and runtime approval
 routing.
 
+When you run a program with `corvid run --target interpreter`, the prompt
+shows the active action's `@approval` risk, including when a helper asks
+for approval. Outside that policy it says `risk: not declared`. The
+prompt never infers a risk from the label or the size of an argument.
+Native calls currently pass only the label and arguments to the prompt.
+
 ## The shape
 
 ```corvid-fragment
@@ -376,7 +382,11 @@ An approved request runs once. While one approval is running it, a second decisi
 
 This holds for servers on one computer. A data directory shared between computers over a network file system is not protected, because such a file system does not keep locks reliably; run those servers with a data directory each.
 
-Not yet: a person whose form is waiting for approval is shown a short notice with the approval's id, and the approver is not told that something is waiting. Both are planned.
+A person whose button sent a request for approval is shown **Sent for approval**, with **See where it stands**. That link opens a page that says, in words, whether the request is still waiting, was approved (and what it returned), was not approved, or expired; reload it to see a decision. A program reading the same address gets the JSON above.
+
+That JSON also says whether the request ran, in `ran`: `"yes"`, `"no"` or `"unknown"`. The status alone does not say it. A request that no longer reaches its `approve` when it is run on approval does its work and is closed as `denied`, because it did not need the approval, and a request whose server stopped while deciding it is closed as `denied` too. The first has `ran: "yes"`, and its page says it has run and need not be sent again; the second has `ran: "unknown"`, and its page says to check before sending it again.
+
+Not yet: the approver is not told that something is waiting; they open `/__approvals` to see it. A built server does not serve approvals yet.
 
 ## Adversarial coverage
 

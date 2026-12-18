@@ -83,7 +83,8 @@ fn a_browser_loading_a_page_is_taken_to_sign_in() {
     assert_eq!(status, 303, "{body}");
     // Straight to the local page: an address that says Google, on the
     // way to it, looked as if the person were being sent to Google.
-    assert_eq!(location(&headers), Some("/auth/dev"), "{headers:?}");
+    // With the page it asked for, to return to once signed in.
+    assert_eq!(location(&headers), Some("/auth/dev?next=%2F"), "{headers:?}");
 
     // The provider's own address still leads to the local page.
     let (status, headers, _) = serve_support::request(app.port, "GET", "/auth/google/login", "", &browser()).expect("sign-in answers");
@@ -100,7 +101,7 @@ fn a_posted_form_is_told_where_to_sign_in() {
         serve_support::request_as(app.port, "POST", "/cards", "application/x-www-form-urlencoded", "title=Ship", &browser()).expect("the route answers");
     let page = page.as_str().unwrap_or_default().to_string();
     assert_eq!(status, 401, "{page}");
-    assert!(page.contains("<a href=\"/auth/dev\">Sign in</a>"), "{page}");
+    assert!(page.contains("<a href=\"/auth/dev?next=%2F\">Sign in</a>"), "{page}");
     assert!(!page.contains(">Back<"), "{page}");
 }
 

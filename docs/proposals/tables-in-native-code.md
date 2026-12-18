@@ -130,6 +130,13 @@ There is no third way out. The checker already refuses, inside an `atomic:` bloc
 
 A `Result` that is `Err` inside the block is a value, not a failure: the block still commits unless the program leaves it. That is the interpreter's behavior and stays.
 
+**As built (2026-12-17, issue #735's native half).** The three entry points take what this section names, with two changes, each recorded here:
+
+- `corvid_atomic_begin(database)` takes the database's name, which the IR's `IrStmt::Atomic` already carries, and the runtime finds its declaration among the registered tables. A number would need a second numbering of databases, kept in step with the first.
+- The open transaction is held per thread, not in the arm slots. A run's native code stays on one thread from start to end. The one thing that moves it to other threads, a `parallel:` block or a fan-out, cannot sit inside an `atomic:` block, and an arm that runs a block of its own begins and ends it on its own thread. So per-thread holding gives every case above the same answer as per-run holding, with no new slot to swap.
+
+The rollback paths are: a `?` that returns from inside the block, through the one function every native return goes through (`emit_function_return`), which rolls back first while a block is being lowered; a failure that stops the run, which never commits; and a stop a library holds, which `corvid_atomic_commit` rolls back instead of committing. The second line is in `corvid_runtime_shutdown`. Held by `crates/corvid-driver/tests/native_atomic_blocks.rs`, which runs the starter board's `add_planned`, a `?` that rolls a block back, and a failure inside a block on both tiers and compares the answers, the rows kept and every table call in the two traces. Also by `table_exports.rs::a_block_left_open_when_the_run_ends_keeps_nothing`.
+
 ### 6. The test that runs both
 
 One helper, `the_same_both_ways(source, calls)`, new in `crates/corvid-driver/tests/`: it runs each call on the interpreter and in a built binary, each against its own empty SQLite file created by the same migration, and compares the answers and the recorded table steps. It also runs the binary with the leak detector and requires allocations to equal releases, as the code generator's own `assert_parity` does. (That helper is private to `corvid-codegen-cl/tests/parity.rs`, takes no database and compares one number, so it is not reused; answered in review, 2026-12-16.)
@@ -179,7 +186,7 @@ Settled with the session that owns native code, modelled on `corvid_runtime_call
 - **Field rules on `add`.** `add` takes its values one by one and no record is built, on either tier. Each tier's caller holds each value against its field's rule before the call, with the check it uses for every other refined value: the interpreter's `hold_field`, and the code generator's `hold_refinement`, both reading the one `corvid_ast::Refinement` and saying the same sentence. The runtime's `add` takes the values as given.
 - **Around a write**, both tiers go through the same runtime code: the commit names the row by `DeclaredTable::live_key`, and a reversible run records the change with `DeclaredTable::record_write`. Both were moved out of the interpreter for this, with no change in behavior. The proposal had them called inside the runtime's own write functions; they are called by each tier's caller of those functions instead, which keeps one copy without changing the write functions' signatures.
 
-**Built:** registration and `get` (2026-12-17), then `insert`, `add`, `save` and `delete` (the same day). Queries and aggregates follow in the same shape.
+**Built:** registration and `get` (2026-12-17), then `insert`, `add`, `save` and `delete` (the same day), then `atomic:` (the same day, section 5). Queries and aggregates follow in the same shape.
 
 ## Three tiers
 
@@ -207,7 +214,14 @@ Each lands with the test that runs both. Order agreed with the reviewer's expect
 4. **Write:** `insert`, `add`, `save`, `delete`, with each conflict and each refined field held.
 5. **Queries:** `where`, `order_by`, `take`, then aggregates.
 6. **`atomic:`**, with the runtime's second line for a transaction left open.
-7. **A built server checks its tables before it listens** (#730).
+7. **A built server runs table operations, and checks its tables before it listens** (#730). Designed 2026-12-17:
+   - **The operations.** The route runner registers the tables its operations reach at start, as a built program does, and the code generator lowers a table operation in a route's handler as it does in a built program's agent. Each request is its own runner process, so each opens its database for that request.
+   - **The check.** The server cannot ask a database itself: it is a standalone crate that does not link the runtime. So it asks its runner, as it already does for sign-in (`CORVID_SIGN_IN_CHECK`). Before it listens, it runs the runner once with `CORVID_TABLES_CHECK=1` and `CORVID_SERVER_NAME` set to its own binary's name. The runner asks the runtime's `TablePresence` about each table and prints any warning on stderr. If a table is missing or behind, it prints the refusal and exits 1, and the server prints that refusal and exits 1 without listening.
+   - **Which tables.** The same set `corvid serve` checks: every table the program declares (`corvid_driver::program_tables`), not only those an operation reaches. The driver writes them as `DeclaredTable`s into the runner's table (`checked_tables`), so the runner reads plain data and no second walk over the program exists.
+   - **The sentence.** It is the runtime's (`TablePresence::refusal`), with the server's binary name in place of `corvid serve`.
+   - **Proof.** The three tests in `serve_missing_tables.rs`, run against a built server too, and a both-servers case in `native_routes.rs` where a route reads and writes a row on each server and the answers match.
+7a. **A job runner runs table operations** (2026-12-18). The job runner already registers the program's tables at start, through the same start-up code as a built program, so only the refusal is lifted. Each job's outcome is the interpreter executor's, held by one test that runs the same jobs both ways (`native_job_runner_tables.rs`). A job runner does not check its tables at start, because the interpreter's worker does not either. That check for both is filed on the backend roadmap, not decided here: refusing to start would change what the interpreter's worker does today.
+7b. **A library runs table operations** (2026-12-18). A library has no `main`. Its declarations are installed by `corvid_library_declare`, which its runtime calls before it starts, so the tables are registered there, beside its models and `traces:`. A failing operation is a carried failure, as the proposal's question 3 says, and returns to the host as the call's `RuntimeError` status with the interpreter's words. The host keeps running, and a later call succeeds once the table exists. One test makes the same calls on the interpreter and through `corvid_call_agent` (`library_tables.rs`). With this slice, every native target runs table operations.
 8. **The three widenings**, each its own slice: sealed `Secret` columns; `Embedding` columns and `nearest`; a `grounded` table's `get`.
 
 Slices 1 and the runtime entry points are the session's that wrote this; the code generator and `native_ability.rs` are the native session's. Neither starts on the other's files without a message.

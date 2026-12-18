@@ -330,9 +330,11 @@ On [candidate 05c20e08](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/
 ## Reproducible benchmarks
 
 ```sh
-corvid bench src/main.cor
-corvid bench compare python --source src/main.cor target/python_traces
+corvid bench compare python             # Corvid against Python, from the published archive
+corvid bench compare typescript --json
 ```
 
-Published baselines live in `benches/` and ship with their
-reproducibility scripts.
+`corvid bench compare` reads a published benchmark session under
+`benches/results/` (`--session` picks another). Published baselines
+live in `benches/` with the scripts that reproduce them. Benchmarking
+your own program from the command line is not built yet.

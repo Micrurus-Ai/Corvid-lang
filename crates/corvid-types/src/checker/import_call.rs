@@ -405,7 +405,7 @@ impl<'a> Checker<'a> {
 
         let Some(modules) = self.module_resolution else {
             self.errors.push(TypeError::new(
-                TypeErrorKind::CorvidImportNotYetResolved {
+                TypeErrorKind::ImportsNotLoaded {
                     alias: alias.name.clone(),
                     name: field.name.clone(),
                 },

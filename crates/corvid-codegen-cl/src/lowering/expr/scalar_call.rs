@@ -41,7 +41,6 @@ fn lower_operands(
     passing: Passing,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -53,15 +52,15 @@ fn lower_operands(
         let value = if is_refcounted_type(scalar_of(&operand.ty)) {
             let lowered_operand = match passing {
                 Passing::Consumed => lower_string_operand_maybe_borrowed(
-                    builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, operand, current_return_ty, env, func_ids_by_def, module, runtime,
                 ),
                 Passing::Borrowed => lower_container_maybe_borrowed(
-                    builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    builder, operand, current_return_ty, env, func_ids_by_def, module, runtime,
                 ),
             };
             lowered_operand.map(|(value, borrowed)| (value, !borrowed))
         } else {
-            lower_expr(builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
+            lower_expr(builder, operand, current_return_ty, env, func_ids_by_def, module, runtime)
                 .map(|value| (value, false))
         };
         match value {
@@ -103,13 +102,12 @@ pub(super) fn lower_scalar_binop<Operation>(
     right: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
     let operands = lower_operands(
-        builder, &[left, right], Passing::Consumed, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        builder, &[left, right], Passing::Consumed, current_return_ty, env, func_ids_by_def, module, runtime,
     )?;
     let args = if binary.swapped { [operands[1].0, operands[0].0] } else { [operands[0].0, operands[1].0] };
     let result = call_import(builder, module, func, &args);
@@ -142,13 +140,12 @@ pub(super) fn lower_scalar_negate(
     operand: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
     let operands = lower_operands(
-        builder, &[operand], Passing::Consumed, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        builder, &[operand], Passing::Consumed, current_return_ty, env, func_ids_by_def, module, runtime,
     )?;
     let result = call_import(builder, module, func, &[operands[0].0]);
     release_owned(builder, module, runtime, &operands);
@@ -168,7 +165,6 @@ pub(super) fn lower_scalar_method<Operation: Copy + std::fmt::Debug>(
     args: &[IrExpr],
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -179,7 +175,7 @@ pub(super) fn lower_scalar_method<Operation: Copy + std::fmt::Debug>(
         // +1 the method result owns.
         NativeScalarMethod::CanonicalText => {
             let (text, borrowed) = lower_container_maybe_borrowed(
-                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             if borrowed {
                 emit_retain(builder, module, runtime, text);
@@ -192,7 +188,7 @@ pub(super) fn lower_scalar_method<Operation: Copy + std::fmt::Debug>(
         .ok_or_else(|| CodegenError::cranelift(format!("operation {operation:?} was not declared"), span))?;
     let operand_exprs: Vec<&IrExpr> = std::iter::once(receiver).chain(args).collect();
     let operands = lower_operands(
-        builder, &operand_exprs, Passing::Borrowed, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        builder, &operand_exprs, Passing::Borrowed, current_return_ty, env, func_ids_by_def, module, runtime,
     )?;
     let mut call_args: Vec<ClValue> = operands.iter().map(|(value, _)| *value).collect();
     let result = if is_parse(operation) {
@@ -232,7 +228,6 @@ pub(super) fn lower_text_scalar_binop(
     span: Span,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -243,19 +238,19 @@ pub(super) fn lower_text_scalar_binop(
     if let Some(binary) = crate::time_methods::time_binary(op, &left.ty, &right.ty) {
         let func = *runtime.time_operations.get(&binary.operation).ok_or_else(|| missing(&binary.operation))?;
         return lower_scalar_binop(
-            builder, func, binary, op, left, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, func, binary, op, left, right, current_return_ty, env, func_ids_by_def, module, runtime,
         );
     }
     if let Some(binary) = crate::currency_methods::currency_binary(op, &left.ty, &right.ty) {
         let func = *runtime.currency_operations.get(&binary.operation).ok_or_else(|| missing(&binary.operation))?;
         return lower_scalar_binop(
-            builder, func, binary, op, left, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, func, binary, op, left, right, current_return_ty, env, func_ids_by_def, module, runtime,
         );
     }
     if let Some(binary) = crate::bytes_methods::bytes_binary(op, &left.ty, &right.ty) {
         let func = *runtime.bytes_operations.get(&binary.operation).ok_or_else(|| missing(&binary.operation))?;
         return lower_scalar_binop(
-            builder, func, binary, op, left, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, func, binary, op, left, right, current_return_ty, env, func_ids_by_def, module, runtime,
         );
     }
     Err(CodegenError::cranelift(

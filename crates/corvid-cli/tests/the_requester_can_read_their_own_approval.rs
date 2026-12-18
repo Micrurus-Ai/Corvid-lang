@@ -100,7 +100,7 @@ fn the_requester_reads_the_state_of_their_own_request_and_nothing_else() {
     // The requester: the state of what they asked for, and no more.
     let (status, mine) = read(&app, &hana, &first);
     assert_eq!(status, 200, "{mine}");
-    assert_eq!(fields(&mine), ["action", "created_ms", "id", "status", "updated_ms"], "{mine}");
+    assert_eq!(fields(&mine), ["action", "created_ms", "id", "ran", "status", "updated_ms"], "{mine}");
     assert_eq!((mine["action"].as_str(), mine["status"].as_str()), (Some("CloseAsRefunded"), Some("pending")), "{mine}");
     assert!(!mine.to_string().contains("charged twice"), "the arguments are the reviewer's to see: {mine}");
 
@@ -131,12 +131,51 @@ fn the_requester_reads_the_state_of_their_own_request_and_nothing_else() {
         // (`the_requester_reads_what_their_request_returned.rs`); a denied
         // one returned nothing.
         if outcome == "approved" {
-            assert_eq!(fields(&mine), ["action", "created_ms", "id", "result", "status", "updated_ms"], "{mine}");
+            assert_eq!(fields(&mine), ["action", "created_ms", "id", "ran", "result", "status", "updated_ms"], "{mine}");
             assert_eq!(mine["result"], "Ticket 7 refunded", "{mine}");
+            assert_eq!(mine["ran"], "yes", "{mine}");
         } else {
-            assert_eq!(fields(&mine), ["action", "created_ms", "id", "status", "updated_ms"], "{mine}");
+            assert_eq!(fields(&mine), ["action", "created_ms", "id", "ran", "status", "updated_ms"], "{mine}");
+            assert_eq!(mine["ran"], "no", "a request a reviewer refused did not run: {mine}");
         }
         let (status, other) = read(&app, &bo, address);
         assert_eq!(status, 403, "{other}");
     }
+}
+
+/// "See where it stands" opened the approval's JSON in the person's
+/// browser. A browser is shown where the request stands in words, and
+/// what it returned once it ran; a program keeps the JSON.
+#[test]
+fn a_person_reads_where_their_request_stands_as_a_page() {
+    let (app, data) = serve();
+    let hana = serve_support::seed_actor(&data, "hana", "helper");
+    let mo = serve_support::seed_actor(&data, "mo", "manager");
+    let (status, _, receipt) =
+        serve_support::request(app.port, "POST", "/refund", &json!({"id": 7, "reason": "charged twice"}).to_string(), &hana).expect("the server answers");
+    assert_eq!(status, 202, "{receipt}");
+    let address = receipt["poll"].as_str().expect("an address to poll").to_string();
+
+    let in_a_browser = |who: &Person| -> (u16, String) {
+        let mut headers = who.clone();
+        headers.push(("Accept".to_string(), "text/html,application/xhtml+xml".to_string()));
+        let (status, _, body) = serve_support::request(app.port, "GET", &address, "", &headers).expect("the server answers");
+        (status, body.as_str().unwrap_or_else(|| panic!("a page, not {body}")).to_string())
+    };
+    let (status, page) = in_a_browser(&hana);
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("<h1>Waiting for approval</h1>"), "{page}");
+    assert!(page.contains("Close as refunded is waiting for someone to approve it."), "{page}");
+    assert!(!page.contains("charged twice") && !page.contains("Open approvals"), "the requester is shown no more than before: {page}");
+    // A reviewer reading it in a browser is offered the approvals page.
+    let (_, page) = in_a_browser(&mo);
+    assert!(page.contains("<a href=\"/__approvals\">Open approvals</a>"), "{page}");
+    // A program still reads the JSON.
+    let (status, json) = read(&app, &hana, &address);
+    assert_eq!((status, json["status"].as_str()), (200, Some("pending")), "{json}");
+
+    let (status, _, said) = serve_support::request(app.port, "POST", &format!("{address}/approve"), "", &mo).expect("the server answers");
+    assert_eq!(status, 200, "{said}");
+    let (_, page) = in_a_browser(&hana);
+    assert!(page.contains("<h1>Approved</h1>") && page.contains("It returned: Ticket 7 refunded"), "{page}");
 }

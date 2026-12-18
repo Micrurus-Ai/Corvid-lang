@@ -18,6 +18,8 @@ import traceback
 from urllib.error import URLError
 from urllib.request import urlopen
 
+import windows_archive
+
 
 def verify(archive, expected_version, work, upgrade_archive=None, upgrade_version=None, browser_matrix=False, reading_list=False):
     # Use the production installer with only its release download supplied
@@ -167,6 +169,28 @@ def check_editor_diagnostics(lsp, work, env):
         raise RuntimeError(f"Expected diagnostics for the error and none after correction: {diagnostics}")
 
 
+def check_linux_sections(cli, lsp, runtime):
+    """Keep compiler intermediates out of the installed ELF files."""
+    for binary, unwanted in ((runtime, ".llvmbc"), (cli, ".symtab"), (lsp, ".symtab")):
+        with subprocess.Popen(["readelf", "-SW", binary], stdout=subprocess.PIPE) as sections:
+            found = any(unwanted.encode() in line.split() for line in sections.stdout)
+            if found:
+                sections.stdout.close()
+                raise RuntimeError(f"{binary.name} still contains {unwanted}")
+            if sections.wait():
+                raise RuntimeError(f"Could not inspect {binary.name}")
+
+
+def check_macos_sections(runtime):
+    """Keep compiler intermediates out of the installed Mach-O runtime."""
+    sections = subprocess.run(["otool", "-l", runtime], stdout=subprocess.PIPE, text=True, check=True).stdout
+    for unwanted in ("__bitcode", "__debug_info"):
+        if any(line.split() == ["sectname", unwanted] for line in sections.splitlines()):
+            raise RuntimeError(f"{runtime.name} still contains {unwanted}")
+    if "__text" not in sections:
+        raise RuntimeError(f"{runtime.name} has no machine code left")
+
+
 def exercise_installation(root, expected_version, work, browser_matrix):
     windows = os.name == "nt"
     cli = root / "bin" / ("corvid.exe" if windows else "corvid")
@@ -180,6 +204,16 @@ def exercise_installation(root, expected_version, work, browser_matrix):
                      root / "extensions/corvid.vsix", root / "LICENSE"):
         if not required.is_file() or not required.stat().st_size:
             raise RuntimeError(f"Missing release component: {required}")
+
+    if sys.platform == "linux":
+        check_linux_sections(cli, lsp, runtime)
+    if sys.platform == "darwin":
+        check_macos_sections(runtime)
+    if windows:
+        # The Rust standard library's own bitcode is allowed by name; any
+        # other object that carries bitcode fails the check.
+        kept = windows_archive.leftover_bitcode(runtime, windows_archive.standard_library_members())
+        print(f"{runtime.name}: only the {kept} standard-library objects carry bitcode")
 
     env = dict(os.environ, CORVID_HOME=str(root))
     env.pop("CORVID_STD_PATH", None)

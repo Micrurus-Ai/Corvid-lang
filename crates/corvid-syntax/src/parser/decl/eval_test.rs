@@ -91,6 +91,16 @@ impl<'a> Parser<'a> {
         self.bump(); // mock
 
         let (target, target_span) = self.expect_ident()?;
+        // `mock ai.lookup(...)`, through a module imported whole, is not
+        // built yet: say so, and what works, instead of "expected `(`".
+        if matches!(self.peek(), TokKind::Dot) {
+            self.bump();
+            let (member, member_span) = self.expect_ident()?;
+            return Err(ParseError {
+                kind: ParseErrorKind::MockOfModuleMember { module: target, member },
+                span: target_span.merge(member_span),
+            });
+        }
         let params = self.parse_params()?;
         self.expect(TokKind::Arrow, "`->` before mock return type")?;
         let return_ty = self.parse_type_ref()?;

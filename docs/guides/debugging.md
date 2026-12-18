@@ -52,11 +52,15 @@ trace's id.
 ## When a connector test fails
 
 ```sh
-corvid connectors test <name> --verbose
+corvid connectors check --baseline recorded.json --observed latest.json --narrate
 ```
 
-Shows mock vs. replay vs. real-mode results side by side. A drift
-between modes is a connector contract bug.
+Compares a recorded response shape with a newer one and names each
+difference, breaking or compatible. A drift between what the mock
+returns and what the provider returns is a connector contract bug. A
+command that runs one connector in mock, replay and real mode and
+shows the results side by side is not built yet; run each mode with
+`corvid connectors run --mode` and compare.
 
 ## When `corvid doctor` is red
 

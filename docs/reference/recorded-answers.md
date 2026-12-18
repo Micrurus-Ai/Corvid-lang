@@ -105,7 +105,9 @@ agent label(message: String) -> Option<Priority>:
 
 `label` gives `None` for a ticket with no recorded answer, and the application stores it as not triaged yet instead of failing. The same line handles a live model that is down. With `else failure -> ...`, `failure.kind` is `Model` and `failure.message` is the message above.
 
-Nothing is hidden: when a fallback answers for a missing recording, Corvid prints the message on standard error, headed "answered by a `try ... else` fallback", so you still see the question and the line to paste.
+When a fallback answers for a missing recording, the application prints the question and the line to paste on standard error.
+
+In a test, check the answer directly to show that you expect the fallback. For example, `assert label("Printer") == None` passes quietly when the fallback returns `None`. You can also save the answer in a local name and check it later. Checking one answer leaves the notice for any other call, even if both returned the same value. Evals and unchecked answers still get a short notice.
 
 Without a `try`, an unrecorded question stops the run, and under `corvid serve` the request fails with HTTP 500.
 

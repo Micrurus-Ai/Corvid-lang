@@ -37,7 +37,7 @@ Run:
 corvid test
 ```
 
-To run some of the tests, name them: `corvid test --only refund` runs the tests with `refund` in their name and says how many it left out. A text no test has fails the run and lists the tests the file declares. The file's evals are not run with `--only`.
+To run some of the tests, name them: `corvid test --only refund` runs the tests with `refund` in their name and says how many it left out. A text no test has fails the run and lists the tests the file declares. Evals are chosen the same way: those with the text in their name run, and are compared with the baseline for those alone. `--update-baseline` writes every eval's score, so it is not taken with `--only`.
 
 A failed comparison prints both sides under the assertion (`left:` and `right:`), for `==`, `!=` and the orderings. Write one `assert` per comparison: a combined `assert a == b and c` reports only that it was false.
 
@@ -191,6 +191,12 @@ or stopped for another reason.
 A test that reaches an `approve` with neither line fails straight away and
 names the approval and the line to add. An `eval` takes the same line.
 
+## Who is calling
+
+A test calls an action as it calls any function: `archive(3)` runs the action with `3`. What the action's `requires` line asks is checked when a person or an assistant calls it through a server, not when a test calls it, so a test reaches the action's logic directly.
+
+An action that takes a `Caller`, to know who called it, cannot be called from a test yet. A `Caller` is filled in by the server from the signed-in person, and a test has no way to make one. Test such an action through `corvid serve`, signed in (see [the authentication guide](../guides/auth.md#trying-it-on-your-own-computer---dev-sign-in)), or keep the logic it needs in an agent that takes plain values, and test that. A way for a test to say who is calling is planned.
+
 ## Mocks
 
 Use a mock to give a prompt a predictable result in an ordinary application
@@ -275,6 +281,8 @@ without the recording environment. A missing fixture or changed model
 input fails the test.
 
 A mock can replace a tool or prompt the test file imported with `use`. It must match the imported declaration's signature, and it answers every call to it, including calls made inside the module that declares it. A mock applies to the tests of the file it is written in.
+
+A mock replaces only a tool or a prompt. A test runs an agent or a calc as written, so mock the tools and prompts it calls. A tool in a module imported whole (`import "./ai" as ai`) cannot be mocked as `ai.lookup` yet: add `use lookup` to that import line, `import "./ai" as ai use lookup`, and write `mock lookup(...)`.
 
 ## CI integration
 

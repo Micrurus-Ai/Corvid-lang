@@ -63,7 +63,10 @@ pub struct PolicyRefusal {
 
 impl PolicyRefusal {
     pub const UNAUTHENTICATED: Self = Self { status: 401, message: "authentication required" };
-    const CSRF_FAILED: Self = Self { status: 403, message: "csrf validation failed" };
+    /// A signed-in request that changes something came without the
+    /// session's CSRF token, or with another session's. A person's browser
+    /// is told to reload the page (`browser_answers`).
+    pub const CSRF_FAILED: Self = Self { status: 403, message: "csrf validation failed" };
     const AUTHORIZATION_FAILED: Self = Self { status: 403, message: "authorization failed" };
     pub const INSUFFICIENT_AUTHORITY: Self = Self { status: 403, message: "insufficient authority" };
     const GRANT_REFUSED: Self = Self { status: 401, message: "the grant is unknown, expired or revoked" };

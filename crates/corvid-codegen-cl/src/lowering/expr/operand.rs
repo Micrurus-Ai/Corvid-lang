@@ -5,7 +5,6 @@ pub(in crate::lowering) fn lower_container_maybe_borrowed(
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -25,7 +24,6 @@ pub(in crate::lowering) fn lower_container_maybe_borrowed(
         expr,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,
@@ -58,7 +56,6 @@ pub(in crate::lowering) fn lower_string_operand_maybe_borrowed(
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -69,24 +66,11 @@ pub(in crate::lowering) fn lower_string_operand_maybe_borrowed(
     // analysis treats BinOp operands as Owned-consumed and does NOT
     // schedule a Drop for an operand that's consumed (there's no
     // later use), so codegen MUST release to retire the +1.
-    if !runtime.dup_drop_enabled {
-        if let IrExprKind::Local { local_id, name } = &expr.kind {
-            let (var, _ty) = env.get(local_id).ok_or_else(|| {
-                CodegenError::cranelift(
-                    format!("no variable for local `{name}` — compiler bug"),
-                    expr.span,
-                )
-            })?;
-            let v = builder.use_var(*var);
-            return Ok((v, true));
-        }
-    }
     let v = lower_expr(
         builder,
         expr,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,

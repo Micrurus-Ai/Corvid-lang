@@ -1,0 +1,3 @@
+# Run the launch checks from the repository
+
+Added offline book runs to `python scripts/launch_check.py`. Compilation missed runtime setup. The first offline run found seven examples needing fixtures. The existing HTTP pipeline test also ran an older copy of the chapter. It now reads the listing. Script tests caught the missing checkout, ignored book result and file reads that returned an error with a successful exit. All 42 Python tests passed after the fixes. Windows also needed the playground to use the tools on PATH. All ten launch gates passed with Git Bash and Edge. The workspace checked. Driver tests had one separate Windows line-ending failure (#910). The corpus differed only at its deliberate example. No live providers or release ran.

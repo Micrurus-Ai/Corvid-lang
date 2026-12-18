@@ -58,6 +58,11 @@ pub struct RunnerAction {
     /// How the source offers the action to assistants, when it does: a
     /// grant calls it only at `allow`.
     pub assistants: Option<corvid_ast::AssistantMode>,
+    /// The action's form, as `form_for` draws it, so the runner can draw it
+    /// again for a browser whose form was refused: `{"record": plan}` for a
+    /// whole-input record, or `{"parameters": [{"name", "plan"}]}`, each
+    /// plan the decode plan text of the input's type.
+    pub form: serde_json::Value,
 }
 
 /// A route's `requires`, as the runner checks it.
@@ -66,6 +71,23 @@ pub struct RunnerPolicy {
     pub authenticated: bool,
     pub roles: Vec<String>,
     pub permissions: Vec<String>,
+}
+
+impl RunnerPolicy {
+    /// Whether the policy admits only a signed-in caller; `requires anyone`
+    /// does not. The checker's own answer (`IrRoutePolicy::requires_auth`).
+    pub fn requires_auth(&self) -> bool {
+        corvid_ir::IrRoutePolicy { authenticated: self.authenticated, roles: self.roles.clone(), permissions: self.permissions.clone() }.requires_auth()
+    }
+
+    /// Whether a route with this policy reads the request's session: one
+    /// that requires a signed-in caller always does; one that lets anyone
+    /// in does when the program signs people in, to say who is signed in.
+    /// The runner reads the credentials by the same rule
+    /// (`route_runner_exports::reads_a_session`).
+    pub fn reads_a_session(&self, signs_in: bool) -> bool {
+        self.requires_auth() || signs_in
+    }
 }
 
 /// What the program's `identity` block says that the runner needs: each
@@ -77,6 +99,18 @@ pub struct RunnerIdentity {
     /// The whole `identity` block, as JSON, which signing a person in reads
     ///: its providers, provisioning and session.
     pub declaration: serde_json::Value,
+}
+
+/// What the driver tells the route runner beyond its routes: the
+/// program's `identity` facts, and every table the program declares, which
+/// the server asks the runner to check before it listens
+/// (`CORVID_TABLES_CHECK`), as `corvid serve` checks them at start.
+#[derive(Debug, Clone, Default)]
+pub struct RunnerFacts {
+    pub identity: Option<RunnerIdentity>,
+    /// Each declared table, as the runtime describes it
+    /// (`corvid_driver::program_tables`, then `DeclaredTable::from_ir`).
+    pub checked_tables: Vec<corvid_runtime::tables::DeclaredTable>,
 }
 
 /// How a route's body is read.
@@ -198,6 +232,27 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             params: inputs.iter().map(|param| (param.name.clone(), query_field_shape(&param.ty, plain))).collect(),
             record,
             assistants: action.assistants.as_ref().map(|line| line.mode),
+            form: action_form(ir, whole, &inputs)?,
+        }),
+    })
+}
+
+/// An action's form for the route table (see [`RunnerAction::form`]).
+fn action_form(ir: &IrFile, whole: Option<&Type>, inputs: &[&corvid_ir::IrParam]) -> Result<serde_json::Value, String> {
+    let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let plan = |root: &Type| {
+        let types = corvid_public_json::reachable_types(root, &types_by_id).into_iter().cloned().collect();
+        corvid_public_json::DecodePlan { root: root.clone(), types, shapes: Default::default(), owning_maps: Vec::new() }
+            .to_text()
+            .map_err(|reason| format!("internal compiler error: the action's form has no plan: {reason}"))
+    };
+    Ok(match whole {
+        Some(record) => serde_json::json!({ "record": plan(record)? }),
+        None => serde_json::json!({
+            "parameters": inputs
+                .iter()
+                .map(|param| Ok(serde_json::json!({ "name": param.name, "plan": plan(&param.ty)? })))
+                .collect::<Result<Vec<_>, String>>()?,
         }),
     })
 }
@@ -296,7 +351,7 @@ fn method_name(method: HttpMethod) -> &'static str {
 }
 
 /// The table the runner's runtime reads (`corvid_route_select`).
-pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentity>) -> String {
+pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String {
     let routes: Vec<serde_json::Value> = routes
         .iter()
         .map(|route| {
@@ -311,11 +366,11 @@ pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentit
                 },
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
-                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants })
+                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants, "form": action.form })
                 }),
             })
         })
         .collect();
-    let identity = identity.map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
-    serde_json::json!({ "routes": routes, "identity": identity }).to_string()
+    let identity = facts.identity.as_ref().map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
+    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables }).to_string()
 }

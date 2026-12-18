@@ -142,6 +142,44 @@ fn the_page_signs_a_local_user_in_with_the_roles_ticked() {
     assert!(session.to_string().contains("dev:dee"), "{session}");
 }
 
+/// Signing in returns a person to the page they were sent from, by the
+/// app's sign-in link and by the page reached directly alike; with no
+/// page kept, to `/` as before. Until 2026-12-17 every sign-in ended on
+/// `/` (market readiness, items 113 and 165).
+#[test]
+fn signing_in_returns_to_the_page_asked_for() {
+    let app = serve_with_dev_sign_in();
+    let kept = |headers: &[(String, String)]| {
+        headers
+            .iter()
+            .filter(|(name, _)| name == "set-cookie")
+            .find_map(|(_, value)| value.split(';').next().filter(|pair| pair.starts_with("corvid_return_to=")).map(str::to_string))
+    };
+    let signed_in_to = |cookie: Option<String>| {
+        let headers: Vec<(String, String)> = cookie.into_iter().map(|pair| ("Cookie".to_string(), pair)).collect();
+        let (status, answer, body) =
+            serve_support::request_as(app.port, "POST", "/auth/dev", "application/x-www-form-urlencoded", "name=ada&role=editor", &headers).expect("the page answers");
+        assert_eq!(status, 302, "{body}");
+        answer.iter().find(|(name, _)| name == "location").map(|(_, value)| value.clone())
+    };
+
+    // The app's own sign-in link, sent from `/board?card=7`.
+    let (status, headers, _) = serve_support::request(app.port, "GET", "/auth/google/login?next=%2Fboard%3Fcard%3D7", "", &[]).expect("login answers");
+    assert_eq!(status, 302);
+    assert!(headers.iter().any(|(name, value)| name == "location" && value == "/auth/dev"), "{headers:?}");
+    let cookie = kept(&headers).expect("the page to return to is kept");
+    assert_eq!(signed_in_to(Some(cookie)).as_deref(), Some("/board?card=7"));
+
+    // The page reached directly with `next`.
+    let (_, headers, _) = serve_support::request(app.port, "GET", "/auth/dev?next=%2Freports", "", &[]).expect("the page answers");
+    assert_eq!(signed_in_to(kept(&headers)).as_deref(), Some("/reports"));
+
+    // Another site is never kept, and nothing kept is `/`.
+    let (_, headers, _) = serve_support::request(app.port, "GET", "/auth/google/login?next=https%3A%2F%2Fevil.example%2F", "", &[]).expect("login answers");
+    assert_eq!(kept(&headers), None, "{headers:?}");
+    assert_eq!(signed_in_to(None).as_deref(), Some("/"));
+}
+
 /// A development sign-in survives a restart when the server has a data
 /// directory, so an approval that waits across a restart can be tried on
 /// one's own computer. It is kept apart from real sign-ins: a server

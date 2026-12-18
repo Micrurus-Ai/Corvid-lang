@@ -36,7 +36,7 @@ fn stmt_uses_runtime(stmt: &IrStmt) -> bool {
         IrStmt::While { cond, body, .. } => expr_uses_runtime(cond) || block_uses_runtime(body),
         IrStmt::Destructure { value, .. } => expr_uses_runtime(value),
         IrStmt::Parallel { .. } => true,
-        // Never reached: native_ability refuses atomic blocks before native lowering (B09 P6).
+        // An `atomic:` block is treated as a barrier, holding everything.
         IrStmt::Atomic { .. } => true,
         IrStmt::Approve { .. } => true,
         IrStmt::Expr { expr, .. } => expr_uses_runtime(expr),
@@ -229,7 +229,6 @@ pub(super) fn emit_entry_main(
         builder.switch_to_block(proceed_b);
         builder.seal_block(proceed_b);
         let mut decoded_args: Vec<ClValue> = Vec::with_capacity(entry_agent.params.len());
-        let mut decoded_refcounted: Vec<bool> = Vec::with_capacity(entry_agent.params.len());
         for (i, p) in entry_agent.params.iter().enumerate() {
             // Load argv[i+1] (a C string pointer).
             let cstr = builder.ins().load(
@@ -274,7 +273,6 @@ pub(super) fn emit_entry_main(
                 }
             };
             decoded_args.push(value);
-            decoded_refcounted.push(is_refcounted_type(&p.ty));
         }
 
         let entry_ref = module.declare_func_in_func(entry_func_id, builder.func);
@@ -336,7 +334,7 @@ pub(super) fn emit_entry_main(
 
         builder.switch_to_block(normal_call_b);
         builder.seal_block(normal_call_b);
-        let result = emit_traced_agent_call(&mut builder, module, runtime, entry_agent, entry_func_id, &decoded_args, &decoded_refcounted, uses_runtime)?;
+        let result = emit_traced_agent_call(&mut builder, module, runtime, entry_agent, entry_func_id, &decoded_args, uses_runtime)?;
         if let Some(result_val) = result {
             let (return_ty, result_val) = shown_result(&mut builder, module, runtime, &entry_agent.return_ty, result_val);
             if uses_runtime {
@@ -378,7 +376,6 @@ pub(super) fn emit_traced_agent_call(
     agent: &IrAgent,
     agent_func_id: FuncId,
     decoded_args: &[ClValue],
-    decoded_refcounted: &[bool],
     uses_runtime: bool,
 ) -> Result<Option<ClValue>, CodegenError> {
     let agent_ref = module.declare_func_in_func(agent_func_id, builder.func);
@@ -434,13 +431,6 @@ pub(super) fn emit_traced_agent_call(
     }
     let result = builder.inst_results(entry_call).first().copied();
 
-    if !runtime.dup_drop_enabled {
-        for (v, is_ref) in decoded_args.iter().zip(decoded_refcounted.iter()) {
-            if *is_ref {
-                emit_release(builder, module, runtime, *v);
-            }
-        }
-    }
     Ok(result)
 }
 

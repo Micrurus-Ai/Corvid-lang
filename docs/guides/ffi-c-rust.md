@@ -72,7 +72,7 @@ The binary embeds two symbols:
 Before loading the cdylib, verify the embedded attestation:
 
 ```sh
-corvid receipt verify-abi target/cdylib/libmy_app.so --pubkey /path/to/signing.pub
+corvid receipt verify-abi target/cdylib/libmy_app.so --key /path/to/signing.pub
 ```
 
 This catches post-link tampering and build-cache drift before the

@@ -193,7 +193,7 @@ fn stmt_mentions_local(stmt: &IrStmt, local_id: LocalId) -> bool {
         IrStmt::If { cond, .. } => expr_mentions_local(cond, local_id),
         IrStmt::For { iter, .. } => expr_mentions_local(iter, local_id),
         IrStmt::While { cond, .. } => expr_mentions_local(cond, local_id),
-        // Never reached: native_ability refuses atomic blocks before native lowering (B09 P6).
+        // An `atomic:` block is treated as a barrier, holding everything.
         IrStmt::Atomic { .. } => true,
         IrStmt::Destructure { value, .. } => expr_mentions_local(value, local_id),
         IrStmt::Parallel { arms, .. } => arms

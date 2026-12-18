@@ -25,11 +25,6 @@ pub(in crate::lowering) struct LoopCtx {
     pub step_block: clir::Block,
     /// Block that the loop exits to. `break` jumps here.
     pub exit_block: clir::Block,
-    /// `scope_stack.len()` at the point the loop was entered, BEFORE
-    /// the loop body pushed its own scope. `break` / `continue` walk
-    /// scopes from the current depth down to (but not including) this
-    /// value, releasing refcounted locals as they go.
-    pub scope_depth_at_entry: usize,
     /// Native string iteration synthesizes owned per-iteration `String`
     /// values that are not represented as source-level owned locals in
     /// the dup/drop pass. This tracks that loop variable so

@@ -138,7 +138,7 @@ corvid observe list                          # local lineage runs + costs / fail
 corvid observe show <run-id>                  # explain one run with contract-aware grouping
 corvid observe drift <a.trace> <b.trace>      # compare two traces (or directories) for production drift
 corvid observe explain <run-id>               # AI-assisted root-cause (RAG-grounded over the typed trace)
-corvid observe cost-optimise --trace-dir <d>  # AI-assisted cost optimisation across recorded runs
+corvid observe cost-optimise <agent> --trace-dir <d>  # AI-assisted cost optimisation across recorded runs
 ```
 
 The `--json` flag is accepted on every subcommand and emits the
@@ -207,7 +207,7 @@ Today a run's authoritative record is its trace.
 - `input_fingerprint` — did the user input shape change?
 - `residual` — unattributable portion
 
-`corvid observe cost-optimise --trace-dir <d>` aggregates cost-
+`corvid observe cost-optimise <agent> --trace-dir <d>` aggregates cost-
 by-event-name across a directory of recorded runs, identifies
 the top-N cost centres, and proposes typed suggestions (cache /
 skip-pre-validate / model-swap). Each suggestion carries

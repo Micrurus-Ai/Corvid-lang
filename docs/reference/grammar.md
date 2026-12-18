@@ -307,8 +307,7 @@ future grammar-expansion pass rather than being half-specified here.
 
 The `with` modifier lines include the sampling overrides
 `with temperature F` (0..=2) and `with top_p F` (0..=1),
-beside the existing `with max_tokens N` — plus `with repair N`:
-when a structured response fails typed decode, the
+beside `with max_tokens N`, plus `with repair N`: when a structured response fails typed decode, the
 runtime re-asks with the schema-violation feedback appended, up to
 N extra attempts, each fully traced (replay reproduces the
 sequence) and cost-accounted (failed attempts still cost). `with provider_cache`

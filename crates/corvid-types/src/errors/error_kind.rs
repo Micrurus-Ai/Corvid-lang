@@ -48,7 +48,9 @@ pub enum TypeErrorKind {
     },
 
     /// A field that doesn't exist on the given struct.
-    UnknownField { struct_name: String, field: String },
+    /// `nearest` is a declared field within two edits of `field`, for the
+    /// help's "did you mean".
+    UnknownField { struct_name: String, field: String, nearest: Option<String> },
 
     /// Calling something that isn't callable (e.g. a primitive value).
     NotCallable { got: String },
@@ -269,10 +271,12 @@ pub enum TypeErrorKind {
     /// signature for.
     DirectPythonCallUnsupported { module: String, member: String },
 
-    /// `alias.Name` names something in an imported `.cor` file, but the
-    /// source was checked on its own, without its imports loaded. Checking
-    /// it as a file, such as `corvid check app.cor`, reads them.
-    CorvidImportNotYetResolved { alias: String, name: String },
+    /// `alias.Name` names something in an imported Corvid module, but the
+    /// file was checked alone, without the modules it imports. Imports are
+    /// read by the compiler's driver (`corvid check`, `corvid run`, and
+    /// its compile functions, with or without a file); the type checker
+    /// called on one file has nothing to look the name up in.
+    ImportsNotLoaded { alias: String, name: String },
 
     /// `alias.Name` references an import alias that isn't declared
     /// in the current file's `import` statements. Either a typo or
@@ -527,8 +531,9 @@ pub enum TypeErrorKind {
     /// return value.
     UngroundedReturn { agent: String, message: String },
 
-    /// `return doc + note` where `Grounded<T>` is declared: one operand
-    /// of the operator has no source, so the result is not grounded.
+    /// `return doc + note` or `return doc.replace("x", note)` where
+    /// `Grounded<T>` is declared: a value that goes into the operator or
+    /// the method has no source, so the result is not grounded.
     OperandWithoutSource { expected: String },
 
     /// A prompt-level `cites <param> strictly` clause names a parameter
@@ -837,6 +842,12 @@ pub enum TypeErrorKind {
         position: String,
     },
 
+    /// `pub extern "c" agent read(...)`: an exported agent named for a C
+    /// library function, `main`, or a `corvid_` runtime entry point.
+    /// Exported under that name, it would replace that function in the
+    /// host's process. Rename the agent.
+    ExternCNameTaken { agent: String, taken_by: String },
+
     /// The compiler cannot infer a sound ownership contract for an
     /// extern-visible boundary slot without an explicit annotation.
     AmbiguousExternOwnership { agent: String, position: String },
@@ -850,6 +861,11 @@ pub enum TypeErrorKind {
         inferred: String,
         reason: String,
     },
+
+    /// A `mock` names something a mock cannot replace. A mock replaces a
+    /// tool or a prompt, declared in the test's file or imported by name
+    /// with `use`. `target` is the name written; `what` says what it is.
+    NotAMockTarget { target: String, what: String },
 }
 
 /// The smallest `identity` block that compiles, and how to try it with no
@@ -945,7 +961,7 @@ impl TypeErrorKind {
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
             Self::ReturnTypeMismatch { .. } => "E0207",
             Self::DirectPythonCallUnsupported { .. } => "E0220",
-            Self::CorvidImportNotYetResolved { .. } => "E0303",
+            Self::ImportsNotLoaded { .. } => "E0303",
             Self::UnknownImportAlias { .. } => "E0304",
             Self::ImportedDeclIsPrivate { .. } => "E0305",
             Self::UnknownImportMember { .. } => "E0306",
@@ -1052,9 +1068,11 @@ impl TypeErrorKind {
             Self::AdversarialStageParamType { .. } => "E0235",
             Self::AdversarialStageReturnType { .. } => "E0236",
             Self::AdversarialAdjudicatorMissingContradictionField { .. } => "E0915",
+            Self::NotAMockTarget { .. } => "E0916",
             Self::ReplayTraceNotATraceId { .. } => "E0116",
             Self::ReplayArmTypeMismatch { .. } => "E0117",
             Self::NonScalarInExternC { .. } => "E0237",
+            Self::ExternCNameTaken { .. } => "E0270",
             Self::AmbiguousExternOwnership { .. } => "E0238",
             Self::ExternOwnershipMismatch { .. } => "E0239",
         }
@@ -1107,7 +1125,7 @@ impl TypeErrorKind {
                     format!("type mismatch in {context}: expected `{expected}`, got `{got}`")
                 }
             }
-            Self::UnknownField { struct_name, field } => {
+            Self::UnknownField { struct_name, field, .. } => {
                 format!("no field named `{field}` on type `{struct_name}`")
             }
             Self::InvalidQualifiedApproval => "a qualified approval must name a declared Python import function".into(),
@@ -1294,12 +1312,10 @@ impl TypeErrorKind {
             Self::DirectPythonCallUnsupported { module, member } => {
                 format!("Python function `{module}.{member}` has no declared signature")
             }
-            Self::CorvidImportNotYetResolved { alias, name } => {
+            Self::ImportsNotLoaded { alias, name } => {
                 format!(
-                    "`{alias}.{name}` names something in an imported file, \
-                     but this source was checked without its imports; check \
-                     it as a file, such as `corvid check app.cor`, so \
-                     `{alias}` is read"
+                    "`{alias}.{name}` names something in an imported module, \
+                     but this file was checked alone, without the modules it imports"
                 )
             }
             Self::UnknownImportAlias { alias } => {
@@ -1476,7 +1492,7 @@ impl TypeErrorKind {
                 format!("ungrounded return in agent `{agent}`: {message}")
             }
             Self::OperandWithoutSource { expected } => {
-                format!("this operand has no source, so the result is not the `{expected}` this returns")
+                format!("this value has no source, so the result is not the `{expected}` this returns")
             }
             Self::PromptCitationUnknownParam { prompt, param } => {
                 format!(
@@ -1741,6 +1757,11 @@ impl TypeErrorKind {
                     "extern \"c\" agent `{agent}` uses unsupported ABI type `{offender_type}` in {position}"
                 )
             }
+            Self::ExternCNameTaken { agent, taken_by } => {
+                format!(
+                    "extern \"c\" agent `{agent}` takes the name of {taken_by}, and would replace it in every program that loads the library"
+                )
+            }
             Self::AmbiguousExternOwnership { agent, position } => {
                 format!(
                     "extern \"c\" agent `{agent}` has ambiguous ownership in {position}; annotate it explicitly"
@@ -1757,6 +1778,7 @@ impl TypeErrorKind {
                     "extern \"c\" agent `{agent}` declares {declared} in {position}, but the compiler inferred {inferred}: {reason}"
                 )
             }
+            Self::NotAMockTarget { target, what } => format!("a mock cannot replace `{target}`: {what}"),
         }
     }
 
@@ -1841,7 +1863,8 @@ impl TypeErrorKind {
             Self::UnknownCurrencyOrLocale { .. } => Some(
                 "currencies are ISO 4217 codes such as `USD` and `EUR`, and locales are BCP 47 tags such as `en-US` and `de-DE`; for values chosen at run time, use `parse_currency()` or `parse_locale()`".into(),
             ),
-            Self::UnknownField { struct_name, field } => Some(format!(
+            Self::UnknownField { nearest: Some(nearest), .. } => Some(format!("did you mean `{nearest}`?")),
+            Self::UnknownField { struct_name, field, nearest: None } => Some(format!(
                 "check the declaration of `{struct_name}` for the correct field name (you wrote `{field}`)"
             )),
             Self::InvalidQualifiedApproval => Some("use `approve alias.member(args)` with the same import alias and function as the call".into()),
@@ -1971,8 +1994,8 @@ impl TypeErrorKind {
             Self::DirectPythonCallUnsupported { .. } => Some(
                 "declare a bodyless `fn` signature in the indented Python import block".into(),
             ),
-            Self::CorvidImportNotYetResolved { .. } => Some(
-                "for now, use an unqualified local type or wait for cross-file Corvid import resolution to land"
+            Self::ImportsNotLoaded { .. } => Some(
+                "check the program with `corvid check`, or through the compiler's driver, which reads what it imports"
                     .into(),
             ),
             Self::UnknownImportAlias { alias } => Some(format!(
@@ -2087,7 +2110,7 @@ impl TypeErrorKind {
                 "use `with confidence P over N runs` with 0.0 <= P <= 1.0 and N > 0".into(),
             ),
             Self::OperandWithoutSource { .. } => Some(
-                "an operator's result is grounded when every operand is grounded or a literal: give this operand a source (a tool or prompt with a `data: grounded` effect), or return the grounded value on its own"
+                "an operator's or a method's result is grounded when every value that goes into it is grounded or written in the program: give this value a source (a tool or prompt with a `data: grounded` effect), or return the grounded value on its own"
                     .into(),
             ),
             Self::UngroundedReturn { .. } => Some(
@@ -2304,6 +2327,9 @@ impl TypeErrorKind {
             Self::NonScalarInExternC { .. } => Some(
                 "extern \"c\" takes `Int`, `Float`, `Bool` and `String` as C scalars, returns those, `Grounded<scalar>` or `Nothing`, and passes any record, variant, list, option, result or map that has a JSON form as a JSON string; a type with no JSON form (a stream, a handle, a secret) cannot cross. See docs/reference/exported-abi.md".into(),
             ),
+            Self::ExternCNameTaken { agent, .. } => Some(format!(
+                "rename the agent, for example `{agent}_value` or a name that says what it does; a host calls the agent by the name it is given"
+            )),
             Self::AmbiguousExternOwnership { .. } => Some(
                 "add an explicit ownership annotation such as `@owned`, `@borrowed`, `@shared`, or `@static` after the boundary type".into(),
             ),
@@ -2371,6 +2397,9 @@ impl TypeErrorKind {
             ),
             Self::ConnectorConfigInvalid { .. } => Some(
                 "`base_url` must be an absolute `http(s)://` URL; `timeout: <n>s` (1 to 3600) and `redirects: never | same_host | allowed_hosts` are required; each operation path must start with `/` and its `{placeholders}` must name declared parameters; reliability values (`retry`, `rate_limit`, `circuit_breaker`) must be non-zero.".into(),
+            ),
+            Self::NotAMockTarget { .. } => Some(
+                "a mock replaces a tool or a prompt: one declared in this file, or one imported by name with `use`, as in `import \"./ai\" use lookup` and then `mock lookup(...)`".into(),
             ),
         }
     }

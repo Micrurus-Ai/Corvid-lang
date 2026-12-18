@@ -15,7 +15,7 @@ test reference. The full machine-readable list is `corvid contract list`.
 
 ```sh
 corvid contract list                        # human-readable
-corvid contract list --format=json          # machine-readable
+corvid contract list --json                  # machine-readable
 corvid claim --explain approval.dangerous_call_requires_token
 ```
 

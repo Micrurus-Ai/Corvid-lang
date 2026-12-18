@@ -63,14 +63,13 @@ corvid build <file> --target=wasm       # WASM target
 corvid build <file> --target=server     # a server that runs the program's routes natively
 corvid build <file> --target=jobs       # a job runner: runs the agent its durable job names
 corvid build src/main.cor --target web  # package routes and browser assets in target/web.tar
-corvid build <file> --sign              # sign the cdylib + receipts
+corvid build <file> --target=cdylib --sign <key>   # sign the library's ABI descriptor (docs/operations/receipts-and-signing.md)
 corvid run <file>                       # build and run an agent
 corvid check [file]                     # typecheck file or project src/main.cor
 corvid test <file>                      # run its test declarations; prompts answer from answers/
 corvid test <file> --only refund        # run the tests with `refund` in their name
 corvid test <file> --live               # ask a model for each prompt instead (costs money)
 corvid test <file> --update-baseline    # record the evals' scores in .corvid-evals/ (docs/reference/evals.md)
-corvid bench <file>                     # run a benchmark
 ```
 
 ### Built servers
@@ -166,7 +165,7 @@ corvid tour --topic <name>              # run a specific demo
 corvid trace list                       # all recorded traces
 corvid trace dag <trace-id>             # provenance DAG for one trace
 corvid replay <trace-id>                # deterministic re-execution
-corvid receipt verify <path>            # verify a signed run receipt
+corvid receipt verify <envelope> --key <public-key>   # verify a receipt signed by `corvid trace-diff --sign`
 ```
 
 ## Eval & model upgrade
@@ -200,9 +199,19 @@ corvid auth actors                       # who has signed in, with their roles
 corvid auth grant reviewer --to <actor>  # give an actor a role the program declares
 corvid auth revoke reviewer --from <actor>
 corvid auth invite <email> --role reviewer --expires-in 7d   # for `first_login: invited`
-corvid auth keys issue|revoke|rotate     # API keys for service actors
+corvid auth keys issue --key-id <id> --service-actor <actor> --tenant <t> --raw-key <key>   # API keys for service actors
+corvid auth keys revoke --key-id <id>
+corvid auth keys rotate --key-id <id> --service-actor <actor> --tenant <t> --new-key-id <id> --new-raw-key <key>
 corvid auth migrate
-corvid approvals queue|inspect|approve|deny|expire|comment|delegate|batch|export|explain
+corvid approvals queue --tenant <t> [--status pending]
+corvid approvals inspect <id> --tenant <t>
+corvid approvals approve|deny <id> --tenant <t> --actor <actor> --role <role> [--reason "<why>"]
+corvid approvals expire <id> --tenant <t> --actor <actor>
+corvid approvals comment <id> --tenant <t> --actor <actor> --comment "<text>"
+corvid approvals delegate <id> --tenant <t> --actor <actor> --role <role> --to <actor>
+corvid approvals batch --tenant <t> --actor <actor> --role <role> --id <id> --id <id>
+corvid approvals export --tenant <t> [--since-ms <ms>] [--out <file>]
+corvid approvals explain <id> --tenant <t>
 ```
 
 Every `corvid auth` and `corvid approvals` command acts on the stores `corvid serve` keeps in its data directory (`auth.sqlite`, `approvals.sqlite`): named by `CORVID_SERVE_DATA_DIR`, or by `--data-dir` for `actors`, `grant` and `revoke`. `--auth-state` or `--approvals-state` names another file instead. With none of these, the command refuses rather than opening a file serve never reads. `corvid auth invite` is for a program with `first_login: invited`: the person's first sign-in with that email redeems it and starts them with the role. The lifetime is stated (`--expires-in 7d`, `12h` or `never`), the role must be declared, and the tenant follows the program's provisioning (fixed, or `--tenant` for `tenant: from_invitation`); an open-signup program, or a claim-mapped tenant, is refused by name. A grant names a role the program's `identity` block declares (the program defaults to `src/main.cor`) and an actor that has signed in, and refuses either by name otherwise. Every grant and revoke is recorded in the auth audit log (`role.granted`, `role.revoked`), and a revoke ends the actor's sessions so the change applies at once. [Operator role grants](../proposals/operator-role-grants.md)
@@ -213,7 +222,7 @@ Every `corvid auth` and `corvid approvals` command acts on the stores `corvid se
 corvid connectors list
 corvid connectors check                 # validate the shipped connector manifests
 corvid connectors run --connector <name> --operation <op> --scope <scope> --mode mock
-corvid connectors oauth                 # OAuth2 token lifecycle
+corvid connectors oauth init <provider> --client-id <id>   # start an OAuth2 sign-in; `oauth rotate` refreshes a token pair
 ```
 
 ## Migrations
@@ -225,7 +234,7 @@ corvid migrate up [--dry-run] [--details]
 corvid migrate down [--dry-run]
 ```
 
-`status` and `up` begin with one sentence saying what they found or did, such as `applied 1 migration to desk.sqlite: 001_create_ticket.sql`. That sentence is all they print, unless the migration files and the database's history disagree: then each disagreement follows on a `drift:` line and the command exits `1`. `--details` adds `name: value` fields for a script or a closer look: the counts, and each migration with its checksum, describing the database as the command left it. `down` prints only the fields for now.
+`status` and `up` begin with one sentence saying what they found or did, such as `applied 1 migration to desk.sqlite: 001_create_ticket.sql`. When the files and the database history disagree, each disagreement follows on a `drift:` line and the command exits `1`. With a SQLite program, a [declaration missing from the migrations](tables.md#migrations) also gives exit `1` and the reason. Any migrations `up` just applied stay applied. `--details` adds `name: value` fields for a script or a closer look: the counts, and each migration with its checksum, describing the database as the command left it. `down` prints only the fields for now.
 
 Inside a project these need no arguments. `plan` reads the project's `src/main.cor`, and `status`, `up` and `down` run against the database that program declares in its `database` block. Elsewhere, give `plan` the source file and the others `--program <file>`. `--database <sqlite file>` names a file directly. With none of these and no declared database, they use `target/corvid.sqlite`, where a program with no `database` block keeps its stores, and print that name.
 
@@ -298,7 +307,7 @@ Use regular files directly inside `assets/` with lowercase extensions `.png`, `.
 
 ```sh
 corvid package metadata <file> --name <n> --version <v>
-corvid package publish
+corvid package publish <file> --name <@scope/name> --version <v> --out <registry-dir> --url-base <url> --key <hex-seed>
 corvid import-summary <file>
 ```
 

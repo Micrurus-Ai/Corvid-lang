@@ -292,12 +292,25 @@ price * quantity            # Int, unless `quantity` is grounded too
 A value from outside the program's text (a model's answer with no source, a parameter, a file) cannot enter a grounded value through an operator. Where one meets a grounded operand, the result is plain, and returning it as `Grounded<T>` is an error that points at the operand with no source:
 
 ```text
-[E0267] error: this operand has no source, so the result is not the `Grounded<String>` this returns
+[E0267] error: this value has no source, so the result is not the `Grounded<String>` this returns
 ```
 
 In an `@grounded_pure` agent the operator itself is refused, because the grounded operand's sources would end there. To keep the result grounded, give the other operand a source, or return the grounded value on its own and add the words where it is shown. Text built with `"{result} and {note}"` is a plain `String` in the same way.
 
-Built-in methods do not follow this rule yet: a method's result is grounded when its receiver or any argument is.
+A built-in method follows the same rule. Its result is grounded when its receiver or an argument is, and every other argument that goes into the result is grounded or written in the program:
+
+```corvid-fragment
+result.replace("draft", "final")   # grounded: both arguments are the program's own text
+result.replace("draft", note)      # String: `note` goes into the result and has no source
+result.substring(0, n)             # grounded: `0` and `n` only choose which part
+results.join(", ")                 # grounded
+results.join(note)                 # String
+results.filter(r -> r.length() > n) # grounded: the test only chooses
+```
+
+An argument goes into the result when it can become part of it: text added to text, an item added to a list, the function `map` applies. An argument that only chooses (a position, a length, a key, a test) never makes the result plain.
+
+A name bound to a literal does not yet count as written in the program: `head = "Summary: "` then `head + result` is plain, where `"Summary: " + result` is grounded. Write the literal in place until this is widened.
 
 When both operands are grounded, the result records the left and right operand chains in that order and uses the lower of their confidence scores. A literal contributes an empty chain and a confidence of 1.
 

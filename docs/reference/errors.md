@@ -29,6 +29,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0059` | `ParseErrorKind::BlockInMatchArm` | A match arm whose body is an indented block of statements. |
 | `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. |
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. |
+| `E0062` | `ParseErrorKind::MockOfModuleMember` | A `mock` that names a tool or prompt through a module imported whole, `mock ai.lookup(...)`. Not built yet: the name is imported with `use` and the mock names it. `module` and `member` are the two halves written. |
 
 ## E01xx: Effects, approval and secrets
 
@@ -59,7 +60,7 @@ This page is generated from the compiler's diagnostic kinds by
 | Code | Error | Meaning |
 | --- | --- | --- |
 | `E0201` | `TypeErrorKind::ArityMismatch` | Wrong number of arguments in a call. |
-| `E0202` | `TypeErrorKind::UnknownField` | A field that doesn't exist on the given struct. |
+| `E0202` | `TypeErrorKind::UnknownField` | A field that doesn't exist on the given struct. `nearest` is a declared field within two edits of `field`, for the help's "did you mean". |
 | `E0203` | `TypeErrorKind::NotCallable` | Calling something that isn't callable (e.g. a primitive value). |
 | `E0204` | `TypeErrorKind::NotAStruct` | Field access on a non-struct value. |
 | `E0205` | `TypeErrorKind::TypeAsValue` | A type name used where a value was expected. E.g. `x = String` or `greet(Int)`. |
@@ -122,9 +123,10 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0264` | `TypeErrorKind::ConfidenceLostBeforeGate` | An `Uncertain<T>` read as its plain `T` in a file where a call is gated on confidence. The value would go on as a sure one, and a gate it reaches later would not ask a person. `effect` is the gating effect. A condition, and an argument to a tool or a prompt, are not such a place. |
 | `E0265` | `TypeErrorKind::VariantThroughItsType` | `Color.Blue` or `Color.Shade(3)`: a variant written through its type's name. A variant is written on its own; `write` is the form. |
 | `E0266` | `TypeErrorKind::ModuleHasNoVariant` | `lib.Blue` in a pattern, where no sum type of the module imported as `lib` has a variant `Blue`. |
-| `E0267` | `TypeErrorKind::OperandWithoutSource` | `return doc + note` where `Grounded<T>` is declared: one operand of the operator has no source, so the result is not grounded. |
+| `E0267` | `TypeErrorKind::OperandWithoutSource` | `return doc + note` or `return doc.replace("x", note)` where `Grounded<T>` is declared: a value that goes into the operator or the method has no source, so the result is not grounded. |
 | `E0268` | `TypeErrorKind::ConstantArithmeticFault` | `Int` arithmetic on constants that can never succeed: `9223372036854775807 + 1`, `total = 10 / 0`. It was found only when the line ran. |
 | `E0269` | `constant evaluation` | An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range). |
+| `E0270` | `TypeErrorKind::ExternCNameTaken` | `pub extern "c" agent read(...)`: an exported agent named for a C library function, `main`, or a `corvid_` runtime entry point. Exported under that name, it would replace that function in the host's process. Rename the agent. |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. |
 
 ## E03xx: Names and imports
@@ -133,7 +135,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. |
 | `E0302` | `ResolveErrorKind::DuplicateDecl` | Two top-level declarations share the same name. `first_span` points to the first declaration; `span` (on the outer `ResolveError`) points to the duplicate. |
-| `E0303` | `TypeErrorKind::CorvidImportNotYetResolved` | `alias.Name` names something in an imported `.cor` file, but the source was checked on its own, without its imports loaded. Checking it as a file, such as `corvid check app.cor`, reads them. |
+| `E0303` | `TypeErrorKind::ImportsNotLoaded` | `alias.Name` names something in an imported Corvid module, but the file was checked alone, without the modules it imports. Imports are read by the compiler's driver (`corvid check`, `corvid run`, and its compile functions, with or without a file); the type checker called on one file has nothing to look the name up in. |
 | `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. |
 | `E0305` | `TypeErrorKind::ImportedDeclIsPrivate` | `alias.Name` references an imported file that exists, but the declaration `Name` in that file is `Private` (no `public` / `public(package)` modifier). The `lang-pub-toplevel` private-by-default rule means imports only see declarations their owner opted to expose. |
 | `E0306` | `TypeErrorKind::UnknownImportMember` | `alias.Name` references a name that isn't declared in the imported file at all (publicly or privately). |
@@ -162,6 +164,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0340` | `model import` | An imported model file does not match its pinned `hash:sha256:`. |
 | `E0341` | `model declaration` | Two files of the program declare different models under one name; a model is known by its name across the program. |
 | `E0342` | `ResolveErrorKind::NoSignedInPerson` | `actor` is used where nobody is known to be signed in. `actor` is the signed-in person inside a route that `requires` one, and whoever is signed in, if anyone, inside a route that says `requires anyone`. A route with no `requires` line has no person to name; `in_route` says the name is in such a route. Anywhere else, an action or an agent that wants to know who called it takes a parameter of type `Caller`. |
+| `E0343` | `ModuleLoadError::ImportNeedsAFile` | A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file. |
 
 ## E04xx: JSON and records
 
@@ -281,6 +284,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0913` | `TypeErrorKind::RouteGuardNotBool` | A `route:` arm's guard expression is not a Bool. |
 | `E0914` | `TypeErrorKind::ModelOutputFormatMismatch` | A prompt routed to a model whose declared output format cannot produce the prompt's return type. |
 | `E0915` | `TypeErrorKind::AdversarialAdjudicatorMissingContradictionField` | The `adjudicate` stage's return type is not a struct, or the struct it returns has no `contradiction: Bool` field. The runtime reads this field to decide whether to emit `TraceEvent::AdversarialContradiction`. |
+| `E0916` | `TypeErrorKind::NotAMockTarget` | A `mock` names something a mock cannot replace. A mock replaces a tool or a prompt, declared in the test's file or imported by name with `use`. `target` is the name written; `what` says what it is. |
 
 ## E10xx: Builds and targets
 
@@ -313,6 +317,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0211` | `TypeWarningKind::FnKeywordDeprecated` | A function declared with `fn`, the spelling before `calc`. It compiles for the warning period `docs/stability.md` gives: two releases and six months. |
 | `W0212` | `TypeWarningKind::LambdaKeywordDeprecated` | A lambda written `fn (x) -> ...`, the spelling before `x -> ...`. It compiles for the same period. |
 | `W0213` | `constant evaluation` | A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run. |
+| `W0214` | `TypeWarningKind::UnusedParameter` | A parameter the function's body never reads. A name that starts with `_` says it is unused on purpose and is not warned about. |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. |
 
 ## W03xx: Warnings: names

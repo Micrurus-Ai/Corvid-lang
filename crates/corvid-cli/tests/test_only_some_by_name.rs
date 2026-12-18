@@ -50,7 +50,7 @@ fn only_runs_the_tests_whose_names_contain_the_text() {
 fn a_text_no_test_has_fails_and_lists_the_tests() {
     let (ok, none) = corvid_test(&["--only", "refund"]);
     assert!(!ok, "a run of no tests is not a pass: {none}");
-    assert!(none.contains("no test's name contains `refund`"), "{none}");
+    assert!(none.contains("no test's or eval's name contains `refund`"), "{none}");
     assert!(none.contains("doubles_a_small_number, doubles_zero, a_wrong_claim_about_three"), "{none}");
 }
 
@@ -63,18 +63,33 @@ fn the_help_says_how_to_run_some_tests_before_anything_else() {
     assert!(only < older, "{help}");
 }
 
-/// A narrowed run leaves the file's evals out, says so, and neither
-/// compares nor writes their baseline.
+/// Evals are chosen by name as tests are (readiness 194): those whose
+/// name holds the text run, and the baseline is compared for those alone.
 #[test]
-fn only_leaves_the_evals_out_and_says_so() {
-    let program = format!("{PROGRAM}\neval doubling_holds:\n    assert double(4) == 8\n");
-    let (ok, some) = corvid_test_of(&program, &["--only", "doubles"]);
-    assert!(ok, "{some}");
-    assert!(some.contains("ran 2 of 3 tests"), "{some}");
-    assert!(some.contains("evals are not run with `--only`"), "{some}");
-    assert!(!some.contains("doubling_holds") && !some.contains("baseline"), "no eval ran or was compared: {some}");
+fn only_runs_the_evals_it_names_against_their_baseline() {
+    let program = format!("{PROGRAM}\neval doubling_holds:\n    assert double(4) == 8\n\neval halving_holds:\n    assert double(5) == 10\n");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), &program).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_corvid")).arg("test").arg("main.cor").args(args).current_dir(dir.path()).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    // A text that only an eval holds runs that eval and no test.
+    let (_, written) = run(&["--update-baseline"]);
+    assert!(written.contains("baseline"), "{written}");
+    let (ok, one) = run(&["--only", "doubling"]);
+    assert!(ok, "{one}");
+    assert!(one.contains("doubling_holds") && !one.contains("halving_holds"), "only the named eval runs: {one}");
+    assert!(one.contains("ran 1 of 2 evals"), "{one}");
+    assert!(!one.contains("removed"), "an eval not chosen is not counted as removed: {one}");
 
-    // Writing a baseline from some of the file is refused outright.
-    let (ok, refused) = corvid_test_of(&program, &["--only", "doubles", "--update-baseline"]);
-    assert!(!ok && refused.contains("--update-baseline"), "{refused}");
+    // A chosen eval that scores lower than its baseline fails the run.
+    let lowered = program.replace("assert double(4) == 8", "assert double(4) == 9");
+    std::fs::write(dir.path().join("main.cor"), &lowered).unwrap();
+    let (ok, worse) = run(&["--only", "doubling"]);
+    assert!(!ok, "a chosen eval below its baseline fails: {worse}");
+
+    // Writing a baseline from some of the evals is refused outright.
+    let (ok, refused) = run(&["--only", "doubling", "--update-baseline"]);
+    assert!(!ok && refused.contains("--update-baseline") && refused.contains("cannot be used with"), "{refused}");
 }

@@ -1410,6 +1410,39 @@ pub fn grounded_result_can_carry_sources(result: &Type) -> bool {
     !matches!(result, Type::Function { .. } | Type::Stream(_))
 }
 
+/// Whether the argument at `index`, of the checked type `argument`, can put
+/// a value of its own into the result of a call to `kind` returning
+/// `result`: `note` in `doc.replace("limited", note)`, `", "` in
+/// `parts.join(", ")`, the function in `items.map(f)`. An argument that
+/// only chooses (an index, a bound, a key, a test) cannot.
+///
+/// An argument goes in when its type, or the type a function argument
+/// returns, is the result's type or the type of something the result
+/// holds. Three choosers have such a type and are named:
+/// `slice`'s bounds, and the key `get` and `remove` look up in a map.
+/// Read by the grounded rule (8a), so a method's result keeps its sources
+/// only when everything that went into it has one.
+pub fn argument_goes_into_result(kind: BuiltinMethodKind, result: &Type, index: usize, argument: &Type) -> bool {
+    use BuiltinMethodKind::*;
+    if matches!((kind, index), (ListSlice, _) | (MapGet, 0) | (MapRemove, 0)) {
+        return false;
+    }
+    let argument = match argument.bare() {
+        Type::Function { ret, .. } => ret.bare(),
+        other => other,
+    };
+    fn holds(within: &Type, wanted: &Type) -> bool {
+        let within = within.bare();
+        within == wanted
+            || match within {
+                Type::List(item) | Type::Option(item) => holds(item, wanted),
+                Type::Result(ok, err) | Type::Map(ok, err) => holds(ok, wanted) || holds(err, wanted),
+                _ => false,
+            }
+    }
+    holds(result, argument)
+}
+
 /// The type of a builtin method's result when the call is grounded by its
 /// receiver or an argument: one `Grounded` wrapper, never two.
 pub fn grounded_method_result(result: Type) -> Type {

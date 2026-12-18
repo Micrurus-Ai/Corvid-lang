@@ -389,9 +389,15 @@ if [ "$installed" -eq 0 ]; then
         cd "$src"
         build_dir="${CARGO_TARGET_DIR:-$tmp/build}"
         artifacts="$build_dir/$target/release"
+        # The runtime archive's own profile leaves out LLVM bitcode no link
+        # reads (Cargo.toml says why). A tag from before it uses release.
+        runtime_profile=release
+        if grep -q '^\[profile\.native-runtime\]' Cargo.toml; then
+            runtime_profile=native-runtime
+        fi
         mkdir -p "$stage/bin" "$stage/lib"
-        cargo build --locked --release --target "$target" --target-dir "$build_dir" -p corvid-native-runtime
-        cp "$artifacts/libcorvid_native_runtime.a" "$stage/lib/"
+        cargo build --locked --profile "$runtime_profile" --target "$target" --target-dir "$build_dir" -p corvid-native-runtime
+        cp "$build_dir/$target/$runtime_profile/libcorvid_native_runtime.a" "$stage/lib/"
         cargo build --locked --release --target "$target" --target-dir "$build_dir" -p corvid-cli -p corvid-lsp
         cp "$artifacts/corvid" "$artifacts/corvid-lsp" "$stage/bin/"
     )

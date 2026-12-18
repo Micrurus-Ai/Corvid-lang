@@ -67,6 +67,7 @@ fn stage_book_pipeline_project(dir: &Path, main_source: &str) -> std::path::Path
 fn loopback_resolving_client(host: &str, server: &MockServer) -> reqwest::ClientBuilder {
     let addr: std::net::SocketAddr = *server.address();
     reqwest::Client::builder()
+        .no_proxy()
         .resolve(host, addr)
 }
 
@@ -147,55 +148,11 @@ async fn book_chapter_no_python_pipeline_runs_end_to_end_through_real_corvid_pro
         .mount(&server)
         .await;
 
-    // The Corvid source: the chapter's pipeline as code. Any
-    // deviation from this shape means the chapter's claim "this
-    // exact program runs end-to-end" is broken.
-    let main_path = stage_book_pipeline_project(
-        project.path(),
-        r#"
-type User:
-    id: Int
-    email: String
-
-type FetchError:
-    | Unreachable(reason: String)
-
-effect http_read:
-    cost: $0.0
-
-import "./std/db" use db_open, db_execute, db_query, db_param_int, db_param_text
-
-connector users:
-    hosts: allowed_hosts
-    timeout: 10s
-    redirects: never
-    published: no
-    modes: [real, replay]
-    operation user_at(url: String) -> Result<User, FetchError> uses http_read:
-        GET url
-        on failure -> Unreachable
-
-agent fetch_user(url: String) -> Result<User, String> uses http_read:
-    return match user_at(url):
-        Ok(user) -> Ok(user)
-        Err(e) -> Err(reason_of(e))
-
-agent reason_of(e: FetchError) -> String:
-    return match e:
-        Unreachable(reason) -> reason
-
-agent ingest_user(url: String, db_path: String) -> Result<Int, String> uses http_read:
-    user = fetch_user(url)?
-    handle = db_open(db_path)?
-    db_execute(handle, "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT NOT NULL)", [])?
-    db_execute(handle, "INSERT INTO users(id, email) VALUES (?, ?)", [db_param_int(user.id), db_param_text(user.email)])?
-    rows = db_query(handle, "SELECT id FROM users WHERE id = ?", [db_param_int(user.id)])?
-    return Ok(rows[0].rows_affected)
-
-agent main() -> Result<Int, String> uses http_read:
-    return ingest_user("http://api.example.com/users/1", ":memory:")
-"#,
-    );
+    // Run the listing a reader actually saves, including its imports.
+    let chapter = include_str!("../../../docs/book/18-talking-to-the-outside-world.md").replace("\r\n", "\n");
+    let (_, listing) = chapter.split_once("```corvid\n").expect("the chapter's program");
+    let (program, _) = listing.split_once("\n```").expect("the program ends");
+    let main_path = stage_book_pipeline_project(project.path(), program);
 
     let source = fs::read_to_string(&main_path).unwrap();
     let ir = compile_to_ir_with_config_at_path(&source, &main_path, None)

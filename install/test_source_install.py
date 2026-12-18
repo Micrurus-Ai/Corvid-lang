@@ -22,7 +22,13 @@ def verify(work, through):
         subprocess.run(["git", *args], check=True, cwd=repo, stdout=subprocess.DEVNULL)
 
     git("init", "-q")
-    (repo / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n')
+    workspace = '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n'
+    # A tag that declares the runtime archive's own profile builds the
+    # runtime with it; a tag from before the profile builds with release.
+    profile = "native-runtime" if through == "api" else "release"
+    if profile == "native-runtime":
+        workspace += '[profile.native-runtime]\ninherits = "release"\nlto = "off"\n'
+    (repo / "Cargo.toml").write_text(workspace)
     for package in ("corvid-cli", "corvid-lsp", "corvid-native-runtime"):
         crate = repo / "crates" / package
         (crate / "src").mkdir(parents=True)
@@ -110,6 +116,8 @@ case "$3" in */releases/latest) cp "$RELEASE_FIXTURE" "$2";; *) exit 1;; esac
         output = subprocess.check_output([root / "bin" / (tool + suffix)], text=True)
         assert output.strip() == "release one", output
     assert (root / "lib" / library).stat().st_size > 0
+    built = list((work / "build cache").glob(f"*/{profile}/{library}"))
+    assert built, f"the runtime was not built with the {profile} profile"
     assert (root / "runtime-py/version").read_text() == "release one"
     assert (root / "std/version").read_text() == "release one"
     assert (root / "LICENSE").read_text() == "fixture notice"

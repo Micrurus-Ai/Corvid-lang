@@ -9,6 +9,7 @@
 
 mod approval_reachability;
 pub mod builtin_methods;
+pub mod c_library_names;
 pub mod checker;
 pub mod config;
 mod model_backend;

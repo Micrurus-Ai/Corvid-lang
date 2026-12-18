@@ -124,6 +124,43 @@ fn an_action_without_a_server_block_is_served_and_reads_json_and_forms() {
     assert_eq!((status, &reply), (200, &json!("pong")));
 }
 
+/// A form a person posted to an action and the server refused comes back
+/// to them (docs/proposals/a-refused-form-comes-back.md, slice 2): the
+/// action's form again holding what they typed, every refused field
+/// marked and tied to the sentence under it, focus on the first, and a
+/// list at the top that links to each. A program sending the same form
+/// is answered the refusal's JSON, as before.
+#[test]
+fn a_refused_form_comes_back_holding_what_was_typed() {
+    let app = serve(BOARD, |_| {});
+    let browser = vec![("Accept".to_string(), "text/html".to_string()), ("Referer".to_string(), "http://localhost/board".to_string())];
+    let page = raw_request(app.port, "/actions/move_card", "card=four&to=Done&position=900", &browser);
+    assert!(page.starts_with("HTTP/1.1 400"), "the status stays 400: {page}");
+    assert!(page.contains("<h1>Move card: two things to fix</h1>"), "{page}");
+    // The form again, posting where it did, holding what was typed.
+    assert!(page.contains("<form method=\"POST\" action=\"/actions/move_card\""), "{page}");
+    assert!(page.contains("name=\"card\" value=\"four\""), "{page}");
+    assert!(page.contains("<option selected>Done</option>"), "an accepted choice stays chosen: {page}");
+    assert!(page.contains("name=\"position\" value=\"900\""), "{page}");
+    // Each refused field is marked and tied to its sentence; the first is
+    // where focus starts. A field that was accepted is not marked.
+    assert!(page.contains(r#"id="corvid-field-card" aria-invalid="true" aria-describedby="corvid-refused-card" autofocus name="card""#), "{page}");
+    assert!(page.contains(r#"id="corvid-field-position" aria-invalid="true" aria-describedby="corvid-refused-position" name="position""#), "{page}");
+    assert!(page.contains(r#"<p id="corvid-refused-card" class="corvid-refused">"#) && page.contains(r#"<p id="corvid-refused-position" class="corvid-refused">"#), "{page}");
+    assert!(!page.contains("corvid-field-to"), "{page}");
+    // The list at the top names each refused field and links to it.
+    assert!(page.contains("<a href=\"#corvid-field-card\">Card: ") && page.contains("<a href=\"#corvid-field-position\">Position: "), "{page}");
+    // Nothing only a program reads: no code marks, no rule's name.
+    for hidden in ["`", "between(0, 500)", "form param"] {
+        assert!(!page.contains(hidden), "a person is shown `{hidden}`: {page}");
+    }
+    assert!(page.contains("<a href=\"/board\">Back</a>"), "{page}");
+
+    // A program sending the same form is answered the JSON, every field.
+    let (status, reply) = post_form(&app, "/actions/move_card", "card=four&to=Done&position=900");
+    assert_eq!((status, reply["error"].as_str(), reply["refused"].as_array().map(Vec::len)), (400, Some("invalid_form"), Some(2)), "{reply}");
+}
+
 const LENDING: &str = r#"action lend(days: Int) -> Result<String, String> requires anyone:
     if days > 30:
         return Err("a loan is 30 days at most")
@@ -375,6 +412,45 @@ fn an_assistant_sees_and_calls_only_what_its_person_may_and_the_person_confirms(
     assert_eq!((status, declined["status"].as_str()), (200, Some("declined")));
 }
 
+/// A server with a data directory and no `CORVID_CSRF_SECRET` keeps its
+/// CSRF secret in the data directory, so a signed-in person's write still
+/// passes after a restart (readiness 192). The test puts the secret its
+/// sessions are signed with into that file and starts the server without
+/// the variable: before, the server made a new secret at each start and
+/// refused the write with 403.
+#[test]
+fn a_restart_keeps_the_csrf_secret_a_signed_in_person_writes_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("main.cor");
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let editor = seed_actor(&data, "ana", Some("editor"));
+    std::fs::write(data.join("csrf-secret"), CSRF_SECRET).unwrap();
+    std::fs::write(&src, GUARDED).unwrap();
+    let start = || {
+        serve_support::serve_on_its_own_port(
+            Command::new(env!("CARGO_BIN_EXE_corvid"))
+                .arg("serve")
+                .arg(&src)
+                .arg("--listen")
+                .arg("127.0.0.1:0")
+                .env("CORVID_SERVE_DATA_DIR", &data)
+                .env_remove("CORVID_CSRF_SECRET")
+                .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+                .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+                .current_dir(dir.path()),
+        )
+    };
+    for start_number in 1..=2 {
+        let (mut child, port) = start();
+        let answer = request(port, "POST", "/actions/archive", "application/json", &json!({"card": 3}).to_string(), &editor);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(answer, Some((200, json!(3))), "start {start_number}: the write passes with the kept secret");
+    }
+    assert_eq!(std::fs::read_to_string(data.join("csrf-secret")).unwrap(), CSRF_SECRET, "the kept secret is not replaced");
+}
+
 /// What `corvid serve` lists when it starts, up to its `/openapi.json` line.
 fn start_up_list(source: &str) -> String {
     use std::io::BufRead;
@@ -598,11 +674,15 @@ fn a_browser_form_carries_its_token_in_a_field_and_returns_to_its_page() {
 
     let no_token = raw_request(app.port, "/actions/archive", "card=3&corvid_csrf=", &browser("http://localhost/board"));
     assert!(no_token.starts_with("HTTP/1.1 403"), "an empty field fails closed: {no_token}");
-    assert!(no_token.contains("Archive did not run") && no_token.contains("href=\"/board\""), "a page with a way back: {no_token}");
+    // A person is told to reload, with a way back; a developer's note on
+    // the token is folded away after it.
+    assert!(no_token.contains("<h1>This was not sent</h1>") && no_token.contains("reload the page") && no_token.contains("href=\"/board\""), "a page with a way back: {no_token}");
+    assert!(no_token.contains("<summary>For the app's developer</summary>"), "{no_token}");
 
     let refused = raw_request(app.port, "/actions/archive", &format!("card=three&corvid_csrf={csrf}"), &browser("http://localhost/board"));
-    assert!(refused.starts_with("HTTP/1.1 400") && refused.contains("<p>Card"), "the page names the refused field as its form labels it: {refused}");
+    assert!(refused.starts_with("HTTP/1.1 400") && refused.contains("<a href=\"#corvid-field-card\">Card: "), "the page names the refused field as its form labels it: {refused}");
     assert!(refused.contains("Archive: one thing to fix"), "{refused}");
+    assert!(refused.contains("name=\"card\" value=\"three\""), "the form comes back holding what was typed: {refused}");
 
     // A form that does not ask for a page gets the action's own answer.
     let (status, body) = request(app.port, "POST", "/actions/archive", "application/x-www-form-urlencoded", &format!("card=3&corvid_csrf={csrf}"), &cookie)
