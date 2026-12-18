@@ -186,6 +186,11 @@ pub(crate) fn urlencoded_value(
 }
 
 
+/// Read request text (a path segment or one query value) as a value of
+/// its declared type, through the public JSON decoder, so a `Decimal`,
+/// time or plain variant reads exactly as in a JSON body. A type that
+/// cannot be request text is refused here as the checker refuses it,
+/// never passed on as text where another type was declared.
 pub(crate) fn coerce_str_to_value(raw: &str, ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Result<Value, String> {
     corvid_vm::public_json::decode_request_text(raw, ty, types_by_id)
         .unwrap_or_else(|| Err(format!("`{}` cannot be read from request text", ty.display_name())))

@@ -90,7 +90,7 @@ layers describe each write, and they differ:
 At runtime every write needs the `reviewer` role: the Reviewer/Admin
 gradient exists only in the contract values the eval asserts, not in
 what serve checks (see the `@approval` lines in `src/main.cor` and
-`enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd.rs`).
+`enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`).
 
 ### What the Code Maintenance Agent does NOT do
 
@@ -230,7 +230,7 @@ such connector is declared today.
    Each requires a signed-in session; its body reaches an `approve`
    boundary, and serve answers `202` with an `approval_id` and a `poll`
    URL instead of running the tool (see the `ApprovalQueued` answer in
-   `crates/corvid-cli/src/serve_cmd.rs`).
+   `crates/corvid-cli/src/serve_cmd/reply.rs`).
 4. **Approve and write** (`POST /__approvals/<id>/approve`). A different
    signed-in person with the `reviewer` role decides; serve re-runs the
    request with the approval granted, which calls the `git_host`
@@ -307,7 +307,7 @@ curl -s -X POST http://127.0.0.1:8089/pull-requests/merge -o /dev/null -w '%{htt
 Expected: `ci.status` is `failed`, `severity` is `high`, `confidence` is
 0.87, `writes_gated` is `true`, `approval_count` is 2. A write route
 without a session answers `401` (see `enforce_route_policy` in
-`crates/corvid-cli/src/serve_cmd.rs`).
+`crates/corvid-cli/src/serve_cmd/caller.rs`).
 
 ### Run the typed eval suite
 
@@ -504,7 +504,7 @@ The app holds no CI credentials: no CI connector is declared.
 
 A failed handler answers with a fixed public sentence; the error text
 goes only to the server log (see `failure_response` in
-`crates/corvid-cli/src/serve_cmd.rs`). The app's types carry
+`crates/corvid-cli/src/serve_cmd/reply.rs`). The app's types carry
 fingerprints, not raw patches, comments or logs.
 
 ---
@@ -599,7 +599,7 @@ smoke test (§3).
   the client gets a fixed sentence.
 - **Request traces** — none. The app declares `traces: none`, so serve
   records no per-request trace (see `request_traces` in
-  `crates/corvid-cli/src/serve_cmd.rs`). To record them, declare
+  `crates/corvid-cli/src/serve_cmd/request_traces.rs`). To record them, declare
   `traces:` with a location and retention in `src/main.cor`.
 - **Approval audit** — every queue transition (`created`, `approved`,
   `denied`, `expired`, `commented`, `delegated`) is an audit row in
@@ -675,7 +675,7 @@ generated deploy files do not use it; see
 - `403` — CSRF token missing or wrong, or (on `/__approvals/<id>/...`)
   the reviewer lacks the `reviewer` role, is in another tenant, or is
   the requester (see `enforce_approval_reviewer` in
-  `crates/corvid-cli/src/serve_cmd.rs`).
+  `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`).
 - `202` with `approval_id` — queued, waiting for a reviewer.
 - `409 approval_already_decided` — decided already.
 - `409 no_pending_invocation` — serve has no request held for it: it
@@ -873,7 +873,7 @@ A reviewer must have a session, a CSRF token, the approval's required
 role (`reviewer` for all five routes), the `approvals.decide`
 permission (granted to `reviewer` by the `identity` block), the same
 tenant as the request, and must not be the requester (see
-`enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd.rs`).
+`enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`).
 Requester ≠ approver is enforced by serve, not only by audit.
 
 The `identity` block uses `first_login: open` with tenant
@@ -914,7 +914,7 @@ POST /__approvals/<id>/deny
 
 Approve re-runs the original request with the approval granted, and only
 then records the decision; a failed run leaves the approval `pending`
-(see `approve_approval` in `crates/corvid-cli/src/serve_cmd.rs`).
+(see `approve_approval` in `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`).
 
 Decide through these endpoints, not `corvid approvals approve`: the CLI
 changes the record but cannot run the held request, and serve then
@@ -924,7 +924,7 @@ answers `409` for it.
 (15 minutes for comment, patch and PR open; 10 minutes for merge and
 tag). Approving one past its expiry answers `410 approval_expired`, marks
 it expired and does not run its request; the caller sends the request
-again (see `refuse_before_running` in `crates/corvid-cli/src/serve_cmd.rs`,
+again (see `refuse_before_running` in `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`,
 tested in `crates/corvid-cli/tests/serve_actions.rs`).
 
 ### Reviewer checklist

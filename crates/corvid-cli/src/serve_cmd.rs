@@ -1087,15 +1087,14 @@ async fn shutdown_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
 }
 
-/// Resolve the durable serve data directory from `CORVID_SERVE_DATA_DIR`
-/// (slice 52f). Returns `None` for the in-memory default, or `Some(dir)`
-/// after creating the directory. An empty value is treated as unset.
 /// The approval queue `corvid serve` keeps in its data directory.
 /// `corvid approvals` opens this same file when no other is named.
 pub(crate) fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("approvals.sqlite")
 }
 
+/// Create and return the directory named by `CORVID_SERVE_DATA_DIR`.
+/// An unset or empty value keeps the server's data in memory.
 pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
     match std::env::var("CORVID_SERVE_DATA_DIR") {
         Ok(value) if !value.trim().is_empty() => {

@@ -51,11 +51,6 @@ pub(super) fn capture_pending_invocation_if_queued(
     }
 }
 
-/// Map a handler outcome to an HTTP response: 200 with HTML, JSON or SSE on success,
-/// 202 + `{"approval_id":"..."}` when an `approve` boundary queued
-/// (slice `E0-serve-5`), 403 when an `approve` boundary denied (kept
-/// for the case where a non-queue approver is wired in — defensive),
-/// 500 otherwise.
 /// How a handler's reply becomes public JSON: the encoder follows the
 /// handler's declared return type through the program's declarations.
 #[derive(Clone)]
@@ -98,6 +93,8 @@ pub(super) fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
     ReplyEncoding { ty, types: state.declared_types.clone() }
 }
 
+/// Turn the handler's result into the declared HTTP response, or
+/// report a queued approval, a denial or a failure to the caller.
 pub(super) fn finish(
     outcome: Result<Value, RunError>,
     response_kind: RouteResponseKind,

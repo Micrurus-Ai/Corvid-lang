@@ -775,7 +775,7 @@ operations, Sev-3 to operations.
 2. The write route answered `202`: that is correct — it queued an
    approval. Poll `GET /__approvals/<id>`.
 3. `403` on `POST /__approvals/<id>/approve` or `/deny`: the `error`
-   field names the reason (see crates/corvid-cli/src/serve_cmd.rs,
+   field names the reason (see crates/corvid-cli/src/serve_cmd/approval_endpoints.rs,
    `enforce_approval_reviewer`): the reviewer lacks the approval's
    required role (`reviewer`), lacks the `approvals.decide` permission, is
    in another tenant, is the requester, or failed CSRF.
@@ -1059,7 +1059,7 @@ approved-but-not-executed items. Archive the report.
 
 ### What the server checks on a decision
 
-(see crates/corvid-cli/src/serve_cmd.rs, `enforce_approval_reviewer`)
+(see crates/corvid-cli/src/serve_cmd/approval_endpoints.rs, `enforce_approval_reviewer`)
 
 - The approval exists (`404`) and is still pending (`409`).
 - A valid session (`401`), and CSRF double-submit on approve/deny.
@@ -1075,7 +1075,7 @@ shown as `last_handler_error`, and approving again retries it.
 **Expiry.** Approving an approval past its `expires_ms` answers `410
 approval_expired`, marks it expired and does not run its held request; the
 caller sends the request again (see `refuse_before_running` in
-crates/corvid-cli/src/serve_cmd.rs, tested in
+crates/corvid-cli/src/serve_cmd/approval_endpoints.rs, tested in
 crates/corvid-cli/tests/serve_actions.rs). `corvid approvals inspect`
 (below) shows the deadline.
 

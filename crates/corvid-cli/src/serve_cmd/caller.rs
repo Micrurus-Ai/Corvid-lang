@@ -10,15 +10,8 @@ use super::own_origin;
 use super::plain_answers::auth_error;
 use super::{epoch_ms, ServeState};
 
-/// Read request text (a path segment or one query value) as a value of
-/// its declared type, through the public JSON decoder, so a `Decimal`,
-/// time or plain variant reads exactly as in a JSON body. A type that
-/// cannot be request text is refused here as the checker refuses it,
-/// never passed on as text where another type was declared.
-/// The unauthenticated `actor` placeholder bound in a route body when
-/// the route carries a policy (slice 52a). Real session-derived actors
-/// land in slices 52e/52f; until then the fields are empty so a body
-/// that reads `actor.id` runs, and authorization is not yet enforced.
+/// An empty actor for a route or live query without a signed-in caller.
+/// A route that requires sign-in must pass the policy check first.
 pub(super) fn stub_actor_value() -> Value {
     let empty_list = Value::List(corvid_driver::ListValue::new(std::iter::empty::<Value>()));
     Value::Struct(corvid_driver::StructValue::new(
@@ -34,17 +27,15 @@ pub(super) fn stub_actor_value() -> Value {
     ))
 }
 
-/// Enforce a route's `requires` authorization policy before the handler
-/// runs (slice 52f). Returns the authenticated typed `actor` value on
-/// success, or a short-circuit `Response` (`401` unauthenticated, `403`
-/// unauthorized / CSRF failure). The actor is ALWAYS derived from the
-/// verified session — never from anything the request supplies.
+/// The verified caller and the actor value the handler receives.
 #[derive(Clone)]
 pub(super) struct EnforcedRouteActor {
     pub(super) actor: corvid_runtime::AuthActor,
     pub(super) value: Value,
 }
 
+/// Check the route's `requires` policy before running the handler.
+/// Return the actor from the verified session or the HTTP refusal.
 pub(super) fn enforce_route_policy(
     state: &ServeState,
     policy: &corvid_ir::IrRoutePolicy,
