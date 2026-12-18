@@ -4,7 +4,6 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::routing::MethodRouter;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -24,65 +23,21 @@ pub(super) struct PageScripts {
 
 impl PageScripts {
     pub(super) fn tag(name: &str, bytes: &[u8]) -> String {
-        let digest = STANDARD.encode(Sha256::digest(bytes));
-        format!(
-            r#"<script type="module" data-corvid-ui integrity="sha256-{digest}" src="/target/wasm/{name}"></script>"#
-        )
+        corvid_runtime::page_forms::script_tag(name, bytes)
     }
 
     pub(super) fn attach(&self, document: &mut String) {
         self.attach_handlers(document);
-        // The script fills a form's CSRF field: a form to an action, and a
-        // form to a route that changes something.
-        if !document.contains("data-corvid-action")
-            && !document.contains("data-corvid-form-region")
-            && !document.contains(corvid_types::action_input::ROUTE_FORM_MARK)
-        {
-            return;
-        }
-        if let (Some(tag), Some(end)) = (&self.action_forms, document.rfind("</body>")) {
-            document.insert_str(end, tag);
+        // The script fills a form's CSRF field. Which pages get it, and
+        // where, is the one rule a built server follows too.
+        if let Some(tag) = &self.action_forms {
+            corvid_runtime::page_forms::attach_forms_script(document, tag);
         }
     }
 
     fn attach_handlers(&self, document: &mut String) {
-        const ENTRY: &str =
-            r#"<script type="module" data-corvid-ui src="/target/wasm/events.js"></script>"#;
-        let Some(main) = document.strip_suffix("</main></body></html>") else {
-            return;
-        };
-        let Some(content) = main.strip_suffix(ENTRY) else {
-            return;
-        };
-        let tag = self
-            .quantity
-            .as_ref()
-            .filter(|_| is_quantity_page(content))
-            .or(self.events.as_ref());
-        if let Some(tag) = tag {
-            document.replace_range(content.len()..main.len(), tag);
-        }
+        corvid_runtime::page_scripts::attach_events_script(document, self.events.as_deref(), self.quantity.as_deref());
     }
-}
-
-/// Recognize the standard document footer and only the controls this smaller entrypoint binds.
-fn is_quantity_page(content: &str) -> bool {
-    if !content.contains("<div data-corvid-quantity-field>") {
-        return false;
-    }
-    let normalized = content.to_ascii_lowercase();
-    if normalized.contains("<script") || normalized.contains("<corvid-") {
-        return false;
-    }
-    normalized.split("data-").skip(1).all(|suffix| {
-        let name = suffix
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .next();
-        matches!(
-            name,
-            Some("corvid-quantity-field" | "corvid-quantity" | "corvid-list" | "corvid-key" | "corvid-move")
-        )
-    })
 }
 
 pub(super) fn browser_asset(

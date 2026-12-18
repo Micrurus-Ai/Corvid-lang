@@ -123,9 +123,7 @@ async fn a_try_catches_a_failing_query_on_the_interpreter_and_built() {
     }
 }
 
-/// Every ungrouped aggregate stage. A grouped stage answers a map, and
-/// native maps do not hold its keys in order yet; it is refused by name
-/// (`native_table_reads.rs`).
+/// Every ungrouped aggregate stage. The grouped ones are below.
 const AGGREGATES: &str = "agent shown(value: Option<Int>) -> String:\n    return match value:\n        Some(n) -> n.to_string()\n        None -> \"none\"\n\n\
 agent money(value: Option<Decimal>) -> String:\n    return match value:\n        Some(d) -> d.to_string()\n        None -> \"none\"\n\n\
 agent ids(keys: List<Int>) -> String:\n    out = \"\"\n    for k in keys:\n        out = out + k.to_string() + \",\"\n    return out\n\n\
@@ -153,6 +151,44 @@ async fn every_ungrouped_aggregate_is_the_same_on_the_interpreter_and_built() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (ir, path) = seeded(&native_db, dir.path(), AGGREGATES).await;
         assert_eq!(built_answer(&ir, &path, &label), AGGREGATED, "the built binary's answer on {label}");
+        native_db.finish().await;
+    }
+}
+
+/// The grouped stages over a `String` column, written out in the order the
+/// map holds its keys, so a map built in another order than the
+/// database's shows. A key native maps do not hold (`Bool`, `Int`) is
+/// refused by name (`native_table_reads.rs`).
+const GROUPED: &str = "agent counted(groups: Map<String, Int>) -> String:\n    out = \"\"\n    for title in groups.keys():\n        out = out + title + \"=\" + groups[title].unwrap_or(-1).to_string() + \",\"\n    return out\n\n\
+agent priced(groups: Map<String, Decimal>) -> String:\n    out = \"\"\n    for title in groups.keys():\n        out = out + title + \"=\" + groups[title].unwrap_or(0.00).to_string() + \",\"\n    return out\n\n\
+agent main() -> String:\n    every = counted(Book.all().count_by(fn (b) -> b.title))\n    \
+lent = counted(Book.where(fn (b) -> b.lent).count_by(fn (b) -> b.title))\n    \
+copies = counted(Book.all().sum_by(fn (b) -> b.title, fn (b) -> b.copies))\n    \
+prices = priced(Book.where(fn (b) -> b.copies > 0).sum_by(fn (b) -> b.title, fn (b) -> b.price))\n    \
+none = counted(Book.where(fn (b) -> b.copies > 100).count_by(fn (b) -> b.title))\n    \
+return every + \" | \" + lent + \" | \" + copies + \" | \" + prices + \" | \" + none\n";
+
+/// What both tiers give, the keys in the order the database gave them.
+const GROUPED_ANSWER: &str = "Beloved=1,Dune=1,Emma=1,Ulysses=1, | Beloved=1,Emma=1, | Beloved=1,Dune=3,Emma=0,Ulysses=7, | Beloved=8.25,Dune=9.99,Ulysses=15.00, |";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grouped_total_by_text_is_the_same_on_the_interpreter_and_built() {
+    let mut interpreted_answers = Vec::new();
+    for interpreter_db in TestDatabase::every_engine().await {
+        let label = interpreter_db.label();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (ir, _) = seeded(&interpreter_db, dir.path(), GROUPED).await;
+        let interpreted = run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("grouped totals on the interpreter");
+        let corvid_vm::Value::String(answer) = interpreted else { panic!("a text answer on {label}: {interpreted:?}") };
+        assert_eq!(answer.trim(), GROUPED_ANSWER, "the interpreter's answer on {label}");
+        interpreted_answers.push((label, answer.trim().to_string()));
+        interpreter_db.finish().await;
+    }
+    for (native_db, (label, interpreted)) in TestDatabase::every_engine().await.into_iter().zip(interpreted_answers) {
+        assert_eq!(native_db.label(), label, "the engines come in the same order");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (ir, path) = seeded(&native_db, dir.path(), GROUPED).await;
+        assert_eq!(built_answer(&ir, &path, &label), interpreted, "the built binary's answer on {label}");
         native_db.finish().await;
     }
 }

@@ -434,6 +434,19 @@ pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, t
     corvid_public_json::decode(answer, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
+/// [`decode_answer`] of a query's answer, whose outermost map, a grouped
+/// stage's, comes as `[key, value]` pairs in the database's order
+/// ([`corvid_public_json::decode_entries_in_order`]).
+///
+/// # Safety
+/// As for [`decode_answer`].
+pub(super) unsafe fn decode_query_answer(answer: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, JsonDecodeError> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::decode_entries_in_order(answer, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+}
+
 /// Plans live in the program's read-only data, so their address
 /// identifies them; each is parsed once.
 pub(super) unsafe fn cached_plan(plan: *const u8, plan_len: i64) -> Arc<DecodePlan> {

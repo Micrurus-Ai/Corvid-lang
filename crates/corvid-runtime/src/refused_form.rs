@@ -48,12 +48,35 @@ pub fn refused_fields(json: &J) -> Vec<(String, String)> {
     }
 }
 
+/// A label belongs to this record only. Keep the path in the response
+/// untouched so the browser can still link the sentence to its control.
+pub fn labelled_sentence(fields: &[corvid_ir::IrField], entry: &J) -> Option<String> {
+    use corvid_ast::Measured;
+    let path = entry["path"].as_str()?;
+    let field = fields.iter().find(|f| f.name == path)?;
+    let label = field.label.as_deref()?;
+    if let Some(rule) = &field.refinement {
+        if entry["rule"] == rule.describe() {
+            let measured = match field.ty {
+                Type::Int => Measured::Number,
+                Type::List(_) => Measured::Items,
+                _ => Measured::Characters,
+            };
+            if let Some(expected) = rule.in_words(measured) {
+                return Some(format!("{label} must be {expected}."));
+            }
+        }
+    }
+    let message = entry["message"].as_str()?;
+    Some(format!("{label}: {}", browser_answers::refused_field_sentence(message)))
+}
+
 /// The page that brings the form `posted` (form-encoded text) to the
 /// action `name` at `path` back, for the refusal `json`; `None` when
 /// there is no field to show it beside, the posted text does not read as
 /// a form, or the form cannot be drawn.
 pub fn refused_form_page(name: &str, path: &str, input: FormInput<'_>, posted: &str, json: &J, back: &str, types: &Types<'_>) -> Option<String> {
-    let refused = refused_fields(json);
+    let mut refused = refused_fields(json);
     if refused.is_empty() {
         return None;
     }
@@ -65,18 +88,26 @@ pub fn refused_form_page(name: &str, path: &str, input: FormInput<'_>, posted: &
                 Type::ImportedStruct(record) => &record.def_id,
                 _ => return None,
             };
-            types
-                .get(id)?
-                .fields
-                .iter()
-                .map(|field| FormField { name: &field.name, ty: &field.ty, rule: field.refinement.as_ref() })
-                .collect()
+            let declared = &types.get(id)?.fields;
+            if let Some(entries) = json["refused"].as_array() {
+                for (entry, (_, sentence)) in entries.iter().filter(|e| e["path"].is_string()).zip(&mut refused) {
+                    if let Some(words) = labelled_sentence(declared, entry) {
+                        *sentence = words;
+                    }
+                }
+            } else if let Some((field, sentence)) = refused.first_mut() {
+                // A calc supplies its own sentence, without the field's name.
+                if let Some(label) = declared.iter().find(|f| f.name == *field).and_then(|f| f.label.as_deref()) {
+                    *sentence = format!("{label}: {sentence}");
+                }
+            }
+            declared.iter().map(FormField::from).collect()
         }
-        FormInput::Parameters(params) => params.iter().map(|(name, ty)| FormField { name, ty, rule: None }).collect(),
+        FormInput::Parameters(params) => params.iter().map(|(name, ty)| FormField { name, label: None, ty, rule: None }).collect(),
     };
     let label = readable_label(name);
     let form = refused_action_form(path, &fields, &given, &refused, &label, types)?;
-    Some(browser_answers::refused_form_page(name, &form, &refused, back))
+    Some(browser_answers::refused_form_page(name, &form, &refused, back, &fields))
 }
 
 #[cfg(test)]

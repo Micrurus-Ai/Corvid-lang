@@ -130,6 +130,7 @@ impl<'a> Parser<'a> {
             ui: Vec::new(),
             refinement: None,
             upload: None,
+            label: None,
             json_key: None,
             span: name_span,
         });

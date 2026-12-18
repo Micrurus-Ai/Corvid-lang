@@ -189,7 +189,7 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
     let port = loop {
         match lines.next() {
             Some(Ok(line)) => {
-                if let Some(address) = line.strip_prefix("corvid serve: listening on http://") {
+                if let Some(address) = line.strip_prefix("corvid serve: listening on http://").or_else(|| line.strip_prefix("listening: http://")) {
                     break address.rsplit(':').next().and_then(|port| port.trim().parse().ok()).expect("a port in serve's address");
                 }
             }

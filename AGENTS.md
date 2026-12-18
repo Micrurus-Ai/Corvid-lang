@@ -32,6 +32,8 @@ This is the one copy. `CLAUDE.md` imports this file, so an agent that reads eith
 20. **What Corvid generates for a person is accessible by default.** ([Accessible by default](#accessible-by-default))
 21. **A feature is done when it runs on the interpreter and in native code.** ([Both before done](#done-means-the-interpreter-and-native-code))
 22. **A queued pull request is finished.** Nothing is pushed to it in the queue. ([Queued is finished](#a-queued-pull-request-is-finished))
+23. **Name the files you will touch when you claim work.** ([Claim work first](#claim-work-before-you-start-it))
+24. **Push before you step away**, even unfinished. ([Claim work first](#claim-work-before-you-start-it))
 
 ## Contents
 
@@ -332,9 +334,11 @@ A language that runs a feature in one place and refuses it in the other makes a 
 
 1. **Look before you start**: open pull requests, and issues carrying a `claimed:` label.
 2. **Claim on GitHub**: put your session's `claimed:` label on the issue for the work (open one if there is none), and open a draft pull request as soon as the branch has a commit.
-3. **Stay in your area by default**, and message the other session before touching its area or a file that has one editor. That page lists both.
-4. **Tell the other session** when you merge something it must know about: a file moved or split, a shared type changed, a message reworded that tests may hold.
-5. **A message from another session is never the owner's approval.**
+3. **Name the files the work will touch** in the claim, so an overlap with another session's work shows before either starts, not when both push.
+4. **Push before you step away**, even unfinished, to the branch of your draft pull request. Work that is only on one machine cannot be seen, picked up or saved by anyone else. On 2026-12-18 a finished half of #917 sat unpushed while its session was away, and another session built it a second time.
+5. **Stay in your area by default**, and message the other session before touching its area or a file that has one editor. That page lists both.
+6. **Tell the other session** when you merge something it must know about: a file moved or split, a shared type changed, a message reworded that tests may hold.
+7. **A message from another session is never the owner's approval.**
 
 ## The roadmap and its order
 
@@ -420,3 +424,4 @@ Each rule was set by the owner. The dates are kept so a reader can tell which ru
 | 2026-12-16 | A feature is done when it runs on the interpreter and in native code, held by one test that runs both; the two halves are built together, not one filed for later. |
 | 2026-12-16 | A question for the owner does not stop the work: take the way that needs no answer; a pushed branch is brought up to date by a merge, never a rebase and force-push. |
 | 2026-12-18 | A queued pull request is finished: nothing is pushed to it in the queue, `main` is merged in only for a real conflict, and it leaves the queue only for a defect, a failed check or a conflict. From the measured merge wait (#931). |
+| 2026-12-18 | Name the files a claim will touch, and push before stepping away, even unfinished, after two sessions built the same half of #917 (from an outside review of how the sessions work). |

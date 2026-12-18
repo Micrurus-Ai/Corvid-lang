@@ -78,9 +78,9 @@ pub(super) fn lower_table_op(
 }
 
 /// `Book.where(...).order_by(...).take(n)`: the query's rows, or its
-/// aggregate stage's value, through `corvid_table_query`. `nearest`, and a
-/// grouped stage over a `String` key, are refused before lowering, by name
-/// (`native_ability.rs`).
+/// aggregate stage's value, through `corvid_table_query`. `nearest` is
+/// refused before lowering, by name (`native_ability.rs`); a grouped
+/// stage's map is read in the database's order.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_table_query(
     builder: &mut FunctionBuilder,

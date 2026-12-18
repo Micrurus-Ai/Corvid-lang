@@ -182,7 +182,8 @@ fn build_native_entry(
             } else {
                 crate::native_ability::native_refusal(judged, tools_supplied)
             };
-            if let Err(reason) = refusal.map_err(|refusal| refusal.describe(judged, &source)) {
+            // The message says where, and the diagnostic points there.
+            if let Err((reason, place)) = refusal.map_err(|refusal| (refusal.describe(judged, &source), refusal.place_in(judged, &source))) {
                 return Ok(NativeBuildOutput {
                     source,
                     output_path: None,
@@ -190,7 +191,7 @@ fn build_native_entry(
                     checks_tables: false,
                     diagnostics: vec![Diagnostic {
                         origin: None,
-                        span: corvid_ast::Span::new(0, 0),
+                        span: place.unwrap_or(corvid_ast::Span::new(0, 0)),
                         message: format!("`{}` cannot be built as native code yet: {reason}", source_path.display()),
                         hint: Some(
                             "run it with `corvid run`, serve it with `corvid serve`, or package it with `corvid build --target web`".into(),
@@ -595,7 +596,30 @@ pub fn build_server_to_disk(
     let signs_in = !native.server_routes.is_empty() && crate::declared_identity(&native.source).is_some();
     // A program with routes and tables has its runner check the tables
     // before the server listens, as `corvid serve` does.
-    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in, native.checks_tables))?;
+    // The script that sends a page's forms, written from the program's
+    // contract as `corvid serve` writes it, so both send the same bytes.
+    let config = load_corvid_config_for(source_path);
+    let forms_script = match crate::compile_to_application_contract_with_config(&native.source, &source_path.display().to_string(), "", config.as_ref()) {
+        Ok(contract) => crate::forms_script::forms_script_for(&contract),
+        Err(diagnostics) => {
+            return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics });
+        }
+    };
+    // The form-controls script, as `corvid serve` chooses it: the default
+    // one, unless the program answers its address itself. A project's own
+    // compiled event scripts are not embedded yet, so such a project is
+    // refused by name, never sent the default script in their place.
+    let asset_dir = crate::wasm_output_dir_for(source_path);
+    let compiled_events: Vec<PathBuf> = ["events.js", "events.wasm"].iter().map(|name| asset_dir.join(name)).filter(|path| path.exists()).collect();
+    if !compiled_events.is_empty() {
+        let files = compiled_events.iter().map(|path| format!("`{}`", path.display())).collect::<Vec<_>>().join(" and ");
+        anyhow::bail!(
+            "this project has its own compiled event scripts ({files}), and a built server cannot send them yet; serve it with `corvid serve`, which sends them"
+        );
+    }
+    let answers_events = native.server_routes.iter().any(|route| route.method.eq_ignore_ascii_case("GET") && route.path == "/target/wasm/events.js");
+    let events_script = (!answers_events).then_some(crate::FORM_CONTROLS_JS);
+    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in, native.checks_tables, &forms_script, events_script))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

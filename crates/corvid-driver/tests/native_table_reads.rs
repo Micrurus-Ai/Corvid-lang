@@ -62,15 +62,16 @@ fn a_grounded_column_is_refused_by_name() {
 }
 
 #[test]
-fn a_query_and_its_aggregates_run_natively_and_a_text_keyed_group_is_refused_by_name() {
+fn a_query_and_its_aggregates_run_natively_and_a_group_whose_key_native_maps_hold_is_native() {
     let count = "agent main() -> Int:\n    return Note.all().count()\n";
     assert_eq!(ability(&notes("", "    text: String\n", count)), Ok(()));
     let rows = "agent main() -> Int:\n    return Note.where(fn (n) -> n.text == \"a\").order_by(fn (n) -> n.text).take(2).length()\n";
     assert_eq!(ability(&notes("", "    text: String\n", rows)), Ok(()));
     let grouped = "agent main() -> Map<String, Int>:\n    return Note.all().count_by(fn (n) -> n.text)\n";
-    let refused = ability(&notes("", "    text: String\n", grouped)).unwrap_err();
-    assert!(refused.contains("program asks table `Note` for `count_by`"), "{refused}");
-    assert!(refused.contains("a map keyed by `String` in the order the database gives its keys"), "{refused}");
+    assert_eq!(ability(&notes("", "    text: String\n", grouped)), Ok(()));
+    let by_truth = "agent main() -> Map<Bool, Int>:\n    return Note.all().count_by(fn (n) -> n.done)\n";
+    let refused = ability(&notes("", "    text: String\n    done: Bool\n", by_truth)).unwrap_err();
+    assert!(refused.contains("a `Map<Bool, Int>` has `Bool` keys, and a built program's map keys are"), "a key native maps do not hold is refused by name: {refused}");
 }
 
 

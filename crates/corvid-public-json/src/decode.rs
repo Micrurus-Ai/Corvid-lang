@@ -75,7 +75,7 @@ pub fn decode<B: ValueBuilder>(
     unknown_fields: UnknownFields,
     builder: &mut B,
 ) -> Result<B::Value, JsonDecodeError> {
-    Decoder { types_by_id, unknown_fields, builder, every: false }.decode(json, expected, &mut String::new())
+    Decoder { types_by_id, unknown_fields, builder, every: false, entries_in_order: false }.decode(json, expected, &mut String::new())
 }
 
 /// [`decode`], reading on past a refused field so that every refused
@@ -90,7 +90,25 @@ pub fn decode_every_refusal<B: ValueBuilder>(
     unknown_fields: UnknownFields,
     builder: &mut B,
 ) -> Result<B::Value, JsonDecodeError> {
-    Decoder { types_by_id, unknown_fields, builder, every: true }.decode(json, expected, &mut String::new())
+    Decoder { types_by_id, unknown_fields, builder, every: true, entries_in_order: false }.decode(json, expected, &mut String::new())
+}
+
+/// [`decode`] of an answer whose outermost value, when it is a map, comes
+/// as `[key, value]` pairs in the order they were given, whatever its key
+/// type: what a table's grouped stage answers (`count_by`, `sum_by`,
+/// `by_key`), in the order the database gave its keys. A map keyed by
+/// `String` is otherwise a JSON object, which `serde_json` here does not
+/// keep in order. Only the outermost map reads pairs; a map inside it keeps
+/// its public form, so nothing a person or a program sends is read
+/// differently.
+pub fn decode_entries_in_order<B: ValueBuilder>(
+    json: &J,
+    expected: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+    unknown_fields: UnknownFields,
+    builder: &mut B,
+) -> Result<B::Value, JsonDecodeError> {
+    Decoder { types_by_id, unknown_fields, builder, every: false, entries_in_order: true }.decode(json, expected, &mut String::new())
 }
 
 /// Decode JSON `text` into a value of type `expected`: the
@@ -113,6 +131,9 @@ struct Decoder<'a, B: ValueBuilder> {
     builder: &'a mut B,
     /// Read on past a refused field ([`decode_every_refusal`]).
     every: bool,
+    /// The outermost map is `[key, value]` pairs, in order
+    /// ([`decode_entries_in_order`]).
+    entries_in_order: bool,
 }
 
 /// Refusals gathered while reading a record, the first first.
@@ -333,7 +354,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     }
                 }
             }
-            (_, J::Array(pairs)) if !matches!(key, Type::String) => {
+            (_, J::Array(pairs)) if !matches!(key, Type::String) || (self.entries_in_order && path.is_empty()) => {
                 for (index, pair) in pairs.iter().enumerate() {
                     if refused.full() {
                         break;

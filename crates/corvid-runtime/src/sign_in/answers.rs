@@ -60,6 +60,9 @@ pub enum SignInBody {
     Text(std::borrow::Cow<'static, str>),
     /// Sent as `application/json`.
     Json(serde_json::Value),
+    /// A page, sent as `text/html`: one that moves the browser on, answered
+    /// with `303` and where to, the page still its body.
+    Html(String),
 }
 
 impl SignInAnswer {

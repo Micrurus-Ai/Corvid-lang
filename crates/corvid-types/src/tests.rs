@@ -8931,6 +8931,15 @@ agent open_demo(path: String) -> DbHandle:
     assert_eq!(Type::DbHandle.display_name(), "DbHandle");
 }
 
+#[test]
+fn a_field_label_must_have_words_and_does_not_replace_the_key() {
+    let blank = check("type Expense:\n    note: String shown as \"  \"\n");
+    assert_eq!(blank.errors.len(), 1);
+    assert!(blank.errors[0].kind.message().contains("leave out `shown as`"));
+    let same = check("type Expense:\n    note: String shown as \"Amount\"\n    amount: Int shown as \"Amount\"\n");
+    assert!(same.errors.is_empty(), "{:?}", same.errors);
+}
+
 /// B01: two fields may not share a JSON key, whether it comes from a
 /// field's `@json(key:)` or the type's `@json(case:)`, and a key is never
 /// empty.
