@@ -27,9 +27,7 @@ pub(crate) fn decoded_calc_rule(ir: &IrFile) -> Option<(String, String)> {
         decoded.extend(agent.params.iter().map(|param| param.ty.clone()));
         corvid_ir::for_each_agent_expr(agent, &mut |expr| {
             match &expr.kind {
-                IrExprKind::BuiltinMethod { kind: BuiltinMethodKind::JsonDecode | BuiltinMethodKind::JsonDecodeStrict, .. } => {
-                    decoded.push(expr.ty.clone());
-                }
+                IrExprKind::BuiltinMethod { kind: BuiltinMethodKind::JsonDecode | BuiltinMethodKind::JsonDecodeStrict, .. } => {}
                 // A table's rows are decoded from what the database holds.
                 IrExprKind::TableOp { table, .. } | IrExprKind::TableQuery { table, .. } => decoded.push(Type::Struct(table.def_id)),
                 _ => {}
