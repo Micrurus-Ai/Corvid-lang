@@ -78,6 +78,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                 key_id,
                 service_actor,
                 tenant,
+                input,
                 raw_key,
                 scope_fingerprint,
                 display_name,
@@ -88,7 +89,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                     key_id,
                     service_actor_id: service_actor,
                     tenant_id: tenant,
-                    raw_key,
+                    raw_key: input.read("--raw-key", raw_key)?,
                     scope_fingerprint,
                     display_name,
                     expires_at_ms: expires_at_ms.unwrap_or(u64::MAX),
@@ -102,7 +103,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                         "key_hash_prefix": out.key_hash_prefix,
                         "scope_fingerprint": out.scope_fingerprint,
                         "expires_at_ms": out.expires_at_ms,
-                        "raw_key": out.raw_key,
+                        "raw_key": null,
                     }))?
                 );
                 Ok(0)
@@ -127,6 +128,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                 service_actor,
                 tenant,
                 new_key_id,
+                input,
                 new_raw_key,
                 expires_at_ms,
             } => {
@@ -136,7 +138,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                     service_actor_id: service_actor,
                     tenant_id: tenant,
                     new_key_id,
-                    new_raw_key,
+                    new_raw_key: input.read("--new-raw-key", new_raw_key)?,
                     expires_at_ms: expires_at_ms.unwrap_or(u64::MAX),
                 })?;
                 println!(
@@ -144,7 +146,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                     serde_json::to_string_pretty(&serde_json::json!({
                         "revoked_key_id": out.revoked_key_id,
                         "new_key_id": out.new_key_id,
-                        "raw_key": out.raw_key,
+                        "raw_key": null,
                         "scope_fingerprint": out.scope_fingerprint,
                         "expires_at_ms": out.expires_at_ms,
                     }))?

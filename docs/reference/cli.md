@@ -199,9 +199,9 @@ corvid auth actors                       # who has signed in, with their roles
 corvid auth grant reviewer --to <actor>  # give an actor a role the program declares
 corvid auth revoke reviewer --from <actor>
 corvid auth invite <email> --role reviewer --expires-in 7d   # for `first_login: invited`
-corvid auth keys issue --key-id <id> --service-actor <actor> --tenant <t> --raw-key <key>   # API keys for service actors
+corvid auth keys issue --key-id <id> --service-actor <actor> --tenant <t> --key-file <path>   # API keys for service actors
 corvid auth keys revoke --key-id <id>
-corvid auth keys rotate --key-id <id> --service-actor <actor> --tenant <t> --new-key-id <id> --new-raw-key <key>
+corvid auth keys rotate --key-id <id> --service-actor <actor> --tenant <t> --new-key-id <id> --key-file <path>
 corvid auth migrate
 corvid approvals queue --tenant <t> [--status pending]
 corvid approvals inspect <id> --tenant <t>
@@ -307,7 +307,7 @@ Use regular files directly inside `assets/` with lowercase extensions `.png`, `.
 
 ```sh
 corvid package metadata <file> --name <n> --version <v>
-corvid package publish <file> --name <@scope/name> --version <v> --out <registry-dir> --url-base <url> --key <hex-seed>
+corvid package publish <file> --name <@scope/name> --version <v> --out <registry-dir> --url-base <url> --key-file <path>
 corvid import-summary <file>
 ```
 
