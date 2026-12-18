@@ -231,8 +231,8 @@ impl<'a> Checker<'a> {
         };
         // An imported sentence-transformers folder says its own length
         // (embeddings E5).
-        if let Some(crate::LoadedModel::Embedder(encoder)) = self.models.and_then(|models| models.get(&model.name)) {
-            return Type::Embedding(local_embedding(&model.name, encoder));
+        if let Some(crate::model_table::ModelDeclaration::Embedder { dimension, sha256 }) = self.models.and_then(|models| models.declaration(&model.name)) {
+            return Type::Embedding(local_embedding(&model.name, dimension, &sha256));
         }
         let declared = match self.bindings.get(&model.span) {
             Some(corvid_resolve::Binding::Decl(id)) => self.models_by_id.get(id).copied(),
@@ -262,8 +262,8 @@ impl<'a> Checker<'a> {
         // A model folder the module imports: the driver opens every module's
         // folders before checking, so its type is the folder's, the same
         // identity the module itself sees.
-        if let Some(crate::LoadedModel::Embedder(encoder)) = self.models.and_then(|models| models.imported_by(&module.path, &model.name)) {
-            return Type::Embedding(local_embedding(&model.name, encoder));
+        if let Some(crate::model_table::ModelDeclaration::Embedder { dimension, sha256 }) = self.models.and_then(|models| models.imported_by(&module.path, &model.name)).map(crate::model_table::ModelDeclaration::from) {
+            return Type::Embedding(local_embedding(&model.name, dimension, &sha256));
         }
         // A folder that did not open (its error is reported with the
         // module) gets an identity of its own, so its vectors are kept from
@@ -278,18 +278,18 @@ impl<'a> Checker<'a> {
     /// `detector.Outputs`, the record a call of a model with several
     /// outputs returns (Native model inference N6), from the same function
     /// that types the call. A model names no other type.
-    fn model_type_ref(&mut self, model: &str, loaded: crate::LoadedModel, name: &str, span: corvid_ast::Span) -> Type {
+    fn model_type_ref(&mut self, model: &str, loaded: crate::model_table::ModelDeclaration, name: &str, span: corvid_ast::Span) -> Type {
         let refuse = |checker: &mut Self, reason: String| {
             checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
             Type::Unknown
         };
-        let crate::LoadedModel::Tensors(file) = loaded else {
+        let crate::model_table::ModelDeclaration::Tensors { signature, sha256 } = loaded else {
             return refuse(self, format!("only a model called with tensors has `{model}.{}`", crate::ModelOutputs::NAME));
         };
         if name != crate::ModelOutputs::NAME {
             return refuse(self, format!("a model names one type, `{model}.{}`, not `{model}.{name}`", crate::ModelOutputs::NAME));
         }
-        match super::model_call::model_result_type(model, &file, self.model_output_names(model)) {
+        match super::model_call::model_result_type(model, &signature, &sha256, self.model_output_names(model)) {
             Ok(outputs @ Type::ModelOutputs(_)) => outputs,
             Ok(tensor) => refuse(
                 self,
@@ -305,8 +305,8 @@ impl<'a> Checker<'a> {
         name: &str,
         span: corvid_ast::Span,
     ) -> Type {
-        if let Some(loaded) = self.models.and_then(|models| models.get(alias)) {
-            return self.model_type_ref(alias, loaded.clone(), name, span);
+        if let Some(loaded) = self.models.and_then(|models| models.declaration(alias)) {
+            return self.model_type_ref(alias, loaded, name, span);
         }
         let Some(modules) = self.module_resolution else {
             self.errors.push(TypeError::new(
@@ -665,10 +665,10 @@ fn declared_embedding(declared: &corvid_ast::ModelDecl) -> Option<crate::Embeddi
 
 /// An imported sentence-transformers folder's embedding type: its length
 /// and the identity its vectors carry, the folder's files' SHA-256.
-pub(super) fn local_embedding(name: &str, encoder: &corvid_models::SentenceEncoder) -> crate::EmbeddingOf {
+pub(super) fn local_embedding(name: &str, dimension: u32, sha256: &str) -> crate::EmbeddingOf {
     crate::EmbeddingOf {
         model: name.to_string(),
-        dimension: encoder.dimension(),
-        identity: corvid_models::embedding_model_identity(corvid_models::LOCAL_EMBEDDING_PROVIDER, &encoder.identity().sha256),
+        dimension,
+        identity: corvid_models::embedding_model_identity(corvid_models::LOCAL_EMBEDDING_PROVIDER, sha256),
     }
 }

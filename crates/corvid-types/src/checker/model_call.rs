@@ -4,18 +4,18 @@
 
 use super::Checker;
 use crate::errors::{TypeError, TypeErrorKind};
-use crate::model_table::LoadedModel;
+use crate::model_table::ModelDeclaration;
 use crate::types::Type;
 use corvid_ast::{Expr, Span};
 use corvid_models::Dim;
 use std::collections::HashMap;
 
 impl<'a> Checker<'a> {
-    pub(super) fn check_model_call(&mut self, model: &str, loaded: LoadedModel, args: &[Expr], span: Span) -> Type {
+    pub(super) fn check_model_call(&mut self, model: &str, loaded: ModelDeclaration, args: &[Expr], span: Span) -> Type {
         let mismatch = |problem: String| TypeErrorKind::ModelCallMismatch { model: model.to_string(), problem };
-        let file = match loaded {
-            LoadedModel::Tensors(file) => file,
-            LoadedModel::Language(_) => {
+        let (signature, sha256) = match loaded {
+            ModelDeclaration::Tensors { signature, sha256 } => (signature, sha256),
+            ModelDeclaration::Language => {
                 for arg in args {
                     let _ = self.check_expr(arg);
                 }
@@ -28,7 +28,7 @@ impl<'a> Checker<'a> {
                 ));
                 return Type::Unknown;
             }
-            LoadedModel::Speech(_) => {
+            ModelDeclaration::Speech => {
                 for arg in args {
                     let _ = self.check_expr(arg);
                 }
@@ -41,7 +41,7 @@ impl<'a> Checker<'a> {
                 ));
                 return Type::Unknown;
             }
-            LoadedModel::Tokenizer(_) => {
+            ModelDeclaration::Tokenizer => {
                 for arg in args {
                     let _ = self.check_expr(arg);
                 }
@@ -54,7 +54,7 @@ impl<'a> Checker<'a> {
                 ));
                 return Type::Unknown;
             }
-            LoadedModel::Reranker(_) => {
+            ModelDeclaration::Reranker => {
                 for arg in args {
                     let _ = self.check_expr(arg);
                 }
@@ -67,7 +67,7 @@ impl<'a> Checker<'a> {
                 ));
                 return Type::Unknown;
             }
-            LoadedModel::Embedder(_) => {
+            ModelDeclaration::Embedder { .. } => {
                 for arg in args {
                     let _ = self.check_expr(arg);
                 }
@@ -78,9 +78,8 @@ impl<'a> Checker<'a> {
                 return Type::Unknown;
             }
         };
-        let signature = file.signature().clone();
         let arg_types: Vec<(Type, Span)> = args.iter().map(|arg| (self.check_expr(arg), arg.span())).collect();
-        let result = match model_result_type(model, &file, self.model_output_names(model)) {
+        let result = match model_result_type(model, &signature, &sha256, self.model_output_names(model)) {
             Ok(result) => result,
             Err(reason) => {
                 self.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
@@ -161,14 +160,14 @@ impl<'a> Checker<'a> {
     pub(super) fn check_model_member_call(
         &mut self,
         model: &str,
-        loaded: LoadedModel,
+        loaded: ModelDeclaration,
         member: &corvid_ast::Ident,
         args: &[Expr],
         span: Span,
     ) -> Type {
         // A reranker's text function is typed from its items, so its
         // arguments are checked in its own order.
-        if matches!(loaded, LoadedModel::Reranker(_)) {
+        if matches!(loaded, ModelDeclaration::Reranker) {
             return self.check_rerank(model, member, args, span);
         }
         let arg_types: Vec<(Type, Span)> = args.iter().map(|arg| (self.check_expr(arg), arg.span())).collect();
@@ -177,22 +176,22 @@ impl<'a> Checker<'a> {
             Type::Unknown
         };
         match loaded {
-            LoadedModel::Tensors(_) => {
+            ModelDeclaration::Tensors { .. } => {
                 return refuse(self, format!("a model has no `{}`; it is called with its inputs, as `{model}(...)`", member.name));
             }
-            LoadedModel::Language(_) => {
+            ModelDeclaration::Language => {
                 return refuse(
                     self,
                     format!("a language model has no `{}`; it answers prompts routed to it, as `route: _ -> {model}`", member.name),
                 );
             }
-            LoadedModel::Speech(_) => return self.check_transcribe(model, member, &arg_types, span),
-            LoadedModel::Reranker(_) => unreachable!("checked above"),
-            LoadedModel::Embedder(encoder) => {
+            ModelDeclaration::Speech => return self.check_transcribe(model, member, &arg_types, span),
+            ModelDeclaration::Reranker => unreachable!("checked above"),
+            ModelDeclaration::Embedder { dimension, sha256 } => {
                 if member.name != "embed" {
                     return refuse(self, format!("an embedding model has no `{}`; it has `embed(text)`", member.name));
                 }
-                let embedding = Type::Embedding(super::types::local_embedding(model, &encoder));
+                let embedding = Type::Embedding(super::types::local_embedding(model, dimension, &sha256));
                 let [(given, arg_span)] = arg_types.as_slice() else {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::ArityMismatch { callee: format!("{model}.embed"), expected: 1, got: arg_types.len() },
@@ -208,7 +207,7 @@ impl<'a> Checker<'a> {
                 }
                 return embedding;
             }
-            LoadedModel::Tokenizer(_) => {}
+            ModelDeclaration::Tokenizer => {}
         }
         let Some(operation) = corvid_models::TokenizerOperation::named(&member.name) else {
             return refuse(
@@ -359,11 +358,12 @@ impl<'a> Checker<'a> {
 /// be a field and that no line names is refused by name, never renamed.
 pub(crate) fn model_result_type(
     model: &str,
-    file: &corvid_models::ModelFile,
+    signature: &corvid_models::ModelSignature,
+    sha256: &str,
     names: &[corvid_ast::ModelOutputName],
 ) -> Result<Type, String> {
     let tensor = |output: &corvid_models::TensorSpec| Type::Tensor { element: output.element, shape: output.shape.clone() };
-    match file.signature().outputs.as_slice() {
+    match signature.outputs.as_slice() {
         [] => Err("its file declares no outputs".to_string()),
         [output] => Ok(tensor(output)),
         outputs => {
@@ -384,7 +384,7 @@ pub(crate) fn model_result_type(
                 }
                 fields.push((field, tensor(output)));
             }
-            Ok(Type::ModelOutputs(crate::ModelOutputs { model: model.to_string(), sha256: file.identity().sha256.clone(), fields }))
+            Ok(Type::ModelOutputs(crate::ModelOutputs { model: model.to_string(), sha256: sha256.to_owned(), fields }))
         }
     }
 }
@@ -423,12 +423,12 @@ impl<'a> Checker<'a> {
             let refuse = |checker: &mut Self, reason: String, span: Span| {
                 checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
             };
-            let Some(loaded) = self.models.and_then(|models| models.get(model)).cloned() else { continue };
-            let LoadedModel::Tensors(opened) = loaded else {
+            let Some(loaded) = self.models.and_then(|models| models.declaration(model)) else { continue };
+            let ModelDeclaration::Tensors { signature, .. } = loaded else {
                 refuse(self, "only a model called with tensors has outputs to name; remove the `output` lines".to_string(), import.model_outputs[0].span);
                 continue;
             };
-            let outputs: Vec<String> = opened.signature().outputs.iter().map(|output| output.name.clone()).collect();
+            let outputs: Vec<String> = signature.outputs.iter().map(|output| output.name.clone()).collect();
             if outputs.len() == 1 {
                 refuse(
                     self,
