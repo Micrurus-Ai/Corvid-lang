@@ -484,7 +484,7 @@ pub fn read(server: &impl DecisionServer, auth: &crate::SessionAuthRuntime, call
     let own = match server.queue().get(id) {
         Ok(Some(record)) if record.tenant_id == caller.tenant_id && record.requester_actor_id == caller.id => Some(record),
         Ok(_) => None,
-        Err(error) => return (None, store_failure(server, &format!("GET {route}"), "approval_queue_get_failed", &error, serde_json::json!({}))),
+        Err(error) => return (None, read_failed(&error)),
     };
     let summary = format!("permission:{} or the requester", crate::approval_reviewer::APPROVALS_DECIDE_PERMISSION);
     auth.record_authorization_decision_or_say_why(&route, Some(&caller.id), Some(&caller.tenant_id), &summary, own.is_some(), trace);
@@ -494,8 +494,16 @@ pub fn read(server: &impl DecisionServer, auth: &crate::SessionAuthRuntime, call
     };
     match server.queue().whether_it_ran(&record) {
         Ok(ran) => (Some(Reader::Requester), Answer::new(200, requester_view(server, &record, ran))),
-        Err(error) => (None, store_failure(server, &format!("GET {route}"), "approval_queue_get_failed", &error, serde_json::json!({}))),
+        Err(error) => (None, read_failed(&error)),
     }
+}
+
+/// The answer when the store fails while one approval is read: its code
+/// and the store's own words, as `corvid serve` has always answered it.
+/// Every other approval answer gives a fixed sentence and logs the cause;
+/// this one is filed to do the same.
+fn read_failed(error: &dyn std::fmt::Display) -> Answer {
+    Answer::new(500, serde_json::json!({ "error": "approval_queue_get_failed", "detail": error.to_string() }))
 }
 
 /// What the person who made `record`'s request reads of it: which request,

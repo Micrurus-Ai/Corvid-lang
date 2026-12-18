@@ -14,7 +14,7 @@ Moved into the runtime on the way, so both servers have one copy:
 - the check that the requester may still make the request (`route_policy::authorize_stored_actor`);
 - who may read one approval (`approval_decisions::read`).
 
-**Made stronger.** Reading one approval answered a store failure with the store's own error text, which can name files. It now gives the fixed sentence and logs the cause, as every other approval answer already did.
+**Found and filed.** Reading one approval answers a store failure with the store's own error text, which can name files. Every other approval answer gives a fixed sentence. Changing it changes an answer `corvid serve` gives, which this work must not, so it is filed on the backend roadmap and kept as it was, on both servers.
 
 **Narrowed, refused by name.** A person's browser asking a built server for the reviewer's page, or deciding from it, is answered `501 page_answers_not_built`. The pages are drawn in `corvid serve` for now. Filed at the front of the native-callers item on the backend roadmap. A route that answers a stream behind `@approval` is refused at build, as before.
 
