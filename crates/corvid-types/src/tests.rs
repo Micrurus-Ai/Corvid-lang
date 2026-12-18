@@ -7924,13 +7924,10 @@ agent f(x: p.DoesNotExist) -> Bool:
 }
 
 #[test]
-fn qualified_type_ref_emits_not_yet_resolved_error() {
-    // `policy.Receipt` parses cleanly as a `TypeRef::Qualified`,
-    // but the cross-file resolver hasn't shipped yet. The checker
-    // emits a typed `CorvidImportNotYetResolved` so users see
-    // precise feedback rather than a downstream "unknown type"
-    // cascade. Once `lang-cor-imports-basic-resolve` lands, this
-    // test flips to an "import resolves cleanly" test.
+fn a_qualified_type_checked_without_its_imports_says_they_were_not_loaded() {
+    // `policy.Receipt` names a type in an imported module. The checker
+    // called on the file alone has no modules to look it up in, and says
+    // so, never that imports are not implemented: the driver reads them.
     let src = r#"
 import "./default_policy" as policy
 
@@ -7945,15 +7942,18 @@ agent uses_qualified(r: policy.Receipt) -> String:
     let err = checked
         .errors
         .iter()
-        .find(|e| matches!(e.kind, TypeErrorKind::CorvidImportNotYetResolved { .. }))
-        .expect("expected CorvidImportNotYetResolved error");
+        .find(|e| matches!(e.kind, TypeErrorKind::ImportsNotLoaded { .. }))
+        .expect("expected ImportsNotLoaded error");
     match &err.kind {
-        TypeErrorKind::CorvidImportNotYetResolved { alias, name } => {
+        TypeErrorKind::ImportsNotLoaded { alias, name } => {
             assert_eq!(alias, "policy");
             assert_eq!(name, "Receipt");
         }
         other => panic!("unexpected: {other:?}"),
     }
+    let message = err.kind.message();
+    assert!(!message.contains("not yet implemented"), "{message}");
+    assert!(message.contains("without the modules it imports"), "{message}");
 }
 
 // ---------------------------------------------------------------
