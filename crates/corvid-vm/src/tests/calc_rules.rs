@@ -146,3 +146,32 @@ fn a_rule_and_the_decoder_name_a_field_alike() {
     let by_rule = decoded(&ir, "Basket", json!({"lines": [good, {"sku": "SKU-123456", "pairs": 3}], "gift": null})).unwrap_err();
     assert_eq!(by_decoder.path, by_rule.every[0].path);
 }
+
+/// Native code walks a decoded value by its type
+/// (`corvid_public_json::for_each_calc_field`); the interpreter walks its
+/// values without their types. The two must find the same fields at the
+/// same places in the same order: here every rule refuses, so the
+/// interpreter reports every field it found.
+#[test]
+fn the_shared_walk_finds_the_fields_the_interpreter_finds() {
+    let ir = ir_of(&format!(
+        "{SHOP}\ntype Depot:\n    baskets: Map<String, Basket>\n    by_count: Map<Int, Line>\n    last: Result<Line, Line>\n    shipped: List<Shipment>\n"
+    ));
+    let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let depot = corvid_types::Type::Struct(ir.types.iter().find(|ty| ty.name == "Depot").unwrap().id);
+    let bad = json!({"sku": "no", "pairs": 1});
+    let sent = json!({
+        "baskets": {"front": {"lines": [bad.clone(), bad.clone()], "gift": bad.clone()}, "odd key": {"lines": [], "gift": null}},
+        "by_count": [[2, bad.clone()]],
+        "last": {"err": bad.clone()},
+        "shipped": [{"variant": "Boxed", "fields": ["no", 1]}, {"variant": "Loose", "fields": []}],
+    });
+    let value = corvid_public_json::leaving_calc_rules_to_the_caller(|| {
+        crate::public_json::decode_public_json(&sent, &depot, &types, corvid_public_json::UnknownFields::Reject)
+    })
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let by_interpreter: Vec<String> = hold_decoded_every(&ir, &empty_runtime(), &value, "depot").unwrap().into_iter().map(|one| one.path).collect();
+    let shared = crate::public_json::calc_field_places(&value, &depot, &types, "depot").unwrap();
+    assert_eq!(shared, by_interpreter);
+    assert_eq!(by_interpreter.len(), 11, "{by_interpreter:#?}");
+}
