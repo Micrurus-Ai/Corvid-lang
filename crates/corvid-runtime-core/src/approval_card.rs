@@ -32,13 +32,25 @@ pub struct ApprovalCard {
     pub diff_preview: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalRisk {
+    NotDeclared,
+    Declared(String),
+    // Earlier serialized cards carried a guess. Never present it as a declaration.
     Review,
     MoneyMovement,
     ExternalSideEffect,
     Irreversible,
+}
+
+impl ApprovalRisk {
+    fn description(&self) -> &str {
+        match self {
+            Self::Declared(risk) => risk,
+            _ => "not declared",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,13 +75,12 @@ impl ApprovalCard {
             })
             .collect::<Vec<_>>();
         let title = humanize_label(&req.label);
-        let risk = infer_risk(&req.label, &req.args);
         Self {
             label: req.label.clone(),
             title: title.clone(),
-            risk,
+            risk: ApprovalRisk::NotDeclared,
             context: build_context(&req.label, &arguments),
-            diff_preview: Some(build_diff_preview(&title, risk, &arguments)),
+            diff_preview: Some(build_diff_preview(&title, &arguments)),
             arguments,
         }
     }
@@ -79,7 +90,7 @@ impl ApprovalCard {
         out.push_str("corvid approval card\n");
         out.push_str(&format!("  action: {}\n", self.title));
         out.push_str(&format!("  label: {}\n", self.label));
-        out.push_str(&format!("  risk: {:?}\n", self.risk));
+        out.push_str(&format!("  risk: {}\n", self.risk.description().escape_debug()));
         for arg in &self.arguments {
             let suffix = if arg.redacted { " (redacted)" } else { "" };
             out.push_str(&format!(
@@ -122,8 +133,8 @@ impl ApprovalCard {
             escape_html(&self.label)
         ));
         out.push_str(&format!(
-            "<p class=\"meta\"><strong>Risk:</strong> {:?}</p>\n",
-            self.risk
+            "<p class=\"meta\"><strong>Risk:</strong> {}</p>\n",
+            escape_html(self.risk.description())
         ));
         out.push_str("<h2>Context</h2><ul>\n");
         for line in &self.context {
@@ -191,15 +202,11 @@ fn build_context(label: &str, args: &[ApprovalCardArgument]) -> Vec<String> {
 
 fn build_diff_preview(
     title: &str,
-    risk: ApprovalRisk,
     args: &[ApprovalCardArgument],
 ) -> String {
     let mut out = String::new();
     out.push_str("    before: protected action is blocked\n");
-    out.push_str(&format!(
-        "    after: `{title}` may proceed as {}\n",
-        risk_preview_label(risk)
-    ));
+    out.push_str(&format!("    after: `{title}` may proceed\n"));
     if args.is_empty() {
         out.push_str("    arguments: <none>");
     } else {
@@ -218,15 +225,6 @@ fn build_diff_preview(
     out
 }
 
-fn risk_preview_label(risk: ApprovalRisk) -> &'static str {
-    match risk {
-        ApprovalRisk::Review => "a reviewed operation",
-        ApprovalRisk::MoneyMovement => "a money-moving operation",
-        ApprovalRisk::ExternalSideEffect => "an external side effect",
-        ApprovalRisk::Irreversible => "an irreversible operation",
-    }
-}
-
 fn humanize_label(label: &str) -> String {
     let mut out = String::new();
     for (index, ch) in label.chars().enumerate() {
@@ -240,25 +238,6 @@ fn humanize_label(label: &str) -> String {
         }
     }
     out.replace(['_', '-'], " ")
-}
-
-fn infer_risk(label: &str, args: &[serde_json::Value]) -> ApprovalRisk {
-    let lower = label.to_ascii_lowercase();
-    if lower.contains("delete") || lower.contains("irreversible") || lower.contains("void") {
-        ApprovalRisk::Irreversible
-    } else if lower.contains("refund")
-        || lower.contains("charge")
-        || lower.contains("payment")
-        || args
-            .iter()
-            .any(|value| value.as_f64().is_some_and(|n| n.abs() >= 100.0))
-    {
-        ApprovalRisk::MoneyMovement
-    } else if lower.contains("send") || lower.contains("external") || lower.contains("email") {
-        ApprovalRisk::ExternalSideEffect
-    } else {
-        ApprovalRisk::Review
-    }
 }
 
 fn json_type_name(value: &serde_json::Value) -> &'static str {

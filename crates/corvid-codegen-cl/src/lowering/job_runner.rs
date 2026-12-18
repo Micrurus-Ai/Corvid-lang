@@ -222,13 +222,11 @@ fn emit_job_run(
     func_id: FuncId,
 ) -> Result<(), CodegenError> {
     let mut args = Vec::with_capacity(agent.params.len());
-    let mut refcounted = Vec::with_capacity(agent.params.len());
     for (index, param) in agent.params.iter().enumerate() {
         args.push(emit_job_argument(builder, module, runtime, index, &param.ty, param.span)?);
-        refcounted.push(is_refcounted_type(&param.ty));
     }
 
-    let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, &refcounted, true)?;
+    let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, true)?;
     let succeeded = module.declare_func_in_func(runtime.job_succeeded, builder.func);
     match result {
         Some(value) => {

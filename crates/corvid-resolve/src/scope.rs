@@ -233,6 +233,34 @@ pub enum DeclKind {
     Database,
 }
 
+impl DeclKind {
+    /// The word a message uses for this kind of declaration ("`get_order`
+    /// is a tool, not a prompt"). The one copy: diagnostics and package
+    /// pages both read it.
+    pub fn label(self) -> &'static str {
+        match self {
+            DeclKind::Import => "import",
+            DeclKind::Variant => "sum-type variant",
+            DeclKind::ImportedUse => "imported use",
+            DeclKind::Type => "type",
+            DeclKind::Store => "store",
+            DeclKind::Tool => "tool",
+            DeclKind::Prompt => "prompt",
+            DeclKind::Agent => "agent",
+            DeclKind::Fn => "fn",
+            DeclKind::Eval => "eval",
+            DeclKind::Test => "test",
+            DeclKind::Fixture => "fixture",
+            DeclKind::Mock => "mock",
+            DeclKind::Effect => "effect",
+            DeclKind::Model => "model",
+            DeclKind::Server => "server",
+            DeclKind::Identity => "identity",
+            DeclKind::Database => "database",
+        }
+    }
+}
+
 /// An entry in the file-level symbol table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclEntry {

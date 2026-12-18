@@ -48,12 +48,16 @@ fn serve(source: &str) -> ServedApp {
 }
 
 fn request(port: u16, method: &str, path: &str, body: Option<&str>) -> Option<(u16, Value)> {
+    request_as(port, method, path, body, "application/json")
+}
+
+fn request_as(port: u16, method: &str, path: &str, body: Option<&str>, media: &str) -> Option<(u16, Value)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
     let body = body.unwrap_or("");
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {media}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
     .ok()?;
@@ -226,6 +230,49 @@ fn bodies_the_contract_accepts_are_decoded_and_replies_match_the_contract() {
         reply["outcome"],
         json!({"tag": "ok", "ok": {"tag": "variant", "type": "Outcome", "variant": "Changed", "fields": [7, "Dune"]}})
     );
+}
+
+#[test]
+fn input_refusals_match_the_advertised_response() {
+    let app = serve(r#"type Search:
+    term: String
+    limit: Int
+
+action rename(card: Int, title: String) -> String requires anyone:
+    return title
+
+traces: none
+
+server search:
+    route POST "/body" body Search -> json Search:
+        return body
+
+    route POST "/apply" form Search -> html:
+        return body.term
+
+    route GET "/find" query Search -> json Search:
+        return query
+"#);
+    let spec = openapi(&app);
+    let form = "application/x-www-form-urlencoded";
+    for (method, path, media, body) in [
+        ("POST", "/body", "application/json", "{}"),
+        ("POST", "/apply", form, "limit=x"),
+        ("GET", "/find?limit=x", form, ""),
+        ("POST", "/actions/rename", "application/json", "{}"),
+        ("POST", "/actions/rename", form, "card=x"),
+    ] {
+        let route = path.split('?').next().unwrap();
+        let op = &spec["paths"][route][method.to_lowercase()];
+        let schema = &op["responses"]["400"]["content"]["application/json"]["schema"];
+        assert!(schema.is_object(), "{method} {route} lacks a validation response");
+        let (status, mut reply) = request_as(app.port, method, path, Some(body), media).unwrap();
+        assert_eq!(status, 400, "{path}: {reply}");
+        assert_eq!(reply["refused"].as_array().unwrap().len(), 2, "{path}: {reply}");
+        validate(&spec, schema, &reply, path).unwrap();
+        reply["refused"][0]["message"] = json!(false);
+        assert!(validate(&spec, schema, &reply, path).is_err(), "{path}");
+    }
 }
 
 #[test]

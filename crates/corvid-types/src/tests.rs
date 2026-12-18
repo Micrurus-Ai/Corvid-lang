@@ -16,6 +16,7 @@ mod typed_path_parameters;
 mod try_else;
 mod uncertain_answers;
 mod failure_values;
+mod misspelt_fields;
 mod unused_parameters;
 mod text_methods;
 mod function_value_calls;
@@ -26,6 +27,7 @@ mod comparison_literals;
 mod passwords;
 mod signatures;
 mod parameter_refinements;
+mod mock_targets;
 
 fn check(src: &str) -> Checked {
     let tokens = lex(src).expect("lex failed");
@@ -7716,7 +7718,7 @@ agent f(r: p.Receipt) -> Int:
         .find(|e| matches!(e.kind, TypeErrorKind::UnknownField { .. }))
         .expect("expected UnknownField");
     match &err.kind {
-        TypeErrorKind::UnknownField { struct_name, field } => {
+        TypeErrorKind::UnknownField { struct_name, field, .. } => {
             assert_eq!(struct_name, "Receipt");
             assert_eq!(field, "missing");
         }

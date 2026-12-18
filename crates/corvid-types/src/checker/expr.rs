@@ -630,6 +630,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::UnknownField {
                             struct_name: type_decl.name.name.clone(),
                             field: field.name.clone(),
+                            nearest: crate::errors::nearest_name(&field.name, type_decl.fields.iter().map(|f| f.name.name.as_str())),
                         },
                         span,
                     ));
@@ -654,6 +655,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::UnknownField {
                             struct_name: struct_name.to_string(),
                             field: field.name.clone(),
+                            nearest: None,
                         },
                         span,
                     ));
@@ -676,6 +678,7 @@ impl<'a> Checker<'a> {
                             TypeErrorKind::UnknownField {
                                 struct_name: self.type_name(&target_ty),
                                 field: field.name.clone(),
+                                nearest: None,
                             },
                             span,
                         ));
@@ -687,7 +690,7 @@ impl<'a> Checker<'a> {
                 Some((_, ty)) => ty,
                 None => {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::UnknownField { struct_name: self.type_name(&target_ty), field: field.name.clone() },
+                        TypeErrorKind::UnknownField { struct_name: self.type_name(&target_ty), field: field.name.clone(), nearest: None },
                         span,
                     ));
                     Type::Unknown
@@ -697,7 +700,7 @@ impl<'a> Checker<'a> {
                 Some((_, ty)) => ty.clone(),
                 None => {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::UnknownField { struct_name: outputs.type_name(), field: field.name.clone() },
+                        TypeErrorKind::UnknownField { struct_name: outputs.type_name(), field: field.name.clone(), nearest: None },
                         span,
                     ));
                     Type::Unknown
@@ -711,6 +714,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::UnknownField {
                             struct_name: "route path params".into(),
                             field: field.name.clone(),
+                            nearest: None,
                         },
                         span,
                     ));
@@ -744,6 +748,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::UnknownField {
                             struct_name: type_decl.name.name.clone(),
                             field: field.name.clone(),
+                            nearest: None,
                         },
                         span,
                     ));
@@ -768,6 +773,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::UnknownField {
                             struct_name: struct_name.to_string(),
                             field: field.name.clone(),
+                            nearest: None,
                         },
                         span,
                     ));

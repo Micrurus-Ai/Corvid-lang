@@ -48,7 +48,9 @@ pub enum TypeErrorKind {
     },
 
     /// A field that doesn't exist on the given struct.
-    UnknownField { struct_name: String, field: String },
+    /// `nearest` is a declared field within two edits of `field`, for the
+    /// help's "did you mean".
+    UnknownField { struct_name: String, field: String, nearest: Option<String> },
 
     /// Calling something that isn't callable (e.g. a primitive value).
     NotCallable { got: String },
@@ -851,6 +853,11 @@ pub enum TypeErrorKind {
         inferred: String,
         reason: String,
     },
+
+    /// A `mock` names something a mock cannot replace. A mock replaces a
+    /// tool or a prompt, declared in the test's file or imported by name
+    /// with `use`. `target` is the name written; `what` says what it is.
+    NotAMockTarget { target: String, what: String },
 }
 
 /// The smallest `identity` block that compiles, and how to try it with no
@@ -1053,6 +1060,7 @@ impl TypeErrorKind {
             Self::AdversarialStageParamType { .. } => "E0235",
             Self::AdversarialStageReturnType { .. } => "E0236",
             Self::AdversarialAdjudicatorMissingContradictionField { .. } => "E0915",
+            Self::NotAMockTarget { .. } => "E0916",
             Self::ReplayTraceNotATraceId { .. } => "E0116",
             Self::ReplayArmTypeMismatch { .. } => "E0117",
             Self::NonScalarInExternC { .. } => "E0237",
@@ -1108,7 +1116,7 @@ impl TypeErrorKind {
                     format!("type mismatch in {context}: expected `{expected}`, got `{got}`")
                 }
             }
-            Self::UnknownField { struct_name, field } => {
+            Self::UnknownField { struct_name, field, .. } => {
                 format!("no field named `{field}` on type `{struct_name}`")
             }
             Self::InvalidQualifiedApproval => "a qualified approval must name a declared Python import function".into(),
@@ -1758,6 +1766,7 @@ impl TypeErrorKind {
                     "extern \"c\" agent `{agent}` declares {declared} in {position}, but the compiler inferred {inferred}: {reason}"
                 )
             }
+            Self::NotAMockTarget { target, what } => format!("a mock cannot replace `{target}`: {what}"),
         }
     }
 
@@ -1842,7 +1851,8 @@ impl TypeErrorKind {
             Self::UnknownCurrencyOrLocale { .. } => Some(
                 "currencies are ISO 4217 codes such as `USD` and `EUR`, and locales are BCP 47 tags such as `en-US` and `de-DE`; for values chosen at run time, use `parse_currency()` or `parse_locale()`".into(),
             ),
-            Self::UnknownField { struct_name, field } => Some(format!(
+            Self::UnknownField { nearest: Some(nearest), .. } => Some(format!("did you mean `{nearest}`?")),
+            Self::UnknownField { struct_name, field, nearest: None } => Some(format!(
                 "check the declaration of `{struct_name}` for the correct field name (you wrote `{field}`)"
             )),
             Self::InvalidQualifiedApproval => Some("use `approve alias.member(args)` with the same import alias and function as the call".into()),
@@ -2372,6 +2382,9 @@ impl TypeErrorKind {
             ),
             Self::ConnectorConfigInvalid { .. } => Some(
                 "`base_url` must be an absolute `http(s)://` URL; `timeout: <n>s` (1 to 3600) and `redirects: never | same_host | allowed_hosts` are required; each operation path must start with `/` and its `{placeholders}` must name declared parameters; reliability values (`retry`, `rate_limit`, `circuit_breaker`) must be non-zero.".into(),
+            ),
+            Self::NotAMockTarget { .. } => Some(
+                "a mock replaces a tool or a prompt: one declared in this file, or one imported by name with `use`, as in `import \"./ai\" use lookup` and then `mock lookup(...)`".into(),
             ),
         }
     }

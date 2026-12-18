@@ -169,11 +169,12 @@ fn the_page_refuses_who_the_endpoints_refuse() {
     assert_eq!(status, 403, "{html}");
     assert!(!html.contains("CloseAsRefunded"), "{html}");
 
-    // Nor does a browser that is not signed in: it is sent to sign in.
+    // Nor does a browser that is not signed in: it is sent to sign in,
+    // and comes back to the approvals once signed in.
     let signed_out = [("Accept".to_string(), "text/html".to_string())];
     let (status, headers, body) = serve_support::request(app.port, "GET", "/__approvals", "", &signed_out).expect("the server answers");
     assert_eq!(status, 303, "{body}");
-    assert!(headers.iter().any(|(name, value)| name == "location" && value.starts_with("/auth/") && value.ends_with("/login")), "{headers:?}");
+    assert!(headers.iter().any(|(name, value)| name == "location" && value.starts_with("/auth/") && value.ends_with("/login?next=%2F__approvals")), "{headers:?}");
     assert!(!body.to_string().contains("CloseAsRefunded"), "{body}");
     // A program asking the same gets the plain refusal.
     let (status, _, body) = serve_support::request(app.port, "GET", "/__approvals", "", &[]).expect("the server answers");

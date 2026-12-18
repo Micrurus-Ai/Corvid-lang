@@ -167,6 +167,18 @@ def check_editor_diagnostics(lsp, work, env):
         raise RuntimeError(f"Expected diagnostics for the error and none after correction: {diagnostics}")
 
 
+def check_linux_sections(cli, lsp, runtime):
+    """Keep compiler intermediates out of the installed ELF files."""
+    for binary, unwanted in ((runtime, ".llvmbc"), (cli, ".symtab"), (lsp, ".symtab")):
+        with subprocess.Popen(["readelf", "-SW", binary], stdout=subprocess.PIPE) as sections:
+            found = any(unwanted.encode() in line.split() for line in sections.stdout)
+            if found:
+                sections.stdout.close()
+                raise RuntimeError(f"{binary.name} still contains {unwanted}")
+            if sections.wait():
+                raise RuntimeError(f"Could not inspect {binary.name}")
+
+
 def exercise_installation(root, expected_version, work, browser_matrix):
     windows = os.name == "nt"
     cli = root / "bin" / ("corvid.exe" if windows else "corvid")
@@ -180,6 +192,9 @@ def exercise_installation(root, expected_version, work, browser_matrix):
                      root / "extensions/corvid.vsix", root / "LICENSE"):
         if not required.is_file() or not required.stat().st_size:
             raise RuntimeError(f"Missing release component: {required}")
+
+    if sys.platform == "linux":
+        check_linux_sections(cli, lsp, runtime)
 
     env = dict(os.environ, CORVID_HOME=str(root))
     env.pop("CORVID_STD_PATH", None)

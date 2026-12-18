@@ -30,14 +30,27 @@ pub fn auth_router() -> Router<Arc<AuthContext>> {
         .route(super::dev_sign_in::DEV_SIGN_IN_PATH, get(super::dev_sign_in::page).post(super::dev_sign_in::sign_in))
 }
 
-/// `GET /auth/{provider}/login`.
-async fn login(State(ctx): State<Arc<AuthContext>>, Path(provider): Path<String>, headers: HeaderMap) -> Response {
+/// `GET /auth/{provider}/login`, with `next`, the page to return to
+/// once signed in.
+async fn login(
+    State(ctx): State<Arc<AuthContext>>,
+    Path(provider): Path<String>,
+    Query(query): Query<ReturnQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let next = query.next.as_deref();
     // Under `--dev-sign-in`, a provider with no credentials is the
     // development sign-in page, so an app's own sign-in link works.
     if ctx.dev_sign_in.as_ref().is_some_and(|dev| dev.providers.contains(&provider)) {
-        return response(SignInAnswer::redirect(super::dev_sign_in::DEV_SIGN_IN_PATH));
+        return response(answers::remembering_return(&ctx, SignInAnswer::redirect(super::dev_sign_in::DEV_SIGN_IN_PATH), next));
     }
-    response(answers::login(&ctx, &provider, host(&headers)))
+    response(answers::remembering_return(&ctx, answers::login(&ctx, &provider, host(&headers)), next))
+}
+
+/// The page a sign-in started from, `?next=/orders/7`.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct ReturnQuery {
+    pub(super) next: Option<String>,
 }
 
 /// `GET /auth/{provider}/callback`. The callback blocks on the database
@@ -50,7 +63,8 @@ async fn callback(
     headers: HeaderMap,
 ) -> Response {
     let host = host(&headers).map(str::to_string);
-    match tokio::task::spawn_blocking(move || answers::callback(&ctx, &provider, query, host.as_deref())).await {
+    let cookie = cookie_header(&headers).map(str::to_string);
+    match tokio::task::spawn_blocking(move || answers::callback(&ctx, &provider, query, host.as_deref(), cookie.as_deref())).await {
         Ok(answer) => response(answer),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "login error").into_response(),
     }
@@ -66,9 +80,10 @@ async fn session(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap) -> Res
     response(answers::session(&ctx, cookie_header(&headers)))
 }
 
-/// The answer to a completed sign-in, for the development sign-in page.
-pub(super) fn signed_in_response(ctx: &AuthContext, login: &answers::LoginSession) -> Response {
-    response(answers::signed_in(ctx, login))
+/// The answer to a completed sign-in, for the development sign-in page:
+/// back to the page kept while the person signed in, when there is one.
+pub(super) fn signed_in_response(ctx: &AuthContext, login: &answers::LoginSession, headers: &HeaderMap) -> Response {
+    response(answers::signed_in(ctx, login, cookie_header(headers)))
 }
 
 fn host(headers: &HeaderMap) -> Option<&str> {

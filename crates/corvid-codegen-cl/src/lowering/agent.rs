@@ -654,9 +654,6 @@ pub(super) fn define_agent(
                     .map(|b| matches!(b, corvid_ir::ParamBorrow::Borrowed))
                     .unwrap_or(false);
                 if !is_borrowed {
-                    if !runtime.dup_drop_enabled {
-                        emit_retain(&mut builder, module, runtime, block_arg);
-                    }
                     scope_stack[0].push((p.local_id, var));
                 }
             }
