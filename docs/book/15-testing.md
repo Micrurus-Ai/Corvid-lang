@@ -37,7 +37,7 @@ Run:
 corvid test
 ```
 
-To run some of the tests, name them: `corvid test --only refund` runs the tests with `refund` in their name and says how many it left out. A text no test has fails the run and lists the tests the file declares. The file's evals are not run with `--only`.
+To run some of the tests, name them: `corvid test --only refund` runs the tests with `refund` in their name and says how many it left out. A text no test has fails the run and lists the tests the file declares. Evals are chosen the same way: those with the text in their name run, and are compared with the baseline for those alone. `--update-baseline` writes every eval's score, so it is not taken with `--only`.
 
 A failed comparison prints both sides under the assertion (`left:` and `right:`), for `==`, `!=` and the orderings. Write one `assert` per comparison: a combined `assert a == b and c` reports only that it was false.
 
