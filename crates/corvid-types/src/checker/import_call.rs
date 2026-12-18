@@ -366,7 +366,7 @@ impl<'a> Checker<'a> {
             return None;
         }
 
-        if let Some(loaded) = self.models.and_then(|models| models.get(&alias.name)).cloned() {
+        if let Some(loaded) = self.models.and_then(|models| models.declaration(&alias.name)) {
             let model = alias.name.clone();
             return Some(self.check_model_member_call(&model, loaded, field, args, call_span));
         }
