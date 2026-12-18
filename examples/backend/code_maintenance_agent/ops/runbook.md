@@ -924,7 +924,7 @@ answers `409` for it.
 (15 minutes for comment, patch and PR open; 10 minutes for merge and
 tag). Approving one past its expiry answers `410 approval_expired`, marks
 it expired and does not run its request; the caller sends the request
-again (see `refuse_before_running` in `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`,
+again (see `refuse_before_running` in `crates/corvid-runtime/src/approval_decisions.rs`,
 tested in `crates/corvid-cli/tests/serve_actions.rs`).
 
 ### Reviewer checklist

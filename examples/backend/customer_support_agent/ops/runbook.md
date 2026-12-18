@@ -1075,7 +1075,7 @@ shown as `last_handler_error`, and approving again retries it.
 **Expiry.** Approving an approval past its `expires_ms` answers `410
 approval_expired`, marks it expired and does not run its held request; the
 caller sends the request again (see `refuse_before_running` in
-crates/corvid-cli/src/serve_cmd/approval_endpoints.rs, tested in
+crates/corvid-runtime/src/approval_decisions.rs, tested in
 crates/corvid-cli/tests/serve_actions.rs). `corvid approvals inspect`
 (below) shows the deadline.
 
