@@ -572,10 +572,38 @@ fn checked_tables(ir: &corvid_ir::IrFile, source: &str, source_path: &Path) -> V
         .collect()
 }
 
+/// The cargo a server build compiles its wrapper with: `CARGO` when set,
+/// as cargo sets it for its own children, or `cargo` on the path.
+fn server_build_cargo() -> std::ffi::OsString {
+    std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+}
+
+/// Whether a server build can run here. A server build compiles a small
+/// Rust program around the compiled handlers with cargo, so it needs Rust;
+/// a plain `corvid build` and the built server itself do not. The refusal
+/// says so, with the line that installs Rust, before any work is done.
+pub fn server_build_toolchain_status() -> Result<(), String> {
+    let found = std::process::Command::new(server_build_cargo())
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if found {
+        Ok(())
+    } else {
+        Err(SERVER_BUILD_NEEDS_RUST.to_string())
+    }
+}
+
+/// What a server build without Rust is told, and what `corvid doctor` says.
+pub const SERVER_BUILD_NEEDS_RUST: &str = "`corvid build --target server` needs Rust: it compiles a small Rust program around your handlers with cargo, which is not installed here. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` (or see https://rustup.rs), then build again. The first server build also downloads Rust libraries from crates.io. A plain `corvid build`, and the built server once made, need no Rust.";
+
 pub fn build_server_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<ServerBuildOutput> {
+    server_build_toolchain_status().map_err(anyhow::Error::msg)?;
     let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry)?;
     let Some(handler_path) = native.output_path else {
         return Ok(ServerBuildOutput {
@@ -630,8 +658,7 @@ pub fn build_server_to_disk(
         render_server_cargo_toml(&package),
     )?;
 
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = std::process::Command::new(cargo)
+    let output = std::process::Command::new(server_build_cargo())
         .arg("build")
         .arg("--release")
         .arg("--message-format=json-render-diagnostics")
@@ -639,7 +666,7 @@ pub fn build_server_to_disk(
         .arg(server_dir.join("Cargo.toml"))
         .stderr(std::process::Stdio::inherit())
         .output()
-        .map_err(|err| anyhow::anyhow!("failed to invoke cargo for server wrapper: {err}"))?;
+        .map_err(|err| anyhow::anyhow!("{SERVER_BUILD_NEEDS_RUST} (cargo could not be started: {err})"))?;
     if !output.status.success() {
         return Err(anyhow::anyhow!(
             "server wrapper compilation failed with status {}", output.status

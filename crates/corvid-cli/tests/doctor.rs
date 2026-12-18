@@ -86,3 +86,31 @@ fn doctor_does_not_check_a_token_key_nothing_reads() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(!stdout.contains("CORVID_TOKEN_KEY"), "{stdout}");
 }
+
+/// A server build compiles a Rust wrapper with cargo. With no cargo, the
+/// build refuses at once, before any work, saying Rust is needed for this
+/// target and how to install it; doctor says the same about Rust.
+#[test]
+fn a_server_build_without_rust_says_it_needs_rust_before_any_work() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.cor"), "server app:\n    route GET \"/\" -> json String:\n        return \"hi\"\n").unwrap();
+    let missing = dir.path().join("no-cargo-here");
+    let started = std::time::Instant::now();
+    let out = Command::new(corvid_bin())
+        .args(["build", "main.cor", "--target", "server"])
+        .current_dir(dir.path())
+        .env("CARGO", &missing)
+        .output()
+        .expect("run corvid build");
+    assert!(!out.status.success());
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("`corvid build --target server` needs Rust"), "{said}");
+    assert!(said.contains("https://sh.rustup.rs"), "{said}");
+    assert!(!said.contains("os error"), "{said}");
+    assert!(!dir.path().join("target").exists(), "nothing is built before the refusal");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "refused at once, not after the native build");
+
+    let doctor = Command::new(corvid_bin()).arg("doctor").env("CARGO", &missing).env("PATH", "").output().expect("run doctor");
+    let stdout = String::from_utf8_lossy(&doctor.stdout);
+    assert!(stdout.contains("Rust not installed: needed for `corvid build --target server`"), "{stdout}");
+}
