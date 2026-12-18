@@ -12,6 +12,8 @@ format="$2"
 name="corvid-$target"
 stage="dist/$name"
 release="target/$target/release"
+# The runtime archive is built with the native-runtime profile (Cargo.toml).
+runtime="target/$target/native-runtime"
 
 # Bundle the editor grammar with the compiler release rather than requiring
 # a separately published Marketplace version. The installer feeds this VSIX
@@ -50,15 +52,28 @@ cp dist/corvid.vsix "$stage/extensions/"
 # `staticlib_discovery::SiblingLibDir` finds it after install
 # (`$CORVID_HOME/lib/<name>`) with no environment setup.
 case "$target" in
-  *windows-msvc*) cp "$release/corvid_native_runtime.lib" "$stage/lib/" ;;
-  *)              cp "$release/libcorvid_native_runtime.a" "$stage/lib/" ;;
+  *windows-msvc*) cp "$runtime/corvid_native_runtime.lib" "$stage/lib/" ;;
+  *)              cp "$runtime/libcorvid_native_runtime.a" "$stage/lib/" ;;
 esac
-# The Linux linker consumes the object code, not Rust's embedded bitcode.
-# Keep the archive's link symbols and the original build outputs.
+# The linker consumes the object code, not Rust's embedded bitcode. The
+# native-runtime profile leaves bitcode out of every object Corvid builds;
+# the Rust standard library ships compiled with it, about 9 MB, which these
+# strip. Windows keeps that share for now (its archive check allows it by
+# name). Keep the archive's link symbols and the original build outputs.
 case "$target" in
   *-linux-gnu)
     objcopy --strip-debug --remove-section=.llvmbc --remove-section=.llvmcmd \
       "$stage/lib/libcorvid_native_runtime.a"
+    strip "$stage/bin/corvid" "$stage/bin/corvid-lsp"
+    ;;
+  *-apple-darwin)
+    # GNU objcopy does not read Mach-O; the LLVM one from the Rust
+    # toolchain's llvm-tools component does (release.yml installs it).
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    llvm_objcopy="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy"
+    "$llvm_objcopy" --strip-debug --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
+      "$stage/lib/libcorvid_native_runtime.a"
+    # strip keeps the ad-hoc signature valid, so the binaries still start.
     strip "$stage/bin/corvid" "$stage/bin/corvid-lsp"
     ;;
 esac
