@@ -22,20 +22,20 @@ fn the_python_target_is_retired_with_its_reason() {
     assert!(!dir.path().join("target").join("py").exists(), "nothing is written");
 }
 
-/// A table query is not native yet, so the default build refuses the
-/// program and names the reason, where the Python default used to write
+/// A query's grouped stage is not native yet, so the default build
+/// refuses the program and names the reason, where the Python default used to write
 /// a partial translation.
 #[test]
 fn the_default_build_is_native_and_refuses_what_native_cannot_compile() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join("main.cor"),
-        "database library:\n    engine: sqlite\n    location: \"library.sqlite\"\n\ntable Shelf:\n    key shelf: Int\n    title: String\n\nagent main() -> Int:\n    return Shelf.all().count()\n",
+        "database library:\n    engine: sqlite\n    location: \"library.sqlite\"\n\ntable Shelf:\n    key shelf: Int\n    title: String\n\nagent main() -> Map<String, Int>:\n    return Shelf.all().count_by(fn (s) -> s.title)\n",
     )
     .expect("write");
     let (ok, text) = corvid(dir.path(), &["build", "main.cor"]);
     assert!(!ok, "a program native code cannot compile is refused: {text}");
     assert!(!dir.path().join("target").join("py").exists(), "no Python is written: {text}");
     assert!(!text.contains("built:"), "{text}");
-    assert!(text.contains("table `Shelf`"), "the refusal names the table: {text}");
+    assert!(text.contains("table `Shelf` for `count_by`"), "the refusal names the table and the stage: {text}");
 }
