@@ -1,5 +1,5 @@
-//! The answers a person's activity feed gives: `GET /__activity` and
-//! `GET /__activity/<id>`.
+//! The answers a person's activity feed gives: `GET /__activity`,
+//! `GET /__activity/<id>` and `POST /__activity/<id>/undo`.
 //!
 //! `corvid serve` and a built server's route runner both answer the feed
 //! from here, so a person reads the same record of what they and their
@@ -82,6 +82,66 @@ pub fn unknown_activity() -> FeedAnswer {
 pub fn store_failure(error: crate::errors::RuntimeError) -> FeedAnswer {
     eprintln!("corvid: the activity store failed: {error}");
     FeedAnswer { status: 500, body: json!({ "error": "activity_unavailable" }) }
+}
+
+/// The answer for an entry whose change cannot be undone: it changed
+/// nothing undo can restore, was undone already, or its action is gone.
+pub fn not_undoable(detail: &str) -> FeedAnswer {
+    FeedAnswer { status: 422, body: json!({ "error": "not_undoable", "detail": detail }) }
+}
+
+/// The first step of `POST /__activity/<id>/undo`, after the person's
+/// session is checked: the action whose change the entry offers to undo,
+/// or the answer when there is none. The server then checks the person's
+/// authority for that action now, since undoing is calling it again.
+pub fn undo_requested(store: &ActivityStore, tenant_id: &str, actor_id: &str, id: &str) -> Result<String, FeedAnswer> {
+    let entry = match store.get(id, tenant_id, actor_id) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return Err(unknown_activity()),
+        Err(error) => return Err(store_failure(error)),
+    };
+    if entry.undo != Some(json!({ "available": true })) {
+        return Err(not_undoable("this change cannot be undone, or already was"));
+    }
+    Ok(entry.action)
+}
+
+/// The rows the entry's change wrote, for the server to undo.
+pub fn changes_to_undo(store: &ActivityStore, id: &str) -> Result<Vec<crate::change_log::RowChange>, FeedAnswer> {
+    store.changes(id).map_err(store_failure)
+}
+
+/// The last step: record how the undo `outcome` ended on the entry, and
+/// answer. Undone answers the entry; a newer edit answers `409` with the
+/// current rows as `Conflict.Changed`, and is kept; a database that could
+/// not be reached answers `500`, its reason in the server's log.
+pub fn undo_answered(
+    store: &ActivityStore,
+    tenant_id: &str,
+    actor_id: &str,
+    id: &str,
+    outcome: Result<crate::tables::UndoOutcome, String>,
+    at_ms: u64,
+) -> FeedAnswer {
+    let recorded = |undo: serde_json::Value| {
+        if let Err(error) = store.set_undo(id, &undo) {
+            eprintln!("corvid: the activity store failed: {error}");
+        }
+    };
+    match outcome {
+        Ok(crate::tables::UndoOutcome::Undone) => {
+            recorded(json!({ "status": "undone", "by": actor_id, "at_ms": at_ms }));
+            get(store, tenant_id, actor_id, id)
+        }
+        Ok(crate::tables::UndoOutcome::Conflict(current)) => {
+            recorded(json!({ "status": "conflict", "at_ms": at_ms, "current": current }));
+            FeedAnswer { status: 409, body: json!({ "tag": "variant", "type": "Conflict", "variant": "Changed", "fields": current }) }
+        }
+        Err(reason) => {
+            eprintln!("corvid: undo of {id} failed: {reason}");
+            FeedAnswer { status: 500, body: json!({ "error": "undo_failed" }) }
+        }
+    }
 }
 
 #[cfg(test)]

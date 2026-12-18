@@ -63,6 +63,10 @@ pub struct RunnerAction {
     /// whole-input record, or `{"parameters": [{"name", "plan"}]}`, each
     /// plan the decode plan text of the input's type.
     pub form: serde_json::Value,
+    /// Whether a run can be undone by restoring the rows it wrote, by the
+    /// rule `corvid serve` reads (`parallel_profile::agent_undo_profile`):
+    /// a signed-in call records its changes and offers undo.
+    pub reversible: bool,
 }
 
 /// A route's `requires`, as the runner checks it.
@@ -233,6 +237,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             record,
             assistants: action.assistants.as_ref().map(|line| line.mode),
             form: action_form(ir, whole, &inputs)?,
+            reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
         }),
     })
 }
@@ -366,7 +371,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 },
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
-                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants, "form": action.form })
+                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants, "form": action.form, "reversible": action.reversible })
                 }),
             })
         })

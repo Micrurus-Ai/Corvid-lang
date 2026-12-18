@@ -42,8 +42,8 @@ use crate::db::DbValue;
 use crate::errors::RuntimeError;
 use crate::change_log::ChangeKind;
 use crate::tables::{
-    column_from_json, compared_value, json_from_row, refuse_too_many_values, row_from_json, AggregateAnswer, AggregateFailure, ColumnKind, DeclaredDatabase,
-    DeclaredQuery, DeclaredTable, QueryOperands, TableTransaction, WriteConflict,
+    column_from_json, compared_value, json_from_row, key_columns, refuse_too_many_values, row_from_json, AggregateAnswer, AggregateFailure, ColumnKind,
+    DeclaredDatabase, DeclaredQuery, DeclaredTable, QueryOperands, TableTransaction, WriteConflict,
 };
 use crate::Runtime;
 
@@ -108,23 +108,6 @@ fn table_numbered(table: i64) -> Arc<DeclaredTable> {
 pub(super) fn database_named(name: &str) -> Option<DeclaredDatabase> {
     let tables = TABLES.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     tables.as_ref()?.iter().find(|table| table.database.name == name).map(|table| table.database.clone())
-}
-
-/// The key's column values, from one public-JSON value per key field in
-/// declaration order.
-fn key_columns(table: &DeclaredTable, key: &[J]) -> Result<Vec<DbValue>, String> {
-    if key.len() != table.keys.len() {
-        return Err(format!("`{}.get` takes {} key values, and was given {}", table.name, table.keys.len(), key.len()));
-    }
-    table
-        .keys
-        .iter()
-        .zip(key)
-        .map(|(name, value)| {
-            let at = table.columns.iter().position(|column| column == name).ok_or_else(|| format!("table `{}` has no key column `{name}`", table.name))?;
-            column_from_json(table.kinds[at], table.nullable[at], value)
-        })
-        .collect()
 }
 
 /// `Book.get(key)` as public JSON: the row, or `null` for no row (an
@@ -278,7 +261,8 @@ fn added_values(table: &DeclaredTable, values: &[J]) -> Result<Vec<DbValue>, Str
 /// `Book.delete(row)` as public JSON, through the runtime's own writes.
 async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, write: Write, args: &[J]) -> Result<J, RuntimeError> {
     let fail = RuntimeError::Other;
-    let log = runtime.change_log().cloned();
+    // A built server's reversible action records into its run's log.
+    let log = runtime.change_log().cloned().or_else(super::action_endpoint_exports::change_log);
     if write == Write::Add {
         let values = added_values(table, args).map_err(fail)?;
         let target = table.target(transaction).map_err(fail)?;

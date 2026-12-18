@@ -82,6 +82,21 @@ pub(super) struct RouteTable {
 }
 
 impl RouteTable {
+    /// The route serving the action called `name`, as its label
+    /// (`POST /actions/<name>`) and its `requires`, when the program has
+    /// one.
+    pub(super) fn action_route(&self, name: &str) -> Option<(&str, Option<&PolicyEntry>)> {
+        self.routes
+            .iter()
+            .find(|entry| entry.action.as_ref().is_some_and(|action| action.name() == name))
+            .map(|entry| (entry.route.as_str(), entry.policy.as_ref()))
+    }
+
+    /// Every table the program declares.
+    pub(super) fn checked_tables(&self) -> &[crate::tables::DeclaredTable] {
+        &self.checked_tables
+    }
+
     /// The action called `name`, when the program has one.
     pub(super) fn action(&self, name: &str) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.routes.iter().filter_map(|entry| entry.action.as_ref()).find(|action| action.name() == name)
