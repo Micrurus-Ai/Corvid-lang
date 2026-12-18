@@ -296,13 +296,13 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
     };
     let param = entry.params.get(index as usize).unwrap_or_else(|| stop(format!("internal compiler error: `{}` has no input parameter {index}", entry.name)));
     let bits = match INPUT.get_or_init(|| input(entry, call)) {
-        Input::Json(json) if entry.whole => match unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) } {
+        Input::Json(json) if entry.whole => match leaving_rules(|| unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) }) {
             Ok(bits) => bits,
             Err(error) => answer_refused(&refusals::whole_input_refused_every(&error)),
         },
         Input::Json(json) => {
             let given = json.get(&param.name).unwrap_or(&Value::Null);
-            match unsafe { super::typed_json::native_value_from_json_every_refusal(given, plan, plan_len, typeinfos) } {
+            match leaving_rules(|| unsafe { super::typed_json::native_value_from_json_every_refusal(given, plan, plan_len, typeinfos) }) {
                 Ok(bits) => bits,
                 // Held, so every parameter is read and every refused one is
                 // answered together when the call begins, as `corvid serve`
@@ -325,7 +325,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                     None => bad_request("invalid_form", &field_cannot_be_text("form", &field.name)),
                 })
                 .collect();
-            unsafe { text_record(&fields, given, "form", "invalid_form", plan, plan_len, typeinfos) }
+            leaving_rules(|| unsafe { text_record(&fields, given, "form", "invalid_form", plan, plan_len, typeinfos) })
         }
         Input::Form(given) => {
             let shape = param.shape.unwrap_or_else(|| stop(format!("internal compiler error: `{}` was read from a form", param.name)));
@@ -341,14 +341,24 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                 every.push(entry);
                 return 0;
             }
-            unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) }
+            leaving_rules(|| unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) })
         }
     };
+    // Its calc rules run once every input is decoded, as `corvid serve`
+    // runs them.
+    let place = if entry.whole { "" } else { param.name.as_str() };
+    unsafe { super::decoded_rules::keep_action_input(bits, plan, plan_len, typeinfos, place) };
     // What the record keeps is the decoded value in its public form, as
     // every client reads it, not the text as it was sent.
     let kept = unsafe { super::typed_json::native_value_to_json(bits, plan, plan_len, typeinfos) }.unwrap_or(Value::Null);
     INPUTS.lock().unwrap().push((param.name.clone(), kept));
     bits
+}
+
+/// Decode with the calc rules left to the runner, which holds the call's
+/// inputs to them before the action runs.
+fn leaving_rules<R>(decode: impl FnOnce() -> R) -> R {
+    corvid_public_json::leaving_calc_rules_to_the_caller(decode)
 }
 
 /// The first refused parameter's answer and every refused field, held
@@ -394,6 +404,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         }
         answer_refused(&body);
     }
+    super::decoded_rules::hold_action_inputs(call.media == Media::Form);
     if call.head.idempotency_key {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
