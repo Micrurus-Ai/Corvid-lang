@@ -30,6 +30,7 @@ PAGE = """<header>Site</header><main><h1>Board</h1><p>Tell the board what change
 <div data-corvid-card-columns><section><h2>Planned</h2><section><h3>Card two</h3><mark>Selected</mark><form><button type="submit">Take</button></form></section></section></div>
 <form><label>Title<input name="t" placeholder="A title"></label><label>Note<input name="n"></label><button type="submit">Save</button></form>
 <form><label>Search<input name="q"></label><button type="submit">Go</button></form>
+<form><label>Booking date<input type="date" name="d"></label></form>
 <form><label>Ask<textarea data-corvid-grows name="a"></textarea></label><button type="submit">Send</button></form>
 <label><input type="checkbox">editor</label><p role="alert">Refused</p><p role="status">Saved</p><details><summary>More</summary>x</details>
 <section data-corvid-activity><ol><li><article><h3>Moved</h3><p>Ada</p><dl><dt>By</dt><dd>Ada</dd></dl><p><button data-decision="confirm">Confirm</button> <button>Decline</button></p></article></li></ol></section></main><footer>Foot</footer>"""
@@ -81,6 +82,22 @@ def problems(page, scheme):
         ratio = control.evaluate(FOCUS)
         if ratio < 3:
             found.append(f"{scheme}: `{what}` shows focus at {ratio:.2f}:1, below 3:1 (0 is no outline)")
+    # A date field's calendar button is reached by Tab after its day, month
+    # and year. The field holds focus but no longer matches `:focus`, so it
+    # must still show where focus is.
+    date = page.locator("input[type=date]")
+    date.focus()
+    on_button = "el => document.activeElement === el && !el.matches(':focus')"
+    for _ in range(5):
+        if date.evaluate(on_button):
+            break
+        page.keyboard.press("Tab")
+    if not date.evaluate(on_button):
+        found.append(f"{scheme}: Tab never reached the date field's calendar button")
+    else:
+        ratio = date.evaluate(FOCUS)
+        if ratio < 3:
+            found.append(f"{scheme}: a date field shows focus on its calendar button at {ratio:.2f}:1, below 3:1 (0 is no outline)")
     return found
 
 
