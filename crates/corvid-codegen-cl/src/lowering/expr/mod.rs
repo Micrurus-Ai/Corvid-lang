@@ -954,7 +954,7 @@ pub(super) fn lower_expr(
             // insertion at non-last consuming uses instead of
             // retaining on every read — the last use of a local
             // consumes the existing +1 directly.
-            if (!runtime.dup_drop_enabled || runtime.in_match_operand.get()) && is_refcounted_type(&expr.ty) {
+            if runtime.in_match_operand.get() && is_refcounted_type(&expr.ty) {
                 emit_retain(builder, module, runtime, v);
             }
             Ok(v)
@@ -1475,13 +1475,6 @@ pub(super) fn lower_expr(
                 } else {
                     results[0]
                 };
-                if !runtime.dup_drop_enabled {
-                    for (v, needs) in arg_vals.iter().zip(needs_post_release.iter()) {
-                        if *needs {
-                            emit_release(builder, module, runtime, *v);
-                        }
-                    }
-                }
                 if runtime.outage_plan.fallible.contains(def_id) {
                     emit_outage_stop_unless_checked(builder, module, runtime, checked);
                 }
@@ -1825,9 +1818,6 @@ pub(super) fn lower_expr(
             let weak_new_ref = module.declare_func_in_func(runtime.weak_new, builder.func);
             let call = builder.ins().call(weak_new_ref, &[strong_val]);
             let weak_ptr = builder.inst_results(call)[0];
-            if !runtime.dup_drop_enabled && is_refcounted_type(&strong.ty) {
-                emit_release(builder, module, runtime, strong_val);
-            }
             Ok(weak_ptr)
         }
         IrExprKind::WeakUpgrade { weak } => {
@@ -1845,9 +1835,6 @@ pub(super) fn lower_expr(
                 module.declare_func_in_func(runtime.weak_upgrade, builder.func);
             let call = builder.ins().call(weak_upgrade_ref, &[weak_val]);
             let upgraded = builder.inst_results(call)[0];
-            if !runtime.dup_drop_enabled && is_refcounted_type(&weak.ty) {
-                emit_release(builder, module, runtime, weak_val);
-            }
             Ok(upgraded)
         }
         IrExprKind::ResultOk { inner } if is_native_result_type(&expr.ty) => lower_result_constructor(

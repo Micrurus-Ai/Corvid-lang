@@ -332,14 +332,10 @@ pub(crate) fn lower_file(
         func_ids_by_def.insert(agent.id, id);
     }
 
-    // The unified ownership pass is active by
-    // default (see `runtime.dup_drop_enabled` populated from
-    // `CORVID_DUP_DROP_PASS` in `declare_runtime_funcs`). When on,
-    // each agent's IR gets the `insert_dup_drop` transformation
-    // BEFORE codegen sees it, and every scattered
-    // `emit_retain`/`emit_release` site in the expression lowerings
-    // guards itself on `runtime.dup_drop_enabled` so the two paths
-    // don't double-count.
+    // Each agent's IR gets the ownership pass (`insert_dup_drop`)
+    // before codegen sees it: the pass places every Dup and Drop, and
+    // the expression lowerings retain and release only where it leaves
+    // that to them.
 
     // Which calls can raise an outage, for the expansion below and the
     // call lowerings (recoverable failures TE-3).
@@ -362,19 +358,13 @@ pub(crate) fn lower_file(
         let &func_id = func_ids_by_def
             .get(&agent.id)
             .expect("declared in pass 1");
-        if runtime.dup_drop_enabled {
-            let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop_with(agent, &runtime.outage_plan));
-            let effect_info = crate::scope_reduce::analyze_effects(&transformed);
-            let transformed = crate::scope_reduce::reduce_scope(transformed, &effect_info);
-            runtime.prompt_pins = crate::latency_rc::analyze_prompt_pins(&transformed)
-                .pinned_by_span()
-                .clone();
-            define_agent(module, &transformed, func_id, &func_ids_by_def, &runtime)?;
-        } else {
-            runtime.prompt_pins.clear();
-            let (expanded, _) = crate::dup_drop::expand_propagation(agent, &runtime.outage_plan);
-            define_agent(module, &expanded, func_id, &func_ids_by_def, &runtime)?;
-        }
+        let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop_with(agent, &runtime.outage_plan));
+        let effect_info = crate::scope_reduce::analyze_effects(&transformed);
+        let transformed = crate::scope_reduce::reduce_scope(transformed, &effect_info);
+        runtime.prompt_pins = crate::latency_rc::analyze_prompt_pins(&transformed)
+            .pinned_by_span()
+            .clone();
+        define_agent(module, &transformed, func_id, &func_ids_by_def, &runtime)?;
     }
 
     streaming::define_streaming_entries(module, ir, &func_ids_by_def, &runtime)?;

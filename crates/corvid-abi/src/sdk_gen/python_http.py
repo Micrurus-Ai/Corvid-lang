@@ -1,0 +1,125 @@
+# Transport for the generated methods below.
+import json as _json
+import urllib.parse as _url
+import urllib.request as _http
+from urllib.error import HTTPError as _HTTPError
+from typing import Iterator as _Iterator
+
+
+class CorvidHTTPError(Exception):
+    """A refusal outside the operation's declared Result."""
+
+    def __init__(self, status: int, body: Any):
+        self.status = status
+        self.body = body
+        super().__init__(f"HTTP {status}")
+
+
+@dataclass
+class CorvidApprovalPending:
+    body: dict[str, Any]
+
+
+class _NoRedirect(_http.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def _text(value):
+    if isinstance(value, dict) and "variant" in value and not value.get("fields"):
+        return value["variant"]
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bool, float, int)):
+        return _json.dumps(value, allow_nan=False)
+    raise WireError("Expected a text field or a choice without fields")
+
+
+def _fields(record, name):
+    pairs = []
+    for field, _, ty in _RECORDS[name][1]:
+        value = _encode(ty, getattr(record, field))
+        if value is not None:
+            for item in value if isinstance(value, list) else [value]:
+                pairs.append((field, _text(item)))
+    return _url.urlencode(pairs)
+
+
+def _segment(value):
+    text = _text(value)
+    if text in ("", ".", ".."):
+        raise ValueError("A path value cannot be empty, . or ..")
+    return _url.quote(text, safe="")
+
+
+def _chunks(response, item_type):
+    with response:
+        event = ""
+        data = []
+        for raw in response:
+            line = raw.decode("utf-8").rstrip("\r\n")
+            if line.startswith("event:"):
+                event = line[6:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].lstrip())
+            elif not line and data:
+                payload = _json.loads("\n".join(data))
+                if event == "completed":
+                    return
+                if event != "chunk":
+                    raise WireError(f"Stream ended with {event}")
+                yield from_json(payload, item_type)
+                event = ""
+                data.clear()
+        raise WireError("Stream closed before completion")
+
+
+class CorvidClient:
+    """Call the routes and actions at one server using an existing session."""
+
+    def __init__(self, base_url: str, *, session: Optional[str] = None,
+                 csrf: Optional[str] = None, timeout: Optional[float] = None):
+        self._base = base_url.rstrip("/")
+        self._timeout = timeout
+        self._opener = _http.build_opener(_NoRedirect())
+        self._headers = {}
+        if session:
+            self._headers["Cookie"] = "corvid_session=" + session
+            if csrf:
+                self._headers["Cookie"] += "; corvid_csrf=" + csrf
+                self._headers["X-CSRF-Token"] = csrf
+
+    def _call(self, method, path, output, *, query=None, body=None,
+              media=None, reply=None):
+        headers = self._headers.copy()
+        if query:
+            path += "?" + query
+        if media:
+            headers["Content-Type"] = media
+            if media == "application/json":
+                body = _json.dumps(body, allow_nan=False).encode()
+            elif media == "application/x-www-form-urlencoded":
+                body = body.encode()
+        request = _http.Request(self._base + path, data=body, headers=headers, method=method)
+        try:
+            response = self._opener.open(request, timeout=self._timeout)
+        except _HTTPError as error:
+            with error:
+                raw = error.read()
+                try:
+                    value = _json.loads(raw)
+                except (ValueError, UnicodeError):
+                    value = raw
+                if output.startswith("Result<") and isinstance(value, dict) and "err" in value:
+                    return from_json(value, output)
+                raise CorvidHTTPError(error.code, value) from None
+        if reply == "text/event-stream" and response.status != 202:
+            return _chunks(response, output)
+        with response:
+            if response.status == 202:
+                return CorvidApprovalPending(_json.load(response))
+            if reply == "text/html":
+                return response.read().decode("utf-8")
+            if reply:
+                return response.read()
+            return from_json(_json.load(response), output)

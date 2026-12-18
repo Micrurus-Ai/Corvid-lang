@@ -16,7 +16,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::extract::{Form, State};
+use axum::extract::{Form, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use corvid_runtime::{AuthActor, TenantSource};
@@ -95,8 +95,13 @@ fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// `GET /auth/dev`: the page.
-pub(super) async fn page(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap) -> Response {
+/// `GET /auth/dev`: the page. Reached with `?next=`, it keeps the page
+/// to return to once signed in, as a provider's login does.
+pub(super) async fn page(
+    State(ctx): State<Arc<AuthContext>>,
+    Query(query): Query<super::routes::ReturnQuery>,
+    headers: HeaderMap,
+) -> Response {
     if ctx.dev_sign_in.is_none() || !addressed_here(&headers) {
         return not_served();
     }
@@ -137,7 +142,13 @@ pub(super) async fn page(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap
 </main></body></html>"
     );
     crate::serve_cmd::with_look(&mut page);
-    Html(page).into_response()
+    let mut answer = Html(page).into_response();
+    if let Some(cookie) = corvid_runtime::sign_in::answers::return_cookie_for(&ctx, query.next.as_deref()) {
+        if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+            answer.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    answer
 }
 
 /// `POST /auth/dev`: make the named local user, give it exactly the
@@ -204,7 +215,7 @@ pub(super) async fn sign_in(
     match signed_in {
         Ok(session) => {
             eprintln!("corvid serve: development sign-in: `{name}` in tenant `{tenant}` with roles [{}]", roles.join(", "));
-            signed_in_response(&ctx, &session)
+            signed_in_response(&ctx, &session, &headers)
         }
         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("development sign-in failed: {error}")).into_response(),
     }

@@ -30,9 +30,31 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
     previous[b.len()]
 }
 
+/// The candidate closest to `name`, when one is within two edits of it:
+/// the one rule a "did you mean" names a misspelt field, variant or other
+/// name by. Ties go to the first in alphabetical order, so the answer does
+/// not depend on the order the candidates came in.
+pub fn nearest_name<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    candidates
+        .into_iter()
+        .filter(|candidate| *candidate != name)
+        .map(|candidate| (edit_distance(name, candidate), candidate))
+        .filter(|(distance, _)| *distance <= 2)
+        .min()
+        .map(|(_, candidate)| candidate.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::edit_distance;
+
+    #[test]
+    fn the_nearest_name_is_within_two_edits() {
+        use super::nearest_name;
+        assert_eq!(nearest_name("autor", ["title", "author"]), Some("author".to_string()));
+        assert_eq!(nearest_name("ttile", ["title", "author"]), Some("title".to_string()), "a swap is one edit");
+        assert_eq!(nearest_name("publisher", ["title", "author"]), None, "nothing close is not guessed");
+    }
 
     #[test]
     fn each_kind_of_edit_counts_one() {

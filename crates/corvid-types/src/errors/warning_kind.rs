@@ -45,8 +45,7 @@ pub enum TypeWarningKind {
     /// a program, but said, because a value a built-in returns (such as
     /// `from_json`'s `JsonError`) is still the built-in type.
     BuiltinTypeHidden { name: String },
-    /// A call to a declaration marked `@retired("…")` (retired declarations
-    /// RD-1). It still works; the warning names the reason, so the program
+    /// A call to a declaration marked `@retired("…")`. It still works; the warning names the reason, so the program
     /// learns where to change and to what.
     RetiredCall { name: String, reason: String },
     /// A function declared with `fn`, the spelling before `calc`.

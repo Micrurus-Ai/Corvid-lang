@@ -1,6 +1,8 @@
 name: reproducible-build
 
-# 43R: bit-identical-build verification on every push.
+# Bit-identical-build verification in the merge queue, on every push to
+# main and nightly. On a pull request the check skips (changed-code.yml,
+# long_checks); the merge queue runs it before the change reaches main.
 #
 # Builds the corvid CLI twice on Ubuntu 22.04 with the same Rust
 # toolchain, the same Cargo.lock, the same source revision, and
@@ -36,6 +38,10 @@ on:
   # The merge queue tests the pull requests it holds together before
   # they reach main.
   merge_group:
+  # Nightly, so a change in the toolchain or a dependency's download that
+  # breaks the rebuild is found on a day nothing merged.
+  schedule:
+    - cron: "47 3 * * *"
 
 # At most one run at a time on main, and only the newest push waiting: a
 # push that arrives while one is waiting replaces it, since the newest
@@ -61,10 +67,10 @@ jobs:
   reproducible-corvid-cli:
     name: corvid CLI bit-identical on rebuild
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.long_checks != 'false' }}
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain (pinned)
         uses: dtolnay/rust-toolchain@stable
@@ -133,7 +139,7 @@ jobs:
 
       - name: Upload artifacts on mismatch
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: reproducible-build-mismatch
           path: out/
