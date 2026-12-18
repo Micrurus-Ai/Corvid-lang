@@ -151,3 +151,20 @@ async fn a_stored_value_that_breaks_its_rule_reads_the_same_both_ways() {
     }
     eprintln!("both tiers: {interpreted:?}");
 }
+
+/// The starter board's `move_card`: a `match` on the row `get` found, whose
+/// `Some` arm saves a record written with named fields and a spread, and
+/// whose `None` arm answers `Err(Deleted)`. Both tiers give the same
+/// answers, and every value the arms made is freed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_match_arm_saves_a_record_built_from_the_row_it_found_on_both() {
+    let main = "agent moved(shelf: Int, title: String, revision: Int) -> Result<Shelf, Conflict<Shelf>>:\n    return match Shelf.get(shelf):\n        Some(row) -> Shelf.save(Shelf { title: title, revision: revision, ..row })\n        None -> Err(Deleted)\n\n\
+agent shown(result: Result<Shelf, Conflict<Shelf>>) -> String:\n    return match result:\n        Ok(row) -> row.title + \" r\" + row.revision.to_string() + \" \" + row.tags[0]\n        Err(conflict) -> described(conflict)\n\n\
+agent main() -> String:\n    first = inserted(Shelf(1, \"Reading\", [\"fiction\"]))\n    return first + \" | \" + shown(moved(1, \"Novels\", 1)) + \" | \" + shown(moved(1, \"Lost\", 1)) + \" | \" + shown(moved(2, \"None\", 1))\n";
+    let expected = "inserted r1 | Novels r2 fiction | changed to r2 Novels | already gone";
+    let (interpreted, (succeeded, printed, stderr)) = both_ways(main).await;
+    assert_eq!(interpreted.as_deref(), Ok(expected), "the interpreter's answer");
+    assert!(succeeded, "stderr={stderr}");
+    assert_eq!(printed, expected, "the built binary's answer");
+    assert_eq!(count(&stderr, "ALLOCS"), count(&stderr, "RELEASES"), "{stderr}");
+}

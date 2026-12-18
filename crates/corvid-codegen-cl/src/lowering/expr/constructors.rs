@@ -100,8 +100,22 @@ pub fn lower_struct_constructor(
         values.push(value);
     }
     runtime.return_temporaries.borrow_mut().truncate(outer_temporaries);
+    Ok(store_record(builder, module, typeinfo, tag, values, runtime))
+}
+
+/// Allocate a record (or a variant, with its `tag`) and store each value,
+/// already owned, at its field's slot in declaration order. The values
+/// pass into the record without a further reference.
+fn store_record(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    typeinfo: cranelift_module::DataId,
+    tag: Option<u32>,
+    values: Vec<ClValue>,
+    runtime: &RuntimeFuncs,
+) -> ClValue {
     let header_slots = usize::from(tag.is_some());
-    let size = builder.ins().iconst(I64, struct_payload_bytes(header_slots + fields.len()));
+    let size = builder.ins().iconst(I64, struct_payload_bytes(header_slots + values.len()));
     let data = module.declare_data_in_func(typeinfo, builder.func);
     let info = builder.ins().symbol_value(I64, data);
     let alloc = module.declare_func_in_func(runtime.alloc_typed, builder.func);
@@ -121,7 +135,103 @@ pub fn lower_struct_constructor(
             offset,
         );
     }
-    Ok(struct_ptr)
+    struct_ptr
+}
+
+/// Lower a record written with named fields, `Card { column: to, ..card }`,
+/// in the interpreter's order: the spread first, then each named field in
+/// the order it is written, then each field's refinement in the order the
+/// interpreter holds them (declaration order with a spread, the written
+/// order without one). A field the literal does not name is read from the
+/// spread, which is only read, never consumed.
+pub fn lower_struct_literal(
+    builder: &mut FunctionBuilder,
+    expr: &IrExpr,
+    def_id: DefId,
+    named: &[(String, IrExpr)],
+    spread: Option<&IrExpr>,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<ClValue, CodegenError> {
+    let span = expr.span;
+    let record = runtime.ir_types.get(&def_id).ok_or_else(|| {
+        CodegenError::cranelift("missing native layout for a record written with named fields", span)
+    })?;
+    let info = *runtime.struct_typeinfos.get(&def_id).ok_or_else(|| {
+        CodegenError::cranelift("missing typeinfo for a record written with named fields", span)
+    })?;
+    let fields = &record.fields;
+    let checked = runtime.outage_checked.replace(false);
+    let outer_temporaries = runtime.return_temporaries.borrow().len();
+    let base = match spread {
+        Some(spread) => {
+            let (pointer, borrowed) = lower_container_maybe_borrowed(
+                builder, spread, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            if !borrowed {
+                builder.declare_value_needs_stack_map(pointer);
+                runtime.return_temporaries.borrow_mut().push(pointer);
+            }
+            Some((pointer, borrowed))
+        }
+        None => None,
+    };
+    let mut values: Vec<Option<ClValue>> = vec![None; fields.len()];
+    for (name, value_expr) in named {
+        let index = fields.iter().position(|field| field.name == *name).ok_or_else(|| {
+            CodegenError::cranelift(format!("missing native layout for field `{name}`"), span)
+        })?;
+        let field = &fields[index];
+        let value = lower_expr(builder, value_expr, current_return_ty, env, func_ids_by_def, module, runtime)?;
+        let value = if field.ty == Type::Float && value_expr.ty == Type::Int {
+            builder.ins().fcvt_from_sint(F64, value)
+        } else {
+            value
+        };
+        if is_refcounted_type(&field.ty) {
+            builder.declare_value_needs_stack_map(value);
+            runtime.return_temporaries.borrow_mut().push(value);
+        }
+        values[index] = Some(value);
+    }
+    for (index, field) in fields.iter().enumerate() {
+        if values[index].is_some() {
+            continue;
+        }
+        let (pointer, _) = base.ok_or_else(|| {
+            CodegenError::cranelift(format!("field `{}` is neither named nor spread", field.name), span)
+        })?;
+        let value = builder.ins().load(
+            cl_type_for(&field.ty, field.span)?,
+            MemFlags::trusted(),
+            pointer,
+            (index as i32) * STRUCT_FIELD_SLOT_BYTES,
+        );
+        if is_refcounted_type(&field.ty) {
+            emit_retain(builder, module, runtime, value);
+            builder.declare_value_needs_stack_map(value);
+            runtime.return_temporaries.borrow_mut().push(value);
+        }
+        values[index] = Some(value);
+    }
+    let order: Vec<usize> = if base.is_some() {
+        (0..fields.len()).collect()
+    } else {
+        named.iter().filter_map(|(name, _)| fields.iter().position(|field| field.name == *name)).collect()
+    };
+    for index in order {
+        let value = values[index].expect("every field has a value");
+        super::hold_refinement(builder, module, runtime, &record.name, &fields[index], value, checked, span)?;
+    }
+    runtime.return_temporaries.borrow_mut().truncate(outer_temporaries);
+    if let Some((pointer, false)) = base {
+        emit_release(builder, module, runtime, pointer);
+    }
+    let values = values.into_iter().map(|value| value.expect("every field has a value")).collect();
+    Ok(store_record(builder, module, info, None, values, runtime))
 }
 
 pub fn lower_result_constructor(

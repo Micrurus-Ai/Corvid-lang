@@ -594,12 +594,15 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                     .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
             );
         }
+        // A named field's value is stored in the record, as a
+        // constructor's argument is; the spread is only read for the
+        // fields the literal does not name.
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, v) in fields {
-                out.extend(collect_reads(v, false));
+                walk_expr(v, true, out);
             }
             if let Some(s) = spread {
-                out.extend(collect_reads(s, false));
+                walk_expr(s, false, out);
             }
         }
         IrExprKind::PageNew { items, next_cursor } => {

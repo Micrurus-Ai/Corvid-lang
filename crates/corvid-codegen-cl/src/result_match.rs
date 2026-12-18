@@ -81,6 +81,21 @@ fn operand_supported(expr: &IrExpr) -> bool {
         {
             operand_supported(left) && operand_supported(right)
         }
+        // `Some(card)`, `Ok(card)`, `Err(Deleted)`: the wrapper takes the
+        // reference its payload was read with, as a constructor does.
+        IrExprKind::ResultOk { inner } | IrExprKind::ResultErr { inner } | IrExprKind::OptionSome { inner } => {
+            operand_supported(inner)
+        }
+        // `Card { column: to, ..card }`: each named value is stored as a
+        // constructor's argument is, and the spread is only read.
+        IrExprKind::StructLiteral { fields, spread, .. } => {
+            fields.iter().all(|(_, value)| operand_supported(value))
+                && spread.as_deref().is_none_or(operand_supported)
+        }
+        // `Card.save(card)`: a table call reads its arguments into JSON
+        // and releases what it computed before it returns, as a tool
+        // call does.
+        IrExprKind::TableOp { args, .. } => args.iter().all(operand_supported),
         _ => false,
     }
 }
