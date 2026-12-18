@@ -4,6 +4,7 @@
 //! via the resolver's side-table; types come from the checker's side-table.
 
 mod stream;
+mod match_statements;
 
 use crate::imports::{build_imported_def_ids, ImportedDefKey};
 use crate::types::*;
@@ -59,7 +60,9 @@ pub fn lower_with_modules(
             Some(module),
             &imported_def_ids,
         );
+        module_lowerer.next_synthetic_def_id.set(l.next_synthetic_def_id.get());
         let module_ir = module_lowerer.lower_file(module.file.as_ref());
+        l.next_synthetic_def_id.set(module_lowerer.next_synthetic_def_id.get());
         ir.types.extend(module_ir.types);
         ir.tools.extend(module_ir.tools);
         ir.prompts.extend(module_ir.prompts);
@@ -138,11 +141,11 @@ pub fn synthetic_live_agent_name(path: &str) -> String {
 }
 
 /// Whether `name` is an agent the compiler made for a route or a `live`
-/// declaration, by the two names above. No program can declare one: a
+/// declaration, or for a returning arm. No program can declare one: a
 /// name a person writes does not start with two underscores and a word
 /// the compiler keeps.
 pub fn is_synthetic_agent_name(name: &str) -> bool {
-    name.starts_with("__route__") || name.starts_with("__live__")
+    name.starts_with("__route__") || name.starts_with("__live__") || name.starts_with("__match_arm__")
 }
 
 impl IrFile {
@@ -241,7 +244,8 @@ struct Lowerer<'a> {
     /// with a real declaration's id; these agents are only ever
     /// invoked by name, so the id just needs to be unique in the
     /// runtime's `agents_by_id` map.
-    next_synthetic_def_id: u32,
+    next_synthetic_def_id: std::cell::Cell<u32>,
+    arm_helpers: std::cell::RefCell<Vec<IrAgent>>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -319,7 +323,8 @@ impl<'a> Lowerer<'a> {
             type_refs: &checked.type_refs,
             wrapping_arithmetic: false,
             route_locals: &resolved.route_locals,
-            next_synthetic_def_id: SYNTHETIC_ROUTE_AGENT_DEF_ID_BASE,
+            next_synthetic_def_id: std::cell::Cell::new(SYNTHETIC_ROUTE_AGENT_DEF_ID_BASE),
+            arm_helpers: Default::default(),
         }
     }
 
@@ -685,6 +690,7 @@ impl<'a> Lowerer<'a> {
             }
         }
 
+        agents.append(self.arm_helpers.get_mut());
         IrFile {
             root_dir: None,
             agent_sources: Default::default(),
@@ -959,8 +965,7 @@ impl<'a> Lowerer<'a> {
             });
         }
 
-        let id = DefId(self.next_synthetic_def_id);
-        self.next_synthetic_def_id += 1;
+        let id = self.synthetic_id();
         Some(IrAgent {
             id,
             name: ir_route.handler_agent.clone(),
@@ -1950,7 +1955,7 @@ impl<'a> Lowerer<'a> {
                     .map(|arm| IrMatchArm {
                         pattern: self.lower_pattern(&arm.pattern),
                         guard: arm.guard.as_ref().map(|g| self.lower_expr(g)),
-                        body: self.lower_expr(&arm.body),
+                        body: self.lower_arm_body(arm),
                         span: arm.span,
                     })
                     .collect(),

@@ -128,6 +128,34 @@ reason.
   an editor strikes through each call, and an assistant offered the action
   reads the reason in its description.
 
+## Returning from a match
+
+Put `match` on its own line when every case returns from the calculation.
+For example, collection is free. A courier charges a base price and a
+distance fee, capped at 700 cents.
+
+```corvid
+type Delivery:
+    | Collect
+    | Courier(distance: Int)
+
+calc fee(delivery: Delivery) -> Int:
+    match delivery:
+        Collect -> return 0
+        Courier(km) ->
+            base = 400
+            if km > 20:
+                return base + 300
+            return base + km * 15
+
+agent main() -> Int:
+    return fee(Courier(8))
+```
+
+This returns 520. Only the courier arm can use `km` and `base`.
+Each path needs a `return`. Use names, literals and operators in these
+arms. For a call, use `return match` and put one expression after each arrow.
+
 ## Parallel arms
 
 `parallel:` runs two or more calls CONCURRENTLY and joins when all

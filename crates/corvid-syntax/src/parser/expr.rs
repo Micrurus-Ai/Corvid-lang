@@ -55,6 +55,7 @@ impl<'a> Parser<'a> {
         let otherwise = self.parse_expr()?;
         let span = then.span().merge(otherwise.span());
         let arm = |holds: bool, body: Expr| MatchArm {
+            origin: corvid_ast::ArmOrigin::Expression,
             pattern: Pattern::Literal { value: Literal::Bool(holds), span: condition.span() },
             guard: None,
             span: body.span(),

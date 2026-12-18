@@ -627,6 +627,13 @@ tool refund(amount: Float) -> Nothing uses pay_eff
 calc doubled(n: Int) -> Int:
     return n * 2
 
+calc copies(extra: Bool) -> Int:
+    match extra:
+        true ->
+            count = 2
+            return count
+        false -> return 1
+
 public calc tripled(n: Int) -> Int:
     return n * 3
 
@@ -987,6 +994,8 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("role_clause", "prompts"),
     ("match_expr", "statements"),
     ("match_arm", "statements"),
+    ("returning_match", "statements"),
+    ("returning_arm", "statements"),
     ("pattern", "statements"),
     ("literal_pattern", "statements"),
     ("field_pattern", "statements"),
