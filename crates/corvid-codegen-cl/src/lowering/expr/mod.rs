@@ -480,7 +480,7 @@ pub(super) fn lower_expr(
             Ok(value)
         }
         IrExprKind::MapLiteral { .. } => Err(CodegenError::not_supported(
-            crate::NATIVE_MAP_REQUIREMENTS,
+            crate::native_map_refusal(&expr.ty, &|ty| ty.display_name()),
             expr.span,
         )),
         // `list.slice(start, end)`: a new list; the runtime clamps the

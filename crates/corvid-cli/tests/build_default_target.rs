@@ -37,5 +37,9 @@ fn the_default_build_is_native_and_refuses_what_native_cannot_compile() {
     assert!(!ok, "a program native code cannot compile is refused: {text}");
     assert!(!dir.path().join("target").join("py").exists(), "no Python is written: {text}");
     assert!(!text.contains("built:"), "{text}");
-    assert!(text.contains("native maps require String, Decimal, time, currency, locale or Bytes keys"), "the refusal names the reason: {text}");
+    assert!(
+        text.contains("a `Map<Bool, Int>` has `Bool` keys, and a built program's map keys are `String`, `Decimal`, `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale` or `Bytes` (in `main`, line 10)"),
+        "the refusal names the map, the part not held, what is held, and where: {text}"
+    );
+    assert!(text.contains("main.cor:10:1"), "the diagnostic points at the agent that holds the map: {text}");
 }
