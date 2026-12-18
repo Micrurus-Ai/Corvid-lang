@@ -447,11 +447,18 @@ calc document_page(html_attributes: String, title: String, head: String, body: S
 calc main_landmark(content: List<View>) -> String:
     return "<main>" + children(content) + "</main>"
 
+# A page names itself in a heading a screen reader can jump to. When the
+# page's own content has no top-level heading, its title is drawn as one.
+calc titled_main(title: String, around: List<View>, content: List<View>) -> String:
+    if children(around + content).contains("<h1"):
+        return main_landmark(content)
+    return main_landmark([h1(title)] + content)
+
 public calc page(title: String, content: List<View>) -> String:
-    return document_page("", title, "", main_landmark(content))
+    return document_page("", title, "", titled_main(title, [], content))
 
 public calc page_in_language(language: String, title: String, content: List<View>) -> String:
-    return document_page(" lang=\"" + escaped(language) + "\"", title, "", main_landmark(content))
+    return document_page(" lang=\"" + escaped(language) + "\"", title, "", titled_main(title, [], content))
 
 # Full-document navigation uses the browser's history, scroll and link handling.
 public calc navigation_page(language: String, title: String, description: String, content: List<View>) -> String:
@@ -479,7 +486,7 @@ addEventListener('pageshow', event => {
     element?.focus({preventScroll: true});
 });
 </script>"""
-    return document_page(" lang=\"" + escaped(language) + "\"", title, metadata + restore_focus, main_landmark(content))
+    return document_page(" lang=\"" + escaped(language) + "\"", title, metadata + restore_focus, titled_main(title, [], content))
 
 # Supply a trusted application URL for a moved document.
 public calc redirect_page(language: String, title: String, destination: String) -> String:
@@ -489,16 +496,16 @@ public calc redirect_page(language: String, title: String, destination: String) 
     return document_page(" lang=\"" + escaped(language) + "\"", title, refresh, main_landmark([link(title, destination)]))
 
 public calc page_with_landmarks(language: String, title: String, header: List<View>, content: List<View>, footer: List<View>) -> String:
-    body = "<header>" + children(header) + "</header>" + main_landmark(content) + "<footer>" + children(footer) + "</footer>"
+    body = "<header>" + children(header) + "</header>" + titled_main(title, header, content) + "<footer>" + children(footer) + "</footer>"
     return document_page(" lang=\"" + escaped(language) + "\"", title, "", body)
 
 # Supply application-authored CSS, just as for a literal style element.
 public calc styled_page(language: String, title: String, trusted_css: String, content: List<View>) -> String:
-    return document_page(" lang=\"" + escaped(language) + "\"", title, "<style>" + trusted_css + "</style>", main_landmark(content))
+    return document_page(" lang=\"" + escaped(language) + "\"", title, "<style>" + trusted_css + "</style>", titled_main(title, [], content))
 
 public calc localized_page(language: String, direction: String, title: String, trusted_css: String, content: List<View>) -> String:
     attributes = " lang=\"" + escaped(language) + "\" dir=\"" + escaped(direction) + "\""
-    return document_page(attributes, title, "<style>" + trusted_css + "</style>", main_landmark(content + [event_module()]))
+    return document_page(attributes, title, "<style>" + trusted_css + "</style>", titled_main(title, [], content + [event_module()]))
 
 public type IntCallback:
     export_name: String
