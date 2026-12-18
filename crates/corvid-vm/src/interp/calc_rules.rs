@@ -176,6 +176,9 @@ impl<'ir> Interpreter<'ir> {
                 Value::Struct(record) => {
                     let declared = self.types_by_id.get(&record.type_id()).copied().ok_or_else(|| unknown(record.type_name()))?;
                     for field in &declared.fields {
+                        if refused.len() >= MOST_REFUSED {
+                            break;
+                        }
                         let Some(inner) = record.get_field(&field.name) else { continue };
                         push_path_key(path, field.key());
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
@@ -192,6 +195,9 @@ impl<'ir> Interpreter<'ir> {
                     push_path_key(path, "fields");
                     let fields_mark = path.len();
                     for (position, (field, inner)) in shape.fields.iter().zip(variant.fields_cloned()).enumerate() {
+                        if refused.len() >= MOST_REFUSED {
+                            break;
+                        }
                         path.push_str(&format!("[{position}]"));
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
                             let held = self.hold_field(&shape.name, field, &inner, span).await;

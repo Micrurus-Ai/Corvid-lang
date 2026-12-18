@@ -130,6 +130,24 @@ fn every_value_a_rule_refuses_is_reported_where_it_was_sent() {
     assert_eq!(refused.iter().map(|one| one.path.as_str()).collect::<Vec<_>>(), ["shipment.fields[0]"]);
 }
 
+/// At most `MOST_REFUSED` refusals are reported, however many fields of
+/// one record a rule refuses, and no rule runs past that: a record whose
+/// two fields are both refused does not carry the count one over.
+#[test]
+fn no_more_refusals_are_reported_than_the_limit() {
+    let ir = ir_of(SHOP);
+    let bad = json!({"sku": "nope", "pairs": 3});
+    let lines: Vec<_> = (0..corvid_public_json::MOST_REFUSED).map(|_| bad.clone()).collect();
+    let refused = decoded(&ir, "Basket", json!({"lines": lines, "gift": null})).unwrap_err();
+    assert_eq!(refused.every.len(), corvid_public_json::MOST_REFUSED);
+    // One refusal first, so a line's first refusal reaches the limit and
+    // its second would pass it.
+    let mut odd: Vec<_> = (0..corvid_public_json::MOST_REFUSED).map(|_| bad.clone()).collect();
+    odd.insert(0, json!({"sku": "SKU-123456", "pairs": 3}));
+    let refused = decoded(&ir, "Basket", json!({"lines": odd, "gift": null})).unwrap_err();
+    assert_eq!(refused.every.len(), corvid_public_json::MOST_REFUSED);
+}
+
 /// The walk names a field exactly as the decoder does: the same value
 /// refused for its kind by the decoder and by a rule is at one path.
 #[test]
