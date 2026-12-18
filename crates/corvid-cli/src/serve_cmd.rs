@@ -64,6 +64,7 @@ mod durable_runs;
 use corvid_runtime::granted_approval;
 mod begun_decision;
 mod decision_claims;
+mod deciding_server;
 mod durable_settings;
 pub(crate) mod held_requests;
 mod kept_state_line;
@@ -91,7 +92,7 @@ mod serve_state;
 mod upload_body;
 mod webhook;
 use approval_endpoints::{
-    approve_approval, deny_approval, get_approval, held_entry_point, list_approvals, APPROVALS_DECIDE_PERMISSION,
+    approve_approval, deny_approval, get_approval, list_approvals, APPROVALS_DECIDE_PERMISSION,
 };
 use approve_reach::{agent_body_contains_approve, approval_gated};
 use browser_asset::browser_asset;

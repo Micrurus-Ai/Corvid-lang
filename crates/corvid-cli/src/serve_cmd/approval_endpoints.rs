@@ -8,15 +8,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use corvid_ast::HttpMethod;
-use corvid_driver::run_ir_with_runtime;
 
-use super::caller::{authorize_stored_actor, cookie_value, enforce_route_policy};
-use super::public_failure::{log_failure, public_failure};
-use super::reply::{approved_answer, reply_encoding};
-use super::{
-    activity_log, approval_reader, approvals_page, approved_results, begun_decision, browser_form, epoch_ms, granted_approval,
-    held_requests, ServeState,
-};
+use super::caller::{cookie_value, enforce_route_policy};
+use super::deciding_server::Serving;
+use super::{approval_reader, approvals_page, browser_form, epoch_ms, ServeState};
 
 pub(super) use corvid_runtime::approval_reviewer::APPROVALS_DECIDE_PERMISSION;
 
@@ -93,22 +88,13 @@ pub(super) async fn list_approvals(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    // What is to be approved is listed with its arguments, not only its
-    // name. Arguments that cannot be read fail the listing: a reviewer is
-    // never shown a request with them silently left out.
-    let listed = state.approval_queue.list_by_tenant(&actor.tenant_id).and_then(|records| {
-        records
-            .into_iter()
-            .filter(|r| r.status == "pending")
-            .map(|r| {
-                let arguments = state.approval_queue.arguments(&r.tenant_id, &r.id)?;
-                Ok((r, arguments))
-            })
-            .collect::<Result<Vec<_>, corvid_runtime::RuntimeError>>()
-    });
-    match listed {
-        // A person's browser gets the page; a program gets the JSON.
-        Ok(waiting) if browser_form::accepts_page(&headers) => {
+    // A person's browser gets the page; a program gets the JSON, which is
+    // the runtime's.
+    if !browser_form::accepts_page(&headers) {
+        return answered(corvid_runtime::approval_decisions::list(&Serving(&state), &actor.tenant_id));
+    }
+    match corvid_runtime::approval_decisions::waiting(&state.approval_queue, &actor.tenant_id) {
+        Ok(waiting) => {
             let waiting: Vec<approvals_page::Waiting> = waiting
                 .into_iter()
                 .map(|(r, arguments)| approvals_page::Waiting {
@@ -117,8 +103,8 @@ pub(super) async fn list_approvals(
                     id: r.id,
                     action: r.action,
                     arguments,
-                    // Who asked, by the name they signed in with (readiness
-                    // 175): an id such as `dev:ana` only when no name is known.
+                    // Who asked, by the name they signed in with: an id such
+                    // as `dev:ana` only when no name is known.
                     requester: state
                         .auth_context
                         .as_ref()
@@ -136,25 +122,6 @@ pub(super) async fn list_approvals(
                 .collect();
             let csrf = cookie_value(&headers, corvid_runtime::route_policy::CSRF_COOKIE);
             approvals_page::page(&waiting, &actor.display_name, csrf.as_deref(), epoch_ms())
-        }
-        Ok(waiting) => {
-            let entries: Vec<serde_json::Value> = waiting
-                .iter()
-                .map(|(r, arguments)| {
-                    serde_json::json!({
-                        "id": r.id,
-                        "action": r.action,
-                        "arguments": arguments,
-                        "status": r.status,
-                        "tenant_id": r.tenant_id,
-                        "requester_actor_id": r.requester_actor_id,
-                        "created_ms": r.created_ms,
-                        "expires_ms": r.expires_ms,
-                        "asked_again": state.approval_queue.asked_again(&r.id).unwrap_or(0),
-                    })
-                })
-                .collect();
-            (StatusCode::OK, Json(serde_json::json!({ "approvals": entries }))).into_response()
         }
         Err(e) => store_failure("GET /__approvals", "approval_queue_list_failed", &e, serde_json::json!({})),
     }
@@ -198,99 +165,6 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             Err(resp) => return resp,
         };
     answered(corvid_runtime::approval_decisions::approve(&Serving(&state), &id, &reviewer, &record).await)
-}
-
-/// This server, as the runtime's decisions need it: the held request runs
-/// in the interpreter, under the served runtime with only its approver
-/// swapped.
-struct Serving<'a>(&'a Arc<ServeState>);
-
-impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
-    type Held = held_requests::HeldRequest;
-    type Decision = begun_decision::BegunDecision;
-
-    fn queue(&self) -> &corvid_runtime::approval_queue::ApprovalQueueRuntime {
-        &self.0.approval_queue
-    }
-
-    fn begin(&self, id: &str, tenant_id: &str) -> Result<Self::Decision, corvid_runtime::approval_decision::CannotBegin> {
-        begun_decision::begin(self.0, id, tenant_id)
-    }
-
-    fn held(&self, id: &str) -> Option<Result<Self::Held, held_requests::CannotRestore>> {
-        self.0.held_requests.get(id, &self.0.ir.agents, &self.0.ir.types)
-    }
-
-    fn handler_of<'h>(&self, held: &'h Self::Held) -> &'h str {
-        &held.agent
-    }
-
-    fn drop_held(&self, id: &str) {
-        self.0.held_requests.remove(id);
-    }
-
-    fn held_failed(&self, id: &str, detail: &str) {
-        self.0.held_requests.set_error(id, detail);
-    }
-
-    fn may_still_ask(&self, handler: &str, record: &corvid_runtime::approval_queue::ApprovalQueueRecord) -> bool {
-        // Their roles are read fresh and the decision audited, as a durable
-        // run checks its person before every run.
-        match held_entry_point(self.0, handler) {
-            Some((policy, path)) if policy.requires_auth() => {
-                authorize_stored_actor(self.0, &record.requester_actor_id, &record.tenant_id, &policy, &path).is_ok()
-            }
-            _ => true,
-        }
-    }
-
-    async fn run(&self, held: Self::Held, approver: Arc<granted_approval::GrantedApprover>) -> corvid_runtime::approval_decisions::Ran {
-        use corvid_runtime::approval_decisions::Ran;
-        // The served runtime with only its approver swapped, as each request
-        // gets one: the connector mode, connector calls, model wiring, caller
-        // tokens, tools and policies are all the ones serve started with. A
-        // fresh runtime here dropped the connector mode and the model wiring,
-        // so an approved request that reached a connector or a model failed.
-        let bypass_runtime = self.0.runtime.with_approver(approver);
-        let reply = reply_encoding(self.0, &held.agent);
-        match run_ir_with_runtime(&self.0.ir, Some(&held.agent), held.args, &bypass_runtime).await {
-            Ok(value) => Ran::Answered {
-                returned_error: matches!(value, corvid_vm::Value::ResultErr(_)),
-                encoded: reply.encode(&value, &reply.ty),
-            },
-            // The answer and the `last_handler_error` a reviewer reads carry
-            // the public sentence, never the error's own text, which may
-            // hold a URL or a path; the log has it all.
-            Err(err) => {
-                let failure = public_failure(&err);
-                log_failure("approved execution", &failure, &err.user_facing_detail());
-                Ran::Failed { detail: failure.detail }
-            }
-        }
-    }
-
-    fn decided_answer(
-        &self,
-        record: &corvid_runtime::approval_queue::ApprovalQueueRecord,
-        handler: &str,
-        status: &str,
-        detail: Option<String>,
-        result: serde_json::Value,
-    ) -> serde_json::Value {
-        approved_results::kept(self.0, record, handler, approved_answer(self.0, handler, status, detail, result))
-    }
-
-    fn reviewed(&self, id: &str, reviewer: &str, approved: bool) {
-        activity_log::reviewed(self.0, id, reviewer, approved);
-    }
-
-    fn ran_after_approval(&self, id: &str, handler: &str, ran: &corvid_runtime::approval_decisions::Ran) {
-        activity_log::ran_after_approval(self.0, id, handler, ran);
-    }
-
-    fn log_internal(&self, route: &str, code: &str, cause: &str) {
-        super::public_failure::log_internal_failure(route, code, cause);
-    }
 }
 
 /// An answer the runtime decided, as this server sends it.
@@ -350,49 +224,11 @@ pub(super) async fn get_approval(
         Ok(approval_reader::ApprovalReader::Requester(view)) => return answer(view, false),
         Err(response) => return response,
     };
-    let found = state.approval_queue.get(&id).and_then(|record| match record {
-        Some(record) if record.tenant_id == actor.tenant_id => {
-            let arguments = state.approval_queue.arguments(&record.tenant_id, &record.id)?;
-            let ran = state.approval_queue.whether_it_ran(&record)?;
-            Ok(Some((record, arguments, ran)))
-        }
-        _ => Ok(None),
-    });
-    match found {
-        Ok(Some((record, arguments, ran))) => {
-            // 33Q2 — surface the captured `last_handler_error` (if any)
-            // from the held request so a reviewer probing why an
-            // approval is still `pending` after they POSTed /approve
-            // can see "the handler errored with <message>; you may
-            // retry or deny" instead of guessing.
-            let last_handler_error = state.held_requests.last_error(&id);
-            let mut body = serde_json::json!({
-                "id": record.id,
-                "action": record.action,
-                "arguments": arguments,
-                "status": record.status,
-                "ran": ran.as_str(),
-                "tenant_id": record.tenant_id,
-                "requester_actor_id": record.requester_actor_id,
-                "created_ms": record.created_ms,
-                "updated_ms": record.updated_ms,
-            });
-            if let Some(err) = last_handler_error {
-                body["last_handler_error"] = serde_json::json!(err);
-                body["retry_possible"] = serde_json::json!(true);
-            }
-            // A reviewer was sent the result when they approved; it is
-            // here when they come back to the request.
-            approved_results::add_to(&mut body, &state, &record, approved_results::Reader::Reviewer);
-            answer(body, true)
-        }
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "approval_not_found", "id": id })),
-        )
-            .into_response(),
-        Err(e) => store_failure(&format!("GET /__approvals/{id}"), "approval_queue_get_failed", &e, serde_json::json!({})),
+    let decided = corvid_runtime::approval_decisions::reviewer_view(&Serving(&state), &id, &actor.tenant_id);
+    if decided.status == 200 {
+        return answer(decided.body, true);
     }
+    answered(decided)
 }
 
 /// The `requires` policy and path of the route or action whose handler is

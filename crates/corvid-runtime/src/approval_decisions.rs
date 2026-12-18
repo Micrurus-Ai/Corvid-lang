@@ -1,6 +1,8 @@
-//! Approving and denying an approval, for every Corvid server.
+//! Approving, denying, listing and reading an approval, for every Corvid
+//! server.
 //!
-//! What `POST /__approvals/<id>/approve` and `/deny` answer is decided here,
+//! What `POST /__approvals/<id>/approve` and `/deny`, `GET /__approvals` and
+//! `GET /__approvals/<id>` answer is decided here,
 //! once (`docs/proposals/native-callers.md`, "Deciding, in the runtime"). A
 //! server gives what only it can do through [`DecisionServer`]: begin a
 //! decision under its own note, read the request it holds, check that the
@@ -9,8 +11,10 @@
 //! request in the interpreter; a built server's runner calls the handler
 //! it was compiled with.
 //!
-//! Both steps start from a reviewer already verified for this approval
-//! (`approval_reviewer::reviewer_of`) and its still-pending record.
+//! Deciding starts from a reviewer already verified for this approval
+//! (`approval_reviewer::reviewer_of`) and its still-pending record; listing
+//! and reading start from a caller the server has verified as a reviewer,
+//! or as the person who made the request.
 
 use std::ops::DerefMut;
 use std::sync::Arc;
@@ -19,6 +23,7 @@ use crate::approval_authorization::ApprovalActorContext;
 use crate::approval_decision::{BegunDecision, CannotBegin};
 use crate::approval_queue::{ApprovalQueueRecord, ApprovalQueueRuntime};
 use crate::approval_reviewer::ReviewerRefusal;
+use crate::approved_results::{ApprovedResults, Kept};
 use crate::granted_approval::{GrantedApprover, NotGranted};
 use crate::AuthActor;
 
@@ -71,6 +76,8 @@ pub trait DecisionServer {
     type Decision: DerefMut<Target = BegunDecision>;
 
     fn queue(&self) -> &ApprovalQueueRuntime;
+    /// Where what an approved request answered is kept for its readers.
+    fn results(&self) -> &ApprovedResults;
     /// Begin a decision on approval `id`.
     fn begin(&self, id: &str, tenant_id: &str) -> Result<Self::Decision, CannotBegin>;
     /// The request held for approval `id`, read back against the program
@@ -83,6 +90,8 @@ pub trait DecisionServer {
     /// Note why the held request for `id` did not run, for a reviewer who
     /// reads the approval.
     fn held_failed(&self, id: &str, detail: &str);
+    /// Why the held request for `id` last did not run, if it did not.
+    fn last_held_error(&self, id: &str) -> Option<String>;
     /// Whether the person who made `record`'s request may still make it,
     /// read fresh: a reviewer's yes never lends authority they have lost.
     fn may_still_ask(&self, handler: &str, record: &ApprovalQueueRecord) -> bool;
@@ -91,8 +100,8 @@ pub trait DecisionServer {
     async fn run(&self, held: Self::Held, approver: Arc<GrantedApprover>) -> Ran;
     /// The answer to a decided run, `status` (`approved` or `not_needed`)
     /// with its `detail` and `result`, shaped as this server answers a
-    /// handler's result and kept for the requester to read.
-    fn decided_answer(&self, record: &ApprovalQueueRecord, handler: &str, status: &str, detail: Option<String>, result: serde_json::Value) -> serde_json::Value;
+    /// handler's result. It is then kept for its readers ([`keep_result`]).
+    fn decided_answer(&self, handler: &str, status: &str, detail: Option<String>, result: serde_json::Value) -> serde_json::Value;
     /// Record that `reviewer` decided approval `id`.
     fn reviewed(&self, id: &str, reviewer: &str, approved: bool);
     /// Record the run an approval released.
@@ -227,7 +236,7 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
             server.drop_held(id);
             server.ran_after_approval(id, &handler, &Ran::Answered { encoded, returned_error });
             let detail = format!("the request ran without asking for `{}`, so nothing was approved", call_text(&record.action, &shown));
-            Answer::new(200, server.decided_answer(record, &handler, "not_needed", Some(detail), result))
+            Answer::new(200, keep_result(server, record, &handler, server.decided_answer(&handler, "not_needed", Some(detail), result)))
         }
         Ran::Answered { encoded, returned_error } => {
             let result = answered_result(&encoded);
@@ -246,7 +255,7 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
             server.drop_held(id);
             server.reviewed(id, &reviewer.id, true);
             server.ran_after_approval(id, &handler, &Ran::Answered { encoded, returned_error });
-            Answer::new(200, server.decided_answer(record, &handler, "approved", None, result))
+            Answer::new(200, keep_result(server, record, &handler, server.decided_answer(&handler, "approved", None, result)))
         }
         // The handler failed: the approval stays pending and the request
         // held, with its public sentence kept for a reviewer reading why.
@@ -292,6 +301,175 @@ pub fn deny(server: &impl DecisionServer, id: &str, reviewer: &AuthActor, record
     server.drop_held(id);
     server.reviewed(id, &reviewer.id, false);
     Answer::new(200, serde_json::json!({ "status": "denied", "id": id }))
+}
+
+/// Who is reading an approval's result.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reader {
+    /// Holds the permission to decide.
+    Reviewer,
+    /// Made the request.
+    Requester,
+}
+
+/// The wall clock, which kept results are timed by.
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Keep what an approved request answered, and hand the answer back for
+/// the reviewer. It is kept as long after the decision as the request was
+/// allowed to wait for one: the time the approval's own policy declares.
+/// A store that fails is logged and does not fail the approval, which has
+/// already run.
+pub fn keep_result(server: &impl DecisionServer, record: &ApprovalQueueRecord, handler: &str, answer: serde_json::Value) -> serde_json::Value {
+    let mut keep = serde_json::Map::new();
+    for field in ["result", "result_kind"] {
+        if let Some(value) = answer.get(field) {
+            keep.insert(field.to_string(), value.clone());
+        }
+    }
+    let waited_for = record.expires_ms.saturating_sub(record.created_ms);
+    let until = wall_ms().saturating_add(waited_for);
+    if let Err(error) = server.results().keep(&record.id, handler, &serde_json::Value::Object(keep), until) {
+        server.log_internal(
+            &format!("POST /__approvals/{}/approve", record.id),
+            "approved_result_not_kept",
+            &format!("the result of approval `{}` was not kept for its requester: {error}", record.id),
+        );
+    }
+    answer
+}
+
+/// Add what `record`'s request returned to `view`, for `reader`.
+///
+/// The requester is shown the result only while they may still make the
+/// request: the entry point's own rule is checked again, against their
+/// roles as they are now. Being let ask is not being let read the answer
+/// for ever. A result that is gone, or was too large to keep, is named.
+pub fn add_result(server: &impl DecisionServer, view: &mut serde_json::Value, record: &ApprovalQueueRecord, reader: Reader) {
+    match server.results().read(&record.id, wall_ms()) {
+        None => {}
+        Some(Kept::TooLarge) => view["result_too_large"] = serde_json::json!(true),
+        Some(Kept::Gone { kept_until_ms }) => view["result_kept_until_ms"] = serde_json::json!(kept_until_ms),
+        Some(Kept::Answer { agent, answer }) => {
+            if reader == Reader::Requester && !server.may_still_ask(&agent, record) {
+                return;
+            }
+            if let serde_json::Value::Object(fields) = answer {
+                for (name, value) in fields {
+                    view[name] = value;
+                }
+            }
+        }
+    }
+}
+
+/// The pending approvals of `tenant`, each with the arguments a reviewer
+/// is shown. Arguments that cannot be read fail the listing: a reviewer is
+/// never shown a request with them silently left out.
+pub fn waiting(queue: &ApprovalQueueRuntime, tenant: &str) -> Result<Vec<(ApprovalQueueRecord, Vec<serde_json::Value>)>, crate::RuntimeError> {
+    queue.list_by_tenant(tenant).and_then(|records| {
+        records
+            .into_iter()
+            .filter(|r| r.status == "pending")
+            .map(|r| {
+                let arguments = queue.arguments(&r.tenant_id, &r.id)?;
+                Ok((r, arguments))
+            })
+            .collect()
+    })
+}
+
+/// `GET /__approvals` for a program: the pending approvals of the verified
+/// reviewer's tenant, with what each asks and how many times it was asked
+/// again while it waited. No process-wide tenant, no scan across tenants.
+pub fn list(server: &impl DecisionServer, tenant: &str) -> Answer {
+    match waiting(server.queue(), tenant) {
+        Ok(waiting) => {
+            let entries: Vec<serde_json::Value> = waiting
+                .iter()
+                .map(|(r, arguments)| {
+                    serde_json::json!({
+                        "id": r.id,
+                        "action": r.action,
+                        "arguments": arguments,
+                        "status": r.status,
+                        "tenant_id": r.tenant_id,
+                        "requester_actor_id": r.requester_actor_id,
+                        "created_ms": r.created_ms,
+                        "expires_ms": r.expires_ms,
+                        "asked_again": server.queue().asked_again(&r.id).unwrap_or(0),
+                    })
+                })
+                .collect();
+            Answer::new(200, serde_json::json!({ "approvals": entries }))
+        }
+        Err(e) => store_failure(server, "GET /__approvals", "approval_queue_list_failed", &e, serde_json::json!({})),
+    }
+}
+
+/// `GET /__approvals/<id>` for a reviewer of `tenant`: the whole record,
+/// whether its request ran, why it last did not run if it failed, and what
+/// an approved run returned. An approval of another tenant reads as
+/// missing.
+pub fn reviewer_view(server: &impl DecisionServer, id: &str, tenant: &str) -> Answer {
+    let queue = server.queue();
+    let found = queue.get(id).and_then(|record| match record {
+        Some(record) if record.tenant_id == tenant => {
+            let arguments = queue.arguments(&record.tenant_id, &record.id)?;
+            let ran = queue.whether_it_ran(&record)?;
+            Ok(Some((record, arguments, ran)))
+        }
+        _ => Ok(None),
+    });
+    match found {
+        Ok(Some((record, arguments, ran))) => {
+            let mut body = serde_json::json!({
+                "id": record.id,
+                "action": record.action,
+                "arguments": arguments,
+                "status": record.status,
+                "ran": ran.as_str(),
+                "tenant_id": record.tenant_id,
+                "requester_actor_id": record.requester_actor_id,
+                "created_ms": record.created_ms,
+                "updated_ms": record.updated_ms,
+            });
+            // A reviewer asking why an approval is still pending after they
+            // approved it reads the failure, and that they may retry or deny.
+            if let Some(err) = server.last_held_error(id) {
+                body["last_handler_error"] = serde_json::json!(err);
+                body["retry_possible"] = serde_json::json!(true);
+            }
+            // A reviewer was sent the result when they approved; it is
+            // here when they come back to the request.
+            add_result(server, &mut body, &record, Reader::Reviewer);
+            Answer::new(200, body)
+        }
+        Ok(None) => Answer::new(404, serde_json::json!({ "error": "approval_not_found", "id": id })),
+        Err(e) => store_failure(server, &format!("GET /__approvals/{id}"), "approval_queue_get_failed", &e, serde_json::json!({})),
+    }
+}
+
+/// What the person who made `record`'s request reads of it: which request,
+/// what it asked to do, and where it stands, with whether it ran (`yes`,
+/// `no` or `unknown`: a request closed as denied may have run without
+/// needing the approval), and what an approved run returned while they may
+/// still ask. Not the arguments, which the program computed and may hold
+/// what the requester never sent; not the reviewer's retry details; not
+/// the tenant or the requester's own id.
+pub fn requester_view(server: &impl DecisionServer, record: &ApprovalQueueRecord, ran: crate::approval_queue::WhetherItRan) -> serde_json::Value {
+    let mut view = serde_json::json!({
+        "id": record.id,
+        "action": record.action,
+        "status": record.status,
+        "ran": ran.as_str(),
+        "created_ms": record.created_ms,
+        "updated_ms": record.updated_ms,
+    });
+    add_result(server, &mut view, record, Reader::Requester);
+    view
 }
 
 /// A run's result as a decided answer holds it: what could not be encoded
