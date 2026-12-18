@@ -19,12 +19,13 @@ use corvid_types::Type;
 /// Why a program can't run via the native tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
-    /// A query's aggregate stage (`count`, `sum`, ...) or `nearest`.
-    /// Native code reads a query's rows; these run on the interpreter
-    /// until they are built.
+    /// `nearest`, which needs an `Embedding` column native code does not
+    /// store yet, or a grouped stage over a `String` key, whose map native
+    /// code does not yet build in the database's order.
     TableAggregate {
         table: String,
         stage: String,
+        why: &'static str,
     },
     /// A table's `get` that native code does not run yet, with the rule's
     /// own words (`corvid_ir::table_not_native`).
@@ -212,9 +213,9 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses a tagged-union or retry shape outside the current native subset - native AOT supports nullable-pointer `Option<T>`, wide scalar `Option<Int|Bool|Float>`, compositional native `Result<T, E>`, postfix `?`, and `try ... retry` over native `Result<T, E>` and `Option<T>` bodies; wider shapes still run in the interpreter"
             ),
-            Self::TableAggregate { table, stage } => write!(
+            Self::TableAggregate { table, stage, why } => write!(
                 f,
-                "program asks table `{table}` for `{stage}` - native code reads and writes rows and reads a query's rows (`where`, `order_by`, `take`), and `{stage}` runs on the interpreter for now (`corvid run --target interp`)"
+                "program asks table `{table}` for `{stage}`, which runs on the interpreter for now (`corvid run --target interp`): {why}"
             ),
             Self::TableNotNative { why } => write!(
                 f,
@@ -809,13 +810,21 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         // plain data; every table it reads, the inner query's too, under
         // the same rule.
         IrExprKind::TableQuery { table, filter, aggregate, nearest, take, .. } => {
-            let stage = match (aggregate, nearest) {
-                (Some(aggregate), _) => Some(aggregate.op.name().to_string()),
-                (None, Some(_)) => Some("nearest".to_string()),
-                (None, None) => None,
+            // A grouped stage answers a map in the database's order. A map
+            // keyed by `String` crosses as a JSON object, which would not
+            // keep that order, so native code refuses it until its plan
+            // reads the entries in order.
+            let text_keyed = matches!(&expr.ty, Type::Map(key, _) if matches!(**key, Type::String));
+            let refused = match (aggregate, nearest) {
+                (_, Some(_)) => Some(("nearest".to_string(), "native code does not store an `Embedding` yet")),
+                (Some(aggregate), None) if text_keyed => Some((
+                    aggregate.op.name().to_string(),
+                    "native code does not yet build a map keyed by `String` in the order the database gives its keys",
+                )),
+                _ => None,
             };
-            if let Some(stage) = stage {
-                return Err(NotNativeReason::TableAggregate { table: table.name.clone(), stage });
+            if let Some((stage, why)) = refused {
+                return Err(NotNativeReason::TableAggregate { table: table.name.clone(), stage, why });
             }
             let mut tables = vec![table];
             if let Some(filter) = filter {

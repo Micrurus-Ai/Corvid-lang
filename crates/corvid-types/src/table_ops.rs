@@ -175,7 +175,7 @@ impl TableQuery<'_, '_> {
 }
 
 /// A stage that turns a query's rows into one value, run by the database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum QueryAggregate {
     /// `count() -> Int`.
     Count,
