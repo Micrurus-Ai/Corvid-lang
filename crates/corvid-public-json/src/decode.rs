@@ -320,7 +320,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                         break;
                     }
                     let mark = path.len();
-                    push_key(path, name);
+                    push_path_key(path, name);
                     let outcome = self.decode(raw, item, path);
                     path.truncate(mark);
                     match outcome {
@@ -425,7 +425,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             let expected_tag = if has_ok && !has_err { "\"ok\"" } else { "\"err\"" };
             let agrees = (has_ok && !has_err && tag == "ok") || (has_err && !has_ok && tag == "err");
             if !agrees && has_ok != has_err {
-                push_key(path, "tag");
+                push_path_key(path, "tag");
                 let error = JsonDecodeError::new(path, expected_tag, tag.to_string());
                 path.truncate(mark);
                 return Err(error);
@@ -433,7 +433,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         }
         if self.unknown_fields == UnknownFields::Reject {
             if let Some(extra) = object.keys().find(|k| !matches!(k.as_str(), "tag" | "ok" | "err")) {
-                push_key(path, extra);
+                push_path_key(path, extra);
                 let error = JsonDecodeError::new(path, "no field (a Result has only `ok` or `err`)", "a value");
                 path.truncate(mark);
                 return Err(error);
@@ -441,12 +441,12 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         }
         let decoded = match (has_ok, has_err) {
             (true, false) => {
-                push_key(path, "ok");
+                push_path_key(path, "ok");
                 let value = self.decode(&object["ok"], ok, path)?;
                 self.builder.ok(expected, value)
             }
             (false, true) => {
-                push_key(path, "err");
+                push_path_key(path, "err");
                 let value = self.decode(&object["err"], err, path)?;
                 self.builder.err(expected, value)
             }
@@ -471,7 +471,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         if self.unknown_fields == UnknownFields::Reject {
             for extra in object.keys().filter(|k| !ir_type.fields.iter().any(|f| f.key() == k.as_str())) {
                 let mark = path.len();
-                push_key(path, extra);
+                push_path_key(path, extra);
                 let error = JsonDecodeError::new(path, format!("no field (`{}` declares no `{extra}`)", ir_type.name), "a value");
                 path.truncate(mark);
                 if !self.every {
@@ -491,7 +491,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             let mark = path.len();
             // The JSON key (`@json(key:)`, B01), which is also what the
             // error path names: the sender wrote the key, not the field.
-            push_key(path, field.key());
+            push_path_key(path, field.key());
             let outcome = match object.get(field.key()) {
                 Some(raw) => match self.decode(raw, &field.ty, path) {
                     Ok(value) => match refinement_violation(path, field, raw) {
@@ -547,7 +547,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             if let Some(actual) = object.get(key) {
                 if actual.as_str() != Some(required) {
                     let mark = path.len();
-                    push_key(path, key);
+                    push_path_key(path, key);
                     let error = JsonDecodeError::new(path, format!("\"{required}\""), actual.to_string());
                     path.truncate(mark);
                     return Err(error);
@@ -556,7 +556,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         }
         let names = ir_type.variants.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", ");
         let mark = path.len();
-        push_key(path, "variant");
+        push_path_key(path, "variant");
         let variant_name = match object.get("variant") {
             Some(J::String(name)) => name.as_str(),
             Some(other) => return Err(mismatch(path, &format!("one of {names}"), other)),
@@ -568,13 +568,13 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         path.truncate(mark);
         if self.unknown_fields == UnknownFields::Reject {
             if let Some(extra) = object.keys().find(|k| !matches!(k.as_str(), "tag" | "type" | "variant" | "fields")) {
-                push_key(path, extra);
+                push_path_key(path, extra);
                 let error = JsonDecodeError::new(path, format!("no field (a `{}` variant has no `{extra}`)", ir_type.name), "a value");
                 path.truncate(mark);
                 return Err(error);
             }
         }
-        push_key(path, "fields");
+        push_path_key(path, "fields");
         let payload: &[J] = match object.get("fields") {
             Some(J::Array(items)) => items,
             None => &[],
@@ -698,7 +698,11 @@ fn mismatch(path: &str, expected: &str, found: &J) -> JsonDecodeError {
     JsonDecodeError::new(path, expected, json_kind(found))
 }
 
-fn push_key(path: &mut String, key: &str) {
+/// Add one key to the path of a value, as every refusal names it: `a.b`
+/// for a plain key, `a["odd key"]` otherwise. A list item adds `[i]`.
+/// The rule check names what it refuses with this too, so both say one
+/// field the same way.
+pub fn push_path_key(path: &mut String, key: &str) {
     let simple = !key.is_empty()
         && key.chars().all(|c| c.is_alphanumeric() || c == '_')
         && !key.starts_with(|c: char| c.is_ascii_digit());

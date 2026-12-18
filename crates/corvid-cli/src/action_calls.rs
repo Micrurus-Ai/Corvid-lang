@@ -119,9 +119,20 @@ pub(crate) fn decode_json_input(
     types_by_id: &HashMap<DefId, &IrType>,
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, serde_json::Value> {
-    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, || json_input(endpoint, json, types_by_id)) {
+    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || json_input(endpoint, json, types_by_id)) {
         Ok(decoded) => decoded,
         Err(refused) => Err(rule_refusal("invalid_input", &refused)),
+    }
+}
+
+/// Where each of an action's decoded inputs sits in what was sent: nowhere
+/// beneath the top for one record that is the whole input, otherwise under
+/// its parameter's name.
+fn input_places(endpoint: &ActionEndpoint) -> Vec<String> {
+    if endpoint.whole_input.is_some() {
+        vec![String::new()]
+    } else {
+        endpoint.params.iter().map(|(name, _)| name.clone()).collect()
     }
 }
 
@@ -141,14 +152,24 @@ pub(crate) struct Rules<'a> {
 /// The detail is what was refused, without the error's place in the
 /// source: a value from a request has none, and "[0..0]" in front of the
 /// author's message means nothing to the person who sent it.
-pub(crate) fn rule_refusal(error: &str, refused: &corvid_vm::InterpError) -> serde_json::Value {
-    let mut body = serde_json::json!({ "error": error, "detail": refused.kind.to_string() });
-    if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &refused.kind {
+///
+/// `field`, `rule` and `message` describe the first refusal, as they
+/// always have. `refused` lists every value a rule refused, each where
+/// it sits in what was sent, in the shape a value its type refused is
+/// listed in (docs/proposals/one-answer-for-every-refused-value.md), so a
+/// caller reads one shape whichever rule refused a value.
+pub(crate) fn rule_refusal(error: &str, refused: &corvid_vm::RulesRefused) -> serde_json::Value {
+    let first = &refused.first;
+    let mut body = serde_json::json!({ "error": error, "detail": first.kind.to_string() });
+    if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &first.kind {
         body["field"] = serde_json::json!(slot);
         body["rule"] = serde_json::json!(rule);
         if let Some(message) = message {
             body["message"] = serde_json::json!(message);
         }
+    }
+    if !refused.every.is_empty() {
+        body["refused"] = refused.refused_json();
     }
     body
 }
@@ -220,7 +241,7 @@ pub(crate) fn decode_text_input(
     source: &str,
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, TextInputRefusal> {
-    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, || text_input(endpoint, given, types_by_id, source)) {
+    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || text_input(endpoint, given, types_by_id, source)) {
         Ok(decoded) => decoded,
         Err(refused) => Err(TextInputRefusal::RuleRefused(rule_refusal("invalid_form", &refused))),
     }

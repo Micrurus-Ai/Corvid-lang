@@ -147,6 +147,19 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 
+# The runtime archive every built Corvid program links
+# (`libcorvid_native_runtime.a`, `corvid_native_runtime.lib`). A release
+# builds it with this profile: the release one with LTO off. With LTO off,
+# Cargo tells rustc not to embed LLVM bitcode in each object, which was most
+# of the archive (on Windows, 375 of its 619 MB in v0.2.4). The linker that
+# builds a Corvid program reads the machine code, never the bitcode, and
+# five measured programs ran as fast linked to this archive as to the LTO
+# one (docs/proposals/smaller-installed-release.md). The output lands in
+# target/<target>/native-runtime/.
+[profile.native-runtime]
+inherits = "release"
+lto = "off"
+
 [profile.dev]
 opt-level = 0
 # Thin debug info to line tables only. Preserves panic backtrace

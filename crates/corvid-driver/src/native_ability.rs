@@ -29,8 +29,6 @@ pub enum NotNativeReason {
     TableNotNative {
         why: String,
     },
-    /// An `atomic:` block (B09 P7a), which groups table writes.
-    AtomicBlock,
     /// A field or parameter refined by a calc (calc refinements). Native
     /// code does not run the rule yet, and never builds a value unchecked.
     CalcRefinement {
@@ -54,9 +52,6 @@ pub enum NotNativeReason {
     },
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
-    /// A struct built with named fields (`Decision { refund: true, amount }`);
-    /// positional construction compiles natively.
-    NamedStructLiteral,
     /// A `Page(items, next_cursor)` response, which `corvid serve` serves.
     PageResponse,
     PythonImport {
@@ -243,17 +238,9 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program destructures a value (`Decision {{ refund, amount }} = d`) - destructuring runs on the interpreter only"
             ),
-            Self::NamedStructLiteral => write!(
-                f,
-                "program builds a struct with named fields (`Decision {{ refund: true, amount }}`) - named struct literals run on the interpreter only; positional construction (`Decision(true, amount)`) compiles natively"
-            ),
             Self::PageResponse => write!(
                 f,
                 "program builds a `Page(items, next_cursor)` response - pages run on the interpreter, as `corvid serve` serves them"
-            ),
-            Self::AtomicBlock => write!(
-                f,
-                "program uses an `atomic:` block - atomic table writes run on the interpreter for now; native tables are planned"
             ),
             Self::StreamLoweringNotImplemented => {
                 write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and the stream operators run on the interpreter for now")
@@ -339,6 +326,25 @@ fn is_native_option_expr_type(ty: &Type) -> bool {
 
 fn is_native_result_type(ty: &Type) -> bool {
     matches!(ty, Type::Result(ok, err) if is_native_value_type(ok) && is_native_value_type(err))
+}
+
+/// Whether two types are one value in native code. A conflict's cases
+/// are not part of its layout: every `Conflict<Row>` is one sum type over
+/// its row (`conflict_record`), so `?` on an `insert`, which can only be
+/// `Taken`, propagates into a function that answers any `Conflict<Row>`,
+/// as lowering builds it and the checker allows it.
+fn same_native_layout(left: &Type, right: &Type) -> bool {
+    let any_case = |ty: &Type| {
+        let mut ty = ty.clone();
+        ty.replace_within(&mut |part| {
+            if let Type::Conflict(_, cases) = part {
+                *cases = corvid_types::ConflictCases::ALL;
+            }
+            false
+        });
+        ty
+    };
+    any_case(left) == any_case(right)
 }
 
 /// Whether native code can call a tool of the program's own: every
@@ -640,8 +646,9 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
         // parallel arms NP-3c): each arm is lifted into an agent of its own.
         IrStmt::Parallel { arms, .. } => arms.iter().try_for_each(|arm| scan_expr(&arm.call, current_return_ty, context)),
         // `while` (45k) lowers natively like `for` — walk cond + body.
-        // Native tables arrive with B09 P6; an atomic block groups table writes.
-        IrStmt::Atomic { .. } => Err(NotNativeReason::AtomicBlock),
+        // An `atomic:` block runs natively in one transaction, begun,
+        // committed and rolled back through the runtime's own functions.
+        IrStmt::Atomic { body, .. } => scan_block(body, current_return_ty, context),
         IrStmt::While { cond, body, .. } => {
             scan_expr(cond, current_return_ty, context)?;
             scan_block(body, current_return_ty, context)
@@ -772,8 +779,17 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(limit, current_return_ty, context)?;
             scan_expr(body, current_return_ty, context)
         }
-        // Named struct literals are interpreter-only in 45n.
-        IrExprKind::StructLiteral { .. } => Err(NotNativeReason::NamedStructLiteral),
+        // A record built with named fields, with or without `..base`. A
+        // grounded base arrives unwrapped, so the spread is the record.
+        IrExprKind::StructLiteral { fields, spread, .. } => {
+            for (_, value) in fields {
+                scan_expr(value, current_return_ty, context)?;
+            }
+            match spread {
+                Some(spread) => scan_expr(spread, current_return_ty, context),
+                None => Ok(()),
+            }
+        }
         // `Page<Item>` responses are interpreter-only in 52c-2.
         IrExprKind::PageNew { .. } => Err(NotNativeReason::PageResponse),
         // Native code reads and writes one row through the runtime, on a
@@ -1105,7 +1121,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                         if let Type::Result(_, outer_err) = current_return_ty {
                             if is_native_result_type(current_return_ty) {
                                 if let Type::Result(_, inner_err) = &inner.ty {
-                                    if &**outer_err == &**inner_err {
+                                    if same_native_layout(outer_err, inner_err) {
                                         return Ok(());
                                     }
                                 }
@@ -1575,13 +1591,35 @@ agent main() -> Float:
             reason(&format!("{pair}agent main() -> Int:\n    p = Pair(1, 2)\n    Pair {{ left, right }} = p\n    return left + right\n")),
             NotNativeReason::Destructure
         );
-        assert_eq!(
-            reason(&format!("{pair}agent main() -> Int:\n    p = Pair {{ left: 1, right: 2 }}\n    return p.left\n")),
-            NotNativeReason::NamedStructLiteral
-        );
-        for reason in [NotNativeReason::Destructure, NotNativeReason::NamedStructLiteral] {
+        // A record built with named fields is native, with a spread of a
+        // plain record or a grounded one.
+        for built in [
+            "agent main() -> Int:\n    p = Pair { left: 1, right: 2 }\n    return p.left\n",
+            "agent main() -> Int:\n    q = Pair(1, 2)\n    p = Pair { left: 3, ..q }\n    return p.left\n",
+            "agent rebuilt(g: Grounded<Pair>) -> Int:\n    p = Pair { left: 1, ..g }\n    return p.left\n",
+        ] {
+            let program = format!("{pair}{built}");
+            assert!(native_ability(&crate::compile_to_ir(&program).expect("valid program")).is_ok(), "{built}");
+        }
+        for reason in [NotNativeReason::Destructure] {
             assert!(!reason.to_string().contains("place assignment"), "{reason}");
         }
+    }
+
+    /// A `match` arm may hand a grounded value where a plain one is wanted,
+    /// as the starter board's `plan_goal` does with the cards a model planned.
+    #[test]
+    fn a_match_arm_hands_on_a_grounded_value() {
+        let program = "agent counted(items: List<String>) -> Int:\n    return items.length()\n\nagent pick(found: Grounded<List<String>>, wanted: Bool) -> Int:\n    return match wanted:\n        true -> counted(found)\n        false -> 0\n";
+        assert_eq!(native_ability(&crate::compile_to_ir(program).expect("valid program")), Ok(()));
+    }
+
+    /// `?` on a write, whose conflict can only be some of its cases, in a
+    /// function that answers any conflict over the same row.
+    #[test]
+    fn a_write_propagates_its_conflict_into_any_conflict_of_its_row() {
+        let program = "database shop:\n    engine: sqlite\n    location: \"shop.sqlite\"\n\ntable Ledger:\n    key entry: Int\n    note: String\n\nagent logged(entry: Int) -> Result<Ledger, Conflict<Ledger>>:\n    kept = Ledger.insert(Ledger(entry, \"kept\"))?\n    return Ok(kept)\n";
+        assert_eq!(native_ability(&crate::compile_to_ir(program).expect("valid program")), Ok(()));
     }
 
     #[test]

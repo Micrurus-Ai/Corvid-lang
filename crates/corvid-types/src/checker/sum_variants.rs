@@ -128,7 +128,7 @@ impl<'a> Checker<'a> {
     /// span. Reports why when there is none.
     pub(super) fn module_variant_pattern(&mut self, alias: &Ident, name: &Ident) -> Option<VariantOf<'a>> {
         let kind = match self.module_resolution {
-            None => TypeErrorKind::CorvidImportNotYetResolved { alias: alias.name.clone(), name: name.name.clone() },
+            None => TypeErrorKind::ImportsNotLoaded { alias: alias.name.clone(), name: name.name.clone() },
             Some(modules) if !modules.modules.contains_key(&alias.name) => TypeErrorKind::UnknownImportAlias { alias: alias.name.clone() },
             Some(_) => match self.variant_in_module(&alias.name, &name.name) {
                 Some((found, target)) => {

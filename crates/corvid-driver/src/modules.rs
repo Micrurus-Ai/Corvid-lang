@@ -130,6 +130,20 @@ pub enum ModuleLoadError {
     /// the sequence of paths from the root of the cycle back to
     /// itself (so `A -> B -> C -> A` is three entries).
     Cycle { cycle: Vec<PathBuf> },
+    /// A relative or package import in a source compiled with no file.
+    /// Such an import is found from the folder of the importing file
+    /// (a package's through the `Corvid.lock` there), so with no file
+    /// there is nowhere to look. A `std:` import needs no file.
+    ImportNeedsAFile { requested: String },
+}
+
+/// The path a source compiled with no file is checked at. It is empty,
+/// so it has no folder: no `corvid.toml`, `Corvid.lock` or model file is
+/// looked for beside it, a `std:` import resolves from the standard
+/// library bundled with the compiler, and a relative import is refused
+/// with [`ModuleLoadError::ImportNeedsAFile`].
+pub(crate) fn no_file() -> &'static Path {
+    Path::new("")
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +159,8 @@ enum ImportTarget {
     Standard(&'static str),
     Local(PathBuf),
     Remote { url: String, key: PathBuf },
+    /// A root source compiled with no file (see [`no_file`]).
+    NoFile,
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +186,7 @@ impl ImportTarget {
             Self::Standard(name) => Path::new("<corvid:std>").join(name),
             Self::Local(path) => path.clone(),
             Self::Remote { key, .. } => key.clone(),
+            Self::NoFile => PathBuf::from("<source with no file>"),
         }
     }
 
@@ -309,6 +326,9 @@ pub fn resolve_at_path(file: &File, path: &Path, open_source: &dyn Fn(&Path) -> 
 
 /// What a root file at `path` is, for resolving its imports against.
 fn root_target(path: &Path) -> ImportTarget {
+    if path == no_file() {
+        return ImportTarget::NoFile;
+    }
     crate::scaffold::BUNDLED_STD
         .iter()
         .find(|(name, _)| path == Path::new("<corvid:std>").join(name))
@@ -630,8 +650,10 @@ fn resolve_child_target(
     if let Some(module) = import.module.strip_prefix("std:") {
         return standard_target(parent, import, module);
     }
+    let needs_a_file = || ModuleLoadError::ImportNeedsAFile { requested: import.module.clone() };
     match import.source {
         ImportSource::Corvid => match parent {
+            ImportTarget::NoFile => Err(needs_a_file()),
             ImportTarget::Standard(_) => standard_target(parent, import, import.module.trim_start_matches("./")),
             ImportTarget::Local(path) => {
                 Ok(ResolvedImportTarget {
@@ -659,6 +681,9 @@ fn resolve_child_target(
             content_hash: import.content_hash.clone(),
         }),
         ImportSource::PackageCorvid => {
+            if matches!(parent, ImportTarget::NoFile) {
+                return Err(needs_a_file());
+            }
             let Some(lockfile) = package_lock else {
                 return Err(ModuleLoadError::PackageLockMissing {
                     importing_file: parent.key(),
@@ -759,6 +784,7 @@ fn load_target_bytes(
             }
             fetch_remote_bytes(url).map_err(fetch_error)
         }
+        ImportTarget::NoFile => unreachable!("a source with no file is only ever the root, never an import"),
     }
 }
 

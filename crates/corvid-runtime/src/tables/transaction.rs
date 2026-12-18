@@ -33,6 +33,13 @@ pub struct TableTransaction {
     pub(super) written: super::live::WrittenTables,
 }
 
+impl TableTransaction {
+    /// The database the block writes to, as the source names it.
+    pub fn database(&self) -> &str {
+        &self.database
+    }
+}
+
 impl std::fmt::Debug for TableTransaction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TableTransaction").field("database", &self.database).finish_non_exhaustive()

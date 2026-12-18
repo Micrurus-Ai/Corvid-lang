@@ -598,8 +598,7 @@ struct Checker<'a> {
     /// Cross-file module resolution populated by
     /// `corvid_driver::build_module_resolution`. When `None`, the
     /// checker falls back to single-file semantics and any
-    /// `TypeRef::Qualified` yields a `CorvidImportNotYetResolved`
-    /// error. When `Some`, qualified references to unknown aliases /
+    /// `TypeRef::Qualified` yields an `ImportsNotLoaded` error. When `Some`, qualified references to unknown aliases /
     /// private members / unknown members surface typed errors, and
     /// successful public type exports resolve to `Type::ImportedStruct`.
     module_resolution: Option<&'a corvid_resolve::ModuleResolution>,
