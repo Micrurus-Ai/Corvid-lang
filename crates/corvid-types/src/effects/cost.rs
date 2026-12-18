@@ -683,6 +683,7 @@ impl<'a> CostAnalyzer<'a> {
                 scrutinee,
                 arms,
                 span,
+                ..
             } => {
                 // Conservative over-approximation: cost = scrutinee +
                 // every arm (guards + bodies). Keeps @budget sound

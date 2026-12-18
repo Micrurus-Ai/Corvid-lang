@@ -189,8 +189,9 @@ impl<'a> Checker<'a> {
             Expr::Match {
                 scrutinee,
                 arms,
+                from_if_else,
                 span,
-            } => self.check_match(scrutinee, arms, *span, expected),
+            } => self.check_match(scrutinee, arms, *span, expected, *from_if_else),
             Expr::Lambda { params, body, deprecated_fn, span } => {
                 // `fn (x) -> ...` is the spelling before `x -> ...`:
                 // still accepted, and said.

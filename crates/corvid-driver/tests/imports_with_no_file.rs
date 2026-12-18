@@ -74,3 +74,46 @@ fn a_file_that_imports_the_standard_library_is_in_the_effect_snapshot() {
     let snapshot = corvid_driver::snapshot_revision(dir.path()).unwrap();
     assert!(snapshot.agents.contains_key("greeting"), "{:?}", snapshot.agents.keys().collect::<Vec<_>>());
 }
+
+const REPEATED_USES: &str = r#"import "./missing" as rates
+
+calc total(a: rates.Amount, b: rates.Amount) -> Int:
+    return 0
+"#;
+
+#[test]
+fn an_import_needing_a_file_is_reported_once_for_all_uses() {
+    let found = errors(REPEATED_USES);
+    assert_eq!(found.iter().map(|d| d.0).collect::<Vec<_>>(), ["E0343"], "{found:?}");
+    let found = compile_to_ir(REPEATED_USES).unwrap_err();
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0343"], "{found:?}");
+}
+
+#[test]
+fn a_missing_file_only_explains_its_own_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    let check = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        corvid_driver::compile_to_ir_with_config_at_path(text, &path, None).unwrap_err()
+    };
+    let found = check(REPEATED_USES);
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0330"], "{found:?}");
+    assert!(found[0].message.contains("./missing"));
+    let found = check(&REPEATED_USES.replace("b: rates.", "b: other."));
+    let unknown: Vec<_> = found.iter().filter(|d| d.code == "E0304").collect();
+    assert_eq!(unknown.len(), 1, "{found:?}");
+    assert!(unknown[0].message.contains("`other`"), "{found:?}");
+    assert_eq!(found.iter().filter(|d| d.code == "E0330").count(), 1);
+}
+
+#[test]
+fn a_missing_import_in_a_child_module_is_reported_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(dir.path().join("child.cor"), REPEATED_USES).unwrap();
+    let source = "import \"./child\" as child\n\nagent main() -> Int:\n    return 0\n";
+    std::fs::write(&path, source).unwrap();
+    let found = corvid_driver::compile_to_ir_with_config_at_path(source, &path, None).unwrap_err();
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0330"], "{found:?}");
+}

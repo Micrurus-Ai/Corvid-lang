@@ -112,25 +112,25 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Cache downloaded Cargo dependencies
+      # Compiled dependencies, not only downloaded ones: each shard spent
+      # about 10 of its 23 minutes compiling the same dependencies from
+      # scratch (measured on the merge queue, 2026-12-18, issue #931). A
+      # pilot: one cache per shard, keyed by the lockfile and toolchain,
+      # saved only from `main` so a pull request or the queue restores and
+      # never churns the repository's caches. The workspace's own crates
+      # are never cached, so every build script of ours, the runtime
+      # archive's stamp included, runs fresh on every build.
+      - name: Cache compiled Cargo dependencies
         if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-workspace-deps-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-workspace-deps-
+          shared-key: workspace-${{ matrix.shard }}
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build the runtime archive for native integration tests
         if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: cargo build --locked -p corvid-native-runtime -p corvid-python
-
-      # The whole workspace is checked once, on the shard with the most
-      # time to spare.
-      - name: cargo check --workspace
-        if: matrix.shard == 'cli'
-        run: cargo check --locked --workspace --all-targets
 
       # Enable coredumps + post-mortem backtrace capture for the
       # workspace test step. The `shared_library_catalog_filter_host_narrows_catalog`
@@ -264,20 +264,56 @@ jobs:
         if: matrix.shard == 'rest'
         run: cargo test -p corvid-repl replay_accepts_routing_trace_events --test replay
 
-  # The one result of the shards above, under the name the branch
-  # protection rule requires and the jobs below wait on. It passes only
-  # when every shard passed: a shard that failed, was cancelled or was
-  # skipped fails it.
+  # The whole workspace, every target, checked once. It ran inside the
+  # `cli` shard, the longest, and added about its own length to it; on its
+  # own runner it finishes inside the shards' time (issue #931).
+  workspace-check:
+    name: cargo check --workspace
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The same space the shards free, for the same reason: a whole
+      # workspace's debug artifacts fill the runner's root partition.
+      - name: Free disk space on runner
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache compiled Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: workspace-check
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: cargo check --workspace
+        run: cargo check --locked --workspace --all-targets
+
+  # The one result of the shards and the check above, under the name the
+  # branch protection rule requires and the jobs below wait on. It passes
+  # only when every shard and the check passed: one that failed, was
+  # cancelled or was skipped fails it.
   workspace-tests:
     name: cargo test --workspace
     runs-on: ubuntu-latest
-    needs: workspace-test-shards
+    needs: [workspace-test-shards, workspace-check]
     if: always()
     steps:
-      - name: Every shard passed
+      - name: Every shard and the check passed
         run: |
           if [ "${{ needs.workspace-test-shards.result }}" != "success" ]; then
             echo "::error title=cargo test --workspace::a shard of the workspace tests did not pass (${{ needs.workspace-test-shards.result }}); see the 'workspace tests (...)' jobs"
+            exit 1
+          fi
+          if [ "${{ needs.workspace-check.result }}" != "success" ]; then
+            echo "::error title=cargo test --workspace::the workspace did not check (${{ needs.workspace-check.result }}); see the 'cargo check --workspace' job"
             exit 1
           fi
 

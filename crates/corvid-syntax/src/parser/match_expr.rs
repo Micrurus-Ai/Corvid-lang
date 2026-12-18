@@ -65,6 +65,7 @@ impl<'a> Parser<'a> {
         Ok(Expr::Match {
             scrutinee: Box::new(scrutinee),
             arms,
+            from_if_else: false,
             span: start.merge(end),
         })
     }
