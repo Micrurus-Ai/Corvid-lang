@@ -61,7 +61,7 @@ impl<'a> Parser<'a> {
             body,
         };
         let arms = vec![arm(true, then), arm(false, otherwise)];
-        Ok(Expr::Match { scrutinee: Box::new(condition), arms, span })
+        Ok(Expr::Match { scrutinee: Box::new(condition), arms, from_if_else: true, span })
     }
 
     /// At a value's line boundary, a named callee can take its list argument
