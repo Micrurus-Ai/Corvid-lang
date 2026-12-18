@@ -147,7 +147,6 @@ pub fn lower_named_struct_literal(
     spread: Option<&IrExpr>,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
@@ -173,7 +172,7 @@ pub fn lower_named_struct_literal(
     let base = match spread {
         Some(spread) => {
             let (pointer, borrowed) = lower_container_maybe_borrowed(
-                builder, spread, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                builder, spread, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             if !borrowed {
                 builder.declare_value_needs_stack_map(pointer);
@@ -191,7 +190,7 @@ pub fn lower_named_struct_literal(
             .position(|field| field.name == *name)
             .ok_or_else(|| CodegenError::cranelift(format!("`{owner}` has no field `{name}`"), span))?;
         let field = &layout[index];
-        let value = lower_expr(builder, value_expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        let value = lower_expr(builder, value_expr, current_return_ty, env, func_ids_by_def, module, runtime)?;
         let value = if field.ty == Type::Float && value_expr.ty == Type::Int {
             builder.ins().fcvt_from_sint(F64, value)
         } else {

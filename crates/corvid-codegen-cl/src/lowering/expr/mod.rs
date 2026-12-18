@@ -354,7 +354,7 @@ pub(super) fn lower_expr(
             expr.span,
         )),
         IrExprKind::StructLiteral { def_id, fields, spread, .. } => constructors::lower_named_struct_literal(
-            builder, module, runtime, *def_id, fields, spread.as_deref(), current_return_ty, env, scope_stack, func_ids_by_def, expr.span,
+            builder, module, runtime, *def_id, fields, spread.as_deref(), current_return_ty, env, func_ids_by_def, expr.span,
         ),
         IrExprKind::PageNew { .. } => Err(CodegenError::not_supported(
             "Page<Item> responses run on the interpreter only (`corvid serve` serves them)",

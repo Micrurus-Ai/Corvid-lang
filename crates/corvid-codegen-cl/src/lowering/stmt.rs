@@ -431,7 +431,7 @@ fn lower_stmt(
             Ok(BlockOutcome::Normal)
         }
         IrStmt::Atomic { database, body, span } => lower_atomic(
-            builder, database.as_ref(), body, *span, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime,
+            builder, database.as_ref(), body, *span, current_return_ty, env, loop_stack, func_ids_by_def, module, runtime,
         ),
         IrStmt::While { cond, body, span } => lower_while(
             builder,
@@ -1233,14 +1233,13 @@ fn lower_atomic(
     span: Span,
     current_return_ty: &Type,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &mut Vec<Vec<(LocalId, Variable)>>,
     loop_stack: &mut Vec<LoopCtx>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<BlockOutcome, CodegenError> {
     let Some(database) = database else {
-        return lower_block(builder, body, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime);
+        return lower_block(builder, body, current_return_ty, env, loop_stack, func_ids_by_def, module, runtime);
     };
     let name = lower_string_literal(builder, module, runtime, &database.name, span)?;
     let begin = module.declare_func_in_func(runtime.table_begin, builder.func);
@@ -1250,7 +1249,7 @@ fn lower_atomic(
     let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
     builder.ins().call(stop, &[]);
     let enclosing = runtime.in_atomic_block.replace(true);
-    let outcome = lower_block(builder, body, current_return_ty, env, scope_stack, loop_stack, func_ids_by_def, module, runtime);
+    let outcome = lower_block(builder, body, current_return_ty, env, loop_stack, func_ids_by_def, module, runtime);
     runtime.in_atomic_block.set(enclosing);
     let outcome = outcome?;
     if let BlockOutcome::Normal = outcome {
