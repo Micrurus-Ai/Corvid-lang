@@ -168,9 +168,18 @@ pub(super) fn reviewed(state: &ServeState, approval_id: &str, reviewer: &str, ap
 }
 
 /// The run an approval released: its execution, apart from the approval.
-pub(super) fn ran_after_approval(state: &ServeState, approval_id: &str, agent: &str, outcome: &Result<Value, RunError>) {
+pub(super) fn ran_after_approval(state: &ServeState, approval_id: &str, _agent: &str, ran: &corvid_runtime::approval_decisions::Ran) {
+    use corvid_runtime::approval_decisions::Ran;
     let Some(id) = logged(state.activity.by_approval(approval_id)).flatten() else { return };
-    logged(state.activity.set_execution(&id, &execution_of(state, agent, outcome)));
+    let at_ms = super::epoch_ms();
+    let execution = match ran {
+        Ran::Answered { encoded, returned_error } => {
+            let encoded = encoded.clone().unwrap_or_else(|reason| serde_json::json!({ "public": reason }));
+            Execution::answered(encoded, *returned_error, at_ms)
+        }
+        Ran::Failed { detail } => Execution::failed_to_answer(detail, at_ms),
+    };
+    logged(state.activity.set_execution(&id, &execution));
 }
 
 fn execution_of(state: &ServeState, agent: &str, outcome: &Result<Value, RunError>) -> Execution {

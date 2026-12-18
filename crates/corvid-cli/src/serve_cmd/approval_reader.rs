@@ -62,27 +62,9 @@ pub(super) fn approval_reader(state: &ServeState, id: &str, headers: &HeaderMap)
                     return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response());
                 }
             };
-            let mut view = requester_view(&record, ran);
-            super::approved_results::add_to(&mut view, state, &record, super::approved_results::Reader::Requester);
+            let view = corvid_runtime::approval_decisions::requester_view(&super::deciding_server::Serving(state), &record, ran);
             Ok(ApprovalReader::Requester(view))
         }
         None => Err(refused_by_policy(PolicyRefusal::INSUFFICIENT_AUTHORITY)),
     }
-}
-
-/// What the requester reads: which request, what it asked to do, and
-/// where it stands, with whether it ran (`yes`, `no` or `unknown`: a
-/// request closed as denied may have run without needing the approval);
-/// what it returned is added by `approved_results`. Not the arguments, which the program computed and
-/// may hold what the requester never sent; not the reviewer's retry
-/// details; not the tenant or the requester's own id.
-fn requester_view(record: &corvid_runtime::approval_queue::ApprovalQueueRecord, ran: corvid_runtime::approval_queue::WhetherItRan) -> serde_json::Value {
-    serde_json::json!({
-        "id": record.id,
-        "action": record.action,
-        "status": record.status,
-        "ran": ran.as_str(),
-        "created_ms": record.created_ms,
-        "updated_ms": record.updated_ms,
-    })
 }

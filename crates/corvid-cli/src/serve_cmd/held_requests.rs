@@ -54,14 +54,9 @@ impl std::fmt::Display for CannotHold {
     }
 }
 
-/// Why a held request could not be read back.
-#[derive(Debug)]
-pub(super) enum CannotRestore {
-    /// The program changed since the request was held: the agent is gone,
-    /// or its parameters no longer read the stored arguments.
-    Changed(String),
-    Store(String),
-}
+/// Why a held request could not be read back: the runtime's, which every
+/// server's decision answers from.
+pub(super) use corvid_runtime::approval_decisions::CannotRestore;
 
 pub(super) struct HeldRequests {
     memory: Mutex<HashMap<String, HeldRequest>>,
