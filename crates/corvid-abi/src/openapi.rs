@@ -387,16 +387,17 @@ fn schema_for_type(ty: &ContractType) -> Value {
 /// the field name as `x-corvid-field`, so a reader can map one to the
 /// other (B01).
 fn corvid_field_name(field: &ContractField, schema: Value) -> Value {
-    if field.json_key.is_none() {
+    if field.json_key.is_none() && field.label.is_none() {
         return schema;
     }
-    match schema {
-        Value::Object(mut map) => {
-            map.insert("x-corvid-field".into(), json!(field.name));
-            Value::Object(map)
-        }
-        other => json!({ "allOf": [other], "x-corvid-field": field.name }),
+    let mut property = if schema.is_object() { schema } else { json!({ "allOf": [schema] }) };
+    if field.json_key.is_some() {
+        property["x-corvid-field"] = json!(field.name);
     }
+    if let Some(label) = &field.label {
+        property["description"] = json!(label);
+    }
+    property
 }
 
 fn schema_for_field(field: &ContractField) -> Value {
@@ -678,6 +679,7 @@ mod tests {
             bounds: bounds.clone(),
             ui: Default::default(),
             upload: None,
+            label: None,
             json_key: None,
         };
         let list = schema_for_field(&field("List<String>"));
@@ -702,6 +704,7 @@ mod tests {
                         bounds: Default::default(),
                         ui: Default::default(),
                         upload: None,
+                        label: None,
                         json_key: None,
                     },
                     ContractField {
@@ -710,6 +713,7 @@ mod tests {
                         bounds: crate::app_contract::ContractBounds { min_length: Some(20), max_length: Some(500), ..Default::default() },
                         ui: Default::default(),
                         upload: None,
+                        label: None,
                         json_key: None,
                     },
                 ],
@@ -823,6 +827,7 @@ mod tests {
         c.types.push(ContractType {
             name: "DocSubmission".into(),
             fields: vec![ContractField {
+                label: None,
                 json_key: None,
                 name: "file".into(),
                 type_name: "Upload<Pdf>".into(),
@@ -905,6 +910,7 @@ mod tests {
         c.types.push(ContractType {
             name: "Item".into(),
             fields: vec![ContractField {
+                label: None,
                 json_key: None,
                 name: "id".into(),
                 type_name: "String".into(),

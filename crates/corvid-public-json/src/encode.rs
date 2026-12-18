@@ -190,7 +190,7 @@ impl<R: ValueReader> Encoder<'_, R> {
                     name: "Page".into(),
                     fields: Type::page_fields(item)
                         .into_iter()
-                        .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+                        .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
                         .collect(),
                     variants: Vec::new(),
                     span,

@@ -832,16 +832,20 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
-    /// Slice 50j — refinement forms are type-directed: `between`
-    /// refines Int fields, `len_between` refines String fields, and
-    /// bounds must be ordered. A mismatched form is a decl error
-    /// here, never a decode surprise later.
-    /// B01: every field's JSON key is non-empty and names one field.
+    /// Labels must be readable. JSON keys must be nonempty and unique.
     /// Keys come from `corvid_ast::json_key`, the rule lowering and the
     /// contract use, so what is checked here is what is sent.
-    fn check_json_keys(&mut self, t: &corvid_ast::TypeDecl) {
+    fn check_field_names(&mut self, t: &corvid_ast::TypeDecl) {
         let mut seen: HashMap<String, &str> = HashMap::new();
         for field in &t.fields {
+            if field.label.as_deref().is_some_and(|label| label.trim().is_empty()) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::InvalidForm {
+                        message: format!("write a label for `{}` in the quotes or leave out `shown as`", field.name.name),
+                    },
+                    field.span,
+                ));
+            }
             let key = corvid_ast::json_key(&field.name.name, field.json_key.as_deref(), t.json_case);
             let message = if key.is_empty() {
                 Some(format!("field `{}` has an empty JSON key", field.name.name))
@@ -1431,11 +1435,11 @@ impl<'a> Checker<'a> {
                 }
                 Decl::Type(t) => {
                     self.check_field_refinements(t);
-                    self.check_json_keys(t);
+                    self.check_field_names(t);
                 }
                 Decl::Table(t) => {
                     self.check_table(t);
-                    self.check_json_keys(&t.record);
+                    self.check_field_names(&t.record);
                 }
                 Decl::Database(d) => self.check_database(d),
                 // Checked for the whole file below, as one declaration.

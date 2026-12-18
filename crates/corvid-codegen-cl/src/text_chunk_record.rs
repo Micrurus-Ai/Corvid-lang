@@ -39,7 +39,7 @@ pub fn text_chunk_record() -> IrType {
         name: "TextChunk".into(),
         fields: corvid_types::text_chunk_fields()
             .into_iter()
-            .map(|(name, ty)| IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .map(|(name, ty)| IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
             .collect(),
         variants: Vec::new(),
         span,

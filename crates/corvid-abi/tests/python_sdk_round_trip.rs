@@ -153,6 +153,7 @@ fn tensor_models() -> String {
     contract.types.push(corvid_abi::app_contract::ContractType {
         name: "pair.Outputs".into(),
         fields: vec![corvid_abi::app_contract::ContractField {
+            label: None,
             json_key: None,
             name: "doubled".into(),
             type_name: "Tensor<Float32, [batch, 2]>".into(),

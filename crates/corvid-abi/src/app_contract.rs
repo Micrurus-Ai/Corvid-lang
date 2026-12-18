@@ -513,6 +513,9 @@ pub struct ContractField {
     /// `name`. Read it through [`ContractField::key`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_key: Option<String>,
+    /// Words shown to a person for this field. Never used as a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 impl ContractField {
@@ -1458,6 +1461,7 @@ fn builtin_failure(checked: &Checked) -> Vec<ContractType> {
 /// One field of a compiler-known record, as the contract states it.
 fn builtin_field(name: &str, ty: &corvid_types::Type) -> ContractField {
     ContractField {
+        label: None,
         json_key: None,
         name: name.to_string(),
         type_name: ty.display_name(),
@@ -1500,6 +1504,7 @@ fn model_outputs(checked: &Checked) -> Vec<ContractType> {
                 .fields
                 .iter()
                 .map(|(name, ty)| ContractField {
+                    label: None,
                     json_key: None,
                     name: name.clone(),
                     type_name: ty.display_name(),
@@ -1576,6 +1581,7 @@ fn ui_hints_map(hints: &[corvid_ast::UiHint]) -> std::collections::BTreeMap<Stri
 fn contract_field(f: &corvid_ast::Field, case: Option<corvid_ast::JsonCase>, names: &ContractTypes<'_>) -> ContractField {
     let key = corvid_ast::json_key(&f.name.name, f.json_key.as_deref(), case);
     let field = ContractField {
+        label: f.label.clone(),
         json_key: (key != f.name.name).then_some(key),
         name: f.name.name.clone(),
         type_name: names.name(&f.ty),
