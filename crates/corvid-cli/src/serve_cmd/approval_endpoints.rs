@@ -590,9 +590,19 @@ pub(super) async fn get_approval(
 ) -> Response {
     // A reviewer reads the whole record; the person who made the request
     // reads the state of their own (`approval_reader`).
+    // A person's browser, which "See where it stands" brought here, is
+    // shown a page; a program keeps the JSON.
+    let browser = corvid_runtime::browser_answers::accepts_page(headers.get(axum::http::header::ACCEPT).and_then(|value| value.to_str().ok()));
+    let answer = |view: serde_json::Value, may_decide: bool| -> Response {
+        if browser {
+            axum::response::Html(corvid_runtime::browser_answers::approval_page(&view, may_decide)).into_response()
+        } else {
+            (StatusCode::OK, Json(view)).into_response()
+        }
+    };
     let actor = match approval_reader::approval_reader(&state, &id, &headers) {
         Ok(approval_reader::ApprovalReader::Reviewer(actor)) => actor,
-        Ok(approval_reader::ApprovalReader::Requester(view)) => return (StatusCode::OK, Json(view)).into_response(),
+        Ok(approval_reader::ApprovalReader::Requester(view)) => return answer(view, false),
         Err(response) => return response,
     };
     let found = state.approval_queue.get(&id).and_then(|record| match record {
@@ -627,7 +637,7 @@ pub(super) async fn get_approval(
             // A reviewer was sent the result when they approved; it is
             // here when they come back to the request.
             approved_results::add_to(&mut body, &state, &record, approved_results::Reader::Reviewer);
-            (StatusCode::OK, Json(body)).into_response()
+            answer(body, true)
         }
         Ok(None) => (
             StatusCode::NOT_FOUND,

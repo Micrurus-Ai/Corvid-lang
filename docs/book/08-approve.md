@@ -382,7 +382,9 @@ An approved request runs once. While one approval is running it, a second decisi
 
 This holds for servers on one computer. A data directory shared between computers over a network file system is not protected, because such a file system does not keep locks reliably; run those servers with a data directory each.
 
-Not yet: a person whose form is waiting for approval is shown a short notice with the approval's id, and the approver is not told that something is waiting. Both are planned.
+A person whose button sent a request for approval is shown **Sent for approval**, with **See where it stands**. That link opens a page that says, in words, whether the request is still waiting, was approved (and what it returned), was not approved, or expired; reload it to see a decision. A program reading the same address gets the JSON above.
+
+Not yet: the approver is not told that something is waiting; they open `/__approvals` to see it. A built server does not serve approvals yet.
 
 ## Adversarial coverage
 

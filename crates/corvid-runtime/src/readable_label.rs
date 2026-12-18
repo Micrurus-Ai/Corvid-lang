@@ -7,8 +7,24 @@
 //! server does not carry the interpreter that draws the form.
 
 /// `due_date` as "Due date": underscores are spaces, the first letter is
-/// a capital.
+/// a capital. A name written as a type is written, `CloseAsRefunded` (an
+/// `approve`'s label), reads as words too: "Close as refunded". A field's
+/// or an action's name starts with a small letter, so it is not changed.
 pub fn readable_label(name: &str) -> String {
+    if name.starts_with(char::is_uppercase) && !name.contains('_') {
+        let mut words = String::with_capacity(name.len() + 4);
+        let mut previous: Option<char> = None;
+        for letter in name.chars() {
+            if letter.is_uppercase() && previous.is_some_and(|before| before.is_lowercase() || before.is_ascii_digit()) {
+                words.push(' ');
+                words.extend(letter.to_lowercase());
+            } else {
+                words.push(letter);
+            }
+            previous = Some(letter);
+        }
+        return words;
+    }
     let words = name.replace('_', " ");
     let mut letters = words.chars();
     match letters.next() {
@@ -35,6 +51,12 @@ mod tests {
         assert_eq!(readable_label("add_item"), "Add item");
         assert_eq!(readable_label("title"), "Title");
         assert_eq!(readable_label(""), "");
+        // A name written as a type is, such as an `approve`'s label.
+        assert_eq!(readable_label("CloseAsRefunded"), "Close as refunded");
+        assert_eq!(readable_label("Refund2Customers"), "Refund2 customers");
+        assert_eq!(readable_label("SKU"), "SKU");
+        // A field or an action keeps its words as before.
+        assert_eq!(readable_label("dueDate"), "DueDate");
     }
 
     #[test]
