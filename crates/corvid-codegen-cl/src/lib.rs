@@ -98,8 +98,9 @@ pub enum ObjectEntry<'a> {
     /// A `main` that runs this agent with its command-line arguments.
     Agent(&'a str),
     /// A `main` that runs whichever agent its durable job names, with the
-    /// job's arguments (native durable jobs ND-2).
-    JobRunner,
+    /// job's arguments (native durable jobs ND-2), after checking these
+    /// tables, every one the program declares, as `corvid jobs run` does.
+    JobRunner(&'a [corvid_runtime::tables::DeclaredTable]),
     /// A `main` that runs the route its server matched, with the request's
     /// path and query (native route handlers NR-1), and the program's
     /// `identity` facts its signed-in routes are checked by (native callers
@@ -142,8 +143,12 @@ fn compile_object(
     // A job runner runs the agents the program declares, as the
     // interpreter's executor sees them: its table is read from the program
     // as checked, and the agents it leaves out (WT-3) are then removed.
-    let job_runner_table = matches!(entry, ObjectEntry::JobRunner)
-        .then(|| lowering::job_runner::runner_table(ir, &job_runner_program::job_runner_exclusions(ir)));
+    let job_runner_table = match entry {
+        ObjectEntry::JobRunner(checked_tables) => {
+            Some(lowering::job_runner::runner_table(ir, &job_runner_program::job_runner_exclusions(ir), checked_tables))
+        }
+        _ => None,
+    };
     let runner_program = job_runner_table.as_ref().map(|_| job_runner_program::job_runner_program(ir));
     let route_runner = match entry {
         ObjectEntry::RouteRunner(facts) => Some((
@@ -312,6 +317,7 @@ pub fn build_job_runner_to_disk(
     module_name: &str,
     bin_path: &Path,
     extra_tool_libs: &[&Path],
+    checked_tables: &[corvid_runtime::tables::DeclaredTable],
 ) -> Result<PathBuf, CodegenError> {
     let out_bin = link::binary_path_for(
         bin_path.parent().unwrap_or(Path::new(".")),
@@ -322,7 +328,7 @@ pub fn build_job_runner_to_disk(
         .tempdir()
         .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
-    compile_object(ir, module_name, &object_path, ObjectEntry::JobRunner, None, None, false)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::JobRunner(checked_tables), None, None, false)?;
     link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }

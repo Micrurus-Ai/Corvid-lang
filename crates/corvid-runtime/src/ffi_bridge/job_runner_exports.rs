@@ -19,13 +19,16 @@ use crate::job_arguments;
 use crate::worker_pool::JobOutcome;
 
 /// What the compiler knows about the program's agents: those a job may
-/// run, by position; the actions' bodies, which a job never runs; and the
-/// agents whose parameters or result native code cannot carry, with why.
+/// run, by position; the actions' bodies, which a job never runs; the
+/// agents whose parameters or result native code cannot carry, with why;
+/// and every table the program declares, which the runner checks before it
+/// reads its job.
 #[derive(Deserialize)]
 struct RunnerTable {
     agents: Vec<RunnableAgent>,
     actions: Vec<String>,
     unsupported: Vec<UnsupportedAgent>,
+    checked_tables: Vec<crate::tables::DeclaredTable>,
 }
 
 #[derive(Deserialize)]
@@ -67,8 +70,34 @@ fn stop(message: String) -> ! {
     std::process::exit(1)
 }
 
+/// End the run with 1 and `message` as written: a refusal already in the
+/// runtime's words.
+fn stop_with(message: String) -> ! {
+    eprintln!("{message}");
+    std::process::exit(1)
+}
+
+/// The runner's own name, as its refusal names it: the file it was started
+/// as, without a directory or an extension.
+fn runner_name() -> String {
+    std::env::args_os()
+        .next()
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "this job runner".to_string())
+}
+
 /// The position in the table's `agents` of the agent the bound job names,
-/// after every refusal the interpreter's executor makes: a task this
+/// after every refusal the interpreter's executor makes.
+///
+/// First the program's tables are checked, as `corvid jobs run` checks
+/// them before it takes work: a runner started directly, by a worker of
+/// one's own, refuses with the same words and its own name while a table
+/// is missing or behind its declaration, and leaves its job untouched in
+/// the queue. Then a task this
 /// program does not declare is skipped; an action's body, a payload of
 /// the wrong shape or arity, and an agent native code cannot run are the
 /// job's failure.
@@ -81,6 +110,9 @@ pub unsafe extern "C" fn corvid_job_select(table: CorvidString) -> i64 {
         Ok(table) => table,
         Err(error) => stop(format!("internal compiler error: the job runner's agent table does not read: {error}")),
     };
+    if let Some(refusal) = super::start_tables::refusal(&table.checked_tables, &runner_name()) {
+        stop_with(refusal);
+    }
     let runtime = super::state::bridge().corvid_runtime();
     let Some(bound) = runtime.durable_job() else {
         stop("a job runner runs one durable job: set CORVID_JOB_QUEUE to the queue's database and CORVID_JOB_ID to the job".to_string())

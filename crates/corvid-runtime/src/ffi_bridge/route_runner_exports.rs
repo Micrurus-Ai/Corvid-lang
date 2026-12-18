@@ -317,16 +317,8 @@ fn check_sign_in(table: &RouteTable) -> ! {
 /// own name (`CORVID_SERVER_NAME`) in the refusal. Each warning goes to
 /// stderr; a refusal goes there too and ends the run with 1.
 fn check_tables(table: &RouteTable) -> ! {
-    use crate::tables::TablePresence;
     let server = std::env::var("CORVID_SERVER_NAME").ok().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "this server".to_string());
-    let state = super::bridge();
-    let runtime = state.corvid_runtime();
-    let tables = table.checked_tables.clone();
-    let found = super::wait(&state.tokio_handle(), async move { TablePresence::of_tables(&runtime, &tables).await });
-    for warning in found.warnings() {
-        eprintln!("{warning}");
-    }
-    match found.refusal(&server) {
+    match super::start_tables::refusal(&table.checked_tables, &server) {
         Some(refusal) => {
             eprintln!("{refusal}");
             std::process::exit(1)
