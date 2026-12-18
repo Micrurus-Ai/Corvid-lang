@@ -219,16 +219,10 @@ pub(super) async fn get_approval(
             (StatusCode::OK, Json(view)).into_response()
         }
     };
-    let actor = match approval_reader::approval_reader(&state, &id, &headers) {
-        Ok(approval_reader::ApprovalReader::Reviewer(actor)) => actor,
-        Ok(approval_reader::ApprovalReader::Requester(view)) => return answer(view, false),
-        Err(response) => return response,
-    };
-    let decided = corvid_runtime::approval_decisions::reviewer_view(&Serving(&state), &id, &actor.tenant_id);
-    if decided.status == 200 {
-        return answer(decided.body, true);
+    match approval_reader::approval_reader(&state, &id, &headers) {
+        Ok((reader, view)) => answer(view, reader == corvid_runtime::approval_decisions::Reader::Reviewer),
+        Err(response) => response,
     }
-    answered(decided)
 }
 
 /// The `requires` policy and path of the route or action whose handler is

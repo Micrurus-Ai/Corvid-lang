@@ -467,6 +467,37 @@ pub fn reviewer_view(server: &impl DecisionServer, id: &str, tenant: &str) -> An
     }
 }
 
+/// `GET /__approvals/<id>` for `caller`, signed in: a reviewer, who holds
+/// the permission to decide, reads the whole record ([`reviewer_view`]);
+/// the person who made the request reads the state of their own
+/// ([`requester_view`]); anyone else is refused exactly as for an id that
+/// does not exist, so an id is never confirmed to someone it does not
+/// belong to. Who the requester is comes from the approval's record,
+/// written from the verified session when the request was made; nothing
+/// the caller sends decides it. The decision is audited under the
+/// requirement actually applied.
+pub fn read(server: &impl DecisionServer, auth: &crate::SessionAuthRuntime, caller: &AuthActor, permissions: &[String], id: &str, trace: &str) -> (Option<Reader>, Answer) {
+    let route = format!("/__approvals/{id}");
+    if permissions.iter().any(|held| held == crate::approval_reviewer::APPROVALS_DECIDE_PERMISSION) {
+        return (Some(Reader::Reviewer), reviewer_view(server, id, &caller.tenant_id));
+    }
+    let own = match server.queue().get(id) {
+        Ok(Some(record)) if record.tenant_id == caller.tenant_id && record.requester_actor_id == caller.id => Some(record),
+        Ok(_) => None,
+        Err(error) => return (None, store_failure(server, &format!("GET {route}"), "approval_queue_get_failed", &error, serde_json::json!({}))),
+    };
+    let summary = format!("permission:{} or the requester", crate::approval_reviewer::APPROVALS_DECIDE_PERMISSION);
+    auth.record_authorization_decision_or_say_why(&route, Some(&caller.id), Some(&caller.tenant_id), &summary, own.is_some(), trace);
+    let Some(record) = own else {
+        let refusal = crate::route_policy::PolicyRefusal::INSUFFICIENT_AUTHORITY;
+        return (None, Answer::new(refusal.status, refusal.public_json()));
+    };
+    match server.queue().whether_it_ran(&record) {
+        Ok(ran) => (Some(Reader::Requester), Answer::new(200, requester_view(server, &record, ran))),
+        Err(error) => (None, store_failure(server, &format!("GET {route}"), "approval_queue_get_failed", &error, serde_json::json!({}))),
+    }
+}
+
 /// What the person who made `record`'s request reads of it: which request,
 /// what it asked to do, and where it stands, with whether it ran (`yes`,
 /// `no` or `unknown`: a request closed as denied may have run without
