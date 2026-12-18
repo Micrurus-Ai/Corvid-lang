@@ -45,36 +45,38 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.dependencies != 'false' }}
     uses: ./.github/workflows/dependency-advisories.yml
 
-  # The workspace's tests, split across three runners (2026-12-06). Run as
-  # one job they took about 39 minutes, 28 of them running test binaries
-  # one after another, and every job below waits for them. Each shard
-  # runs the tests of its packages; `rest` takes every package the other
-  # two do not name, so a new crate is tested without touching this list.
-  # The shards were balanced from measured runs. The first split left
-  # `rest` at 26 minutes against 12 and 17, so the ABI and differential
-  # verifier tests and the whole-workspace check moved to `cli`.
+  # The workspace's tests, split across four runners. Run as one job they
+  # took about 39 minutes, 28 of them running test binaries one after
+  # another, and every job below waits for them. What each shard runs is
+  # written once, in .github/scripts/workspace-test-shard.sh; `rest` takes
+  # every package the others do not name, so a new crate is tested
+  # without touching the list. The shards were balanced from measured
+  # runs: on 2026-12-17 `cli` took 30 to 46 minutes against about 20 for
+  # the others, 13.5 of them in one test file, so the corvid-cli tests
+  # that build and run a program moved to `built-programs`.
+  #
+  # The `native` shard reads no documentation, so for a change to
+  # documentation alone its steps are skipped and it passes at once. A
+  # leg of a matrix cannot be skipped on its own, and the check main
+  # requires is the one below, so the leg stays and does nothing.
   workspace-test-shards:
     name: workspace tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() }}
+    env:
+      SKIPPED_FOR_DOCUMENTATION: ${{ matrix.shard == 'native' && needs.changes.outputs.code == 'false' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # `--tests` alone covers each package's library, binary and
-          # integration tests, as `--lib --tests` does; corvid-cli has no
-          # library, and `--lib` is an error when no selected package
-          # has one.
-          - shard: cli
-            packages: -p corvid-cli -p corvid-abi -p corvid-differential-verify
-            targets: --tests
-          - shard: native
-            packages: -p corvid-host-compliance-tests -p corvid-codegen-cl
-            targets: --lib --tests
-          - shard: rest
-            packages: --workspace --exclude corvid-cli --exclude corvid-abi --exclude corvid-differential-verify --exclude corvid-host-compliance-tests --exclude corvid-codegen-cl
-            targets: --lib --tests
+        shard: [cli, built-programs, native, rest]
     steps:
+      - name: Nothing to test for a change to documentation alone
+        if: env.SKIPPED_FOR_DOCUMENTATION == 'true'
+        run: echo "The native shard reads no documentation, and this change is to documentation alone, so its tests are skipped."
+
       - uses: actions/checkout@v7
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
 
       # GitHub-hosted ubuntu-latest runners ship with ~14 GB free on
       # the root partition. `cargo test --workspace --lib --tests`
@@ -88,6 +90,7 @@ jobs:
       # paid larger runner and keeps the build matrix on the free
       # tier.
       - name: Free disk space on runner
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |
           set -euo pipefail
           echo "=== before cleanup ==="
@@ -104,11 +107,13 @@ jobs:
           df -h /
 
       - name: Install Rust toolchain
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       - name: Cache downloaded Cargo dependencies
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         uses: actions/cache@v6
         with:
           path: |
@@ -118,6 +123,7 @@ jobs:
           restore-keys: ${{ runner.os }}-workspace-deps-
 
       - name: Build the runtime archive for native integration tests
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: cargo build --locked -p corvid-native-runtime -p corvid-python
 
       # The whole workspace is checked once, on the shard with the most
@@ -139,6 +145,7 @@ jobs:
       # the workspace crashes with a signal, the next run gets
       # the diagnostic data needed to fix it.
       - name: Configure coredumps for workspace tests
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |
           set -e
           sudo bash -c 'echo /tmp/cores/core.%e.%p.%t > /proc/sys/kernel/core_pattern'
@@ -147,10 +154,11 @@ jobs:
           cat /proc/sys/kernel/core_pattern
 
       - name: cargo test (${{ matrix.shard }})
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |
           ulimit -c unlimited
           set +e
-          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" cargo test --locked ${{ matrix.packages }} ${{ matrix.targets }} --no-fail-fast
+          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" bash .github/scripts/workspace-test-shard.sh ${{ matrix.shard }}
           EXIT=$?
           if [ $EXIT -ne 0 ]; then
             echo ""
