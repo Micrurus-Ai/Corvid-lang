@@ -92,12 +92,12 @@ mod serve_state;
 mod upload_body;
 mod webhook;
 use approval_endpoints::{
-    approve_approval, deny_approval, get_approval, list_approvals, APPROVALS_DECIDE_PERMISSION,
+    approve_approval, deny_approval, get_approval, list_approvals,
 };
 use approve_reach::{agent_body_contains_approve, approval_gated};
 use browser_asset::browser_asset;
 use caller::{
-    authorize_stored_actor, authorized_caller, cookie_value, enforce_grant, enforce_route_policy, refused_by_policy,
+    authorize_stored_actor, authorized_caller, cookie_value, enforce_grant, enforce_route_policy,
     stub_actor_value, EnforcedRouteActor,
 };
 use durable_settings::durable_run_settings;
@@ -1088,15 +1088,14 @@ async fn shutdown_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
 }
 
-/// Resolve the durable serve data directory from `CORVID_SERVE_DATA_DIR`
-/// (slice 52f). Returns `None` for the in-memory default, or `Some(dir)`
-/// after creating the directory. An empty value is treated as unset.
 /// The approval queue `corvid serve` keeps in its data directory.
 /// `corvid approvals` opens this same file when no other is named.
 pub(crate) fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
-    data_dir.join("approvals.sqlite")
+    corvid_runtime::approval_queue::approval_store_in(data_dir)
 }
 
+/// Create and return the directory named by `CORVID_SERVE_DATA_DIR`.
+/// An unset or empty value keeps the server's data in memory.
 pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
     match std::env::var("CORVID_SERVE_DATA_DIR") {
         Ok(value) if !value.trim().is_empty() => {

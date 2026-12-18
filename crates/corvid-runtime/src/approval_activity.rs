@@ -1,0 +1,39 @@
+//! What an approval's decision writes on the activity record of the call
+//! it held, for every Corvid server.
+//!
+//! An action call that reached `approve` is recorded with its approval
+//! pending. The reviewer's decision sets the approval, and the run it
+//! releases sets the execution. `corvid serve` and a built server's runner
+//! write both here, so a person reads the same record whichever server
+//! decided it.
+
+use crate::activity::{ActivityStore, Approval, Execution};
+use crate::approval_decisions::Ran;
+use crate::RuntimeError;
+
+/// Record that `reviewer` decided approval `approval_id` at `at_ms`. A
+/// denied call's execution is refused: it will never run. A call with no
+/// record (a route's, not an action's) is left alone.
+pub fn reviewed(store: &ActivityStore, approval_id: &str, reviewer: &str, approved: bool, at_ms: u64) -> Result<(), RuntimeError> {
+    let Some(id) = store.by_approval(approval_id)? else { return Ok(()) };
+    let status = if approved { "approved" } else { "denied" };
+    store.set_approval(&id, &Approval { id: approval_id.into(), status: status.into(), reviewer: Some(reviewer.into()), at_ms: Some(at_ms) })?;
+    if !approved {
+        store.set_execution(&id, &Execution::Refused { at_ms, reason: "the reviewer denied it".into() })?;
+    }
+    Ok(())
+}
+
+/// Record the run approval `approval_id` released: its execution, apart
+/// from the approval.
+pub fn ran_after_approval(store: &ActivityStore, approval_id: &str, ran: &Ran, at_ms: u64) -> Result<(), RuntimeError> {
+    let Some(id) = store.by_approval(approval_id)? else { return Ok(()) };
+    let execution = match ran {
+        Ran::Answered { encoded, returned_error } => {
+            let encoded = encoded.clone().unwrap_or_else(|reason| serde_json::json!({ "public": reason }));
+            Execution::answered(encoded, *returned_error, at_ms)
+        }
+        Ran::Failed { detail } => Execution::failed_to_answer(detail, at_ms),
+    };
+    store.set_execution(&id, &execution)
+}

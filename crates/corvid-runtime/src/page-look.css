@@ -214,7 +214,7 @@ input, select, textarea {
   width: 100%;
 }
 input::placeholder, textarea::placeholder { color: var(--faint); }
-input:focus, select:focus, textarea:focus { background: var(--surface); outline: 2px solid var(--ink); outline-offset: 0; }
+input:focus, input:focus-within, select:focus, textarea:focus { background: var(--surface); outline: 2px solid var(--ink); outline-offset: 0; }
 input:user-invalid, textarea:user-invalid, select:user-invalid { box-shadow: 0 0 0 1.5px var(--bad); }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); width: auto; }
 label:has(input[type="checkbox"], input[type="radio"]) { align-items: center; color: var(--ink); display: flex; font-size: .9375rem; font-weight: 400; gap: .5rem; }

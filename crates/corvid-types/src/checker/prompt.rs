@@ -529,7 +529,7 @@ impl<'a> Checker<'a> {
         model_def_id: corvid_resolve::DefId,
         model_ident: &Ident,
     ) {
-        if let Some(crate::LoadedModel::Language(_)) = self.models.and_then(|models| models.get(&model_ident.name)) {
+        if let Some(crate::model_table::ModelDeclaration::Language) = self.models.and_then(|models| models.declaration(&model_ident.name)) {
             self.check_local_language_prompt(prompt, model_ident);
         }
         let Some(required) = prompt.output_format_required.as_ref() else {
@@ -674,7 +674,7 @@ impl<'a> Checker<'a> {
             corvid_resolve::DeclKind::Model => true,
             // A GGUF language model the program imports (B51 N3).
             corvid_resolve::DeclKind::Import => {
-                matches!(self.models.and_then(|models| models.get(name)), Some(crate::LoadedModel::Language(_)))
+                matches!(self.models.and_then(|models| models.declaration(name)), Some(crate::model_table::ModelDeclaration::Language))
             }
             corvid_resolve::DeclKind::ImportedUse => self
                 .module_resolution

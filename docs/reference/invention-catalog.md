@@ -1388,7 +1388,7 @@ curl -i secure_app/secret                          # 401: the session is resolve
 
 Spec: [The Complete Application Runtime](../../docs/reference/inventions.md#the-complete-application-runtime)
 Tour: `corvid tour --topic contract-closure`
-Proof: [route execution + authorization enforcement](../../crates/corvid-cli/src/serve_cmd.rs) + [contract closure](../../crates/corvid-driver/src/contract_closure.rs) + [core-semantics `contract.runtime_closure`](../../docs/reference/core-semantics.md)
+Proof: [route execution](../../crates/corvid-cli/src/serve_cmd/run_route.rs) + [authorization enforcement](../../crates/corvid-cli/src/serve_cmd/caller.rs) + [contract closure](../../crates/corvid-driver/src/contract_closure.rs) + [core-semantics `contract.runtime_closure`](../../docs/reference/core-semantics.md)
 Non-scope: Closure grew in lockstep with the runtime — each step in building the runtime turned one capability on, and the interpreter tier is now complete; the refuse-to-start mechanism still guards any future capability and the native tier. Native-tier route execution is later work.
 
 #### Cancel Fast, But Never Past a Point of No Return

@@ -46,6 +46,9 @@
 use std::fs;
 use std::path::PathBuf;
 
+#[path = "support/local_model_examples.rs"]
+mod local_model_examples;
+
 const GUARDED_CHAPTERS: &[&str] = &[
     "README.md",
     "docs/book/02-quickstart.md",
@@ -224,7 +227,11 @@ fn every_corvid_block_in_guarded_chapters_compiles() {
         let text = fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("cannot read {chapter}: {e}"));
         let contexts = contexts(&text);
-        for fence in corvid_fences(&text) {
+        let fences = corvid_fences(&text);
+        if *chapter == "docs/reference/local-models.md" {
+            local_model_examples::check_page(&fences, &mut failures);
+        }
+        for fence in fences {
             match fence.tag.as_str() {
                 excerpt if excerpt.starts_with("corvid in ") => {
                     let name = excerpt["corvid in ".len()..].trim();

@@ -120,10 +120,14 @@ fn build_native_entry(
                     .iter()
                     .map(|action| format!("action `{action}`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"))
                     .collect();
+                // A request that waits for approval is held as its
+                // arguments; one that cannot be held is refused, as
+                // `corvid serve` refuses to start with it.
+                let unheld: Vec<String> = durable.into_iter().chain(corvid_runtime::held_requests::unholdable_entry_points(&ir)).collect();
                 let routes = match corvid_codegen_cl::route_runner::runner_routes(&ir) {
-                    Ok(routes) if durable.is_empty() => Ok(routes),
-                    Ok(_) => Err(durable),
-                    Err(refused) => Err(refused.into_iter().chain(durable).collect::<Vec<_>>()),
+                    Ok(routes) if unheld.is_empty() => Ok(routes),
+                    Ok(_) => Err(unheld),
+                    Err(refused) => Err(refused.into_iter().chain(unheld).collect::<Vec<_>>()),
                 };
                 match routes {
                     Ok(routes) => routes,

@@ -217,7 +217,7 @@ struct Lowerer<'a> {
     current_module: Option<&'a ResolvedModule>,
     imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
     stream_views: &'a HashMap<Span, String>,
-    blank_forms: &'a HashMap<Span, DefId>,
+    blank_forms: &'a HashMap<Span, Type>,
     calc_rules: &'a HashMap<Span, DefId>,
     imported_calls: &'a HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7b): every value-expression
@@ -2550,7 +2550,13 @@ impl<'a> Lowerer<'a> {
                 // `form_for(target, label)`: a blank form, drawn from the
                 // input record the checker resolved for this call.
                 Some(Binding::BuiltIn(BuiltIn::FormFor)) if args.len() == 2 && self.blank_forms.contains_key(&name.span) => {
-                    let record = self.blank_forms[&name.span];
+                    // The record's id in the merged program, whichever
+                    // module declared it and whichever module draws it.
+                    let record = match self.remap_struct_type(self.blank_forms[&name.span].clone()) {
+                        Type::Struct(id) => id,
+                        Type::ImportedStruct(imported) => imported.def_id,
+                        other => unreachable!("the checker records only a record for a blank form, not {other:?}"),
+                    };
                     let record = IrExpr { kind: IrExprKind::Literal(IrLiteral::Int(i64::from(record.0))), ty: Type::Int, span: name.span };
                     let (kind, receiver) = match self.action_named(&args[0]) {
                         Some(agent) => {

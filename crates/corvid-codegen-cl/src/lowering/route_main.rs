@@ -73,7 +73,7 @@ pub(super) fn emit_route_runner_main(
                 CodegenError::cranelift(format!("the handler of route `{}` is missing from the lowered program", route.label()), span)
             })?;
             let func_id = *func_ids_by_def.get(&agent.id).expect("every agent is declared before the route runner's main");
-            emit_route_run(&mut builder, module, runtime, agent, func_id, route.page, route.action.is_some())?;
+            emit_route_run(&mut builder, module, runtime, agent, func_id, route.page, route.action.is_some(), route.approval.is_some())?;
             let zero = builder.ins().iconst(I32, 0);
             builder.ins().return_(&[zero]);
         }
@@ -102,6 +102,7 @@ fn emit_route_run(
     func_id: FuncId,
     page: bool,
     action: bool,
+    holds: bool,
 ) -> Result<(), CodegenError> {
     let mut args = Vec::with_capacity(agent.params.len());
     // An action's input parameters are numbered with its callers left out,
@@ -139,6 +140,12 @@ fn emit_route_run(
             let call = builder.ins().call(read, &words);
             builder.inst_results(call)[0]
         };
+        // A request that can wait for approval is held as its handler's
+        // arguments, so each is kept as it was decoded.
+        if holds {
+            let hold = module.declare_func_in_func(runtime.route_hold_argument, builder.func);
+            builder.ins().call(hold, &[bits, words[0], words[1], words[2]]);
+        }
         args.push(match cl_type_for(&param.ty, param.span)? {
             I8 => builder.ins().ireduce(I8, bits),
             F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),

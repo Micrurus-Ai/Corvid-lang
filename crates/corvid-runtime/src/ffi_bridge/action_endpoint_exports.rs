@@ -290,6 +290,9 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
 /// `plan`, `plan_len` and `typeinfos` describe the parameter's type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
+        return bits;
+    }
     let request = request();
     let (Some(entry), Some(call)) = (request.action_entry(), request.action.as_ref()) else {
         stop("internal compiler error: an action's input was read outside an action's call".into())
@@ -380,7 +383,7 @@ pub(super) fn change_log() -> Option<std::sync::Arc<crate::change_log::ChangeLog
 }
 
 /// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`.
-fn activity_store() -> Result<ActivityStore, String> {
+pub(super) fn activity_store() -> Result<ActivityStore, String> {
     let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).ok_or("CORVID_SERVE_DATA_DIR is not set")?;
     ActivityStore::open(std::path::Path::new(data_dir.trim()).join("activity.sqlite")).map_err(|error| error.to_string())
 }
@@ -390,6 +393,11 @@ fn activity_store() -> Result<ActivityStore, String> {
 /// `corvid serve` does before the body runs. Returns 0.
 #[no_mangle]
 pub extern "C" fn corvid_action_begin() -> i64 {
+    // A held request's call was recorded when it was made; its run is
+    // recorded by the decision that releases it.
+    if super::held_run_exports::running() {
+        return 0;
+    }
     let request = request();
     let (Some(entry), Some(call)) = (request.action_entry(), request.action.as_ref()) else {
         stop("internal compiler error: an action began outside an action's call".into())
@@ -481,6 +489,18 @@ fn end_activity(execution: impl FnOnce() -> Execution) {
     }
 }
 
+/// The call waits for a reviewer: its entry names the approval, pending,
+/// and its execution stays pending until the approval is decided, as
+/// `corvid serve` records it.
+pub(super) fn waits_for_approval(approval_id: &str) {
+    if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
+        let approval = crate::activity::Approval { id: approval_id.to_string(), status: "pending".into(), reviewer: None, at_ms: None };
+        if let Err(error) = store.set_approval(&id, &approval) {
+            eprintln!("corvid: the activity store failed: {error}");
+        }
+    }
+}
+
 /// The action's answer: recorded on the call's entry, then printed for the
 /// server as a route's is. `error_status` is the status an `Err` the
 /// action returns is answered with (`crate::action_status`), from the type
@@ -494,6 +514,10 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
     let declared_error = error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
+    if super::held_run_exports::running() {
+        super::held_run_exports::answered(answer, declared_error);
+        return 0;
+    }
     if !declared_error {
         offer_undo();
     }

@@ -54,6 +54,17 @@ pub enum ParseErrorKind {
 }
 
 impl ParseErrorKind {
+    pub fn hint(&self) -> Option<String> {
+        match self {
+            Self::UnexpectedEof => Some("check the last unfinished line and line up each statement with the others in its block".into()),
+            Self::UnexpectedIndent => Some("line this up with the previous statement, or end the line above with `:` to start a block".into()),
+            Self::ExpectedBlock => Some("indent the next line under the line ending in `:`".into()),
+            Self::EmptyBlock => Some("write `pass` on an indented line if this block should do nothing".into()),
+            Self::UnexpectedToken { expected, .. } if expected.starts_with("a name") => Some("write a name such as `reviewer` here".into()),
+            _ => None,
+        }
+    }
+
     /// This parser error's code: `E005x`.
     /// Declared, never inferred from the message; codes are unique across
     /// every diagnostic kind ([diagnostic codes](../../../docs/proposals/diagnostic-codes.md)).
@@ -147,6 +158,16 @@ pub enum LexErrorKind {
 }
 
 impl LexErrorKind {
+    pub fn hint(&self) -> Option<String> {
+        match self {
+            Self::TabIndentation => Some("replace the tab with spaces to line up with the other lines in this block".into()),
+            Self::InconsistentDedent { inner, outer, .. } => Some(format!(
+                "use {inner} spaces to stay in this block or {outer} to return to the block around it"
+            )),
+            _ => None,
+        }
+    }
+
     /// This lexer error's code: `E00xx`.
     /// Declared, never inferred from the message; codes are unique across
     /// every diagnostic kind ([diagnostic codes](../../../docs/proposals/diagnostic-codes.md)).

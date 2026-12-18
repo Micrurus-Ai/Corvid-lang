@@ -2,6 +2,8 @@
 
 A Corvid program runs a model file in-process, with no Python and no network. The model's inputs and outputs are typed from the file, so a tensor of the wrong shape is a compile error. Every call is traced with the file's identity, so a replay answers it without loading the model.
 
+The example checks use model declarations with the input and output types shown here. To run an example, supply the model it imports and replace any shortened hash with the full hash of your file.
+
 ```corvid-fragment
 import model "models/scorer.onnx" hash:sha256:"9f2c…" as scorer effects: local_inference
 
@@ -242,7 +244,7 @@ agent read_aloud(text: String) -> Bytes:
 **Serving it to a page.** A route that answers `-> audio <format>` sends the raw bytes with the format's media type, so an `<audio>` element can play a GET route directly, or a page can keep the `Blob` a POST returns:
 
 ```corvid-fragment
-route post "/notes/read" body Note -> audio mp3 requires authenticated:
+route POST "/notes/read" body Note -> audio mp3 requires authenticated:
     return narrator.speak(body.text)
 ```
 
