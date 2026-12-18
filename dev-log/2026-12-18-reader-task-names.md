@@ -22,3 +22,7 @@ is planned. The guarantee says both, and the readiness list records
 how to check completeness. I also kept the plans for generic types
 and response validation, and checked the stream wording against the
 resume test that supplies the chunks already delivered.
+
+The book test caught a lowercase “planned” above a future example.
+I restored the visible **Planned** label and reproduced the failure
+and the fix with the book's snippet tests.
