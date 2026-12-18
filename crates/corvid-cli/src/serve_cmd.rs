@@ -79,7 +79,6 @@ mod caller;
 mod delegations;
 mod live_assets;
 mod live;
-mod missing_tables;
 mod own_origin;
 mod plain_answers;
 mod public_failure;
@@ -947,12 +946,12 @@ pub(crate) fn cmd_serve(
         .enable_all()
         .build()
         .context("build tokio runtime")?;
-    let declared_tables = corvid_driver::program_tables(&state_for_banner.ir, &source, file);
-    let stores_rows = !declared_tables.is_empty();
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
-        missing_tables::refuse_missing_tables(&state_for_banner.ir, &state_for_banner.runtime, &declared_tables, &source, file).await?;
+        let stores_rows = crate::missing_tables::refuse_missing_tables(
+            "corvid serve", &state_for_banner.ir, &state_for_banner.runtime, &source, file,
+        ).await?;
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
         if state_for_banner.durable_runs.is_some() {
             durable_runs::spawn_worker(state_for_banner.clone());

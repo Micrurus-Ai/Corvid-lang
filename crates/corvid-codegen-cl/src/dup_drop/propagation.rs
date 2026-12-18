@@ -298,6 +298,11 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             expand_operands(args.iter_mut(), cx, next, output);
             super::outage::hoist_checked_call(expr, cx, next, output);
         }
+        // So can a query's, after its values are computed in order.
+        TableQuery { filter, nearest, take, .. } => {
+            expand_operands(corvid_ir::table_query_operands_mut(filter, nearest, take).into_iter(), cx, next, output);
+            super::outage::hoist_checked_call(expr, cx, next, output);
+        }
         List { items: args } => expand_operands(args.iter_mut(), cx, next, output),
         MapLiteral { keys, values } => expand_operands(
             keys.iter_mut().zip(values).flat_map(|(key, value)| [key, value]),
