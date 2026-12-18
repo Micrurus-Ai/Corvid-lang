@@ -468,10 +468,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// the declaration `corvid_register_tables` installs and each table's
     /// number in a call.
     pub tables: crate::native_tables::NativeTables,
-    /// Whether this build runs table operations: a built program, a built
-    /// server's route runner (which checks its tables before it listens)
-    /// and a job runner do. A library refuses them by name until it has
-    /// what the interpreter gives it (a library's held failure).
+    /// Whether this build runs table operations: every target that
+    /// registers its tables before its runtime starts. A built program, a
+    /// built server's route runner (which checks its tables before it
+    /// listens) and a job runner do in `main`; a library does in
+    /// `corvid_library_declare`, and a failing operation reaches its host
+    /// as the call's status.
     pub tables_run_here: bool,
     /// Tool declarations, keyed by `DefId`. The codegen
     /// needs to know the declared signature (param types, return type)
