@@ -604,7 +604,21 @@ pub fn build_server_to_disk(
             return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics });
         }
     };
-    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in, native.checks_tables, &forms_script))?;
+    // The form-controls script, as `corvid serve` chooses it: the default
+    // one, unless the program answers its address itself. A project's own
+    // compiled event scripts are not embedded yet, so such a project is
+    // refused by name, never sent the default script in their place.
+    let asset_dir = crate::wasm_output_dir_for(source_path);
+    let compiled_events: Vec<PathBuf> = ["events.js", "events.wasm"].iter().map(|name| asset_dir.join(name)).filter(|path| path.exists()).collect();
+    if !compiled_events.is_empty() {
+        let files = compiled_events.iter().map(|path| format!("`{}`", path.display())).collect::<Vec<_>>().join(" and ");
+        anyhow::bail!(
+            "this project has its own compiled event scripts ({files}), and a built server cannot send them yet; serve it with `corvid serve`, which sends them"
+        );
+    }
+    let answers_events = native.server_routes.iter().any(|route| route.method.eq_ignore_ascii_case("GET") && route.path == "/target/wasm/events.js");
+    let events_script = (!answers_events).then_some(crate::FORM_CONTROLS_JS);
+    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in, native.checks_tables, &forms_script, events_script))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
