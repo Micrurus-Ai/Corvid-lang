@@ -20,9 +20,10 @@ The accessibility walk (`scripts/accessibility_walk.py`, #972) reported no visib
 On Ubuntu 24.04 (WSL2), Chromium through Playwright:
 
 - `verify_page_look.py` failed before the change ("a date field shows focus on its calendar button at 0.00:1", in light and dark) and passes after.
-- The booking example served with the rebuilt `corvid`: the calendar button's stop now shows the outline.
+- The booking example served with the rebuilt `corvid`: the calendar button's stop now shows the 2px outline, in light and dark.
+- `verify_page_look.py` in Edge on Windows, through the browser workflow (`suite=page_look`): passed.
+- `pages_look_good_by_default` (2), `keep_the_look_change_a_colour` (1) and the runtime's look tests (3): passed.
 
 Not tested:
 
-- Edge on Windows, which the browser workflow uses for this check. It is dispatched for this pull request.
 - Firefox and Safari, which draw a date field their own way. The rule only adds an outline, so it cannot remove one there, but whether their calendar buttons needed it was not checked.
