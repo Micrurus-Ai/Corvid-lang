@@ -70,6 +70,32 @@ async fn a_value_built_in_code_is_held_to_its_fields_rule() {
     assert!(run(assign, "short", 0).await.unwrap_err().contains("`Order.sku`: Use the format SKU-123456"));
 }
 
+/// A form marks a text field `required` when its rule refuses empty
+/// text, as the compiler finds by running the rule on it, and only then:
+/// a browser refuses what the server would and nothing more.
+#[tokio::test]
+async fn a_form_requires_a_field_whose_rule_refuses_empty_text() {
+    let form = "
+calc short(s: String) -> Bool:
+    return s.length() <= 40
+
+type Label:
+    sku: String where valid_sku
+    note: String where short
+
+action add_label(label: Label) -> String requires anyone:
+    return label.sku
+
+agent main(sku: String, pairs: Int) -> String:
+    return form_for(add_label, \"Add\")
+";
+    let Value::String(drawn) = run(form, "", 0).await.unwrap() else { panic!("a form is text") };
+    // `valid_sku(\"\")` is false: the field cannot be sent empty.
+    assert!(drawn.contains(r#"<input required name="sku">"#), "{drawn}");
+    // `short(\"\")` is true: empty text is the server's to accept.
+    assert!(drawn.contains(r#"<input name="note">"#), "{drawn}");
+}
+
 /// The compiler runs the rule on a constant, as it runs any calc.
 #[test]
 fn a_constant_that_breaks_the_rule_is_a_compile_error() {

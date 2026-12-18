@@ -496,6 +496,13 @@ pub struct CalcRule {
     /// The calc's definition, filled in when the program is lowered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub def_id: Option<u32>,
+    /// Whether the rule refuses empty text, as the compiler found by
+    /// running it on `""` once the program was lowered. A calc only
+    /// computes, so that answer is the program's own. `false` when it is
+    /// not known: before lowering, for a field that is not text, or when
+    /// the run did not finish within its budget.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refuses_empty_text: bool,
 }
 
 impl Refinement {
@@ -586,6 +593,18 @@ impl Refinement {
     /// Whether this refinement refuses text of only white space.
     pub fn refuses_blank(&self) -> bool {
         matches!(self, Self::NotBlank { .. })
+    }
+
+    /// Whether this refinement refuses the empty text `""`: what a form
+    /// marks `required`, as a browser refuses exactly that. A calc rule
+    /// answers what the compiler found by running it.
+    pub fn refuses_empty_text(&self) -> bool {
+        match self {
+            Self::NotBlank { .. } => true,
+            Self::LenBetween { min, .. } => *min >= 1,
+            Self::Calc(rule) => rule.refuses_empty_text,
+            Self::Between { .. } => false,
+        }
     }
 
     /// Whether something of `length` (a `String`'s characters, a `List`'s
