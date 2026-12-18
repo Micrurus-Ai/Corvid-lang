@@ -48,7 +48,7 @@ pub enum UpgradeCommand {
     /// Audit source for patterns that will need attention at the
     /// next strict-typecheck or feature-boundary upgrade.
     ///
-    /// Distinct from `corvid upgrade check`: `check` reports
+    /// Distinct from `corvid upgrade check <path>`: `check` reports
     /// mechanical syntax/stdlib substitutions that `apply` can
     /// rewrite automatically. `assist` reports patterns that
     /// require operator judgment — e.g. custom `trust:`/`data:`
@@ -60,8 +60,8 @@ pub enum UpgradeCommand {
     /// citations of the source line that triggered the finding.
     ///
     /// v1.0 implementation is deterministic Rust (same shape as
-    /// `corvid claim audit`, `corvid beta synthesize-feedback`,
-    /// `corvid deploy tailor`). A later version adds LLM-driven
+    /// `corvid claim audit`, `corvid beta synthesize-feedback <report>`,
+    /// `corvid deploy tailor <app>`). A later version adds LLM-driven
     /// refinement anchored to the same deterministic signals.
     Assist {
         /// Source file or project directory to audit.

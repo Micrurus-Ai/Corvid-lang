@@ -159,7 +159,7 @@ pub enum Command {
         /// Sign the cdylib's embedded ABI descriptor and add a parallel
         /// `CORVID_ABI_ATTESTATION` symbol carrying a DSSE envelope. Hosts
         /// can verify the signature against an ed25519 public key with
-        /// `corvid receipt verify-abi`. Accepts a path to a 64-char hex or
+        /// `corvid receipt verify-abi <library> --key <path>`. Accepts a path to a 64-char hex or
         /// 32-byte raw seed; falls back to `CORVID_SIGNING_KEY` env var
         /// when unset. Only valid for `cdylib` target.
         #[arg(long, value_name = "KEY_PATH")]
@@ -286,7 +286,7 @@ pub enum Command {
         /// "no handler registered for tool `<name>`".
         ///
         /// NOTE: this is intentionally a CDYLIB, NOT the staticlib
-        /// `corvid build --with-tools-lib` accepts. The build path
+        /// `corvid build --with-tools-lib <path>` accepts. The build path
         /// statically links at compile time; the serve path runs
         /// the interpreter and needs a dlopen-able shared library.
         /// Build your tools crate with `crate-type = ["cdylib"]` in
@@ -298,7 +298,7 @@ pub enum Command {
         /// default, and the selected mode must be one the connector's
         /// `modes: [...]` allows. Omitting it for a connector app is a
         /// startup refusal naming the decision, exactly as `corvid run
-        /// --mode` behaves; a program with no connectors ignores it.
+        /// --mode mock` behaves; a program with no connectors ignores it.
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
         /// Sign in on a local page instead of at a provider that has no
@@ -419,7 +419,7 @@ pub enum Command {
         only_tool: Option<String>,
         /// For `--from-traces`: only include traces with at least
         /// one event at or after this RFC3339 timestamp (matches
-        /// `corvid routing-report --since`).
+        /// `corvid routing-report --since <timestamp>`).
         #[arg(long, value_name = "RFC3339", requires = "from_traces")]
         since: Option<String>,
         /// For `--from-traces`: promote mode. Divergences become
@@ -587,8 +587,8 @@ pub enum Command {
         /// Candidate lineage file or directory.
         #[arg(long, value_name = "PATH")]
         candidate: PathBuf,
-        /// Accepted so the documented `corvid eval drift --explain`
-        /// works; the output is always structured.
+        /// The output always includes an explanation. For example, run
+        /// `corvid eval-drift --baseline old --candidate new --explain`.
         #[arg(long)]
         explain: bool,
     },
@@ -628,7 +628,7 @@ pub enum Command {
     /// overridden and render the downstream behavior diff.
     /// `<STEP>` is the 1-based index among substitutable events
     /// (ToolCall / LlmCall / ApprovalRequest) as numbered in
-    /// `corvid trace show`.
+    /// `corvid trace show <id>`.
     ///
     /// `--source <FILE>` points at the Corvid source the trace
     /// was recorded against. Eventually this will be inferred
@@ -819,7 +819,7 @@ pub enum Command {
         #[arg(long)]
         no_replay_skip: bool,
     },
-    /// Work with receipts produced by `corvid trace-diff --sign`:
+    /// Work with receipts produced by `corvid trace-diff <base> <head> <path> --sign <key-file>`:
     /// show a receipt from the local cache by its hash, or verify
     /// a DSSE envelope against a supplied verifying key.
     Receipt {

@@ -49,7 +49,7 @@ pub enum ReleaseCommand {
         to: String,
         /// Output file. When omitted, prints to stdout — useful
         /// for piping into a release-issue body or attaching to
-        /// a `corvid release build` run.
+        /// a `corvid release build nightly` run.
         #[arg(long, value_name = "FILE")]
         out: Option<PathBuf>,
     },
