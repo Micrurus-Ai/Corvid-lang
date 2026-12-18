@@ -72,6 +72,10 @@ pub enum Expr {
     Match {
         scrutinee: Box<Expr>,
         arms: Vec<MatchArm>,
+        /// The parser also uses a Boolean match for `a if c else b`.
+        /// Keep the spelling for diagnostics. Older syntax trees omit it.
+        #[serde(default)]
+        from_if_else: bool,
         span: Span,
     },
 

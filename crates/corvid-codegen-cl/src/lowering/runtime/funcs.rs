@@ -47,6 +47,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub list_snapshot: FuncId,
     /// `corvid_list_concat(left, right, typeinfo)`: `left + right` on lists.
     pub list_concat: FuncId,
+    /// `corvid_list_slice(list, start, end, typeinfo)`: `list.slice(start, end)`,
+    /// with the interpreter's clamped bounds.
+    pub list_slice: FuncId,
     pub list_new: FuncId,
     pub list_bounds_error: FuncId,
     pub list_append: FuncId,

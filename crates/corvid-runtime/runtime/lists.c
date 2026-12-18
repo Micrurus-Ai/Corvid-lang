@@ -84,6 +84,26 @@ corvid_list* corvid_list_concat(corvid_list* left, corvid_list* right, const str
     return result;
 }
 
+/* `list.slice(start, end)`: a new list of the entries from `start` up to,
+ * not including, `end`. Both bounds are clamped as the interpreter clamps
+ * them (`start` into 0..=length, `end` into start..=length), so a slice
+ * never fails. The source is borrowed; each entry kept gains a reference. */
+corvid_list* corvid_list_slice(corvid_list* source, int64_t start, int64_t end, const struct corvid_typeinfo* info) {
+    const int64_t length = source->length;
+    if (start < 0) start = 0;
+    if (start > length) start = length;
+    if (end < start) end = start;
+    if (end > length) end = length;
+    const int64_t count = end - start;
+    corvid_list* result = corvid_list_new(count, info);
+    memcpy(result->data, corvid_list_slots(source) + start, (size_t)count * sizeof(int64_t));
+    if (info->elem_typeinfo) {
+        for (int64_t i = 0; i < count; i++) corvid_retain((void*)(intptr_t)result->data[i]);
+    }
+    result->length = count;
+    return result;
+}
+
 /* Called for both reference-count destruction and cycle collection. */
 void corvid_list_free_storage(void* payload) {
     corvid_list* list = payload;
