@@ -884,7 +884,7 @@ pub(super) fn lower_expr(
             Ok(result)
         }
         IrExprKind::BuiltinMethod { kind, receiver, args } if form::is_native_form_builtin(*kind) => form::lower_form_builtin(
-            builder, expr, *kind, receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, expr, *kind, receiver, args, current_return_ty, env, func_ids_by_def, module, runtime,
         ),
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, .. } => {
             if is_refcounted_type(&receiver.ty) {
