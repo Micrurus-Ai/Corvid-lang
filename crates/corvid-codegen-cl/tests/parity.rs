@@ -88,6 +88,8 @@ mod refinements;
 mod comparison_literals;
 #[path = "parity/unwrap_or.rs"]
 mod unwrap_or;
+#[path = "parity/list_slice.rs"]
+mod list_slice;
 #[path = "parity/conflicts.rs"]
 mod conflicts;
 #[path = "parity/function_values.rs"]

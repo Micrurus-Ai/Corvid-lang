@@ -483,6 +483,37 @@ pub(super) fn lower_expr(
             crate::NATIVE_MAP_REQUIREMENTS,
             expr.span,
         )),
+        // `list.slice(start, end)`: a new list; the runtime clamps the
+        // bounds as the interpreter does, so it never fails.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListSlice, receiver, args }
+            if args.len() == 2 && crate::native_list_slice(&receiver.ty) =>
+        {
+            let Type::List(element) = &receiver.ty else { unreachable!() };
+            let (list, borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            if !borrowed {
+                runtime.return_temporaries.borrow_mut().push(list);
+            }
+            let start = lower_expr(builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let end = lower_expr(builder, &args[1], current_return_ty, env, func_ids_by_def, module, runtime)?;
+            if !borrowed {
+                runtime.return_temporaries.borrow_mut().pop();
+            }
+            let info = runtime
+                .list_typeinfos
+                .get(element.as_ref())
+                .ok_or_else(|| CodegenError::cranelift("missing list typeinfo for `slice`", expr.span))?;
+            let data = module.declare_data_in_func(*info, builder.func);
+            let info = builder.ins().symbol_value(I64, data);
+            let slice = module.declare_func_in_func(runtime.list_slice, builder.func);
+            let call = builder.ins().call(slice, &[list, start, end, info]);
+            let result = builder.inst_results(call)[0];
+            if !borrowed {
+                emit_release(builder, module, runtime, list);
+            }
+            Ok(result)
+        }
         IrExprKind::BuiltinMethod { kind: kind @ (corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast), receiver, .. } => {
             let Type::Option(element) = &expr.ty else { unreachable!() };
             if !is_native_option_type(&expr.ty) {
