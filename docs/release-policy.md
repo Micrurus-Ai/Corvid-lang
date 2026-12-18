@@ -52,6 +52,7 @@ When reviewing GitHub dependency alerts for a candidate, compare the advisory ra
 - Stability: SemVer applies to the language surface, stdlib public surface, ABI attestation format, receipt verification behavior, deploy package shape, and connector manifest schema.
 - Required artifacts: signed binaries, checksums, SBOM, release manifest, changelog, reproducible-build notes, migration guide, advisory contact, and final claim audit.
 - Promotion rule: the stable tag is blocked if any launch claim lacks a runnable command, test, or explicit non-scope reason.
+- Documentation: once a stable release is published, `release.yml`'s `site-docs` job asks corvid-lang.org to rebuild its docs from that tag (a `corvid-lang-docs-changed` repository dispatch naming the tag). The site's docs are never built from `main`, and a nightly or beta does not change them. The job fails loudly if the `CORVID_WEBSITE_DISPATCH_TOKEN` secret is missing, and prints the command to send the dispatch by hand.
 
 ## SemVer Scope
 
