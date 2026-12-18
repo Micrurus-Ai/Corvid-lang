@@ -26,7 +26,7 @@ pub enum DeployCommand {
         /// Path to the signed cdylib this deploy package will host.
         /// When provided, the build attestation's payload includes
         /// the cdylib's SHA-256 so the chain from `corvid claim
-        /// --explain <cdylib>` to `corvid deploy package` cannot
+        /// --explain <cdylib>` to `corvid deploy package <app>` cannot
         /// drift. Without `--cdylib`, the attestation marks the
         /// chain as incomplete and operators must record the cdylib
         /// digest manually.

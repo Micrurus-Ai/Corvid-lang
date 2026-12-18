@@ -34,7 +34,7 @@ pub enum ScheduleCommand {
         #[arg(long, default_value_t = 16)]
         max_missed_per_schedule: usize,
         /// A Rust tools library built as a cdylib (`crate-type =
-        /// ["cdylib"]`), as `corvid serve --with-tools-cdylib` takes it:
+        /// ["cdylib"]`), as `corvid serve --with-tools-cdylib <path>` takes it:
         /// each tool the program declares is registered from its
         /// `__corvid_tool_<name>` symbol. A project's `tools.py` is loaded
         /// without a flag.
