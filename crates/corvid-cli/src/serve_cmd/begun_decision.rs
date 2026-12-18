@@ -8,7 +8,6 @@
 //! began and never ended.
 
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
 
 pub(super) use corvid_runtime::approval_decision::CannotBegin;
 
@@ -36,7 +35,7 @@ impl DerefMut for BegunDecision {
 }
 
 /// Begin a decision on approval `id` for this server.
-pub(super) fn begin(state: &Arc<ServeState>, id: &str, tenant_id: &str) -> Result<BegunDecision, CannotBegin> {
+pub(super) fn begin(state: &ServeState, id: &str, tenant_id: &str) -> Result<BegunDecision, CannotBegin> {
     let Some(claim) = state.decision_claims.claim(id) else {
         return Err(CannotBegin::InProgress);
     };
