@@ -283,6 +283,9 @@ fn install_library_declarations() {
 /// Drop the bridge state cleanly.
 #[no_mangle]
 pub extern "C" fn corvid_runtime_shutdown() {
+    if !BRIDGE.load(Ordering::Acquire).is_null() {
+        super::atomic_exports::roll_back_left_open();
+    }
     let ptr = BRIDGE.swap(std::ptr::null_mut(), Ordering::AcqRel);
     if ptr.is_null() {
         return;

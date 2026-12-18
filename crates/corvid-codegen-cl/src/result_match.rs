@@ -76,6 +76,23 @@ fn operand_supported(expr: &IrExpr) -> bool {
         // what the expansion adds around a guard that can fail.
         IrExprKind::Outage(corvid_ir::IrOutage::Checked(call)) => operand_supported(call),
         IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Unwind) => true,
+        // A record built with named fields takes each value it is given
+        // and reads its spread as a field read reads its record; a table
+        // call borrows what it is given and releases its own temporaries
+        // before it returns. So nothing either makes outlives the arm:
+        // `Some(card) -> Card.save(Card { column: to, ..card })`.
+        IrExprKind::StructLiteral { fields, spread, .. } => {
+            fields.iter().all(|(_, value)| operand_supported(value)) && spread.as_deref().is_none_or(operand_supported)
+        }
+        IrExprKind::TableOp { args, .. } => args.iter().all(operand_supported),
+        // `Ok(...)`, `Err(...)` and `Some(...)` take their value as a
+        // constructor takes its arguments: `None -> Err(Deleted)`.
+        IrExprKind::ResultOk { inner } | IrExprKind::ResultErr { inner } | IrExprKind::OptionSome { inner } => operand_supported(inner),
+        IrExprKind::OptionNone => true,
+        // A grounded value handed where a plain one is wanted takes the
+        // value and gives back what it holds, releasing any holder:
+        // `Some(tasks) -> Ok(add_planned(tasks))` with `tasks` grounded.
+        IrExprKind::UnwrapGrounded { value } => operand_supported(value),
         IrExprKind::BinOp { op: corvid_ast::BinaryOp::And | corvid_ast::BinaryOp::Or, left, right }
             if left.ty == Type::Bool && right.ty == Type::Bool =>
         {

@@ -272,6 +272,20 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let table_add_id = declare_table_op(module, "corvid_table_add")?;
     let table_save_id = declare_table_op(module, "corvid_table_save")?;
     let table_delete_id = declare_table_op(module, "corvid_table_delete")?;
+    // corvid_atomic_begin(database), corvid_atomic_commit() and
+    // corvid_atomic_rollback(): an `atomic:` block's transaction.
+    let mut table_begin_sig = module.make_signature();
+    table_begin_sig.params.push(AbiParam::new(I64));
+    let table_begin_id = module
+        .declare_function("corvid_atomic_begin", Linkage::Import, &table_begin_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_atomic_begin: {e}"), Span::new(0, 0)))?;
+    let table_end_sig = module.make_signature();
+    let table_commit_id = module
+        .declare_function("corvid_atomic_commit", Linkage::Import, &table_end_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_atomic_commit: {e}"), Span::new(0, 0)))?;
+    let table_rollback_id = module
+        .declare_function("corvid_atomic_rollback", Linkage::Import, &table_end_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_atomic_rollback: {e}"), Span::new(0, 0)))?;
     // corvid_json_encode_tool_argument(name, value, plan, plan_len,
     // typeinfos, revealed) -> String (native dispatch N3c).
     let mut tool_argument_sig = module.make_signature();
@@ -1192,6 +1206,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         table_add: table_add_id,
         table_save: table_save_id,
         table_delete: table_delete_id,
+        table_begin: table_begin_id,
+        table_commit: table_commit_id,
+        table_rollback: table_rollback_id,
+        in_atomic_block: Default::default(),
         tables: Default::default(),
         tables_run_here: false,
         forms: super::form_funcs::declare_form_funcs(module)?,
