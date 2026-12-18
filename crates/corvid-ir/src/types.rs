@@ -423,6 +423,8 @@ pub struct IrField {
     /// once at lowering by `corvid_ast::json_key`. Read it through
     /// [`IrField::key`].
     pub json_key: Option<String>,
+    /// Words shown to a person for this field. Never used as a key.
+    pub label: Option<String>,
     pub span: Span,
 }
 

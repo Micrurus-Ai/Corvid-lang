@@ -735,6 +735,7 @@ pub(super) unsafe fn text_record(
         record.insert(field.name.clone(), value);
     }
     if let Some(detail) = first {
+        let detail = refused.first().and_then(|entry| crate::refused_form::labelled_sentence(&declared, entry)).unwrap_or(detail);
         answer_refused(&text_refusal(kind, &detail, refused));
     }
     let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));

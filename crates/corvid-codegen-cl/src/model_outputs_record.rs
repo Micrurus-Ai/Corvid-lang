@@ -56,7 +56,7 @@ fn outputs_record(id: DefId, outputs: ModelOutputs) -> IrType {
         fields: outputs
             .fields
             .into_iter()
-            .map(|(name, ty)| IrField { name, ty, refinement: None, json_key: None, span })
+            .map(|(name, ty)| IrField { name, ty, refinement: None, label: None, json_key: None, span })
             .collect(),
         variants: Vec::new(),
         span,

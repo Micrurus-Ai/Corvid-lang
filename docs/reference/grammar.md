@@ -118,7 +118,7 @@ choice_variant    ::= IDENT ('(' field_list ')')? NEWLINE
 # bare values; payload variants construct with `Approved("alice")`.
 # Variant names are file-scope constructors (duplicates across types
 # are duplicate-declaration errors).
-type_field        ::= json_key_attr? IDENT ':' type_ref refinement? NEWLINE
+type_field        ::= json_key_attr? IDENT ':' type_ref ('shown' 'as' STRING)? refinement? NEWLINE
                     | '|' IDENT ('(' field_list ')')? NEWLINE       # sum-type variant
 
 # A field's key in the public JSON form (HTTP bodies, `to_json`,
@@ -169,7 +169,7 @@ store_decl        ::= ('session' | 'memory') IDENT ':' INDENT type_field+ DEDENT
 # the table holds retrieved knowledge, so a search of it returns
 # grounded results; it comes before `in`.
 table_decl        ::= 'table' IDENT 'grounded'? ('in' IDENT)? ':' INDENT (table_field | table_retired | table_unique)+ DEDENT
-table_field       ::= 'key'? IDENT ':' type_ref 'numbered'? ('searched' 'approximately')? ('renamed' 'from' IDENT)? NEWLINE
+table_field       ::= 'key'? IDENT ':' type_ref ('shown' 'as' STRING)? 'numbered'? ('searched' 'approximately')? ('renamed' 'from' IDENT)? NEWLINE
 table_retired     ::= 'retired' IDENT (',' IDENT)* NEWLINE
 table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # Lineage L3: a program with a `server` block declares whether its

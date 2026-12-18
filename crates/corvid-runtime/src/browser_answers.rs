@@ -209,7 +209,7 @@ pub fn refused_field_sentence(message: &str) -> String {
 /// says how many things to fix, a list that names each one and links to
 /// its field, the form `form` again holding what was sent, and Back.
 /// `refused` is `(field, sentence)`; the form marks each field itself.
-pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)], back: &str) -> String {
+pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)], back: &str, fields: &[crate::browser_forms::FormField<'_>]) -> String {
     use crate::readable_label::readable_label;
     const COUNTED: [&str; 10] = ["one thing", "two things", "three things", "four things", "five things", "six things", "seven things", "eight things", "nine things", "ten things"];
     let count = COUNTED.get(refused.len().wrapping_sub(1)).map_or_else(|| format!("{} things", refused.len()), |words| words.to_string());
@@ -217,12 +217,12 @@ pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)],
     let items: String = refused
         .iter()
         .map(|(field, sentence)| {
-            format!(
-                "<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}: {}</a></li>",
-                escape(field),
-                escape(&readable_label(field)),
-                escape(sentence)
-            )
+            let words = if fields.iter().any(|f| f.name == field && f.label.is_some()) {
+                sentence.clone()
+            } else {
+                format!("{}: {sentence}", readable_label(field))
+            };
+            format!("<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}</a></li>", escape(field), escape(&words))
         })
         .collect();
     let mut page = format!(
@@ -578,14 +578,14 @@ mod tests {
     #[test]
     fn a_refused_forms_page_counts_what_to_fix_and_links_to_each_field() {
         let one = vec![("due_date".to_string(), "Fill this in.".to_string())];
-        let page = refused_form_page("add_item", "<form></form>", &one, "/list");
+        let page = refused_form_page("add_item", "<form></form>", &one, "/list", &[]);
         assert!(page.contains("<h1>Add item: one thing to fix</h1>"), "{page}");
         assert!(page.contains("<li><a href=\"#corvid-field-due_date\">Due date: Fill this in.</a></li>"), "{page}");
         assert!(page.contains("<form></form><p><a href=\"/list\">Back</a></p>"), "{page}");
         let twelve: Vec<(String, String)> = (0..12).map(|n| (format!("f{n}"), "Fill this in.".to_string())).collect();
-        assert!(refused_form_page("add_item", "", &twelve, "/").contains("<h1>Add item: 12 things to fix</h1>"));
+        assert!(refused_form_page("add_item", "", &twelve, "/", &[]).contains("<h1>Add item: 12 things to fix</h1>"));
         let two = vec![one[0].clone(), ("note".to_string(), "<b>".to_string())];
-        let page = refused_form_page("add_item", "", &two, "/");
+        let page = refused_form_page("add_item", "", &two, "/", &[]);
         assert!(page.contains("two things to fix") && page.contains("Note: &lt;b&gt;"), "a sentence is escaped: {page}");
     }
 

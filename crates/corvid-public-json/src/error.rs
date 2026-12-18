@@ -105,7 +105,7 @@ pub fn json_error_decl() -> corvid_ir::IrType {
         name: "JsonError".into(),
         fields: corvid_types::json_error_fields()
             .into_iter()
-            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
             .collect(),
         variants: Vec::new(),
         span,
@@ -124,7 +124,7 @@ pub fn segment_decl() -> corvid_ir::IrType {
         name: "Segment".into(),
         fields: corvid_types::segment_fields()
             .into_iter()
-            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
             .collect(),
         variants: Vec::new(),
         span,
@@ -142,7 +142,7 @@ pub fn text_chunk_decl() -> corvid_ir::IrType {
         name: "TextChunk".into(),
         fields: corvid_types::text_chunk_fields()
             .into_iter()
-            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
             .collect(),
         variants: Vec::new(),
         span,
@@ -160,7 +160,7 @@ pub fn ranked_decl(item: &corvid_types::Type) -> corvid_ir::IrType {
         name: "Ranked".into(),
         fields: corvid_types::Type::ranked_fields(item)
             .into_iter()
-            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
             .collect(),
         variants: Vec::new(),
         span,
@@ -179,7 +179,7 @@ pub fn model_outputs_decl(outputs: &corvid_types::ModelOutputs) -> corvid_ir::Ir
         fields: outputs
             .fields
             .iter()
-            .map(|(name, ty)| corvid_ir::IrField { name: name.clone(), ty: ty.clone(), refinement: None, json_key: None, span })
+            .map(|(name, ty)| corvid_ir::IrField { name: name.clone(), ty: ty.clone(), refinement: None, label: None, json_key: None, span })
             .collect(),
         variants: Vec::new(),
         span,
@@ -203,7 +203,7 @@ pub fn conflict_decl(row: &corvid_types::Type) -> corvid_ir::IrType {
                 name: case.name().into(),
                 fields: case
                     .field()
-                    .map(|name| corvid_ir::IrField { name: name.into(), ty: row.clone(), refinement: None, json_key: None, span })
+                    .map(|name| corvid_ir::IrField { name: name.into(), ty: row.clone(), refinement: None, label: None, json_key: None, span })
                     .into_iter()
                     .collect(),
                 span,
@@ -226,7 +226,7 @@ pub fn failure_decl() -> corvid_ir::IrType {
         name: "Failure".into(),
         fields: corvid_types::failure_fields()
             .into_iter()
-            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
             .collect(),
         variants: Vec::new(),
         span,

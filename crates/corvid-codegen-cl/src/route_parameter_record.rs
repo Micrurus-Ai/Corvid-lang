@@ -53,6 +53,7 @@ pub(crate) fn represent_route_parameters_as_records(ir: &mut IrFile) {
                     name,
                     ty,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span,
                 })

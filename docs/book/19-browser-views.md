@@ -565,9 +565,11 @@ A route declared with `-> html` returns a Corvid `String`. The server sends it a
 ```corvid-fragment
 # src/search.cor
 public type Search:
-    term: String
-    limit: Int where between(1, 50)
+    term: String shown as "Search for"
+    limit: Int shown as "Number of results" where between(1, 50)
 ```
+
+The form shows “Search for” and “Number of results”. If someone asks for 51 results, the refusal uses “Number of results” too. The address and the submitted fields still use `term` and `limit`. Leave out `shown as` to let Corvid make the label from the field name.
 
 ```corvid-fragment
 # src/main.cor
