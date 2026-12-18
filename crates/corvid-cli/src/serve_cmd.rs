@@ -552,12 +552,11 @@ pub(crate) fn cmd_serve(
         compiled_assets.push(("activity-history.js", mime, Bytes::from_static(include_bytes!(
             "serve_cmd/activity-history.js"
         ))));
-        compiled_assets.push(("live-actions.js", mime, Bytes::from_static(include_bytes!(
-            "../../../sdk/typescript/client/browser/live-actions.js"
-        ))));
-        compiled_assets.push(("csrf.js", mime, Bytes::from_static(include_bytes!(
-            "../../../sdk/typescript/client/browser/csrf.js"
-        ))));
+        // The modules the forms script imports, the same bytes a built
+        // server sends (`corvid_runtime::page_forms`).
+        for &(name, module) in corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS {
+            compiled_assets.push((name, mime, Bytes::from_static(module.as_bytes())));
+        }
     }
     if asset_dir.join("events.js").try_exists()? || asset_dir.join("events.wasm").try_exists()? {
         for (name, mime) in [

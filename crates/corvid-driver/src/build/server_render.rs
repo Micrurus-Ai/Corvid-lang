@@ -94,6 +94,18 @@ pub(super) fn render_axum_server_source(
     let forms_script_tag_env = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_TAG_ENV);
     let forms_script_tag = format!("{:?}", corvid_runtime::page_forms::script_tag(corvid_runtime::page_forms::FORMS_SCRIPT_NAME, forms_script.as_bytes()));
     let forms_script = format!("{forms_script:?}");
+    // The modules the forms script imports, served beside it: a browser
+    // fails the whole script when one is missing.
+    let forms_imports_routes: String = corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS
+        .iter()
+        .map(|(name, module)| {
+            format!(
+                "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {:?}).into_response() }}))",
+                format!("/target/wasm/{name}"),
+                module
+            )
+        })
+        .collect();
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
     // Whether the program answers `/favicon.ico` itself.
     let declares_favicon = routes
@@ -322,7 +334,7 @@ async fn main() -> std::io::Result<()> {{
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
         .route(ICON_PATH, get(page_icon))
-        .route(FORMS_SCRIPT_PATH, get(forms_script)){favicon_route}
+        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{favicon_route}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
