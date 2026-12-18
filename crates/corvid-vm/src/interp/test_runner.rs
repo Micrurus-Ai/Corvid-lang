@@ -113,6 +113,11 @@ async fn run_test_setup<'ir>(
     interp: &mut Interpreter<'ir>,
     test: &'ir IrTest,
 ) -> Result<(), InterpError> {
+    // Evals also use this runner, but a missing answer there still
+    // matters to the score. Only tests can acknowledge the notice.
+    if interp.runtime.brief_fallback_notices() && !interp.ir.evals.iter().any(|eval| eval.id == test.id) {
+        interp.test_fallbacks = Some(Box::default());
+    }
     match interp.eval_block(&test.body).await? {
         Flow::Normal => Ok(()),
         Flow::Return(_) => Err(InterpError::new(
@@ -616,14 +621,18 @@ async fn eval_bool_assertion<'ir>(
     use corvid_ast::BinaryOp::{Eq, Gt, GtEq, Lt, LtEq, NotEq};
     let value = match &expr.kind {
         corvid_ir::IrExprKind::BinOp { op, left, right } if matches!(op, Eq | NotEq | Lt | LtEq | Gt | GtEq) => {
-            let left = match interp.eval_expr(left).await?.into_value() {
+            let lhs = match interp.eval_expr(left).await?.into_value() {
                 Ok(value) | Err(value) => value,
             };
-            let right = match interp.eval_expr(right).await?.into_value() {
+            let notice = interp.test_fallbacks.as_ref().and_then(|check| check.answer(left));
+            let rhs = match interp.eval_expr(right).await?.into_value() {
                 Ok(value) | Err(value) => value,
             };
-            let outcome = super::eval_binop(*op, left.clone(), right.clone(), expr.span, false)?;
-            *compared = Some((left, right));
+            let outcome = super::eval_binop(*op, lhs.clone(), rhs.clone(), expr.span, false)?;
+            *compared = Some((lhs, rhs));
+            if *op == Eq && matches!(outcome, Value::Bool(true)) {
+                super::test_fallbacks::checked_equal(notice, interp.test_fallbacks.as_ref().and_then(|check| check.answer(right)));
+            }
             // A comparison with a grounded side is a grounded `Bool`.
             match outcome {
                 Value::Grounded(grounded) => grounded.inner.get().clone(),

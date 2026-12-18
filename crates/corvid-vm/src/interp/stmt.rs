@@ -358,6 +358,9 @@ impl<'ir> Interpreter<'ir> {
                     Ok(v) => v,
                     Err(v) => return Ok(Flow::Return(v)),
                 };
+                if let Some(check) = &mut self.test_fallbacks {
+                    check.bind(*local_id, value);
+                }
                 self.env.bind(*local_id, v);
                 self.local_names.insert(*local_id, name.clone());
                 if let IrExprKind::Local {
@@ -388,6 +391,9 @@ impl<'ir> Interpreter<'ir> {
                     },
                     None => Value::Nothing,
                 };
+                if let (Some(check), Some(expr)) = (&mut self.test_fallbacks, value) {
+                    check.returning(expr);
+                }
                 Ok(Flow::Return(v))
             }
             IrStmt::Yield { value, span } => {
