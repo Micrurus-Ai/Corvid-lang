@@ -52,7 +52,6 @@ struct Operand {
 struct Lowering<'a> {
     current_return_ty: &'a Type,
     env: &'a HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &'a Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &'a HashMap<DefId, FuncId>,
     runtime: &'a RuntimeFuncs,
 }
@@ -61,7 +60,7 @@ impl Lowering<'_> {
     /// A `String` operand: the target, a label, a field's name.
     fn text(&self, builder: &mut FunctionBuilder, module: &mut ObjectModule, expr: &IrExpr) -> Result<Operand, CodegenError> {
         let (value, borrowed) = lower_container_maybe_borrowed(
-            builder, expr, self.current_return_ty, self.env, self.scope_stack, self.func_ids_by_def, module, self.runtime,
+            builder, expr, self.current_return_ty, self.env, self.func_ids_by_def, module, self.runtime,
         )?;
         Ok(Operand { value, owned: !borrowed })
     }
@@ -71,7 +70,7 @@ impl Lowering<'_> {
         let runtime = self.runtime;
         let text = if is_refcounted_type(&expr.ty) {
             let (value, borrowed) = lower_container_maybe_borrowed(
-                builder, expr, self.current_return_ty, self.env, self.scope_stack, self.func_ids_by_def, module, runtime,
+                builder, expr, self.current_return_ty, self.env, self.func_ids_by_def, module, runtime,
             )?;
             let text = lower_json_encode(builder, module, runtime, &expr.ty, value, expr.span)?;
             if !borrowed {
@@ -79,7 +78,7 @@ impl Lowering<'_> {
             }
             text
         } else {
-            let value = lower_expr(builder, expr, self.current_return_ty, self.env, self.scope_stack, self.func_ids_by_def, module, runtime)?;
+            let value = lower_expr(builder, expr, self.current_return_ty, self.env, self.func_ids_by_def, module, runtime)?;
             lower_json_encode(builder, module, runtime, &expr.ty, value, expr.span)?
         };
         Ok(Operand { value: text, owned: true })
@@ -115,12 +114,11 @@ pub(in crate::lowering) fn lower_form_builtin(
     args: &[IrExpr],
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
-    let lowering = Lowering { current_return_ty, env, scope_stack, func_ids_by_def, runtime };
+    let lowering = Lowering { current_return_ty, env, func_ids_by_def, runtime };
     let forms = &runtime.forms;
     let malformed = || CodegenError::cranelift(format!("internal compiler error: a malformed `{kind:?}` call"), expr.span);
     match kind {

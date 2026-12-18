@@ -22,7 +22,6 @@ pub(super) fn lower_runtime_call(
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -51,7 +50,7 @@ pub(super) fn lower_runtime_call(
     let mut revealed = Vec::new();
     for (arg, param) in args.iter().zip(&tool.params) {
         let (value, borrowed) = lower_container_maybe_borrowed(
-            builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            builder, arg, current_return_ty, env, func_ids_by_def, module, runtime,
         )?;
         if !borrowed && is_refcounted_type(&arg.ty) {
             runtime.return_temporaries.borrow_mut().push(value);
