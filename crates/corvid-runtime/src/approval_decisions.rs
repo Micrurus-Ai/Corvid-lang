@@ -110,6 +110,21 @@ pub trait DecisionServer {
     fn log_internal(&self, route: &str, code: &str, cause: &str);
 }
 
+/// The answer to a decided run: its `status` (`approved` or `not_needed`),
+/// the handler's `result`, a `detail` when there is one, and, when the
+/// handler answers a page, `result_kind: "page"`, so a reader shows it as
+/// one. Every server shapes [`DecisionServer::decided_answer`] with this.
+pub fn decided(status: &str, detail: Option<String>, result: serde_json::Value, page: bool) -> serde_json::Value {
+    let mut answer = serde_json::json!({ "status": status, "result": result });
+    if let Some(detail) = detail {
+        answer["detail"] = serde_json::json!(detail);
+    }
+    if page {
+        answer["result_kind"] = serde_json::json!("page");
+    }
+    answer
+}
+
 /// What is asked, written as the source wrote it: `CloseAsRefunded(7,
 /// "charged twice")`. A record or a list argument is its JSON.
 pub fn call_text(action: &str, arguments: &[serde_json::Value]) -> String {
@@ -450,6 +465,45 @@ pub fn reviewer_view(server: &impl DecisionServer, id: &str, tenant: &str) -> An
         Ok(None) => Answer::new(404, serde_json::json!({ "error": "approval_not_found", "id": id })),
         Err(e) => store_failure(server, &format!("GET /__approvals/{id}"), "approval_queue_get_failed", &e, serde_json::json!({})),
     }
+}
+
+/// `GET /__approvals/<id>` for `caller`, signed in: a reviewer, who holds
+/// the permission to decide, reads the whole record ([`reviewer_view`]);
+/// the person who made the request reads the state of their own
+/// ([`requester_view`]); anyone else is refused exactly as for an id that
+/// does not exist, so an id is never confirmed to someone it does not
+/// belong to. Who the requester is comes from the approval's record,
+/// written from the verified session when the request was made; nothing
+/// the caller sends decides it. The decision is audited under the
+/// requirement actually applied.
+pub fn read(server: &impl DecisionServer, auth: &crate::SessionAuthRuntime, caller: &AuthActor, permissions: &[String], id: &str, trace: &str) -> (Option<Reader>, Answer) {
+    let route = format!("/__approvals/{id}");
+    if permissions.iter().any(|held| held == crate::approval_reviewer::APPROVALS_DECIDE_PERMISSION) {
+        return (Some(Reader::Reviewer), reviewer_view(server, id, &caller.tenant_id));
+    }
+    let own = match server.queue().get(id) {
+        Ok(Some(record)) if record.tenant_id == caller.tenant_id && record.requester_actor_id == caller.id => Some(record),
+        Ok(_) => None,
+        Err(error) => return (None, read_failed(&error)),
+    };
+    let summary = format!("permission:{} or the requester", crate::approval_reviewer::APPROVALS_DECIDE_PERMISSION);
+    auth.record_authorization_decision_or_say_why(&route, Some(&caller.id), Some(&caller.tenant_id), &summary, own.is_some(), trace);
+    let Some(record) = own else {
+        let refusal = crate::route_policy::PolicyRefusal::INSUFFICIENT_AUTHORITY;
+        return (None, Answer::new(refusal.status, refusal.public_json()));
+    };
+    match server.queue().whether_it_ran(&record) {
+        Ok(ran) => (Some(Reader::Requester), Answer::new(200, requester_view(server, &record, ran))),
+        Err(error) => (None, read_failed(&error)),
+    }
+}
+
+/// The answer when the store fails while one approval is read: its code
+/// and the store's own words, as `corvid serve` has always answered it.
+/// Every other approval answer gives a fixed sentence and logs the cause;
+/// this one is filed to do the same.
+fn read_failed(error: &dyn std::fmt::Display) -> Answer {
+    Answer::new(500, serde_json::json!({ "error": "approval_queue_get_failed", "detail": error.to_string() }))
 }
 
 /// What the person who made `record`'s request reads of it: which request,

@@ -97,6 +97,17 @@ impl RouteTable {
         &self.checked_tables
     }
 
+    /// The position of the entry behind `@approval` whose handler is
+    /// `handler`: the entry a held request for it runs.
+    pub(super) fn held_entry(&self, handler: &str) -> Option<usize> {
+        self.routes.iter().position(|entry| entry.approval.as_ref().is_some_and(|approval| approval.handler() == handler))
+    }
+
+    /// The entry behind `@approval` whose handler is `handler`.
+    pub(super) fn held_entry_of(&self, handler: &str) -> Option<&RouteEntry> {
+        self.held_entry(handler).map(|index| &self.routes[index])
+    }
+
     /// The action called `name`, when the program has one.
     pub(super) fn action(&self, name: &str) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.routes.iter().filter_map(|entry| entry.action.as_ref()).find(|action| action.name() == name)
@@ -145,6 +156,26 @@ pub(super) struct RouteEntry {
     /// one and not a route.
     #[serde(default)]
     pub(super) action: Option<super::action_endpoint_exports::ActionEntry>,
+    /// What the entry declares with `@approval`, when it does.
+    #[serde(default)]
+    approval: Option<super::approval_wait_exports::ApprovalEntry>,
+}
+
+impl RouteEntry {
+    /// `METHOD /path`, as the entry is named in messages and records.
+    pub(super) fn label(&self) -> &str {
+        &self.route
+    }
+
+    /// Who may call it.
+    pub(super) fn policy(&self) -> Option<&PolicyEntry> {
+        self.policy.as_ref()
+    }
+
+    /// What it declares with `@approval`, when it does.
+    pub(super) fn approval(&self) -> Option<&super::approval_wait_exports::ApprovalEntry> {
+        self.approval.as_ref()
+    }
 }
 
 #[derive(Deserialize)]
@@ -172,14 +203,19 @@ pub(super) struct Request {
 }
 
 impl Request {
-    /// `METHOD /path`, the route the request was matched to.
-    fn label(&self) -> &str {
-        &self.table.routes[self.route].route
-    }
-
     /// The action the request calls, when its entry is one.
     pub(super) fn action_entry(&self) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.table.routes[self.route].action.as_ref()
+    }
+
+    /// What the request's entry declares with `@approval`, when it does.
+    pub(super) fn approval_entry(&self) -> Option<&super::approval_wait_exports::ApprovalEntry> {
+        self.table.routes[self.route].approval.as_ref()
+    }
+
+    /// `METHOD /path`, as the entry is named in messages and records.
+    pub(super) fn label(&self) -> &str {
+        &self.table.routes[self.route].route
     }
 }
 
@@ -233,6 +269,16 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // The person's activity feed, and the end of a call whose run was
     // stopped from outside, are answered here too.
     super::action_endpoint_exports::answer_outside_a_route(&table);
+    // The approvals a reviewer lists, reads and decides.
+    super::approval_endpoint_exports::answer_when_asked(&table);
+    // A held request run again once approved, with its held arguments.
+    if let Some(route) = super::held_run_exports::select(&table) {
+        ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
+        if REQUEST.set(Request { route, path: HashMap::new(), query: HashMap::new(), table, caller: None, action: None }).is_err() {
+            stop("internal compiler error: a route runner selected its route twice".into());
+        }
+        return route as i64;
+    }
     let var = |name: &str| std::env::var(name).ok();
     let route = var("CORVID_ROUTE")
         .and_then(|text| text.parse::<usize>().ok())
@@ -497,12 +543,17 @@ pub(super) fn answer_policy_refusal(refusal: crate::route_policy::PolicyRefusal)
 /// Print an answer envelope, `status` with a JSON `body`, and end the run
 /// with [`ANSWER_EXIT`]: the server relays the status and the body.
 pub(super) fn answer_envelope(status: u16, body: Value) -> ! {
-    write_envelope(status, body);
+    answer_envelope_at(status, None, body)
+}
+
+/// [`answer_envelope`], with the `Location` the answer names.
+pub(super) fn answer_envelope_at(status: u16, location: Option<String>, body: Value) -> ! {
+    write_envelope(status, location, body);
     std::process::exit(ANSWER_EXIT)
 }
 
-fn write_envelope(status: u16, body: Value) {
-    let answer = crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Json(body) };
+fn write_envelope(status: u16, location: Option<String>, body: Value) {
+    let answer = crate::sign_in::answers::SignInAnswer { status, location, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Json(body) };
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
@@ -517,6 +568,9 @@ fn write_envelope(status: u16, body: Value) {
 /// `plan`, `plan_len` and `typeinfos` describe the handler's `actor` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
+        return bits;
+    }
     let request = request();
     // Nobody signed in is `null`, which only an `Option<Caller>`, the
     // `actor` of a route that lets anyone in, decodes.
@@ -603,6 +657,9 @@ unsafe fn decode_record(
 /// `plan`, `plan_len` and `typeinfos` describe the route's `path` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
+        return bits;
+    }
     let request = request();
     let entry = &request.table.routes[request.route];
     let mut record = serde_json::Map::new();
@@ -749,6 +806,9 @@ pub(super) unsafe fn text_record(
 /// `plan`, `plan_len` and `typeinfos` describe the route's `query` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
+        return bits;
+    }
     let request = request();
     let entry = &request.table.routes[request.route];
     let Some(fields) = &entry.query else {
@@ -765,6 +825,9 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
 /// `plan`, `plan_len` and `typeinfos` describe the route's `body` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
+        return bits;
+    }
     let request = request();
     let entry = &request.table.routes[request.route];
     let mut bytes = Vec::new();
@@ -796,6 +859,12 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
 pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, page: i64) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
+    // A held request's answer is its encoded result, for the runner that
+    // decides its approval; a page is not dressed for a browser.
+    if super::held_run_exports::running() {
+        super::held_run_exports::answered(answer, false);
+        return 0;
+    }
     let text = match (page != 0, answer) {
         (true, Value::String(mut document)) => {
             // The form-controls script, then the script that sends the
@@ -899,8 +968,13 @@ pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) 
     // that stop's status, code and sentence, as serve answers it, rather
     // than as a failure the mapping has no code for.
     let stop = typed.filter(|_| ROUTE_RUNNER.load(Ordering::Acquire))?;
-    write_envelope(stop.status(), json!({ "error": stop.code(), "detail": stop.detail() }));
+    write_envelope(stop.status(), None, json!({ "error": stop.code(), "detail": stop.detail() }));
     Some(ANSWER_EXIT)
+}
+
+/// Whether this run serves a route's request.
+pub(super) fn serving_a_route() -> bool {
+    ROUTE_RUNNER.load(std::sync::atomic::Ordering::Acquire) && REQUEST.get().is_some()
 }
 
 /// Whether this run serves a route, set when the route is selected.

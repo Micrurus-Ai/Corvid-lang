@@ -164,15 +164,13 @@ pub(super) fn authorize_stored_actor(
     let Some(ctx) = &state.auth_context else {
         return Err(auth_error(StatusCode::UNAUTHORIZED, "authentication required"));
     };
-    let actor = match ctx.auth.get_actor(actor_id) {
-        Ok(Some(actor)) if actor.tenant_id == tenant_id => actor,
-        _ => return Err(auth_error(StatusCode::FORBIDDEN, "the person who started this run is gone")),
-    };
-    let summary = corvid_runtime::route_policy::requirement_summary(policy);
     let trace = format!("durable-run-authz-{}", crate::serve_auth::pkce::random_token());
-    corvid_runtime::route_policy::authorize_actor(&ctx.auth, &ctx.role_permissions, actor, policy, route_path, &summary, &trace)
+    corvid_runtime::route_policy::authorize_stored_actor(&ctx.auth, &ctx.role_permissions, actor_id, tenant_id, policy, route_path, &trace)
         .map(enforced_actor)
-        .map_err(refused_by_policy)
+        .map_err(|refused| match refused {
+            corvid_runtime::route_policy::StoredActorRefusal::Gone => auth_error(StatusCode::FORBIDDEN, "the person who started this run is gone"),
+            corvid_runtime::route_policy::StoredActorRefusal::Refused(refusal) => refused_by_policy(refusal),
+        })
 }
 
 /// The authenticated typed `actor` value bound into a policy route's

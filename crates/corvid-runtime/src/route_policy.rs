@@ -288,6 +288,37 @@ pub fn authorize_actor(
     Ok(AuthorizedCaller { actor, roles, permissions })
 }
 
+/// Why a stored person may not make a call again.
+#[derive(Debug)]
+pub enum StoredActorRefusal {
+    /// They no longer exist, or no longer in the tenant the call was made in.
+    Gone,
+    /// They exist, without the authority the call requires now.
+    Refused(PolicyRefusal),
+}
+
+/// The person `actor_id` who made a call earlier, with their authority over
+/// `policy` read afresh: they must still exist in `tenant_id`, and their
+/// roles and permissions must still satisfy it, by the same step a session
+/// takes. A durable run and an approved request each ask this before they
+/// run for them, under every server.
+pub fn authorize_stored_actor(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    actor_id: &str,
+    tenant_id: &str,
+    policy: &IrRoutePolicy,
+    route_path: &str,
+    trace: &str,
+) -> Result<AuthorizedCaller, StoredActorRefusal> {
+    let actor = match auth.get_actor(actor_id) {
+        Ok(Some(actor)) if actor.tenant_id == tenant_id => actor,
+        _ => return Err(StoredActorRefusal::Gone),
+    };
+    let summary = requirement_summary(policy);
+    authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace).map_err(StoredActorRefusal::Refused)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
