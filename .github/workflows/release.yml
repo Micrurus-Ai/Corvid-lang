@@ -161,6 +161,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+          # llvm-objcopy, which takes the embedded bitcode out of the macOS
+          # runtime archive (install/package_release.sh).
+          components: llvm-tools
 
       - name: Check version tag against CLI package version
         if: needs.prepare.outputs.channel != 'nightly'
@@ -201,7 +204,7 @@ jobs:
         # native binary runs the models the interpreter runs; the archive's
         # stamp covers them, and the compiler refuses an archive whose
         # engines differ from its own.
-        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-native-runtime --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime,corvid-native-runtime/metal' || 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime' }}
+        run: cargo build --profile native-runtime --locked --target ${{ matrix.target }} -p corvid-native-runtime --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime,corvid-native-runtime/metal' || 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime' }}
 
       # `CORVID_BUILD_SHA` + `CORVID_BUILD_DATE` are env-var
       # overrides honored by `crates/corvid-cli/build.rs` (slice
@@ -245,7 +248,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $build = (Resolve-Path 'target/${{ matrix.target }}/release').Path
           $cli = Join-Path $build 'corvid.exe'
-          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_native_runtime.lib'
+          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = (Resolve-Path 'target/${{ matrix.target }}/native-runtime/corvid_native_runtime.lib').Path
           $project = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'static-tool-check')
           Set-Location $project.FullName
           @'
@@ -276,7 +279,7 @@ jobs:
         shell: pwsh
         run: |
           $build = (Resolve-Path 'target/${{ matrix.target }}/release').Path
-          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_native_runtime.lib'
+          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = (Resolve-Path 'target/${{ matrix.target }}/native-runtime/corvid_native_runtime.lib').Path
           $cli = Join-Path $build 'corvid.exe'
           python benches/analysis/application.py $cli --output baseline.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -593,6 +596,33 @@ jobs:
             dist/corvid-*
             dist/SHA256SUMS.txt
             dist/SBOM-SHA256SUMS.txt
+
+  # corvid-lang.org's docs are built from a release, never from main: a
+  # stable tag, once published, asks the website to build its docs from
+  # that tag. A nightly or a beta does not, so the site never shows what
+  # is not released. The token is a fine-grained one on
+  # Micrurus-Ai/corvid-website with Contents: read and write, which is
+  # what sending a repository dispatch needs, and nothing else.
+  site-docs:
+    needs: [prepare, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.prepare.outputs.channel == 'stable' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Ask corvid-lang.org to publish this release's docs
+        env:
+          GH_TOKEN: ${{ secrets.CORVID_WEBSITE_DISPATCH_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "The release is published, but corvid-lang.org was not told: add the repository secret CORVID_WEBSITE_DISPATCH_TOKEN (a fine-grained token on Micrurus-Ai/corvid-website with Contents: read and write), then run: gh api repos/Micrurus-Ai/corvid-website/dispatches -f event_type=corvid-lang-docs-changed -f 'client_payload[ref]=$RELEASE_TAG'" >&2
+            exit 1
+          fi
+          gh api repos/Micrurus-Ai/corvid-website/dispatches \
+            -f event_type=corvid-lang-docs-changed \
+            -f "client_payload[ref]=$RELEASE_TAG"
+          echo "Asked corvid-lang.org to publish the docs of $RELEASE_TAG."
 
   # A scheduled build that fails gates no pull request, so nothing shows it:
   # in December 2026 the nightly failed for six days before anyone looked.

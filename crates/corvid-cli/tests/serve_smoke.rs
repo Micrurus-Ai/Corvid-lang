@@ -635,14 +635,19 @@ agent execute_send(req: SendReq) -> SendReceipt uses send_external:
     let one: serde_json::Value = serde_json::from_str(&one_body).unwrap();
     assert_eq!(one.get("status").and_then(|v| v.as_str()), Some("approved"));
 
-    // A second /approve must 409 (already decided).
+    // A second /approve by the reviewer must 409 (already decided). A
+    // caller nobody signed in is told nothing about the approval.
     let (replay_status, _) =
-        http_post(port, &format!("/__approvals/{approval_id}/approve"), "")
+        http_post_with_headers(port, &format!("/__approvals/{approval_id}/approve"), "", &reviewer)
             .expect("POST replay /approve failed");
     assert_eq!(
         replay_status, 409,
         "a second /approve on the same id must answer 409 (already decided)"
     );
+    let (anonymous_status, _) =
+        http_post(port, &format!("/__approvals/{approval_id}/approve"), "")
+            .expect("POST anonymous /approve failed");
+    assert_eq!(anonymous_status, 401, "a caller nobody signed in learns nothing about a decided approval");
 
     // --- /deny path ---
     let (post2_status, post2_body) = http_post_with_headers(
@@ -695,15 +700,20 @@ agent execute_send(req: SendReq) -> SendReceipt uses send_external:
         Some("denied")
     );
 
-    // /approve and /deny on unknown ids → 404.
+    // /approve and /deny on unknown ids → 404 for the reviewer; a caller
+    // nobody signed in is told nothing, as for an id that exists.
     let (missing_approve, _) =
-        http_post(port, "/__approvals/this-id-does-not-exist/approve", "")
+        http_post_with_headers(port, "/__approvals/this-id-does-not-exist/approve", "", &reviewer)
             .expect("POST /approve unknown failed");
     assert_eq!(missing_approve, 404);
     let (missing_deny, _) =
-        http_post(port, "/__approvals/this-id-does-not-exist/deny", "")
+        http_post_with_headers(port, "/__approvals/this-id-does-not-exist/deny", "", &reviewer)
             .expect("POST /deny unknown failed");
     assert_eq!(missing_deny, 404);
+    let (anonymous_missing, _) =
+        http_post(port, "/__approvals/this-id-does-not-exist/deny", "")
+            .expect("POST anonymous /deny unknown failed");
+    assert_eq!(anonymous_missing, 401);
 }
 
 
@@ -1340,7 +1350,7 @@ server test_serve_q2_api:
     // approval can no longer be retried because the reviewer
     // explicitly terminated it.
     let (approve3_status, _) =
-        http_post(port, &approve_url, "").expect("post-deny /approve failed");
+        http_post_with_headers(port, &approve_url, "", &reviewer).expect("post-deny /approve failed");
     assert_eq!(
         approve3_status, 409,
         "/approve after /deny must answer 409 — the reviewer's explicit \
@@ -2637,10 +2647,11 @@ server adversary_api:
         403,
         "approvals.decide alone must not fabricate the source-declared reviewer role"
     );
-    // 7. Cross-tenant reviewer → 403.
+    // 7. Cross-tenant reviewer → 404, as for an approval that does not
+    //    exist, so the id is never confirmed across tenants.
     assert_eq!(
         http_post_with_headers(port, &url, "", &headers("out-token", "b-out")).unwrap().0,
-        403, "a cross-tenant reviewer must be 403"
+        404, "a cross-tenant reviewer is answered as for a missing approval"
     );
     // 8. Self-approval (the requester) → 403.
     assert_eq!(

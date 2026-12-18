@@ -1,6 +1,6 @@
 //! Every `corvid ...` command a reader page shows is one `corvid` takes.
 //!
-//! Each command line in a shell block of a page a person reads is parsed by
+//! Each command line in any fenced block of a page a person reads is parsed by
 //! the real command-line definition, the same one `main` parses with. A
 //! command, subcommand, flag or value the binary would refuse fails the
 //! test, with the page and line.
@@ -44,8 +44,9 @@ const NOT_READER_PAGES: &[&str] = &[
     "docs/releases/",
 ];
 
-/// The fenced blocks whose lines are commands a person types.
-const SHELL_BLOCKS: &[&str] = &["console", "sh", "bash", "shell"];
+#[path = "../../tests/support/reader_lines.rs"]
+mod reader_lines;
+use reader_lines::{Fences, Line};
 
 /// One `corvid` command on a reader page.
 struct Shown {
@@ -58,18 +59,25 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The reader pages: the README, `docs/` and `learnings/`, less the records.
+/// The reader pages: the README, `docs/` and `learnings/`, less the records,
+/// and the READMEs next to the examples and benchmarks.
 fn reader_pages() -> Vec<String> {
     let root = repository();
     let mut pages = vec!["README.md".to_string()];
-    for folder in ["docs", "learnings"] {
+    for folder in ["docs", "learnings", "examples", "benches"] {
         let mut stack = vec![root.join(folder)];
         while let Some(dir) = stack.pop() {
             for entry in std::fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
+                if path.is_symlink() || path.ends_with("target") || path.ends_with("node_modules") {
+                    continue;
+                }
                 if path.is_dir() {
                     stack.push(path);
                 } else if path.extension().is_some_and(|ext| ext == "md") {
+                    if matches!(folder, "examples" | "benches") && !path.ends_with("README.md") {
+                        continue;
+                    }
                     let page = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
                     if !NOT_READER_PAGES.iter().any(|record| page.starts_with(record)) {
                         pages.push(page);
@@ -149,26 +157,31 @@ fn choices(words: &[String]) -> Vec<Vec<String>> {
     commands
 }
 
-/// Each `corvid` command in a page's shell blocks. A line may continue on
+/// A shell line or help example may hold several commands. Benchmarks
+/// also show TOML such as `corvid = "rejected"`, which is data.
+fn collect_commands(shown: &mut Vec<Shown>, page: &str, line: usize, text: &str) {
+    let words = shell_words(text);
+    for command in words.split(|word| ends_the_command(word)) {
+        if command.first().is_some_and(|word| word == "corvid") && !command.get(1).is_some_and(|word| word == "=") {
+            for words in choices(command) {
+                shown.push(Shown { page: page.to_string(), line, words });
+            }
+        }
+    }
+}
+
+/// Each `corvid` command in a page's fenced blocks. A line may continue on
 /// the next with `\`, and may hold more than one command (`corvid new hello
 /// && cd hello && corvid run`). In a `console` block a command follows a
 /// `$ ` prompt, and a line without one is what the command printed.
 fn shown_commands(page: &str, text: &str) -> Vec<Shown> {
     let mut shown = Vec::new();
-    // Inside a fence: its language, empty for a block that names none.
-    let mut block: Option<String> = None;
+    let mut fences = Fences::default();
     let mut pending: Option<(usize, String)> = None;
     for (at, line) in text.lines().enumerate() {
         let trimmed = line.trim();
-        if let Some(fence) = trimmed.strip_prefix("```") {
-            block = match block {
-                None => Some(fence.trim().to_ascii_lowercase()),
-                Some(_) => None,
-            };
+        let Line::Code(language) = fences.read(line) else {
             pending = None;
-            continue;
-        }
-        let Some(language) = block.as_deref().filter(|language| SHELL_BLOCKS.contains(language)) else {
             continue;
         };
         let (start, joined) = match pending.take() {
@@ -179,9 +192,6 @@ fn shown_commands(page: &str, text: &str) -> Vec<Shown> {
                     None if language == "console" => continue,
                     None => trimmed,
                 };
-                if !command.starts_with("corvid ") && command != "corvid" {
-                    continue;
-                }
                 (at + 1, command.to_string())
             }
         };
@@ -189,14 +199,7 @@ fn shown_commands(page: &str, text: &str) -> Vec<Shown> {
             pending = Some((start, rest.trim_end().to_string()));
             continue;
         }
-        let words = shell_words(&joined);
-        for command in words.split(|word| ends_the_command(word)) {
-            if command.first().is_some_and(|word| word == "corvid") {
-                for words in choices(command) {
-                    shown.push(Shown { page: page.to_string(), line: start, words });
-                }
-            }
-        }
+        collect_commands(&mut shown, page, start, &joined);
     }
     shown
 }
@@ -257,16 +260,14 @@ fn every_corvid_command_on_a_reader_page_is_one_corvid_takes() {
         .collect();
     assert!(shown.len() > 300, "the reader pages' commands were found ({})", shown.len());
     eprintln!("checking {} commands", shown.len());
-    let wrong = with_the_real_command_line(move |command_line| {
-        shown
-            .iter()
-            .filter_map(|shown| {
-                refusal(&command_line, &shown.words)
-                    .map(|why| format!("{}:{}: `{}`: {why}", shown.page, shown.line, shown.words.join(" ")))
-            })
-            .collect::<Vec<_>>()
-    });
-    assert!(wrong.is_empty(), "{} commands on reader pages are not ones `corvid` takes:\n{}", wrong.len(), wrong.join("\n"));
+    with_the_real_command_line(move |command_line| check_commands(&command_line, &shown));
+}
+
+fn check_commands(root: &clap::Command, shown: &[Shown]) {
+    let wrong = shown.iter().filter_map(|example| {
+        refusal(root, &example.words).map(|why| format!("{}:{}: {why}", example.page, example.line))
+    }).collect::<Vec<_>>();
+    assert!(wrong.is_empty(), "{} commands need correcting:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 #[test]
@@ -283,6 +284,7 @@ fn a_page_line_becomes_the_commands_it_shows() {
             "4: corvid new hello",
             "4: corvid run",
             "5: corvid jobs run --source app.cor --workers=4",
+            "10: corvid not-a-command",
             "13: corvid check",
         ]
     );
@@ -298,4 +300,54 @@ fn the_real_command_line_refuses_what_does_not_exist() {
             .collect::<Vec<_>>()
     });
     assert_eq!(refusals, [true, true, true, false]);
+}
+
+#[test]
+fn commands_in_unlabelled_and_other_fences_and_readmes_are_checked() {
+    let pages = reader_pages();
+    for dir in ["examples/", "benches/"] {
+        assert!(pages.iter().any(|page| page.starts_with(dir) && page.ends_with("/README.md")), "{dir}");
+    }
+    let data = "```toml\ncorvid = \"rejected\"\n```\n```\ncd hello && corvid check\n```";
+    let shown = shown_commands("p.md", data);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].words, ["corvid", "check"]);
+    for fence in ["```", "```text", "```powershell", "~~~other"] {
+        let page = format!("{fence}\ncorvid serve --no-such-flag\n{}", &fence[..3]);
+        let shown = shown_commands("p.md", &page);
+        assert_eq!(shown.len(), 1, "{fence}");
+        assert_eq!(shown[0].line, 2);
+    }
+}
+
+/// Render the same command tree that serves --help. Read both standalone
+/// examples and command references in backticks in a longer explanation.
+fn help_examples(command: &mut clap::Command, path: &str, examples: &mut Vec<Shown>) {
+    let help = command.render_long_help().to_string();
+    let page = format!("{path} --help");
+    for (index, line) in help.lines().enumerate() {
+        for example in std::iter::once(line.trim()).chain(line.split('`').skip(1).step_by(2)) {
+            let example = example.strip_prefix("$ ").unwrap_or(example);
+            if example.starts_with("corvid ") {
+                // Supply one real command name for the root help template.
+                let example = example.replace("corvid <command> ", "corvid serve ");
+                collect_commands(examples, &page, index + 1, &example);
+            }
+        }
+    }
+    for child in command.get_subcommands_mut() {
+        let path = format!("{path} {}", child.get_name());
+        help_examples(child, &path, examples);
+    }
+}
+
+#[test]
+fn commands_in_help_use_the_real_command_line() {
+    with_the_real_command_line(|mut root| {
+        let mut examples = Vec::new();
+        help_examples(&mut root, "corvid", &mut examples);
+        assert!(examples.iter().any(|e| e.page == "corvid serve --help"));
+        eprintln!("checking {} help examples", examples.len());
+        check_commands(&root, &examples);
+    });
 }

@@ -349,11 +349,15 @@ agent count_or_zero(o: Option<Int>) -> Int:
         None -> 0
 ```
 
-> **Planned — the `unwrap_or` / `is_some` method shorthands land in
-> slice 45l:**
+`unwrap_or` gives the default in one call, and `is_some` asks whether
+there is a value:
 
-```corvid-planned
-x = find_positive(xs).unwrap_or(0)
+```corvid
+agent count_or_zero(o: Option<Int>) -> Int:
+    return o.unwrap_or(0)
+
+agent has_count(o: Option<Int>) -> Bool:
+    return o.is_some()
 ```
 
 ## Result
@@ -664,12 +668,11 @@ agent report(v: Verdict) -> String:
 
 ## Generics
 
-> **Planned — post-v1.0.** User-declared generics need a
-> type-variable representation in the checker and monomorphization
-> through all backends; the decision and scope live in the ROADMAP's
-> post-v1.0 section (45p resolution). The built-in generic heads
-> (`List`, `Option`, `Result`, `Stream`, `Grounded`) cover the v1.0
-> workload.
+Corvid provides generic types such as `List`, `Option`, `Result`,
+`Stream` and `Grounded`.
+
+> **Planned for a later release.** You cannot yet declare your own
+> generic types or write a generic function like the one below.
 
 ```corvid-planned
 calc first<T>(xs: List<T>) -> Option<T>:

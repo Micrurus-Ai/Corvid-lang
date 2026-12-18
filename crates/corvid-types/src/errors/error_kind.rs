@@ -39,7 +39,10 @@ pub enum TypeErrorKind {
         got: usize,
     },
 
-    /// An argument's type doesn't match the parameter's declared type.
+    /// The two values of `a if condition else b` do not agree.
+    ConditionalSides { then_type: String, else_type: String },
+
+    /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
         expected: String,
         got: String,
@@ -204,23 +207,23 @@ pub enum TypeErrorKind {
     LocalModelPrompt { prompt: String, model: String, problem: String },
 
     /// `Embedding<m>` whose argument is not a declared model that says
-    /// `embeds: N` (embeddings E1).
+    /// `embeds: N`.
     EmbeddingModelInvalid { got: String, reason: String },
 
     /// `with provider_cache` on a prompt with no fixed text to cache, or one
-    /// routed to a local model, which has no provider cache (AI breadth B6b).
+    /// routed to a local model, which has no provider cache.
     ProviderCacheUnusable { prompt: String, reason: String },
 
     /// `Ranked<T>` where a score would be claimed rather than measured: a
-    /// prompt's result, a table column or a store field (embeddings E2).
+    /// prompt's result, a table column or a store field.
     RankedOutsideSearch { place: String },
 
     /// An `Embedding<m>` where a table cannot store it: inside a JSON
-    /// column, rather than as a column of its own (embeddings E2b).
+    /// column, rather than as a column of its own.
     EmbeddingColumn { table: String, column: String, reason: String },
 
     /// `with provider_cache` on a prompt that can reach a model priced
-    /// without `cache_write_cost_per_million` (AI breadth B6c).
+    /// without `cache_write_cost_per_million`.
     CacheWritePriceMissing { prompt: String, model: String },
 
     /// A prompt whose result a model's answer cannot be read into: a type
@@ -228,7 +231,7 @@ pub enum TypeErrorKind {
     PromptResultUnreadable { prompt: String, result: String, reason: String },
 
     /// `searched approximately` where no approximate index can serve it:
-    /// not an embedding column, or not on PostgreSQL (embeddings E3b-3).
+    /// not an embedding column, or not on PostgreSQL.
     ApproximateSearchUnavailable { table: String, column: String, reason: String },
 
     /// A route answering `-> audio mp3` returns a `speak` or `draw` call of
@@ -385,11 +388,11 @@ pub enum TypeErrorKind {
     /// a form's CSRF token: the two would collide in a form.
     ActionInputReservedName { action: String, name: String },
     /// `by.token("...")` names a provider the identity block does not
-    /// declare with `keep_token: scopes(...)` (user credentials C2), or does
+    /// declare with `keep_token: scopes(...)`, or does
     /// not name it with a string literal.
     TokenNotKept { provider: String },
     /// A provider declares `keep_token:` and the identity block declares no
-    /// `encryption:` key to seal the kept tokens under (user credentials C3a).
+    /// `encryption:` key to seal the kept tokens under.
     KeptTokensNeedKey { identity: String, provider: String },
     /// A `Caller` where a request, a client or a model supplies the value.
     ActorFromInput { place: String, at: String },
@@ -902,7 +905,7 @@ impl TypeErrorKind {
             Self::ImpossibleConflictCase { .. } => "E0210",
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
-            Self::TypeMismatch { .. } => "E0208",
+            Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1113,6 +1116,9 @@ impl TypeErrorKind {
                 got,
             } => {
                 format!("wrong number of arguments to `{callee}`: expected {expected}, got {got}")
+            }
+            Self::ConditionalSides { then_type, else_type } => {
+                format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
             }
             Self::TypeMismatch {
                 expected,
@@ -1812,6 +1818,9 @@ impl TypeErrorKind {
                 "`{callee}` takes {expected} argument{}",
                 if *expected == 1 { "" } else { "s" }
             )),
+            Self::ConditionalSides { .. } => Some(
+                "give both sides the same type, converting one value if needed".into(),
+            ),
             Self::TypeMismatch { expected, got, .. } => Some(match (expected.as_str(), got.as_str()) {
                 ("Decimal", "Int") => "convert with `.to_decimal()`, which is exact".into(),
                 ("Decimal", "Float") => "convert with `.to_decimal()`, which keeps the digits the Float shows, or declare the value as a `Decimal` from the start".into(),

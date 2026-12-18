@@ -124,7 +124,6 @@ pub(in crate::lowering) fn lower_grounded_operator(
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -185,6 +184,6 @@ pub(in crate::lowering) fn lower_grounded_operator(
         builder.ins().call(derive, &[label]);
         emit_release(builder, module, runtime, label);
     }
-    let value = lower_expr(builder, &plain, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+    let value = lower_expr(builder, &plain, current_return_ty, env, func_ids_by_def, module, runtime)?;
     attach_gathered_sources(builder, module, runtime, value, &plain.ty)
 }

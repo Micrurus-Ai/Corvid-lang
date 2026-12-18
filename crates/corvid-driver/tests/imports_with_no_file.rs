@@ -53,3 +53,67 @@ fn a_relative_import_with_no_file_says_the_program_needs_its_file() {
     let ir_errors = compile_to_ir(USES_A_FILE_BESIDE_IT).err().expect("a relative import with no file is refused");
     assert!(ir_errors.iter().any(|d| d.code == "E0343"), "{:#?}", ir_errors.iter().map(|d| &d.message).collect::<Vec<_>>());
 }
+
+/// The descriptor of a program's AI-safety surface is checked from a
+/// string too, and reads the standard library as `compile` does.
+#[test]
+fn a_standard_library_import_gives_a_descriptor_with_no_file() {
+    // The descriptor lists what a host can call: an exported agent.
+    let source = format!("{USES_THE_STANDARD_LIBRARY}\npub extern \"c\"\nagent double(n: Int) -> Int:\n    return n * 2\n");
+    let abi = corvid_driver::compile_to_abi_with_config(&source, "app.cor", "2026-12-18T00:00:00Z", None)
+        .unwrap_or_else(|diagnostics| panic!("{:#?}", diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()));
+    assert!(abi.agents.iter().any(|agent| agent.name == "double"), "the exported agent is described");
+}
+
+/// A file of a revision that imports the standard library keeps its agents
+/// in the effect diff's snapshot; it was dropped, as if it did not compile.
+#[test]
+fn a_file_that_imports_the_standard_library_is_in_the_effect_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.cor"), USES_THE_STANDARD_LIBRARY).unwrap();
+    let snapshot = corvid_driver::snapshot_revision(dir.path()).unwrap();
+    assert!(snapshot.agents.contains_key("greeting"), "{:?}", snapshot.agents.keys().collect::<Vec<_>>());
+}
+
+const REPEATED_USES: &str = r#"import "./missing" as rates
+
+calc total(a: rates.Amount, b: rates.Amount) -> Int:
+    return 0
+"#;
+
+#[test]
+fn an_import_needing_a_file_is_reported_once_for_all_uses() {
+    let found = errors(REPEATED_USES);
+    assert_eq!(found.iter().map(|d| d.0).collect::<Vec<_>>(), ["E0343"], "{found:?}");
+    let found = compile_to_ir(REPEATED_USES).unwrap_err();
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0343"], "{found:?}");
+}
+
+#[test]
+fn a_missing_file_only_explains_its_own_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    let check = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        corvid_driver::compile_to_ir_with_config_at_path(text, &path, None).unwrap_err()
+    };
+    let found = check(REPEATED_USES);
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0330"], "{found:?}");
+    assert!(found[0].message.contains("./missing"));
+    let found = check(&REPEATED_USES.replace("b: rates.", "b: other."));
+    let unknown: Vec<_> = found.iter().filter(|d| d.code == "E0304").collect();
+    assert_eq!(unknown.len(), 1, "{found:?}");
+    assert!(unknown[0].message.contains("`other`"), "{found:?}");
+    assert_eq!(found.iter().filter(|d| d.code == "E0330").count(), 1);
+}
+
+#[test]
+fn a_missing_import_in_a_child_module_is_reported_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(dir.path().join("child.cor"), REPEATED_USES).unwrap();
+    let source = "import \"./child\" as child\n\nagent main() -> Int:\n    return 0\n";
+    std::fs::write(&path, source).unwrap();
+    let found = corvid_driver::compile_to_ir_with_config_at_path(source, &path, None).unwrap_err();
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0330"], "{found:?}");
+}

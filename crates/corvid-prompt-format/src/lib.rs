@@ -72,6 +72,21 @@ pub fn whole_answer_json(return_ty: &Type, json: Value) -> Result<Value, String>
     }
 }
 
+/// A prompt's whole answer written as [`whole_answer_json`] reads it: a
+/// prompt that streams items gets its list back in `{"items": [...]}`, any
+/// other answer is written as it is. What a recorded answer is stored as,
+/// so a replay reads it back through the one rule.
+pub fn into_whole_answer_json(return_ty: &Type, json: Value) -> Value {
+    match streamed_item(return_ty) {
+        Some(_) => {
+            let mut map = serde_json::Map::new();
+            map.insert(STREAM_ITEMS_KEY.to_string(), json);
+            Value::Object(map)
+        }
+        None => json,
+    }
+}
+
 /// The list inside a typed stream's whole answer, `{"items": [...]}`.
 /// Native code, which knows from the compiler that the prompt streams
 /// items, asks this directly.

@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 
 mod conflict;
 mod declared;
+mod declared_query;
+mod declared_aggregate;
 mod dialect;
 mod embedding_record;
 mod live;
@@ -43,17 +45,21 @@ mod schema;
 mod shared_commits;
 pub(crate) mod timing;
 mod transaction;
+mod undo;
 pub(crate) use shared_commits::new_instance_id;
 pub use shared_commits::{listener_name, LISTENER_NAME};
 pub use conflict::WriteConflict;
 pub use declared::{column_kinds, DeclaredDatabase, DeclaredTable};
-pub use row_json::{column_from_json, json_from_column, json_from_row, row_from_json, stored_row_breaks_its_rule};
+pub use declared_aggregate::{AggregateAnswer, AggregateFailure, DeclaredAggregate};
+pub use declared_query::{compared_value, refuse_too_many_values, DeclaredFilter, DeclaredQuery, QueryOperands};
+pub use row_json::{column_from_json, json_from_column, json_from_row, key_columns, row_from_json, stored_row_breaks_its_rule};
 pub use live::{apply_live_changes, live_changes, live_key_of, live_key_text, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
 pub use dialect::TableEngine;
 pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, unique_prefix, QueryShape, TableIndex};
 pub use exact_columns::{parse_zoned_time_column_text, register_sqlite_collations, zoned_time_column_text};
 pub use transaction::TableTransaction;
+pub use undo::{undo_changes, UndoOutcome};
 pub use test_databases::statements_for_an_empty_database;
 pub use embedding_record::{create_record_table_sql, plan_embedding_records, RECORD_TABLE as EMBEDDING_RECORD_TABLE};
 pub use migration::{plan_table_change, StoredColumn, TableChange};
@@ -454,6 +460,12 @@ impl Runtime {
             .db_registry()
             .query_table_rows(handle.handle_id, "SELECT \"sql\" AS text FROM sqlite_master WHERE type = 'table' AND name = ?1", &[DbValue::Text(table.name.to_string())])
             .map_err(|e| named(table, e))?;
+        // No table at all is not a table made before `numbered`: the write
+        // that follows fails as every operation on a missing table does,
+        // and the check runs again once the table is there.
+        if stored.rows.is_empty() {
+            return Ok(());
+        }
         let numbered = stored
             .rows
             .iter()

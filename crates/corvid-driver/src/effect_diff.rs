@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use corvid_ast::DimensionValue;
-use corvid_resolve::resolve;
 use corvid_syntax::{lex, parse_file};
 use corvid_types::{analyze_effects, typecheck_with_config, EffectRegistry};
 
@@ -98,7 +97,8 @@ pub fn snapshot_revision(side: &Path) -> Result<RevisionSnapshot> {
         if !parse_errors.is_empty() {
             continue;
         }
-        let resolved = resolve(&parsed);
+        // Imported names resolve as a build resolves them, from beside the file.
+        let resolved = crate::modules::resolve_at_path(&parsed, &file, &|_| None);
         if !resolved.errors.is_empty() {
             continue;
         }

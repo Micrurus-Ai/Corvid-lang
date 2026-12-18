@@ -35,6 +35,8 @@ mod tables;
 mod rekey;
 mod table_presence;
 mod undo;
+#[path = "interp/test_fallbacks.rs"]
+mod test_fallbacks;
 #[path = "interp/test_runner.rs"]
 mod test_runner;
 #[path = "interp/text_methods.rs"]
@@ -65,7 +67,7 @@ pub use run_validate::{
 pub use tables::WrittenKeys;
 pub use form::{refused_action_form, FormField};
 pub use constant_eval::evaluate_constant;
-pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded};
+pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded, hold_decoded_every, RuleRefusal, RulesRefused};
 pub use rekey::{rekey_table, RekeyOutcome};
 pub use table_presence::{table_presence, TablePresence};
 pub use undo::{undo_changes, UndoOutcome};
@@ -157,6 +159,7 @@ fn add_spend(spent: Decimal, cost: Decimal, span: Span) -> Result<Decimal, Inter
 struct Interpreter<'ir> {
     ir: &'ir IrFile,
     env: Env,
+    test_fallbacks: Option<Box<test_fallbacks::Fallbacks>>,
     types_by_id: HashMap<DefId, &'ir IrType>,
     tools_by_id: HashMap<DefId, &'ir IrTool>,
     prompts_by_id: HashMap<DefId, &'ir IrPrompt>,
@@ -264,6 +267,7 @@ impl<'ir> Interpreter<'ir> {
         Self {
             ir,
             env: Env::new(),
+            test_fallbacks: None,
             types_by_id,
             tools_by_id,
             prompts_by_id,
@@ -1690,7 +1694,7 @@ impl<'ir> Interpreter<'ir> {
                     }
                 }
                 match aggregate {
-                    Some(aggregate) => self.eval_table_aggregate(table, filter.as_ref(), aggregate, operands, expr.span).await,
+                    Some(aggregate) => self.eval_table_aggregate(table, filter.as_ref(), aggregate, operands, &expr.ty, expr.span).await,
                     None => {
                         let ranked_by = nearest.as_ref().map(|nearest| nearest.column.as_str());
                         self.eval_table_query(table, filter.as_ref(), order.as_deref(), *descending, ranked_by, operands, expr.span).await
@@ -1736,6 +1740,9 @@ impl<'ir> Interpreter<'ir> {
                 fallback,
                 failure,
             } => {
+                if let Some(check) = &mut self.test_fallbacks {
+                    check.begin_try();
+                }
                 let total = (*attempts).max(1);
                 let timeout_ms = *timeout_ms;
                 let mut last_runtime_error: Option<InterpError> = None;
@@ -1825,21 +1832,26 @@ impl<'ir> Interpreter<'ir> {
                     // fallback.
                     match fallback {
                         Some(fallback) => {
-                            // A fallback that answers for a question nobody
-                            // recorded says so, with the line to paste: the
-                            // author may have meant to record it.
-                            if let InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { prompt, message }) = &err.kind {
-                                if self.runtime.brief_fallback_notices() {
-                                    eprintln!("corvid: prompt `{prompt}` has no recorded answer, so its `try ... else` fallback answered");
-                                } else {
-                                    eprintln!("corvid: answered by a `try ... else` fallback: {message}");
+                            let notice = match &err.kind {
+                                InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { prompt, message }) => {
+                                    if self.runtime.brief_fallback_notices() {
+                                        Some(test_fallbacks::Notice::new(prompt))
+                                    } else {
+                                        eprintln!("corvid: answered by a `try ... else` fallback: {message}");
+                                        None
+                                    }
                                 }
-                            }
+                                _ => None,
+                            };
                             if let Some(local) = failure {
                                 let caught = self.failure_value(&err);
                                 self.env.bind(*local, caught);
                             }
-                            self.eval_expr(fallback).await
+                            let answer = self.eval_expr(fallback).await;
+                            if let (Some(check), Some(notice)) = (&mut self.test_fallbacks, notice) {
+                                check.answered(expr.span, notice);
+                            }
+                            answer
                         }
                         None => Err(err),
                     }
@@ -2598,6 +2610,7 @@ impl<'ir> Interpreter<'ir> {
                     }
                 }
                 sub.waiting_on = Arc::clone(&self.waiting_on);
+                sub.test_fallbacks = self.test_fallbacks.as_ref().map(|_| Box::default());
                 // Propagate the `parallel` arm's reversibility + cancel
                 // flags into sub-agent calls (slice 52d-2), so an arm
                 // that reaches an irreversible tool THROUGH an agent call
@@ -2623,6 +2636,9 @@ impl<'ir> Interpreter<'ir> {
                 let result = corvid_runtime::agent_frames::within_agent(&tracer, callee_name, sub.run_body(agent))
                     .await
                     .map(ExprFlow::Value);
+                if let (Some(check), Some(child)) = (&mut self.test_fallbacks, &mut sub.test_fallbacks) {
+                    check.received(span, child);
+                }
                 // What the callee spent was spent by this agent's call tree.
                 // Each budget was already held to it as it was spent, so this
                 // only records it.
@@ -2668,17 +2684,20 @@ impl<'ir> Interpreter<'ir> {
                 sub.mock_tools = self.mock_tools.clone();
                 sub.step_budget = self.step_budget.clone();
                 sub.waiting_on = Arc::clone(&self.waiting_on);
+                sub.test_fallbacks = self.test_fallbacks.as_ref().map(|_| Box::default());
                 sub.bind_ir_params(callee_name, &fixture.params, arg_values, span)?;
-                sub.eval_block(&fixture.body)
-                    .await
-                    .and_then(|flow| match flow {
-                        Flow::Return(value) => Ok(ExprFlow::Value(value)),
-                        Flow::Normal => Ok(ExprFlow::Value(Value::Nothing)),
-                        Flow::Break | Flow::Continue => Err(InterpError::new(
-                            InterpErrorKind::Other("loop control flow escaped fixture body".into()),
-                            fixture.span,
-                        )),
-                    })
+                let result = sub.eval_block(&fixture.body).await;
+                if let (Some(check), Some(child)) = (&mut self.test_fallbacks, &mut sub.test_fallbacks) {
+                    check.received(span, child);
+                }
+                result.and_then(|flow| match flow {
+                    Flow::Return(value) => Ok(ExprFlow::Value(value)),
+                    Flow::Normal => Ok(ExprFlow::Value(Value::Nothing)),
+                    Flow::Break | Flow::Continue => Err(InterpError::new(
+                        InterpErrorKind::Other("loop control flow escaped fixture body".into()),
+                        fixture.span,
+                    )),
+                })
             }
             // Sum-variant construction (45h): positional payload,
             // variant metadata from the owning IrType.

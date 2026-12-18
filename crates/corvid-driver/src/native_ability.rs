@@ -19,10 +19,13 @@ use corvid_types::Type;
 /// Why a program can't run via the native tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
-    /// A table query. Native code reads and writes one row at a time; a
-    /// query runs on the interpreter until it is built.
-    TableOperation {
+    /// `nearest`, which needs an `Embedding` column native code does not
+    /// store yet, or a grouped stage over a `String` key, whose map native
+    /// code does not yet build in the database's order.
+    TableAggregate {
         table: String,
+        stage: String,
+        why: &'static str,
     },
     /// A table's `get` that native code does not run yet, with the rule's
     /// own words (`corvid_ir::table_not_native`).
@@ -210,9 +213,9 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses a tagged-union or retry shape outside the current native subset - native AOT supports nullable-pointer `Option<T>`, wide scalar `Option<Int|Bool|Float>`, compositional native `Result<T, E>`, postfix `?`, and `try ... retry` over native `Result<T, E>` and `Option<T>` bodies; wider shapes still run in the interpreter"
             ),
-            Self::TableOperation { table } => write!(
+            Self::TableAggregate { table, stage, why } => write!(
                 f,
-                "program queries table `{table}` - native code reads and writes one row at a time (`get`, `insert`, `add`, `save`, `delete`), and a query runs on the interpreter for now (`corvid run --target interp`)"
+                "program asks table `{table}` for `{stage}`, which runs on the interpreter for now (`corvid run --target interp`): {why}"
             ),
             Self::TableNotNative { why } => write!(
                 f,
@@ -803,7 +806,40 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             }
             Ok(())
         }
-        IrExprKind::TableQuery { table, .. } => Err(NotNativeReason::TableOperation { table: table.name.clone() }),
+        // A query's rows, read through the runtime with its condition as
+        // plain data; every table it reads, the inner query's too, under
+        // the same rule.
+        IrExprKind::TableQuery { table, filter, aggregate, nearest, take, .. } => {
+            // A grouped stage answers a map in the database's order. A map
+            // keyed by `String` crosses as a JSON object, which would not
+            // keep that order, so native code refuses it until its plan
+            // reads the entries in order.
+            let text_keyed = matches!(&expr.ty, Type::Map(key, _) if matches!(**key, Type::String));
+            let refused = match (aggregate, nearest) {
+                (_, Some(_)) => Some(("nearest".to_string(), "native code does not store an `Embedding` yet")),
+                (Some(aggregate), None) if text_keyed => Some((
+                    aggregate.op.name().to_string(),
+                    "native code does not yet build a map keyed by `String` in the order the database gives its keys",
+                )),
+                _ => None,
+            };
+            if let Some((stage, why)) = refused {
+                return Err(NotNativeReason::TableAggregate { table: table.name.clone(), stage, why });
+            }
+            let mut tables = vec![table];
+            if let Some(filter) = filter {
+                filter.for_each_subquery(&mut |inner| tables.push(&inner.table));
+            }
+            for table in tables {
+                if let Some(why) = corvid_ir::table_not_native(table, context.types) {
+                    return Err(NotNativeReason::TableNotNative { why });
+                }
+            }
+            for operand in corvid_ir::table_query_operands(filter, nearest, take) {
+                scan_expr(operand, current_return_ty, context)?;
+            }
+            Ok(())
+        }
         IrExprKind::BuiltinMethod {
             kind: corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast,
             receiver,
@@ -835,6 +871,16 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             if corvid_codegen_cl::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Program) && args.len() == 1 => {
             scan_expr(receiver, current_return_ty, context)?;
             scan_expr(&args[0], current_return_ty, context)
+        }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListContains, receiver, args }
+            if args.len() == 1 && corvid_codegen_cl::lowering::supports_list_contains(&receiver.ty, &args[0].ty, context.types) => {
+            scan_expr(receiver, current_return_ty, context)?;
+            scan_expr(&args[0], current_return_ty, context)
+        }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListSlice, receiver, args }
+            if args.len() == 2 && corvid_codegen_cl::native_list_slice(&receiver.ty) => {
+            scan_expr(receiver, current_return_ty, context)?;
+            args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListAppend, receiver, args }
             if args.len() == 1 && corvid_codegen_cl::native_list_append(&receiver.ty, &args[0].ty) => {

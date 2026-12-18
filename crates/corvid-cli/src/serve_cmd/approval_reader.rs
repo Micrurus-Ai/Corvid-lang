@@ -51,11 +51,18 @@ pub(super) fn approval_reader(state: &ServeState, id: &str, headers: &HeaderMap)
     if let Some(ctx) = &state.auth_context {
         let trace = format!("approval-read-{}", crate::serve_auth::pkce::random_token());
         let summary = format!("permission:{APPROVALS_DECIDE_PERMISSION} or the requester");
-        let _ = ctx.auth.record_authorization_decision(&route, Some(&caller.actor.id), Some(&caller.actor.tenant_id), &summary, own.is_some(), &trace);
+        ctx.auth.record_authorization_decision_or_say_why(&route, Some(&caller.actor.id), Some(&caller.actor.tenant_id), &summary, own.is_some(), &trace);
     }
     match own {
         Some(record) => {
-            let mut view = requester_view(&record);
+            let ran = match state.approval_queue.whether_it_ran(&record) {
+                Ok(ran) => ran,
+                Err(error) => {
+                    let body = serde_json::json!({ "error": "approval_queue_get_failed", "detail": error.to_string() });
+                    return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response());
+                }
+            };
+            let mut view = requester_view(&record, ran);
             super::approved_results::add_to(&mut view, state, &record, super::approved_results::Reader::Requester);
             Ok(ApprovalReader::Requester(view))
         }
@@ -64,14 +71,17 @@ pub(super) fn approval_reader(state: &ServeState, id: &str, headers: &HeaderMap)
 }
 
 /// What the requester reads: which request, what it asked to do, and
-/// where it stands; what it returned is added by `approved_results`. Not the arguments, which the program computed and
+/// where it stands, with whether it ran (`yes`, `no` or `unknown`: a
+/// request closed as denied may have run without needing the approval);
+/// what it returned is added by `approved_results`. Not the arguments, which the program computed and
 /// may hold what the requester never sent; not the reviewer's retry
 /// details; not the tenant or the requester's own id.
-fn requester_view(record: &corvid_runtime::approval_queue::ApprovalQueueRecord) -> serde_json::Value {
+fn requester_view(record: &corvid_runtime::approval_queue::ApprovalQueueRecord, ran: corvid_runtime::approval_queue::WhetherItRan) -> serde_json::Value {
     serde_json::json!({
         "id": record.id,
         "action": record.action,
         "status": record.status,
+        "ran": ran.as_str(),
         "created_ms": record.created_ms,
         "updated_ms": record.updated_ms,
     })

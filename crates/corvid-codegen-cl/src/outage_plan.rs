@@ -303,7 +303,7 @@ impl OutagePlan {
     pub fn op_can_fail(&self, expr: &IrExpr) -> bool {
         match &expr.kind {
             IrExprKind::Call { kind, .. } => self.call_can_fail(kind),
-            IrExprKind::TableOp { .. } => true,
+            IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => true,
             _ => self.runs_failing_callback(expr) || runs_fan_out(expr),
         }
     }
@@ -448,6 +448,11 @@ impl OutagePlan {
         if let IrExprKind::TableOp { table, op, .. } = &expr.kind {
             return (!hoisted).then(|| {
                 format!("it {} table `{}` where native code cannot yet unwind an outage (an `atomic` block, or a lambda in a program with no `try`)", op.verb(), table.name)
+            });
+        }
+        if let IrExprKind::TableQuery { table, .. } = &expr.kind {
+            return (!hoisted).then(|| {
+                format!("it queries table `{}` where native code cannot yet unwind an outage (an `atomic` block, or a lambda in a program with no `try`)", table.name)
             });
         }
         let IrExprKind::Call { kind, callee_name, .. } = &expr.kind else {

@@ -143,7 +143,6 @@ pub(super) fn create(
                 body,
                 ret,
                 &locals,
-                &Vec::new(),
                 functions,
                 module,
                 runtime,

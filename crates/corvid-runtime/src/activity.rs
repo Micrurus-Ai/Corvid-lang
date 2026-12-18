@@ -227,9 +227,19 @@ impl ActivityStore {
         Ok(Self { conn: Mutex::new(conn) })
     }
 
+    /// Takes the connection lock. A panic while the lock was held poisons it;
+    /// a poisoned lock is reported as an error rather than panicking the
+    /// caller, because SQLite can leave the connection mid-statement or
+    /// mid-transaction when a holder panics.
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, RuntimeError> {
+        self.conn
+            .lock()
+            .map_err(|_| RuntimeError::Other("the activity store lock is poisoned by an earlier panic".into()))
+    }
+
     /// Records a new call, with its execution pending, and answers its ID.
     pub fn record(&self, request: &ActivityRequest) -> Result<String, RuntimeError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         conn.execute(
             "insert into action_activity (tenant_id, actor_id, action, requested_by, inputs, requested_ms, execution)
              values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -265,7 +275,7 @@ impl ActivityStore {
     /// ended the entry.
     pub fn end_if_pending(&self, id: &str, execution: &Execution) -> Result<bool, RuntimeError> {
         let Some(seq) = seq_of(id) else { return Ok(false) };
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         let ended = conn
             .execute(
                 "update action_activity set execution = ?1 where seq = ?2 and execution = ?3",
@@ -285,9 +295,22 @@ impl ActivityStore {
         self.set(id, "changes", &to_json(&changes))
     }
 
+    /// A reversible action's run ended in success: keep the rows it
+    /// changed on entry `id` and offer undo, unless it changed nothing or
+    /// wrote something undo cannot restore. Both servers call this once the
+    /// action answers.
+    pub fn offer_undo(&self, id: &str, log: &crate::change_log::ChangeLog) -> Result<(), RuntimeError> {
+        let changes = log.net_changes();
+        if changes.is_empty() || log.unrestorable().is_some() {
+            return Ok(());
+        }
+        self.set_changes(id, &changes)?;
+        self.set_undo(id, &serde_json::json!({ "available": true }))
+    }
+
     pub fn changes(&self, id: &str) -> Result<Vec<crate::change_log::RowChange>, RuntimeError> {
         let Some(seq) = seq_of(id) else { return Ok(Vec::new()) };
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         let text: Option<String> = conn
             .query_row("select changes from action_activity where seq = ?1", params![seq], |row| row.get(0))
             .optional()
@@ -298,7 +321,7 @@ impl ActivityStore {
 
     /// Keep an assistant's request until its person decides.
     pub fn hold_confirmation(&self, waiting: &WaitingConfirmation) -> Result<(), RuntimeError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         conn.execute(
             "insert into waiting_confirmation (id, action, tenant_id, actor_id, inputs, expires_ms, activity, delegation)
              values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -319,7 +342,7 @@ impl ActivityStore {
 
     /// The waiting request `id`, still waiting.
     pub fn waiting_confirmation(&self, id: &str) -> Result<Option<WaitingConfirmation>, RuntimeError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         conn.query_row(&format!("select {WAITING_COLUMNS} from waiting_confirmation where id = ?1"), params![id], waiting_row)
             .optional()
             .map_err(store_error)
@@ -330,7 +353,7 @@ impl ActivityStore {
     /// each is recorded as revoked. Nothing made under a revoked grant is
     /// left pending.
     pub fn end_confirmations_under(&self, delegation: &str) -> Result<Vec<WaitingConfirmation>, RuntimeError> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock()?;
         let transaction = conn.transaction().map_err(store_error)?;
         let ended = {
             let mut select = transaction
@@ -347,7 +370,7 @@ impl ActivityStore {
     /// The request is decided: it waits no more. `true` when this call
     /// removed it, so of two deciders at once only one goes on.
     pub fn end_confirmation(&self, id: &str) -> Result<bool, RuntimeError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         let removed = conn.execute("delete from waiting_confirmation where id = ?1", params![id]).map_err(store_error)?;
         Ok(removed > 0)
     }
@@ -355,7 +378,7 @@ impl ActivityStore {
     /// The entry for the approval queue's `approval_id`, so a reviewer's
     /// decision and the run it releases update the call they belong to.
     pub fn by_approval(&self, approval_id: &str) -> Result<Option<String>, RuntimeError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         conn.query_row(
             "select seq from action_activity where json_extract(approval, '$.id') = ?1 order by seq desc limit 1",
             params![approval_id],
@@ -369,7 +392,7 @@ impl ActivityStore {
     /// Entry `id`, only when it belongs to `actor_id` in `tenant_id`.
     pub fn get(&self, id: &str, tenant_id: &str, actor_id: &str) -> Result<Option<ActivityEntry>, RuntimeError> {
         let Some(seq) = seq_of(id) else { return Ok(None) };
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         conn.query_row(
             &format!("{SELECT} where seq = ?1 and tenant_id = ?2 and actor_id = ?3"),
             params![seq, tenant_id, actor_id],
@@ -383,7 +406,7 @@ impl ActivityStore {
     /// [`MOST_LISTED`]), before entry `before` when given.
     pub fn list(&self, tenant_id: &str, actor_id: &str, limit: usize, before: Option<&str>) -> Result<Vec<ActivityEntry>, RuntimeError> {
         let before = before.and_then(seq_of).unwrap_or(i64::MAX);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         let mut statement = conn
             .prepare(&format!("{SELECT} where tenant_id = ?1 and actor_id = ?2 and seq < ?3 order by seq desc limit ?4"))
             .map_err(store_error)?;
@@ -397,7 +420,7 @@ impl ActivityStore {
         let Some(seq) = seq_of(id) else {
             return Err(RuntimeError::Other(format!("no activity entry `{id}`")));
         };
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock()?;
         conn.execute(&format!("update action_activity set {column} = ?1 where seq = ?2"), params![value, seq]).map_err(store_error)?;
         Ok(())
     }
@@ -550,5 +573,18 @@ mod tests {
         let reopened = ActivityStore::open(&path).unwrap();
         let entry = reopened.get(&id, "public", "ana").unwrap().expect("kept across a restart");
         assert_eq!(entry.execution, Execution::Succeeded { at_ms: 5, result: serde_json::json!({"id": 7}) });
+    }
+
+    #[test]
+    fn a_poisoned_lock_is_an_error_not_a_panic() {
+        let store = std::sync::Arc::new(ActivityStore::in_memory().unwrap());
+        let held = std::sync::Arc::clone(&store);
+        let _ = std::thread::spawn(move || {
+            let _guard = held.conn.lock().unwrap();
+            panic!("the lock holder panicked");
+        })
+        .join();
+        let error = store.record(&request("ana", RequestedBy::Person)).expect_err("a poisoned lock is reported");
+        assert!(error.to_string().contains("poisoned"), "gets {error}");
     }
 }

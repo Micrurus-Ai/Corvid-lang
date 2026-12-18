@@ -34,7 +34,7 @@ const _: () = {
 /// concat / eq / cmp) and bundle their FuncIds with the overflow
 /// handler into a `RuntimeFuncs`.
 mod equality;
-pub use equality::{supports_structural_comparison, uses_structural_equality};
+pub use equality::{supports_list_contains, supports_structural_comparison, uses_structural_equality};
 mod runtime;
 use runtime::*;
 pub use runtime::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
@@ -71,7 +71,7 @@ pub(crate) fn lower_file(
     // as checked, before any agent was left out or lifted.
     job_runner_table: Option<&job_runner::RunnerTable>,
     // A built server's routes, for its route runner.
-    route_runner: Option<(&[crate::route_runner::RunnerRoute], Option<&crate::route_runner::RunnerIdentity>)>,
+    route_runner: Option<(&[crate::route_runner::RunnerRoute], &crate::route_runner::RunnerFacts)>,
     // Each agent's caller parameters, by position, from the program as
     // checked (`route_parameter_record::caller_parameters`).
     caller_params: HashMap<DefId, Vec<usize>>,
@@ -84,7 +84,7 @@ pub(crate) fn lower_file(
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name) => Some(name),
-        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner | crate::ObjectEntry::RouteRunner(_) => None,
+        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner(_) | crate::ObjectEntry::RouteRunner(_) => None,
     };
 
     // A `match` arm that can raise an outage becomes a call to an agent
@@ -161,7 +161,7 @@ pub(crate) fn lower_file(
     // A job runner reaches the program's own tools by name at run time,
     // from the library its worker names (worker tools WT-2): nothing is
     // linked for them.
-    runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner);
+    runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner(_));
     // A route runner links the program's tools as its native binary does.
 
     // Same pattern for prompt declarations. `IrCallKind::Prompt`
@@ -176,9 +176,15 @@ pub(crate) fn lower_file(
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
-    // A built program reads its tables; a library, a built server and a job
-    // runner refuse a table operation by name for now.
-    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_)) && !tools_via_registry;
+    // Every target reads its tables where they are registered before its
+    // runtime starts: a built program, a built server's route runner and a
+    // job runner in their `main`, a library in `corvid_library_declare`,
+    // which only a library that dispatches its tools through the registry
+    // has (below). Any other build refuses a table operation by name.
+    runtime.tables_run_here = match entry {
+        crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(_) => !tools_via_registry,
+        crate::ObjectEntry::Library => tools_via_registry,
+    };
     runtime.tables = tables;
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
     runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
@@ -422,8 +428,8 @@ pub(crate) fn lower_file(
         )?;
     }
 
-    if let Some((routes, identity)) = route_runner {
-        route_main::emit_route_runner_main(module, ir, routes, identity, &func_ids_by_def, &runtime, connector_specs)?;
+    if let Some((routes, facts)) = route_runner {
+        route_main::emit_route_runner_main(module, ir, routes, facts, &func_ids_by_def, &runtime, connector_specs)?;
     }
     if let Some(table) = job_runner_table {
         job_runner::emit_job_runner_main(module, ir, table, &func_ids_by_def, &runtime, connector_specs)?;

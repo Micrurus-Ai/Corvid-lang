@@ -16,8 +16,8 @@ use corvid_ast::Span;
 use corvid_ir::{IrTable, IrTableFilter, IrType};
 use corvid_runtime::db::DbValue;
 use corvid_runtime::tables::{
-    column_kind, column_kinds, parse_zoned_time_column_text, untainted, zoned_time_column_text, ColumnKind, DeclaredTable, Row, TableEngine, TableFilter,
-    TableQuery, TableRef,
+    column_kind, compared_value, parse_zoned_time_column_text, refuse_too_many_values, untainted, zoned_time_column_text, ColumnKind, DeclaredFilter, DeclaredTable,
+    QueryOperands, Row, TableEngine, TableFilter, TableQuery, TableRef,
 };
 use corvid_types::{TableOp, Type};
 use std::sync::Arc;
@@ -194,11 +194,7 @@ impl<'ir> Interpreter<'ir> {
             .types_by_id
             .get(&table.def_id)
             .ok_or_else(|| fail(format!("table `{}` has no record type", table.name)))?;
-        let mut operands = operands.into_iter();
-        let mut filter = match filter {
-            Some(filter) => Some(self.table_filter(record, filter, &mut operands).map_err(fail)?),
-            None => None,
-        };
+        let (mut filter, mut operands) = self.table_filter(table, record, filter, operands).map_err(fail)?;
         if let Some(written) = self.written_keys.as_ref().filter(|w| w.table == table.name) {
             let only = self.written_keys_filter(record, table, &written.keys).map_err(fail)?;
             filter = Some(match filter {
@@ -379,90 +375,46 @@ impl<'ir> Interpreter<'ir> {
         filter: Option<&IrTableFilter>,
         aggregate: &corvid_ir::IrQueryAggregate,
         operands: Vec<Value>,
+        ty: &Type,
         span: Span,
     ) -> Result<Value, InterpError> {
-        use corvid_runtime::tables::TableAggregate;
-        use corvid_types::table_ops::QueryAggregate;
+        use corvid_runtime::tables::{AggregateAnswer, AggregateFailure, DeclaredAggregate};
         let fail = |message: String| InterpError::new(InterpErrorKind::Other(message), span);
-        let runtime_error = |e| InterpError::new(InterpErrorKind::Runtime(e), span);
         let record = *self
             .types_by_id
             .get(&table.def_id)
             .ok_or_else(|| fail(format!("table `{}` has no record type", table.name)))?;
-        let mut operands = operands.into_iter();
-        let filter = match filter {
-            Some(filter) => Some(self.table_filter(record, filter, &mut operands).map_err(fail)?),
-            None => None,
-        };
+        let (filter, _) = self.table_filter(table, record, filter, operands).map_err(fail)?;
         let declared = DeclaredTable::from_ir(table, record);
         let target = declared.target(self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
-        let name = aggregate.op.name();
-        let column = || aggregate.column.clone().ok_or_else(|| fail(format!("`{name}` names no column")));
-        let column_ty = aggregate.column_ty.clone().unwrap_or(Type::Unknown);
-        let whole = |value: &DbValue| match value {
-            DbValue::Integer(n) => Ok(Value::Int(*n)),
-            other => Err(fail(format!("`{name}` on table `{}` read {other:?}, not a whole number", table.name))),
+        // The stage is answered by the runtime, the one implementation a
+        // built program answers with too.
+        let stage = DeclaredAggregate::from_ir(aggregate);
+        let answer = self.runtime.answer_aggregate(&declared, &target, filter, &stage).await.map_err(|failure| match failure {
+            AggregateFailure::Database(e) => InterpError::new(InterpErrorKind::Runtime(e), span),
+            AggregateFailure::Arithmetic(message) => InterpError::new(InterpErrorKind::Arithmetic(message), span),
+            AggregateFailure::Other(message) => fail(message),
+        })?;
+        let decoded = |json: &serde_json::Value, ty: &Type| {
+            decode_public_json(json, ty, &self.types_by_id, UnknownFields::Ignore).map_err(|e| fail(e.message()))
         };
-        let one = |rows: Vec<Row>| match rows.as_slice() {
-            [row] => match row.as_slice() {
-                [value] => whole(value),
-                _ => Err(fail(format!("`{name}` on table `{}` read more than one value", table.name))),
-            },
-            _ => Err(fail(format!("`{name}` on table `{}` read {} rows, not one", table.name, rows.len()))),
-        };
-        // An exact total adds with Corvid's own checked `+`.
-        let zero = || match untainted(&column_ty) {
-            Type::Decimal => Ok(Value::Decimal(corvid_decimal::Decimal::parse("0").map_err(|e| fail(e.to_string()))?)),
-            Type::Duration => Ok(Value::Duration(corvid_time::Duration::from_nanoseconds(0).map_err(|e| fail(e.to_string()))?)),
-            other => Err(fail(format!("`{name}` cannot add a `{}` column", self.ir.type_name(other)))),
-        };
-        let integer_total = matches!(untainted(&column_ty), Type::Int);
-        match aggregate.op {
-            QueryAggregate::Count => {
-                one(self.runtime.table_aggregate(&target, filter.as_ref(), &TableAggregate::Count).await.map_err(runtime_error)?)
+        match answer {
+            AggregateAnswer::Value(json) => decoded(&json, ty),
+            AggregateAnswer::Entries(entries) => {
+                let Type::Map(key_ty, value_ty) = untainted(ty) else {
+                    return Err(fail(format!("`{}` answers a map, and its type is {}", aggregate.op.name(), self.ir.type_name(ty))));
+                };
+                let entries = entries
+                    .iter()
+                    .map(|(key, value)| Ok((decoded(key, key_ty)?, decoded(value, value_ty)?)))
+                    .collect::<Result<Vec<_>, InterpError>>()?;
+                Ok(Value::Map(crate::value::MapValue::new(entries)))
             }
-            QueryAggregate::Sum if integer_total => one(
-                self.runtime
-                    .table_aggregate(&target, filter.as_ref(), &TableAggregate::SumInteger(column()?))
-                    .await
-                    .map_err(runtime_error)?,
-            ),
-            QueryAggregate::Sum => {
-                let rows = self
-                    .runtime
-                    .table_aggregate(&target, filter.as_ref(), &TableAggregate::Values(column()?))
-                    .await
-                    .map_err(runtime_error)?;
-                let mut total = zero()?;
-                for stored in rows.into_iter().flatten() {
-                    let value = self.from_column(stored, &column_ty).map_err(fail)?;
-                    total = super::eval_binop(corvid_ast::BinaryOp::Add, total, value, span, false)?;
-                }
-                Ok(total)
-            }
-            // The key column alone, in key order: the order a query's rows
-            // come in without `order_by`.
-            QueryAggregate::Keys => {
-                let rows = self
-                    .runtime
-                    .table_aggregate(&target, filter.as_ref(), &TableAggregate::Keys(column()?))
-                    .await
-                    .map_err(runtime_error)?;
-                let keys = rows
-                    .into_iter()
-                    .flatten()
-                    .map(|stored| self.from_column(stored, &column_ty))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(fail)?;
-                Ok(Value::List(crate::value::ListValue::new(keys)))
-            }
-            // The query's rows, in key order as any query without
-            // `order_by` returns them, each under its key's value.
-            QueryAggregate::ByKey => {
-                let key = column()?;
-                let query = TableQuery { filter, order: None, descending: false, take: None, nearest: None };
-                let rows = self.runtime.table_query(&target, &query).await.map_err(runtime_error)?;
+            // The query's rows, each under its key's value, read as every
+            // row is read.
+            AggregateAnswer::Rows(rows) => {
+                let key = aggregate.column.clone().ok_or_else(|| fail(format!("`{}` names no column", aggregate.op.name())))?;
                 let read_at = corvid_runtime::now_ms();
                 let mut entries = Vec::with_capacity(rows.len());
                 for row in rows {
@@ -479,72 +431,6 @@ impl<'ir> Interpreter<'ir> {
                     entries.push((held, value));
                 }
                 Ok(Value::Map(crate::value::MapValue::new(entries)))
-            }
-            QueryAggregate::CountBy | QueryAggregate::SumBy => {
-                let (key, key_ty) = aggregate.key.clone().ok_or_else(|| fail(format!("`{name}` names no key column")))?;
-                let request = match aggregate.op {
-                    QueryAggregate::CountBy => TableAggregate::CountBy(key),
-                    _ if integer_total => TableAggregate::SumIntegerBy { key, column: column()? },
-                    _ => TableAggregate::ValuesBy { key, column: column()? },
-                };
-                let rows = self.runtime.table_aggregate(&target, filter.as_ref(), &request).await.map_err(runtime_error)?;
-                // Rows come in key order, so the map's order is the same on
-                // every run; a key read twice (only `ValuesBy` repeats keys)
-                // adds to its total.
-                let mut entries: Vec<(Value, Value)> = Vec::new();
-                for row in rows {
-                    let [stored_key, stored] = <[DbValue; 2]>::try_from(row)
-                        .map_err(|_| fail(format!("`{name}` on table `{}` read a malformed row", table.name)))?;
-                    let key = self.from_column(stored_key, &key_ty).map_err(fail)?;
-                    let value = match request {
-                        TableAggregate::ValuesBy { .. } => self.from_column(stored, &column_ty).map_err(fail)?,
-                        _ => whole(&stored)?,
-                    };
-                    match entries.iter_mut().find(|(held, _)| *held == key) {
-                        Some((_, total)) => {
-                            let added = super::eval_binop(corvid_ast::BinaryOp::Add, total.clone(), value, span, false)?;
-                            *total = added;
-                        }
-                        None if matches!(request, TableAggregate::ValuesBy { .. }) => {
-                            let first = super::eval_binop(corvid_ast::BinaryOp::Add, zero()?, value, span, false)?;
-                            entries.push((key, first));
-                        }
-                        None => entries.push((key, value)),
-                    }
-                }
-                Ok(Value::Map(crate::value::MapValue::new(entries)))
-            }
-            QueryAggregate::Min | QueryAggregate::Max => {
-                let column = column()?;
-                // The first row in the column's order whose column holds a
-                // value: the same `order_by`, and the same `== None` test,
-                // a query writes.
-                let present = TableFilter::Not(Box::new(TableFilter::Compare {
-                    column: column.clone(),
-                    op: corvid_types::table_ops::QueryCompare::Eq,
-                    value: DbValue::Null,
-                }));
-                let query = TableQuery {
-                    filter: Some(match filter {
-                        Some(condition) => TableFilter::And(Box::new(condition), Box::new(present)),
-                        None => present,
-                    }),
-                    order: Some(column.clone()),
-                    descending: aggregate.op == QueryAggregate::Max,
-                    take: Some(1),
-                    nearest: None,
-                };
-                let rows = self.runtime.table_query(&target, &query).await.map_err(runtime_error)?;
-                let Some(row) = rows.into_iter().next() else { return Ok(Value::OptionNone) };
-                let Value::Struct(row) = self.row_value(record, table, row).map_err(fail)? else {
-                    return Err(fail(format!("a `{}` row is not a record", table.name)));
-                };
-                let value = row.get_field(&column).ok_or_else(|| fail(format!("a `{}` row has no `{column}`", table.name)))?;
-                Ok(match value {
-                    // An `Option` column already holds its `Some`.
-                    some @ Value::OptionSome(_) => some,
-                    other => Value::OptionSome(BoxedValue::new(other)),
-                })
             }
         }
     }
@@ -588,81 +474,37 @@ impl<'ir> Interpreter<'ir> {
         Ok(any.unwrap_or(TableFilter::Const(false)))
     }
 
-    /// A lowered condition with its values converted to column values.
+    /// A lowered condition with its values converted to column values,
+    /// built by the runtime's one builder ([`DeclaredFilter::filter`]),
+    /// and the values the condition did not use, in order.
     fn table_filter(
         &self,
+        table: &IrTable,
         record: &IrType,
-        filter: &IrTableFilter,
-        operands: &mut std::vec::IntoIter<Value>,
-    ) -> Result<TableFilter, String> {
-        let column_type = |column: &str| {
-            record
-                .fields
-                .iter()
-                .find(|f| f.name == column)
-                .map(|f| &f.ty)
-                .ok_or_else(|| format!("table `{}` has no column `{column}`", record.name))
-        };
-        Ok(match filter {
-            IrTableFilter::Const(b) => TableFilter::Const(*b),
-            IrTableFilter::Column(column) => TableFilter::Column(column.clone()),
-            IrTableFilter::And(left, right) => {
-                let left = self.table_filter(record, left, operands)?;
-                TableFilter::And(Box::new(left), Box::new(self.table_filter(record, right, operands)?))
-            }
-            IrTableFilter::Or(left, right) => {
-                let left = self.table_filter(record, left, operands)?;
-                TableFilter::Or(Box::new(left), Box::new(self.table_filter(record, right, operands)?))
-            }
-            IrTableFilter::Not(inner) => TableFilter::Not(Box::new(self.table_filter(record, inner, operands)?)),
-            IrTableFilter::Compare { column, op, .. } => {
-                let value = self.query_value(&next_operand(operands)?, column_type(column)?)?;
-                TableFilter::Compare { column: column.clone(), op: *op, value }
-            }
-            IrTableFilter::Text { column, test, .. } => {
-                let value = self.query_value(&next_operand(operands)?, column_type(column)?)?;
-                TableFilter::Text { column: column.clone(), test: *test, value }
-            }
-            IrTableFilter::InList { column, .. } => {
-                let Value::List(items) = next_operand(operands)? else {
-                    return Err(format!("`contains` on column `{column}` needs a list"));
-                };
-                let items = items.iter_cloned();
-                if items.len() > corvid_runtime::tables::MOST_LIST_VALUES {
-                    return Err(format!(
-                        "`contains` on column `{column}` was given {} values; a query sends at most {} to the database",
-                        items.len(),
-                        corvid_runtime::tables::MOST_LIST_VALUES
-                    ));
-                }
-                let ty = column_type(column)?;
-                let values = items.iter().map(|item| self.query_value(item, ty)).collect::<Result<Vec<_>, _>>()?;
-                TableFilter::In { column: column.clone(), values }
-            }
-            IrTableFilter::InQuery { column, inner } => {
-                let inner_record = *self
-                    .types_by_id
-                    .get(&inner.table.def_id)
-                    .ok_or_else(|| format!("table `{}` has no record type", inner.table.name))?;
-                let [key] = inner.table.keys.as_slice() else {
-                    return Err(format!("`keys` needs table `{}` keyed by one column", inner.table.name));
-                };
-                let filter = match &inner.filter {
-                    Some(condition) => Some(self.table_filter(inner_record, condition, operands)?),
-                    None => None,
-                };
-                TableFilter::InQuery {
-                    column: column.clone(),
-                    inner: Box::new(corvid_runtime::tables::InnerQuery {
-                        table: inner.table.name.clone(),
-                        key: key.clone(),
-                        columns: inner.table.columns.clone(),
-                        kinds: column_kinds(inner_record),
-                        filter,
-                    }),
-                }
-            }
-        })
+        filter: Option<&IrTableFilter>,
+        operands: Vec<Value>,
+    ) -> Result<(Option<TableFilter>, std::vec::IntoIter<Value>), String> {
+        let mut values = ValueOperands { interp: self, values: operands.into_iter() };
+        let Some(filter) = filter else { return Ok((None, values.values)) };
+        let records = |table: &IrTable| self.types_by_id.get(&table.def_id).copied();
+        let declared = DeclaredFilter::from_ir(filter, &records)?;
+        let built = declared.filter(&DeclaredTable::from_ir(table, record), &mut values)?;
+        Ok((Some(built), values.values))
+    }
+
+    /// The declared type of `column` in `table`'s record.
+    fn column_type(&self, table: &DeclaredTable, column: &str) -> Result<&Type, String> {
+        let record = self
+            .types_by_id
+            .values()
+            .find(|ty| ty.name == table.name)
+            .ok_or_else(|| format!("table `{}` has no record type", table.name))?;
+        record
+            .fields
+            .iter()
+            .find(|f| f.name == column)
+            .map(|f| &f.ty)
+            .ok_or_else(|| format!("table `{}` has no column `{column}`", record.name))
     }
 
     /// A value compared with a column, stored the way the column is. A
@@ -670,10 +512,11 @@ impl<'ir> Interpreter<'ir> {
     /// compares the two as numbers, as the agent would.
     fn query_value(&self, value: &Value, column_ty: &Type) -> Result<DbValue, String> {
         let (kind, _) = column_kind(untainted(column_ty));
-        match (kind, value) {
-            (ColumnKind::Integer, Value::Float(f)) => Ok(DbValue::Float(*f)),
-            _ => self.to_column(value, column_ty),
-        }
+        let float = match value {
+            Value::Float(f) => Some(*f),
+            _ => None,
+        };
+        compared_value(kind, float, || self.to_column(value, column_ty))
     }
 
     /// `atomic:` (B09 P7a). The body's table writes commit when it
@@ -1020,6 +863,37 @@ fn exact_value(kind: ColumnKind, text: &str) -> Result<Value, String> {
         ColumnKind::Locale => Value::Locale(Arc::new(corvid_currency::Locale::parse(text).map_err(|e| refused(e.to_string()))?)),
         other => return Err(format!("{other:?} is not a money or time column")),
     })
+}
+
+/// The interpreter's computed values, each converted as its column
+/// stores it, for the runtime's query builder.
+struct ValueOperands<'i, 'ir> {
+    interp: &'i Interpreter<'ir>,
+    values: std::vec::IntoIter<Value>,
+}
+
+impl QueryOperands for ValueOperands<'_, '_> {
+    fn value(&mut self, table: &DeclaredTable, column: &str) -> Result<DbValue, String> {
+        let value = next_operand(&mut self.values)?;
+        self.interp.query_value(&value, self.interp.column_type(table, column)?)
+    }
+
+    fn list(&mut self, table: &DeclaredTable, column: &str) -> Result<Vec<DbValue>, String> {
+        let Value::List(items) = next_operand(&mut self.values)? else {
+            return Err(format!("`contains` on column `{column}` needs a list"));
+        };
+        let items = items.iter_cloned();
+        refuse_too_many_values(column, items.len())?;
+        let ty = self.interp.column_type(table, column)?;
+        items.iter().map(|item| self.interp.query_value(item, ty)).collect()
+    }
+
+    fn count(&mut self) -> Result<i64, String> {
+        match next_operand(&mut self.values)? {
+            Value::Int(n) => Ok(n),
+            other => Err(format!("`take` needs an Int, got {}", other.type_name())),
+        }
+    }
 }
 
 fn next_operand(operands: &mut std::vec::IntoIter<Value>) -> Result<Value, String> {

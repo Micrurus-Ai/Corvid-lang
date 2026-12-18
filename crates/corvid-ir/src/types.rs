@@ -1581,6 +1581,60 @@ impl IrTableFilter {
             }
         }
     }
+
+    /// Each inner query's table and condition, outermost first.
+    pub fn for_each_subquery<'a>(&'a self, visit: &mut dyn FnMut(&'a IrSubquery)) {
+        match self {
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.for_each_subquery(visit);
+                right.for_each_subquery(visit);
+            }
+            Self::Not(inner) => inner.for_each_subquery(visit),
+            Self::InQuery { inner, .. } => {
+                visit(inner);
+                if let Some(filter) = &inner.filter {
+                    filter.for_each_subquery(visit);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// [`Self::values`], as mutable references in the same order.
+    pub fn values_mut(&mut self) -> Vec<&mut IrExpr> {
+        let mut out = Vec::new();
+        self.collect_values_mut(&mut out);
+        out
+    }
+
+    fn collect_values_mut<'a>(&'a mut self, out: &mut Vec<&'a mut IrExpr>) {
+        match self {
+            Self::Const(_) | Self::Column(_) => {}
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.collect_values_mut(out);
+                right.collect_values_mut(out);
+            }
+            Self::Not(inner) => inner.collect_values_mut(out),
+            Self::Compare { value, .. } | Self::Text { value, .. } | Self::InList { values: value, .. } => out.push(value),
+            Self::InQuery { inner, .. } => {
+                if let Some(filter) = &mut inner.filter {
+                    filter.collect_values_mut(out);
+                }
+            }
+        }
+    }
+}
+
+/// [`table_query_operands`], as mutable references in the same order.
+pub fn table_query_operands_mut<'a>(
+    filter: &'a mut Option<IrTableFilter>,
+    nearest: &'a mut Option<IrNearest>,
+    take: &'a mut Option<Box<IrExpr>>,
+) -> Vec<&'a mut IrExpr> {
+    let mut operands = filter.as_mut().map(IrTableFilter::values_mut).unwrap_or_default();
+    operands.extend(nearest.as_mut().map(|nearest| nearest.query.as_mut()));
+    operands.extend(take.as_deref_mut());
+    operands
 }
 
 /// What a table operation needs to run (B09): the table's row type,

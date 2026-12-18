@@ -63,6 +63,10 @@ pub struct RunnerAction {
     /// whole-input record, or `{"parameters": [{"name", "plan"}]}`, each
     /// plan the decode plan text of the input's type.
     pub form: serde_json::Value,
+    /// Whether a run can be undone by restoring the rows it wrote, by the
+    /// rule `corvid serve` reads (`parallel_profile::agent_undo_profile`):
+    /// a signed-in call records its changes and offers undo.
+    pub reversible: bool,
 }
 
 /// A route's `requires`, as the runner checks it.
@@ -99,6 +103,18 @@ pub struct RunnerIdentity {
     /// The whole `identity` block, as JSON, which signing a person in reads
     ///: its providers, provisioning and session.
     pub declaration: serde_json::Value,
+}
+
+/// What the driver tells the route runner beyond its routes: the
+/// program's `identity` facts, and every table the program declares, which
+/// the server asks the runner to check before it listens
+/// (`CORVID_TABLES_CHECK`), as `corvid serve` checks them at start.
+#[derive(Debug, Clone, Default)]
+pub struct RunnerFacts {
+    pub identity: Option<RunnerIdentity>,
+    /// Each declared table, as the runtime describes it
+    /// (`corvid_driver::program_tables`, then `DeclaredTable::from_ir`).
+    pub checked_tables: Vec<corvid_runtime::tables::DeclaredTable>,
 }
 
 /// How a route's body is read.
@@ -221,6 +237,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             record,
             assistants: action.assistants.as_ref().map(|line| line.mode),
             form: action_form(ir, whole, &inputs)?,
+            reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
         }),
     })
 }
@@ -339,7 +356,7 @@ fn method_name(method: HttpMethod) -> &'static str {
 }
 
 /// The table the runner's runtime reads (`corvid_route_select`).
-pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentity>) -> String {
+pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String {
     let routes: Vec<serde_json::Value> = routes
         .iter()
         .map(|route| {
@@ -354,11 +371,11 @@ pub fn runner_table_json(routes: &[RunnerRoute], identity: Option<&RunnerIdentit
                 },
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
-                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants, "form": action.form })
+                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants, "form": action.form, "reversible": action.reversible })
                 }),
             })
         })
         .collect();
-    let identity = identity.map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
-    serde_json::json!({ "routes": routes, "identity": identity }).to_string()
+    let identity = facts.identity.as_ref().map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
+    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables }).to_string()
 }

@@ -159,15 +159,16 @@ as comments.
 semantic summary, signs the package subject with Ed25519, and updates the
 registry index:
 
-```text
-corvid package publish policy.cor \
-  --name @anthropic/safety-baseline \
-  --version 2.3.4 \
-  --out ./registry \
-  --url-base file:///srv/corvid-registry/@anthropic/safety-baseline \
-  --key 0000000000000000000000000000000000000000000000000000000000000000 \
-  --key-id anthropic-release
+Run this from a project with an Ed25519 signing seed stored outside
+the repository. The file contains 64 hexadecimal digits.
+
+```sh
+corvid package publish policy.cor --name @anthropic/safety-baseline --version 2.3.4 --out ./registry --url-base file:///srv/corvid-registry/@anthropic/safety-baseline --key-file /run/secrets/signing-seed --key-id anthropic-release
 ```
+
+You can also pipe the seed to `--key-file -` or use `--key-env SIGNING_SEED`
+with a variable supplied by your secret manager. The old `--key` option
+warns because shell history and the process list can expose its value.
 
 The signature covers:
 

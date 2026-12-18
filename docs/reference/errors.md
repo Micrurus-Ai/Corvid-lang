@@ -66,7 +66,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0205` | `TypeErrorKind::TypeAsValue` | A type name used where a value was expected. E.g. `x = String` or `greet(Int)`. |
 | `E0206` | `TypeErrorKind::BareFunctionReference` | A tool or agent referenced without `()`. E.g. `x = get_order` instead of `x = get_order(id)`. |
 | `E0207` | `TypeErrorKind::ReturnTypeMismatch` | The return type declared doesn't match what the body returns. |
-| `E0208` | `TypeErrorKind::TypeMismatch` | An argument's type doesn't match the parameter's declared type. |
+| `E0208` | `TypeErrorKind::TypeMismatch` | A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types. |
 | `E0209` | `TypeErrorKind::UngroundedReturn` | An agent returns `Grounded<T>` but the compiler cannot prove a provenance path from a `data: grounded` source feeds into the return value. |
 | `E0210` | `TypeErrorKind::ImpossibleConflictCase` | A pattern names a conflict case the matched value can never be: `Err(Changed(_))` on an `insert`, which only returns `Taken`. |
 | `E0211` | `TypeErrorKind::InvalidAssignTarget` | The target of a place assignment (`x.field = v`, `xs[i] = v`, compound `+=`) is not assignable — e.g. its root is not a local variable. |
@@ -105,16 +105,16 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0245` | `TypeErrorKind::ConfigUnreadable` | The project's `corvid.toml` could not be read or parsed. Every setting in it would otherwise be dropped without a word. |
 | `E0246` | `TypeErrorKind::FanOutLimit` | A fan-out's `at most` limit is not an `Int` from 1 to 256. |
 | `E0247` | `TypeErrorKind::FanOutList` | A fan-out runs over something that is not a `List`. |
-| `E0248` | `TypeErrorKind::ProviderCacheUnusable` | `with provider_cache` on a prompt with no fixed text to cache, or one routed to a local model, which has no provider cache (AI breadth B6b). |
-| `E0249` | `TypeErrorKind::EmbeddingModelInvalid` | `Embedding<m>` whose argument is not a declared model that says `embeds: N` (embeddings E1). |
+| `E0248` | `TypeErrorKind::ProviderCacheUnusable` | `with provider_cache` on a prompt with no fixed text to cache, or one routed to a local model, which has no provider cache. |
+| `E0249` | `TypeErrorKind::EmbeddingModelInvalid` | `Embedding<m>` whose argument is not a declared model that says `embeds: N`. |
 | `E0250` | `TypeErrorKind::EffectConstraintViolation` | A dimensional effect constraint was violated. |
 | `E0251` | `TypeErrorKind::BudgetUnbounded` | `@budget` on an agent whose worst case has no bound: a loop, a lambda, recursion or a callee nothing bounds. The budget promises the worst case is at most the limit, which cannot be shown. |
-| `E0252` | `TypeErrorKind::RankedOutsideSearch` | `Ranked<T>` where a score would be claimed rather than measured: a prompt's result, a table column or a store field (embeddings E2). |
-| `E0253` | `TypeErrorKind::EmbeddingColumn` | An `Embedding<m>` where a table cannot store it: inside a JSON column, rather than as a column of its own (embeddings E2b). |
-| `E0254` | `TypeErrorKind::CacheWritePriceMissing` | `with provider_cache` on a prompt that can reach a model priced without `cache_write_cost_per_million` (AI breadth B6c). |
+| `E0252` | `TypeErrorKind::RankedOutsideSearch` | `Ranked<T>` where a score would be claimed rather than measured: a prompt's result, a table column or a store field. |
+| `E0253` | `TypeErrorKind::EmbeddingColumn` | An `Embedding<m>` where a table cannot store it: inside a JSON column, rather than as a column of its own. |
+| `E0254` | `TypeErrorKind::CacheWritePriceMissing` | `with provider_cache` on a prompt that can reach a model priced without `cache_write_cost_per_million`. |
 | `E0255` | `TypeErrorKind::PromptResultUnreadable` | A prompt whose result a model's answer cannot be read into: a type with no JSON form to decode, such as `RegexMatch` or `TextChunk`. |
 | `E0256` | `TypeErrorKind::BudgetModelUnpriced` | `@budget` on an agent that can reach a prompt routed to a declared model whose provider bills per token, with no price. Its calls would cost an unknown amount, so the budget could not hold them. |
-| `E0257` | `TypeErrorKind::ApproximateSearchUnavailable` | `searched approximately` where no approximate index can serve it: not an embedding column, or not on PostgreSQL (embeddings E3b-3). |
+| `E0257` | `TypeErrorKind::ApproximateSearchUnavailable` | `searched approximately` where no approximate index can serve it: not an embedding column, or not on PostgreSQL. |
 | `E0259` | `TypeErrorKind::MediaRouteFormatMismatch` | A route answering `-> audio mp3` returns a `speak` or `draw` call of a model whose declared format differs. |
 | `E0260` | `TypeErrorKind::BatchPromptUnusable` | `with batch` on a prompt a batch API cannot answer: one that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is routed to a local model. |
 | `E0261` | `TypeErrorKind::RoutingCandidateUnpriced` | A prompt routes by `requires:` and could choose a declared model a billed provider serves with no price: routing picks the cheapest, and an unknown price would rank as free. |
@@ -246,7 +246,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0714` | `TypeErrorKind::InvalidForm` | A browser form that does not match what it submits to; `message` names the mismatch. |
 | `E0715` | `TypeErrorKind::InvalidLiveBinding` | A browser binding to a `live` route that does not match its declaration; `message` names the mismatch. |
 | `E0716` | `TypeErrorKind::ActionInputReservedName` | An action input named `corvid_csrf`, the hidden field that carries a form's CSRF token: the two would collide in a form. |
-| `E0717` | `TypeErrorKind::TokenNotKept` | `by.token("...")` names a provider the identity block does not declare with `keep_token: scopes(...)` (user credentials C2), or does not name it with a string literal. |
+| `E0717` | `TypeErrorKind::TokenNotKept` | `by.token("...")` names a provider the identity block does not declare with `keep_token: scopes(...)`, or does not name it with a string literal. |
 | `E0718` | `TypeErrorKind::WebhookVerificationInvalid` | A route's `verified <scheme>(...)` clause that cannot be served: an unknown scheme, a missing or misplaced replay window, a window outside 30 seconds to 1 hour, or a route shape a provider's signed call cannot take. |
 | `E0720` | `TypeErrorKind::DuplicateServerRoute` | A backend server declared the same method/path pair more than once. |
 | `E0721` | `TypeErrorKind::GetRouteBody` | A GET route declared a request body. |
@@ -256,7 +256,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0729` | `TypeErrorKind::InvalidStreamView` | A browser renderer cannot consume the declared route in this view. |
 | `E0730` | `TypeErrorKind::RunRetentionInvalid` | `runs kept:` on a server is not a fixed, positive duration. |
 | `E0731` | `TypeErrorKind::RunsAtOnceInvalid` | A server's `runs at once:` is not a whole number from 1 to 256. `owner` is "server `api`" or "action `summarize_archive`". |
-| `E0732` | `TypeErrorKind::KeptTokensNeedKey` | A provider declares `keep_token:` and the identity block declares no `encryption:` key to seal the kept tokens under (user credentials C3a). |
+| `E0732` | `TypeErrorKind::KeptTokensNeedKey` | A provider declares `keep_token:` and the identity block declares no `encryption:` key to seal the kept tokens under. |
 | `E0733` | `TypeErrorKind::RetriesAnsweredInvalid` | `retries answered for:` outside 1 minute to 720 hours. |
 
 ## E08xx: Connectors

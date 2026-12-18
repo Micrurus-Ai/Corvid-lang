@@ -66,7 +66,7 @@ Some properties that look like compile-time guarantees are actually
 RuntimeChecked or OutOfScope. The registry says so explicitly with an
 `out_of_scope_reason` field. We do not optimistically tag a property
 as Static if the enforcement mechanism is actually a runtime check or
-is subsumed by another guarantee. Phase 35V's verification round
+is subsumed by another guarantee. A verification round
 caught four such cases and downgraded them honestly.
 
 ## What's NOT compile-time-guaranteed

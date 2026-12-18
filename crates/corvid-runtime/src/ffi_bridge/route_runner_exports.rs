@@ -75,9 +75,28 @@ pub(super) struct RouteTable {
     /// The program's `identity` facts, when it declares the block.
     #[serde(default)]
     pub(super) identity: Option<IdentityEntry>,
+    /// Every table the program declares, which the server asks about
+    /// before it listens (`CORVID_TABLES_CHECK`).
+    #[serde(default)]
+    checked_tables: Vec<crate::tables::DeclaredTable>,
 }
 
 impl RouteTable {
+    /// The route serving the action called `name`, as its label
+    /// (`POST /actions/<name>`) and its `requires`, when the program has
+    /// one.
+    pub(super) fn action_route(&self, name: &str) -> Option<(&str, Option<&PolicyEntry>)> {
+        self.routes
+            .iter()
+            .find(|entry| entry.action.as_ref().is_some_and(|action| action.name() == name))
+            .map(|entry| (entry.route.as_str(), entry.policy.as_ref()))
+    }
+
+    /// Every table the program declares.
+    pub(super) fn checked_tables(&self) -> &[crate::tables::DeclaredTable] {
+        &self.checked_tables
+    }
+
     /// The action called `name`, when the program has one.
     pub(super) fn action(&self, name: &str) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.routes.iter().filter_map(|entry| entry.action.as_ref()).find(|action| action.name() == name)
@@ -203,6 +222,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
         check_sign_in(&table);
     }
+    if std::env::var("CORVID_TABLES_CHECK").ok().as_deref() == Some("1") {
+        check_tables(&table);
+    }
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
@@ -301,6 +323,22 @@ fn check_sign_in(table: &RouteTable) -> ! {
             eprintln!("corvid: {reason}");
             std::process::exit(1)
         }
+    }
+}
+
+/// The server's check at start that every table the program declares is
+/// in its database as declared: the questions and the words are the
+/// runtime's (`TablePresence`), as under `corvid serve`, with the server's
+/// own name (`CORVID_SERVER_NAME`) in the refusal. Each warning goes to
+/// stderr; a refusal goes there too and ends the run with 1.
+fn check_tables(table: &RouteTable) -> ! {
+    let server = std::env::var("CORVID_SERVER_NAME").ok().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "this server".to_string());
+    match super::start_tables::refusal(&table.checked_tables, &server) {
+        Some(refusal) => {
+            eprintln!("{refusal}");
+            std::process::exit(1)
+        }
+        None => std::process::exit(0),
     }
 }
 

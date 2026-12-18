@@ -13,6 +13,9 @@ mod audit;
 mod decision_in_progress;
 mod records;
 mod sqlite;
+mod whether_it_ran;
+
+pub use whether_it_ran::{WhetherItRan, NOT_NEEDED_REASON};
 
 pub use records::{
     ApprovalAuditCoverage, ApprovalContractRecord, ApprovalCreate, ApprovalQueueAuditEvent,

@@ -100,12 +100,7 @@ pub(crate) fn evaluate_constant_calls(ir: &IrFile, source: &str) -> ConstantFind
                 expr.span,
                 format!("`{shown}` was not evaluated while compiling: it needs more than {STEPS_PER_EVALUATION} steps, or nests calls too deep; it is evaluated when run"),
             )),
-            // What the expression does every time it runs.
-            InterpErrorKind::Arithmetic(_)
-            | InterpErrorKind::RefinementViolated { .. }
-            | InterpErrorKind::RuleRefused { .. }
-            | InterpErrorKind::ArgumentOutOfRange { .. }
-            | InterpErrorKind::IndexOutOfBounds { .. } => findings.errors.push(Diagnostic {
+            kind if fails_every_time(kind) => findings.errors.push(Diagnostic {
                 origin: None,
                 span: expr.span,
                 message: format!(
@@ -125,6 +120,79 @@ pub(crate) fn evaluate_constant_calls(ir: &IrFile, source: &str) -> ConstantFind
         }
     }
     findings
+}
+
+/// Whether an evaluation that ended with `kind` ends that way every time
+/// it runs. Any other error says only that it could not be done here.
+fn fails_every_time(kind: &InterpErrorKind) -> bool {
+    matches!(
+        kind,
+        InterpErrorKind::Arithmetic(_)
+            | InterpErrorKind::RefinementViolated { .. }
+            | InterpErrorKind::RuleRefused { .. }
+            | InterpErrorKind::ArgumentOutOfRange { .. }
+            | InterpErrorKind::IndexOutOfBounds { .. }
+    )
+}
+
+/// Mark each calc rule on a text field that refuses the empty text `""`,
+/// found by running the rule on it, as the program would. A form draws
+/// that field `required`, so the browser refuses what the server would
+/// and nothing more. A rule that does not finish within the budget is
+/// left unmarked; the server still decides.
+pub(crate) fn mark_rules_that_refuse_empty_text(ir: &mut IrFile) {
+    // Each calc that rules a text field, once, with where it is named.
+    let mut rules: Vec<(DefId, Span)> = Vec::new();
+    for fields in ir.types.iter().flat_map(|ty| std::iter::once(&ty.fields).chain(ty.variants.iter().map(|variant| &variant.fields))) {
+        for field in fields.iter().filter(|field| field.ty == corvid_types::Type::String) {
+            if let Some(rule) = field.refinement.as_ref().and_then(corvid_ast::Refinement::calc) {
+                rules.extend(rule.def_id.map(|id| (DefId(id), rule.span)));
+            }
+        }
+    }
+    if rules.is_empty() {
+        return;
+    }
+    rules.sort_by_key(|(id, span)| (id.0, span.start));
+    rules.dedup_by_key(|(id, _)| *id);
+    let runtime = corvid_runtime::Runtime::builder().build();
+    let mut left = STEPS_PER_FILE;
+    let mut refusing: HashSet<DefId> = HashSet::new();
+    for (calc, span) in rules {
+        let Some(name) = ir.agents.iter().find(|agent| agent.id == calc).map(|agent| agent.name.clone()) else { continue };
+        if left == 0 {
+            break;
+        }
+        let empty = IrExpr { kind: IrExprKind::Literal(corvid_ir::IrLiteral::String(String::new())), ty: corvid_types::Type::String, span };
+        let call = IrExpr {
+            kind: IrExprKind::Call { kind: IrCallKind::Agent { def_id: calc }, callee_name: name, args: vec![empty] },
+            ty: corvid_types::Type::Bool,
+            span,
+        };
+        let (outcome, used) = evaluate_constant(ir, &call, &runtime, STEPS_PER_EVALUATION.min(left));
+        left = left.saturating_sub(used);
+        let refuses = match outcome {
+            Ok(corvid_vm::Value::Bool(admits)) => !admits,
+            Err(error) => fails_every_time(&error.kind),
+            Ok(_) => false,
+        };
+        if refuses {
+            refusing.insert(calc);
+        }
+    }
+    let mark = |fields: &mut [corvid_ir::IrField]| {
+        for field in fields.iter_mut().filter(|field| field.ty == corvid_types::Type::String) {
+            if let Some(corvid_ast::Refinement::Calc(rule)) = &mut field.refinement {
+                rule.refuses_empty_text = rule.def_id.is_some_and(|id| refusing.contains(&DefId(id)));
+            }
+        }
+    };
+    for ty in &mut ir.types {
+        mark(&mut ty.fields);
+        for variant in &mut ty.variants {
+            mark(&mut variant.fields);
+        }
+    }
 }
 
 /// Whether `expr` is made only of constants, and if so whether it calls

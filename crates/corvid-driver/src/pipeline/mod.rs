@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use corvid_ast::{Decl, File, ImportSource, Span};
+use corvid_ast::{Decl, File, Span};
 use corvid_resolve::{ModuleResolution, Resolved};
 use corvid_types::{
     typecheck_with_models, Checked, CorvidConfig, ModelTable,
@@ -22,7 +22,7 @@ use corvid_types::{
 use corvid_ir::{lower, lower_with_modules, IrFile};
 
 use crate::diagnostic::Diagnostic;
-use crate::modules::{resolve_module_graph, ModuleLoadError};
+use crate::modules::{corvid_imports, resolve_module_graph, ModuleLoadError};
 
 mod abi;
 mod contract_types;
@@ -195,15 +195,15 @@ pub(crate) fn typecheck_with_sources(
     if has_corvid_imports(file) {
         let (modules, load_errors, digest) = resolve_module_graph(file, source_path, open_source);
         let mut diagnostics = model_diagnostics;
-        diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
         // Every module's model files open before any file is checked, so a
         // signature read from a module is typed against the module's own
         // models wherever it is read.
         let (opened, opening_diagnostics) = open_module_models(&modules, config);
-        diagnostics.extend(opening_diagnostics);
         let mut models = models;
         models.imported = imported_model_files(&opened);
-        let checked = typecheck_with_models(file, resolved, config, Some(&modules), &models);
+        let checked = check_imports(file, resolved, config, &modules, &models, &load_errors);
+        diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
+        diagnostics.extend(opening_diagnostics);
         let (module_checked, schema_imports, module_models, module_diagnostics) =
             typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source);
         diagnostics.extend(module_diagnostics);
@@ -306,6 +306,7 @@ pub(crate) fn lower_driver_file_with_notes(
     // expressions that call a calc do (calcs at compile time).
     let constants = constant_calls::evaluate_constant_calls(&ir, source);
     if constants.errors.is_empty() {
+        constant_calls::mark_rules_that_refuse_empty_text(&mut ir);
         Ok((ir, constants.notes))
     } else {
         Err(constants.errors)
@@ -429,14 +430,11 @@ fn typecheck_imported_modules(
         }
         let (module_resolution, load_errors, _) =
             resolve_module_graph(&module.file, &module.path, open_source);
-        diagnostics.extend(
-            load_errors
-                .into_iter()
-                .flat_map(module_load_error_diagnostics),
-        );
+        // The root walk already reported load errors throughout the graph.
+        // This walk gives the child its own alias scope.
         let checked = if has_corvid_imports(&module.file) {
             schema_imports.insert(module.path.clone(), contract_types::Imports::from(&module_resolution));
-            typecheck_with_models(&module.file, &module.resolved, config, Some(&module_resolution), &module_models)
+            check_imports(&module.file, &module.resolved, config, &module_resolution, &module_models, &load_errors)
         } else {
             typecheck_with_models(&module.file, &module.resolved, config, None, &module_models)
         };
@@ -455,16 +453,33 @@ fn typecheck_imported_modules(
 }
 
 pub(crate) fn has_corvid_imports(file: &File) -> bool {
-    file.decls.iter().any(|decl| {
-        matches!(
-            decl,
-            Decl::Import(import)
-                if matches!(
-                    import.source,
-                    ImportSource::Corvid | ImportSource::RemoteCorvid | ImportSource::PackageCorvid
-                )
-        )
-    })
+    corvid_imports(file).next().is_some()
+}
+
+/// An import that could not load already explains why its alias is
+/// absent. Keep errors for names the file never imported, even on the
+/// same line. Work on typed errors before they become messages.
+fn check_imports(
+    file: &File,
+    resolved: &Resolved,
+    config: Option<&CorvidConfig>,
+    modules: &ModuleResolution,
+    models: &ModelTable,
+    load_errors: &[ModuleLoadError],
+) -> Checked {
+    let mut checked = typecheck_with_models(file, resolved, config, Some(modules), models);
+    if !load_errors.is_empty() {
+        let missing: std::collections::HashSet<_> = corvid_imports(file)
+            .filter_map(|import| import.alias.as_ref())
+            .map(|alias| alias.name.as_str())
+            .filter(|alias| modules.lookup(alias).is_none())
+            .collect();
+        checked.errors.retain(|error| {
+            !matches!(&error.kind, corvid_types::TypeErrorKind::UnknownImportAlias { alias }
+                if missing.contains(alias.as_str()))
+        });
+    }
+    checked
 }
 
 fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {

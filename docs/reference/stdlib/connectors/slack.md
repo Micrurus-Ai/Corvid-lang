@@ -14,7 +14,7 @@ CORVID_CONNECTOR_MODE=real
 CORVID_CONNECTOR_TOKEN_STORE=target/connectors/tokens
 ```
 
-Read scopes for 41F1:
+Read scopes:
 
 ```text
 channels:history

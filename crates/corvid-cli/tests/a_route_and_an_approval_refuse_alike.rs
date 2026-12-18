@@ -135,15 +135,21 @@ fn a_route_and_an_approval_endpoint_refuse_the_same_requests_the_same_way() {
 
     // What only an approval checks. A route has no tenant of its own, and
     // names no role here, so it lets these callers in.
-    let only_an_approval: [(&str, &Person, &str); 3] = [
-        ("a session from another tenant", &elsewhere, "cross-tenant approval"),
+    let only_an_approval: [(&str, &Person, &str); 2] = [
         ("the permission without the approval's role", &auditor, "reviewer lacks the approval's required role"),
-        ("the person who asked", &hana, "reviewer lacks the approval's required role"),
+        ("the person who asked, who may decide no approval", &hana, "reviewer lacks the approvals.decide permission"),
     ];
     for (case, who, message) in only_an_approval {
         let (status, body) = post(&app, who, &deny);
         assert_eq!((status, &body), (403, &json!({ "error": message })), "{case}");
     }
+    // A session from another tenant is answered as for an id that does not
+    // exist, so the approval is never confirmed to it.
+    let missing = "/__approvals/apr-does-not-exist/deny".to_string();
+    let (status, body) = post(&app, &elsewhere, &deny);
+    let (missing_status, missing_body) = post(&app, &elsewhere, &missing);
+    assert_eq!(status, 404, "{body}");
+    assert_eq!((status, body["error"].clone()), (missing_status, missing_body["error"].clone()), "an existing approval of another tenant reads as a missing one");
     // Lacking the permission is 403 at both, each in its own words today.
     let (status, body) = post(&app, &hana, "/reviewed");
     assert_eq!((status, body), (403, json!({ "error": "insufficient authority" })));
@@ -151,7 +157,48 @@ fn a_route_and_an_approval_endpoint_refuse_the_same_requests_the_same_way() {
     // None of that decided anything: the reviewer still can.
     let (status, body) = post(&app, &mo, &deny);
     assert_eq!((status, body["status"].as_str()), (200, Some("denied")), "{body}");
-    // And once decided, the id answers before the caller is known.
+    // Once decided, a caller who is not known learns nothing about it: not
+    // that it exists, nor how it ended. Nor about an id that does not exist.
     let (status, body) = post(&app, &Vec::new(), &deny);
+    assert_eq!((status, &body), (401, &unauthenticated), "a decided approval is not told to an unknown caller");
+    let (status, body) = post(&app, &Vec::new(), &missing);
+    assert_eq!((status, &body), (401, &unauthenticated), "nor is a missing one");
+    // The reviewer is told it was decided.
+    let (status, body) = post(&app, &mo, &deny);
     assert_eq!((status, body["error"].as_str()), (409, Some("approval_already_decided")), "{body}");
+}
+
+/// A decision is made only once it is recorded. When the access record
+/// cannot be written, the reviewer's decision is refused, the approval stays
+/// pending, and the reviewer can decide again once the record is back.
+#[test]
+fn a_decision_that_cannot_be_recorded_is_not_made() {
+    let (app, data) = serve();
+    let hana = serve_support::seed_actor(&data, "hana", "helper");
+    let mo = serve_support::seed_actor(&data, "mo", "manager");
+    let (status, _, receipt) =
+        serve_support::request(app.port, "POST", "/refund", &json!({"id": 7, "reason": "charged twice"}).to_string(), &hana).expect("the server answers");
+    assert_eq!(status, 202, "{receipt}");
+    let poll = receipt["poll"].as_str().expect("an address to poll").to_string();
+    let deny = format!("{poll}/deny");
+
+    // Writing an allowed decision to the access record fails, as a full disk
+    // would make it; signing in and refusals are still recorded.
+    let auth = rusqlite::Connection::open(data.join("auth.sqlite")).unwrap();
+    auth.execute_batch(
+        "create trigger the_record_is_full before insert on auth_audit_events
+         when new.event_kind = 'route.authz' and new.status = 'allowed'
+         begin select raise(abort, 'database or disk is full'); end;",
+    )
+    .unwrap();
+
+    let (status, body) = post(&app, &mo, &deny);
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(body["error"], "approval_decision_not_recorded", "{body}");
+    assert!(!body.to_string().contains("disk is full"), "the cause stays in the server's log: {body}");
+
+    // Nothing was decided: with the record back, the reviewer decides.
+    auth.execute_batch("drop trigger the_record_is_full").unwrap();
+    let (status, body) = post(&app, &mo, &deny);
+    assert_eq!((status, body["status"].as_str()), (200, Some("denied")), "{body}");
 }

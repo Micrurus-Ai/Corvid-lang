@@ -245,7 +245,7 @@ impl<'a> Checker<'a> {
     /// block that would not say whether to keep its writes, and tables
     /// in more than one database.
     pub(super) fn check_atomic(&mut self, body: &Block, span: Span) {
-        self.check_block(body);
+        self.check_nested_block(body);
         let mut refusals = Vec::new();
         atomic_exits(body, 0, &mut refusals);
         let mut visited = Vec::new();

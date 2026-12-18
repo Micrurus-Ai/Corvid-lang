@@ -34,6 +34,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub grounded_value_confidence: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
+    /// `corvid_list_contains(element_layout, list, value) -> Bool`.
+    pub list_contains: FuncId,
     pub equality_layouts: std::cell::RefCell<HashMap<Type, cranelift_module::DataId>>,
     /// One embedded decode plan per `from_json` target type: the plan text,
     /// its length, and the typeinfo table the plan indexes.
@@ -45,6 +47,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub list_snapshot: FuncId,
     /// `corvid_list_concat(left, right, typeinfo)`: `left + right` on lists.
     pub list_concat: FuncId,
+    /// `corvid_list_slice(list, start, end, typeinfo)`: `list.slice(start, end)`,
+    /// with the interpreter's clamped bounds.
+    pub list_slice: FuncId,
     pub list_new: FuncId,
     pub list_bounds_error: FuncId,
     pub list_append: FuncId,
@@ -455,6 +460,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub table_add: FuncId,
     pub table_save: FuncId,
     pub table_delete: FuncId,
+    /// `corvid_table_query(table, query, args, arg_count, plan, plan_len,
+    /// typeinfos, payload) -> tag`: a query's rows, `query` the
+    /// `DeclaredQuery` the compiler wrote.
+    pub table_query: FuncId,
     /// `corvid_atomic_begin(database)`, `corvid_atomic_commit()` and
     /// `corvid_atomic_rollback()`: an `atomic:` block's transaction, which
     /// the runtime holds for the table calls the block makes.
@@ -468,10 +477,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// the declaration `corvid_register_tables` installs and each table's
     /// number in a call.
     pub tables: crate::native_tables::NativeTables,
-    /// Whether this build runs table operations: a built program does. A
-    /// library, a built server and a job runner refuse them by name until
-    /// each has what the interpreter gives it (a library's held failure, a
-    /// server's start-up check that its tables exist).
+    /// Whether this build runs table operations: every target that
+    /// registers its tables before its runtime starts. A built program, a
+    /// built server's route runner (which checks its tables before it
+    /// listens) and a job runner do in `main`; a library does in
+    /// `corvid_library_declare`, and a failing operation reaches its host
+    /// as the call's status.
     pub tables_run_here: bool,
     /// Tool declarations, keyed by `DefId`. The codegen
     /// needs to know the declared signature (param types, return type)

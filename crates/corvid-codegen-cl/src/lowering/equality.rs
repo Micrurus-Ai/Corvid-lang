@@ -175,6 +175,23 @@ pub fn supports_structural_comparison(
     .is_ok()
 }
 
+/// Whether `list.contains(value)` runs natively: the list's element and
+/// the value have one type whose values native `==` compares. Each element
+/// is compared with the value as `==` compares two values, so the answer is
+/// the interpreter's.
+pub fn supports_list_contains(receiver: &Type, value: &Type, types: &[corvid_ir::IrType]) -> bool {
+    let Type::List(element) = receiver else { return false };
+    let Some(ty) = comparison_type(element, value) else { return false };
+    LayoutTable {
+        lookup: &|id| types.iter().find(|ty| ty.id == id),
+        offsets: HashMap::new(),
+        words: Vec::new(),
+        span: Span::new(0, 0),
+    }
+    .node(&ty)
+    .is_ok()
+}
+
 fn compares_to_none(left: &IrExpr, right: &IrExpr) -> bool {
     matches!(left.ty, Type::Option(_))
         && matches!(right.ty, Type::Option(_))
@@ -222,7 +239,6 @@ pub(super) fn lower_comparison(
     right: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -236,7 +252,6 @@ pub(super) fn lower_comparison(
         left,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,
@@ -249,7 +264,6 @@ pub(super) fn lower_comparison(
         right,
         current_return_ty,
         env,
-        scope_stack,
         func_ids_by_def,
         module,
         runtime,
@@ -276,4 +290,50 @@ pub(super) fn lower_comparison(
     } else {
         equal
     })
+}
+
+/// `list.contains(value)`: one runtime call with the element's equality
+/// layout, the list and the value as a word, both borrowed for the call.
+pub(super) fn lower_list_contains(
+    builder: &mut FunctionBuilder,
+    receiver: &IrExpr,
+    value: &IrExpr,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let Type::List(element) = &receiver.ty else {
+        return Err(CodegenError::cranelift("`contains` on a value that is not a list", span));
+    };
+    let ty = comparison_type(element, &value.ty)
+        .ok_or_else(|| CodegenError::not_supported("native `contains` requires the list's element type", span))?;
+    let (list, borrowed_list) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+    if !borrowed_list {
+        runtime.return_temporaries.borrow_mut().push(list);
+    }
+    let (needle, borrowed_needle) = lower_container_maybe_borrowed(builder, value, current_return_ty, env, func_ids_by_def, module, runtime)?;
+    // The runtime reads the value as a list slot holds it: a word, a
+    // `Float` by its bits, a `Bool` widened from its byte.
+    let word = match builder.func.dfg.value_type(needle) {
+        F64 => builder.ins().bitcast(I64, MemFlags::new(), needle),
+        I8 => builder.ins().uextend(I64, needle),
+        _ => needle,
+    };
+    let layout = equality_layout(module, runtime, &ty, span)?;
+    let data = module.declare_data_in_func(layout, builder.func);
+    let address = builder.ins().symbol_value(I64, data);
+    let contains = module.declare_func_in_func(runtime.list_contains, builder.func);
+    let call = builder.ins().call(contains, &[address, list, word]);
+    let found = builder.inst_results(call)[0];
+    if !borrowed_needle && is_refcounted_type(&value.ty) {
+        emit_release(builder, module, runtime, needle);
+    }
+    if !borrowed_list {
+        runtime.return_temporaries.borrow_mut().pop();
+        emit_release(builder, module, runtime, list);
+    }
+    Ok(found)
 }

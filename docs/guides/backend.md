@@ -1,6 +1,6 @@
 # Backend basics
 
-Phase 36 ships the backend server tier. `corvid build
+This guide covers the backend server tier. `corvid build
 --target=server` renders a production-shape axum 0.7 binary from
 a Corvid `server` declaration. The source-level surface is the
 shipped subset of `server { ... route ... }` shape that the
@@ -125,7 +125,7 @@ Notes on the shape:
   `None` and the program offers sign-in again; a provider that cannot be
   reached keeps them for the next read. A replay never contacts the
   provider. The contract marks the provider `kept_token_refreshed`.
-  **Narrowed for now:** native code refuses `by.token` by name (C4).
+  Native builds refuse `by.token`. Run the route with `corvid serve`.
 - A provider's webhook is a verified route:
   `route POST "/webhooks/stripe" body PaymentEvent verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json Nothing:`.
   `corvid serve` checks the signature over the exact bytes that arrived
@@ -179,8 +179,9 @@ it, following the schema published at `/openapi.json`:
 
 A request body is checked against its declared type before the
 handler runs. A key the type does not declare, a value of the wrong
-kind, a missing field or a refinement violation returns HTTP 400 with
-the location of the first problem:
+kind, a missing field, a value outside a field's rule, or a value a
+`calc` rule of your own refuses returns HTTP 400. Its `refused` list
+names every refused value, each in one shape, whichever rule refused it:
 
 ```json
 {
@@ -188,9 +189,30 @@ the location of the first problem:
   "path": "lines[0].quantity",
   "expected": "Int",
   "found": "a string",
-  "detail": "at `lines[0].quantity`: expected Int, found a string"
+  "detail": "at `lines[0].quantity`: expected Int, found a string",
+  "refused": [
+    { "path": "lines[0].quantity", "message": "must be Int", "found": "a string", "rule": "Int" },
+    { "path": "lines[0].sku", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)" }
+  ]
 }
 ```
+
+| Key of an entry | What it is |
+| --- | --- |
+| `path` | Where the value sits in what was sent: `minutes`, `lines[0].quantity`. A form's field is its name. |
+| `message` | What to tell a person, without the field's name: your own words where the rule has `else "..."`. |
+| `found` | What was sent there. |
+| `rule` | What refused it, as the source writes it: `between(1, 120)`, `web_address`, or the expected type. |
+
+This answers `{"lines": [{"quantity": "two", "sku": ""}]}` sent to a
+route whose `Line` has `quantity: Int` and `sku: String where
+len_between(1, 12)`. Inside a list, the first item with a refused value
+is the last one read. A value of the wrong kind is reported before any
+`calc` rule runs, so a body with both is told about the wrong kind
+first. The keys outside
+the list (`path`, `expected` and `found` for a value of the wrong kind;
+`field`, `rule` and `message` for a `calc` rule) describe the first
+refusal, as they did before the list was added, and stay.
 
 Route types do not need to be `public` to appear in the published
 schema. The [JSON reference](../reference/stdlib/json.md#public-json-mapping)
@@ -244,6 +266,6 @@ the shape before running `corvid build` themselves.
 |---|---|---|---|
 | Dangerous route handler requires approve | `approval.dangerous_call_requires_token` | Static | `crates/corvid-types/src/checker/` |
 | Effect row propagates through route body | `effect_row.body_completeness` | Static | `crates/corvid-types/src/effects.rs` |
-| Cross-tenant value refused at compile time | `tenant.cross_tenant_compile_error` | OutOfScope | gated on `35V2-P39-I-post-v1.0-auth-syntax-sugar` |
-| Routes carry signed claim manifest | `claim.audit_runnable_artifacts` (43V) | RuntimeChecked | `crates/corvid-cli/src/claim_cmd.rs` |
+| Cross-tenant value refused at compile time | `tenant.cross_tenant_compile_error` | OutOfScope | not built yet |
+| Routes carry signed claim manifest | `claim.audit_runnable_artifacts` | RuntimeChecked | `crates/corvid-cli/src/claim_cmd.rs` |
 | Lineage IDs per request | `observability.lineage_completeness` | RuntimeChecked | `crates/corvid-runtime/src/lineage.rs` |

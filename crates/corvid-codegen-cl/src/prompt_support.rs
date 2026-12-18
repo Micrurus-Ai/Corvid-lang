@@ -52,11 +52,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
             // one of these it would also be cached, judged, recorded or
             // sent as a conversation, which native code does not do yet.
             Some("`escalate_to` with role messages, a history, `cacheable`, a `judged` guard, `calibrated` or `with batch`")
-        } else if prompt.ensemble.is_some() && typed {
-            // The interpreter does not run one yet: its vote hands the loop
-            // the winning list where an item is expected. A text stream with
-            // an ensemble runs natively, answered whole.
-            Some("a stream of typed items with an `ensemble`")
         } else if prompt.adversarial.is_some() {
             Some("a streamed answer with an `adversarial` pipeline")
         } else if prompt.cites_strictly_param.is_some() {

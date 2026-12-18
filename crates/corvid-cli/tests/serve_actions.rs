@@ -674,7 +674,10 @@ fn a_browser_form_carries_its_token_in_a_field_and_returns_to_its_page() {
 
     let no_token = raw_request(app.port, "/actions/archive", "card=3&corvid_csrf=", &browser("http://localhost/board"));
     assert!(no_token.starts_with("HTTP/1.1 403"), "an empty field fails closed: {no_token}");
-    assert!(no_token.contains("Archive did not run") && no_token.contains("href=\"/board\""), "a page with a way back: {no_token}");
+    // A person is told to reload, with a way back; a developer's note on
+    // the token is folded away after it.
+    assert!(no_token.contains("<h1>This was not sent</h1>") && no_token.contains("reload the page") && no_token.contains("href=\"/board\""), "a page with a way back: {no_token}");
+    assert!(no_token.contains("<summary>For the app's developer</summary>"), "{no_token}");
 
     let refused = raw_request(app.port, "/actions/archive", &format!("card=three&corvid_csrf={csrf}"), &browser("http://localhost/board"));
     assert!(refused.starts_with("HTTP/1.1 400") && refused.contains("<a href=\"#corvid-field-card\">Card: "), "the page names the refused field as its form labels it: {refused}");

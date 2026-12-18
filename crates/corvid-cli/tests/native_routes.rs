@@ -1281,7 +1281,7 @@ fn a_browser_is_answered_alike_by_both_servers() {
         // A page the person may not open says why, offers to sign in as
         // someone else, and leads back somewhere other than itself.
         ("a page the person may not open", "GET", "/ledger", JSON, "", reloading, 403, None, &["<h1>You cannot open this page</h1>", "href=\"/auth/google/login?next=%2Fledger\">Sign in as someone else</a>", "<a href=\"/\">Back</a>"]),
-        ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission `board.edit`, which your account does not have."]),
+        ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission board.edit, which your account does not have."]),
         // Successes that are not an action's form are untouched.
         ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),
         // Forms, a button and an address, drawn by each server.
@@ -1548,9 +1548,16 @@ fn an_action_a_built_server_cannot_serve_yet_is_refused_at_build_by_name() {
     provisioning:
         first_login: open
         tenant: fixed("public")
+    roles:
+        reviewer: "approvals.decide"
 
 agent tick() -> Stream<String>:
     yield "one"
+
+@approval(role: "reviewer", risk: "board_change", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action wipe(column: Int) -> Int requires authenticated:
+    approve Wipe(column)
+    return column
 
 action watch() -> Stream<String> requires anyone:
     return tick()
@@ -1580,6 +1587,8 @@ server board:
     assert!(!out.status.success(), "the build should refuse: {said}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("action `watch`: an action that answers a stream runs under `corvid serve` only for now"), "{said}");
+    // Approvals are not served by a built server yet ("what works today").
+    assert!(said.contains("action `wipe`: an action that asks for approval runs under `corvid serve` only for now"), "{said}");
     assert!(said.contains("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now"), "{said}");
     assert!(said.contains("action `digest`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"), "{said}");
     assert!(!said.contains("action `ping`"), "an action a built server serves is not refused: {said}");

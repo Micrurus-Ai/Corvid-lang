@@ -75,6 +75,7 @@ One design constraint drives this: the places that check a refinement today do i
 - **Native code.** The calc is compiled like any calc. Construction sites call it directly. The runtime's typed decoder is handed the compiled calc's address in the decode plan and calls it per value.
 - **The contract and generated clients.** The application contract carries each field's rule name and message. A generated client shows the message from the server's answer. It does not re-implement the rule.
 - **The browser.** The calc is compiled for the web target and shipped with the page; `form_for` wires it to the field. Until that slice lands, a form is checked by the server and answers with the failure page, which is already correct, one round trip later.
+- **The browser, before the calc is compiled for it: empty text.** A text field whose rule refuses `""` is drawn `required`, from the compiler running the rule once (`docs/proposals/a-forms-labels-and-required-fields.md`, Part 2).
 
 ## Slices
 

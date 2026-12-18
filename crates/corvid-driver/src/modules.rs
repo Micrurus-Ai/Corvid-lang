@@ -1080,7 +1080,7 @@ fn module_imports_of(
 }
 
 /// Iterator over a file's Corvid imports (skipping Python imports).
-fn corvid_imports(file: &File) -> impl Iterator<Item = &corvid_ast::ImportDecl> {
+pub(crate) fn corvid_imports(file: &File) -> impl Iterator<Item = &corvid_ast::ImportDecl> {
     file.decls.iter().filter_map(|d| match d {
         Decl::Import(i)
             if matches!(

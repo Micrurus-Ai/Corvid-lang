@@ -195,7 +195,6 @@ pub(super) fn lower_parallel(
     arms: &[IrParallelArm],
     span: Span,
     env: &mut HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &mut [Vec<(LocalId, Variable)>],
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -283,11 +282,6 @@ pub(super) fn lower_parallel(
             None => {
                 let var = runtime.declare_variable(builder, layout);
                 env.insert(arm.local_id, (var, layout));
-                if refcounted {
-                    if let Some(top) = scope_stack.last_mut() {
-                        top.push((arm.local_id, var));
-                    }
-                }
                 var
             }
         };
@@ -306,7 +300,6 @@ pub(super) fn lower_fan_out(
     expr: &IrExpr,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
-    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -373,7 +366,7 @@ pub(super) fn lower_fan_out(
         .get(items_local)
         .ok_or_else(|| CodegenError::cranelift(format!("no variable for local `{items_name}` in a `parallel for`"), iterable.span))?;
     let items = builder.use_var(items_var);
-    let limit = super::expr::lower_expr(builder, limit, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+    let limit = super::expr::lower_expr(builder, limit, current_return_ty, env, func_ids_by_def, module, runtime)?;
 
     let (plan, plan_len) = plan_data(builder, module, &plan_text, span)?;
     let entry = module.declare_func_in_func(entry, builder.func);

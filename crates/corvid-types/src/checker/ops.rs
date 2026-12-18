@@ -24,7 +24,7 @@ impl<'a> Checker<'a> {
     /// tiers and `@grounded_pure` refuses it.
     fn stays_grounded_beside(&mut self, grounded: &Expr, other: &Expr, other_ty: &Type, operator: Span) -> bool {
         // An operand that failed to check is reported for itself.
-        if written_in_the_program(other) || matches!(other_ty.bare(), Type::Unknown) {
+        if self.written_in_the_program(other) || matches!(other_ty.bare(), Type::Unknown) {
             return true;
         }
         self.grounded_coercion_sites.insert(grounded.span());
@@ -55,10 +55,10 @@ impl<'a> Checker<'a> {
     ) -> bool {
         // The receiver is always part of the result, as an operand is:
         // `note.replace("NAME", doc)` is `note`'s text.
-        let receiver_sourced = receiver_grounded || written_in_the_program(receiver);
+        let receiver_sourced = receiver_grounded || self.written_in_the_program(receiver);
         let unsourced = (!receiver_sourced).then(|| receiver.span()).or_else(|| {
             args.iter().zip(arg_types).enumerate().find_map(|(index, (arg, (ty, _)))| {
-                let sourced = matches!(ty, Type::Grounded(_)) || matches!(ty.bare(), Type::Unknown) || written_in_the_program(arg);
+                let sourced = matches!(ty, Type::Grounded(_)) || matches!(ty.bare(), Type::Unknown) || self.written_in_the_program(arg);
                 (!sourced && crate::builtin_methods::argument_goes_into_result(kind, result, index, ty)).then(|| arg.span())
             })
         });
@@ -516,17 +516,5 @@ impl<'a> Checker<'a> {
             Expr::List { items, .. } => !items.is_empty() && items.iter().all(|item| self.is_literal_expr(item)),
             _ => false,
         }
-    }
-}
-
-/// Whether `expr` is text of the program itself: a literal, a negated
-/// literal, or a list of them. It has no source and needs none; a value
-/// from outside the program's text (a model, a request, a file) does.
-fn written_in_the_program(expr: &Expr) -> bool {
-    match expr {
-        Expr::Literal { .. } => true,
-        Expr::UnOp { operand, .. } => written_in_the_program(operand),
-        Expr::List { items, .. } => items.iter().all(written_in_the_program),
-        _ => false,
     }
 }
