@@ -144,3 +144,42 @@ agent main() -> String:
     let native = native.expect_err("a built program refuses an empty part");
     assert!(native.contains(sentence), "{native}");
 }
+
+/// A record named from another file is found by its id in the merged
+/// program, which the drawing's lookup by id relies on
+/// (`corvid_runtime::browser_forms`): two files that each declare one
+/// record, so both are first in their own file, draw each its own fields.
+#[test]
+fn records_from_two_files_each_draw_their_own_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("cards.cor"), "public type Card:\n    title: String\n    points: Int\n").unwrap();
+    std::fs::write(dir.path().join("notes.cor"), "public type Note:\n    body: String\n    pinned: Bool\n").unwrap();
+    let main = "import \"./cards\" use Card\nimport \"./notes\" use Note\n\ntype Local:\n    count: Int\n\nagent main(card: Card, note: Note, local: Local) -> String:\n    return card.title + note.body\n";
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, main).unwrap();
+    let ir = compile_to_ir_with_config_at_path(main, &path, None).unwrap_or_else(|e| panic!("program compiles: {e:#?}"));
+    let types: std::collections::HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let agent = ir.agents.iter().find(|agent| agent.name == "main").expect("main");
+    let imported: Vec<_> = agent
+        .params
+        .iter()
+        .filter_map(|param| match &param.ty {
+            corvid_types::Type::ImportedStruct(record) => Some(record.def_id),
+            _ => None,
+        })
+        .collect();
+    assert!(imported.len() == 2 && imported[0] != imported[1], "both records are named from their files, by different ids: {imported:?}");
+    let mut drawn = Vec::new();
+    for param in &agent.params {
+        let id = match &param.ty {
+            corvid_types::Type::ImportedStruct(record) => record.def_id,
+            corvid_types::Type::Struct(id) => *id,
+            other => panic!("a record, not {other:?}"),
+        };
+        drawn.push(corvid_runtime::browser_forms::blank_form("POST /save", id, "Save", false, &types).expect("draws"));
+    }
+    let names = |html: &str| html.match_indices("name=\"").map(|(at, _)| html[at + 6..].split('"').next().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(names(&drawn[0]), ["corvid_csrf", "title", "points"], "{}", drawn[0]);
+    assert_eq!(names(&drawn[1]), ["corvid_csrf", "body", "pinned"], "{}", drawn[1]);
+    assert_eq!(names(&drawn[2]), ["corvid_csrf", "count"], "{}", drawn[2]);
+}
