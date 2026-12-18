@@ -170,9 +170,16 @@ pub const REFUSED_SENTENCE_ID: &str = "corvid-refused-";
 /// What a refused field's `message` says to a person, as a sentence: the
 /// message a refusal carries for a program ("`12` is not a number between
 /// 1 and 10") with its marks for code taken out.
+///
+/// A message that already begins as a sentence, with a capital letter, is
+/// the author's own (`else "Use the format SKU-123456"`) and is shown as
+/// they wrote it.
 pub fn refused_field_sentence(message: &str) -> String {
     if message == "is required" || message.is_empty() {
         return "Fill this in.".to_string();
+    }
+    if message.starts_with(char::is_uppercase) {
+        return message.to_string();
     }
     let plain = message.replace('`', "\"");
     let mut letters = plain.chars();
@@ -492,6 +499,8 @@ mod tests {
         assert_eq!(refused_field_sentence("an empty value is not text of 1 to 80 characters"), "An empty value is not text of 1 to 80 characters.");
         assert_eq!(refused_field_sentence("is required"), "Fill this in.");
         assert_eq!(refused_field_sentence("Use the format SKU-123456."), "Use the format SKU-123456.");
+        // The author's own words are shown as they were written.
+        assert_eq!(refused_field_sentence("Use the format SKU-123456"), "Use the format SKU-123456");
     }
 
     #[test]

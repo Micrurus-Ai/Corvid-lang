@@ -88,12 +88,49 @@ pub fn has_calc_rules(ir: &corvid_ir::IrFile) -> bool {
 /// The decoders cannot run a calc, so they leave calc rules to this,
 /// and say so by decoding in the mode that names it. The first refused
 /// value is the error, as `RuleRefused` with the field and the message.
+pub fn hold_decoded(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, value: &Value) -> Result<(), InterpError> {
+    match hold_decoded_every(ir, runtime, value, "")?.into_iter().next() {
+        Some(first) => Err(first.error),
+        None => Ok(()),
+    }
+}
+
+/// A value a calc rule refused, and where it sits in what was sent.
+#[derive(Debug, Clone)]
+pub struct RuleRefusal {
+    /// The value's place in what was sent, named as the decoder names a
+    /// place (`lines[1].sku`), never by the type that declares the field.
+    pub path: String,
+    /// The refusal, as `RuleRefused`.
+    pub error: InterpError,
+}
+
+impl RuleRefusal {
+    /// This refusal as an entry of a refusal's `refused` list, in the one
+    /// shape every entry has: `path`, `message`, `found` and `rule`
+    /// (docs/proposals/one-answer-for-every-refused-value.md). `message`
+    /// is the author's own words when the rule has `else "..."`.
+    pub fn entry(&self) -> serde_json::Value {
+        let InterpErrorKind::RuleRefused { rule, message, value, .. } = &self.error.kind else {
+            return serde_json::json!({ "path": self.path, "message": self.error.kind.to_string(), "found": "", "rule": "" });
+        };
+        let message = message.clone().unwrap_or_else(|| format!("must satisfy `{rule}`"));
+        serde_json::json!({ "path": self.path, "message": message, "found": value, "rule": rule })
+    }
+}
+
+/// Every value inside `value` that a calc rule refuses, in the order the
+/// value is read, each at its path under `root`. At most
+/// [`corvid_public_json::MOST_REFUSED`] are reported: past that the
+/// check stops, so a hostile value cannot make it run rules without end.
+/// An `Err` is a rule that could not be run, which is the server's
+/// failure and not the sender's.
 ///
 /// It blocks, on a thread of its own, so it may be called from where
 /// the decoders are called: inside an async runtime or outside one.
-pub fn hold_decoded(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, value: &Value) -> Result<(), InterpError> {
+pub fn hold_decoded_every(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, value: &Value, root: &str) -> Result<Vec<RuleRefusal>, InterpError> {
     if !has_calc_rules(ir) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let cannot_start = |why: String| InterpError::new(InterpErrorKind::Other(format!("the rules of a decoded value could not be checked: {why}")), Span::new(0, 0));
     std::thread::scope(|scope| {
@@ -101,7 +138,9 @@ pub fn hold_decoded(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, v
             let executor = tokio::runtime::Builder::new_current_thread().build().map_err(|e| e.to_string())?;
             Ok::<_, String>(executor.block_on(async {
                 let mut interp = Interpreter::new(ir, runtime);
-                interp.hold_rules_within(value).await
+                let mut path = root.to_string();
+                let mut refused = Vec::new();
+                interp.hold_rules_within(value, &mut path, &mut refused).await.map(|()| refused)
             }))
         });
         match check.map(|thread| thread.join()) {
@@ -114,10 +153,18 @@ pub fn hold_decoded(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, v
 }
 
 impl<'ir> Interpreter<'ir> {
-    /// Run every calc rule inside `value`, outermost first.
-    fn hold_rules_within<'a>(&'a mut self, value: &'a Value) -> futures::future::BoxFuture<'a, Result<(), InterpError>> {
+    /// Run every calc rule inside `value`, outermost first, adding each
+    /// value a rule refuses to `refused` at its place. `path` is where
+    /// `value` sits, named as the decoder names it
+    /// ([`corvid_public_json::push_path_key`]); it is left as it was found.
+    fn hold_rules_within<'a>(&'a mut self, value: &'a Value, path: &'a mut String, refused: &'a mut Vec<RuleRefusal>) -> futures::future::BoxFuture<'a, Result<(), InterpError>> {
+        use corvid_public_json::{push_path_key, MOST_REFUSED};
         Box::pin(async move {
+            if refused.len() >= MOST_REFUSED {
+                return Ok(());
+            }
             let span = Span::new(0, 0);
+            let mark = path.len();
             // A value of a type this program does not know cannot be shown
             // to hold its rules, and is refused: never passed unchecked.
             let unknown = |what: &str| InterpError::new(InterpErrorKind::Other(format!("the rules of a decoded `{what}` could not be checked: its type is not in this program")), span);
@@ -126,40 +173,67 @@ impl<'ir> Interpreter<'ir> {
                     let declared = self.types_by_id.get(&record.type_id()).copied().ok_or_else(|| unknown(record.type_name()))?;
                     for field in &declared.fields {
                         let Some(inner) = record.get_field(&field.name) else { continue };
+                        push_path_key(path, field.key());
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
-                            self.hold_field(&declared.name, field, &inner, span).await?;
+                            let held = self.hold_field(&declared.name, field, &inner, span).await;
+                            hold_one(held, path, refused)?;
                         }
-                        self.hold_rules_within(&inner).await?;
+                        self.hold_rules_within(&inner, path, refused).await?;
+                        path.truncate(mark);
                     }
                 }
                 Value::Enum(variant) => {
                     let declared = self.types_by_id.get(&variant.type_id()).copied().ok_or_else(|| unknown(variant.type_name()))?;
                     let shape = declared.variants.iter().find(|shape| shape.name == variant.variant_name()).ok_or_else(|| unknown(variant.variant_name()))?;
-                    for (field, inner) in shape.fields.iter().zip(variant.fields_cloned()) {
+                    push_path_key(path, "fields");
+                    let fields_mark = path.len();
+                    for (position, (field, inner)) in shape.fields.iter().zip(variant.fields_cloned()).enumerate() {
+                        path.push_str(&format!("[{position}]"));
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
-                            self.hold_field(&shape.name, field, &inner, span).await?;
+                            let held = self.hold_field(&shape.name, field, &inner, span).await;
+                            hold_one(held, path, refused)?;
                         }
-                        self.hold_rules_within(&inner).await?;
+                        self.hold_rules_within(&inner, path, refused).await?;
+                        path.truncate(fields_mark);
                     }
+                    path.truncate(mark);
                 }
                 Value::List(items) => {
-                    for item in items.iter_cloned() {
-                        self.hold_rules_within(&item).await?;
+                    for (index, item) in items.iter_cloned().into_iter().enumerate() {
+                        path.push_str(&format!("[{index}]"));
+                        self.hold_rules_within(&item, path, refused).await?;
+                        path.truncate(mark);
                     }
                 }
                 Value::Map(entries) => {
-                    for (key, entry) in entries.entries_cloned() {
-                        self.hold_rules_within(&key).await?;
-                        self.hold_rules_within(&entry).await?;
+                    // As the decoder reads a map: an object by its text keys,
+                    // or a list of `[key, value]` pairs.
+                    for (index, (key, entry)) in entries.entries_cloned().into_iter().enumerate() {
+                        if let Value::String(name) = &key {
+                            push_path_key(path, &name.to_string());
+                        } else {
+                            path.push_str(&format!("[{index}][0]"));
+                            self.hold_rules_within(&key, path, refused).await?;
+                            path.truncate(mark);
+                            path.push_str(&format!("[{index}][1]"));
+                        }
+                        self.hold_rules_within(&entry, path, refused).await?;
+                        path.truncate(mark);
                     }
                 }
-                Value::OptionSome(inner) | Value::ResultOk(inner) | Value::ResultErr(inner) => {
+                Value::OptionSome(inner) => {
                     let inner = inner.get();
-                    self.hold_rules_within(&inner).await?;
+                    self.hold_rules_within(&inner, path, refused).await?;
+                }
+                Value::ResultOk(inner) | Value::ResultErr(inner) => {
+                    push_path_key(path, if matches!(value, Value::ResultOk(_)) { "ok" } else { "err" });
+                    let inner = inner.get();
+                    self.hold_rules_within(&inner, path, refused).await?;
+                    path.truncate(mark);
                 }
                 Value::Grounded(grounded) => {
                     let inner = grounded.inner.get();
-                    self.hold_rules_within(&inner).await?;
+                    self.hold_rules_within(&inner, path, refused).await?;
                 }
                 // A scalar holds no record, so no rule.
                 _ => {}
@@ -169,35 +243,84 @@ impl<'ir> Interpreter<'ir> {
     }
 }
 
+/// Keep a rule's refusal of the value at `path`; any other failure (a
+/// rule that could not run) ends the check.
+fn hold_one(held: Result<(), InterpError>, path: &str, refused: &mut Vec<RuleRefusal>) -> Result<(), InterpError> {
+    match held {
+        Ok(()) => Ok(()),
+        Err(error) if matches!(error.kind, InterpErrorKind::RuleRefused { .. }) => {
+            refused.push(RuleRefusal { path: path.to_string(), error });
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// What a decoded value's rules refused: the first refusal, as it has
+/// always been reported, and every refusal with its place. A rule that
+/// could not be run is `first` alone, with `every` empty: it is the
+/// server's failure, and says nothing about what was sent.
+#[derive(Debug, Clone)]
+pub struct RulesRefused {
+    pub first: InterpError,
+    pub every: Vec<RuleRefusal>,
+}
+
+impl RulesRefused {
+    fn from_check(outcome: Result<Vec<RuleRefusal>, InterpError>) -> Result<(), Self> {
+        match outcome {
+            Ok(every) => match every.first() {
+                Some(first) => Err(Self { first: first.error.clone(), every }),
+                None => Ok(()),
+            },
+            Err(first) => Err(Self { first, every: Vec::new() }),
+        }
+    }
+
+    /// The `refused` list these refusals are, one entry each.
+    pub fn refused_json(&self) -> serde_json::Value {
+        serde_json::Value::Array(self.every.iter().map(RuleRefusal::entry).collect())
+    }
+}
+
+impl std::fmt::Display for RulesRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.first, f)
+    }
+}
+
 /// Decode a value and hold it to its calc rules, as one step. `decode`
 /// runs with the decoders leaving calc rules to this function, which
 /// runs them on what it returns before handing it on, so a value can
 /// never be decoded that way and then used unchecked.
 ///
-/// A decode error is `decode`'s own; a refused rule is the
-/// [`InterpError`], with the field and the author's message.
+/// A decode error is `decode`'s own; refused rules are [`RulesRefused`]:
+/// every value a rule refused, at its place in what was sent.
 pub fn decode_holding_rules<E>(
     ir: &corvid_ir::IrFile,
     runtime: &corvid_runtime::Runtime,
     decode: impl FnOnce() -> Result<Value, E>,
-) -> Result<Result<Value, E>, InterpError> {
+) -> Result<Result<Value, E>, RulesRefused> {
     let decoded = match corvid_public_json::leaving_calc_rules_to_the_caller(decode) {
         Ok(value) => value,
         Err(error) => return Ok(Err(error)),
     };
-    hold_decoded(ir, runtime, &decoded)?;
+    RulesRefused::from_check(hold_decoded_every(ir, runtime, &decoded, ""))?;
     Ok(Ok(decoded))
 }
 
 /// [`decode_holding_rules`] for a decode that gives several values at
-/// once, such as an action's inputs. `runtime` is the program's when the
+/// once, such as an action's inputs. `places` names where each value sits
+/// in what was sent: an action's parameter names, or nothing for one
+/// value that is the whole input. `runtime` is the program's when the
 /// caller has one; a rule only computes, so without one a plain runtime
 /// is made, and only when the program has a rule to run.
 pub fn decode_all_holding_rules<E>(
     ir: &corvid_ir::IrFile,
     runtime: Option<&corvid_runtime::Runtime>,
+    places: &[String],
     decode: impl FnOnce() -> Result<Vec<Value>, E>,
-) -> Result<Result<Vec<Value>, E>, InterpError> {
+) -> Result<Result<Vec<Value>, E>, RulesRefused> {
     let decoded = match corvid_public_json::leaving_calc_rules_to_the_caller(decode) {
         Ok(values) => values,
         Err(error) => return Ok(Err(error)),
@@ -211,9 +334,16 @@ pub fn decode_all_holding_rules<E>(
                 &plain
             }
         };
-        for value in &decoded {
-            hold_decoded(ir, runtime, value)?;
+        let mut every = Vec::new();
+        for (index, value) in decoded.iter().enumerate() {
+            let place = places.get(index).map_or("", String::as_str);
+            match hold_decoded_every(ir, runtime, value, place) {
+                Ok(refused) => every.extend(refused),
+                failed => return Err(RulesRefused::from_check(failed).expect_err("a rule that could not run")),
+            }
         }
+        every.truncate(corvid_public_json::MOST_REFUSED);
+        RulesRefused::from_check(Ok(every))?;
     }
     Ok(Ok(decoded))
 }
