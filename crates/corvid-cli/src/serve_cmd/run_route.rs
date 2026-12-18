@@ -122,10 +122,17 @@ pub(super) async fn run_route(
             let Ok(text) = std::str::from_utf8(&bytes) else {
                 return bad_request("invalid_form", "form body must be UTF-8");
             };
+            // A refused value is marked with the form that was posted, so
+            // a person's browser gets the form back holding what was typed
+            // (`browser_form::failures_as_pages`).
+            let refused_form = |mut answer: Response| {
+                answer.extensions_mut().insert(browser_form::RefusedRouteForm { record: ty.clone(), posted: bytes.clone() });
+                answer
+            };
             match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, "form")) {
                 Ok(Ok(value)) => Some(value),
-                Ok(Err(err)) => return (StatusCode::BAD_REQUEST, Json(err.body("invalid_form"))).into_response(),
-                Err(refused) => return refused,
+                Ok(Err(err)) => return refused_form((StatusCode::BAD_REQUEST, Json(err.body("invalid_form"))).into_response()),
+                Err(refused) => return refused_form(refused),
             }
         }
         Some(Type::Upload(_)) => {

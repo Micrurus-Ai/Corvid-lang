@@ -218,7 +218,38 @@ pub fn refused_action_form(
     label: &str,
     types: &Types<'_>,
 ) -> Option<String> {
-    let mut html = action_form_open(path);
+    refused_form(FormTarget::Action(path), fields, given, refused, label, types)
+}
+
+/// Where a form posts: an action at its path (`/actions/add_card`), or a
+/// route by its method and path (`POST /books`), as `form_for` names it.
+#[derive(Clone, Copy, Debug)]
+pub enum FormTarget<'a> {
+    Action(&'a str),
+    Route(&'a str),
+}
+
+impl FormTarget<'_> {
+    /// The form's opening tag, as `form_for` opens it for this target.
+    fn open(self) -> Option<String> {
+        match self {
+            FormTarget::Action(path) => Some(action_form_open(path)),
+            FormTarget::Route(target) => route_form_open(target).ok(),
+        }
+    }
+}
+
+/// [`refused_action_form`] for either target: an action's form or a
+/// route's, drawn again by the one loop that marks refused fields.
+pub fn refused_form(
+    target: FormTarget<'_>,
+    fields: &[FormField<'_>],
+    given: &HashMap<String, Vec<String>>,
+    refused: &[(String, String)],
+    label: &str,
+    types: &Types<'_>,
+) -> Option<String> {
+    let mut html = target.open()?;
     let first = fields.iter().find(|field| refused.iter().any(|(name, _)| name == field.name)).map(|field| field.name);
     for field in fields {
         // The text a person sent is held exactly as typed: a refused
