@@ -978,7 +978,7 @@ reproduces both and re-finds its own intents.
 **What is still narrower than it reads.** "Typed response" means JSON-decoded, not
 schema-validated: binding happens on raw JSON and type decoding occurs after the
 lifecycle returns, so a malformed submit response can create a provider job and
-fail later.
+fail later. Checking the response before binding it is planned.
 
 **What happens when things go wrong.** A provider's `Retry-After` can slow the
 declared cadence but never speed it past what the source declared. Transient poll

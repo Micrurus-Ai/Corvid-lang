@@ -957,7 +957,7 @@ agent capture(topic: String) -> ResumeToken<String>:
 Spec: [streaming](../../docs/internals/effect-spec/08-streaming.md)
 Tour: `corvid tour --topic stream-resume`
 Proof: [stream resume tests](../../crates/corvid-vm/src/tests/stream.rs)
-Resuming uses a local fallback. It cannot reopen the provider’s session or interrupt a live stream of tokens.
+Resuming reopens the prompt with the chunks already delivered as context. Continuing the original session depends on support from the provider.
 
 #### Declarative Fan-Out / Fan-In
 
@@ -1452,7 +1452,7 @@ connector github:
 Spec: [Protocol-Typed Connectors](../../docs/reference/inventions.md#protocol-typed-connectors)
 Tour: `corvid tour --topic connectors`
 Proof: [the connector modes](../../crates/corvid-driver/tests/connector_modes.rs) + [the request builder](../../crates/corvid-runtime/src/connectors.rs) + [status→error coherence](../../crates/corvid-types/src/checker/decl.rs)
-The runtime enforces the declared modes, credentials, network access, errors and retry rules. It cannot guarantee that the provider keeps its promises.
+The runtime enforces the declared modes, credentials, network access, errors and retry rules. Checks for changes in live replies and isolation of affected jobs are planned.
 
 #### Verified Provider Protocols
 
@@ -1494,7 +1494,7 @@ operation submit_shipment(order: String) -> Job dangerous uses http_write:
 Spec: [Verified Provider Protocols](../../docs/reference/inventions.md#verified-provider-protocols)
 Tour: `corvid tour --topic verified-provider-protocols`
 Proof: [the durable lifecycle](../../crates/corvid-driver/tests/protocol_lifecycle.rs) + [the transition engine](../../crates/corvid-runtime/src/protocol.rs) + [the simulator](../../crates/corvid-runtime/src/protocol_simulate.rs)
-Corvid checks the declared deadline and polling interval. It decodes the final result after the operation finishes, so an unexpected response can surface after the provider has accepted the job.
+Corvid checks the declared deadline and polling interval. It decodes the final result after the operation finishes, so an unexpected response can surface after the provider has accepted the job. Checking the reply before recording the job is planned.
 
 #### Typed Tables With Revision-Checked Writes
 

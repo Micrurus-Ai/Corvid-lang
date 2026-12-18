@@ -669,7 +669,8 @@ agent report(v: Verdict) -> String:
 ## Generics
 
 Corvid provides generic types such as `List`, `Option`, `Result`,
-`Stream` and `Grounded`. You cannot declare your own generic type yet.
+`Stream` and `Grounded`. Declaring your own generic types is planned for
+a later release.
 
 ```corvid-planned
 calc first<T>(xs: List<T>) -> Option<T>:

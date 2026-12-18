@@ -15,3 +15,10 @@ malformed reply can surface.
 All five task-name tests passed after the edits, including the examples
 from the report, links, code and ordinary words. I did not render the
 pages in a browser. This checks the source readers see in Markdown.
+
+Review caught a distinction that must survive removing the task name.
+The dependency list in a deployment is incomplete and a complete list
+is planned. The guarantee says both, and the readiness list records
+how to check completeness. I also kept the plans for generic types
+and response validation, and checked the stream wording against the
+resume test that supplies the chunks already delivered.

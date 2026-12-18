@@ -1348,7 +1348,7 @@ Building the same `corvid deploy package` input twice on the same host with two 
 - **class**: runtime_checked
 - **phase**: platform
 
-`corvid deploy package` emits an SPDX 2.3 JSON SBOM (`sbom.spdx.json`) naming the app's Corvid source (by SHA-256) and the Corvid runtime the image links against, with the relationship between them declared. The list does not include every indirect Rust dependency.
+`corvid deploy package` emits an SPDX 2.3 JSON SBOM (`sbom.spdx.json`) naming the app's Corvid source (by SHA-256) and the Corvid runtime the image links against, with the relationship between them declared. The list does not yet include every indirect Rust dependency. A complete list of direct and indirect Rust dependencies is planned.
 
 **Positive tests:**
 

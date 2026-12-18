@@ -2126,7 +2126,8 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              (`sbom.spdx.json`) naming the app's Corvid source (by \
              SHA-256) and the Corvid runtime the image links \
              against, with the relationship between them declared. \
-             The list does not include every indirect Rust dependency.",
+             The list does not yet include every indirect Rust dependency. \
+             A complete list of direct and indirect Rust dependencies is planned.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_is_structurally_valid_spdx_2_3",
