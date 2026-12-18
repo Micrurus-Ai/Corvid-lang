@@ -760,6 +760,9 @@ impl<'ir> Interpreter<'ir> {
                         *span,
                     )
                 })?;
+                if let Some(check) = &mut self.test_fallbacks {
+                    check.forget(*local_id);
+                }
 
                 if path.is_empty() {
                     // Plain `x = v` lowers to IrStmt::Let; reaching

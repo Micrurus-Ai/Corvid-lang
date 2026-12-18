@@ -19,3 +19,5 @@ There is no built version of a test assertion to compare with the runner.
 The full CLI suite passed 1,136 tests and the VM suite passed 333.
 The default runs skipped one Playwright check and two timing measurements.
 Corpus verification reported only the deliberate tier disagreement.
+
+**Review fix.** A compound assignment (`answer += "!"`) or a field set on the local now stops it carrying the fallback's answer, so a test that checks the changed value still gets the notice. The test `checking_a_different_value_does_not_hide_a_missing_recording` holds it; it failed before the fix.

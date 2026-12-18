@@ -249,6 +249,12 @@ fn checking_a_different_value_does_not_hide_a_missing_recording() {
     answer = label("Printer")
     assert answer.length() == 15
 "#, true), [NOTICE]);
+    // A value changed after the call is not the answer either.
+    assert_eq!(test_notices(r#"test the_answer_was_changed:
+    answer = label("Printer")
+    answer += "!"
+    assert answer == "not triaged yet!"
+"#, true), [NOTICE]);
     assert_eq!(test_notices(r#"eval score_the_model:
     assert label("Printer") == "not triaged yet"
 "#, true), [NOTICE]);

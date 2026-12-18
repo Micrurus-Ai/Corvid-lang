@@ -55,6 +55,13 @@ impl Fallbacks {
         }
     }
 
+    /// `local` now holds a value made from the answer (`answer += "!"`,
+    /// `answer.title = ...`), not the answer itself: checking it checks
+    /// something else, so the notice stays owed.
+    pub(super) fn forget(&mut self, local: LocalId) {
+        self.locals.remove(&local);
+    }
+
     pub(super) fn returning(&mut self, expr: &IrExpr) {
         self.returned = self.answer(expr);
     }
