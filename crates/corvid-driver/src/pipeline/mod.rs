@@ -88,6 +88,20 @@ pub(crate) fn syntax_errors_alone(diagnostics: &mut Vec<Diagnostic>, syntax_erro
     });
 }
 
+/// Drop the warnings that follow from a syntax error: those that lie in a
+/// declaration that holds one, or name it. `syntax_errors` are the lexer's
+/// and parser's errors. A line that did not parse is left out of its
+/// declaration, so a parameter read only on that line is reported as never
+/// used, and it is used. Warnings anywhere else are kept. The rule is the
+/// one [`syntax_errors_alone`] keeps for errors, from the same declarations.
+pub(crate) fn warnings_beside_syntax_errors(warnings: &mut Vec<Diagnostic>, syntax_errors: &[Diagnostic], source: &str) {
+    if syntax_errors.is_empty() || warnings.is_empty() {
+        return;
+    }
+    let broken = broken_declarations(source, syntax_errors.iter().map(|d| d.span.start));
+    warnings.retain(|warning| !broken.iter().any(|declaration| declaration.touches(warning)));
+}
+
 /// A top-level declaration that holds a syntax error: where its text is,
 /// and the name it declares, when it declares one.
 struct BrokenDeclaration {

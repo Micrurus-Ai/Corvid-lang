@@ -70,3 +70,93 @@ fn an_unrelated_mistake_is_shown_beside_a_syntax_error() {
     assert_eq!(codes, ["E0056", "E0301"], "{found:#?}");
     assert!(found[1].message.contains("missing_total"), "{found:#?}");
 }
+
+/// What a tester wrote on 2026-12-18: a column and a parameter named
+/// `tool`, a word the language keeps for itself.
+const A_COLUMN_AND_A_PARAMETER_NAMED_TOOL: &str = r#"database shed:
+    engine: sqlite
+    location: "shed.sqlite"
+
+table Loan:
+    key id: Int numbered
+    tool: String where not_blank
+    borrower: String where not_blank
+
+action lend(tool: String, borrower: String) -> Loan requires anyone:
+    return Loan.add(tool, borrower)
+
+calc label(loan: Loan, prefix: String) -> String:
+    return prefix + loan.tool
+
+agent first(loan: Loan) -> String:
+    return label(loan, "On loan: ")
+"#;
+
+/// A reserved word used as a name is one error at each place it is
+/// written, in words about that word, and nothing that follows from it:
+/// the declaration is read with the word as its name, so its other
+/// fields, its parameters and its uses are all still known.
+#[test]
+fn a_reserved_word_used_as_a_name_is_one_error_at_each_place() {
+    let result = compile(A_COLUMN_AND_A_PARAMETER_NAMED_TOOL);
+    let found = &result.diagnostics;
+    // The column, the parameter, the parameter's use, and the column's.
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0056"; 4], "{found:#?}");
+    for error in found {
+        assert_eq!(error.message, "`tool` is a word the language keeps for itself, so it cannot be a name here", "{found:#?}");
+        assert_eq!(
+            error.hint.as_deref(),
+            Some("use another name, such as `tool_name`: write `tool_name` here and wherever this name is used"),
+            "{found:#?}"
+        );
+        assert_eq!(&A_COLUMN_AND_A_PARAMETER_NAMED_TOOL[error.span.start..error.span.end], "tool");
+    }
+    // `label` reads both of its parameters, on the line that names the column.
+    assert!(result.warnings.is_empty(), "a parameter that is used is not called unused: {:#?}", result.warnings);
+}
+
+/// The same for another reserved word, as a field, a parameter and a
+/// local name.
+#[test]
+fn the_same_holds_for_propose_as_a_field_a_parameter_and_a_local() {
+    let source = "type Plan:\n    propose: String\n    owner: String\n\ncalc describe(propose: String, owner: String) -> String:\n    return owner\n\nagent shout(owner: String) -> String:\n    propose = describe(owner, \"!\")\n    return owner\n";
+    let result = compile(source);
+    let found = &result.diagnostics;
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0056"; 3], "{found:#?}");
+    for error in found {
+        assert_eq!(error.message, "`propose` is a word the language keeps for itself, so it cannot be a name here");
+        assert!(error.hint.as_deref().is_some_and(|hint| hint.contains("`propose_name`")), "{found:#?}");
+    }
+    // `describe` never reads its parameter `propose`. That is not reported
+    // while the declaration holds a syntax error: the name is about to change.
+    assert!(result.warnings.is_empty(), "{:#?}", result.warnings);
+}
+
+/// A mistake of its own, in a declaration the reserved word is not in, is
+/// still shown beside it, and so is an unused parameter there.
+#[test]
+fn a_reserved_name_hides_nothing_in_another_declaration() {
+    let source = format!(
+        "{A_COLUMN_AND_A_PARAMETER_NAMED_TOOL}\ncalc double(amount: Int, spare: Int) -> Int:\n    return amount + missing_total\n\nagent four() -> Int:\n    return double(2, 0)\n"
+    );
+    let result = compile(&source);
+    let found = &result.diagnostics;
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0056", "E0056", "E0056", "E0056", "E0301"], "{found:#?}");
+    assert!(found[4].message.contains("missing_total"), "{found:#?}");
+    let warned: Vec<&str> = result.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(warned, ["W0214"], "{:#?}", result.warnings);
+    assert!(result.warnings[0].message.contains("`spare`"), "{:#?}", result.warnings);
+}
+
+/// A line that does not parse is left out of its declaration, so a
+/// parameter read only on that line looked unused. No warning comes from a
+/// declaration that holds a syntax error; one in another declaration stays.
+#[test]
+fn no_unused_warning_comes_from_a_declaration_that_did_not_parse() {
+    let source = "calc sum(first: Int, second: Int) -> Int:\n    total = first + second +\n    return 1\n\ncalc other(amount: Int, spare: Int) -> Int:\n    return amount\n\nagent main() -> Int:\n    return sum(1, 2) + other(3, 4)\n";
+    let result = compile(source);
+    assert_eq!(result.diagnostics.len(), 1, "{:#?}", result.diagnostics);
+    let warned: Vec<&str> = result.warnings.iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(warned.len(), 1, "{warned:#?}");
+    assert!(warned[0].contains("`spare`"), "{warned:#?}");
+}

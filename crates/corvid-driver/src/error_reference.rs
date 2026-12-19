@@ -211,7 +211,8 @@ mod tests {
             (parse(P::UnexpectedIndent), "line this up with the previous statement, or end the line above with `:` to start a block"),
             (parse(P::ExpectedBlock), "indent the next line under the line ending in `:`"),
             (parse(P::EmptyBlock), "write `pass` on an indented line if this block should do nothing"),
-            (parse(P::UnexpectedToken { got: "`agent`".into(), expected: "a name".into() }), "write a name such as `reviewer` here"),
+            (parse(P::UnexpectedToken { got: "the number `7`".into(), expected: "a name".into() }), "write a name such as `reviewer` here"),
+            (parse(P::ReservedWordAsName { word: "tool" }), "use another name, such as `tool_name`: write `tool_name` here and wherever this name is used"),
         ] {
             assert_eq!(error.hint.as_deref(), Some(words), "{}", error.code);
             assert!(fixes::codes().contains(error.code));
