@@ -525,6 +525,29 @@ pub(super) fn lower_expr(
             }
             Ok(result)
         }
+        // The end of `filter`'s loop: its copy cut to what it kept
+        // (`list_transform_loop`). No program names it.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListTruncate, receiver, args }
+            if args.len() == 1 && crate::native_list_slice(&receiver.ty) =>
+        {
+            let Type::List(element) = &receiver.ty else { unreachable!() };
+            let (list, borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            let length = lower_expr(builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let info = runtime
+                .list_typeinfos
+                .get(element.as_ref())
+                .ok_or_else(|| CodegenError::cranelift("missing list typeinfo for a list cut to length", expr.span))?;
+            let data = module.declare_data_in_func(*info, builder.func);
+            let info = builder.ins().symbol_value(I64, data);
+            let truncate = module.declare_func_in_func(runtime.list_truncate, builder.func);
+            builder.ins().call(truncate, &[list, length, info]);
+            if !borrowed {
+                emit_release(builder, module, runtime, list);
+            }
+            Ok(builder.ins().iconst(I64, 0))
+        }
         IrExprKind::BuiltinMethod { kind: kind @ (corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast), receiver, .. } => {
             let Type::Option(element) = &expr.ty else { unreachable!() };
             if !is_native_option_type(&expr.ty) {

@@ -16,6 +16,7 @@ corvid_list* corvid_list_new(int64_t capacity, const struct corvid_typeinfo* inf
 void corvid_list_append(corvid_list* list, int64_t slot);
 corvid_list* corvid_list_concat(corvid_list* left, corvid_list* right, const struct corvid_typeinfo* info);
 corvid_list* corvid_list_slice(corvid_list* source, int64_t start, int64_t end, const struct corvid_typeinfo* info);
+void corvid_list_truncate(corvid_list* list, int64_t length, const struct corvid_typeinfo* info);
 void corvid_list_free_storage(void* payload);
 
 #endif
