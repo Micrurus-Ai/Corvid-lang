@@ -186,3 +186,43 @@ async fn a_row_keyed_by_two_columns_is_read_alike_on_both() {
     assert_eq!(answers[0], Ok("Odyssey r1 | Persuasion r1 | Emma r1 | none".to_string()), "the interpreter's answer");
     assert_eq!(answers[1], answers[0], "the built binary's answer is the interpreter's");
 }
+
+/// A table whose column is a record, and the record holds a calc rule. The
+/// check lets the column through, though no decoder runs a calc rule yet,
+/// so both engines stop every read of the row alike, for a value the rule
+/// accepts. Held until a stored row runs its rule, or the check refuses
+/// this column as it refuses a calc rule written on a column itself.
+fn parts(settings: &str) -> String {
+    format!(
+        "calc valid_sku(s: String) -> Bool:\n    return s.starts_with(\"SKU-\")\n\n\
+         type Part:\n    sku: String where valid_sku\n\n\
+         database shop:\n{settings}\n\n\
+         table Item in shop:\n    key id: Int\n    part: Part\n\n\
+         agent main() -> String:\n    stored = Item.insert(Item(1, Part(\"SKU-1\")))\n    return match Item.get(1):\n        Some(i) -> i.part.sku\n        None -> \"absent\"\n"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_record_column_with_a_calc_rule_fails_the_read_alike_on_both() {
+    let interpreter_db = TestDatabase::sqlite();
+    let source = parts(&interpreter_db.settings());
+    interpreter_db.create_tables(&source).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (ir, _) = program_at(dir.path(), &source);
+    let on_interpreter = interpreted(run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await);
+    interpreter_db.finish().await;
+
+    let native_db = TestDatabase::sqlite();
+    let source = parts(&native_db.settings());
+    native_db.create_tables(&source).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, path) = program_at(dir.path(), &source);
+    let on_native = built(&path);
+    native_db.finish().await;
+
+    let said = on_interpreter.expect_err("the interpreter stops the read");
+    let said = said.split_once("] ").map_or(said.as_str(), |(_, said)| said).to_string();
+    assert!(said.contains("which decoding cannot check yet"), "{said}");
+    let native = on_native.expect_err("the built binary stops the read");
+    assert_eq!(native.lines().next(), Some(format!("corvid: {said}").as_str()), "the interpreter said: {said}");
+}

@@ -585,10 +585,34 @@ fn stopped_unless_decoded(table: &DeclaredTable, call: &str, decoded: Result<i64
 }
 
 /// The sentence for a decode refused by a field's rule, or `None` for any
-/// other failure. The answer's path names the field: a row's column, or
-/// within a write's `ok` or a conflict's row.
+/// other failure, in the interpreter's words. The answer's path names the
+/// column: a row's own, or one within a write's `ok` or a conflict's row.
+/// A rule on the column itself breaks the row; a rule inside a column that
+/// holds a record or a list is the column's value failing to decode, said
+/// from that column, as the interpreter decodes each column on its own.
 fn stored_rule_broken(table: &DeclaredTable, err: &corvid_public_json::JsonDecodeError) -> Option<String> {
     let rule = err.rule.as_deref()?;
+    // Each key of the path with where it ends. What wraps a row (a list's
+    // positions, `value`, `variant`, a conflict's fields) is named by the
+    // answer's shape, so the first key that is a column is the row's.
+    let mut keys = Vec::new();
+    let mut start = 0;
+    for (at, c) in err.path.char_indices().chain(std::iter::once((err.path.len(), '.'))) {
+        if c == '.' || c == '[' {
+            if at > start && !err.path[start..at].ends_with(']') {
+                keys.push((&err.path[start..at], at));
+            }
+            start = at + 1;
+        }
+    }
+    if let Some(&(column, end)) = keys.iter().find(|(key, _)| table.columns.iter().any(|column| column == key)) {
+        let within = err.path[end..].trim_start_matches('.');
+        if !within.is_empty() {
+            let mut inside = err.clone();
+            inside.path = within.to_string();
+            return Some(format!("column `{column}` of table `{}`: {}", table.name, inside.message()));
+        }
+    }
     let field = err.path.rsplit('.').next().unwrap_or(&err.path);
     let field = field.split('[').next().unwrap_or(field);
     // A calc rule the decoder could not run: shown as the interpreter
@@ -818,6 +842,23 @@ mod tests {
         assert_eq!(changes[0].key, serde_json::json!(["978-3"]));
         assert_eq!((changes[1].kind, changes[1].after), (ChangeKind::Saved, 2));
         assert_eq!(changes[1].before.as_ref().map(|row| row["copies"].clone()), Some(serde_json::json!(1)));
+    }
+
+    /// A rule inside a column that holds a record is that column's value
+    /// failing to decode, said from the column as the interpreter says it,
+    /// wherever the row sits in the answer.
+    #[test]
+    fn a_rule_inside_a_column_is_named_from_that_column() {
+        let (_dir, table) = shelf();
+        let expected = corvid_public_json::calc_rule_expected("valid_sku");
+        for (path, within) in [("note.sku", "sku"), ("ok.note.sku", "sku"), ("[1].note.parts[0].sku", "parts[0].sku")] {
+            let refused = corvid_public_json::JsonDecodeError::new(path, expected.clone(), "\"SKU-1\"").by_rule("valid_sku");
+            assert_eq!(
+                stored_rule_broken(&table, &refused),
+                Some(format!("column `note` of table `Book`: at `{within}`: expected {expected}, found \"SKU-1\"")),
+                "{path}"
+            );
+        }
     }
 
     /// A stored row that breaks its rule stops with the interpreter's
