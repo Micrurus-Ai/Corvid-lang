@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use corvid_driver::Value;
 use corvid_ir::{IrRoutePolicy, IrType};
+use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
 use corvid_resolve::DefId;
 use corvid_types::action_input::{is_caller, whole_input_type, ACTIONS_PATH};
 use corvid_types::Type;
@@ -119,14 +120,25 @@ pub(crate) fn decode_json_input(
     types_by_id: &HashMap<DefId, &IrType>,
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, serde_json::Value> {
+    let sent = json_input_sent(endpoint);
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || json_input(endpoint, json, types_by_id)) {
         // An input that did not decode: the decoder's answer, its `refused`
         // list also naming each value a calc rule refuses.
         Ok(decoded) => decoded.map_err(|mut undecoded| {
-            undecoded.by_rules.add_to_answer(&mut undecoded.error);
-            undecoded.error
+            undecoded.by_rules.add_to_input(sent, &mut undecoded.error);
+            undecoded.error.to_json()
         }),
-        Err(refused) => Err(rule_refusal("invalid_input", &refused)),
+        Err(refused) => Err(rule_refusal(sent, &refused)),
+    }
+}
+
+/// How an action's JSON input is sent: one record that is the whole
+/// input, or one field per parameter.
+fn json_input_sent(endpoint: &ActionEndpoint) -> Sent {
+    if endpoint.whole_input.is_some() {
+        Sent::ActionJson
+    } else {
+        Sent::ActionParameter
     }
 }
 
@@ -149,10 +161,12 @@ pub(crate) struct Rules<'a> {
     pub(crate) runtime: Option<&'a corvid_runtime::Runtime>,
 }
 
-/// The refusal body for a value a calc rule refuses, under `error`: the
-/// field, the rule and its message for people. A route's body, form and
-/// query and an action's input are all answered from here, so a refused
-/// value reads the same wherever it arrived.
+/// The refusal body for a value a calc rule refuses in what was `sent`:
+/// the field, the rule and its message for people, under the code an
+/// input sent that way has when only such rules refuse ([`error_code`]).
+/// A rule that could not be run is said under the same code. A route's
+/// body, form and query and an action's input are all answered from
+/// here, so a refused value reads the same wherever it arrived.
 ///
 /// The detail is what was refused, without the error's place in the
 /// source: a value from a request has none, and "[0..0]" in front of the
@@ -163,34 +177,42 @@ pub(crate) struct Rules<'a> {
 /// it sits in what was sent, in the shape a value its type refused is
 /// listed in (docs/proposals/one-answer-for-every-refused-value.md), so a
 /// caller reads one shape whichever rule refused a value.
-pub(crate) fn rule_refusal(error: &str, refused: &corvid_vm::RulesRefused) -> serde_json::Value {
-    use corvid_public_json::calc_rule_answers::{rules_not_checked, rules_refused};
+pub(crate) fn rule_refusal(sent: Sent, refused: &corvid_vm::RulesRefused) -> serde_json::Value {
+    rule_refusal_under(error_code(sent, WhichRules::OnlyOwn), sent, refused)
+}
+
+/// [`rule_refusal`] under `error`, for the one answer whose code is not a
+/// refused input's: a route's rule that could not be run.
+pub(crate) fn rule_refusal_under(error: &str, sent: Sent, refused: &corvid_vm::RulesRefused) -> serde_json::Value {
+    use corvid_public_json::calc_rule_answers::{rules_not_checked, rules_refused_input};
     let every: Vec<_> = refused.every.iter().filter_map(corvid_vm::RuleRefusal::refused_by_rule).collect();
-    rules_refused(error, &every).unwrap_or_else(|| rules_not_checked(error, &refused.first.kind.to_string()))
+    match rules_refused_input(error, sent, &every) {
+        Some(input) => input.to_json(),
+        None => rules_not_checked(error, &refused.first.kind.to_string()),
+    }
 }
 
 fn json_input(
     endpoint: &ActionEndpoint,
     json: &serde_json::Value,
     types_by_id: &HashMap<DefId, &IrType>,
-) -> Result<Vec<Value>, serde_json::Value> {
+) -> Result<Vec<Value>, RefusedInput> {
     use corvid_public_json::action_input_refusals as refusals;
     if let Some(ty) = &endpoint.whole_input {
         return corvid_vm::decode_public_json_every_refusal(json, ty, types_by_id, UnknownFields::Reject)
             .map(|value| vec![value])
-            .map_err(|e| refusals::whole_input_refused_every(&e));
+            .map_err(|e| refusals::whole_input_refusal(&e));
     }
     let Some(object) = json.as_object() else {
-        return Err(refusals::not_an_object());
+        return Err(refusals::input_not_an_object());
     };
     if let Some(unknown) = object.keys().find(|key| !endpoint.params.iter().any(|(name, _)| name == *key)) {
-        return Err(refusals::unknown_parameter(&endpoint.name, unknown));
+        return Err(refusals::no_such_parameter(&endpoint.name, unknown));
     }
     // Every parameter is read, so every refused one is reported; the
     // answer's own keys describe the first, as before.
     let mut values = Vec::with_capacity(endpoint.params.len());
-    let mut first: Option<serde_json::Value> = None;
-    let mut refused: Vec<serde_json::Value> = Vec::new();
+    let mut refused: Vec<Refused> = Vec::new();
     for (name, ty) in &endpoint.params {
         let given = object.get(name).unwrap_or(&serde_json::Value::Null);
         // A value left to a calc rule is listed under this parameter, and
@@ -199,19 +221,13 @@ fn json_input(
         let decoded = corvid_public_json::passing_over_under(name, || corvid_vm::decode_public_json_every_refusal(given, ty, types_by_id, UnknownFields::Reject));
         match decoded {
             Ok(value) => values.push(value),
-            Err(e) => {
-                refused.extend(refusals::refused_under(name, &e));
-                first.get_or_insert_with(|| refusals::parameter_refused(name, e.to_json(), &e.message()));
-            }
+            Err(e) => refused.extend(refusals::parameter_refusals(name, &e)),
         }
     }
-    match first {
+    refused.truncate(corvid_public_json::MOST_REFUSED);
+    match RefusedInput::new(error_code(Sent::ActionParameter, WhichRules::BuiltIn), refused) {
         None => Ok(values),
-        Some(mut body) => {
-            refused.truncate(corvid_public_json::MOST_REFUSED);
-            body["refused"] = serde_json::Value::Array(refused);
-            Err(body)
-        }
+        Some(refused) => Err(refused),
     }
 }
 
@@ -222,7 +238,7 @@ pub(crate) enum TextInputRefusal {
     Unsupported(String),
     /// Fields that do not read as their types: the first's sentence and
     /// every refused field.
-    RefusedFields(crate::request_text::TextRefused),
+    RefusedFields(RefusedInput),
     /// A value a rule of the program's own refuses: the refusal's body,
     /// with the field, the rule and the author's message, as JSON input
     /// gets it. A form's page shows the message alone.
@@ -231,26 +247,27 @@ pub(crate) enum TextInputRefusal {
 
 /// The action's inputs from text values collected by name (form fields or
 /// command-line flags), by the request-text rule: the record's fields
-/// when it takes one record, otherwise one value per parameter. `source`
-/// names where the values came from in messages (`form`, `flag`).
+/// when it takes one record, otherwise one value per parameter. `sent`
+/// says where the values came from ([`Sent::ActionForm`], [`Sent::Flag`]),
+/// and messages name it by its word (`form`, `flag`).
 pub(crate) fn decode_text_input(
     endpoint: &ActionEndpoint,
     given: &HashMap<String, Vec<String>>,
     types_by_id: &HashMap<DefId, &IrType>,
-    source: &str,
+    sent: Sent,
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, TextInputRefusal> {
-    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || text_input(endpoint, given, types_by_id, source)) {
+    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || text_input(endpoint, given, types_by_id, sent)) {
         // Fields that did not read: each value a calc rule refuses is
-        // named among them.
+        // named among them, where the order the text is read puts it.
         Ok(decoded) => decoded.map_err(|undecoded| match undecoded.error {
             TextInputRefusal::RefusedFields(mut refused) => {
-                refused.also(&undecoded.by_rules);
+                undecoded.by_rules.add_to_input(sent, &mut refused);
                 TextInputRefusal::RefusedFields(refused)
             }
             other => other,
         }),
-        Err(refused) => Err(TextInputRefusal::RuleRefused(rule_refusal("invalid_form", &refused))),
+        Err(refused) => Err(TextInputRefusal::RuleRefused(rule_refusal(sent, &refused))),
     }
 }
 
@@ -258,10 +275,11 @@ fn text_input(
     endpoint: &ActionEndpoint,
     given: &HashMap<String, Vec<String>>,
     types_by_id: &HashMap<DefId, &IrType>,
-    source: &str,
+    sent: Sent,
 ) -> Result<Vec<Value>, TextInputRefusal> {
+    let source = sent.word();
     if let Some(ty) = &endpoint.whole_input {
-        return record_from_values(given, ty, types_by_id, source)
+        return record_from_values(given, ty, types_by_id, sent)
             .map(|value| vec![value])
             .map_err(TextInputRefusal::RefusedFields);
     }
@@ -279,13 +297,10 @@ fn text_input(
     for (name, ty) in &endpoint.params {
         match urlencoded_value(given, name, ty, types_by_id, source) {
             Ok(value) => values.push(value),
-            Err(sentence) => {
-                let entry = crate::request_text::field_refused(given, source, name, ty, &sentence, None);
-                refusals.add(sentence, entry);
-            }
+            Err(sentence) => refusals.add(crate::request_text::field_refused(given, sent, name, ty, &sentence, None)),
         }
     }
-    match refusals.into_refusal() {
+    match refusals.into_refusal(sent) {
         None => Ok(values),
         Some(refused) => Err(TextInputRefusal::RefusedFields(refused)),
     }

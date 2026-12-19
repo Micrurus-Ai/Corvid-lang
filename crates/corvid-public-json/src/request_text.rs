@@ -152,7 +152,7 @@ pub fn field_texts<'a>(
         }
     };
     Ok(match shape {
-        QueryFieldShape::One(_) => FieldTexts::One(once()?.ok_or_else(|| format!("missing {source} param `{name}`"))?),
+        QueryFieldShape::One(_) => FieldTexts::One(once()?.ok_or_else(|| crate::refused_input::missing_text_sentence(source, name))?),
         QueryFieldShape::Optional(_) => once()?.map_or(FieldTexts::Absent, FieldTexts::One),
         QueryFieldShape::Repeated(_) => FieldTexts::Many(given),
     })
@@ -188,12 +188,7 @@ pub fn decoded_text_refused(raw: Option<&str>, error: &crate::JsonDecodeError) -
 /// reads alike however the value was sent. `raw` is the text sent, when
 /// one was; `rule` what refused it (the field's rule, or its type).
 pub fn refused_text_entry(source: &str, name: &str, sentence: &str, raw: Option<&str>, rule: &str) -> J {
-    if sentence == format!("missing {source} param `{name}`") {
-        return json!({ "path": name, "message": "is required", "found": "nothing", "rule": rule });
-    }
-    let prefix = format!("{source} param `{name}`: ");
-    let message = sentence.strip_prefix(&prefix).unwrap_or(sentence);
-    json!({ "path": name, "message": message, "found": raw.unwrap_or("nothing"), "rule": rule })
+    crate::refused_input::entry_of(name, &crate::refused_input::text_refusal(source, name, sentence, raw, rule))
 }
 
 /// The `refused` entry for field `name` whose value a `where` rule refused,

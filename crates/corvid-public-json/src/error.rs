@@ -61,15 +61,12 @@ impl JsonDecodeError {
     }
 
     fn entry(&self) -> J {
-        let missing = self.found.starts_with("no value");
-        let message = if missing { "is required".to_string() } else { format!("must be {}", self.expected) };
-        let found = if missing { "nothing" } else { self.found.as_str() };
-        json!({
-            "path": self.path,
-            "message": message,
-            "found": found,
-            "rule": self.rule.clone().unwrap_or_else(|| self.expected.clone()),
-        })
+        crate::refused_input::entry_of(&self.path, &self.refused_by())
+    }
+
+    /// This refusal, the first this error carries, as what refused a value.
+    pub(crate) fn refused_by(&self) -> crate::refused_input::RefusedBy {
+        crate::refused_input::RefusedBy::Decoder { expected: self.expected.clone(), found: self.found.clone(), rule: self.rule.clone() }
     }
 
     /// A one-line message for people: ``at `tag`: expected String, found number``.

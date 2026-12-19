@@ -6,6 +6,7 @@
 
 use serde_json::{json, Value};
 
+use crate::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
 use crate::JsonDecodeError;
 
 /// The body that answers a request body not of its declared type, on every
@@ -13,25 +14,24 @@ use crate::JsonDecodeError;
 /// with `detail`, and every refused field in `refused`
 /// (docs/proposals/one-answer-for-every-refused-value.md).
 pub fn invalid_body(error: &JsonDecodeError) -> Value {
-    let mut body = error.to_json();
-    body["error"] = json!("invalid_body");
-    body["detail"] = json!(error.message());
-    body["refused"] = error.refused_json();
-    body
+    body_refused(error).to_json()
+}
+
+/// [`invalid_body`] as the refused input it is.
+pub fn body_refused(error: &JsonDecodeError) -> RefusedInput {
+    RefusedInput::from_decoder(error_code(Sent::Body, WhichRules::BuiltIn), Sent::Body, error)
 }
 
 /// `error`'s refusals, each path put under `parameter`: where the value
 /// sits in the input that was sent.
 pub fn refused_under(parameter: &str, error: &JsonDecodeError) -> Vec<Value> {
-    let Value::Array(entries) = error.refused_json() else { return Vec::new() };
-    entries
-        .into_iter()
-        .map(|mut entry| {
-            let joined = crate::path_under(parameter, entry["path"].as_str().unwrap_or(""));
-            entry["path"] = json!(joined);
-            entry
-        })
-        .collect()
+    parameter_refusals(parameter, error).iter().map(Refused::entry).collect()
+}
+
+/// [`refused_under`] as refused values: every value the decoder refused
+/// in `parameter`, one of an action's several.
+pub fn parameter_refusals(parameter: &str, error: &JsonDecodeError) -> Vec<Refused> {
+    Refused::every_from_decoder(Sent::ActionParameter, error).into_iter().map(|refused| refused.under(parameter)).collect()
 }
 
 /// The media types an action's input arrives in, for the `415` that
@@ -54,12 +54,22 @@ pub fn unsupported_media_type(detail: &str) -> Value {
 /// The input is not an object, where the action reads one field per
 /// parameter.
 pub fn not_an_object() -> Value {
-    json!({ "error": "invalid_input", "detail": "the input is a JSON object with one field per parameter" })
+    input_not_an_object().to_json()
+}
+
+/// [`not_an_object`] as the refused input it is.
+pub fn input_not_an_object() -> RefusedInput {
+    RefusedInput::whole(error_code(Sent::ActionParameter, WhichRules::BuiltIn), "the input is a JSON object with one field per parameter")
 }
 
 /// The input names a field that is no parameter of `action`.
 pub fn unknown_parameter(action: &str, field: &str) -> Value {
-    json!({ "error": "invalid_input", "detail": format!("`{field}` is not a parameter of `{action}`") })
+    no_such_parameter(action, field).to_json()
+}
+
+/// [`unknown_parameter`] as the refused input it is.
+pub fn no_such_parameter(action: &str, field: &str) -> RefusedInput {
+    RefusedInput::whole(error_code(Sent::ActionParameter, WhichRules::BuiltIn), format!("`{field}` is not a parameter of `{action}`"))
 }
 
 /// `refused`, the decoder's located refusal of parameter `name`, as the
@@ -81,9 +91,12 @@ pub fn whole_input_refused(mut refused: Value, message: &str) -> Value {
 
 /// [`whole_input_refused`] with every refused field in `refused`.
 pub fn whole_input_refused_every(error: &JsonDecodeError) -> Value {
-    let mut body = whole_input_refused(error.to_json(), &error.message());
-    body["refused"] = error.refused_json();
-    body
+    whole_input_refusal(error).to_json()
+}
+
+/// [`whole_input_refused_every`] as the refused input it is.
+pub fn whole_input_refusal(error: &JsonDecodeError) -> RefusedInput {
+    RefusedInput::from_decoder(error_code(Sent::ActionJson, WhichRules::BuiltIn), Sent::ActionJson, error)
 }
 
 /// The body of the `403` that answers a grant which does not cover

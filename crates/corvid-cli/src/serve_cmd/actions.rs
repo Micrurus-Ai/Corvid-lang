@@ -440,9 +440,9 @@ fn decode_input(
             // The CSRF field is the form's, not the action's input; no
             // action input may take its name.
             given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
-            decode_text_input(endpoint, &given, types_by_id, "form", rules).map_err(|refusal| match refusal {
+            decode_text_input(endpoint, &given, types_by_id, corvid_public_json::refused_input::Sent::ActionForm, rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
-                TextInputRefusal::RefusedFields(refused) => (StatusCode::BAD_REQUEST, Json(refused.body("invalid_form"))).into_response(),
+                TextInputRefusal::RefusedFields(refused) => (StatusCode::BAD_REQUEST, Json(refused.to_json())).into_response(),
                 TextInputRefusal::RuleRefused(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
             })
         }
