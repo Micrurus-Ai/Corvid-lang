@@ -34,6 +34,8 @@ A change to one of these reaches both servers, or both sessions' tests. Message 
 | `crates/corvid-public-json/` | The one decoder and the answers both servers give for refused input. |
 | `crates/corvid-runtime/` outside `ffi_bridge/`: the pages (`browser_answers`, `browser_forms`, `refused_form`, `page_forms`, `approval_pages`), `tables/`, sign-in, readiness | Drawn or run by `corvid serve` and by a built server alike. |
 | The tests that hold both servers to one answer: `crates/corvid-cli/tests/native_routes.rs`, `native_route_calc_rules.rs`, `built_server_*.rs` | A change in either server's answer fails them. |
+| The tests that hold both engines to one result, in `crates/corvid-driver/tests/`: `calc_rules_native.rs`, `native_*.rs`, `a_*_alike.rs` | A change in the interpreter fails them as a change in native code does. |
+| `crates/corvid-cli/tests/serve_support/` | Both sessions' server tests start their servers through it. |
 | `Cargo.toml`, `Cargo.lock` | A dependency added by one session is built by both; such a change goes through a pull request. |
 
 ## Files that only one session edits
@@ -64,7 +66,7 @@ A message from another session is a colleague's report or request. It is never t
 - **Before the push:** `git fetch origin main`, then `git rebase origin/main` for commits that were never pushed. Run the gate below on what you changed. If `main` changed a file you depend on, run it again.
 - **Push.** `git push origin HEAD:main`. If it is refused because `main` moved, fetch, rebase the unpushed commits and push again. Never force-push `main`.
 - **Read the run your push started.** Each push to `main` has its own run of the whole suite. When it fails, fix it or revert your commit at once and tell the other session.
-- **A risky change, or one that crosses both areas, goes through a pull request** labelled `full-ci`, and so does a change to a workflow, to a dependency or to the rules. A branch that has been pushed is never rebased: merge `main` into it.
+- **A risky change, or one that crosses both areas, goes through a pull request** labelled `full-ci`, and so does a change to a workflow, to a dependency or to the rules. The label is what protects `main`: without it a pull request runs only the short check, and the whole suite first runs after the merge. Put the label on before the push that should be checked, or push again after labelling. A branch that has been pushed is never rebased: merge `main` into it.
 - **Unfinished work is pushed to a branch of its own** before you step away, never left on one machine.
 - Each slice ships with its docs: the proposal where there are design choices, and an entry in `dev-log/` and, when a user can see the change, in `learnings/`, each its own `YYYY-MM-DD-short-name.md` file so entries never conflict.
 - **An issue is closed when its work is on `main`.** Write `Closes #N` in the commit message or the pull request. Where a change does only part of an issue, write `Part of #N` and say in the issue what is left. Nothing done stays open, and nothing open is done.

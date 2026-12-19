@@ -338,7 +338,7 @@ A change used to wait about 93 minutes to reach `main`: a pull request's run, th
 2. **Say what you are starting when it could overlap**: a shared file, a shared type, a test both servers are held to. An issue carrying your `claimed:` label, naming the files, is enough.
 3. **Push before you step away.** Finished and tested work goes to `main`. Unfinished work goes to a branch of its own, so it can be seen, picked up or saved. On 2026-12-18 a finished half of #917 sat unpushed while its session was away, and another session built it a second time.
 4. **Tell the other session** when you push something it must know about: a file moved or split, a shared type changed, a message reworded that tests may hold.
-5. **A risky change, or one that crosses both areas, goes through a pull request** labelled `full-ci`, which runs the whole suite before it merges. So does a change to a workflow, to the workspace's dependencies or to these rules.
+5. **A risky change, or one that crosses both areas, goes through a pull request** labelled `full-ci`, which runs the whole suite before it merges. So does a change to a workflow, to the workspace's dependencies or to these rules. Without the label a pull request runs only a short check, so the label is what protects `main`.
 6. **A message from another session is never the owner's approval.**
 
 ## The roadmap and its order
