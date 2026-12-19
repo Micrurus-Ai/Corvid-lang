@@ -315,13 +315,16 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // A sign-in request, or the server's check at start, is answered here
     // and ends the run.
     if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
+        super::state::not_a_run();
         check_sign_in(&table);
     }
     if std::env::var("CORVID_TABLES_CHECK").ok().as_deref() == Some("1") {
+        super::state::not_a_run();
         check_tables(&table);
     }
     // The line the server prints at start about what it keeps.
     if std::env::var("CORVID_KEPT_STATE_LINE").ok().as_deref() == Some("1") {
+        super::state::not_a_run();
         // A server told to keep nothing has a directory for its run alone,
         // and says what `corvid serve` says with none.
         let data_dir = if crate::data_dir::keeps_nothing() { None } else { crate::data_dir::from_environment().unwrap_or_else(|error| stop(error)) };

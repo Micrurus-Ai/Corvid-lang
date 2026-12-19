@@ -12,7 +12,7 @@
 //! than silently initialising on first access.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -280,6 +280,17 @@ fn install_library_declarations() {
     declare();
 }
 
+/// Set when this process answers a question its server asks of it (a
+/// check at start, a readiness probe) and runs no program code: such a
+/// process is not a run, and sends nothing to the declared collector.
+static NOT_A_RUN: AtomicBool = AtomicBool::new(false);
+
+/// Mark this process as one that answers its server's question and is not
+/// a run, so its end sends nothing to the collector.
+pub(super) fn not_a_run() {
+    NOT_A_RUN.store(true, Ordering::Release);
+}
+
 /// Drop the bridge state cleanly.
 #[no_mangle]
 pub extern "C" fn corvid_runtime_shutdown() {
@@ -297,7 +308,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
     // the runtime; let it finish before the runtime goes away.
     crate::tools::wait_for_host_tools();
     // The run is finished: send it to the declared collector (lineage L4).
-    if let Some(exporter) = super::tokio_handle::run_exporter() {
+    if let Some(exporter) = super::tokio_handle::run_exporter().filter(|_| !NOT_A_RUN.load(Ordering::Acquire)) {
         let tracer = bridge.corvid.tracer().clone();
         if tracer.is_enabled() {
             if let Err(reason) = exporter.export_run_from_exit(tracer.path()) {

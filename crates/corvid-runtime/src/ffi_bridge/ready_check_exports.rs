@@ -15,6 +15,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     if std::env::var(READY_CHECK_ENV).as_deref() != Ok("1") {
         return;
     }
+    super::state::not_a_run();
     match ready(table) {
         Ok(()) => std::process::exit(0),
         Err(why) => {

@@ -637,6 +637,49 @@ server board:
     assert!(body.contains("/cards"), "the exported run names its route: {body}");
 }
 
+#[test]
+fn a_built_servers_start_up_checks_and_readiness_probes_send_no_run_to_its_collector() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let traces = tempfile::tempdir().expect("traces");
+    let source = write_program(
+        dir.path(),
+        r#"
+type Card:
+    title: String
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+    export: otlp(env("CORVID_TEST_OTLP_NR5"))
+
+server board:
+    route POST "/cards" body Card -> json String:
+        return "added " + body.title
+"#,
+    );
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let (collector_port, received) = slow_collector(Duration::ZERO);
+    let runs = traces.path().join("runs");
+    let collector = format!("http://127.0.0.1:{collector_port}");
+    let (_server, addr) = start_built_with(dir.path(), &[("CORVID_TEST_TRACE_DIR", runs.as_os_str()), ("CORVID_TEST_OTLP_NR5", std::ffi::OsStr::new(&collector))]);
+
+    // A probe answers from the runner, as a check at start does; neither is
+    // a run of the program.
+    let probe = send(&addr, "GET", "/readyz", None, "");
+    assert_eq!(probe.status, 200, "{probe:?}");
+    let answer = send(&addr, "POST", "/cards", Some("application/json"), r#"{"title":"Ship it"}"#);
+    assert_eq!(answer.status, 200, "{answer:?}");
+
+    // The request's run sends its trace and its metrics; nothing else is
+    // sent.
+    let (_, body) = received.recv_timeout(Duration::from_secs(30)).expect("the request's run reaches the collector");
+    assert!(body.contains("/cards"), "the first thing the collector hears is the request's run: {body}");
+    while let Ok((line, body)) = received.recv_timeout(Duration::from_secs(3)) {
+        assert!(body.contains("/cards"), "the collector heard what was not the request's run: {line} {}", &body[..body.len().min(1500)]);
+    }
+}
+
 const DESK: &str = r#"identity users:
     provider google
     provisioning:
