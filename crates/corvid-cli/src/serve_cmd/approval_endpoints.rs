@@ -93,33 +93,9 @@ pub(super) async fn list_approvals(
     if !browser_form::accepts_page(&headers) {
         return answered(corvid_runtime::approval_decisions::list(&Serving(&state), &actor.tenant_id));
     }
-    match corvid_runtime::approval_decisions::waiting(&state.approval_queue, &actor.tenant_id) {
+    let auth = state.auth_context.as_ref().map(|ctx| &*ctx.auth);
+    match corvid_runtime::approval_pages::waiting_rows(&state.approval_queue, auth, &actor.id, &actor.tenant_id) {
         Ok(waiting) => {
-            let waiting: Vec<approvals_page::Waiting> = waiting
-                .into_iter()
-                .map(|(r, arguments)| approvals_page::Waiting {
-                    own: r.requester_actor_id == actor.id,
-                    asked_again: state.approval_queue.asked_again(&r.id).unwrap_or(0),
-                    id: r.id,
-                    action: r.action,
-                    arguments,
-                    // Who asked, by the name they signed in with: an id such
-                    // as `dev:ana` only when no name is known.
-                    requester: state
-                        .auth_context
-                        .as_ref()
-                        .and_then(|ctx| ctx.auth.get_actor(&r.requester_actor_id).ok().flatten())
-                        .map(|person| person.display_name)
-                        .filter(|name| !name.trim().is_empty())
-                        .unwrap_or(r.requester_actor_id),
-                    created_ms: r.created_ms,
-                    expires_ms: r.expires_ms,
-                    risk: r.risk_level,
-                    data: r.data_class,
-                    max_cost: r.max_cost_usd.to_string(),
-                    irreversible: r.irreversible,
-                })
-                .collect();
             let csrf = cookie_value(&headers, corvid_runtime::route_policy::CSRF_COOKIE);
             approvals_page::page(&waiting, &actor.display_name, csrf.as_deref(), epoch_ms())
         }
