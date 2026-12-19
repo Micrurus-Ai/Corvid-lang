@@ -386,7 +386,7 @@ A person whose button sent a request for approval is shown **Sent for approval**
 
 That JSON also says whether the request ran, in `ran`: `"yes"`, `"no"` or `"unknown"`. The status alone does not say it. A request that no longer reaches its `approve` when it is run on approval does its work and is closed as `denied`, because it did not need the approval, and a request whose server stopped while deciding it is closed as `denied` too. The first has `ran: "yes"`, and its page says it has run and need not be sent again; the second has `ran: "unknown"`, and its page says to check before sending it again.
 
-Not yet: the approver is not told that something is waiting; they open `/__approvals` to see it. A built server does not serve approvals yet.
+Not yet: the approver is not told that something is waiting; they open `/__approvals` to see it. A built server answers a program asking about approvals, as JSON, and does not draw these pages yet: a browser asking it for one is answered `501`.
 
 ## Adversarial coverage
 
