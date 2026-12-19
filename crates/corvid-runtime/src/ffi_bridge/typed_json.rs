@@ -198,6 +198,28 @@ pub(crate) unsafe fn each_calc_field(
     })
 }
 
+/// A value a failed decode passed over, read again as its field's type `ty`
+/// through the plan it was read with, and shown as a refusal shows it, a
+/// `Secret` redacted: what its calc rule is run on, and what a refusal of it
+/// says was found. `Err` is the decoder's message, when the value does not
+/// read again.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`];
+/// `ty` is reachable from the plan's root type.
+pub(crate) unsafe fn passed_over_value(json: &J, ty: &Type, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<(i64, String), String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let value = corvid_public_json::leaving_calc_rules_to_the_caller(|| corvid_public_json::decode(json, ty, &types_by_id, UnknownFields::Ignore, &mut builder))
+        .map_err(|error| error.message().to_string())?;
+    let mut shown = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None });
+    let found = corvid_public_json::encode(&value, ty, &types_by_id, &mut shown)
+        .map(|json| json.to_string())
+        .unwrap_or_else(|reason| format!("<a value that cannot be shown: {reason}>"));
+    Ok((value.bits, found))
+}
+
 /// A reader for a sentence a person reads: every value as [`NativeValues`]
 /// reads it, except a `Secret`, which is the redaction marker and is never
 /// opened, so no path from a secret's text reaches what it writes.
