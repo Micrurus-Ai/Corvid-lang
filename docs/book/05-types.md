@@ -577,12 +577,26 @@ and an action's input however it is called, by an assistant included. A
 refused value there is `400` naming the field, the rule and your
 message. A native build runs the rule where a value is built or a field
 assigned, and a built server runs it on what a route or an action
-receives. Until the next slices land: a native build refuses a program
-that reads such a type from a tool's or a model's answer or a job's
-argument (use `corvid run --target interp`); a value of such a
-type cannot be a tool's result, a model's reply, a `T.from_json` result
-or a table row; a parameter takes a range but not a calc; and the calc
-must be declared in the same module as the type.
+receives. Until the next slices land: a table's column takes a range, a
+length and `not_blank` but not a calc, because a table's row cannot run
+one yet, and `corvid check` refuses the column and says so. Put the
+rule on the record the form or the action takes, and make the row from
+it:
+
+```corvid-fragment
+type NewRecipe:
+    batch_cost: Decimal where money_amount else "Write a cost with at most two decimal places"
+
+table Recipe:
+    key id: Int numbered
+    batch_cost: Decimal
+```
+
+A value of a type with a calc rule cannot yet be a tool's result, a
+model's reply, a job's argument or a `T.from_json` result: no engine
+runs the rule there, so every such value is refused when the program
+runs, even one the rule accepts. A parameter takes a range but not a
+calc, and the calc must be declared in the same module as the type.
 
 ### Refined parameters
 

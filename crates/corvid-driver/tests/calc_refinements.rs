@@ -217,3 +217,38 @@ fn a_native_build_that_decodes_a_rule_is_not_refused() {
     let built = compile_to_ir(&format!("{SHOP}\nagent main(sku: String) -> String:\n    return Order(sku, 2).sku\n")).unwrap();
     assert_eq!(native_ability(&built), Ok(()));
 }
+
+const KITCHEN: &str = "
+calc money_amount(d: Decimal) -> Bool:
+    return d > 0 and d.scale() <= 2
+
+database kitchen:
+    engine: sqlite
+    location: \"kitchen.db\"
+";
+
+/// A table's row runs no rule of your own yet, on either engine: every
+/// row read back was refused, for a value the rule accepts. Until a row
+/// runs the rule, the check refuses the column and says where the rule
+/// goes; the built-in rules stay on a column, and a rule of your own
+/// stays on the record a form or an action takes.
+#[test]
+fn a_rule_of_your_own_on_a_tables_column_is_refused_at_the_column() {
+    let check = |declarations: &str| match compile_to_ir(&format!("{KITCHEN}\n{declarations}")) {
+        Ok(_) => Vec::new(),
+        Err(errors) => errors.into_iter().map(|e| format!("[{}] {}", e.code, e.message)).collect::<Vec<_>>(),
+    };
+    let found = check("table Recipe:\n    key id: Int numbered\n    batch_cost: Decimal where money_amount else \"Write a cost with at most two decimal places\"\n");
+    assert_eq!(
+        found,
+        ["[E0404] field `batch_cost` on `Recipe`: a table's row cannot run a rule of your own yet, so `where money_amount` cannot go on a column. \
+          Write the rule on the record a form or an action takes, `type NewRecipe:` with `batch_cost: Decimal where money_amount`, and make the row from it; \
+          a range, a length and `not_blank` work on a column"]
+    );
+    // The built-in rules on a column, and the rule on the record beside it.
+    let found = check(
+        "table Recipe:\n    key id: Int numbered\n    name: String where len_between(1, 80) and not_blank\n    servings: Int where between(1, 500)\n    batch_cost: Decimal\n\n\
+         type NewRecipe:\n    name: String where len_between(1, 80) and not_blank\n    batch_cost: Decimal where money_amount else \"Write a cost with at most two decimal places\"\n",
+    );
+    assert!(found.is_empty(), "{found:#?}");
+}

@@ -965,7 +965,15 @@ impl<'a> Checker<'a> {
         None
     }
 
-    fn check_field_refinements(&mut self, t: &corvid_ast::TypeDecl) {
+    /// Each refinement of `t` fits its field's type. `calc_rule_refused`
+    /// is asked about a field whose rule is a calc, for a declaration
+    /// that cannot hold one yet (a table's column): its answer is the
+    /// refusal, and `None` lets the rule be checked as a record's is.
+    fn check_field_refinements(
+        &mut self,
+        t: &corvid_ast::TypeDecl,
+        calc_rule_refused: impl Fn(&corvid_ast::Field, &corvid_ast::CalcRule) -> Option<String>,
+    ) {
         // A variant's payload fields take refinements as record fields do.
         for field in t.fields.iter().chain(t.variants.iter().flat_map(|v| v.fields.iter())) {
             let Some(refinement) = &field.refinement else {
@@ -973,7 +981,7 @@ impl<'a> Checker<'a> {
             };
             let field_type_name = self.refined_type_name(&field.ty);
             let message = match refinement.calc() {
-                Some(rule) => self.calc_rule_problem(rule, &field.ty, "field"),
+                Some(rule) => calc_rule_refused(field, rule).or_else(|| self.calc_rule_problem(rule, &field.ty, "field")),
                 None => refinement_problem(refinement, &field_type_name, "field"),
             };
             if let Some(message) = message {
@@ -1436,7 +1444,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Decl::Type(t) => {
-                    self.check_field_refinements(t);
+                    self.check_field_refinements(t, |_, _| None);
                     self.check_field_names(t);
                 }
                 Decl::Table(t) => {

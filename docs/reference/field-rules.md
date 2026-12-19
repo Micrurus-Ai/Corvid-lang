@@ -67,7 +67,20 @@ Without `else`, the message names the rule: "`NewItem.link` must satisfy
 ## Where a rule can be written
 
 - **A record's field**: every rule.
-- **A table's column**: written the same way.
+- **A table's column**: `between`, `len_between` and `not_blank`,
+  written the same way. A calc of your own on a column is refused for
+  now, and the message says so: a table's row cannot run one yet. Put
+  it on the record a form or an action takes, and make the row from
+  that record:
+
+  ```corvid-fragment
+  type NewRecipe:
+      batch_cost: Decimal where money_amount else "Write a cost with at most two decimal places"
+
+  table Recipe:
+      key id: Int numbered
+      batch_cost: Decimal
+  ```
 - **A parameter** of an agent, a tool or an action: `between`,
   `len_between` and `not_blank`. A calc of your own on a parameter is
   refused for now, and the message says so; put it on a record's field
@@ -97,12 +110,13 @@ posted comes back with each of those messages beside its field. The
   server (`corvid build --target=server`) runs it on a route's query,
   form and body and on an action's input, with the same sentence and
   the same answer as `corvid serve`.
-- A native build still refuses, by name, a program that reads a type
-  with a calc rule from a tool's or a model's answer or from a job's
-  argument; run such a program with `corvid run` or `corvid serve`.
-- `T.from_json` and a table's row run no calc rule yet, on the
-  interpreter or in a native build: every value of a field with a calc
-  rule is refused there, the same way on both.
+- A table's row runs no calc rule yet, on the interpreter or in a
+  native build, so `corvid check` refuses a calc of your own on a
+  column and says where to put it. The built-in rules work on a column.
+- `T.from_json`, a tool's answer, a model's answer and a job's argument
+  run no calc rule yet, on the interpreter or in a native build: every
+  value of a field with a calc rule is refused there when the program
+  runs, the same way on both, even a value the rule accepts.
 - A calc of your own is still being built place by place. The
   [types chapter](../book/05-types.md#a-calc-as-the-rule) lists where a
   value held by one cannot go yet. Where it cannot, the program is
