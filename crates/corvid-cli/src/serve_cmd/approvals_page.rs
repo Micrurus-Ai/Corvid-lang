@@ -104,7 +104,7 @@ pub(super) fn page(waiting: &[Waiting], reader: &str, csrf: Option<&str>, now_ms
         ));
     }
     let html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Approvals</title></head><body><main><h1>Approvals</h1><p>Signed in as {reader}.</p>{body}</main></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Approvals</title></head><body><main><h1>Approvals</h1><p>Signed in as {reader}.</p>{body}</main></body></html>",
         reader = escape(reader),
     );
     let mut html = html;
@@ -133,7 +133,7 @@ pub(super) async fn decision_page(answer: Response, decided: &str) -> Response {
         let mut answered = text("result");
         super::with_look(&mut answered);
         let mut html = format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><iframe sandbox title=\"What the request answered\" srcdoc=\"{page}\" style=\"border:1px solid rgba(128,128,128,.3);border-radius:12px;height:28rem;width:100%\"></iframe><p><a href=\"/__approvals\">Back to approvals</a></p></main></body></html>",
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><iframe sandbox title=\"What the request answered\" srcdoc=\"{page}\" style=\"border:1px solid rgba(128,128,128,.3);border-radius:12px;height:28rem;width:100%\"></iframe><p><a href=\"/__approvals\">Back to approvals</a></p></main></body></html>",
             h = escape(&heading),
             d = escape(&said),
             page = escape(&answered),
@@ -151,7 +151,7 @@ pub(super) async fn decision_page(answer: Response, decided: &str) -> Response {
         ("This was not decided".to_string(), said.unwrap_or_else(|| status.canonical_reason().unwrap_or("refused").to_string()))
     };
     let html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><p><a href=\"/__approvals\">Back to approvals</a></p></main></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><p><a href=\"/__approvals\">Back to approvals</a></p></main></body></html>",
         h = escape(&heading),
         d = escape(&detail),
     );
@@ -242,6 +242,10 @@ mod tests {
         assert_eq!(page.status(), StatusCode::OK);
         let html = text_of(page).await;
         assert!(html.contains("<h1>Approved</h1>") && html.contains("Ticket 7 refunded") && html.contains("href=\"/__approvals\""), "{html}");
+        // The server's own pages say they are English, for a screen reader.
+        assert!(html.starts_with("<!doctype html><html lang=\"en\">"), "{html}");
+        let list = text_of(super::page(&[waiting(false)], "mo", None, 1_000_000)).await;
+        assert!(list.starts_with("<!doctype html><html lang=\"en\">"), "{list}");
 
         // A request that answered a page is shown as that page, framed,
         // not as its markup in a paragraph.

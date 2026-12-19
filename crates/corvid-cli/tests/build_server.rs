@@ -398,10 +398,11 @@ fn build_server_emits_runnable_local_http_binary() {
     assert!(!invalid_config.status.success());
     let invalid_stderr = String::from_utf8_lossy(&invalid_config.stderr);
     assert!(
-        invalid_stderr.contains("CORVID_HANDLER_TIMEOUT_MS invalid"),
+        invalid_stderr.contains("`CORVID_HANDLER_TIMEOUT_MS` is not valid"),
         "{invalid_stderr}"
     );
-    assert!(invalid_stderr.contains("value redacted"), "{invalid_stderr}");
+    assert!(invalid_stderr.contains("its value is not shown"), "{invalid_stderr}");
+    assert!(!invalid_stderr.contains("Custom {"), "said in plain words: {invalid_stderr}");
     assert!(
         !invalid_stderr.contains("super-secret-invalid"),
         "{invalid_stderr}"

@@ -576,6 +576,9 @@ eval math_fail:
         assert!(!report.evals[1].passed());
         assert_eq!(report.exit_code(), 1);
         assert!(report.html_report_path.exists());
+        // The report is a page a person opens: it says it is English.
+        let page = std::fs::read_to_string(&report.html_report_path).expect("the report");
+        assert!(page.starts_with("<!doctype html><html lang=\"en\">"), "{page}");
         let rendered = render_eval_report(&report, None);
         assert!(rendered.contains("corvid eval"), "{rendered}");
         assert!(rendered.contains("HTML report:"), "{rendered}");

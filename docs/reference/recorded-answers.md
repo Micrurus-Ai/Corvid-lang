@@ -79,7 +79,7 @@ A recorded answer is still used first, so tests and a first run stay exact and f
 - The model is one Ollama has: `ollama:<name>`. A hosted model is not accepted on this line yet, because it would spend money on every new question; the program refuses to start and says so.
 - The line belongs beside `answers = "recorded"`. With `answers = "live"` every question already goes to the model, and the line is refused.
 - Corvid does not look for a model and use it. The name is written in the project's file.
-- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, answers from neither: it asks the model its own configuration names.
+- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, does not read `corvid.toml` or `CORVID_ANSWERS`: it asks the model its own configuration names, unless whoever starts it sets `CORVID_RECORDED_ANSWERS_DIR` to the `answers/` directory, as below.
 - If Ollama is not running, a question nobody recorded fails as a model that cannot be reached, and `try ... else` catches it like any other.
 
 `corvid new` asks this computer once whether Ollama is running. If it is, the new project's `corvid.toml` carries the line with the first model Ollama lists, and the command says so; if not, the line is there as a comment. The message for a question nobody recorded offers the line too, when a model is running. Finding a model only ever writes or shows a line: nothing is used that the project's file does not name.
@@ -110,6 +110,16 @@ When a fallback answers for a missing recording, the application prints the ques
 In a test, check the answer directly to show that you expect the fallback. For example, `assert label("Printer") == None` passes quietly when the fallback returns `None`. You can also save the answer in a local name and check it later. Checking one answer leaves the notice for any other call, even if both returned the same value. Evals and unchecked answers still get a short notice.
 
 Without a `try`, an unrecorded question stops the run, and under `corvid serve` the request fails with HTTP 500.
+
+## A built program or server
+
+`corvid run`, `corvid serve` and `corvid test` read `[models] answers` in `corvid.toml` and `CORVID_ANSWERS`. A program or server built with `corvid build` reads neither. It answers from recorded answers only when whoever starts it names the directory:
+
+```sh
+CORVID_RECORDED_ANSWERS_DIR=answers ./target/server/main_server
+```
+
+Each request is then answered from the recordings, as `corvid serve` answers it. Without the variable, a built program asks the model its own settings name (`CORVID_MODEL` and the provider's key). With neither, a prompt fails, and the message names both ways. The variable is never set for you: a shipped server answers from recordings only when its start says so.
 
 ## Changing answers while a server runs
 

@@ -363,6 +363,25 @@ pub(super) fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::cont
 /// people in, else 1 with the reason, so the server refuses to start rather
 /// than fail at the first sign-in.
 fn check_sign_in(table: &RouteTable) -> ! {
+    // Every setting signing in needs and lacks, each on its own line as
+    // `` `NAME` is not set: what it is ``, so the server names them all at
+    // once.
+    let env = |key: &str| std::env::var(key).ok();
+    let mut unset: Vec<(String, String)> = Vec::new();
+    if env("CORVID_SERVE_DATA_DIR").map_or(true, |dir| dir.trim().is_empty()) {
+        unset.push(("CORVID_SERVE_DATA_DIR".into(), "the directory signed-in sessions are kept in".into()));
+    }
+    if let Some(identity) = table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()) {
+        for provider in &identity.providers {
+            unset.extend(crate::sign_in::provider::missing_credentials(provider, &env));
+        }
+    }
+    if !unset.is_empty() {
+        for (name, what) in unset {
+            eprintln!("{}", crate::sign_in::provider::setting_not_set(&name, &what));
+        }
+        std::process::exit(1)
+    }
     match sign_in_context(table) {
         Ok(_) => std::process::exit(0),
         Err(reason) => {
