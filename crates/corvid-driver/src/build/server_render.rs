@@ -680,8 +680,8 @@ async fn healthz(State(state): State<AppState>, request: Request<axum::body::Bod
         "GET",
         request.uri().path(),
         200,
-        "application/json",
-        "{{\"status\":\"ok\"}}".to_string(),
+        "",
+        String::new(),
         request_id(),
         Instant::now(),
     )
@@ -693,8 +693,8 @@ async fn readyz(State(state): State<AppState>, request: Request<axum::body::Body
         "GET",
         request.uri().path(),
         200,
-        "application/json",
-        "{{\"ready\":true}}".to_string(),
+        "",
+        String::new(),
         request_id(),
         Instant::now(),
     )
@@ -1367,9 +1367,11 @@ fn refusal_status(code: Option<i32>) -> Option<u16> {{
     }}
 }}
 
-/// The public failure body: `{{"error": code, "detail": sentence}}`.
+/// The public failure body, `{{"detail": sentence, "error": code}}`, in
+/// the bytes `corvid serve` writes (`PublicFailure::body`, whose keys
+/// serde_json writes in sorted order).
 fn failure_body(error: &str, detail: &str) -> String {{
-    format!("{{{{\"error\":{{}},\"detail\":{{}}}}}}", json_string(error), json_string(detail))
+    format!("{{{{\"detail\":{{}},\"error\":{{}}}}}}", json_string(detail), json_string(error))
 }}
 
 /// The sign-in route `path` names, its provider, and the one method it
@@ -1562,15 +1564,9 @@ fn error_response(
     request_id: String,
     started: Instant,
 ) -> Response {{
-    // The public failure answer both Corvid servers give:
-    // `{{"error": code, "detail": sentence}}` (`corvid_driver::public_failure`).
+    // The public failure answer both Corvid servers give (`failure_body`).
     // The request id travels in the `x-corvid-request-id` header.
-    let body = format!(
-        "{{{{\"error\":{{}},\"detail\":{{}}}}}}",
-        json_string(kind),
-        json_string(message),
-    );
-    complete(state, method, route, status, "application/json", body, request_id, started)
+    complete(state, method, route, status, "application/json", failure_body(kind, message), request_id, started)
 }}
 
 fn complete(
@@ -1591,7 +1587,12 @@ fn complete(
     maybe_shutdown(&state);
     let mut response = (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), body).into_response();
     let headers = response.headers_mut();
-    headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_str(content_type).unwrap());
+    // An empty answer, as `corvid serve` gives `/healthz`, carries no type.
+    if content_type.is_empty() {{
+        headers.remove(axum::http::header::CONTENT_TYPE);
+    }} else {{
+        headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_str(content_type).unwrap());
+    }}
     headers.insert("x-corvid-request-id", HeaderValue::from_str(&request_id).unwrap());
     headers.insert(axum::http::header::CONNECTION, HeaderValue::from_static("close"));
     response
