@@ -1,5 +1,5 @@
 //! Translate RT-2 commit notifications into frames for one authorized query.
-use super::protocol::{Change, Delivery, Row};
+use super::protocol::Delivery;
 use super::shared::{QueryKey, SharedQueries, Step};
 use super::{Failure, Subscription};
 use crate::serve_cmd::ReplyEncoding;
@@ -7,7 +7,7 @@ use corvid_driver::{run_agent_reading_written_rows, run_ir_with_runtime, Runtime
 use corvid_ir::{for_each_expr, live_query, read_tables, IrAgent, IrExprKind, IrFile, IrRoute, IrTable, IrType, LiveQuery};
 use corvid_runtime::tables::{watched_tables, Watched};
 use corvid_runtime::tables::{
-    column_kind, live_changes, merge_rechecked, ColumnKind, LiveChange, LiveChangeKind,
+    column_kind, live_changes, merge_rechecked, ColumnKind, LiveChange,
     LiveMessage, LiveRow, OrderColumn, RowOrder, TableCommit, TableEngine, WrittenRows,
     MOST_ROWS_RECHECKED,
 };
@@ -91,37 +91,13 @@ pub(in crate::serve_cmd) async fn share_commits(
     Ok(())
 }
 
-fn wire_row(revision: i64, row: serde_json::Value) -> Result<Row, Failure> {
-    Ok(Row {
-        revision: revision.try_into().map_err(|_| Failure::Unavailable)?,
-        row,
-    })
-}
-
+/// The frame that carries a subscriber to `rows`, as the wire sends it.
 pub(super) fn snapshot(rows: &[LiveRow]) -> Result<Delivery, Failure> {
-    Ok(Delivery::Snapshot {
-        rows: rows
-            .iter()
-            .map(|r| wire_row(r.revision, r.row.clone()))
-            .collect::<Result<_, _>>()?,
-    })
+    corvid_runtime::tables::live_wire::snapshot(rows).ok_or(Failure::Unavailable)
 }
 
 fn change_frame(change: LiveChange) -> Result<Delivery, Failure> {
-    let row = wire_row(change.revision, change.row)?;
-    let index = change.index;
-    let change = match change.kind {
-        LiveChangeKind::Added => Change::Added {
-            row,
-            index: index.ok_or(Failure::Unavailable)?,
-        },
-        LiveChangeKind::Updated => Change::Updated {
-            row,
-            index: index.ok_or(Failure::Unavailable)?,
-        },
-        LiveChangeKind::Removed => Change::Removed { row },
-    };
-    Ok(Delivery::Change { change })
+    corvid_runtime::tables::live_wire::change_frame(change).ok_or(Failure::Unavailable)
 }
 
 /// Wait for a relevant commit. Lag requires a full replacement snapshot,
