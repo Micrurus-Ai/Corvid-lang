@@ -126,8 +126,10 @@ pub fn with_model_wiring(
 }
 
 /// The variable `corvid run` hands a native binary the project's recorded
-/// answers in (first run offline F3b). Only `corvid run` sets it, so a
-/// binary run on its own, or shipped, never answers from them.
+/// answers in (first run offline F3b). A built program or server run on
+/// its own answers from them only when whoever starts it sets this too;
+/// nothing sets it by default. The no-model message names it
+/// ([`crate::errors::RuntimeError::NoModelConfigured`]).
 pub const RECORDED_ANSWERS_DIR_ENV: &str = "CORVID_RECORDED_ANSWERS_DIR";
 
 /// The variable `corvid run` hands a native binary the model the project
@@ -194,6 +196,16 @@ mod tests {
         }
         assert!(!provider_for_model("ollama:llama3").unwrap().key_required);
         assert!(provider_for_model("recorded").is_none());
+    }
+
+    /// The no-model message names the variable a built program reads its
+    /// recorded answers from, since `CORVID_ANSWERS` and `corvid.toml` do not
+    /// reach one. The message lives in `corvid-runtime-core`, below this
+    /// crate, so the name is written there and held to this one here.
+    #[test]
+    fn the_no_model_message_names_how_a_built_program_reads_recorded_answers() {
+        let message = crate::errors::RuntimeError::NoModelConfigured.to_string();
+        assert!(message.contains(&format!("{RECORDED_ANSWERS_DIR_ENV} names that directory")), "{message}");
     }
 
     /// A missing key is named, with the provider, instead of "no adapter".
