@@ -12,7 +12,8 @@ impl<'a> Checker<'a> {
             .push(TypeError::new(TypeErrorKind::InvalidForm { message }, span));
     }
 
-    fn record_decl(&self, ty: &Type) -> Option<&corvid_ast::TypeDecl> {
+    /// The declaration of a record type, of this file or imported.
+    pub(super) fn record_decl(&self, ty: &Type) -> Option<&corvid_ast::TypeDecl> {
         match ty {
             Type::Struct(id) => self.types_by_id.get(id).copied(),
             Type::ImportedStruct(t) => self

@@ -209,6 +209,24 @@ fn no_input_of_a_form_can_take_the_form_numbers_name() {
     assert!(json.is_empty(), "a record read as JSON is not a form: {json:#?}");
 }
 
+/// The rule holds for an action whose input record is declared in another
+/// file: its form carries the same hidden fields.
+#[test]
+fn an_imported_input_record_cannot_take_a_name_of_the_forms_own() {
+    for reserved in ["corvid_csrf", "corvid_form"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kinds.cor"), format!("public type Tagged:\n    {reserved}: String\n")).unwrap();
+        let main = format!("import \"./kinds\" use Tagged\n\naction tag(t: Tagged) -> String requires anyone:\n    return t.{reserved}\n");
+        let path = dir.path().join("main.cor");
+        std::fs::write(&path, &main).unwrap();
+        let found: Vec<String> = match corvid_driver::compile_to_ir_with_config_at_path(&main, &path, None) {
+            Ok(_) => Vec::new(),
+            Err(errors) => errors.into_iter().map(|e| e.message).collect(),
+        };
+        assert!(found.iter().any(|e| e.contains(&format!("action `tag` has an input named `{reserved}`"))), "{reserved}: {found:#?}");
+    }
+}
+
 /// Forms take a field exactly when the server reads it from one form
 /// value (`text_parameters::query_field_shape`): a type of plain variants
 /// is a choice, and a shape the server reads but a form cannot show yet

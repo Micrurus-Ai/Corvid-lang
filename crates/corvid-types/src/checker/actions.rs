@@ -69,9 +69,18 @@ impl<'a> Checker<'a> {
                 .filter(|(_, ty, _)| !is_caller(ty))
                 .collect();
             let mut names: Vec<(String, corvid_ast::Span)> = inputs.iter().map(|(n, _, s)| (n.clone(), *s)).collect();
-            if let Some(crate::Type::Struct(id)) = whole_input_type(inputs.iter().map(|(_, ty, _)| ty)) {
-                if let Some(record) = self.types_by_id.get(id) {
-                    names = record.fields.iter().map(|f| (f.name.name.clone(), f.name.span)).collect();
+            if let Some(input) = whole_input_type(inputs.iter().map(|(_, ty, _)| ty)) {
+                // A record of this file is refused at its field. One of
+                // another file is refused at the parameter that takes it:
+                // the field's own place is in that file.
+                let parameter = inputs.iter().find(|(_, ty, _)| ty == input).map(|(_, _, span)| *span);
+                let imported = matches!(input, crate::Type::ImportedStruct(_));
+                if let Some(record) = self.record_decl(input) {
+                    names = record
+                        .fields
+                        .iter()
+                        .map(|f| (f.name.name.clone(), parameter.filter(|_| imported).unwrap_or(f.name.span)))
+                        .collect();
                 }
             }
             for (name, span) in names {
