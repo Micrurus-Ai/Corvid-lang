@@ -2,7 +2,7 @@
 //! analysis `corvid serve` and a built server's build both make, so the
 //! two watch the same tables (`docs/proposals/live-routes-in-a-built-server.md`).
 
-use crate::{for_each_expr, IrExprKind, IrFile, IrRoute, IrStmt, IrTable, IrTableFilter};
+use crate::{for_each_expr, IrAgent, IrExprKind, IrFile, IrRoute, IrStmt, IrTable, IrTableFilter};
 
 /// A live declaration's query: its table, and its `order_by` column and
 /// direction.
@@ -66,4 +66,21 @@ pub fn read_tables(ir: &IrFile, handler: &str) -> Vec<IrTable> {
         }
     });
     tables
+}
+
+/// Whether the handler's body reads its `actor` parameter. A query that
+/// does not returns the same rows to every caller.
+pub fn reads_actor(ir: &IrFile, agent: &IrAgent) -> bool {
+    let Some(actor) = agent.params.iter().find(|p| p.name == "actor") else {
+        return false;
+    };
+    let mut reads = false;
+    for_each_expr(ir, &mut |owner, expr| {
+        if owner == agent.name
+            && matches!(&expr.kind, IrExprKind::Local { local_id, .. } if *local_id == actor.local_id)
+        {
+            reads = true;
+        }
+    });
+    reads
 }

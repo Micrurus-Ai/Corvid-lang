@@ -7,7 +7,7 @@
 
 mod imports;
 mod live_query;
-pub use live_query::{live_query, read_tables, LiveQuery};
+pub use live_query::{live_query, read_tables, reads_actor, LiveQuery};
 pub use imports::imported_source_modules;
 pub mod lower;
 pub mod parallel_profile;

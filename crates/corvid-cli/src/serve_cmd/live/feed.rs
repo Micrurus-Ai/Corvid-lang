@@ -4,7 +4,7 @@ use super::shared::{QueryKey, SharedQueries, Step};
 use super::{Failure, Subscription};
 use crate::serve_cmd::ReplyEncoding;
 use corvid_driver::{run_agent_reading_written_rows, run_ir_with_runtime, Runtime, Value, WrittenKeys};
-use corvid_ir::{for_each_expr, live_query, read_tables, IrAgent, IrExprKind, IrFile, IrRoute, IrTable, IrType, LiveQuery};
+use corvid_ir::{live_query, read_tables, reads_actor, IrFile, IrRoute, IrTable, IrType, LiveQuery};
 use corvid_runtime::tables::{watched_tables, Watched, WrittenBatch};
 use corvid_runtime::tables::{
     column_kind, merge_rechecked, ColumnKind,
@@ -130,23 +130,6 @@ async fn wait_for_commit(
         }
         return Ok(Some(batch.finish()));
     }
-}
-
-/// Whether the handler's body reads its `actor` parameter. A query that
-/// does not returns the same rows to every caller.
-fn reads_actor(ir: &IrFile, agent: &IrAgent) -> bool {
-    let Some(actor) = agent.params.iter().find(|p| p.name == "actor") else {
-        return false;
-    };
-    let mut reads = false;
-    for_each_expr(ir, &mut |owner, expr| {
-        if owner == agent.name
-            && matches!(&expr.kind, IrExprKind::Local { local_id, .. } if *local_id == actor.local_id)
-        {
-            reads = true;
-        }
-    });
-    reads
 }
 
 /// A path argument or caller as text that is equal exactly when the values
