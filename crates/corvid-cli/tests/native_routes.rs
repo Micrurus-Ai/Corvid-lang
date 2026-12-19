@@ -835,10 +835,11 @@ fn a_built_server_with_signed_in_routes_refuses_to_start_without_its_session_sto
     let built = build_server(dir.path(), &source);
     assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let binary = dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
-    let out = Command::new(&binary).env("CORVID_PORT", "0").env("CORVID_CSRF_SECRET", "secret").env_remove("CORVID_SERVE_DATA_DIR").output().expect("run the built server");
+    let out = Command::new(&binary).env("CORVID_PORT", "0").env("CORVID_CSRF_SECRET", "secret").env_remove("CORVID_SERVE_DATA_DIR").env_remove("CORVID_SERVE_STATE").output().expect("run the built server");
     assert!(!out.status.success(), "the server must not start");
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("CORVID_SERVE_DATA_DIR") && said.contains("session store"), "{said}");
+    // Where sessions are kept is the operator's choice, and both are named.
+    assert!(said.contains("`CORVID_SERVE_DATA_DIR` is not set") && said.contains("`CORVID_SERVE_STATE=memory`"), "{said}");
 }
 
 /// A request's status, its `Location`, its `Set-Cookie`s and its body.
@@ -965,6 +966,7 @@ fn a_built_server_names_every_missing_setting_at_once() {
         .env("CORVID_PORT", "0")
         .env("CORVID_MAX_REQUESTS", "a-secret-looking-value")
         .env_remove("CORVID_SERVE_DATA_DIR")
+        .env_remove("CORVID_SERVE_STATE")
         .env_remove("CORVID_CSRF_SECRET")
         .env_remove("CORVID_OAUTH_GOOGLE_CLIENT_ID")
         .env_remove("CORVID_OAUTH_GOOGLE_CLIENT_SECRET")
@@ -972,9 +974,12 @@ fn a_built_server_names_every_missing_setting_at_once() {
         .expect("run the built server");
     assert!(!out.status.success(), "the server must not start");
     let said = String::from_utf8_lossy(&out.stderr);
-    for name in ["CORVID_SERVE_DATA_DIR", "CORVID_CSRF_SECRET", "CORVID_OAUTH_GOOGLE_CLIENT_ID", "CORVID_OAUTH_GOOGLE_CLIENT_SECRET"] {
+    for name in ["CORVID_SERVE_DATA_DIR", "CORVID_OAUTH_GOOGLE_CLIENT_ID", "CORVID_OAUTH_GOOGLE_CLIENT_SECRET"] {
         assert_eq!(said.matches(&format!("`{name}` is not set")).count(), 1, "{name} named once: {said}");
     }
+    // The CSRF secret is the one kept in the data directory when it is not
+    // set, as under `corvid serve`, so it is not asked for.
+    assert!(!said.contains("`CORVID_CSRF_SECRET` is not set"), "{said}");
     assert!(said.contains("`CORVID_MAX_REQUESTS` is not valid"), "{said}");
     assert!(!said.contains("a-secret-looking-value"), "a value is never shown: {said}");
     assert!(!said.contains("Custom {") && !said.contains("kind:"), "said in plain words: {said}");
