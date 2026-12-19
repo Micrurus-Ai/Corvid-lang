@@ -27,7 +27,8 @@ pub(crate) fn source_runtime(path: &Path, answers: Option<Arc<RecordedAnswers>>)
         .approver(Arc::new(UndeclaredCheckApprover))
         .tracer(Tracer::open(&trace_dir, corvid_driver::fresh_run_id()));
     let builder = corvid_driver::apply_project_policies(builder, path)?;
-    // A check that takes a fallback for an unrecorded prompt often means
-    // to, so it is told in one line (readiness 154).
-    Ok(apply_model_wiring(builder, answers).build().with_brief_fallback_notices())
+    // A test that takes a fallback for an unrecorded prompt often means
+    // to, so one that checks the answer is told nothing; any other is
+    // told the question and the line to paste.
+    Ok(apply_model_wiring(builder, answers).build().with_fallback_notices_held_for_tests())
 }

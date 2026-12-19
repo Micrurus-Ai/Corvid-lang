@@ -1,6 +1,9 @@
 //! Test reporting only. A missing recording belongs to one evaluation,
-//! even if several calls return the same answer. Keep its notice through
-//! direct returns and local bindings until the test checks that answer.
+//! even if several calls return the same answer. Keep its notice with the
+//! fallback's answer, and with what only computing makes from it (a
+//! `Some(...)` around it, a `match` on it, a calc called with it), until
+//! the test checks that value. A notice nothing settles is said in full:
+//! the question asked and the line to paste.
 
 use super::{IrExpr, IrExprKind, LocalId, Span};
 use std::collections::HashMap;
@@ -8,16 +11,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub(super) struct Notice {
-    prompt: String,
+    /// What the recorded answers said when they had none: the question
+    /// asked and the line to paste.
+    message: String,
     expected: AtomicBool,
 }
 
 // The last copy can disappear on an early error, an overwrite or at the
 // end of a test. All three must announce an unchecked answer exactly once.
+// Outside a test nothing keeps a copy, so the notice is said at once.
 impl Drop for Notice {
     fn drop(&mut self) {
         if !self.expected.load(Ordering::Relaxed) {
-            eprintln!("corvid: prompt `{}` has no recorded answer, so its `try ... else` fallback answered", self.prompt);
+            eprintln!("corvid: answered by a `try ... else` fallback: {}", self.message);
         }
     }
 }
@@ -40,6 +46,12 @@ impl Fallbacks {
                 .as_ref()
                 .filter(|(span, _)| *span == expr.span)
                 .map(|(_, notice)| notice.clone()),
+            // The answer wrapped, or chosen between by its shape: still a
+            // value the fallback decided. An arm that takes another
+            // fallback loses a scrutinee that was a call (`last` moves
+            // on), and that notice is said.
+            IrExprKind::OptionSome { inner } | IrExprKind::ResultOk { inner } | IrExprKind::ResultErr { inner } => self.answer(inner),
+            IrExprKind::Match { scrutinee, .. } => self.answer(scrutinee),
             _ => None,
         }
     }
@@ -70,6 +82,13 @@ impl Fallbacks {
         self.last = child.returned.take().map(|notice| (span, notice));
     }
 
+    /// The call at `span` was a calc given a fallback's answer. A calc
+    /// only computes, so what it returns is decided by that answer:
+    /// checking it settles the notice, as checking the answer does.
+    pub(super) fn computed_from(&mut self, span: Span, notice: Arc<Notice>) {
+        self.last = Some((span, notice));
+    }
+
     pub(super) fn begin_try(&mut self) {
         self.last = None;
     }
@@ -80,9 +99,9 @@ impl Fallbacks {
 }
 
 impl Notice {
-    pub(super) fn new(prompt: &str) -> Self {
+    pub(super) fn new(message: &str) -> Self {
         Self {
-            prompt: prompt.into(),
+            message: message.into(),
             expected: AtomicBool::new(false),
         }
     }

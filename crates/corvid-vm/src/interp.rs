@@ -1871,11 +1871,15 @@ impl<'ir> Interpreter<'ir> {
                     match fallback {
                         Some(fallback) => {
                             let notice = match &err.kind {
-                                InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { prompt, message }) => {
-                                    if self.runtime.brief_fallback_notices() {
-                                        Some(test_fallbacks::Notice::new(prompt))
+                                // The notice says itself when its last
+                                // copy goes: at once here, or, in a
+                                // test, unless the test checks the answer.
+                                InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { message, .. }) => {
+                                    let notice = test_fallbacks::Notice::new(message);
+                                    if self.test_fallbacks.is_some() {
+                                        Some(notice)
                                     } else {
-                                        eprintln!("corvid: answered by a `try ... else` fallback: {message}");
+                                        drop(notice);
                                         None
                                     }
                                 }
@@ -2142,10 +2146,17 @@ impl<'ir> Interpreter<'ir> {
     ) -> Result<ExprFlow, InterpError> {
         // Evaluate args eagerly (left to right) before any external call.
         let mut arg_values = Vec::with_capacity(args.len());
+        // In a test: the fallback's answer among a calc's arguments. One
+        // is kept; a second fallback's notice is still said.
+        let mut fallback_answer = None;
+        let computes_only = matches!(kind, IrCallKind::Agent { def_id } if self.agents_by_id.get(def_id).is_some_and(|agent| agent.pure_fn));
         for a in args {
             match self.eval_expr(a).await?.into_value() {
                 Ok(v) => arg_values.push(v),
                 Err(v) => return Ok(ExprFlow::Propagate(v)),
+            }
+            if computes_only && fallback_answer.is_none() {
+                fallback_answer = self.test_fallbacks.as_ref().and_then(|check| check.answer(a));
             }
         }
 
@@ -2161,6 +2172,9 @@ impl<'ir> Interpreter<'ir> {
             if outside && error.call.is_none() && error.is_outage() {
                 error.call = Some(callee_name.to_string());
             }
+        }
+        if let (Ok(ExprFlow::Value(_)), Some(check), Some(notice)) = (&result, &mut self.test_fallbacks, fallback_answer) {
+            check.computed_from(span, notice);
         }
         result
     }
