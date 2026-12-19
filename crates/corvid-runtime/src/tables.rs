@@ -34,6 +34,8 @@ pub mod live_wire;
 pub use live_watch::{watched_tables, Watched, WrittenBatch};
 mod test_databases;
 mod live_order;
+mod live_recheck;
+pub use live_recheck::written_keys_filter;
 pub mod exact_columns;
 mod indexes;
 mod migration;

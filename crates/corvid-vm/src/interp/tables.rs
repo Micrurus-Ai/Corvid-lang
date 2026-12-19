@@ -439,39 +439,16 @@ impl<'ir> Interpreter<'ir> {
     /// each a [`corvid_runtime::tables::LiveRow::key`] text: the JSON array
     /// of the key fields' public JSON values, the form `live_key` writes.
     fn written_keys_filter(&self, record: &IrType, table: &IrTable, keys: &[String]) -> Result<TableFilter, String> {
-        let mut any: Option<TableFilter> = None;
-        for key in keys {
-            let parts = match serde_json::from_str::<serde_json::Value>(key) {
-                Ok(serde_json::Value::Array(parts)) if parts.len() == table.keys.len() => parts,
-                _ => return Err(format!("`{key}` is not a key of table `{}`", table.name)),
-            };
-            let mut all: Option<TableFilter> = None;
-            for (name, part) in table.keys.iter().zip(parts) {
-                let ty = &record
-                    .fields
-                    .iter()
-                    .find(|f| f.name == *name)
-                    .ok_or_else(|| format!("table `{}` has no key field `{name}`", table.name))?
-                    .ty;
-                let value = decode_public_json(&part, ty, &self.types_by_id, UnknownFields::Reject)
-                    .map_err(|e| e.message())?;
-                let test = TableFilter::Compare {
-                    column: name.clone(),
-                    op: corvid_types::table_ops::QueryCompare::Eq,
-                    value: self.to_column(&value, ty)?,
-                };
-                all = Some(match all {
-                    Some(left) => TableFilter::And(Box::new(left), Box::new(test)),
-                    None => test,
-                });
-            }
-            let all = all.unwrap_or(TableFilter::Const(true));
-            any = Some(match any {
-                Some(left) => TableFilter::Or(Box::new(left), Box::new(all)),
-                None => all,
-            });
-        }
-        Ok(any.unwrap_or(TableFilter::Const(false)))
+        corvid_runtime::tables::written_keys_filter(&table.name, &table.keys, keys, |name, part| {
+            let ty = &record
+                .fields
+                .iter()
+                .find(|f| f.name == name)
+                .ok_or_else(|| format!("table `{}` has no key field `{name}`", table.name))?
+                .ty;
+            let value = decode_public_json(part, ty, &self.types_by_id, UnknownFields::Reject).map_err(|e| e.message())?;
+            self.to_column(&value, ty)
+        })
     }
 
     /// A lowered condition with its values converted to column values,
