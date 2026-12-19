@@ -66,11 +66,22 @@ fn a_refused_value_is_described_in_words() {
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["detail"], "form param `customer`: an empty value is not text of 1 to 80 characters", "{refused}");
 
-    // A browser is shown the same words on the failure page.
+    // A browser is shown the same words, as a sentence beside the field,
+    // on the form brought back holding what was typed.
     let browser = [("Accept".to_string(), "text/html".to_string())];
     let (status, _, page) = form("customer=&priority=2", &browser);
     assert_eq!(status, 400, "{page}");
-    assert!(page.as_str().is_some_and(|page| page.contains("an empty value is not text of 1 to 80 characters")), "{page}");
+    let page = page.as_str().expect("a page");
+    assert!(page.contains("Customer: An empty value is not text of 1 to 80 characters."), "{page}");
+    assert!(page.contains(r#"name="priority" value="2""#), "{page}");
+    assert!(!page.contains("form param"), "{page}");
+
+    // Every field that is wrong is named at once, not one per try.
+    let (status, _, page) = form("customer=&priority=9", &browser);
+    assert_eq!(status, 400, "{page}");
+    let page = page.as_str().expect("a page");
+    assert!(page.contains("<h1>New ticket: two things to fix</h1>"), "{page}");
+    assert!(page.contains(r##"href="#corvid-field-priority""##), "{page}");
 
     let (_, _, refused) = form("customer=Ada&priority=9", &[]);
     assert_eq!(refused["detail"], "form param `priority`: `9` is not a number between 1 and 5", "{refused}");

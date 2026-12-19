@@ -35,7 +35,7 @@ Run it with `corvid serve src/main.cor` and open <http://127.0.0.1:8080/>.
 - `ui.page("Library", ...)` is the whole page. Its title is the browser tab's name, and the page's heading when the content has none of its own.
 - `ui.unordered_list` and `ui.table` draw the records. Each row of the table is a list of views, one per column.
 - `form_for("POST /books", "Add book")` draws a field for each field of `Book`, with nothing filled in. The rule `len_between(1, 80)` makes each field required in the browser, and the server checks it again.
-- The `POST /books` route reads what was sent as `body`, a `Book`. A text that breaks a rule never reaches it: the server answers with a page naming the field and the rule, and a link back.
+- The `POST /books` route reads what was sent as `body`, a `Book`. A text that breaks a rule never reaches it: the server brings the form back, holding what was typed, with a sentence under each field to fix.
 
 Corvid's look is applied for you, in light and dark. Renaming a field of `Book` is a compile error at each line that reads it, such as `b.title` or `body.title`, and the form follows the new name by itself.
 
@@ -663,7 +663,7 @@ The save route does not answer with the page itself. A browser showing the answe
 
 The save example uses a public route. A route that requires a signed-in person also checks the session's CSRF token on every request that changes something. A program sends it in the `x-csrf-token` header. A plain HTML form cannot set a header, so a form made by `form_for` for any method but `GET` carries a hidden `corvid_csrf` field: the page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script the field stays empty and a signed-in route refuses the post. A `GET` form carries no token, because its fields go in the address. `corvid_csrf` is reserved, so a route's form record may not have a field of that name. A form written by hand in your own HTML still has to send the token itself.
 
-When a route refuses a form (a value its types refuse, a missing field, a missing token), a browser gets a page that names what was refused, with the same status and a link back. A caller that does not ask for `text/html`, such as `curl` or a program, gets the same words as JSON: `{"error": "invalid_form", "detail": "form param `text`: ..."}`. To see the page from the command line, send `-H 'Accept: text/html'`.
+When a route refuses a form's values (a value its types or rules refuse, a missing field), a browser gets the form back with status `400`, on `corvid serve` and in a built server alike. The page counts what to fix in its heading ("New ticket: two things to fix"), lists every refused field with a link to it, and draws the form again holding what was typed, with a sentence under each refused field and focus on the first. Refused for anything else, such as a missing token, a browser gets a page that names what was refused, with the same status and a link back. A caller that does not ask for `text/html`, such as `curl` or a program, gets the same words as JSON: `{"error": "invalid_form", "detail": "form param `text`: ..."}`. To see the page from the command line, send `-H 'Accept: text/html'`.
 
 A form can call an action in place of a route. The action is named, and the compiler checks the initial record against its input, so renaming a field of `MoveCard` is an error at the form:
 

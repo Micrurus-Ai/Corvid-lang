@@ -9,7 +9,7 @@
 //! from the refusal's JSON and the program's declarations.
 
 use crate::browser_answers;
-use crate::browser_forms::{refused_action_form, FormField, Types};
+use crate::browser_forms::{refused_form, FormField, FormTarget, Types};
 use crate::readable_label::readable_label;
 use corvid_types::Type;
 use serde_json::Value as J;
@@ -76,6 +76,39 @@ pub fn labelled_sentence(fields: &[corvid_ir::IrField], entry: &J) -> Option<Str
 /// there is no field to show it beside, the posted text does not read as
 /// a form, or the form cannot be drawn.
 pub fn refused_form_page(name: &str, path: &str, input: FormInput<'_>, posted: &str, json: &J, back: &str, types: &Types<'_>) -> Option<String> {
+    let label = readable_label(name);
+    refused_page(name, FormTarget::Action(path), input, &label, posted, json, back, types)
+}
+
+/// The button of a route's form drawn again. The form a page drew had a
+/// label of the page's own, which the refusal does not carry, so the
+/// button says plainly what it does.
+pub const ROUTE_FORM_BUTTON: &str = "Send";
+
+/// A form posted to a route that reads one (`route POST "/books" form
+/// Book`), refused for its values, comes back as an action's does: the
+/// route's form again at `target` (`POST /books`, the address it was
+/// posted to), holding what was typed, with each refused field marked.
+/// The heading names the record (`Book: one thing to fix`). `None` as for
+/// [`refused_form_page`].
+pub fn refused_route_form_page(target: &str, record: &Type, posted: &str, json: &J, back: &str, types: &Types<'_>) -> Option<String> {
+    let name = types.get(record_id(record)?)?.name.clone();
+    refused_page(&name, FormTarget::Route(target), FormInput::Record(record), ROUTE_FORM_BUTTON, posted, json, back, types)
+}
+
+/// The id of a record type, declared here or imported.
+fn record_id(record: &Type) -> Option<&corvid_resolve::DefId> {
+    match record {
+        Type::Struct(id) => Some(id),
+        Type::ImportedStruct(record) => Some(&record.def_id),
+        _ => None,
+    }
+}
+
+/// The page for either target: `name` heads it, and the form posts to
+/// `target` with a button that says `button`.
+#[allow(clippy::too_many_arguments)]
+fn refused_page(name: &str, target: FormTarget<'_>, input: FormInput<'_>, button: &str, posted: &str, json: &J, back: &str, types: &Types<'_>) -> Option<String> {
     let mut refused = refused_fields(json);
     if refused.is_empty() {
         return None;
@@ -83,12 +116,7 @@ pub fn refused_form_page(name: &str, path: &str, input: FormInput<'_>, posted: &
     let given = corvid_text::form_values(posted).ok()?;
     let fields: Vec<FormField<'_>> = match input {
         FormInput::Record(record) => {
-            let id = match record {
-                Type::Struct(id) => id,
-                Type::ImportedStruct(record) => &record.def_id,
-                _ => return None,
-            };
-            let declared = &types.get(id)?.fields;
+            let declared = &types.get(record_id(record)?)?.fields;
             if let Some(entries) = json["refused"].as_array() {
                 for (entry, (_, sentence)) in entries.iter().filter(|e| e["path"].is_string()).zip(&mut refused) {
                     if let Some(words) = labelled_sentence(declared, entry) {
@@ -105,8 +133,7 @@ pub fn refused_form_page(name: &str, path: &str, input: FormInput<'_>, posted: &
         }
         FormInput::Parameters(params) => params.iter().map(|(name, ty)| FormField { name, label: None, ty, rule: None }).collect(),
     };
-    let label = readable_label(name);
-    let form = refused_action_form(path, &fields, &given, &refused, &label, types)?;
+    let form = refused_form(target, &fields, &given, &refused, button, types)?;
     Some(browser_answers::refused_form_page(name, &form, &refused, back, &fields))
 }
 
