@@ -66,3 +66,45 @@ agent main() -> String:
     );
     assert_eq!(out, "true false");
 }
+
+/// A map keyed by a decimal or a time is written out as its pairs, each
+/// key in its canonical text, as on the interpreter.
+#[test]
+fn decimal_and_time_keyed_maps_are_written_out_as_their_pairs() {
+    let out = assert_parity_text(
+        r#"
+agent main() -> Map<Decimal, Duration>:
+    waits: Map<Decimal, Duration> = {1.50: 90 seconds}
+    waits[2.0] = 2 minutes
+    waits[1.5] = 30 seconds
+    return waits
+"#,
+    );
+    assert_eq!(out, r#"[["1.50","PT30S"],["2.0","PT2M"]]"#);
+}
+
+/// A record holding a decimal-keyed and a time-keyed map reads back from
+/// its pairs into the same value, and a pair of the wrong shape is refused
+/// with the same words on both.
+#[test]
+fn decimal_and_time_keyed_maps_are_read_back_from_their_pairs() {
+    let out = assert_parity_text(
+        r#"
+type Waits:
+    by_rate: Map<Decimal, Duration>
+    by_length: Map<Duration, String>
+
+agent main() -> String:
+    waits = Waits({1.50: 30 seconds}, {2 minutes: "short"})
+    text = waits.to_json()
+    back = match Waits.from_json(text):
+        Ok(w) -> w.to_json()
+        Err(e) -> e.message
+    refused = match Waits.from_json("{\"by_rate\": [[1.5, \"PT30S\"]], \"by_length\": []}"):
+        Ok(w) -> w.to_json()
+        Err(e) -> e.path + ": " + e.found
+    return text + " | " + back + " | " + refused
+"#,
+    );
+    assert!(out.starts_with(r#"{"by_length":[["PT2M","short"]],"by_rate":[["1.50","PT30S"]]} | {"by_length":[["PT2M","short"]],"by_rate":[["1.50","PT30S"]]} | by_rate"#), "{out}");
+}
