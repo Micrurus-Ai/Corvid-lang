@@ -1,13 +1,14 @@
 //! Translate RT-2 commit notifications into frames for one authorized query.
-use super::protocol::{Change, Delivery, Row};
+use super::protocol::Delivery;
 use super::shared::{QueryKey, SharedQueries, Step};
 use super::{Failure, Subscription};
 use crate::serve_cmd::ReplyEncoding;
 use corvid_driver::{run_agent_reading_written_rows, run_ir_with_runtime, Runtime, Value, WrittenKeys};
-use corvid_ir::{for_each_expr, IrAgent, IrExprKind, IrFile, IrRoute, IrStmt, IrTable, IrTableFilter, IrType};
+use corvid_ir::{live_query, read_tables, reads_actor, IrFile, IrRoute, IrTable, IrType};
+use corvid_runtime::tables::{watched_tables, Watched, WrittenBatch};
 use corvid_runtime::tables::{
-    column_kind, live_changes, merge_rechecked, ColumnKind, LiveChange, LiveChangeKind,
-    LiveMessage, LiveRow, OrderColumn, RowOrder, TableCommit, TableEngine, WrittenRows,
+    merge_rechecked,
+    LiveRow, RowOrder, TableCommit, TableEngine, WrittenRows,
     MOST_ROWS_RECHECKED,
 };
 use corvid_types::Type;
@@ -17,72 +18,8 @@ use futures::StreamExt;
 use std::{collections::HashSet, sync::Arc};
 use tokio::sync::broadcast::{error::RecvError, Receiver};
 
-/// A live declaration's query: its table, and its `order_by` column and
-/// direction.
-struct LiveQuery<'a> {
-    table: &'a IrTable,
-    order: Option<&'a str>,
-    descending: bool,
-}
-
-fn live_query(route: &IrRoute) -> Option<LiveQuery<'_>> {
-    let [IrStmt::Return {
-        value: Some(expr), ..
-    }] = route.body.stmts.as_slice()
-    else {
-        return None;
-    };
-    match &expr.kind {
-        IrExprKind::TableQuery {
-            table,
-            order,
-            descending,
-            ..
-        } => Some(LiveQuery {
-            table,
-            order: order.as_deref(),
-            descending: *descending,
-        }),
-        _ => None,
-    }
-}
-
 fn query_table(route: &IrRoute) -> Option<&IrTable> {
     live_query(route).map(|query| query.table)
-}
-
-/// The query's order when re-checked rows can be placed in it exactly,
-/// else `None`, and every commit re-runs the full query.
-fn row_order(query: &LiveQuery<'_>, types: &[IrType]) -> Option<RowOrder> {
-    let table = query.table;
-    let record = types.iter().find(|t| t.id == table.def_id)?;
-    let column = |name: &str| {
-        let field = record.fields.iter().find(|f| f.name == name)?;
-        let (kind, nullable) = column_kind(&field.ty);
-        Some((field.name.clone(), kind, nullable))
-    };
-    let order = match query.order {
-        Some(name) => Some(column(name)?),
-        None => None,
-    };
-    let keys = table.keys.iter().map(|k| column(k)).collect::<Option<Vec<_>>>()?;
-    let engine = TableEngine::from_declaration(
-        &table.database.engine,
-        table.database.tls.as_deref(),
-        table.database.connections,
-    )?;
-    fn as_column((name, kind, nullable): &(String, ColumnKind, bool)) -> OrderColumn<'_> {
-        OrderColumn {
-            name,
-            kind: *kind,
-            nullable: *nullable,
-        }
-    }
-    RowOrder::of_query(
-        engine,
-        order.as_ref().map(|c| (as_column(c), query.descending)),
-        &keys.iter().map(as_column).collect::<Vec<_>>(),
-    )
 }
 
 pub(in crate::serve_cmd) async fn share_commits(
@@ -120,110 +57,9 @@ pub(in crate::serve_cmd) async fn share_commits(
     Ok(())
 }
 
-fn wire_row(revision: i64, row: serde_json::Value) -> Result<Row, Failure> {
-    Ok(Row {
-        revision: revision.try_into().map_err(|_| Failure::Unavailable)?,
-        row,
-    })
-}
-
+/// The frame that carries a subscriber to `rows`, as the wire sends it.
 pub(super) fn snapshot(rows: &[LiveRow]) -> Result<Delivery, Failure> {
-    Ok(Delivery::Snapshot {
-        rows: rows
-            .iter()
-            .map(|r| wire_row(r.revision, r.row.clone()))
-            .collect::<Result<_, _>>()?,
-    })
-}
-
-fn change_frame(change: LiveChange) -> Result<Delivery, Failure> {
-    let row = wire_row(change.revision, change.row)?;
-    let index = change.index;
-    let change = match change.kind {
-        LiveChangeKind::Added => Change::Added {
-            row,
-            index: index.ok_or(Failure::Unavailable)?,
-        },
-        LiveChangeKind::Updated => Change::Updated {
-            row,
-            index: index.ok_or(Failure::Unavailable)?,
-        },
-        LiveChangeKind::Removed => Change::Removed { row },
-    };
-    Ok(Delivery::Change { change })
-}
-
-/// The tables a live query reads (J5): the one it delivers, whose written
-/// rows can be re-checked alone, and any its condition reads through a
-/// list or an inner query, a write to which can change which rows match
-/// without writing them.
-#[derive(Debug, Clone)]
-struct Watched {
-    database: String,
-    table: String,
-    others: Vec<(String, String)>,
-}
-
-impl Watched {
-    fn reads(database: &str, table: &str, c: &TableCommit) -> bool {
-        c.database == database && (c.tables.is_empty() || c.tables.contains(table))
-    }
-
-    fn relevant(&self, c: &TableCommit) -> bool {
-        Self::reads(&self.database, &self.table, c) || self.others.iter().any(|(d, t)| Self::reads(d, t, c))
-    }
-
-    fn touches_others(&self, c: &TableCommit) -> bool {
-        self.others.iter().any(|(d, t)| Self::reads(d, t, c))
-    }
-}
-
-/// Every table the handler reads through a query: the delivered one, any
-/// a list in its condition queries, and each inner `keys()` query's (J5).
-fn read_tables(ir: &IrFile, handler: &str) -> Vec<IrTable> {
-    fn inner_tables(filter: &IrTableFilter, out: &mut Vec<IrTable>) {
-        match filter {
-            IrTableFilter::And(left, right) | IrTableFilter::Or(left, right) => {
-                inner_tables(left, out);
-                inner_tables(right, out);
-            }
-            IrTableFilter::Not(inner) => inner_tables(inner, out),
-            IrTableFilter::InQuery { inner, .. } => {
-                out.push(inner.table.clone());
-                if let Some(filter) = &inner.filter {
-                    inner_tables(filter, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut tables = Vec::new();
-    for_each_expr(ir, &mut |owner, expr| {
-        if owner != handler {
-            return;
-        }
-        if let IrExprKind::TableQuery { table, filter, .. } = &expr.kind {
-            tables.push(table.clone());
-            if let Some(filter) = filter {
-                inner_tables(filter, &mut tables);
-            }
-        }
-    });
-    tables
-}
-
-/// What a live query watches: its delivered table, and every other table
-/// [`read_tables`] finds.
-fn watched_tables(ir: &IrFile, handler: &str, delivered: &IrTable) -> Watched {
-    let own = (delivered.database.name.clone(), delivered.name.clone());
-    let mut others: Vec<(String, String)> = read_tables(ir, handler)
-        .into_iter()
-        .map(|table| (table.database.name, table.name))
-        .filter(|other| *other != own)
-        .collect();
-    others.sort();
-    others.dedup();
-    Watched { database: own.0, table: own.1, others }
+    corvid_runtime::tables::live_wire::snapshot(rows).ok_or(Failure::Unavailable)
 }
 
 /// Wait for a relevant commit. Lag requires a full replacement snapshot,
@@ -244,21 +80,8 @@ async fn wait_for_commit(
         if !watched.relevant(&commit) {
             continue;
         }
-        let table = watched.table.as_str();
-        let mut written = WrittenRows::default();
-        let mut complete = true;
-        let mut merge = |commit: TableCommit| {
-            if watched.touches_others(&commit) {
-                complete = false;
-            }
-            if Watched::reads(&watched.database, table, &commit) {
-                if let Some(rows) = commit.rows.get(table) {
-                    written.merge(rows);
-                } else {
-                    complete = false;
-                }
-            }
-        };
+        let mut batch = WrittenBatch::default();
+        let mut merge = |commit: TableCommit| batch.add(watched, &commit);
         merge(commit);
         // Bound this batch even if another process is continuously writing.
         for _ in 0..commits.len() {
@@ -271,29 +94,8 @@ async fn wait_for_commit(
                 Err(_) => break,
             }
         }
-        return Ok(Some(if complete {
-            written
-        } else {
-            WrittenRows::default()
-        }));
+        return Ok(Some(batch.finish()));
     }
-}
-
-/// Whether the handler's body reads its `actor` parameter. A query that
-/// does not returns the same rows to every caller.
-fn reads_actor(ir: &IrFile, agent: &IrAgent) -> bool {
-    let Some(actor) = agent.params.iter().find(|p| p.name == "actor") else {
-        return false;
-    };
-    let mut reads = false;
-    for_each_expr(ir, &mut |owner, expr| {
-        if owner == agent.name
-            && matches!(&expr.kind, IrExprKind::Local { local_id, .. } if *local_id == actor.local_id)
-        {
-            reads = true;
-        }
-    });
-    reads
 }
 
 /// A path argument or caller as text that is equal exactly when the values
@@ -336,7 +138,7 @@ fn evaluation(
     actor: Value,
 ) -> Result<(QueryKey, Evaluation), Failure> {
     let query = live_query(route).ok_or(Failure::Unavailable)?;
-    let order = row_order(&query, &types);
+    let order = RowOrder::of_live_query(&query, &types);
     let table = query.table.clone();
     let handler = route.handler_agent.clone();
     let agent = ir
@@ -457,22 +259,10 @@ impl Evaluation {
                     Some(written) => self.after_commit(&previous, written).await?,
                     None => self.read(None).await?,
                 };
-                let mut frames = Vec::new();
-                if let Some(written) = &batch {
-                    // A newer commit may already be visible to this read. Its removal
-                    // revision is unknown until we consume that notification.
-                    let unknown = WrittenRows::default();
-                    let revisions = if commits.is_empty() { written } else { &unknown };
-                    match live_changes(&previous, &next, revisions) {
-                        LiveMessage::Unchanged => {}
-                        LiveMessage::Snapshot(rows) => frames.push(snapshot(&rows)?),
-                        LiveMessage::Changes(changes) => for change in changes {
-                            frames.push(change_frame(change)?);
-                        }
-                    }
-                } else {
-                    frames.push(snapshot(&next)?);
-                }
+                // A newer commit may already be visible to this read. Its removal
+                // revision is unknown until we consume that notification.
+                let frames = corvid_runtime::tables::live_wire::frames(&previous, &next, batch.as_ref(), commits.is_empty())
+                    .ok_or(Failure::Unavailable)?;
                 yield (next.clone(), frames);
                 previous = next;
                 batch = wait_for_commit(&mut commits, &self.watched).await?;

@@ -33,7 +33,7 @@ type Frames = Arc<Result<Vec<Delivery>, Failure>>;
 
 /// Frames queued per shared query before a slow subscriber is resynced
 /// from the current snapshot instead.
-const BACKLOG: usize = 64;
+const BACKLOG: usize = corvid_runtime::live_socket::BACKLOG;
 
 struct Shared {
     sender: Sender<Frames>,

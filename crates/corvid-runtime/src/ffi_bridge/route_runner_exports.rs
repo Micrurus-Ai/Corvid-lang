@@ -62,6 +62,20 @@ pub const ANSWER_EXIT: i32 = 6;
 /// id. The server takes it out of what it logs.
 pub const RUN_LINE: &str = "corvid-run: ";
 
+/// Before the line that reports a commit the run made, as
+/// [`crate::tables::TableCommit::to_json`], so the server can update the
+/// live subscriptions it holds. Written only when the server asks, with
+/// [`REPORT_COMMITS_ENV`].
+pub const COMMITTED_LINE: &str = "corvid-committed: ";
+
+/// Set to `1` by a server that serves live subscriptions, to have its
+/// runners report each commit on a [`COMMITTED_LINE`].
+pub const REPORT_COMMITS_ENV: &str = "CORVID_REPORT_COMMITS";
+
+fn report_commit_line(commit: &crate::tables::TableCommit) {
+    eprintln!("{COMMITTED_LINE}{}", commit.to_json());
+}
+
 /// The start of the line on standard error that tells the server the
 /// answer on standard output is complete, followed by its length in bytes
 ///. The server answers then, and the run's
@@ -90,6 +104,31 @@ impl RouteTable {
             .iter()
             .find(|entry| entry.action.as_ref().is_some_and(|action| action.name() == name))
             .map(|entry| (entry.route.as_str(), entry.policy.as_ref()))
+    }
+
+    /// Every database a `live` entry's query reads, once each.
+    pub(super) fn live_databases(&self) -> Vec<crate::tables::DeclaredDatabase> {
+        let mut databases: Vec<crate::tables::DeclaredDatabase> = Vec::new();
+        for name in self.routes.iter().filter_map(|entry| entry.live.as_ref()).flat_map(|live| live.databases()) {
+            if databases.iter().any(|database| database.name == name) {
+                continue;
+            }
+            match self.checked_tables.iter().find(|table| table.database.name == name) {
+                Some(table) => databases.push(table.database.clone()),
+                None => stop(format!("internal compiler error: a live query reads the database `{name}`, which the program does not declare")),
+            }
+        }
+        databases
+    }
+
+    /// What entry `route` declares as a `live` query, when it is one.
+    pub(super) fn live_entry(&self, route: usize) -> Option<&super::live_runner_exports::LiveEntry> {
+        self.routes[route].live.as_ref()
+    }
+
+    /// Entry `route`'s policy, when it requires a signed-in caller.
+    pub(super) fn signed_in_policy(&self, route: usize) -> Option<&PolicyEntry> {
+        self.routes[route].policy.as_ref().filter(|policy| policy.as_ir().requires_auth())
     }
 
     /// Whether a route holds requests for approval, which are kept in the
@@ -175,6 +214,9 @@ pub(super) struct RouteEntry {
     /// What the entry declares with `@approval`, when it does.
     #[serde(default)]
     approval: Option<super::approval_wait_exports::ApprovalEntry>,
+    /// What a `live` entry's evaluation reads, when it is one.
+    #[serde(default)]
+    live: Option<super::live_runner_exports::LiveEntry>,
 }
 
 impl RouteEntry {
@@ -282,6 +324,12 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
+    // The listening runner of a program with a live route runs until its
+    // server closes it.
+    super::live_listen_exports::listen_when_asked(&table);
+    // What an action's returned error says to a page that called it over
+    // the live socket with a form.
+    super::live_runner_exports::form_error_when_asked();
     // A browser's answer, when the server asks for one.
     super::browser_answer_exports::answer_when_asked(&table);
     // The person's activity feed, and the end of a call whose run was
@@ -309,6 +357,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
     ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
     let label = table.routes[route].route.clone();
+    // A live entry's authorization is answered here and ends the run; a
+    // live evaluation runs as the caller its question carries.
+    let live = super::live_runner_exports::answer_when_asked(&table, route, &label);
     // An action's call is read whole before its caller is checked: a form
     // may carry the CSRF token the check reads.
     let mut action = table.routes[route].action.as_ref().map(|_| super::action_endpoint_exports::read_call());
@@ -321,6 +372,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         _ => None,
     };
     let caller = granted.or_else(|| {
+        if live {
+            return None;
+        }
         let policy = table.routes[route].policy.as_ref()?;
         // A route that lets anyone in reads who is signed in only when the
         // program signs people in; otherwise its server sends no
@@ -613,19 +667,26 @@ pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, type
     let request = request();
     // Nobody signed in is `null`, which only an `Option<Caller>`, the
     // `actor` of a route that lets anyone in, decodes.
-    let actor = match &request.caller {
-        Some(caller) => json!({
-            "id": caller.actor.id,
-            "tenant": caller.actor.tenant_id,
-            "display_name": caller.actor.display_name,
-            "roles": caller.roles,
-            "permissions": caller.permissions,
-        }),
-        None => Value::Null,
+    // A live evaluation runs as the caller its authorization verified.
+    let actor = match (&request.caller, super::live_runner_exports::actor()) {
+        (Some(caller), _) => caller_actor(caller),
+        (None, Some(actor)) => actor.clone(),
+        (None, None) => Value::Null,
     };
-    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }.unwrap_or_else(|error| match request.caller {
-        Some(_) => stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())),
-        None => stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route)),
+    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }.unwrap_or_else(|error| match actor {
+        Value::Object(_) => stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())),
+        _ => stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route)),
+    })
+}
+
+/// A verified caller as the handler's `actor` record.
+pub(super) fn caller_actor(caller: &crate::route_policy::AuthorizedCaller) -> Value {
+    json!({
+        "id": caller.actor.id,
+        "tenant": caller.actor.tenant_id,
+        "display_name": caller.actor.display_name,
+        "roles": caller.roles,
+        "permissions": caller.permissions,
     })
 }
 
@@ -634,6 +695,9 @@ pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, type
 /// so the server, which may wait for the announcement before it answers a
 /// stream, always hears one before the handler starts.
 fn announce_run(label: &str) {
+    if std::env::var(REPORT_COMMITS_ENV).as_deref() == Ok("1") {
+        crate::tables::report_commits_with(report_commit_line);
+    }
     let recording = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()).filter(|runtime| runtime.tracer().is_enabled());
     let Some(runtime) = recording else {
         eprintln!("{RUN_LINE}");
@@ -952,6 +1016,11 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
     // decides its approval; a page is not dressed for a browser.
     if super::held_run_exports::running() {
         super::held_run_exports::answered(answer, false);
+        return 0;
+    }
+    // A live evaluation's answer is its rows and the frames they make.
+    if let Some(text) = super::live_runner_exports::answered(&answer) {
+        print_answer(&text);
         return 0;
     }
     let text = match (page != 0, answer) {

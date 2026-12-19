@@ -22,6 +22,7 @@ mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
 mod server_render;
+mod live_socket_render;
 pub use catalog_descriptor::build_catalog_descriptor_for_source;
 use catalog_descriptor::emit_catalog_descriptor;
 use claim_coverage::validate_signed_claim_coverage;
@@ -631,12 +632,16 @@ pub fn build_server_to_disk(
     // The script that sends a page's forms, written from the program's
     // contract as `corvid serve` writes it, so both send the same bytes.
     let config = load_corvid_config_for(source_path);
-    let forms_script = match crate::compile_to_application_contract_with_config(&native.source, &source_path.display().to_string(), "", config.as_ref()) {
-        Ok(contract) => crate::forms_script::forms_script_for(&contract),
+    let contract = match crate::compile_to_application_contract_with_config(&native.source, &source_path.display().to_string(), "", config.as_ref()) {
+        Ok(contract) => contract,
         Err(diagnostics) => {
             return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics });
         }
     };
+    let forms_script = crate::forms_script::forms_script_for(&contract);
+    // The live socket, for a program with a `live` route, with the live
+    // client's modules written from the same contract.
+    let live = live_socket_render::LiveSocket::of(&native.server_routes, &contract.live)?;
     // The form-controls script, as `corvid serve` chooses it: the default
     // one, unless the program answers its address itself. A project's own
     // compiled event scripts are not embedded yet, so such a project is
@@ -654,11 +659,11 @@ pub fn build_server_to_disk(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, native.checks_tables, &forms_script, events_script))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, native.checks_tables, &forms_script, events_script, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
-        render_server_cargo_toml(&package),
+        render_server_cargo_toml(&package, live.is_some()),
     )?;
 
     let output = std::process::Command::new(server_build_cargo())

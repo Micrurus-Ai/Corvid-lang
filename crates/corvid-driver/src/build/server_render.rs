@@ -55,7 +55,11 @@ mod package_name_tests {
     }
 }
 
-pub(super) fn render_server_cargo_toml(package: &str) -> String {
+pub(super) fn render_server_cargo_toml(package: &str, live: bool) -> String {
+    // A program with a `live` route serves its socket with axum's `ws`.
+    let axum = if live { r#"{ version = "0.7", features = ["ws"] }"# } else { r#""0.7""# };
+    // The live socket runs a page's action calls side by side.
+    let futures = if live { "futures = \"0.3\"\n" } else { "" };
     format!(
         r#"[package]
 name = "{package}"
@@ -65,7 +69,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-axum = "0.7"
+axum = {axum}
 tokio = {{ version = "1", features = ["full"] }}
 tower-http = {{ version = "0.6", features = ["compression-full", "trace"] }}
 hmac = "0.12"
@@ -76,7 +80,7 @@ base64 = "0.22"
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
 tokio-stream = "0.1"
-"#
+{futures}"#
     )
 }
 
@@ -87,7 +91,18 @@ pub(super) fn render_axum_server_source(
     checks_tables: bool,
     forms_script: &str,
     events_script: Option<&str>,
+    live: Option<&super::live_socket_render::LiveSocket>,
 ) -> String {
+    // A program with a `live` route: its socket, the live client's
+    // modules, the listening runner, and the commits route runners report
+    // (`live_socket_render`).
+    let live_routes = live.map(super::live_socket_render::routes).unwrap_or_default();
+    let live_module = live.map(super::live_socket_render::render_module).unwrap_or_default();
+    let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
+    let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
+    let live_candidates = if live.is_some() { "match_route(&path).into_iter().filter(|(index, _)| !live::ENTRIES.contains(index)).collect::<Vec<_>>()" } else { "match_route(&path)" };
+    let live_report = if live.is_some() { ".env(live::REPORT_COMMITS_ENV, \"1\")" } else { "" };
+    let live_heard = if live.is_some() { "if let Some(commit) = line.strip_prefix(live::COMMITTED_LINE) { live::heard(commit); continue; }\n                " } else { "" };
     // The script that sends a page's forms: the bytes `corvid serve` sends
     // (`crate::forms_script`), at the same address, with the tag a page
     // loads it by, which the route runner attaches by the same rule.
@@ -384,7 +399,7 @@ async fn serve() -> std::io::Result<()> {{
     let host = std::env::var("CORVID_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
-    check_tables()?;
+    check_tables()?;{live_start}
     // A port already taken names the address, in `corvid serve`'s words.
     let address = format!("{{host}}:{{port}}");
     let listener = TcpListener::bind(&address)
@@ -416,7 +431,7 @@ async fn serve() -> std::io::Result<()> {{
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
         .route(ICON_PATH, get(page_icon))
-        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}
+        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -426,7 +441,7 @@ async fn serve() -> std::io::Result<()> {{
     println!("listening: http://{{addr}}");
     axum::serve(listener, app)
         .with_graceful_shutdown(async {{
-            let _ = shutdown_rx.await;
+            let _ = shutdown_rx.await;{live_shutdown}
         }})
         .await
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err.to_string()))?;
@@ -461,6 +476,12 @@ struct AnsweredAction {{
     name: String,
     returned_error: bool,
 }}
+
+/// Marks an action request the live socket made for a page's `call`
+/// frame. It is set only by this server, never by a header a client sends.
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+struct LiveCall;
 
 /// Read a request's body to keep, no further than one byte past the
 /// largest body this server reads, and hand the request on with the same
@@ -1006,7 +1027,7 @@ async fn handle_app(
         }}
         None
     }} else {{
-        let candidates = match_route(&path);
+        let candidates = {live_candidates};
         if candidates.is_empty() {{
             return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started);
         }}
@@ -1044,6 +1065,8 @@ async fn handle_app(
         }}
     }}
     let request_headers = request.headers().clone();
+    // A page's call over the live socket, which its record names.
+    let live_call = request.extensions().get::<LiveCall>().is_some();
     let body = if body_kind.is_empty() {{
         None
     }} else {{
@@ -1073,6 +1096,7 @@ async fn handle_app(
                     .and_then(|value| value.strip_prefix("Bearer ").map(|token| token.trim().to_string())),
                 "respond_async": respond_async,
                 "idempotency_key": request_headers.contains_key("idempotency-key"),
+                "live": live_call,
             }});
             let mut payload = format!("{{credentials}}\n").into_bytes();
             payload.extend(body.unwrap_or_default());
@@ -1194,7 +1218,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         .env("CORVID_ROUTE", index.to_string())
         .env("CORVID_ROUTE_PATH", segments)
         .env("CORVID_ROUTE_QUERY", query)
-        .env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG);
+        .env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG){live_report};
     let mut child = match command.spawn() {{
         Ok(child) => child,
         Err(err) => {{
@@ -1217,7 +1241,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         let mut log = String::new();
         if let Some(stderr) = stderr {{
             for line in std::io::BufRead::lines(std::io::BufReader::new(stderr)).map_while(Result::ok) {{
-                match line.strip_prefix(RUN_LINE.trim_end()) {{
+                {live_heard}match line.strip_prefix(RUN_LINE.trim_end()) {{
                     Some(id) if !announced => {{
                         announced = true;
                         let id = id.trim().to_string();
@@ -1809,7 +1833,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let mut body = None;
     match run {{
         Run::Route((index, segments, query, given)) => {{
-            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG);
+            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG){live_report};
             command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
             body = given;
         }}
@@ -1874,7 +1898,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         std::thread::spawn(move || {{
             let Some(pipe) = pipe else {{ return }};
             for line in std::io::BufRead::lines(std::io::BufReader::new(pipe)).map_while(Result::ok) {{
-                if let Some(id) = line.strip_prefix(ACTIVITY_LINE) {{
+                {live_heard}if let Some(id) = line.strip_prefix(ACTIVITY_LINE) {{
                     *activity.lock().unwrap() = Some(id.trim().to_string());
                     continue;
                 }}
@@ -2253,7 +2277,7 @@ fn request_id() -> String {{
 fn json_string(value: &str) -> String {{
     format!("{{value:?}}")
 }}
-"#
+{live_module}"#
     )
 }
 

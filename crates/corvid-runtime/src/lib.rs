@@ -126,6 +126,7 @@ pub mod models;
 pub mod native_layout;
 mod native_trace;
 pub mod observation_handles;
+pub mod live_socket;
 pub mod observe;
 pub mod ops_show;
 pub mod otel_export;

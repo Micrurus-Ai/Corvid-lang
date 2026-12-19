@@ -1,4 +1,5 @@
 //! One page connection owns all its subscriptions. No forwarding tasks survive it.
+use corvid_runtime::live_socket;
 use super::protocol::{forbidden, Delivery, Envelope, Request};
 use super::{AuthorizedSource, Failure, Session};
 use axum::extract::ws::{CloseFrame, Message};
@@ -7,7 +8,7 @@ use std::{collections::BTreeMap, time::Duration};
 use tokio::time::{sleep_until, timeout, Instant};
 use tokio_stream::StreamMap;
 
-const IDLE: Duration = Duration::from_secs(30);
+const IDLE: Duration = Duration::from_secs(live_socket::IDLE_SECONDS);
 
 enum Outgoing {
     Rows(String),
@@ -42,7 +43,7 @@ impl Page {
                 self.remove(&id);
                 Ok(None)
             }
-            _ => Err(1002),
+            _ => Err(live_socket::CLOSE_PROTOCOL),
         }
     }
 
@@ -66,10 +67,10 @@ impl Page {
         match result {
             Ok(delivery) => serde_json::to_string(&Envelope { id, delivery })
                 .map(Outgoing::Rows)
-                .map_err(|_| 1011),
+                .map_err(|_| live_socket::CLOSE_UNAVAILABLE),
             Err(Failure::Forbidden) => Ok(Outgoing::Forbidden(id.into())),
-            Err(Failure::InvalidSession) => Err(1008),
-            Err(Failure::Unavailable) => Err(1011),
+            Err(Failure::InvalidSession) => Err(live_socket::CLOSE_SESSION_ENDED),
+            Err(Failure::Unavailable) => Err(live_socket::CLOSE_UNAVAILABLE),
         }
     }
 }
@@ -88,7 +89,7 @@ impl Heartbeat {
 
     fn expired(&mut self, now: Instant) -> Result<(), u16> {
         if self.waiting_for_pong {
-            return Err(1002);
+            return Err(live_socket::CLOSE_PROTOCOL);
         }
         self.waiting_for_pong = true;
         self.deadline = now + IDLE;
@@ -104,7 +105,7 @@ pub(super) async fn run<S, E>(
     S: Sink<Message> + Stream<Item = Result<Message, E>> + Unpin,
 {
     let outcome = tokio::select! {
-        _ = shutdown.wait_for(|stop| *stop) => Err(1000),
+        _ = shutdown.wait_for(|stop| *stop) => Err(live_socket::CLOSE_SHUTDOWN),
         outcome = process(&mut socket, session) => outcome,
     };
     let code = match outcome {
@@ -133,7 +134,7 @@ where
     loop {
         if session.status.refresh()? {
             // Replies from an earlier authority revision may contain protected data.
-            if !calls.is_empty() { return Err(1008); }
+            if !calls.is_empty() { return Err(live_socket::CLOSE_SESSION_ENDED); }
             // Release every old filter and its pending data before rechecking any path.
             page.streams.clear();
             refresh = page.paths.keys().rev().cloned().collect();
@@ -150,10 +151,10 @@ where
                 message = socket.next() => {
                     heartbeat.activity(Instant::now());
                     match message {
-                        Some(Ok(Message::Text(text))) => match Request::parse(&text).ok_or(1002u16)? {
+                        Some(Ok(Message::Text(text))) => match Request::parse(&text).ok_or(live_socket::CLOSE_PROTOCOL)? {
                             Request::Call { call, action, input, csrf } => {
-                                let dispatch = session.actions.as_ref().ok_or(1002u16)?;
-                                if call <= last_call { return Err(1002); }
+                                let dispatch = session.actions.as_ref().ok_or(live_socket::CLOSE_PROTOCOL)?;
+                                if call <= last_call { return Err(live_socket::CLOSE_PROTOCOL); }
                                 last_call = call;
                                 if calls.len() >= super::actions::MAX_IN_FLIGHT {
                                     Some(Outgoing::Action(super::actions::busy(call)))
@@ -178,7 +179,7 @@ where
                             return Ok(());
                         }
                         None => return Ok(()),
-                        Some(Err(_)) | Some(Ok(Message::Binary(_))) => return Err(1002),
+                        Some(Err(_)) | Some(Ok(Message::Binary(_))) => return Err(live_socket::CLOSE_PROTOCOL),
                     }
                 }
                 Some(reply) = calls.next(), if !calls.is_empty() => Some(Outgoing::Action(reply?)),
@@ -193,8 +194,8 @@ where
             });
             tokio::time::timeout_at(heartbeat.deadline, writable)
                 .await
-                .map_err(|_| 1002u16)?
-                .map_err(|_| 1011u16)?;
+                .map_err(|_| live_socket::CLOSE_PROTOCOL)?
+                .map_err(|_| live_socket::CLOSE_UNAVAILABLE)?;
             let action = matches!(outgoing, Outgoing::Action(_));
             let sent = session.status.enqueue_if_current(|| {
                 let message = match outgoing {
@@ -205,13 +206,13 @@ where
                         Message::Text(forbidden(&id))
                     }
                 };
-                Sink::start_send(std::pin::Pin::new(&mut *socket), message).map_err(|_| 1011u16)
+                Sink::start_send(std::pin::Pin::new(&mut *socket), message).map_err(|_| live_socket::CLOSE_UNAVAILABLE)
             })?;
-            if action && !sent { return Err(1008); }
+            if action && !sent { return Err(live_socket::CLOSE_SESSION_ENDED); }
             tokio::time::timeout_at(heartbeat.deadline, socket.flush())
                 .await
-                .map_err(|_| 1002u16)?
-                .map_err(|_| 1011u16)?;
+                .map_err(|_| live_socket::CLOSE_PROTOCOL)?
+                .map_err(|_| live_socket::CLOSE_UNAVAILABLE)?;
             heartbeat.activity(Instant::now());
         }
     }

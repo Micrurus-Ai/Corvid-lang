@@ -26,7 +26,8 @@ use std::cmp::Ordering;
 /// rows; a larger commit re-runs the full query.
 pub const MOST_ROWS_RECHECKED: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum OrderedAs {
     WholeNumber,
     Boolean,
@@ -43,8 +44,9 @@ enum OrderedAs {
 }
 
 /// How a query orders its rows: each field, how it compares, and whether
-/// it is descending.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// it is descending. A built server's route table carries it as the code
+/// generator wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RowOrder {
     fields: Vec<(String, OrderedAs, bool)>,
 }
@@ -96,6 +98,43 @@ impl RowOrder {
             fields.push((key.name.to_string(), ordered_as(key)?, false));
         }
         Some(Self { fields })
+    }
+
+    /// The order of a `live` route's query (`corvid_ir::live_query`), when
+    /// re-checked rows can be placed in it exactly, else `None`, and every
+    /// commit re-runs the full query. `types` are the program's record
+    /// types. `corvid serve` and the code generator, which writes it in a
+    /// built server's route table, both take it from here.
+    pub fn of_live_query(query: &corvid_ir::LiveQuery<'_>, types: &[corvid_ir::IrType]) -> Option<Self> {
+        let table = query.table;
+        let record = types.iter().find(|t| t.id == table.def_id)?;
+        let column = |name: &str| {
+            let field = record.fields.iter().find(|f| f.name == name)?;
+            let (kind, nullable) = super::column_kind(&field.ty);
+            Some((field.name.clone(), kind, nullable))
+        };
+        let order = match query.order {
+            Some(name) => Some(column(name)?),
+            None => None,
+        };
+        let keys = table.keys.iter().map(|k| column(k)).collect::<Option<Vec<_>>>()?;
+        let engine = TableEngine::from_declaration(
+            &table.database.engine,
+            table.database.tls.as_deref(),
+            table.database.connections,
+        )?;
+        fn as_column((name, kind, nullable): &(String, ColumnKind, bool)) -> OrderColumn<'_> {
+            OrderColumn {
+                name,
+                kind: *kind,
+                nullable: *nullable,
+            }
+        }
+        Self::of_query(
+            engine,
+            order.as_ref().map(|c| (as_column(c), query.descending)),
+            &keys.iter().map(as_column).collect::<Vec<_>>(),
+        )
     }
 
     /// How `a` compares with `b`. `None` when a row lacks a field or holds

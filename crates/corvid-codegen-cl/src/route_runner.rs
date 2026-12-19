@@ -43,6 +43,24 @@ pub struct RunnerRoute {
     /// What the route declares with `@approval`: a request that reaches
     /// `approve` is queued under it and held.
     pub approval: Option<RunnerApproval>,
+    /// What a `live` declaration's evaluation reads, when the entry is one
+    /// (`docs/proposals/live-routes-in-a-built-server.md`).
+    pub live: Option<RunnerLive>,
+}
+
+/// A `live` declaration, as the runner evaluates it: the delivered table's
+/// key fields, which name each row, and the tables whose commits concern
+/// the query, by the rules `corvid serve` follows (`corvid_ir::live_query`,
+/// `corvid_runtime::tables::watched_tables`).
+#[derive(Debug, Clone)]
+pub struct RunnerLive {
+    pub keys: Vec<String>,
+    pub watched: corvid_runtime::tables::Watched,
+    /// Whether the query reads `actor`, so each caller sees their own rows.
+    pub reads_actor: bool,
+    /// The query's order, when rows a commit wrote can be re-checked alone
+    /// and placed in it, as `corvid serve` re-checks them.
+    pub order: Option<corvid_runtime::tables::RowOrder>,
 }
 
 /// An entry behind `@approval`: its policy, and how many arguments its
@@ -249,6 +267,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
         }),
         approval: action.approval.clone().map(|policy| RunnerApproval { policy, arguments: agent.params.len() }),
+        live: None,
     })
 }
 
@@ -278,10 +297,13 @@ fn form_plan(ir: &IrFile, root: &Type) -> Result<String, String> {
 
 fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
     let page = match route.response_kind {
-        RouteResponseKind::Json => false,
+        RouteResponseKind::Json | RouteResponseKind::Live => false,
         RouteResponseKind::Html => true,
-        RouteResponseKind::Live => return Err("a `live` route runs under `corvid serve` only for now".into()),
         _ => return Err("a media answer runs under `corvid serve` only for now".into()),
+    };
+    let live = match route.response_kind {
+        RouteResponseKind::Live => Some(runner_live(ir, route)?),
+        _ => None,
     };
     if !matches!(route.method, HttpMethod::Get | HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch | HttpMethod::Delete) {
         return Err("a route's method must be `GET`, `POST`, `PUT`, `PATCH` or `DELETE`".into());
@@ -335,7 +357,26 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }) })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live })
+}
+
+/// A `live` declaration as the runner evaluates it, or what about it a
+/// built server does not do yet.
+fn runner_live(ir: &IrFile, route: &IrRoute) -> Result<RunnerLive, String> {
+    let agent = ir.agents.iter().find(|agent| agent.name == route.handler_agent).ok_or_else(|| "internal compiler error: the `live` route has no handler".to_string())?;
+    // A query that lets anyone watch runs without a caller; serve hands
+    // its `actor` a caller of nobody, which a built server does not yet.
+    let signed_in = route.policy.as_ref().is_some_and(|policy| policy.requires_auth());
+    if !signed_in && agent.params.iter().any(|param| param.name == "actor") {
+        return Err("a `live` route that lets anyone watch and takes `actor` runs under `corvid serve` only for now".into());
+    }
+    let query = corvid_ir::live_query(route).ok_or_else(|| "internal compiler error: the `live` route has no query".to_string())?;
+    Ok(RunnerLive {
+        keys: query.table.keys.clone(),
+        watched: corvid_runtime::tables::watched_tables(ir, &route.handler_agent, query.table),
+        reads_actor: corvid_ir::reads_actor(ir, agent),
+        order: corvid_runtime::tables::RowOrder::of_live_query(&query, &ir.types),
+    })
 }
 
 /// The fields of a record read from form-encoded text, a query or a form
@@ -387,6 +428,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     Some(RunnerBody::Form(_, plan)) => Some(plan),
                     _ => None,
                 },
+                "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched, "reads_actor": live.reads_actor, "order": live.order })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();

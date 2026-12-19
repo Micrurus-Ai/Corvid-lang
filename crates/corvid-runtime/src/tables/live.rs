@@ -39,6 +39,65 @@ impl TableCommit {
     pub fn of_tables(database: impl Into<String>, tables: impl IntoIterator<Item = String>) -> Self {
         Self { database: database.into(), tables: tables.into_iter().collect(), rows: BTreeMap::new() }
     }
+
+    /// The commit as one line of JSON, for a process that reports its
+    /// commits to another ([`report_commits_with`]): the database, the
+    /// tables, and each table's written rows as `{key: revision}`.
+    pub fn to_json(&self) -> J {
+        let rows: serde_json::Map<String, J> = self
+            .rows
+            .iter()
+            .map(|(table, written)| (table.clone(), J::Object(written.iter().map(|(key, revision)| (key.to_string(), J::from(revision))).collect())))
+            .collect();
+        serde_json::json!({ "database": self.database, "tables": self.tables, "rows": rows })
+    }
+
+    /// The commit [`TableCommit::to_json`] wrote, or `None` for anything
+    /// else. Rows that are missing or malformed leave the commit without
+    /// row detail, never without its tables, so a subscriber sends a
+    /// snapshot.
+    pub fn from_json(json: &J) -> Option<Self> {
+        let database = json.get("database")?.as_str()?.to_string();
+        let tables = json.get("tables")?.as_array()?.iter().map(|table| table.as_str().map(str::to_string)).collect::<Option<BTreeSet<_>>>()?;
+        let rows = json
+            .get("rows")
+            .and_then(J::as_object)
+            .and_then(|rows| {
+                rows.iter()
+                    .map(|(table, written)| {
+                        let mut kept = WrittenRows::default();
+                        for (key, revision) in written.as_object()? {
+                            kept.note(key.clone(), revision.as_i64()?);
+                        }
+                        Some((table.clone(), kept))
+                    })
+                    .collect::<Option<BTreeMap<_, _>>>()
+            })
+            .unwrap_or_default();
+        Some(Self { database, tables, rows })
+    }
+}
+
+/// What a process does with each commit it makes, beside announcing it
+/// to its own subscribers: set once, by a process whose commits another
+/// process serves live subscriptions for (a built server's route runner,
+/// which writes each as a line its server reads).
+static REPORT: std::sync::OnceLock<fn(&TableCommit)> = std::sync::OnceLock::new();
+
+/// Report every commit this process makes from now on with `report`. A
+/// commit on a database whose engine already tells other processes
+/// (Postgres, through `pg_notify`) is not reported, so no commit reaches a
+/// listener twice. Only the first call takes effect.
+pub fn report_commits_with(report: fn(&TableCommit)) {
+    let _ = REPORT.set(report);
+}
+
+/// Report `commit`, if this process reports its commits and its database
+/// does not tell other processes itself.
+pub(crate) fn report_commit(commit: &TableCommit, told_by_the_database: bool) {
+    if let (Some(report), false) = (REPORT.get(), told_by_the_database) {
+        report(commit);
+    }
 }
 
 /// Rows written in one table, by key (the [`LiveRow::key`] text), with
@@ -256,6 +315,37 @@ impl WrittenTables {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A commit written as a line is read back whole, and a line that is
+    /// not a commit is not one.
+    #[test]
+    fn a_reported_commit_reads_back_as_the_same_commit() {
+        let mut rows = WrittenRows::default();
+        rows.note("[7]", 3);
+        rows.note("[\"a b\"]", 1);
+        let commit = TableCommit { database: "main".into(), tables: ["card".to_string(), "board".to_string()].into_iter().collect(), rows: [("card".to_string(), rows)].into_iter().collect() };
+        let line = commit.to_json().to_string();
+        assert_eq!(TableCommit::from_json(&serde_json::from_str(&line).unwrap()), Some(commit));
+        // Rows that cannot be read leave the tables, without row detail.
+        let without = TableCommit::from_json(&json!({"database": "main", "tables": ["card"], "rows": {"card": {"[7]": "three"}}})).unwrap();
+        assert_eq!(without, TableCommit::of_tables("main", ["card".to_string()]));
+        assert_eq!(TableCommit::from_json(&json!({"tables": ["card"]})), None);
+        assert_eq!(TableCommit::from_json(&json!("corvid")), None);
+    }
+
+    static REPORTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// A process that reports its commits reports each one, except a
+    /// commit its database already tells other processes of.
+    #[test]
+    fn a_commit_is_reported_unless_its_database_tells_others_itself() {
+        report_commits_with(|commit| REPORTED.lock().unwrap().push(commit.database.clone()));
+        report_commit(&TableCommit::of_tables("reported_sqlite", ["card".to_string()]), false);
+        report_commit(&TableCommit::of_tables("reported_postgres", ["card".to_string()]), true);
+        let reported = REPORTED.lock().unwrap().clone();
+        assert!(reported.contains(&"reported_sqlite".to_string()), "{reported:?}");
+        assert!(!reported.contains(&"reported_postgres".to_string()), "{reported:?}");
+    }
 
     fn keys() -> Vec<String> {
         vec!["card".to_string()]
