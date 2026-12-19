@@ -27,7 +27,7 @@ extern "C" {
     fn corvid_string_from_bytes(bytes: *const u8, length: i64) -> *const u8;
     fn corvid_list_new(capacity: i64, typeinfo: *const c_void) -> *mut c_void;
     fn corvid_list_append(list: *mut c_void, slot: i64);
-    fn corvid_ordered_map_new_typed(capacity: i64, owns_values: i64) -> *mut c_void;
+    fn corvid_ordered_map_new_keyed(capacity: i64, owns_values: i64, key_kind: i64) -> *mut c_void;
     fn corvid_ordered_map_set(map: *mut c_void, key: *mut c_void, value: *mut c_void);
 }
 
@@ -751,7 +751,10 @@ impl ValueBuilder for NativeValues<'_> {
     }
     fn map(&mut self, map: &Type, entries: Vec<(Slot, Slot)>) -> Slot {
         let owns_values = self.plan.owning_maps.contains(map);
-        let native = unsafe { corvid_ordered_map_new_typed(entries.len() as i64, i64::from(owns_values)) };
+        let Type::Map(key, _) = map else { panic!("internal compiler error: a map built as {map:?}") };
+        let key_kind = corvid_abi::equality::EqualityLayout::of_map_key(key)
+            .unwrap_or_else(|| panic!("internal compiler error: a native map has no key kind for {key:?}"));
+        let native = unsafe { corvid_ordered_map_new_keyed(entries.len() as i64, i64::from(owns_values), key_kind as i64) };
         for (key, value) in entries {
             unsafe { corvid_ordered_map_set(native, key.bits as *mut c_void, value.bits as *mut c_void) };
         }

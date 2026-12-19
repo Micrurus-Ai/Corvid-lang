@@ -99,7 +99,7 @@ fn lower_stmt(
         let IrStmt::Assign { root_ty, op, span, .. } = stmt else { unreachable!() };
         let (var, _) = env.get(&id).copied().ok_or_else(|| CodegenError::cranelift("unbound indexed assignment target", *span))?;
         let mut indices = Vec::with_capacity(keys.len());
-        for key in keys {
+        for key in &keys {
             indices.push(lower_expr(builder, key, current_return_ty, env, func_ids_by_def, module, runtime)?);
         }
         let index = indices.pop().expect("indexed assignment has at least one index");
@@ -152,6 +152,7 @@ fn lower_stmt(
                 builder.ins().store(MemFlags::trusted(), item, slot, 0);
             }
         } else {
+            let index = super::expr::map_key_slot(builder, index);
             if let Some(op) = op {
                 let require = module.declare_func_in_func(runtime.map_require_int, builder.func);
                 // A missing key is held, and the value read is 0 (LF-3c).
@@ -181,7 +182,10 @@ fn lower_stmt(
                 builder.ins().brif(held, skip, &[], store, &[]);
                 builder.switch_to_block(skip);
                 builder.seal_block(skip);
-                emit_release(builder, module, runtime, index);
+                // A key held as its value has no reference to release.
+                if keys.last().is_some_and(|key| is_refcounted_type(&key.ty)) {
+                    emit_release(builder, module, runtime, index);
+                }
                 builder.ins().jump(after, &[]);
                 builder.switch_to_block(store);
                 builder.seal_block(store);

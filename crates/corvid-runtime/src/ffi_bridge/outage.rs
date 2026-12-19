@@ -180,6 +180,15 @@ pub unsafe extern "C" fn corvid_library_hold_missing_key(key: crate::abi::Corvid
     u8::from(hold_runtime_error(&format_args!("compound assignment requires an existing map key: missing key `{key}`")))
 }
 
+/// [`corvid_library_hold_missing_key`] for a map whose keys are held as
+/// their value: an `Int` (`key_kind` 0) or a `Bool` (1), named as the
+/// interpreter names it.
+#[no_mangle]
+pub extern "C" fn corvid_library_hold_missing_value_key(key_kind: i64, key: i64) -> u8 {
+    let shown = if key_kind == corvid_abi::equality::EqualityLayout::Bool as i64 { (key != 0).to_string() } else { key.to_string() };
+    u8::from(hold_runtime_error(&format_args!("compound assignment requires an existing map key: missing key `{shown}`")))
+}
+
 /// The slot, locked; the flag follows it when the guard is released.
 struct Slot(std::sync::MutexGuard<'static, Option<Held>>);
 

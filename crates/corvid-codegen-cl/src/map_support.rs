@@ -4,16 +4,21 @@
 /// refused here by name, never degraded.
 pub const NATIVE_TENSOR_REQUIREMENTS: &str = "this local model call, transcript `Segment`s and embeddings run on the interpreter; native calls of tokenizers, speech, embedding, reranking and language models are planned";
 
-/// Whether native code holds a map of type `ty`: its keys are one text
-/// slot (a `String`, or a value held as canonical text, which the map finds
-/// by value through the type's own comparison, so `1.0` and `1.00` are one
-/// `Decimal` key), and its values are of a supported kind (B3).
+/// Whether native code holds a map of type `ty`: its keys are ones
+/// [`map_key_layout`] holds, and its values are of a supported kind.
 pub fn native_string_map(ty: &corvid_types::Type) -> bool {
     matches!(ty, corvid_types::Type::Map(key, value) if held_key(key) && held_value(value))
 }
 
 fn held_key(ty: &corvid_types::Type) -> bool {
-    corvid_abi::equality::EqualityLayout::of_text_slot(crate::text_scalar::scalar_of(ty)).is_some()
+    map_key_layout(ty).is_some()
+}
+
+/// How a native map holds and compares a key of type `ty`
+/// ([`corvid_abi::equality::EqualityLayout::of_map_key`]), or `None` when
+/// it holds no such key.
+pub fn map_key_layout(ty: &corvid_types::Type) -> Option<corvid_abi::equality::EqualityLayout> {
+    corvid_abi::equality::EqualityLayout::of_map_key(crate::text_scalar::scalar_of(ty))
 }
 
 fn held_value(ty: &corvid_types::Type) -> bool {
@@ -71,10 +76,10 @@ mod refusal_tests {
 
     #[test]
     fn a_refusal_names_the_map_the_part_not_held_and_what_is_held() {
-        let by_bool = Type::Map(Box::new(Type::Bool), Box::new(Type::Int));
+        let by_float = Type::Map(Box::new(Type::Float), Box::new(Type::Int));
         assert_eq!(
-            said(&by_bool),
-            "a `Map<Bool, Int>` has `Bool` keys, and a built program's map keys are `String`, `Decimal`, `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale` or `Bytes`"
+            said(&by_float),
+            "a `Map<Float, Int>` has `Float` keys, and a built program's map keys are `String`, `Int`, `Bool`, `Decimal`, `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale` or `Bytes`"
         );
         let of_floats = Type::Map(Box::new(Type::String), Box::new(Type::Float));
         assert_eq!(

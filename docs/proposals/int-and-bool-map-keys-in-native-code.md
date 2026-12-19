@@ -1,6 +1,6 @@
 # `Int` and `Bool` map keys in native code
 
-**Status.** Proposed 2026-12-19, by the Mac session (#1047). Builds the open half of "A query's grouped stages and `nearest` are refused in native code" on the [backend and AI roadmap](../backend-ai-roadmap.md).
+**Status.** Built 2026-12-19, both slices in one change. Proposed 2026-12-19, by the Mac session (#1047). Builds the open half of "A query's grouped stages and `nearest` are refused in native code" on the [backend and AI roadmap](../backend-ai-roadmap.md).
 
 ## What a developer meets today
 

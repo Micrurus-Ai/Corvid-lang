@@ -82,6 +82,8 @@ mod budget;
 mod loop_ownership;
 #[path = "parity/text_scalar_maps.rs"]
 mod text_scalar_maps;
+#[path = "parity/int_and_bool_maps.rs"]
+mod int_and_bool_maps;
 #[path = "parity/refinements.rs"]
 mod refinements;
 #[path = "parity/comparison_literals.rs"]

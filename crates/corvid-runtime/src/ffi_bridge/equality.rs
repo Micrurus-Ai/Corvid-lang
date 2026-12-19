@@ -23,13 +23,17 @@ unsafe fn read_slot(layout: *const u32, slot: *const u64) -> u64 {
 /// itself however its text writes the fraction, and two byte strings
 /// compare in constant time (B04).
 /// Whether two keys of a native map compare equal by value, for a map
-/// whose keys are a text-held scalar (`kind` is the key's layout). The
-/// C map calls this; a `String` key never reaches it.
+/// whose keys are a text-held scalar, an `Int` or a `Bool` (`kind` is the
+/// key's layout). A `String` key never reaches it.
 ///
 /// # Safety
 /// `a` and `b` must be live native values of the key kind.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_map_keys_equal(kind: i64, a: u64, b: u64) -> i64 {
+    // An `Int` or `Bool` key is held as its value.
+    if kind == Layout::Int as i64 || kind == Layout::Bool as i64 {
+        return i64::from(a == b);
+    }
     let slots_equal = text_scalar_equality(kind as u32)
         .unwrap_or_else(|| panic!("internal compiler error: a native map key of layout {kind} has no by-value comparison"));
     i64::from(a == b || unsafe { slots_equal(a, b) })

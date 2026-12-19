@@ -241,6 +241,17 @@ fn lower_grounded_method(
     attach_gathered_sources(builder, module, runtime, result, &call.ty)
 }
 
+/// A map key as the slot the runtime map holds it in: a `Bool`, an `i8`
+/// in native code, widened to the slot's width; every other key already
+/// fills the slot.
+pub(crate) fn map_key_slot(builder: &mut FunctionBuilder, key: ClValue) -> ClValue {
+    if builder.func.dfg.value_type(key) == clir::types::I8 {
+        builder.ins().uextend(I64, key)
+    } else {
+        key
+    }
+}
+
 /// Look `key` up in the native map `map`, reading both and taking neither.
 /// The answer is of type `answer`: an `Option` of the value, with a
 /// reference of its own when the key is there, or whether it is there.
@@ -254,6 +265,7 @@ fn find_in_map(
     span: Span,
 ) -> Result<ClValue, CodegenError> {
     let find = module.declare_func_in_func(runtime.map_find, builder.func);
+    let key = map_key_slot(builder, key);
     let call = builder.ins().call(find, &[map, key]);
     let slot = builder.inst_results(call)[0];
     let Type::Option(element) = answer else {
@@ -332,7 +344,8 @@ pub(super) fn lower_expr(
         let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
         let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, func_ids_by_def, module, runtime)?;
         let result = find_in_map(builder, module, runtime, map, key, &expr.ty, expr.span)?;
-        if !key_borrowed { emit_release(builder, module, runtime, key); }
+        // A key held as its value (an `Int`, a `Bool`) has no reference.
+        if !key_borrowed && is_refcounted_type(&index.ty) { emit_release(builder, module, runtime, key); }
         if !map_borrowed { emit_release(builder, module, runtime, map); }
         return Ok(result);
     }
@@ -377,16 +390,14 @@ pub(super) fn lower_expr(
             let new = module.declare_func_in_func(runtime.map_new, builder.func);
             let Type::Map(key_ty, element) = &expr.ty else { unreachable!() };
             let owns_values = builder.ins().iconst(I64, i64::from(is_refcounted_type(element)));
-            // How the map finds a key: a String by its text, a text-held
-            // scalar by value through its own crate, as `==` compares it.
-            let key_kind = corvid_abi::equality::EqualityLayout::of_text_slot(crate::text_scalar::scalar_of(key_ty))
-                .expect("native_string_map admits only keys held as one text slot");
+            let key_kind = crate::map_support::map_key_layout(key_ty).expect("native_string_map admits only keys a map holds");
             let key_kind = builder.ins().iconst(I64, key_kind as i64);
             let call = builder.ins().call(new, &[capacity, owns_values, key_kind]);
             let map = builder.inst_results(call)[0];
             let set = module.declare_func_in_func(runtime.map_set, builder.func);
             for (key, value) in keys.iter().zip(values) {
                 let key = lower_expr(builder, key, current_return_ty, env, func_ids_by_def, module, runtime)?;
+                let key = map_key_slot(builder, key);
                 let value = lower_expr(builder, value, current_return_ty, env, func_ids_by_def, module, runtime)?;
                 builder.ins().call(set, &[map, key, value]);
             }

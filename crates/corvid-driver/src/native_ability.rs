@@ -1333,16 +1333,16 @@ agent main() -> String:
 agent main() -> Int:
     return run(counted)
 
-calc run(f: (Map<Int, Int>) -> Int) -> Int:
-    return f({1: 2})
+calc run(f: (Map<Float, Int>) -> Int) -> Int:
+    return f({1.5: 2})
 
-calc counted(numbers: Map<Int, Int>) -> Int:
+calc counted(numbers: Map<Float, Int>) -> Int:
     return numbers.length()
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("a map keyed by numbers is not native").to_string();
+        let refused = native_ability(&ir).expect_err("a map keyed by fractions is not native").to_string();
         assert_eq!(
             refused,
-            "program uses a function of type `(Map<Int, Int>) -> Int` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+            "program uses a function of type `(Map<Float, Int>) -> Int` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
         );
     }
 
@@ -1374,13 +1374,13 @@ agent main() -> String:
 agent main() -> Int:
     return run(numbers -> numbers.length())
 
-calc run(f: (Map<Int, Int>) -> Int) -> Int:
-    return f({1: 2})
+calc run(f: (Map<Float, Int>) -> Int) -> Int:
+    return f({1.5: 2})
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("a map keyed by numbers is not native").to_string();
+        let refused = native_ability(&ir).expect_err("a map keyed by fractions is not native").to_string();
         assert_eq!(
             refused,
-            "program uses a function of type `(Map<Int, Int>) -> Int` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+            "program uses a function of type `(Map<Float, Int>) -> Int` as a value, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
         );
     }
 

@@ -173,21 +173,48 @@ const GROUPED_ANSWER: &str = "Beloved=1,Dune=1,Emma=1,Ulysses=1, | Beloved=1,Emm
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_grouped_total_by_text_is_the_same_on_the_interpreter_and_built() {
+    grouped_alike(GROUPED, GROUPED_ANSWER).await;
+}
+
+/// Totals grouped by a number and by a truth value: maps keyed by an
+/// `Int` and a `Bool`, which a built program holds as their values. And
+/// by a decimal, whose key is found by value whatever its scale, as the
+/// interpreter finds it.
+const GROUPED_BY_VALUE: &str = "agent by_count(groups: Map<Int, Int>) -> String:\n    out = \"\"\n    for copies in groups.keys():\n        out = out + copies.to_string() + \"=\" + groups[copies].unwrap_or(-1).to_string() + \",\"\n    return out\n\n\
+agent by_flag(groups: Map<Bool, Int>) -> String:\n    out = \"\"\n    for lent in groups.keys():\n        out = out + lent.to_string() + \"=\" + groups[lent].unwrap_or(-1).to_string() + \",\"\n    return out\n\n\
+agent by_price(groups: Map<Decimal, Int>) -> String:\n    return groups[9.990].unwrap_or(-1).to_string() + \",\" + groups.length().to_string()\n\n\
+agent main() -> String:\n    copies = by_count(Book.all().count_by(fn (b) -> b.copies))\n    \
+lent = by_flag(Book.all().count_by(fn (b) -> b.lent))\n    \
+stock = by_flag(Book.all().sum_by(fn (b) -> b.lent, fn (b) -> b.copies))\n    \
+none = by_count(Book.where(fn (b) -> b.copies > 100).count_by(fn (b) -> b.copies))\n    \
+priced = by_price(Book.all().count_by(fn (b) -> b.price))\n    \
+return copies + \" | \" + lent + \" | \" + stock + \" | \" + none + \" | \" + priced\n";
+
+const GROUPED_BY_VALUE_ANSWER: &str = "0=1,1=1,3=1,7=1, | false=2,true=2, | false=10,true=1, |  | 1,4";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grouped_total_by_a_number_or_a_flag_is_the_same_on_the_interpreter_and_built() {
+    grouped_alike(GROUPED_BY_VALUE, GROUPED_BY_VALUE_ANSWER).await;
+}
+
+/// Run `program` on the interpreter and built, on every engine, each with
+/// its own seeded database: both answer `expected`.
+async fn grouped_alike(program: &str, expected: &str) {
     let mut interpreted_answers = Vec::new();
     for interpreter_db in TestDatabase::every_engine().await {
         let label = interpreter_db.label();
         let dir = tempfile::tempdir().expect("tempdir");
-        let (ir, _) = seeded(&interpreter_db, dir.path(), GROUPED).await;
+        let (ir, _) = seeded(&interpreter_db, dir.path(), program).await;
         let interpreted = run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("grouped totals on the interpreter");
         let corvid_vm::Value::String(answer) = interpreted else { panic!("a text answer on {label}: {interpreted:?}") };
-        assert_eq!(answer.trim(), GROUPED_ANSWER, "the interpreter's answer on {label}");
+        assert_eq!(answer.trim(), expected, "the interpreter's answer on {label}");
         interpreted_answers.push((label, answer.trim().to_string()));
         interpreter_db.finish().await;
     }
     for (native_db, (label, interpreted)) in TestDatabase::every_engine().await.into_iter().zip(interpreted_answers) {
         assert_eq!(native_db.label(), label, "the engines come in the same order");
         let dir = tempfile::tempdir().expect("tempdir");
-        let (ir, path) = seeded(&native_db, dir.path(), GROUPED).await;
+        let (ir, path) = seeded(&native_db, dir.path(), program).await;
         assert_eq!(built_answer(&ir, &path, &label), interpreted, "the built binary's answer on {label}");
         native_db.finish().await;
     }

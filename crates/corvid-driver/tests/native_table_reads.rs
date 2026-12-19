@@ -70,8 +70,9 @@ fn a_query_and_its_aggregates_run_natively_and_a_group_whose_key_native_maps_hol
     let grouped = "agent main() -> Map<String, Int>:\n    return Note.all().count_by(fn (n) -> n.text)\n";
     assert_eq!(ability(&notes("", "    text: String\n", grouped)), Ok(()));
     let by_truth = "agent main() -> Map<Bool, Int>:\n    return Note.all().count_by(fn (n) -> n.done)\n";
-    let refused = ability(&notes("", "    text: String\n    done: Bool\n", by_truth)).unwrap_err();
-    assert!(refused.contains("a `Map<Bool, Int>` has `Bool` keys, and a built program's map keys are"), "a key native maps do not hold is refused by name: {refused}");
+    assert_eq!(ability(&notes("", "    text: String\n    done: Bool\n", by_truth)), Ok(()));
+    let by_count = "agent main() -> Map<Int, Int>:\n    return Note.all().count_by(fn (n) -> n.copies)\n";
+    assert_eq!(ability(&notes("", "    text: String\n    copies: Int\n", by_count)), Ok(()));
 }
 
 

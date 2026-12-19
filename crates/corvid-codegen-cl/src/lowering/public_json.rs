@@ -102,8 +102,12 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
         Type::Tainted(inner) | Type::Uncertain(inner) | Type::List(inner) => decodable(inner, rules, seen),
         Type::Option(inner) => is_native_option_type(ty) && decodable(inner, rules, seen),
         // A JSON object's keys are text, so decoding builds String-keyed
-        // maps; a map keyed by another type is an array of pairs.
-        Type::Map(key, value) => **key == Type::String && crate::native_string_map(ty) && decodable(value, rules, seen),
+        // maps; a map keyed by an `Int` or a `Bool` is an array of pairs.
+        // A key held as canonical text (a `Decimal`, a time) is not read
+        // from its pairs natively yet.
+        Type::Map(key, value) => {
+            matches!(**key, Type::String | Type::Int | Type::Bool) && crate::native_string_map(ty) && decodable(value, rules, seen)
+        }
         // The program question, so a `Result` holding a `Response`
         // counts before `compile_to_object` rewrites the `Response` into
         // its record (native dispatch N4); after the rewrite the two

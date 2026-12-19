@@ -44,6 +44,19 @@ impl EqualityLayout {
     /// `String`, and each type native code holds as its canonical text
     /// (B06, B04). The comparison layouts and native map keys both ask
     /// this, so a map finds a key exactly when `==` calls them equal.
+    /// How a native map holds and compares a key of type `ty`, or `None`
+    /// when it holds no such key: a `String` by its text, a text-held
+    /// scalar by value through its own crate, and an `Int` or a `Bool` as
+    /// its value in the key's slot, never counted. The one rule the
+    /// compiler and the runtime's JSON builder both read.
+    pub fn of_map_key(ty: &corvid_types::Type) -> Option<EqualityLayout> {
+        match ty {
+            corvid_types::Type::Int => Some(Self::Int),
+            corvid_types::Type::Bool => Some(Self::Bool),
+            other => Self::of_text_slot(other),
+        }
+    }
+
     pub fn of_text_slot(ty: &corvid_types::Type) -> Option<EqualityLayout> {
         use corvid_types::Type;
         Some(match ty {
