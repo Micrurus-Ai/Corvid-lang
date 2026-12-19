@@ -9,10 +9,8 @@
 
 mod serve_support;
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 const BROWSER: &str = "text/html,application/xhtml+xml";
 const FORM: &str = "application/x-www-form-urlencoded";
@@ -85,25 +83,14 @@ fn server_binary(project: &Path) -> PathBuf {
 }
 
 fn start_built(project: &Path, data: &Path) -> (Guard, u16) {
-    let child = Command::new(server_binary(project))
-        .envs(SERVER_ENV)
+    let mut command = Command::new(server_binary(project));
+    command.envs(SERVER_ENV)
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_PORT", "0")
         .current_dir(project)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("start the built server");
-    let mut child = Guard(child);
-    let mut reader = BufReader::new(child.0.stdout.take().expect("server stdout"));
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(20) {
-        reader.read_line(&mut line).expect("read the listening line");
-    }
-    let addr = line.trim().strip_prefix("listening: http://").unwrap_or_else(|| panic!("unexpected server stdout line: {line:?}"));
-    let port = addr.rsplit(':').next().and_then(|port| port.parse().ok()).expect("a port");
-    (child, port)
+        .stderr(Stdio::inherit());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+    (Guard(child), port)
 }
 
 /// What one request was answered: its status, where it sends the browser,

@@ -6,10 +6,8 @@
 
 mod serve_support;
 
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 const NOTES: &str = r#"identity users:
     provider google
@@ -56,27 +54,10 @@ fn start_served(dir: &Path) -> (Guard, u16) {
 }
 
 fn start_built(dir: &Path) -> (Guard, u16) {
-    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["build", "main.cor", "--target=server"]).current_dir(dir).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE").output().unwrap();
-    assert!(out.status.success(), "build: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let server: PathBuf = dir.join("target").join("server").join(if cfg!(windows) { "main_server.exe" } else { "main_server" });
-    let child = Command::new(server)
-        .env("CORVID_PORT", "0")
-        .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
-        .envs(SETTINGS)
-        .current_dir(dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start the built server");
-    let mut child = Guard(child);
-    let mut reader = BufReader::new(child.0.stdout.take().expect("server stdout"));
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(20) {
-        reader.read_line(&mut line).expect("read the listening line");
-    }
-    let port = line.trim().rsplit(':').next().and_then(|port| port.parse().ok()).unwrap_or_else(|| panic!("unexpected server stdout line: {line:?}"));
-    (child, port)
+    let mut command = serve_support::built_server(dir);
+    command.env("CORVID_SERVE_DATA_DIR", dir.join("state")).envs(SETTINGS).stderr(Stdio::null());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+    (Guard(child), port)
 }
 
 /// `/readyz`'s status, content type and body.

@@ -6,7 +6,6 @@
 
 mod serve_support;
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -82,23 +81,13 @@ fn server_binary(dir: &Path) -> PathBuf {
 
 /// Start the built server, and return it with the address it listens on.
 fn start_built(dir: &Path) -> (Guard, String) {
-    let child = Command::new(server_binary(dir))
-        .env("CORVID_PORT", "0")
+    let mut command = Command::new(server_binary(dir));
+    command.env("CORVID_PORT", "0")
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .current_dir(dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("start the built server");
-    let mut child = Guard(child);
-    let mut reader = BufReader::new(child.0.stdout.take().expect("server stdout"));
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(20) {
-        reader.read_line(&mut line).expect("read the listening line");
-    }
-    let addr = line.trim().strip_prefix("listening: http://").unwrap_or_else(|| panic!("unexpected server stdout line: {line:?}")).to_string();
-    (child, addr)
+        .stderr(Stdio::inherit());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+    (Guard(child), format!("127.0.0.1:{port}"))
 }
 
 /// Start the built server where it must refuse, and return what it said.

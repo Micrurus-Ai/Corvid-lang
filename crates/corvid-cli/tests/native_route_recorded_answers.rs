@@ -7,11 +7,11 @@
 
 mod serve_support;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const PROVIDER_KEYS: &[&str] = &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
 const MODEL_SETTINGS: &[&str] = &["CORVID_ANSWERS", "CORVID_MODEL", "CORVID_TEST_MOCK_LLM", "CORVID_RECORDED_ANSWERS_DIR", "CORVID_UNRECORDED_MODEL"];
@@ -62,19 +62,12 @@ fn without_model_settings(command: &mut Command) -> &mut Command {
 fn start_built(dir: &Path, env: &[(&str, &Path)], log: &Path) -> (ChildGuard, String) {
     let binary = dir.join("target").join("server").join(if cfg!(windows) { "main_server.exe" } else { "main_server" });
     let mut command = Command::new(&binary);
-    without_model_settings(&mut command).env("CORVID_PORT", "0").current_dir(dir).stdout(Stdio::piped()).stderr(Stdio::from(std::fs::File::create(log).unwrap()));
+    without_model_settings(&mut command).env("CORVID_PORT", "0").current_dir(dir).stderr(Stdio::from(std::fs::File::create(log).unwrap()));
     for (name, value) in env {
         command.env(name, value);
     }
-    let mut child = ChildGuard(command.spawn().expect("start the built server"));
-    let mut reader = BufReader::new(child.0.stdout.take().expect("server stdout"));
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(20) {
-        reader.read_line(&mut line).expect("read listening line");
-    }
-    let addr = line.trim().strip_prefix("listening: http://").unwrap_or_else(|| panic!("unexpected server stdout line: {line:?}")).to_string();
-    (child, addr)
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+    (ChildGuard(child), format!("127.0.0.1:{port}"))
 }
 
 #[test]

@@ -8,10 +8,8 @@
 
 mod serve_support;
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -90,25 +88,14 @@ fn server_binary(dir: &Path) -> PathBuf {
 
 fn start_built(dir: &Path) -> (Guard, u16) {
     corvid(dir, &["build", "main.cor", "--target=server"]);
-    let child = Command::new(server_binary(dir))
-        .env("CORVID_PORT", "0")
+    let mut command = Command::new(server_binary(dir));
+    command.env("CORVID_PORT", "0")
         .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
         .envs(SECRETS)
         .current_dir(dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("start the built server");
-    let mut child = Guard(child);
-    let mut reader = BufReader::new(child.0.stdout.take().expect("server stdout"));
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(20) {
-        reader.read_line(&mut line).expect("read the listening line");
-    }
-    let addr = line.trim().strip_prefix("listening: http://").unwrap_or_else(|| panic!("unexpected server stdout line: {line:?}")).to_string();
-    let port = addr.rsplit(':').next().and_then(|port| port.parse().ok()).expect("a port");
-    (child, port)
+        .stderr(Stdio::inherit());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+    (Guard(child), port)
 }
 
 /// An answer without what differs between two servers' runs of the same

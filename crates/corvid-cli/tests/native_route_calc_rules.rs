@@ -9,11 +9,11 @@
 
 mod serve_support;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const SHOP: &str = r#"calc valid_sku(s: String) -> Bool:
     return s.starts_with("SKU-") and s.length() == 10
@@ -108,16 +108,10 @@ fn json_of(answer: &Answer) -> serde_json::Value {
 
 fn start_built(dir: &Path) -> (ChildGuard, String) {
     let binary = dir.join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
-    let child = Command::new(&binary).env("CORVID_PORT", "0").current_dir(dir).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().expect("start the built server");
-    let mut child = ChildGuard(child);
-    let mut reader = BufReader::new(child.0.stdout.take().expect("server stdout"));
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(20) {
-        reader.read_line(&mut line).expect("read listening line");
-    }
-    let addr = line.trim().strip_prefix("listening: http://").unwrap_or_else(|| panic!("unexpected server stdout line: {line:?}")).to_string();
-    (child, addr)
+    let mut command = Command::new(&binary);
+    command.env("CORVID_PORT", "0").current_dir(dir).stderr(Stdio::inherit());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+    (ChildGuard(child), format!("127.0.0.1:{port}"))
 }
 
 #[test]

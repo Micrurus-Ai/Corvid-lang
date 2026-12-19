@@ -6,11 +6,11 @@
 
 mod serve_support;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const NOTES: &str = r#"traces: none
 
@@ -35,19 +35,8 @@ fn corvid() -> Command {
 }
 
 fn start_built(dir: &Path) -> (Guard, u16) {
-    let out = corvid().args(["build", "main.cor", "--target=server"]).current_dir(dir).output().unwrap();
-    assert!(out.status.success(), "build: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let binary = dir.join("target").join("server").join(if cfg!(windows) { "main_server.exe" } else { "main_server" });
-    let child = Command::new(binary).env("CORVID_PORT", "0").current_dir(dir).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
-    let mut child = Guard(child);
-    let mut reader = BufReader::new(child.0.stdout.take().unwrap());
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(20) {
-        reader.read_line(&mut line).unwrap();
-    }
-    let port = line.trim().rsplit(':').next().and_then(|port| port.parse().ok()).unwrap_or_else(|| panic!("unexpected server stdout line: {line:?}"));
-    (child, port)
+    let (child, port) = serve_support::serve_on_its_own_port(serve_support::built_server(dir).stderr(Stdio::inherit()));
+    (Guard(child), port)
 }
 
 fn start_served(dir: &Path) -> (Guard, u16) {
