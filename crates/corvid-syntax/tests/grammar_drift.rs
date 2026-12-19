@@ -1216,3 +1216,25 @@ fn grammar_md_every_declared_production_is_reachable_from_program() {
         );
     }
 }
+
+/// The words written in backticks in the paragraph of `text` that starts
+/// with `opening`, up to the next blank line.
+fn listed_words(text: &str, opening: &str) -> Vec<String> {
+    let text = text.replace("\r\n", "\n");
+    let start = text.find(opening).unwrap_or_else(|| panic!("no paragraph starts with `{opening}`"));
+    let paragraph = text[start + opening.len()..].split("\n\n").next().unwrap_or_default();
+    paragraph.split('`').skip(1).step_by(2).map(str::to_string).collect()
+}
+
+/// The reserved words a reader is given, in the grammar reference and in
+/// the book's syntax chapter, are the lexer's keywords: each one, once, in
+/// the table's order. A keyword added to the lexer fails here until both
+/// lists name it.
+#[test]
+fn the_reserved_words_a_reader_is_given_are_the_lexers_keywords() {
+    let keywords: Vec<String> = corvid_syntax::TokKind::KEYWORDS.iter().map(|word| word.to_string()).collect();
+    let grammar = fs::read_to_string(grammar_md_path()).expect("read grammar.md");
+    assert_eq!(listed_words(&grammar, "Keywords (reserved):"), keywords, "docs/reference/grammar.md, `Keywords (reserved):`");
+    let book = fs::read_to_string(repo_root().join("docs").join("book").join("04-syntax.md")).expect("read the book's syntax chapter");
+    assert_eq!(listed_words(&book, "Reserved words:"), keywords, "docs/book/04-syntax.md, `Reserved words:`");
+}

@@ -124,6 +124,9 @@ impl<'a> Parser<'a> {
                 self.parse_atomic_stmt()
             }
             TokKind::Ident(_) => self.parse_assign_or_expr_stmt(),
+            // A reserved word as a local's name (`tool = 1`): a binding,
+            // as a name there is, and reported where the name is read.
+            _ if self.at_reserved_word_as_name() => self.parse_assign_or_expr_stmt(),
             _ => self.parse_expr_stmt(),
         }
     }
@@ -348,7 +351,8 @@ impl<'a> Parser<'a> {
     /// statement.
     fn parse_assign_or_expr_stmt(&mut self) -> Result<Stmt, ParseError> {
         // Peek two ahead: IDENT then `=` ? → assignment.
-        if matches!(self.peek(), TokKind::Ident(_))
+        let at_name = matches!(self.peek(), TokKind::Ident(_)) || self.at_reserved_word_as_name();
+        if at_name
             && matches!(
                 self.tokens.get(self.pos + 1).map(|t| &t.kind),
                 Some(TokKind::Assign)
@@ -371,7 +375,7 @@ impl<'a> Parser<'a> {
         // The double-colon exclusion matters: path-call expression
         // statements (`Weak::upgrade(w)`) begin `IDENT ':' ':'`, so
         // the annotation lookahead must require exactly one colon.
-        if matches!(self.peek(), TokKind::Ident(_))
+        if at_name
             && matches!(
                 self.tokens.get(self.pos + 1).map(|t| &t.kind),
                 Some(TokKind::Colon)
