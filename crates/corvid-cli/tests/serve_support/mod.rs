@@ -209,3 +209,20 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
     std::thread::spawn(move || lines.for_each(drop));
     (child, port)
 }
+
+/// Build `main.cor` in `dir` with `corvid build --target=server` and return
+/// the command that starts the built server on a port it picks itself;
+/// start it with [`serve_on_its_own_port`], which reads either server's
+/// listening line.
+pub fn built_server(dir: &Path) -> std::process::Command {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .args(["build", "main.cor", "--target=server"])
+        .current_dir(dir)
+        .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
+        .output()
+        .expect("run corvid build");
+    assert!(out.status.success(), "build: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let mut command = std::process::Command::new(dir.join("target").join("server").join(if cfg!(windows) { "main_server.exe" } else { "main_server" }));
+    command.env("CORVID_PORT", "0").current_dir(dir);
+    command
+}

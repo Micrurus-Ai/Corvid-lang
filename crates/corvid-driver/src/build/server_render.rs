@@ -911,7 +911,7 @@ async fn handle_app(
     if SIGNS_IN {{
         if let Some((route, provider, allowed)) = sign_in_route(&path) {{
             if method != allowed {{
-                return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+                return method_not_allowed(state, &method_text, &path, &[allowed.as_str()], request_id, started);
             }}
             // Built whole before the answer is awaited, so no borrow of the
             // request is held across it.
@@ -934,7 +934,7 @@ async fn handle_app(
     if HOLDS_APPROVALS {{
         if let Some((action, id, allowed)) = approvals_route(&path) {{
             if method != allowed {{
-                return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+                return method_not_allowed(state, &method_text, &path, &[allowed.as_str()], request_id, started);
             }}
             let payload = {{
                 let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
@@ -957,8 +957,9 @@ async fn handle_app(
     if !ROUTES.is_empty() {{
         if let Some((entry, undo)) = activity_feed_route(&path) {{
             // Reading the feed is a GET; undoing an entry's change a POST.
-            if method != if undo {{ Method::POST }} else {{ Method::GET }} {{
-                return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+            let allowed = if undo {{ Method::POST }} else {{ Method::GET }};
+            if method != allowed {{
+                return method_not_allowed(state, &method_text, &path, &[allowed.as_str()], request_id, started);
             }}
             let payload = {{
                 let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
@@ -976,7 +977,7 @@ async fn handle_app(
     }}
     let matched = if ROUTES.is_empty() {{
         if method != Method::GET {{
-            return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+            return method_not_allowed(state, &method_text, &path, &["GET"], request_id, started);
         }}
         None
     }} else {{
@@ -984,9 +985,10 @@ async fn handle_app(
         if candidates.is_empty() {{
             return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started);
         }}
+        let declared: Vec<&str> = candidates.iter().map(|(index, _)| ROUTES[*index].0).collect();
         match candidates.into_iter().find(|(index, _)| ROUTES[*index].0 == method.as_str()) {{
             Some(matched) => Some(matched),
-            None => return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started),
+            None => return method_not_allowed(state, &method_text, &path, &declared, request_id, started),
         }}
     }};
     let page = matched.as_ref().is_some_and(|(index, _)| ROUTES[*index].2);
@@ -1552,6 +1554,26 @@ fn check_tables() -> std::io::Result<()> {{
     }}
     eprintln!("{{}}", said.trim_end());
     std::process::exit(1);
+}}
+
+/// A `405` for a path that answers other methods, with the `allow` header
+/// `corvid serve` sends: each method the path declares, in the order the
+/// program declares them, a `GET` followed by the `HEAD` it also answers.
+fn method_not_allowed(state: AppState, method: &str, path: &str, declared: &[&str], request_id: String, started: Instant) -> Response {{
+    let mut allowed: Vec<&str> = Vec::new();
+    for method in declared {{
+        let answered: &[&str] = if *method == "GET" {{ &["GET", "HEAD"] }} else {{ std::slice::from_ref(method) }};
+        for method in answered {{
+            if !allowed.contains(method) {{
+                allowed.push(method);
+            }}
+        }}
+    }}
+    let mut response = error_response(state, 405, method, path, "method_not_allowed", "method not allowed", request_id, started);
+    if let Ok(allow) = HeaderValue::from_str(&allowed.join(",")) {{
+        response.headers_mut().insert(axum::http::header::ALLOW, allow);
+    }}
+    response
 }}
 
 fn error_response(
