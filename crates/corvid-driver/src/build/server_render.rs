@@ -67,7 +67,7 @@ edition = "2021"
 [dependencies]
 axum = "0.7"
 tokio = {{ version = "1", features = ["full"] }}
-tower-http = {{ version = "0.6", features = ["compression-full", "cors", "trace"] }}
+tower-http = {{ version = "0.6", features = ["compression-full", "trace"] }}
 hmac = "0.12"
 sha2 = "0.10"
 subtle = "2.6"
@@ -203,7 +203,6 @@ use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -383,7 +382,6 @@ async fn serve() -> std::io::Result<()> {{
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
         .layer(CompressionLayer::new())
-        .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state);
     println!("listening: http://{{addr}}");
@@ -628,14 +626,10 @@ async fn backend_middleware(
             );
         }}
     }}
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
-    headers.insert(
-        "x-corvid-middleware",
-        HeaderValue::from_static("auth,csrf,rate_limit,tracing,cors,compression,request_logging,effect_policy"),
-    );
-    headers.insert("x-corvid-effect-policy", HeaderValue::from_static("enforced"));
-    response
+    // No cross-origin policy is sent: Corvid source declares none, and a
+    // cross-origin policy is declared in source or it is absent, as under
+    // `corvid serve` (`a_built_server_opens_no_cross_origin_access`).
+    next.run(request).await
 }}
 
 async fn healthz(State(state): State<AppState>, request: Request<axum::body::Body>) -> Response {{
