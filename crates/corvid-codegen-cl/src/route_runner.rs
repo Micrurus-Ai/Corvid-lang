@@ -387,7 +387,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     Some(RunnerBody::Form(_, plan)) => Some(plan),
                     _ => None,
                 },
-                "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": approval.policy, "page": route.page, "arguments": approval.arguments })),
+                "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
                     serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants, "form": action.form, "reversible": action.reversible })
@@ -397,4 +397,16 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
         .collect();
     let identity = facts.identity.as_ref().map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
     serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables }).to_string()
+}
+
+/// An approval's policy as the route table carries it, with its cost
+/// limit as the text the source wrote (`$0.0` stays `0.0`). The policy's
+/// own JSON writes the limit as a number when the number keeps its value
+/// (`corvid_decimal::json_number`), which drops how it was written, and
+/// the runner then queues and shows `0` where `corvid serve` shows `0.0`.
+/// The runner reads either form.
+fn exact_policy(policy: &corvid_ast::ApprovalSpec) -> serde_json::Value {
+    let mut json = serde_json::to_value(policy).expect("an approval policy is JSON");
+    json["max_cost_usd"] = serde_json::Value::String(policy.max_cost_usd.to_string());
+    json
 }
