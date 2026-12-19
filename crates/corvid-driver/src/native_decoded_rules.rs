@@ -3,23 +3,22 @@
 //! detail").
 //!
 //! Native code runs a field's rule where a record or variant is built and
-//! where a field is assigned. A value it decodes (an argument from outside,
-//! a tool's or a prompt's answer, a table row, `json.decode`) is built by
-//! the runtime's decoder, which cannot run a compiled rule yet and refuses
-//! every value of such a field. So a program that decodes a type holding a
-//! calc rule is refused for native code, by the rule's name, until the
-//! decoder calls the compiled rule. The interpreter runs it.
+//! where a field is assigned. A built server's route runner decodes a
+//! route's `query`, form and `body`, and an action's input, with the rules
+//! left to it, and runs each rule through the program's compiled entries,
+//! as `corvid serve` does. `from_json` and a table's rows run no calc rule
+//! on either engine yet: both decoders refuse every value of such a field
+//! with the same sentence, so neither is counted here.
 //!
-//! A built server's route runner decodes a route's `query`, form and
-//! `body`, and an action's input, with the rules left to it, and runs each
-//! rule through the program's compiled entries, as `corvid serve` does
-//! (step b). Those agents' parameters are held, so they are not counted.
-//! Every other agent's parameters are judged generously, as any agent may
-//! be a job, whose arguments both engines' decoders refuse alike for now.
+//! What stays counted is what has not been compared on both engines: a
+//! tool's or a prompt's answer, and the parameters of every agent a route
+//! runner does not decode (any agent may be a job). A program that decodes
+//! a type holding a calc rule there is refused for native code by the
+//! rule's name; the interpreter runs it.
 
-use corvid_ir::{IrExprKind, IrFile, IrType};
+use corvid_ir::{IrFile, IrType};
 use corvid_resolve::DefId;
-use corvid_types::{BuiltinMethodKind, Type};
+use corvid_types::Type;
 use std::collections::HashMap;
 
 /// The first calc-refined field, as `(Owner.field, calc)`, in a type that
@@ -35,16 +34,6 @@ pub(crate) fn decoded_calc_rule(ir: &IrFile) -> Option<(String, String)> {
         if !held_by_the_route_runner(agent) {
             decoded.extend(agent.params.iter().map(|param| param.ty.clone()));
         }
-        corvid_ir::for_each_agent_expr(agent, &mut |expr| {
-            match &expr.kind {
-                IrExprKind::BuiltinMethod { kind: BuiltinMethodKind::JsonDecode | BuiltinMethodKind::JsonDecodeStrict, .. } => {
-                    decoded.push(expr.ty.clone());
-                }
-                // A table's rows are decoded from what the database holds.
-                IrExprKind::TableOp { table, .. } | IrExprKind::TableQuery { table, .. } => decoded.push(Type::Struct(table.def_id)),
-                _ => {}
-            }
-        });
     }
     decoded.extend(ir.tools.iter().map(|tool| tool.return_ty.clone()));
     decoded.extend(ir.prompts.iter().map(|prompt| prompt.return_ty.clone()));

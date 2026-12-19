@@ -132,6 +132,21 @@ pub fn caller_checks_calc_rules() -> bool {
     CALLER_CHECKS.with(Cell::get)
 }
 
+/// What a decoder expects of a value at a calc-refined field it cannot
+/// check: the value the rule accepts, said to be unchecked. Every engine's
+/// decoder refuses with it, so a refusal reads alike wherever it ran.
+pub fn calc_rule_expected(rule: &str) -> String {
+    format!("a value the calc `{rule}` accepts, which decoding cannot check yet")
+}
+
+/// A value held at a calc-refined field where the rule cannot be run, as
+/// a refusal shows it: `shown`, the value, and that the rule has not
+/// checked it. A stored row read back shows its field this way on both
+/// engines.
+pub fn calc_rule_unchecked(shown: &str, rule: &str) -> String {
+    format!("{shown}, which the calc `{rule}` has not checked here")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

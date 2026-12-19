@@ -226,7 +226,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::CalcRefinement { slot, calc } => write!(
                 f,
-                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built and on a route's or an action's input, not yet where a value is decoded elsewhere (`json.decode`, a tool's or a model's answer, a table's row, a job's argument). It runs on the interpreter (`corvid run --target interp`)"
+                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built and on a route's or an action's input, not yet where a value is decoded elsewhere (a tool's or a model's answer, a job's argument). It runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,

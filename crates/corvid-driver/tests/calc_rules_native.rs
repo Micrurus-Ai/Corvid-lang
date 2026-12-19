@@ -227,3 +227,24 @@ agent main() -> String:
 ";
     both_stop(main, "`Session.login` must satisfy `named`, and this value does not: {\"key\":\"<redacted>\",\"user\":\"\"}").await;
 }
+
+/// `from_json` cannot run a calc rule yet on either engine, so both refuse
+/// every value of a rule-checked field alike, saying so: the program builds
+/// for native code and answers as the interpreter does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_json_refuses_a_rule_checked_field_alike_on_both() {
+    let answer = same_answer(&main_returning(
+        "    good = Order.from_json(given(\"{\\\"sku\\\":\\\"SKU-123456\\\",\\\"quantity\\\":2}\"))
+    strict = Order.from_json_strict(given(\"{\\\"sku\\\":\\\"x\\\",\\\"quantity\\\":2}\"))
+    first = match good:
+        Ok(order) -> order.sku
+        Err(problem) -> problem.message
+    second = match strict:
+        Ok(order) -> order.sku
+        Err(problem) -> problem.path + \" \" + problem.found
+    return first + \" | \" + second
+",
+    ))
+    .await;
+    assert!(answer.contains("a value the calc `valid_sku` accepts, which decoding cannot check yet"), "{answer}");
+}

@@ -63,11 +63,12 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
         Ok(path) => println!("  OK C compiler for native builds ({})", path.display()),
         Err(missing) => println!("  .. {missing}"),
     }
-    optional(
-        command_succeeds("cargo", &["--version"]) && command_succeeds("rustc", &["--version"]),
-        "Rust toolchain, needed only to build Corvid from source or to write tools in Rust",
-        "Rust not installed: needed only to build Corvid from source or to write tools in Rust",
-    );
+    // A server build compiles its wrapper with cargo: the build's own
+    // check, so doctor and the build never disagree.
+    match corvid_driver::server_build_toolchain_status() {
+        Ok(()) => println!("  OK Rust, needed for `corvid build --target server`, to write tools in Rust and to build Corvid from source"),
+        Err(_) => println!("  .. Rust not installed: needed for `corvid build --target server`, to write tools in Rust and to build Corvid from source (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`)"),
+    }
     optional(
         command_output("rustup", &["target", "list", "--installed"])
             .is_some_and(|stdout| stdout.contains("wasm32-unknown-unknown")),

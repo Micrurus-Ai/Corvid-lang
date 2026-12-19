@@ -118,6 +118,45 @@ async fn a_stored_value_that_breaks_its_rule_fails_the_read_both_ways() {
     }
 }
 
+/// A table whose row holds a calc rule. The row is written through the
+/// program, which runs the rule; reading it back decodes it, and no
+/// decoder runs a calc rule yet, so both engines stop the read alike,
+/// saying the rule has not checked the stored value.
+fn items(settings: &str) -> String {
+    format!(
+        "calc valid_sku(s: String) -> Bool:\n    return s.starts_with(\"SKU-\")\n\n\
+         database shop:\n{settings}\n\n\
+         table Item in shop:\n    key id: Int\n    sku: String where valid_sku\n\n\
+         agent main() -> String:\n    stored = Item.insert(Item(1, \"SKU-1\"))\n    return match Item.get(1):\n        Some(i) -> i.sku\n        None -> \"absent\"\n"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_row_with_a_calc_rule_fails_the_read_alike_on_both() {
+    let interpreter_db = TestDatabase::sqlite();
+    let source = items(&interpreter_db.settings());
+    interpreter_db.create_tables(&source).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (ir, _) = program_at(dir.path(), &source);
+    let on_interpreter = interpreted(run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await);
+    interpreter_db.finish().await;
+
+    let native_db = TestDatabase::sqlite();
+    let source = items(&native_db.settings());
+    native_db.create_tables(&source).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, path) = program_at(dir.path(), &source);
+    let on_native = built(&path);
+    native_db.finish().await;
+
+    let unchecked = "a stored `Item` row breaks `Item.sku` must be valid_sku: it holds \"SKU-1\", which the calc `valid_sku` has not checked here";
+    let said = on_interpreter.expect_err("the interpreter stops the read");
+    let said = said.split_once("] ").map_or(said.as_str(), |(_, said)| said);
+    assert_eq!(said, unchecked);
+    let native = on_native.expect_err("the built binary stops the read");
+    assert_eq!(native.lines().next(), Some(format!("corvid: {unchecked}").as_str()));
+}
+
 fn edits(settings: &str, agents: &str) -> String {
     format!("database reviews:\n{settings}\n\ntable Edit in reviews:\n    key proposal: String\n    key shelf: Int\n    title: String\n\n{agents}")
 }

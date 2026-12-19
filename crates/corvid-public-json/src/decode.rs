@@ -700,7 +700,7 @@ pub fn refinement_violation_in(owner: &str, path: &str, field: &IrField, raw: &J
             return None;
         }
         return Some(
-            JsonDecodeError::new(path, format!("a value the calc `{}` accepts, which decoding cannot check yet", rule.name), raw.to_string())
+            JsonDecodeError::new(path, crate::calc_rule_expected(&rule.name), raw.to_string())
                 .by_rule(rule.name.clone()),
         );
     }
