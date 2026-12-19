@@ -57,9 +57,9 @@ fn refused_in_a_crate(ir: &corvid_ir::IrFile, json: serde_json::Value) -> Vec<(S
     })
     .unwrap_or_else(|refused| panic!("the decoder refuses this first: {refused}"))
     .expect_err("a value the decoder refuses");
-    let serde_json::Value::Array(mut refused) = undecoded.error.refused_json() else { panic!("a list") };
-    undecoded.by_rules.add_to(&mut refused);
-    refused.iter().map(|entry| (entry["path"].as_str().unwrap().to_string(), entry["rule"].as_str().unwrap().to_string())).collect()
+    let mut refused = corvid_public_json::action_input_refusals::body_refused(&undecoded.error);
+    undecoded.by_rules.add_to_input(corvid_public_json::refused_input::Sent::Body, &mut refused);
+    refused.refused().iter().map(|one| (one.place(), one.rule().to_string())).collect()
 }
 
 /// A value the decoder refuses does not hide the values a rule of the
@@ -171,7 +171,8 @@ fn every_value_a_rule_refuses_is_reported_where_it_was_sent() {
     let good = json!({"sku": "SKU-123456", "pairs": 2});
     let refused = decoded(&ir, "Basket", json!({"lines": [good.clone(), {"sku": "nope", "pairs": 3}], "gift": {"sku": "SKU-123456", "pairs": 5}}))
         .unwrap_err();
-    let where_and_what: Vec<(String, String)> = refused.every.iter().map(|one| (one.path.clone(), one.entry()["message"].as_str().unwrap().to_string())).collect();
+    let as_sent = |one: &RuleRefusal| one.refused_by_rule().expect("a rule's refusal").refused(corvid_public_json::refused_input::Sent::Body);
+    let where_and_what: Vec<(String, String)> = refused.every.iter().map(|one| (one.path.clone(), as_sent(one).message())).collect();
     assert_eq!(
         where_and_what,
         [
@@ -182,8 +183,8 @@ fn every_value_a_rule_refuses_is_reported_where_it_was_sent() {
     );
     // The first is the error it always was, so every key read today stays.
     assert!(refused.to_string().contains("`Line.sku`: Use the format SKU-123456"), "{refused}");
-    let entry = refused.every[0].entry();
-    assert_eq!((entry["found"].as_str(), entry["rule"].as_str()), (Some("\"nope\""), Some("valid_sku")));
+    let first = as_sent(&refused.every[0]);
+    assert_eq!((first.found(), first.rule()), ("\"nope\"", "valid_sku"));
 
     // A variant's field is named as the decoder names it, under its root.
     let shipment = ir.types.iter().find(|ty| ty.name == "Shipment").unwrap();
