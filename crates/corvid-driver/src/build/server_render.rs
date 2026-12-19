@@ -100,6 +100,12 @@ pub(super) fn render_axum_server_source(
     let live_module = live.map(super::live_socket_render::render_module).unwrap_or_default();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
+    // Where a server that keeps sessions keeps them is chosen by its
+    // operator, in the runtime's words (`corvid_runtime::data_dir`).
+    let data_dir_env = format!("{:?}", corvid_runtime::data_dir::DATA_DIR_ENV);
+    let state_env = format!("{:?}", corvid_runtime::data_dir::STATE_ENV);
+    let keeps_nothing = format!("{:?}", corvid_runtime::data_dir::KEEPS_NOTHING);
+    let state_not_declared = format!("{:?}", corvid_runtime::data_dir::STATE_NOT_DECLARED);
     let live_candidates = if live.is_some() { "match_route(&path).into_iter().filter(|(index, _)| !live::ENTRIES.contains(index)).collect::<Vec<_>>()" } else { "match_route(&path)" };
     let live_report = if live.is_some() { ".env(live::REPORT_COMMITS_ENV, \"1\")" } else { "" };
     let live_heard = if live.is_some() { "if let Some(commit) = line.strip_prefix(live::COMMITTED_LINE) { live::heard(commit); continue; }\n                " } else { "" };
@@ -382,12 +388,128 @@ struct OpsSigning {{
     key_id: Arc<String>,
 }}
 
-#[tokio::main]
-async fn main() {{
+/// The settings that choose where sign-ins, approvals and held requests
+/// are kept, and the runtime's words when neither is given.
+const DATA_DIR_ENV: &str = {data_dir_env};
+const STATE_ENV: &str = {state_env};
+const KEEPS_NOTHING: &str = {keeps_nothing};
+const STATE_NOT_DECLARED: &str = {state_not_declared};
+
+/// The directory this server made for its own run under
+/// `CORVID_SERVE_STATE=memory`, removed when it stops.
+static KEPT_NOTHING: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn main() {{
     // A refusal at start is said in plain words, never as a debug value.
-    if let Err(error) = serve().await {{
+    // What is kept is settled before any thread starts, so every runner
+    // inherits it.
+    if let Err(error) = keep_state() {{
         eprintln!("corvid: {{error}}");
         std::process::exit(1);
+    }}
+    let served = match tokio::runtime::Runtime::new() {{
+        Ok(runtime) => runtime.block_on(serve()),
+        Err(error) => Err(error),
+    }};
+    remove_kept_nothing();
+    if let Err(error) = served {{
+        eprintln!("corvid: {{error}}");
+        std::process::exit(1);
+    }}
+}}
+
+/// Read the operator's choice of what this server keeps. With
+/// `CORVID_SERVE_STATE=memory`, make a directory only this server's user
+/// reads, for this run alone, and hand it to every runner as its data
+/// directory. Both settings, or another value, are refused by name.
+fn keep_state() -> Result<(), String> {{
+    let given = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
+    let state = given(STATE_ENV);
+    match (given(DATA_DIR_ENV), state.as_deref().map(str::trim)) {{
+        (_, None) => Ok(()),
+        (_, Some(value)) if value != KEEPS_NOTHING => Err(format!(
+            "this server cannot start: `{{STATE_ENV}}` is `{{value}}`, and its one value is `{{KEEPS_NOTHING}}`, which keeps sign-ins, approvals and held requests only while this server runs"
+        )),
+        (Some(_), Some(_)) => Err(format!(
+            "this server cannot start: `{{DATA_DIR_ENV}}` and `{{STATE_ENV}}={{KEEPS_NOTHING}}` are both set, and they say opposite things; set `{{DATA_DIR_ENV}}` to keep sign-ins, approvals and held requests, or `{{STATE_ENV}}={{KEEPS_NOTHING}}` to keep them only while this server runs"
+        )),
+        (None, Some(_)) => {{
+            let name = std::env::current_exe()
+                .ok()
+                .and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+                .unwrap_or_else(|| "server".to_string());
+            let dir = std::env::temp_dir().join(format!("corvid-{{name}}-{{}}", std::process::id()));
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {{
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }}
+            // `create`, not `create_all`: a path someone made first is refused.
+            builder
+                .create(&dir)
+                .map_err(|error| format!("this server cannot start: it could not make the directory it keeps this run's sign-ins in, `{{}}`: {{error}}", dir.display()))?;
+            std::env::set_var(DATA_DIR_ENV, &dir);
+            let _ = KEPT_NOTHING.set(dir);
+            Ok(())
+        }}
+    }}
+}}
+
+/// Remove the directory made for this run, if one was.
+fn remove_kept_nothing() {{
+    if let Some(dir) = KEPT_NOTHING.get() {{
+        let _ = std::fs::remove_dir_all(dir);
+    }}
+}}
+
+/// Resolves when the operator stops a server that keeps nothing past its
+/// run (Ctrl-C, or SIGTERM where there is one), so it stops gracefully and
+/// removes its directory. A server with no such directory stops as it
+/// always has, and this never resolves.
+async fn stop_asked() {{
+    if KEPT_NOTHING.get().is_none() {{
+        std::future::pending::<()>().await;
+    }}
+    #[cfg(unix)]
+    {{
+        use tokio::signal::unix::{{signal, SignalKind}};
+        match signal(SignalKind::terminate()) {{
+            Ok(mut terminate) => {{
+                tokio::select! {{
+                    _ = tokio::signal::ctrl_c() => {{}}
+                    _ = terminate.recv() => {{}}
+                }}
+            }}
+            Err(_) => {{
+                let _ = tokio::signal::ctrl_c().await;
+            }}
+        }}
+    }}
+    #[cfg(not(unix))]
+    {{
+        let _ = tokio::signal::ctrl_c().await;
+    }}
+    // Requests in flight are finished; one still open after ten seconds,
+    // such as a page's event stream, does not keep the server running.
+    std::thread::spawn(|| {{
+        std::thread::sleep(Duration::from_secs(10));
+        remove_kept_nothing();
+        std::process::exit(0);
+    }});
+}}
+
+/// The line `corvid serve` prints about what it keeps, in the runtime's
+/// words, asked of a runner. Printed only when a directory is in force:
+/// without one, a built server keeps nothing between requests.
+fn print_kept_state_line() {{
+    if std::env::var(DATA_DIR_ENV).map_or(true, |dir| dir.trim().is_empty()) {{
+        return;
+    }}
+    if let Ok(out) = Command::new(HANDLER).env("CORVID_KEPT_STATE_LINE", "1").stdin(Stdio::null()).output() {{
+        if out.status.success() {{
+            print!("{{}}", String::from_utf8_lossy(&out.stdout));
+        }}
     }}
 }}
 
@@ -435,9 +557,13 @@ async fn serve() -> std::io::Result<()> {{
         .layer(TraceLayer::new_for_http())
         .with_state(state);
     println!("listening: http://{{addr}}");
+    print_kept_state_line();
     axum::serve(listener, app)
         .with_graceful_shutdown(async {{
-            let _ = shutdown_rx.await;{live_shutdown}
+            tokio::select! {{
+                _ = shutdown_rx => {{}}
+                _ = stop_asked() => {{}}
+            }}{live_shutdown}
         }})
         .await
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err.to_string()))?;
@@ -2199,18 +2325,11 @@ fn decode_nibble(byte: u8) -> Option<u8> {{
 fn runtime_config_problems() -> Vec<String> {{
     let mut problems: Vec<(String, String)> = Vec::new();
     let unset = |name: &str| std::env::var(name).map_or(true, |value| value.trim().is_empty());
-    // A route that reads who is signed in reads the program's durable
-    // session store and checks tokens every runner shares: neither has a
-    // default.
-    if ROUTES.iter().any(|route| route.5) {{
-        for (name, why) in [
-            ("CORVID_SERVE_DATA_DIR", "the directory of the session store its signed-in routes read"),
-            ("CORVID_CSRF_SECRET", "the secret every request's CSRF token is checked with"),
-        ] {{
-            if unset(name) {{
-                problems.push((name.to_string(), format!("`{{name}}` is not set: {{why}}")));
-            }}
-        }}
+    // A route that reads who is signed in reads the program's
+    // session store, whose place its operator chooses; its CSRF secret is
+    // `CORVID_CSRF_SECRET`, or the one kept in that store's directory.
+    if ROUTES.iter().any(|route| route.5) && unset(DATA_DIR_ENV) {{
+        problems.push((DATA_DIR_ENV.to_string(), format!("`{{DATA_DIR_ENV}}` is not set: {{STATE_NOT_DECLARED}}")));
     }}
     let not_valid = |name: &str, expected: &str| (name.to_string(), format!("`{{name}}` is not valid: expected {{expected}} (its value is not shown)"));
     if let Ok(port) = std::env::var("CORVID_PORT") {{

@@ -276,6 +276,21 @@ fn csrf_secret_is_set() -> bool {
     std::env::var("CORVID_CSRF_SECRET").is_ok_and(|secret| !secret.trim().is_empty())
 }
 
+/// The CSRF secret a deployment checks tokens with, by the one rule both
+/// servers follow: `CORVID_CSRF_SECRET` when it is set, else the one kept
+/// in the data directory. With neither, the reason, naming both.
+pub fn deployment_csrf_secret() -> Result<Vec<u8>, String> {
+    if let Ok(secret) = std::env::var("CORVID_CSRF_SECRET") {
+        if !secret.trim().is_empty() {
+            return Ok(secret.into_bytes());
+        }
+    }
+    match crate::data_dir::from_environment()? {
+        Some(dir) => kept_csrf_secret(&dir),
+        None => Err("CSRF tokens are checked with CORVID_CSRF_SECRET, or a secret kept under CORVID_SERVE_DATA_DIR, and neither is set".into()),
+    }
+}
+
 /// The CSRF secret kept in `data_dir`: the one written there before, or a
 /// new random one, written now and read back by every later start. Only
 /// the server's own user may read the file where the system allows it.

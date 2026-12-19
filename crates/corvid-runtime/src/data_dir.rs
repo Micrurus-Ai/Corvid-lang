@@ -9,6 +9,24 @@ use std::path::PathBuf;
 /// The setting that names the directory.
 pub const DATA_DIR_ENV: &str = "CORVID_SERVE_DATA_DIR";
 
+/// The setting that tells a built server to keep nothing past its own
+/// run: the one value is [`KEEPS_NOTHING`].
+pub const STATE_ENV: &str = "CORVID_SERVE_STATE";
+
+/// The value of [`STATE_ENV`] that keeps sign-ins, approvals and held
+/// requests only while the server runs.
+pub const KEEPS_NOTHING: &str = "memory";
+
+/// What a built server that keeps sessions says when neither setting is
+/// given, after `` `CORVID_SERVE_DATA_DIR` is not set: ``. Where they are
+/// kept is the operator's choice, never a default.
+pub const STATE_NOT_DECLARED: &str = "where sign-ins, approvals and held requests are kept is not chosen: set it to a directory to keep them, or set `CORVID_SERVE_STATE=memory` to keep them only while this server runs";
+
+/// Whether the operator told the server to keep nothing past its run.
+pub fn keeps_nothing() -> bool {
+    std::env::var(STATE_ENV).is_ok_and(|value| value.trim() == KEEPS_NOTHING)
+}
+
 /// Create and return the directory `CORVID_SERVE_DATA_DIR` names, with
 /// any directories above it. `None` when it is unset or empty.
 pub fn from_environment() -> Result<Option<PathBuf>, String> {

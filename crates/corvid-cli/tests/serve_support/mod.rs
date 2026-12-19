@@ -26,6 +26,12 @@ pub fn seed_actor_with(data: &Path, actor: &str, role: Option<&str>) -> Vec<(Str
 /// Sign `actor` in, in `tenant`, with a session that expires at
 /// `expires_ms`; the headers a request from them carries.
 pub fn seed_session(data: &Path, actor: &str, tenant: &str, role: Option<&str>, expires_ms: u64) -> Vec<(String, String)> {
+    seed_session_checked_with(data, actor, tenant, role, expires_ms, CSRF_SECRET.as_bytes())
+}
+
+/// [`seed_session`], its CSRF token minted with `csrf_secret`: for a server
+/// whose secret is the one it keeps in its data directory.
+pub fn seed_session_checked_with(data: &Path, actor: &str, tenant: &str, role: Option<&str>, expires_ms: u64, csrf_secret: &[u8]) -> Vec<(String, String)> {
     use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
     let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
     auth.upsert_actor(AuthActor {
@@ -56,7 +62,7 @@ pub fn seed_session(data: &Path, actor: &str, tenant: &str, role: Option<&str>, 
         csrf_binding_id: binding.clone(),
     })
     .unwrap();
-    let csrf = mint_csrf_token(&binding, CSRF_SECRET.as_bytes()).unwrap();
+    let csrf = mint_csrf_token(&binding, csrf_secret).unwrap();
     vec![
         ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
         ("X-CSRF-Token".to_string(), csrf),

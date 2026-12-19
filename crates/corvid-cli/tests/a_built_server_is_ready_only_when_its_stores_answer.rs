@@ -134,8 +134,9 @@ action wipe_column(column: Int) -> Int requires authenticated:
     let out = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["build", "main.cor", "--target=server"]).current_dir(dir.path()).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE").output().unwrap();
     assert!(out.status.success(), "build: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let server = dir.path().join("target").join("server").join(if cfg!(windows) { "main_server.exe" } else { "main_server" });
-    let out = Command::new(server).env("CORVID_PORT", "0").env_remove("CORVID_SERVE_DATA_DIR").envs(SETTINGS).current_dir(dir.path()).stdin(Stdio::null()).output().expect("run the built server");
+    let out = Command::new(server).env("CORVID_PORT", "0").env_remove("CORVID_SERVE_DATA_DIR").env_remove("CORVID_SERVE_STATE").envs(SETTINGS).current_dir(dir.path()).stdin(Stdio::null()).output().expect("run the built server");
     assert!(!out.status.success(), "the server must not start");
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("this server cannot start") && said.contains("`CORVID_SERVE_DATA_DIR` is not set"), "{said}");
+    assert!(said.contains("`CORVID_SERVE_STATE=memory`"), "the refusal names the other choice: {said}");
 }
