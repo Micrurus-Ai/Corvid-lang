@@ -78,6 +78,18 @@ impl<'a> Parser<'a> {
     // Statement parsing.
     // ------------------------------------------------------------
 
+    /// Whether the line binds a local named for a reserved word: the word,
+    /// then `=`, or `:` and a type's name. No statement starts that way,
+    /// so the word is read as the name and reported where it is read.
+    fn at_statement_word_as_a_locals_name(&self) -> bool {
+        self.peek().keyword_text().is_some()
+            && match self.peek_ahead(1) {
+                TokKind::Assign => true,
+                TokKind::Colon => matches!(self.peek_ahead(2), TokKind::Ident(_)),
+                _ => false,
+            }
+    }
+
     pub(super) fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
         // Skip stray newlines (blank lines inside blocks).
         while matches!(self.peek(), TokKind::Newline) {
@@ -90,6 +102,10 @@ impl<'a> Parser<'a> {
             {
                 self.parse_browser_state()
             }
+            // A word that starts a statement, written as a local's name
+            // (`if = 3`, `for: Int = 3`): no statement reads so, and it is
+            // told it is reserved as any other reserved word is.
+            _ if self.at_statement_word_as_a_locals_name() => self.parse_assign_or_expr_stmt(),
             TokKind::KwReturn => self.parse_return_stmt(),
             TokKind::KwYield => self.parse_yield_stmt(),
             TokKind::KwIf => self.parse_if_stmt(),

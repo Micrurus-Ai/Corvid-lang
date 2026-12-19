@@ -319,6 +319,14 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_TABLES_CHECK").ok().as_deref() == Some("1") {
         check_tables(&table);
     }
+    // The line the server prints at start about what it keeps.
+    if std::env::var("CORVID_KEPT_STATE_LINE").ok().as_deref() == Some("1") {
+        // A server told to keep nothing has a directory for its run alone,
+        // and says what `corvid serve` says with none.
+        let data_dir = if crate::data_dir::keeps_nothing() { None } else { crate::data_dir::from_environment().unwrap_or_else(|error| stop(error)) };
+        println!("{}", crate::kept_state_line::kept_state_line(data_dir.as_deref(), !table.checked_tables.is_empty()));
+        std::process::exit(0)
+    }
     // The server's `/readyz`.
     super::ready_check_exports::answer_when_asked(&table);
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
@@ -441,7 +449,7 @@ fn check_sign_in(table: &RouteTable) -> ! {
     let env = |key: &str| std::env::var(key).ok();
     let mut unset: Vec<(String, String)> = Vec::new();
     if env("CORVID_SERVE_DATA_DIR").map_or(true, |dir| dir.trim().is_empty()) {
-        unset.push(("CORVID_SERVE_DATA_DIR".into(), "the directory signed-in sessions are kept in".into()));
+        unset.push(("CORVID_SERVE_DATA_DIR".into(), crate::data_dir::STATE_NOT_DECLARED.into()));
     }
     if let Some(identity) = table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()) {
         for provider in &identity.providers {
@@ -578,7 +586,7 @@ type SessionCheck<T> = fn(
 
 fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials, check: SessionCheck<T>) -> T {
     use crate::route_policy::{cookie_value, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
-    let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a signed-in route checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
+    let csrf_secret = crate::sign_in::context::deployment_csrf_secret().unwrap_or_else(|reason| stop(format!("a signed-in route cannot check CSRF tokens: {reason}")));
     let auth = session_store();
     let role_permissions = table.identity.as_ref().map(|identity| identity.role_permissions.clone()).unwrap_or_default();
     let (method, route_path) = label.split_once(' ').unwrap_or(("GET", label));
@@ -586,7 +594,7 @@ fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, cre
     let session = cookie_value(&cookie, SESSION_COOKIE);
     let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
     let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
-    match check(&auth, &role_permissions, csrf_secret.as_bytes(), &policy.as_ir(), method, route_path, session_credentials, &authorization_trace(), now_ms()) {
+    match check(&auth, &role_permissions, &csrf_secret, &policy.as_ir(), method, route_path, session_credentials, &authorization_trace(), now_ms()) {
         Ok(caller) => caller,
         Err(refusal) => answer_policy_refusal(refusal),
     }

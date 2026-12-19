@@ -22,15 +22,15 @@ fn the_python_target_is_retired_with_its_reason() {
     assert!(!dir.path().join("target").join("py").exists(), "nothing is written");
 }
 
-/// A query grouped by a key native maps cannot hold yet (a `Bool`) is
-/// refused by the default build, which names the reason, where the Python
-/// default used to write a partial translation.
+/// A query native code cannot run yet (`nearest`, which needs a stored
+/// `Embedding`) is refused by the default build, which names the reason,
+/// where the Python default used to write a partial translation.
 #[test]
 fn the_default_build_is_native_and_refuses_what_native_cannot_compile() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join("main.cor"),
-        "database library:\n    engine: sqlite\n    location: \"library.sqlite\"\n\ntable Shelf:\n    key shelf: Int\n    title: String\n    lent: Bool\n\nagent main() -> Map<Bool, Int>:\n    return Shelf.all().count_by(fn (s) -> s.lent)\n",
+        "effect embedding_call:\n    cost: $0.00002\n\nmodel text_small:\n    provider: openai\n    name: \"text-embedding-3-small\"\n    embeds: 2\n    effects: embedding_call\n\ndatabase notes:\n    engine: sqlite\n    location: \"notes.sqlite\"\n\ntable Passage:\n    key id: String\n    meaning: Embedding<text_small>\n\nagent closest(question: String) -> List<Ranked<Passage>>:\n    return Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(2)\n\nagent main() -> Int:\n    return 1\n",
     )
     .expect("write");
     let (ok, text) = corvid(dir.path(), &["build", "main.cor"]);
@@ -38,8 +38,8 @@ fn the_default_build_is_native_and_refuses_what_native_cannot_compile() {
     assert!(!dir.path().join("target").join("py").exists(), "no Python is written: {text}");
     assert!(!text.contains("built:"), "{text}");
     assert!(
-        text.contains("a `Map<Bool, Int>` has `Bool` keys, and a built program's map keys are `String`, `Decimal`, `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale` or `Bytes` (in `main`, line 10)"),
-        "the refusal names the map, the part not held, what is held, and where: {text}"
+        text.contains("program asks table `Passage` for `nearest`, which runs on the interpreter for now (`corvid run --target interp`): native code does not store an `Embedding` yet (in `closest`, line 19)"),
+        "the refusal names the query, the part not held, what runs it, and where: {text}"
     );
-    assert!(text.contains("main.cor:10:1"), "the diagnostic points at the agent that holds the map: {text}");
+    assert!(text.contains("main.cor:19:12"), "the diagnostic points at the query: {text}");
 }

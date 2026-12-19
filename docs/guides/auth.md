@@ -185,7 +185,7 @@ Each reads the queue `corvid serve` keeps in `CORVID_SERVE_DATA_DIR`, or the fil
 - **`CORVID_CSRF_SECRET`**, the secret CSRF tokens are signed with. Without it, `corvid serve` makes one and keeps it in the data directory (`csrf-secret`), so a signed-in person can still write after a restart; with no data directory it makes a new one each start, as its sessions are new too. Set it when several copies of the server must agree.
 - **`CORVID_PUBLIC_URL`**, the address people reach the application at, so sign-in returns there.
 
-A server built with `corvid build --target=server` that has signed-in routes refuses to start without `CORVID_SERVE_DATA_DIR` and `CORVID_CSRF_SECRET`, and names every setting that is missing, all at once.
+A server built with `corvid build --target=server` that has signed-in routes is what you deploy, so it does not choose where sign-ins, approvals and held requests are kept: you do. Set `CORVID_SERVE_DATA_DIR` to a directory to keep them across restarts, or `CORVID_SERVE_STATE=memory` to keep them only while the server runs, as `corvid serve` does with no directory. With neither, or both, it refuses to start and names both. Told to keep nothing, it makes a directory only its own user can read, for that run alone, and removes it when it stops on Ctrl-C or SIGTERM. Its CSRF secret follows `corvid serve`'s rule: `CORVID_CSRF_SECRET` when set, otherwise the one kept in its data directory. It names every setting that is missing, all at once.
 
 `corvid auth migrate` creates the stores in the data directory ahead of time; it is safe to run on every deploy.
 

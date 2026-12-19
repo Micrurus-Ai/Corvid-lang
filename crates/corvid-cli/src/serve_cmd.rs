@@ -67,7 +67,6 @@ mod decision_claims;
 mod deciding_server;
 mod durable_settings;
 pub(crate) mod held_requests;
-mod kept_state_line;
 mod approved_results;
 mod moved_on;
 mod activity_log;
@@ -963,7 +962,7 @@ pub(crate) fn cmd_serve(
         if let Some(dir) = &answers_dir {
             println!("  model calls answered from recorded answers ({})", dir.display());
         }
-        println!("{}", kept_state_line::kept_state_line(data_dir.as_deref(), stores_rows));
+        println!("{}", corvid_runtime::kept_state_line::kept_state_line(data_dir.as_deref(), stores_rows));
         // An app whose requests can wait for approval loses them on restart
         // without a data directory, so say so where an operator looks
         // (durable held requests HR-2).

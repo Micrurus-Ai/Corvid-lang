@@ -195,14 +195,14 @@ impl<'a> Deciding<'a> {
             let none = SessionCredentials { session: None, csrf_cookie: None, csrf_header: None };
             return reviewer_of(&self.queue, None, id, "POST", none, &trace, now_ms()).map_err(refused);
         };
-        let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a decision checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
+        let csrf_secret = crate::sign_in::context::deployment_csrf_secret().unwrap_or_else(|reason| stop(format!("a decision cannot check CSRF tokens: {reason}")));
         let auth = session_store();
         let role_permissions = identity.role_permissions.clone();
         let cookie = credentials.cookie.unwrap_or_default();
         let session = cookie_value(&cookie, SESSION_COOKIE);
         let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
         let given = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
-        let sign_in = SignIn { auth: &auth, role_permissions: &role_permissions, csrf_secret: csrf_secret.as_bytes() };
+        let sign_in = SignIn { auth: &auth, role_permissions: &role_permissions, csrf_secret: &csrf_secret };
         reviewer_of(&self.queue, Some(sign_in), id, "POST", given, &trace, now_ms()).map_err(refused)
     }
 
