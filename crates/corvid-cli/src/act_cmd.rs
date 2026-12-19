@@ -95,8 +95,10 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                     return Ok(1);
                 }
             };
-            if let Some(unknown) = given.keys().find(|name| !takes_flag(endpoint, name, &types_by_id)) {
-                eprintln!("error: action `{action}` takes no `--{unknown}`");
+            let flags = flag_names(endpoint, &types_by_id);
+            if let Some(unknown) = given.keys().find(|name| !flags.contains(&name.as_str())) {
+                let meant = meant_flag(unknown, &flags).map(|flag| format!("; did you mean `--{flag}`?")).unwrap_or_default();
+                eprintln!("error: action `{action}` takes no `--{unknown}`{meant}");
                 return Ok(1);
             }
             match decode_text_input(endpoint, &given, &types_by_id, "flag", crate::action_calls::Rules { ir: &ir, runtime: None }) {
@@ -178,15 +180,40 @@ fn flag_values(flags: &[String]) -> Result<HashMap<String, Vec<String>>, String>
     Ok(given)
 }
 
-/// Whether `--name` names part of the action's input: a field of the
-/// record it takes, or one of its parameters.
-fn takes_flag(endpoint: &crate::action_calls::ActionEndpoint, name: &str, types_by_id: &HashMap<DefId, &IrType>) -> bool {
-    match &endpoint.whole_input {
-        Some(Type::Struct(id)) => types_by_id.get(id).is_some_and(|t| t.fields.iter().any(|f| f.name == name)),
-        Some(Type::ImportedStruct(record)) => {
-            types_by_id.get(&record.def_id).is_some_and(|t| t.fields.iter().any(|f| f.name == name))
-        }
-        _ => endpoint.params.iter().any(|(param, _)| param == name),
+/// The names a flag may have: each part of the action's input, which is
+/// a field of the record it takes, or one of its parameters.
+fn flag_names<'a>(endpoint: &'a crate::action_calls::ActionEndpoint, types_by_id: &HashMap<DefId, &'a IrType>) -> Vec<&'a str> {
+    let record = match &endpoint.whole_input {
+        Some(Type::Struct(id)) => types_by_id.get(id),
+        Some(Type::ImportedStruct(record)) => types_by_id.get(&record.def_id),
+        _ => return endpoint.params.iter().map(|(param, _)| param.as_str()).collect(),
+    };
+    record.map(|t| t.fields.iter().map(|f| f.name.as_str()).collect()).unwrap_or_default()
+}
+
+/// The flag `unknown` most likely stands for: the one it is once each
+/// `-` is read as `_` (a flag is the field's name, and a name has no
+/// `-`), or else the nearest in spelling, by the measure every "did you
+/// mean" in Corvid uses.
+fn meant_flag(unknown: &str, flags: &[&str]) -> Option<String> {
+    let underscored = unknown.replace('-', "_");
+    if flags.contains(&underscored.as_str()) {
+        return Some(underscored);
+    }
+    corvid_ast::spelling::nearest_name(&underscored, flags.iter().copied())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::meant_flag;
+
+    #[test]
+    fn a_flag_written_with_a_hyphen_or_misspelt_is_matched_to_the_real_one() {
+        let flags = ["name", "days_between"];
+        assert_eq!(meant_flag("days-between", &flags).as_deref(), Some("days_between"));
+        assert_eq!(meant_flag("days-betwen", &flags).as_deref(), Some("days_between"), "both slips at once");
+        assert_eq!(meant_flag("nmae", &flags).as_deref(), Some("name"));
+        assert_eq!(meant_flag("colour", &flags), None, "nothing close is not guessed");
     }
 }
 

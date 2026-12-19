@@ -99,6 +99,46 @@ fn a_refused_input_names_the_field_and_nothing_runs() {
     assert!(err.contains("its actions are: move_card, label, watch"), "{err}");
 }
 
+const GARDEN: &str = r#"type Plant:
+    name: String
+    days_between: Int
+
+action add_plant(plant: Plant) -> String requires anyone:
+    return plant.name
+
+action water(plant_name: String, days_between: Int) -> String requires anyone:
+    return plant_name
+"#;
+
+/// A flag is the field's name, so it is `--days_between`; a tester wrote
+/// `--days-between`, as most command lines spell a flag, and was told
+/// only that the action takes none.
+#[test]
+fn a_flag_that_is_nearly_a_real_one_is_told_which() {
+    // A field of the record the action takes.
+    let (code, _, err) = act(GARDEN, &["add_plant", "--name", "fern", "--days-between", "7"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("error: action `add_plant` takes no `--days-between`; did you mean `--days_between`?"), "{err}");
+
+    // A parameter, and a slip of the fingers.
+    let (code, _, err) = act(GARDEN, &["water", "--plant-name", "fern", "--days_between", "7"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("error: action `water` takes no `--plant-name`; did you mean `--plant_name`?"), "{err}");
+    let (code, _, err) = act(GARDEN, &["water", "--plant_nmae", "fern", "--days_between", "7"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("takes no `--plant_nmae`; did you mean `--plant_name`?"), "{err}");
+
+    // Nothing close is not guessed.
+    let (code, _, err) = act(GARDEN, &["water", "--colour", "red"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("error: action `water` takes no `--colour`\n") && !err.contains("did you mean"), "{err}");
+
+    // The flag as it is declared still runs.
+    let (code, out, err) = act(GARDEN, &["add_plant", "--name", "fern", "--days_between", "7"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("fern"), "{out}");
+}
+
 /// `corvid run`'s positional arguments read by the same request-text
 /// rule, so a type beyond Int, Float, Bool and String is accepted.
 #[test]
