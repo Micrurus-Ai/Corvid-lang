@@ -120,3 +120,41 @@ fn a_built_server_is_ready_only_when_its_stores_answer_as_corvid_serve_is() {
     assert_eq!(served[3].0, 200, "corvid serve is ready again: {served:?}");
     assert_eq!(built, served, "the built server answers /readyz as corvid serve does");
 }
+
+/// A program that holds requests for approval always signs people in (a
+/// request held for approval must come from a signed-in caller), so a built
+/// server for it never starts without the directory its approval queue is
+/// kept in: it names `CORVID_SERVE_DATA_DIR` and stops, even with no route
+/// of its own. Its handlers are separate processes, so a queue kept in
+/// memory, as `corvid serve` keeps one without a data directory, would be
+/// lost between requests.
+#[test]
+fn a_built_server_that_holds_approvals_does_not_start_without_its_data_directory() {
+    const WIPES: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        reviewer: "approvals.decide"
+
+traces: none
+
+agent wipe(column: Int) -> Int:
+    approve Wipe(column)
+    return column
+
+@approval(role: "reviewer", risk: "board_change", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action wipe_column(column: Int) -> Int requires authenticated:
+    return wipe(column)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), WIPES).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["build", "main.cor", "--target=server"]).current_dir(dir.path()).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE").output().unwrap();
+    assert!(out.status.success(), "build: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let server = dir.path().join("target").join("server").join(if cfg!(windows) { "main_server.exe" } else { "main_server" });
+    let out = Command::new(server).env("CORVID_PORT", "0").env_remove("CORVID_SERVE_DATA_DIR").envs(SETTINGS).current_dir(dir.path()).stdin(Stdio::null()).output().expect("run the built server");
+    assert!(!out.status.success(), "the server must not start");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("this server cannot start") && said.contains("`CORVID_SERVE_DATA_DIR` is not set"), "{said}");
+}
