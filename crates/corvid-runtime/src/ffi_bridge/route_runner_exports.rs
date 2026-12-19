@@ -92,6 +92,12 @@ impl RouteTable {
             .map(|entry| (entry.route.as_str(), entry.policy.as_ref()))
     }
 
+    /// Whether a route holds requests for approval, which are kept in the
+    /// data directory.
+    pub(super) fn holds_for_approval(&self) -> bool {
+        self.routes.iter().any(|entry| entry.approval.is_some())
+    }
+
     /// Every table the program declares.
     pub(super) fn checked_tables(&self) -> &[crate::tables::DeclaredTable] {
         &self.checked_tables
@@ -271,6 +277,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_TABLES_CHECK").ok().as_deref() == Some("1") {
         check_tables(&table);
     }
+    // The server's `/readyz`.
+    super::ready_check_exports::answer_when_asked(&table);
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
