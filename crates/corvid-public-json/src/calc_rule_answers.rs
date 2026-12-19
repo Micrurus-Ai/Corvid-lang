@@ -6,6 +6,8 @@
 
 use serde_json::{json, Value};
 
+use crate::refused_input::{RefusedInput, Sent};
+
 /// A value a calc rule refused, and where it sits in what was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedByRule {
@@ -25,14 +27,18 @@ pub struct RefusedByRule {
 impl RefusedByRule {
     /// This refusal as one refused value of an input that was `sent` so.
     pub fn refused(&self, sent: crate::refused_input::Sent) -> crate::refused_input::Refused {
-        crate::refused_input::Refused::by_own_rule(sent, self.path.clone(), self.slot.clone(), self.rule.clone(), self.message.as_deref(), self.found.clone())
+        crate::refused_input::Refused { path: self.path.clone(), under: None, sent, by: self.refused_by() }
     }
 
     /// The sentence a refusal is reported with: the author's message and
     /// the value, or that the value does not satisfy the rule.
     pub fn sentence(&self) -> String {
-        let (before, after) = corvid_ast::calc_rule_refusal(&self.slot, &self.rule, self.message.as_deref());
-        format!("{before}{}{after}", self.found)
+        crate::refused_input::own_rule_sentence(&self.slot, &self.rule, self.message.as_deref(), &self.found)
+    }
+
+    /// This refusal as what refused a value.
+    fn refused_by(&self) -> crate::refused_input::RefusedBy {
+        crate::refused_input::RefusedBy::OwnRule { slot: self.slot.clone(), name: self.rule.clone(), words: self.message.clone(), found: self.found.clone() }
     }
 
     /// This refusal as an entry of a refusal's `refused` list, in the one
@@ -40,8 +46,7 @@ impl RefusedByRule {
     /// (docs/proposals/one-answer-for-every-refused-value.md). `message`
     /// is the author's own words when the rule has `else "..."`.
     pub fn entry(&self) -> Value {
-        let message = self.message.clone().unwrap_or_else(|| format!("must satisfy `{}`", self.rule));
-        json!({ "path": self.path, "message": message, "found": self.found, "rule": self.rule })
+        crate::refused_input::entry_of(&self.path, &self.refused_by())
     }
 
     /// Make the keys of `answer` outside its `refused` list describe this
@@ -75,12 +80,17 @@ impl RefusedByRule {
 /// (`invalid_body`, `invalid_query`, `invalid_form`, `invalid_input`):
 /// the first refusal's sentence as `detail`, its field, rule and message,
 /// and every refusal in `refused`. `None` when nothing was refused.
+///
+/// This signature does not say where the values were sent, and nothing
+/// written for a rule's refusal depends on it: [`Sent::Body`] stands in.
+/// A caller that knows calls [`rules_refused_input`].
 pub fn rules_refused(error: &str, every: &[RefusedByRule]) -> Option<Value> {
-    let first = every.first()?;
-    let mut body = json!({ "error": error });
-    first.describe_as_first(&mut body);
-    body["refused"] = Value::Array(every.iter().map(RefusedByRule::entry).collect());
-    Some(body)
+    rules_refused_input(error, Sent::Body, every).map(|input| input.to_json())
+}
+
+/// [`rules_refused`] as the refused input it is, its values `sent` so.
+pub fn rules_refused_input(error: &str, sent: Sent, every: &[RefusedByRule]) -> Option<RefusedInput> {
+    RefusedInput::new(error, every.iter().map(|refused| refused.refused(sent)).collect())
 }
 
 /// The values calc rules refused in something that did not decode, each

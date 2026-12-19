@@ -235,10 +235,7 @@ impl Refused {
                     None => located,
                 }
             }
-            RefusedBy::OwnRule { slot, name, words, found } => {
-                let (before, after) = corvid_ast::calc_rule_refusal(slot, name, words.as_deref());
-                format!("{before}{found}{after}")
-            }
+            RefusedBy::OwnRule { slot, name, words, found } => own_rule_sentence(slot, name, words.as_deref(), found),
             RefusedBy::MissingText { .. } => missing_text_sentence(self.sent.word(), &self.path),
             RefusedBy::Text { problem, .. } => crate::request_text::field_text_refused(self.sent.word(), &self.path, problem),
             RefusedBy::TextAsSaid { sentence, .. } => sentence.clone(),
@@ -250,6 +247,14 @@ impl Refused {
     pub fn entry(&self) -> Value {
         entry_of(&self.place(), &self.by)
     }
+}
+
+/// The sentence a refusal by a rule of the program's own is reported
+/// with: the author's words and the value, or that the value does not
+/// satisfy the rule.
+pub(crate) fn own_rule_sentence(slot: &str, name: &str, words: Option<&str>, found: &str) -> String {
+    let (before, after) = corvid_ast::calc_rule_refusal(slot, name, words);
+    format!("{before}{found}{after}")
 }
 
 /// The sentence for a required field of request text that was not sent.
