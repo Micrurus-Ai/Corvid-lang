@@ -936,19 +936,28 @@ async fn handle_app(
             if method != allowed {{
                 return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
             }}
-            let payload = {{
+            let mut asked = {{
                 let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
                 let form = header("content-type").is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
-                let asked = serde_json::json!({{
+                serde_json::json!({{
                     "action": action,
                     "id": id,
                     "accept": header("accept"),
                     "form": form,
                     "cookie": header("cookie"),
                     "csrf_header": header("x-csrf-token"),
-                }});
-                format!("{{asked}}\n").into_bytes()
+                }})
             }};
+            let form = asked["form"].as_bool().unwrap_or(false);
+            // A form from the reviewer's page carries its CSRF token in its
+            // text, which the runner reads it from.
+            if form {{
+                match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+                    Ok(bytes) => asked["form_body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+                    Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                }}
+            }}
+            let payload = format!("{{asked}}\n").into_bytes();
             return runner_answer(state, method_text, path, request_id, started, Run::Approvals(payload), true).await;
         }}
     }}

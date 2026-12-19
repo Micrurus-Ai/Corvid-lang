@@ -989,7 +989,7 @@ fn answer_text(status: u16, text: String) -> ! {
 }
 
 /// Print an answer envelope, and end the run with [`ANSWER_EXIT`].
-fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
+pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
