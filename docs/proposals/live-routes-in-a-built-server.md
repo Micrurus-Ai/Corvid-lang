@@ -11,6 +11,7 @@
 ## How `corvid serve` does it
 
 - **The socket.** A browser opens a WebSocket at `/.well-known/corvid/live`. The origin must be the server's own, and the browser offers `corvid.live.v2` (subscriptions and action calls) or `corvid.live.v1` (subscriptions only).
+- **The session.** The socket is served only to a program that declares an `identity` block (otherwise 503), and only with a valid session cookie (otherwise 401), even when every `live` route is open. The session is watched for as long as the socket is open (`serve_cmd/live/authority.rs`): it is checked against the durable session store at least once a second, and on any change every subscription is authorized again. An ended session closes the socket with 1008.
 - **Subscribing.** A subscription names a path. The path resolves to a `live` declaration, and the declaration's `requires` is checked as an HTTP GET's would be. The first answer is the query's rows, as a `snapshot` frame.
 - **A commit.** When a table the query reads is committed, the query runs again, re-reading only the written rows when the commit names them. The difference goes out as `change` frames (`live_changes`).
 - **Sharing.** Subscriptions with the same declaration and path share one evaluation, and so do callers with the same actor when the query reads `actor` (`serve_cmd/live/shared.rs`).
@@ -73,6 +74,18 @@ The runner resolves the path, checks the declaration's `requires` with the route
 
 The server keeps, for each shared evaluation, the last rows and the subscribers. It sends the frames it is given. Sharing follows the same key as `corvid serve`. The key is computed by the runtime and returned with the first answer, because only the runtime knows from the IR whether the query reads `actor`.
 
+### The session, watched by the runtime
+
+The socket needs a signed-in session even for an open route, so slice 1 carries it too. The listening runner of part 1 starts for every program with a `live` route, on any engine. Besides commits, it watches sessions. When a socket opens, the server writes the session cookie to that runner's standard input, under the socket's number. The runner validates it with `watch_session_cookie`, the call `corvid serve` makes, and checks `is_current` at least once a second, as `Authority` does. It answers on its error stream:
+
+```text
+corvid-session: {"socket":3,"state":"active"}
+corvid-session: {"socket":3,"state":"changed"}
+corvid-session: {"socket":3,"state":"ended"}
+```
+
+`active` lets the upgrade through, and 401 is sent until it comes. `changed` makes the server authorize every subscription of the socket again. `ended` closes the socket with 1008. The cookie is written to standard input, never to the environment or to a line the server logs. The rule for when a session has changed stays in the runtime: the server only acts on the line.
+
 ### 3. The server carries the socket
 
 The template turns on axum's `ws` feature and adds the socket route. It does what `serve_cmd/live/mod.rs` and `connection.rs` do at the transport level: the origin check, protocol negotiation, the 30-second heartbeat, close codes, and the 64-frame backlog after which a subscriber gets a fresh snapshot. These are the one part that is written twice, because the template cannot call `corvid-cli`. Every constant they use (the path, the protocol names, the close codes, the frame shapes, the backlog) comes from one runtime module that both `corvid serve` and the template read, as the forms script's constants do today. A test that runs both servers holds the behaviour to be the same.
@@ -102,11 +115,11 @@ Each slice ends with a test that subscribes to `corvid serve` and to the built s
   - commit lines from runners;
   - the listening runner on Postgres;
   - the live mode of the runner, with the shared key and the written-row re-read;
-  - the socket with `corvid.live.v1`;
+  - the socket with `corvid.live.v1`, opened only for a signed-in session and closed when it ends, as above;
   - the client script served by both servers.
 
   It refuses at build, by name: a `live` route with `requires`, and a program that has both a live route and an action, because `corvid serve` would offer that program action calls over the socket (v2), and a built server that refused them would answer differently.
-- [ ] **2. A signed-in live route.** A `requires` on a `live` route is checked by the runner on subscribe and on every evaluation. A session that is revoked, or whose authority changes, is found when the server next checks it, and its subscriptions are reopened or closed with 1008, as under `corvid serve`. The proposal for this slice says how often the server checks a session that sees no commits, because `corvid serve` watches the session store and a built server does not hold it.
+- [ ] **2. A signed-in live route.** A `requires` on a `live` route is checked by the runner on subscribe and on every evaluation. Sessions are already watched from slice 1, so this slice adds the check of the declaration's `requires` and the actor it gives the query, including the shared key for a query that reads `actor`.
 - [ ] **3. Action calls over the socket (`corvid.live.v2`).** A `call` frame runs the action through the action runner a built server already uses for `POST /actions/<name>`, with its CSRF token, and answers with the same frame. The refusal of programs with an action is lifted.
 
 ## Out of scope
