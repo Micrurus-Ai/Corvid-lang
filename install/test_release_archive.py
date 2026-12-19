@@ -18,6 +18,7 @@ import traceback
 from urllib.error import URLError
 from urllib.request import urlopen
 
+import held_folders
 import windows_archive
 
 
@@ -295,7 +296,9 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     run("build", "src/main.cor", "--target", "web", cwd=project)
     deployed = work / "deployed"
     shutil.unpack_archive(project / "target/web.tar", deployed)
-    project.rename(work / "original-notes")
+    # Windows refuses the move while anything holds the folder; a scanner
+    # reading the fresh binaries lets go in a moment, a live corvid does not.
+    held_folders.rename_when_released(project, work / "original-notes")
     check_deployed_app(cli, deployed, env, version, browser_matrix)
 
 

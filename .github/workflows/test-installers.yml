@@ -103,6 +103,9 @@ jobs:
       # The release check that finds bitcode left in the Windows runtime.
       - name: Read Windows runtime libraries member by member
         run: python -m unittest install/test_windows_archive.py
+      # The release check's wait for a folder Windows still holds.
+      - name: Move a folder once it is released
+        run: python -m unittest install/test_held_folders.py
       # install.sh's own nightly selection, which Linux and macOS run.
       - name: Pick the newest nightly by publish time
         if: runner.os != 'Windows'
