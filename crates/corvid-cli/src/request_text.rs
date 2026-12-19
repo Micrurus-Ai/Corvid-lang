@@ -108,12 +108,7 @@ pub(crate) fn record_from_values(
                 Value::List(_) => None,
                 _ => given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str),
             };
-            let problem = corvid_public_json::request_text::decoded_text_refused(raw, &error);
-            // What was found is the one text sent, or what the rule
-            // measured for a list: "a list of 3 items", never one item.
-            let found = raw.unwrap_or(&error.found);
-            let rule = error.rule.as_deref().unwrap_or(&error.expected);
-            refusals.add(Refused::text(sent, &field.name, problem, Some(found), rule));
+            refusals.add(Refused::text_by_rule(sent, &field.name, raw, &error));
             continue;
         }
         fields.push((field.name.clone(), value));

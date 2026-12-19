@@ -286,14 +286,18 @@ fn every_refused_field_is_reported_and_nothing_built_is_kept() {
     assert_eq!(paths, ["colour", "sku", "quantity"], "{error:?}");
     assert!(builder.live.is_empty(), "every value built is released: {:?}", builder.live);
 
-    let refused = error.refused_json();
+    let refused_list = |error: &JsonDecodeError| {
+        let entries = crate::refused_input::Refused::every_from_decoder(crate::refused_input::Sent::Body, error);
+        serde_json::Value::Array(entries.iter().map(|refused| refused.entry()).collect())
+    };
+    let refused = refused_list(&error);
     assert_eq!(refused[1], json!({ "path": "sku", "message": "must be String", "found": "a number", "rule": "String" }));
     assert_eq!(refused[2]["rule"], "between(1, 99)", "{refused}");
     assert_eq!(refused[2]["found"], "500", "{refused}");
 
     // A field that is missing is required, and found as nothing.
     let (missing, _) = run_every(json!({ "sku": "A-1" }), &LINE);
-    assert_eq!(missing.unwrap_err().refused_json()[0], json!({ "path": "quantity", "message": "is required", "found": "nothing", "rule": "Int" }));
+    assert_eq!(refused_list(&missing.unwrap_err())[0], json!({ "path": "quantity", "message": "is required", "found": "nothing", "rule": "Int" }));
 }
 
 /// Refusals inside a nested record join the outer record's, by path, and

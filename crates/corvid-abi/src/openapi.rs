@@ -276,11 +276,14 @@ pub fn action_input_schema(action: &ContractAction) -> Value {
 /// also name a parameter and carry a list of individual field messages.
 /// Project the keys from the actual wire builders, including list entries.
 fn input_refusal_schema() -> Value {
+    use corvid_public_json::refused_input::{error_code, RefusedInput, Sent, WhichRules};
     use corvid_public_json::{action_input_refusals as refusals, schema, JsonDecodeError};
 
     let error = JsonDecodeError::new("term", "String", "number");
-    let located = refusals::parameter_refused("search", refusals::invalid_body(&error), &error.message());
-    let common = refusals::not_an_object();
+    let located = RefusedInput::new(error_code(Sent::ActionParameter, WhichRules::BuiltIn), refusals::parameter_refusals("search", &error))
+        .expect("one refused value")
+        .to_json();
+    let common = refusals::input_not_an_object().to_json();
     let fields = located.as_object().unwrap().iter().map(|(name, value)| {
         let field_schema = if let Value::Array(entries) = value {
             let entry = entries[0].as_object().unwrap();
