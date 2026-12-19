@@ -78,7 +78,6 @@ mod browser_form;
 mod refused_form;
 mod caller;
 mod delegations;
-mod live_assets;
 mod live;
 mod own_origin;
 mod plain_answers;
@@ -519,7 +518,13 @@ pub(crate) fn cmd_serve(
         && !ir.servers.iter().flat_map(http_routes).any(|route|
             route.path == "/target/wasm/events.quantity.js" && route.method == HttpMethod::Get);
     let mut page_scripts = browser_asset::PageScripts::default();
-    let mut compiled_assets = live_assets::for_contract(&contract.live)?;
+    let mut compiled_assets: Vec<_> = corvid_driver::live_script::for_contract(&contract.live)?
+        .into_iter()
+        .map(|(name, mime, bytes)| (name, mime, match bytes {
+            std::borrow::Cow::Borrowed(bytes) => Bytes::from_static(bytes),
+            std::borrow::Cow::Owned(bytes) => Bytes::from(bytes),
+        }))
+        .collect();
     // Corvid's look, for every page that brings none of its own.
     compiled_assets.push((
         browser_asset::LOOK_NAME,

@@ -1708,6 +1708,10 @@ server board:
     assert!(!dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" }).exists(), "no server is built");
 }
 
+/// A built server serves a `live` route that lets anyone watch. One that
+/// requires a signed-in caller, and a program with both a live route and
+/// an action, are refused by name until their slices ship
+/// (`docs/proposals/live-routes-in-a-built-server.md`).
 const PATIENCE: &str = r#"identity users:
     provider google
     provisioning:

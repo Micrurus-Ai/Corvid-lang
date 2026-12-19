@@ -1,6 +1,5 @@
 //! JSON payloads of the corvid.live.v1 WebSocket subprotocol.
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
@@ -31,48 +30,9 @@ impl Request {
     }
 }
 
-#[derive(Clone, Serialize)]
-pub(in crate::serve_cmd) struct Row {
-    #[serde(serialize_with = "decimal_revision")]
-    pub revision: u64,
-    /// Row already encoded with the contract's public JSON mapping.
-    pub row: Value,
-}
-
-fn decimal_revision<S: serde::Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.collect_str(value)
-}
-
-#[derive(Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub(in crate::serve_cmd) enum Change {
-    Added {
-        index: usize,
-        #[serde(flatten)]
-        row: Row,
-    },
-    Updated {
-        index: usize,
-        #[serde(flatten)]
-        row: Row,
-    },
-    Removed {
-        #[serde(flatten)]
-        row: Row,
-    },
-}
-
-#[derive(Clone, Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub(in crate::serve_cmd) enum Delivery {
-    Snapshot {
-        rows: Vec<Row>,
-    },
-    Change {
-        #[serde(flatten)]
-        change: Change,
-    },
-}
+pub(in crate::serve_cmd) use corvid_runtime::tables::live_wire::Delivery;
+#[cfg(test)]
+pub(super) use corvid_runtime::tables::live_wire::{Change, Row};
 
 #[derive(Serialize)]
 pub(super) struct Envelope<'a> {

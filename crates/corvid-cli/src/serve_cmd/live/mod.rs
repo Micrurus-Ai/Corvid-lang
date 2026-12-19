@@ -24,9 +24,9 @@ use protocol::Delivery;
 use protocol::Row;
 use std::sync::Arc;
 
-pub(super) const PATH: &str = "/.well-known/corvid/live";
-const ACTION_PROTOCOL: &str = "corvid.live.v2";
-const PROTOCOL: &str = "corvid.live.v1";
+pub(super) const PATH: &str = corvid_runtime::live_socket::PATH;
+const ACTION_PROTOCOL: &str = corvid_runtime::live_socket::ACTION_PROTOCOL;
+const PROTOCOL: &str = corvid_runtime::live_socket::PROTOCOL;
 
 pub(super) struct Session {
     source: Box<dyn AuthorizedSource>,
@@ -50,16 +50,10 @@ pub(super) enum Failure {
     Unavailable,
 }
 
-use super::own_origin::{own_origin, single_header};
+use super::own_origin::single_header;
 
 fn same_origin(headers: &HeaderMap, public_base: Option<&str>) -> bool {
-    let Some(origin) = single_header(headers, "origin") else {
-        return false;
-    };
-    let expected = own_origin(headers, public_base);
-    expected.is_some_and(|url| {
-        matches!(url.scheme(), "https" | "http") && origin == url.origin().ascii_serialization()
-    })
+    corvid_runtime::live_socket::same_origin(single_header(headers, "origin"), single_header(headers, "host"), public_base)
 }
 
 pub(super) async fn upgrade(
@@ -91,7 +85,7 @@ pub(super) async fn upgrade(
             let shutdown = state.live_shutdown.subscribe();
             // Bound incoming envelopes before JSON decoding or action dispatch.
             let ws = if protocol == ACTION_PROTOCOL {
-                ws.max_message_size(4 * 1024 * 1024).max_frame_size(4 * 1024 * 1024)
+                ws.max_message_size(corvid_runtime::live_socket::MOST_MESSAGE_BYTES).max_frame_size(corvid_runtime::live_socket::MOST_MESSAGE_BYTES)
             } else {
                 ws
             };

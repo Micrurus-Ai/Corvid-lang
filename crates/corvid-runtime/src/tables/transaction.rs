@@ -26,6 +26,8 @@ pub struct TableTransaction {
     /// The database's connection identity, as table operations name it.
     pub(super) id: String,
     database: String,
+    /// Its engine: on Postgres the commit tells other processes itself.
+    engine: TableEngine,
     /// `None` during a replay, which never opens the database.
     pub(super) connection: Option<TableConnection>,
     _writer_turn: Option<tokio::sync::OwnedMutexGuard<()>>,
@@ -69,6 +71,7 @@ impl Runtime {
         Ok(TableTransaction {
             id,
             database: database.to_string(),
+            engine,
             connection,
             _writer_turn: writer_turn,
             written: Default::default(),
@@ -78,6 +81,7 @@ impl Runtime {
     /// Commit an `atomic:` block's writes.
     pub async fn table_commit(&self, transaction: TableTransaction) -> Result<(), RuntimeError> {
         let database = transaction.database.clone();
+        let told_by_the_database = transaction.engine.is_postgres();
         let written = transaction.written.take();
         // Other processes on Postgres hear of the block through a
         // notification sent inside it, which Postgres delivers only if
@@ -86,7 +90,7 @@ impl Runtime {
             .then(|| super::shared_commits::notify_statement(&self.instance_id, &database, &written.tables, &written.rows));
         self.end_transaction(transaction, "commit", "COMMIT", notify).await?;
         // Only now are the block's writes visible, so only now announced.
-        self.announce_commit(&database, written);
+        self.announce_commit(&database, written, told_by_the_database);
         Ok(())
     }
 
