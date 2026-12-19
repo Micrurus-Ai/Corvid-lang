@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub(super) const MAX_IN_FLIGHT: usize = live_socket::MOST_CALLS_IN_FLIGHT;
-const MAX_BODY: usize = 2 * 1024 * 1024;
+const MAX_BODY: usize = live_socket::MOST_INPUT_BYTES;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,12 +58,8 @@ impl Dispatcher {
                 reply_encoding(&state, &endpoint.agent).ty,
                 corvid_types::Type::Stream(_)
             ) {
-                return Ok(refusal(
-                    call,
-                    400,
-                    "streaming_action",
-                    "Read this action through its streaming endpoint.",
-                ));
+                let (status, code, detail) = live_socket::STREAMING_ACTION;
+                return Ok(refusal(call, status, code, detail));
             }
             let form = matches!(input, Input::Form(_));
             let (mime, bytes) = match input {
@@ -71,17 +67,14 @@ impl Dispatcher {
                 Input::Form(body) => ("application/x-www-form-urlencoded", Bytes::from(body)),
             };
             if bytes.len() > MAX_BODY {
-                return Ok(refusal(
-                    call,
-                    413,
-                    "input_too_large",
-                    "The action input is too large.",
-                ));
+                let (status, code, detail) = live_socket::INPUT_TOO_LARGE;
+                return Ok(refusal(call, status, code, detail));
             }
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
             if let Some(csrf) = csrf {
                 let Ok(value) = HeaderValue::from_str(&csrf) else {
-                    return Ok(refusal(call, 403, "csrf_invalid", "Invalid CSRF token."));
+                    let (status, code, detail) = live_socket::CSRF_INVALID;
+                    return Ok(refusal(call, status, code, detail));
                 };
                 headers.insert("x-csrf-token", value);
             }

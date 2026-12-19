@@ -67,3 +67,15 @@ pub const MOST_CALLS_IN_FLIGHT: usize = 32;
 /// The largest message a page may send on a socket that offers action
 /// calls, checked before it is read as JSON.
 pub const MOST_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The most bytes an action call's input may hold.
+pub const MOST_INPUT_BYTES: usize = 2 * 1024 * 1024;
+
+/// A call to an action that answers a stream, which the socket does not carry.
+pub const STREAMING_ACTION: (u16, &str, &str) = (400, "streaming_action", "Read this action through its streaming endpoint.");
+
+/// A call whose input is larger than [`MOST_INPUT_BYTES`].
+pub const INPUT_TOO_LARGE: (u16, &str, &str) = (413, "input_too_large", "The action input is too large.");
+
+/// A call whose CSRF token cannot be sent as a header.
+pub const CSRF_INVALID: (u16, &str, &str) = (403, "csrf_invalid", "Invalid CSRF token.");
