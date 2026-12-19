@@ -124,6 +124,17 @@ fn live_answers_from_a_model_and_the_banner_says_nothing_of_recorded_answers() {
     assert!(body.contains("A live summary."), "{body}");
     let banner = std::fs::read_to_string(&served.banner).unwrap();
     assert!(!banner.contains("recorded answers"), "{banner}");
+    // It says which model answers instead.
+    assert!(banner.contains("model calls go to stand-in-model"), "{banner}");
+}
+
+/// A program that asks a model, started with no model set, says so at
+/// start: not first on the request that asks one.
+#[test]
+fn a_server_with_no_model_set_says_so_when_it_starts() {
+    let served = serve(&[("CORVID_ANSWERS", "live")]);
+    let banner = std::fs::read_to_string(&served.banner).unwrap();
+    assert!(banner.contains("no model is set") && banner.contains("CORVID_MODEL"), "{banner}");
 }
 
 /// First run without an API key, in the browser (F3b): `corvid new site
