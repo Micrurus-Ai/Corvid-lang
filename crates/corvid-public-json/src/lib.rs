@@ -49,7 +49,7 @@ pub use calc_fields::{for_each_calc_field, CalcField};
 pub use decode::{decode, decode_entries_in_order, decode_every_refusal, decode_text, no_json_form, path_under, push_path_key, refinement_violation, refinement_violation_in, ValueBuilder};
 pub use encode::{encode, encode_shown_to_a_model, encode_text, variant_json, ValueReader, REDACTED_SECRET};
 pub use error::{conflict_decl, failure_decl, failure_kind_decl, json_error_decl, model_outputs_decl, parse_json_text, ranked_decl, declared_name, response_mismatch, segment_decl, text_chunk_decl, unusable_answer, JsonDecodeError, UnknownFields, MOST_REFUSED};
-pub use plan::{builder_shapes, reachable_types, DecodePlan, Shape};
+pub use plan::{builder_shapes, holds_secret, reachable_types, DecodePlan, Shape};
 
 /// A model's reply as the JSON to decode for type `ty`. A provider that
 /// answers in text gives the JSON as a string: `"42"` for an `Int`,

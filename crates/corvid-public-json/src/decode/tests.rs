@@ -291,7 +291,7 @@ fn every_refused_field_is_reported_and_nothing_built_is_kept() {
         serde_json::Value::Array(entries.iter().map(|refused| refused.entry()).collect())
     };
     let refused = refused_list(&error);
-    assert_eq!(refused[1], json!({ "path": "sku", "in": "body", "message": "must be String", "found": "a number", "rule": "String", "missing": false }));
+    assert_eq!(refused[1], json!({ "path": "sku", "in": "body", "message": "must be String", "found": "a number", "rule": "String", "missing": false, "value": 7 }));
     assert_eq!(refused[2]["rule"], "between(1, 99)", "{refused}");
     assert_eq!(refused[2]["found"], "500", "{refused}");
 
@@ -392,4 +392,52 @@ fn only_the_outermost_map_of_an_answer_reads_text_keys_from_pairs() {
     let mut builder = Counting::default();
     let root = decode_entries_in_order(&inner_object, &nested, &by_id, UnknownFields::Reject, &mut builder).expect("the inner map as an object");
     assert_eq!(builder.live, HashSet::from([root]));
+}
+
+/// A refusal carries the JSON that was sent at its place, so an answer
+/// can show it back: a number as a number, text as text. It carries
+/// nothing where nothing was sent, nothing for a key the type does not
+/// declare, and never a value that is or can hold a `Secret`.
+#[test]
+fn a_refusal_carries_what_was_sent_but_never_a_secret() {
+    let span = Span::new(0, 0);
+    let mut seats = field("seats", Type::Int);
+    seats.refinement = Some(Refinement::Between { min: 1, max: 6 });
+    let types = vec![
+        IrType { id: DefId(30), name: "Login".into(), fields: vec![field("name", Type::String), field("password", Type::Secret)], variants: vec![], span },
+        IrType {
+            id: DefId(31),
+            name: "SignUp".into(),
+            fields: vec![field("who", Type::Struct(DefId(30))), seats, field("days", Type::List(Box::new(Type::Int))), field("note", Type::String)],
+            variants: vec![],
+            span,
+        },
+    ];
+    let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
+    let sign_up = Type::Struct(DefId(31));
+    let refused = |json: J| {
+        let mut builder = Counting::default();
+        let error = decode_every_refusal(&json, &sign_up, &by_id, UnknownFields::Reject, &mut builder).expect_err("a refused value");
+        assert!(!format!("{error:?}").contains("hunter2"), "a secret is in the refusal: {error:?}");
+        error.refusals().map(|one| (one.path.clone(), one.value.clone())).collect::<Vec<_>>()
+    };
+    let carried = |path: &str, value: J| (path.to_string(), Some(value));
+    let nothing = |path: &str| (path.to_string(), None);
+
+    // A key the type does not declare, a record that holds a `Secret` sent
+    // as text, a number a rule refuses, an item of the wrong kind, and a
+    // field that was not sent.
+    assert_eq!(
+        refused(json!({"extra": 1, "who": "ada", "seats": 0, "days": [1, "two"]})),
+        [nothing("extra"), nothing("who"), carried("seats", json!(0)), carried("days[1]", json!("two")), nothing("note")]
+    );
+    // Beside a `Secret`, a field that holds none is carried; the `Secret`
+    // never is, whatever was sent for it.
+    assert_eq!(
+        refused(json!({"who": {"name": 7, "password": "hunter2"}, "seats": "six", "days": "none", "note": null})),
+        [carried("who.name", json!(7)), nothing("who.password"), carried("seats", json!("six")), carried("days", json!("none")), carried("note", J::Null)]
+    );
+    // The whole value, which can hold a `Secret`, is not carried.
+    assert_eq!(refused(json!("hunter2")), [nothing("")]);
+    assert!(crate::holds_secret(&sign_up, &by_id) && !crate::holds_secret(&Type::List(Box::new(Type::Int)), &by_id));
 }

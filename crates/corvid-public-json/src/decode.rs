@@ -182,7 +182,33 @@ impl Refused {
 }
 
 impl<B: ValueBuilder> Decoder<'_, B> {
+    /// Decode `json`, the value at `path`, as `expected`. A refusal of
+    /// this very value carries it ([`Decoder::sent_there`]): the one
+    /// place, so every way a value is refused carries what was sent.
     fn decode(&mut self, json: &J, expected: &Type, path: &mut String) -> Result<B::Value, JsonDecodeError> {
+        let here = path.len();
+        self.decode_value(json, expected, path).map_err(|error| {
+            if error.path.as_str() == &path[..here.min(path.len())] {
+                self.sent_there(error, json, expected)
+            } else {
+                error
+            }
+        })
+    }
+
+    /// `error`, a refusal of `json` read as `ty`, carrying `json` as the
+    /// value that was sent, unless it must not be shown back: nothing was
+    /// sent (the refusal is of a value that is not there), or `ty` is or
+    /// can hold a `Secret`. A refusal that already carries its value keeps
+    /// it.
+    fn sent_there(&self, error: JsonDecodeError, json: &J, ty: &Type) -> JsonDecodeError {
+        if error.value.is_some() || error.found.starts_with(NOTHING_SENT) || crate::plan::holds_secret(ty, self.types_by_id) {
+            return error;
+        }
+        error.of_value(json)
+    }
+
+    fn decode_value(&mut self, json: &J, expected: &Type, path: &mut String) -> Result<B::Value, JsonDecodeError> {
         match expected {
             Type::Int => match json {
                 J::Number(n) => {
@@ -534,7 +560,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     Ok(value) => match refinement_violation_in(&ir_type.name, path, field, raw) {
                         Some(error) => {
                             self.builder.discard(value);
-                            Err(error)
+                            Err(self.sent_there(error, raw, &field.ty))
                         }
                         None => Ok(value),
                     },
@@ -632,6 +658,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 Ok(value) => {
                     if let Some(error) = refinement_violation_in(&variant.name, path, field, raw) {
                         self.builder.discard(value);
+                        let error = self.sent_there(error, raw, &field.ty);
                         return Err(self.discard_all(fields, error));
                     }
                     fields.push(value);
@@ -705,16 +732,16 @@ pub fn refinement_violation_in(owner: &str, path: &str, field: &IrField, raw: &J
             crate::calc_rules::pass_over(owner, path, field, raw);
             return None;
         }
-        return Some(
-            JsonDecodeError::new(path, crate::calc_rule_expected(&rule.name), raw.to_string())
-                .by_rule(rule.name.clone()),
-        );
+        let refused = JsonDecodeError::new(path, crate::calc_rule_expected(&rule.name), raw.to_string()).by_rule(rule.name.clone());
+        return Some(carrying_what_was_sent(refused, field, raw));
     }
     // In words, because the caller of a route, a person at a form and a
     // model repairing its reply all read this, and none of them reads the
     // program's source.
     let expected = |measured| refinement.in_words(measured).unwrap_or_else(|| format!("a value {}", refinement.describe()));
-    let refused = |expected: String, found: String| JsonDecodeError::new(path, expected, found).by_rule(refinement.describe());
+    let refused = |expected: String, found: String| {
+        carrying_what_was_sent(JsonDecodeError::new(path, expected, found).by_rule(refinement.describe()), field, raw)
+    };
     match (untainted(&field.ty), raw) {
         (Type::Int, J::Number(n)) => {
             n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| refused(expected(Measured::Number), raw.to_string()))
@@ -727,6 +754,32 @@ pub fn refinement_violation_in(owner: &str, path: &str, field: &IrField, raw: &J
         }
         _ => None,
     }
+}
+
+/// How the decoder says nothing was sent at a place: what `found` begins
+/// with for a missing field, parameter or variant name. A refusal that
+/// says so carries no value, and its entry says `missing`.
+pub(crate) const NOTHING_SENT: &str = "no value";
+
+/// `refused`, the refusal of `raw` by the rule of `field`, carrying `raw`
+/// as the value that was sent when that can be known here to be safe to
+/// show back. This function sees no declarations, so it carries a value
+/// only when the field's type names no `Secret` and the value holds no
+/// object or list inside it: a record's fields, one of which may be a
+/// `Secret`, live in its declaration. The decoder, which sees
+/// declarations, carries the rest ([`crate::holds_secret`]). A query's or
+/// a form's field is text or a list of texts, so it is always carried.
+fn carrying_what_was_sent(refused: JsonDecodeError, field: &IrField, raw: &J) -> JsonDecodeError {
+    let holds_more = |json: &J| json.is_object() || json.is_array();
+    let may_hold_a_record = match raw {
+        J::Object(_) => true,
+        J::Array(items) => items.iter().any(holds_more),
+        _ => false,
+    };
+    if field.ty.mentions_secret() || may_hold_a_record {
+        return refused;
+    }
+    refused.of_value(raw)
 }
 
 /// `ty` without any `Tainted` wrappers; taint is tracked statically.

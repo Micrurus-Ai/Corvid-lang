@@ -156,18 +156,42 @@ pub struct Refused {
     pub under: Option<String>,
     pub sent: Sent,
     pub by: RefusedBy,
+    /// What was sent there, as JSON, when it may be shown back: a number is
+    /// a number, text is text, and a form's or a query's value is the text
+    /// that was typed. `None` when nothing was sent and when the value is
+    /// or can hold a `Secret`. Each constructor sets it from what it is
+    /// given; [`Refused::value_shown`] is what an entry writes.
+    pub value: Option<Value>,
 }
 
+/// The most characters of JSON an entry's `value` has. A longer value is
+/// left out: an answer does not send a large body back to its sender.
+pub const LONGEST_VALUE_SHOWN: usize = 200;
+
+/// The key of an entry that carries what was sent. It is the one key an
+/// entry may leave out, and the one whose value is any JSON.
+pub const VALUE_KEY: &str = "value";
+
 impl Refused {
-    /// A value the JSON decoder refused at `path`.
+    /// A value the JSON decoder refused at `path`. It carries no value;
+    /// [`Refused::of_value`] says what was sent.
     pub fn by_decoder(sent: Sent, path: impl Into<String>, expected: impl Into<String>, found: impl Into<String>, rule: Option<&str>) -> Self {
         let by = RefusedBy::Decoder { expected: expected.into(), found: found.into(), rule: rule.map(str::to_string) };
-        Self { path: path.into(), under: None, sent, by }
+        Self { path: path.into(), under: None, sent, by, value: None }
     }
 
-    /// The first refusal `error` carries.
+    /// The first refusal `error` carries, with the value the decoder says
+    /// was sent there.
     pub fn from_decoder(sent: Sent, error: &JsonDecodeError) -> Self {
-        Self { path: error.path.clone(), under: None, sent, by: error.refused_by() }
+        Self { path: error.path.clone(), under: None, sent, by: error.refused_by(), value: error.value.clone() }
+    }
+
+    /// This refusal, of `value`, the JSON that was sent there. Only for a
+    /// value that may be shown back: never one that is or can hold a
+    /// `Secret`.
+    pub fn of_value(mut self, value: Value) -> Self {
+        self.value = Some(value);
+        self
     }
 
     /// Every refusal `error` carries, the first first.
@@ -183,35 +207,48 @@ impl Refused {
     }
 
     /// A value at `path` that the calc `name` refused, the rule of the
-    /// field `slot`. `found` is the value as public JSON text.
+    /// field `slot`. `found` is the value as public JSON text, a `Secret`
+    /// in it already replaced by [`crate::REDACTED_SECRET`], and the value
+    /// carried is that JSON. A value that is the marker alone is a
+    /// `Secret` field, and is not carried; nor is text that is not JSON.
     pub fn by_own_rule(sent: Sent, path: impl Into<String>, slot: impl Into<String>, name: impl Into<String>, words: Option<&str>, found: impl Into<String>) -> Self {
-        let by = RefusedBy::OwnRule { slot: slot.into(), name: name.into(), words: words.map(str::to_string), found: found.into() };
-        Self { path: path.into(), under: None, sent, by }
+        let found = found.into();
+        let value = serde_json::from_str::<Value>(&found).ok().filter(|value| value.as_str() != Some(crate::REDACTED_SECRET));
+        let by = RefusedBy::OwnRule { slot: slot.into(), name: name.into(), words: words.map(str::to_string), found };
+        Self { path: path.into(), under: None, sent, by, value }
     }
 
     /// Request text with nothing sent under the required `name`, whose
     /// type is `rule`.
     pub fn missing_text(sent: Sent, name: impl Into<String>, rule: impl Into<String>) -> Self {
-        Self { path: name.into(), under: None, sent, by: RefusedBy::MissingText { rule: rule.into() } }
+        Self { path: name.into(), under: None, sent, by: RefusedBy::MissingText { rule: rule.into() }, value: None }
     }
 
     /// Request text under `name` that is not a value of its type or rule:
     /// `problem` without the field's name, the `text` that was sent or
-    /// measured, and `rule`.
+    /// measured, and `rule`. It carries no value, since `text` may be a
+    /// measure; [`Refused::of_value`] says what was sent.
     pub fn text(sent: Sent, name: impl Into<String>, problem: impl Into<String>, text: Option<&str>, rule: impl Into<String>) -> Self {
         let by = RefusedBy::Text { problem: problem.into(), text: text.map(str::to_string), rule: rule.into() };
-        Self { path: name.into(), under: None, sent, by }
+        Self { path: name.into(), under: None, sent, by, value: None }
     }
 
     /// Request text under `name` that the field's `where` rule refused,
     /// `error` being the rule's refusal and `raw` the one text sent (`None`
     /// for a list, which the rule measures as a whole). What was found is
     /// that text, or what the rule measured: "a list of 3 items", never
-    /// one item.
+    /// one item. The value carried is the text as it was typed, or for a
+    /// list the items the rule measured, as the JSON they were read into
+    /// (`error`'s own value).
     pub fn text_by_rule(sent: Sent, name: impl Into<String>, raw: Option<&str>, error: &JsonDecodeError) -> Self {
         let problem = crate::request_text::decoded_text_refused(raw, error);
         let rule = error.rule.as_deref().unwrap_or(&error.expected);
-        Self::text(sent, name, problem, Some(raw.unwrap_or(&error.found)), rule)
+        let mut refused = Self::text(sent, name, problem, Some(raw.unwrap_or(&error.found)), rule);
+        refused.value = match raw {
+            Some(typed) => Some(Value::String(typed.to_string())),
+            None => error.value.clone(),
+        };
+        refused
     }
 
     /// Request text under `name` refused in `sentence`, one of the
@@ -220,8 +257,15 @@ impl Refused {
     /// ([`Refused::text`]), or a sentence of its own. For a reader that has
     /// only the sentence; one that knows which it is calls that
     /// constructor.
+    ///
+    /// The value carried is `text`, the text that was typed, when one was.
     pub fn text_as_said(sent: Sent, name: &str, sentence: &str, text: Option<&str>, rule: &str) -> Self {
-        Self { path: name.to_string(), under: None, sent, by: text_refusal(sent.word(), name, sentence, text, rule) }
+        let by = text_refusal(sent.word(), name, sentence, text, rule);
+        let value = match by {
+            RefusedBy::MissingText { .. } => None,
+            _ => text.map(|typed| Value::String(typed.to_string())),
+        };
+        Self { path: name.to_string(), under: None, sent, by, value }
     }
 
     /// Where the value sits in everything that was sent: its path, under
@@ -279,20 +323,33 @@ impl Refused {
         }
     }
 
+    /// What an entry shows of the value that was sent: the value carried,
+    /// unless nothing was sent there or it is longer than
+    /// [`LONGEST_VALUE_SHOWN`] characters of JSON.
+    pub fn value_shown(&self) -> Option<&Value> {
+        let value = self.value.as_ref().filter(|_| !self.missing())?;
+        (value.to_string().chars().count() <= LONGEST_VALUE_SHOWN).then_some(value)
+    }
+
     /// This refusal as an entry of an answer's `refused` list:
-    /// `{path, in, message, found, rule, missing}`, whichever rule refused
-    /// the value. `in` is the part of the request the value was sent in
-    /// ([`Sent::part`]), and `missing` whether nothing was sent there
-    /// ([`Refused::missing`]).
+    /// `{path, in, message, found, rule, missing}` and `value`, whichever
+    /// rule refused the value. `in` is the part of the request the value
+    /// was sent in ([`Sent::part`]), `missing` whether nothing was sent
+    /// there ([`Refused::missing`]), and `value` what was sent, left out
+    /// when it is not shown ([`Refused::value_shown`]).
     pub fn entry(&self) -> Value {
-        json!({
+        let mut entry = json!({
             "path": self.place(),
             "in": self.sent.part(),
             "message": self.message(),
             "found": self.found(),
             "rule": self.rule(),
             "missing": self.missing(),
-        })
+        });
+        if let Some(value) = self.value_shown() {
+            entry[VALUE_KEY] = value.clone();
+        }
+        entry
     }
 }
 
@@ -324,7 +381,7 @@ fn text_refusal(source: &str, name: &str, sentence: &str, text: Option<&str>, ru
 
 /// A decoder's refusal of a value that was not sent.
 fn nothing_sent(found: &str) -> bool {
-    found.starts_with("no value")
+    found.starts_with(crate::decode::NOTHING_SENT)
 }
 
 fn message_of(by: &RefusedBy) -> String {
@@ -482,7 +539,7 @@ mod tests {
     /// The decoder's refusals of the workshop's sign-up: `seats` out of
     /// range, and `name` not sent.
     fn decoders() -> JsonDecodeError {
-        let mut seats = JsonDecodeError::new("seats", "a number between 1 and 6", "0").by_rule("between(1, 6)");
+        let mut seats = JsonDecodeError::new("seats", "a number between 1 and 6", "0").by_rule("between(1, 6)").of_value(&json!(0));
         seats.also.push(JsonDecodeError::new("name", "String", "no value (the field is absent)"));
         seats
     }
@@ -507,12 +564,12 @@ mod tests {
     /// written out as it is sent, keys in the order `serde_json` writes
     /// them.
     fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
-        let seats_text = || Refused::text(Sent::Form, "seats", "`0` is not a number between 1 and 6", Some("0"), "between(1, 6)");
+        let seats_text = || Refused::text(Sent::Form, "seats", "`0` is not a number between 1 and 6", Some("0"), "between(1, 6)").of_value(json!("0"));
         vec![
             (
                 "a route's body the decoder refuses",
                 RefusedInput::new("invalid_body", Refused::every_from_decoder(Sent::Body, &decoders())).unwrap(),
-                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}]}"#,
+                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}]}"#,
             ),
             (
                 "a body that is not of its type at the top",
@@ -535,12 +592,12 @@ mod tests {
             (
                 "a rule of the program's own, with the author's words",
                 RefusedInput::new("invalid_input", vec![date(Sent::ActionJson, Some(WORDS))]).unwrap(),
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "a rule of the program's own, without words",
                 RefusedInput::new("invalid_query", vec![date(Sent::Query, None)]).unwrap(),
-                r#"{"detail":"`NewSignUp.date` must satisfy `is_workshop_date`, and this value does not: \"tomorrow\"","error":"invalid_query","field":"NewSignUp.date","refused":[{"found":"\"tomorrow\"","in":"query","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date` must satisfy `is_workshop_date`, and this value does not: \"tomorrow\"","error":"invalid_query","field":"NewSignUp.date","refused":[{"found":"\"tomorrow\"","in":"query","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "both kinds, the rule of the program's own first",
@@ -551,7 +608,7 @@ mod tests {
                     also.add_to_input(Sent::ActionJson, &mut input);
                     input
                 },
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date"},{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "both kinds, the decoder's first",
@@ -562,7 +619,7 @@ mod tests {
                     also.add_to_input(Sent::Body, &mut input);
                     input
                 },
-                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"},{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}]}"#,
+                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}]}"#,
             ),
             (
                 "a form's fields, in the sentence request text has",
@@ -572,11 +629,12 @@ mod tests {
                         seats_text(),
                         Refused::missing_text(Sent::Form, "name", "String"),
                         Refused::text_as_said(Sent::Form, "tag", "form param `tag` is given 2 times, but holds one value", Some("a"), "Option<String>"),
-                        Refused::text(Sent::Form, "tags", "a list of 3 items is not a list of 1 to 2 items", Some("a list of 3 items"), "len_between(1, 2)"),
+                        Refused::text(Sent::Form, "tags", "a list of 3 items is not a list of 1 to 2 items", Some("a list of 3 items"), "len_between(1, 2)")
+                            .of_value(json!(["a", "b", "c"])),
                     ],
                 )
                 .unwrap(),
-                r#"{"detail":"form param `seats`: `0` is not a number between 1 and 6","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"},{"found":"a","in":"body","message":"form param `tag` is given 2 times, but holds one value","missing":false,"path":"tag","rule":"Option<String>"},{"found":"a list of 3 items","in":"body","message":"a list of 3 items is not a list of 1 to 2 items","missing":false,"path":"tags","rule":"len_between(1, 2)"}]}"#,
+                r#"{"detail":"form param `seats`: `0` is not a number between 1 and 6","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"},{"found":"a","in":"body","message":"form param `tag` is given 2 times, but holds one value","missing":false,"path":"tag","rule":"Option<String>","value":"a"},{"found":"a list of 3 items","in":"body","message":"a list of 3 items is not a list of 1 to 2 items","missing":false,"path":"tags","rule":"len_between(1, 2)","value":["a","b","c"]}]}"#,
             ),
             (
                 "a query's missing field",
@@ -586,7 +644,7 @@ mod tests {
             (
                 "a form's field named by its label",
                 RefusedInput::new("invalid_form", vec![seats_text()]).unwrap().said("Seats must be a number between 1 and 6."),
-                r#"{"detail":"Seats must be a number between 1 and 6.","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"}]}"#,
+                r#"{"detail":"Seats must be a number between 1 and 6.","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"}]}"#,
             ),
             (
                 "a form's field, a rule of the program's own first",
@@ -597,7 +655,7 @@ mod tests {
                     also.add_to_input(Sent::Form, &mut input);
                     input
                 },
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date"},{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "the whole request, naming no value",
@@ -613,7 +671,7 @@ mod tests {
                     also.add_to_input(Sent::Form, &mut input);
                     input
                 },
-                r#"{"detail":"form body is not form data","error":"invalid_form","refused":[{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date"}]}"#,
+                r#"{"detail":"form body is not form data","error":"invalid_form","refused":[{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"}]}"#,
             ),
         ]
     }
@@ -662,7 +720,7 @@ mod tests {
         );
 
         let seats = JsonDecodeError::new("seats", "a number between 1 and 6", "0").by_rule("between(1, 6)");
-        let tags = JsonDecodeError::new("tags", "a list of 1 to 2 items", "a list of 3 items").by_rule("len_between(1, 2)");
+        let tags = JsonDecodeError::new("tags", "a list of 1 to 2 items", "a list of 3 items").by_rule("len_between(1, 2)").of_value(&json!(["a", "b", "c"]));
         let fields = vec![
             Refused::text_by_rule(Sent::Form, "seats", Some("0"), &seats),
             Refused::text_as_said(Sent::Form, "name", "missing form param `name`", None, "String"),
@@ -784,6 +842,61 @@ mod tests {
         }
     }
 
+    /// An entry carries what was sent as `value`, as JSON: a number is a
+    /// number, text is text, a form's or a query's value is the text that
+    /// was typed and its list the items read. It is left out when nothing
+    /// was sent, when the value is a `Secret`, and when it is longer than
+    /// 200 characters of JSON.
+    #[test]
+    fn an_entry_carries_the_value_that_was_sent() {
+        let seats = JsonDecodeError::new("seats", "a number between 1 and 6", "0").by_rule("between(1, 6)").of_value(&json!(0));
+        let absent = JsonDecodeError::new("seats", "Int", "no value (the field is missing)");
+        let tags = JsonDecodeError::new("tags", "a list of 1 to 2 items", "a list of 3 items").by_rule("len_between(1, 2)").of_value(&json!(["a", "b", "c"]));
+        let line = r#"{"key":"<redacted>","sku":"ab"}"#;
+        for sent in Sent::ALL {
+            let carried = [
+                (Refused::from_decoder(sent, &seats), json!(0)),
+                (Refused::from_decoder(sent, &seats).under("order"), json!(0)),
+                (Refused::by_decoder(sent, "name", "String", "a number", None).of_value(json!(7)), json!(7)),
+                (Refused::by_decoder(sent, "name", "String", "null", None).of_value(Value::Null), Value::Null),
+                // A rule of the program's own: the value, not JSON inside text.
+                (date(sent, Some(WORDS)), json!("tomorrow")),
+                (date_by_rule(None).refused(sent), json!("tomorrow")),
+                // A `Secret` inside a larger value is the marker it already was.
+                (Refused::by_own_rule(sent, "line", "Order.line", "in_stock", None, line), json!({"key": "<redacted>", "sku": "ab"})),
+                // Request text: the text as it was typed, and a list's items.
+                (Refused::text_by_rule(sent, "seats", Some("0"), &seats), json!("0")),
+                (Refused::text_by_rule(sent, "tags", None, &tags), json!(["a", "b", "c"])),
+                (Refused::text_as_said(sent, "seats", "a sentence of its own", Some("two"), "Int"), json!("two")),
+                // Exactly 200 characters of JSON is shown.
+                (Refused::by_decoder(sent, "note", "String", "a number", None).of_value(json!("x".repeat(198))), json!("x".repeat(198))),
+            ];
+            for (refused, value) in carried {
+                assert_eq!(refused.entry().get("value"), Some(&value), "{sent:?}: {refused:?}");
+            }
+            let left_out = [
+                // Nothing was sent, whatever the refusal was handed.
+                Refused::from_decoder(sent, &absent),
+                Refused::from_decoder(sent, &absent).of_value(json!(1)),
+                Refused::missing_text(sent, "seats", "Int"),
+                Refused::text_as_said(sent, "seats", &missing_text_sentence(sent.word(), "seats"), None, "Int"),
+                // A `Secret` a rule refused is the marker alone.
+                Refused::by_own_rule(sent, "key", "Login.key", "strong", None, "\"<redacted>\""),
+                // Found text that is not JSON says nothing of the value.
+                Refused::by_own_rule(sent, "key", "Login.key", "strong", None, "not JSON"),
+                // Built from parts with no value said: a measure is not a value.
+                Refused::by_decoder(sent, "key", "a type with a JSON form (`Secret` has none)", "a string", None),
+                Refused::text(sent, "tags", "a list of 3 items is not a list of 1 to 2 items", Some("a list of 3 items"), "len_between(1, 2)"),
+                // 201 characters of JSON.
+                Refused::by_decoder(sent, "note", "String", "a number", None).of_value(json!("x".repeat(199))),
+            ];
+            for refused in left_out {
+                assert_eq!(refused.entry().get("value"), None, "{sent:?}: {refused:?}");
+            }
+        }
+        assert_eq!(crate::REDACTED_SECRET, "<redacted>");
+    }
+
     /// A list refused as a whole is found as what the rule measured, never
     /// as its first item; one text is found as it was sent.
     #[test]
@@ -803,7 +916,7 @@ mod tests {
         let read = |sentence: &str, text: Option<&str>| Refused::text_as_said(Sent::Query, "seats", sentence, text, "Int");
         assert_eq!(read("missing query param `seats`", None), Refused::missing_text(Sent::Query, "seats", "Int"));
         let typed = Refused::text(Sent::Query, "seats", "`two` is not a whole number", Some("two"), "Int");
-        assert_eq!(read("query param `seats`: `two` is not a whole number", Some("two")), typed);
+        assert_eq!(read("query param `seats`: `two` is not a whole number", Some("two")), typed.clone().of_value(json!("two")));
         assert_eq!(typed.sentence(), "query param `seats`: `two` is not a whole number");
         let twice = read("query param `seats` is given 2 times, but holds one value", Some("1"));
         assert_eq!(twice.message(), twice.sentence());

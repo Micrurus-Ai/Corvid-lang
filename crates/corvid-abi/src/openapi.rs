@@ -277,17 +277,21 @@ pub fn action_input_schema(action: &ContractAction) -> Value {
 /// Project the keys from the actual wire builders, including list entries,
 /// each with the type the sample answer writes it with.
 fn input_refusal_schema() -> Value {
+    use corvid_public_json::refused_input::{error_code, RefusedInput, Sent, WhichRules, VALUE_KEY};
+    use corvid_public_json::{action_input_refusals as refusals, schema, JsonDecodeError};
+
     // A key of an entry is text, or a boolean where the answer writes one.
-    fn written_as(value: &Value) -> Value {
+    // The value that was sent is any JSON.
+    fn written_as(key: &str, value: &Value) -> Value {
         match value {
+            _ if key == VALUE_KEY => json!({}),
             Value::Bool(_) => json!({"type": "boolean"}),
             _ => json!({"type": "string"}),
         }
     }
-    use corvid_public_json::refused_input::{error_code, RefusedInput, Sent, WhichRules};
-    use corvid_public_json::{action_input_refusals as refusals, schema, JsonDecodeError};
 
-    let error = JsonDecodeError::new("term", "String", "number");
+    // The sample carries the value sent, so the entry's schema has the key.
+    let error = JsonDecodeError::new("term", "String", "number").of_value(&json!(7));
     let located = RefusedInput::new(error_code(Sent::ActionParameter, WhichRules::BuiltIn), refusals::parameter_refusals("search", &error))
         .expect("one refused value")
         .to_json();
@@ -297,8 +301,9 @@ fn input_refusal_schema() -> Value {
             let entry = entries[0].as_object().unwrap();
             schema::list(schema::record(entry.iter().map(|(key, written)| schema::RecordField {
                 name: key.clone(),
-                schema: written_as(written),
-                optional: false,
+                schema: written_as(key, written),
+                // An entry leaves out only the value that was sent.
+                optional: key == VALUE_KEY,
             }).collect()))
         } else {
             json!({"type": "string"})
@@ -1053,7 +1058,8 @@ mod tests {
     }
 
     /// A refusal's schema gives each key of an entry the type the answer
-    /// writes it with: `missing` is a boolean, the rest are text.
+    /// writes it with: `missing` is a boolean, `value` is any JSON and
+    /// the one key that may be left out, the rest are text.
     #[test]
     fn a_refused_entrys_schema_types_each_key_as_it_is_written() {
         let schema = input_refusal_schema();
@@ -1062,7 +1068,11 @@ mod tests {
         for text in ["path", "in", "message", "found", "rule"] {
             assert_eq!(entry[text], json!({"type": "string"}), "`{text}`: {schema}");
         }
-        assert_eq!(entry.as_object().map(|keys| keys.len()), Some(6), "{schema}");
+        assert_eq!(entry["value"], json!({}), "any JSON: {schema}");
+        assert_eq!(entry.as_object().map(|keys| keys.len()), Some(7), "{schema}");
+        let required = schema["properties"]["refused"]["items"]["required"].as_array().expect("required keys");
+        assert_eq!(required.len(), 6, "{schema}");
+        assert!(!required.contains(&json!("value")), "`value` may be left out: {schema}");
     }
 
     /// A table write's conflict is described as the sum type it is on

@@ -89,14 +89,19 @@ fn a_refused_value_is_described_in_words() {
     assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("priority"), Some("body")), "{refused}");
     // It was sent and refused, so it is not missing; a field left out is.
     assert_eq!(refused["refused"][0]["missing"], false, "{refused}");
+    // What was sent comes back as `value`: a form's is the text as typed.
+    assert_eq!(refused["refused"][0]["value"], "9", "{refused}");
     let (_, _, refused) = form("priority=2", &[]);
     assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["missing"].as_bool()), (Some("customer"), Some(true)), "{refused}");
+    assert!(refused["refused"][0].get("value").is_none(), "nothing was sent, so there is no value: {refused}");
 
     let get = |path: &str| serve_support::request(app.port, "GET", path, "", &[]).expect("the server answers");
     let (status, _, refused) = get("/find?customer=Ada&tags=a&tags=b&tags=c");
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["detail"], "query param `tags`: a list of 3 items is not a list of at most 2 items", "{refused}");
     assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("tags"), Some("query")), "{refused}");
+    // A list refused as a whole carries its items.
+    assert_eq!(refused["refused"][0]["value"], json!(["a", "b", "c"]), "{refused}");
 
     // A JSON body names the path, and says the same thing.
     let (status, _, refused) =
@@ -105,4 +110,9 @@ fn a_refused_value_is_described_in_words() {
     assert_eq!(refused["expected"], "text of 1 to 80 characters", "{refused}");
     assert_eq!(refused["detail"], "at `customer`: expected text of 1 to 80 characters, found \"\"", "{refused}");
     assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("customer"), Some("body")), "{refused}");
+    // A JSON body's value is the JSON itself: text is text, a number a number.
+    assert_eq!(refused["refused"][0]["value"], "", "{refused}");
+    let (_, _, refused) =
+        serve_support::request(app.port, "POST", "/tickets.json", &json!({"customer": "Ada", "priority": 9}).to_string(), &[]).expect("the server answers");
+    assert_eq!((refused["refused"][0]["path"].as_str(), &refused["refused"][0]["value"]), (Some("priority"), &json!(9)), "{refused}");
 }
