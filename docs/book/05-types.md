@@ -575,8 +575,11 @@ rule. Today it holds wherever the interpreter builds a value, and on
 what a route or an action receives: a JSON body, a form, a query string,
 and an action's input however it is called, by an assistant included. A
 refused value there is `400` naming the field, the rule and your
-message. Until the next slices land: a native build refuses a program
-with a calc rule (use `corvid run --target interp`); a value of such a
+message. A native build runs the rule where a value is built or a field
+assigned, and a built server runs it on what a route or an action
+receives. Until the next slices land: a native build refuses a program
+that reads such a type from a tool's or a model's answer or a job's
+argument (use `corvid run --target interp`); a value of such a
 type cannot be a tool's result, a model's reply, a `T.from_json` result
 or a table row; a parameter takes a range but not a calc; and the calc
 must be declared in the same module as the type.
