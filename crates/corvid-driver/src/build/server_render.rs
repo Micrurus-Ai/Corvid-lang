@@ -338,11 +338,18 @@ struct OpsSigning {{
 }}
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {{
+async fn main() {{
+    // A refusal at start is said in plain words, never as a debug value.
+    if let Err(error) = serve().await {{
+        eprintln!("corvid: {{error}}");
+        std::process::exit(1);
+    }}
+}}
+
+async fn serve() -> std::io::Result<()> {{
     let host = std::env::var("CORVID_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
-    check_sign_in()?;
     check_tables()?;
     let listener = TcpListener::bind(format!("{{host}}:{{port}}")).await?;
     let addr = listener.local_addr()?;
@@ -1452,16 +1459,26 @@ fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: Stri
 /// sign-in context as it will for each request, with each provider's
 /// credentials from the environment, so a missing one stops the server
 /// now, by name, rather than at the first sign-in.
-fn check_sign_in() -> std::io::Result<()> {{
+fn sign_in_problems() -> Vec<String> {{
     if !SIGNS_IN {{
-        return Ok(());
+        return Vec::new();
     }}
-    let out = Command::new(HANDLER).env("CORVID_SIGN_IN_CHECK", "1").stdin(Stdio::null()).output()?;
+    let out = match Command::new(HANDLER).env("CORVID_SIGN_IN_CHECK", "1").stdin(Stdio::null()).output() {{
+        Ok(out) => out,
+        Err(error) => return vec![format!("this server cannot sign people in: its handlers did not start: {{error}}")],
+    }};
     if out.status.success() {{
-        return Ok(());
+        return Vec::new();
     }}
-    let reason = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("this server cannot sign people in: {{reason}}")))
+    let said = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = said.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    // Settings it lacks, one per line; any other reason, in its own words.
+    if lines.iter().all(|line| line.starts_with('`')) {{
+        lines.into_iter().map(str::to_string).collect()
+    }} else {{
+        let reason = said.trim().trim_start_matches("corvid: ");
+        vec![format!("this server cannot sign people in: {{reason}}")]
+    }}
 }}
 
 /// Whether every table the program declares is in its database as
@@ -2064,7 +2081,13 @@ fn decode_nibble(byte: u8) -> Option<u8> {{
     }}
 }}
 
-fn validate_runtime_config() -> std::io::Result<()> {{
+/// Every setting this server needs at start and lacks, or holds in a
+/// form it cannot read, one line each. A value is never shown: it may be
+/// a secret. The sign-in settings are asked of the runner, which knows
+/// the program's providers; a setting named twice is named once.
+fn runtime_config_problems() -> Vec<String> {{
+    let mut problems: Vec<(String, String)> = Vec::new();
+    let unset = |name: &str| std::env::var(name).map_or(true, |value| value.trim().is_empty());
     // A route that reads who is signed in reads the program's durable
     // session store and checks tokens every runner shares: neither has a
     // default.
@@ -2073,41 +2096,49 @@ fn validate_runtime_config() -> std::io::Result<()> {{
             ("CORVID_SERVE_DATA_DIR", "the directory of the session store its signed-in routes read"),
             ("CORVID_CSRF_SECRET", "the secret every request's CSRF token is checked with"),
         ] {{
-            if std::env::var(name).map_or(true, |value| value.trim().is_empty()) {{
-                return Err(invalid_config(name, &format!("must be set: {{why}}")));
+            if unset(name) {{
+                problems.push((name.to_string(), format!("`{{name}}` is not set: {{why}}")));
             }}
         }}
     }}
+    let not_valid = |name: &str, expected: &str| (name.to_string(), format!("`{{name}}` is not valid: expected {{expected}} (its value is not shown)"));
     if let Ok(port) = std::env::var("CORVID_PORT") {{
         if port.parse::<u16>().is_err() {{
-            return Err(invalid_config("CORVID_PORT", "expected integer port 0-65535"));
+            problems.push(not_valid("CORVID_PORT", "a port, 0 to 65535"));
         }}
     }}
     if let Ok(timeout) = std::env::var("CORVID_HANDLER_TIMEOUT_MS") {{
         if timeout.parse::<u64>().is_err() {{
-            return Err(invalid_config("CORVID_HANDLER_TIMEOUT_MS", "expected unsigned integer milliseconds"));
+            problems.push(not_valid("CORVID_HANDLER_TIMEOUT_MS", "a whole number of milliseconds"));
         }}
     }}
-    if let Ok(limit) = std::env::var("CORVID_MAX_REQUESTS") {{
-        match limit.parse::<u64>() {{
-            Ok(value) if value > 0 => {{}}
-            _ => return Err(invalid_config("CORVID_MAX_REQUESTS", "expected positive unsigned integer")),
+    for name in ["CORVID_MAX_REQUESTS", "CORVID_RATE_LIMIT_REQUESTS"] {{
+        if let Ok(limit) = std::env::var(name) {{
+            if !matches!(limit.parse::<u64>(), Ok(value) if value > 0) {{
+                problems.push(not_valid(name, "a whole number above 0"));
+            }}
         }}
     }}
-    if let Ok(limit) = std::env::var("CORVID_RATE_LIMIT_REQUESTS") {{
-        match limit.parse::<u64>() {{
-            Ok(value) if value > 0 => {{}}
-            _ => return Err(invalid_config("CORVID_RATE_LIMIT_REQUESTS", "expected positive unsigned integer")),
+    for line in sign_in_problems() {{
+        // The runner names a setting as `` `NAME` is not set: ... ``.
+        let name = line.strip_prefix('`').and_then(|rest| rest.split_once('`')).map(|(name, _)| name.to_string()).unwrap_or_default();
+        if name.is_empty() || !problems.iter().any(|(named, _)| *named == name) {{
+            problems.push((name, line));
         }}
     }}
-    Ok(())
+    problems.into_iter().map(|(_, line)| line).collect()
 }}
 
-fn invalid_config(name: &str, reason: &str) -> std::io::Error {{
-    std::io::Error::new(
+/// Refuse to start, naming every problem at once, in plain words.
+fn validate_runtime_config() -> std::io::Result<()> {{
+    let problems = runtime_config_problems();
+    if problems.is_empty() {{
+        return Ok(());
+    }}
+    Err(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
-        format!("backend config {{name}} invalid: {{reason}} (value redacted)"),
-    )
+        format!("this server cannot start until these settings are fixed:\n  {{}}", problems.join("\n  ")),
+    ))
 }}
 
 fn request_id() -> String {{
