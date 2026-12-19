@@ -29,6 +29,8 @@ mod declared_aggregate;
 mod dialect;
 mod embedding_record;
 mod live;
+mod live_watch;
+pub use live_watch::{watched_tables, Watched};
 mod test_databases;
 mod live_order;
 pub mod exact_columns;

@@ -4,7 +4,8 @@ use super::shared::{QueryKey, SharedQueries, Step};
 use super::{Failure, Subscription};
 use crate::serve_cmd::ReplyEncoding;
 use corvid_driver::{run_agent_reading_written_rows, run_ir_with_runtime, Runtime, Value, WrittenKeys};
-use corvid_ir::{for_each_expr, IrAgent, IrExprKind, IrFile, IrRoute, IrStmt, IrTable, IrTableFilter, IrType};
+use corvid_ir::{for_each_expr, live_query, read_tables, IrAgent, IrExprKind, IrFile, IrRoute, IrTable, IrType, LiveQuery};
+use corvid_runtime::tables::{watched_tables, Watched};
 use corvid_runtime::tables::{
     column_kind, live_changes, merge_rechecked, ColumnKind, LiveChange, LiveChangeKind,
     LiveMessage, LiveRow, OrderColumn, RowOrder, TableCommit, TableEngine, WrittenRows,
@@ -16,36 +17,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use futures::StreamExt;
 use std::{collections::HashSet, sync::Arc};
 use tokio::sync::broadcast::{error::RecvError, Receiver};
-
-/// A live declaration's query: its table, and its `order_by` column and
-/// direction.
-struct LiveQuery<'a> {
-    table: &'a IrTable,
-    order: Option<&'a str>,
-    descending: bool,
-}
-
-fn live_query(route: &IrRoute) -> Option<LiveQuery<'_>> {
-    let [IrStmt::Return {
-        value: Some(expr), ..
-    }] = route.body.stmts.as_slice()
-    else {
-        return None;
-    };
-    match &expr.kind {
-        IrExprKind::TableQuery {
-            table,
-            order,
-            descending,
-            ..
-        } => Some(LiveQuery {
-            table,
-            order: order.as_deref(),
-            descending: *descending,
-        }),
-        _ => None,
-    }
-}
 
 fn query_table(route: &IrRoute) -> Option<&IrTable> {
     live_query(route).map(|query| query.table)
@@ -151,79 +122,6 @@ fn change_frame(change: LiveChange) -> Result<Delivery, Failure> {
         LiveChangeKind::Removed => Change::Removed { row },
     };
     Ok(Delivery::Change { change })
-}
-
-/// The tables a live query reads (J5): the one it delivers, whose written
-/// rows can be re-checked alone, and any its condition reads through a
-/// list or an inner query, a write to which can change which rows match
-/// without writing them.
-#[derive(Debug, Clone)]
-struct Watched {
-    database: String,
-    table: String,
-    others: Vec<(String, String)>,
-}
-
-impl Watched {
-    fn reads(database: &str, table: &str, c: &TableCommit) -> bool {
-        c.database == database && (c.tables.is_empty() || c.tables.contains(table))
-    }
-
-    fn relevant(&self, c: &TableCommit) -> bool {
-        Self::reads(&self.database, &self.table, c) || self.others.iter().any(|(d, t)| Self::reads(d, t, c))
-    }
-
-    fn touches_others(&self, c: &TableCommit) -> bool {
-        self.others.iter().any(|(d, t)| Self::reads(d, t, c))
-    }
-}
-
-/// Every table the handler reads through a query: the delivered one, any
-/// a list in its condition queries, and each inner `keys()` query's (J5).
-fn read_tables(ir: &IrFile, handler: &str) -> Vec<IrTable> {
-    fn inner_tables(filter: &IrTableFilter, out: &mut Vec<IrTable>) {
-        match filter {
-            IrTableFilter::And(left, right) | IrTableFilter::Or(left, right) => {
-                inner_tables(left, out);
-                inner_tables(right, out);
-            }
-            IrTableFilter::Not(inner) => inner_tables(inner, out),
-            IrTableFilter::InQuery { inner, .. } => {
-                out.push(inner.table.clone());
-                if let Some(filter) = &inner.filter {
-                    inner_tables(filter, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut tables = Vec::new();
-    for_each_expr(ir, &mut |owner, expr| {
-        if owner != handler {
-            return;
-        }
-        if let IrExprKind::TableQuery { table, filter, .. } = &expr.kind {
-            tables.push(table.clone());
-            if let Some(filter) = filter {
-                inner_tables(filter, &mut tables);
-            }
-        }
-    });
-    tables
-}
-
-/// What a live query watches: its delivered table, and every other table
-/// [`read_tables`] finds.
-fn watched_tables(ir: &IrFile, handler: &str, delivered: &IrTable) -> Watched {
-    let own = (delivered.database.name.clone(), delivered.name.clone());
-    let mut others: Vec<(String, String)> = read_tables(ir, handler)
-        .into_iter()
-        .map(|table| (table.database.name, table.name))
-        .filter(|other| *other != own)
-        .collect();
-    others.sort();
-    others.dedup();
-    Watched { database: own.0, table: own.1, others }
 }
 
 /// Wait for a relevant commit. Lag requires a full replacement snapshot,
