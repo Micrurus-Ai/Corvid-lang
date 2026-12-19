@@ -161,12 +161,12 @@ pub(crate) struct Rules<'a> {
     pub(crate) runtime: Option<&'a corvid_runtime::Runtime>,
 }
 
-/// The refusal body for a value a calc rule refuses in what was `sent`,
-/// under the code that has when only such rules refuse
-/// ([`error_code`]): the field, the rule and its message for people. A
-/// rule that could not be run is said under the same code. A route's body, form and
-/// query and an action's input are all answered from here, so a refused
-/// value reads the same wherever it arrived.
+/// The refusal body for a value a calc rule refuses in what was `sent`:
+/// the field, the rule and its message for people, under the code an
+/// input sent that way has when only such rules refuse ([`error_code`]).
+/// A rule that could not be run is said under the same code. A route's
+/// body, form and query and an action's input are all answered from
+/// here, so a refused value reads the same wherever it arrived.
 ///
 /// The detail is what was refused, without the error's place in the
 /// source: a value from a request has none, and "[0..0]" in front of the
