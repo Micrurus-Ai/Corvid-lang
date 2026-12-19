@@ -996,6 +996,13 @@ pub enum IrStmt {
         var_name: String,
         iter: IrExpr,
         body: IrBlock,
+        /// The list `iter` names is a copy made for this loop alone, so
+        /// the loop walks it as it is and takes no snapshot of its own.
+        /// Set only on a loop the compiler writes for a list method
+        /// (`list_transform_loop`), which writes its answers into that
+        /// copy; every `for` a program writes has it `false`, and walks a
+        /// snapshot.
+        walks_its_own_copy: bool,
         span: Span,
     },
 

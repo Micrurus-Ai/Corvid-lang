@@ -52,3 +52,13 @@ The slice is kept only if the measurement shows it: the program of the [dev-log]
 
 - Linux and x86-64 are not measured in slice 1.
 - `map` to another element type keeps building a new list.
+
+## What was built (2026-12-19)
+
+Slice 1's `map` was built by a smaller route than the design above, after reading the ownership passes it would touch.
+
+Naming the `for`'s snapshot makes the `for` define a second local, which every ownership pass (liveness, loop-carried values, scope reduction, pair elimination and the rest) would have to learn. Instead the loop makes the copy itself, as an ordinary local, with `list.slice(0, list.length())`, which is the same work as the snapshot (one allocation, the slots copied, one reference per item). The `for` then walks that local, and one flag on `IrStmt::For`, `walks_its_own_copy`, tells `lower_for` the list is already the loop's alone, so it takes no snapshot. The body writes `result[index] = f(item)`, which native code stores in place, and returns the copy. Every pass sees a `let`, a `for` over a local, and an index assignment, forms it already handles; only `lower_for` reads the flag. One field on the `for`, as the design said, but holding a fact and not a local.
+
+A program's `for` always has the flag `false`. The interpreter never sees these loops.
+
+Measured: [dev-log](../../dev-log/2026-12-19-a-list-map-writes-into-its-own-copy.md). The in-place `map` alone brings the loop level with the helpers. `filter` is next, the same way, with `corvid_list_truncate` to cut the copy to what it kept.

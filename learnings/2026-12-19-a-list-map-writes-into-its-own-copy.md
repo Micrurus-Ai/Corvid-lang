@@ -1,0 +1,3 @@
+# A list `map` in a built program writes into one copy
+
+In a built program, `list.map(f)` whose answers have the list's own element type (text to text, a record to the same record type, a number to a number) now makes one copy of the list and writes each answer over its item in that copy. It no longer grows a second list. The list you map, and any other name for it, keep their items, as before and as on the interpreter. A program of `map`, `filter` and `fold` over 100,000 numbers ran as fast through this loop as through the runtime's own integer helpers (ten runs each, one Apple M3). Lists of numbers still use those helpers for now.
