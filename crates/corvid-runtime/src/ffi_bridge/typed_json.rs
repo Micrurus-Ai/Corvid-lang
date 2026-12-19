@@ -333,6 +333,22 @@ pub(crate) unsafe fn plan_declared(plan: *const u8, plan_len: i64) -> (Vec<corvi
     (fields, plan.root.display_name())
 }
 
+/// The name the program gives the record the plan reads (`Order`): what a
+/// calc rule's refusal names its field by (`Order.sku`), as `corvid serve`
+/// names it. `None` when the plan does not read a record.
+///
+/// # Safety
+/// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn plan_record_name(plan: *const u8, plan_len: i64) -> Option<String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let id = match &plan.root {
+        corvid_types::Type::Struct(id) => *id,
+        corvid_types::Type::ImportedStruct(record) => record.def_id,
+        _ => return None,
+    };
+    plan.types.iter().find(|ty| ty.id == id).map(|ty| ty.name.clone())
+}
+
 /// A model's reply to a native prompt, read as the plan's root type with
 /// the public mapping, as the interpreter's prompt reads it
 /// (`corvid_public_json::model_reply`, then the decoder ignoring

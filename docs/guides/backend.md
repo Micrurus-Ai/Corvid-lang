@@ -207,12 +207,23 @@ names every refused value, each in one shape, whichever rule refused it:
 This answers `{"lines": [{"quantity": "two", "sku": ""}]}` sent to a
 route whose `Line` has `quantity: Int` and `sku: String where
 len_between(1, 12)`. Inside a list, the first item with a refused value
-is the last one read. A value of the wrong kind is reported before any
-`calc` rule runs, so a body with both is told about the wrong kind
-first. The keys outside
-the list (`path`, `expected` and `found` for a value of the wrong kind;
-`field`, `rule` and `message` for a `calc` rule) describe the first
-refusal, as they did before the list was added, and stay.
+is the last one read. The list is in the order the values are read,
+whichever kind of rule refused each.
+
+The keys outside the list describe its first entry, as they did before
+the list was added, and stay. Which keys they are depends on what
+refused that first value:
+
+| The first value was refused by | Keys outside the list |
+| --- | --- |
+| its type or a built-in rule | `detail`, `path`, `expected` and `found`; an action with several inputs adds `parameter` |
+| a `calc` rule of your own | `detail`, `field` (`Order.sku`), `rule`, and `message` when the rule has `else "..."` |
+
+A form or a query has `detail` alone for a value its type refused. An
+answer never mixes the two rows: when a `calc` rule refused the first
+value and a later value is of the wrong kind, there is no `path`,
+`expected` or `found` outside the list, because they would describe the
+later value. Every refused value's `path` and `found` are in the list.
 
 Route types do not need to be `public` to appear in the published
 schema. The [JSON reference](../reference/stdlib/json.md#public-json-mapping)
@@ -222,17 +233,24 @@ defines the complete mapping.
 
 ```sh
 corvid build src/main.cor --target=server
-cd target/server
-cargo run --release
+./target/server/main_server
 ```
 
-The rendered server listens on `0.0.0.0:8080` by default;
-override with `PORT=9090 cargo run`.
+The build prints `built: src/main.cor -> target/server/main_server`
+(`main_server.exe` on Windows) and that file is the server: run it,
+there is no second build step. Building it needs Rust, and
+`corvid build --target=server` says so, with the line that installs
+it, when Rust is missing; running the built server does not.
 
-The output tree (cargo-rendered axum project) lives under
-`target/server/`. Each reference app under `examples/backend/`
-ships its own pre-rendered server tree so operators can inspect
-the shape before running `corvid build` themselves.
+The server listens on `127.0.0.1:8080` by default. Set `CORVID_HOST`
+and `CORVID_PORT` to change that: `CORVID_HOST=0.0.0.0 CORVID_PORT=9090
+./target/server/main_server` listens on every interface, port 9090.
+The [CLI reference](../reference/cli.md#built-servers) lists what a
+built server answers and the settings it needs at start.
+
+The Rust project the build writes and compiles also lives under
+`target/server/` (`Cargo.toml` and `src/main.rs`), so you can read
+what the server is made of.
 
 ## Operational concerns
 

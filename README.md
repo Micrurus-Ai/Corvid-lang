@@ -193,7 +193,7 @@ The installer downloads a prebuilt `corvid` for your system into `~/.corvid/`, a
 | macOS | `xcode-select --install` |
 | Linux | `sudo apt install build-essential` on Debian or Ubuntu, `sudo dnf install gcc` on Fedora |
 
-Without one, `corvid run` uses the interpreter and says so, and `corvid doctor` tells you whether one was found. Rust is not needed. Corvid will bring its own linker so that this step goes away.
+Without one, `corvid run` uses the interpreter and says so, and `corvid doctor` tells you whether one was found. Rust is not needed, except to build a server with `corvid build --target server`, which says so and gives the install line. Corvid will bring its own linker so that this step goes away.
 
 To build Corvid itself from a checkout: `cargo install --path crates/corvid-cli`, then `corvid doctor`.
 
