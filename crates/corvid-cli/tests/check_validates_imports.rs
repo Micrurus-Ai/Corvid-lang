@@ -10,6 +10,9 @@
 //! single import does not resolve. `corvid check` must reject it
 //! with a "could not be found" diagnostic and a non-zero exit code.
 
+mod both_targets;
+
+use both_targets::assert_both_targets_without_leaks;
 use std::process::Command;
 use tempfile::tempdir;
 
@@ -203,23 +206,6 @@ agent main() -> Bool:
 "#).unwrap();
 
     assert_both_targets_without_leaks(&main);
-}
-
-fn assert_both_targets_without_leaks(main: &std::path::Path) {
-    for target in ["interp", "native"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .args(["run", "--target", target]).arg(&main)
-            .env("CORVID_DEBUG_ALLOC", "1").output().unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{target}: {stderr}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "true");
-        if target == "native" {
-            let count = |label: &str| stderr.lines().find_map(|line| line.strip_prefix(label))
-                .unwrap().parse::<usize>().unwrap();
-            assert!(count("ALLOCS=") > 0);
-            assert_eq!(count("ALLOCS="), count("RELEASES="), "{stderr}");
-        }
-    }
 }
 
 #[test]
