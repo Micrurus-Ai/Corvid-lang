@@ -568,6 +568,11 @@ pub struct RuleFuncs {
     pub call_leave: FuncId,
     /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after)`.
     pub refused: FuncId,
+    /// `corvid_register_rules(table, count)`: the program's rule entries.
+    pub register: FuncId,
+    /// The table of `(definition, entry)` pairs and its length, when the
+    /// program has a rule (`rule_entries`).
+    pub entries: Option<(cranelift_module::DataId, i64)>,
     /// `CORVID_ACTIVE_RULES`: nonzero while any rule runs.
     pub active: cranelift_module::DataId,
     /// Every function a rule can reach.

@@ -814,7 +814,10 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
     let Some(fields) = &entry.query else {
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
-    unsafe { text_record(fields, &request.query, "query", "invalid_query", plan, plan_len, typeinfos) }
+    // Decoded with its calc rules left to the runner, which runs them next.
+    let query = corvid_public_json::leaving_calc_rules_to_the_caller(|| unsafe { text_record(fields, &request.query, "query", "invalid_query", plan, plan_len, typeinfos) });
+    unsafe { super::decoded_rules::hold_route_value(query, plan, plan_len, typeinfos, "invalid_query") };
+    query
 }
 
 /// The request's `body`, read from standard input and decoded through its
@@ -836,15 +839,20 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     if let Some(fields) = &entry.form {
         let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
         let given = form_pairs(text, "invalid_form");
-        return unsafe { text_record(fields, &given, "form", "invalid_form", plan, plan_len, typeinfos) };
+        let form = corvid_public_json::leaving_calc_rules_to_the_caller(|| unsafe { text_record(fields, &given, "form", "invalid_form", plan, plan_len, typeinfos) });
+        unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, "invalid_form") };
+        return form;
     }
     let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
-    match unsafe { super::typed_json::native_value_from_json_every_refusal(&json, plan, plan_len, typeinfos) } {
+    let decoded = corvid_public_json::leaving_calc_rules_to_the_caller(|| unsafe { super::typed_json::native_value_from_json_every_refusal(&json, plan, plan_len, typeinfos) });
+    let body = match decoded {
         Ok(bits) => bits,
         // `corvid serve`'s answer to a body not of its type, from the one
         // function both servers call: the first refusal and every one.
         Err(error) => answer_refused(&corvid_public_json::action_input_refusals::invalid_body(&error)),
-    }
+    };
+    unsafe { super::decoded_rules::hold_route_value(body, plan, plan_len, typeinfos, "invalid_body") };
+    body
 }
 
 /// The handler's answer, printed for the server: its public JSON, encoded

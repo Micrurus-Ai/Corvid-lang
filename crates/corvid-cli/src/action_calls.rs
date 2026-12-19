@@ -164,19 +164,9 @@ pub(crate) struct Rules<'a> {
 /// listed in (docs/proposals/one-answer-for-every-refused-value.md), so a
 /// caller reads one shape whichever rule refused a value.
 pub(crate) fn rule_refusal(error: &str, refused: &corvid_vm::RulesRefused) -> serde_json::Value {
-    let first = &refused.first;
-    let mut body = serde_json::json!({ "error": error, "detail": first.kind.to_string() });
-    if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &first.kind {
-        body["field"] = serde_json::json!(slot);
-        body["rule"] = serde_json::json!(rule);
-        if let Some(message) = message {
-            body["message"] = serde_json::json!(message);
-        }
-    }
-    if !refused.every.is_empty() {
-        body["refused"] = refused.refused_json();
-    }
-    body
+    use corvid_public_json::calc_rule_answers::{rules_not_checked, rules_refused};
+    let every: Vec<_> = refused.every.iter().filter_map(corvid_vm::RuleRefusal::refused_by_rule).collect();
+    rules_refused(error, &every).unwrap_or_else(|| rules_not_checked(error, &refused.first.kind.to_string()))
 }
 
 fn json_input(

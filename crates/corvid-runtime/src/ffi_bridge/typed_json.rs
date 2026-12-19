@@ -156,6 +156,48 @@ pub(crate) unsafe fn native_value_to_shown_json(value: i64, plan: *const u8, pla
     corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
 }
 
+/// One field a calc rule holds inside a decoded native value: where it
+/// sits, the field and its declaring type, the rule, and its value's bits
+/// as the record holds them.
+pub(crate) struct RuledField<'a> {
+    pub path: &'a str,
+    pub owner: &'a str,
+    pub field: &'a corvid_ir::IrField,
+    pub rule: &'a corvid_ast::CalcRule,
+    pub bits: i64,
+}
+
+/// Call `visit` on each calc-refined field inside `value`, a live value of
+/// the plan's root type placed under `root`, outermost first, by the walk
+/// every engine shares (`corvid_public_json::for_each_calc_field`). `visit`
+/// is handed the field and a way to show its value as a person reads it,
+/// a `Secret` redacted; it answers whether to go on.
+///
+/// # Safety
+/// `value` must be a live value of the plan's root type; `plan`,
+/// `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn each_calc_field(
+    value: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    root: &str,
+    visit: &mut dyn FnMut(RuledField<'_>, &dyn Fn() -> String) -> Result<bool, String>,
+) -> Result<(), String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::for_each_calc_field(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader, root, &mut |found| {
+        let shown = || {
+            let mut shown = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None });
+            corvid_public_json::encode(found.value, &found.field.ty, &types_by_id, &mut shown)
+                .map(|json| json.to_string())
+                .unwrap_or_else(|reason| format!("<a value that cannot be shown: {reason}>"))
+        };
+        visit(RuledField { path: found.path, owner: found.owner, field: found.field, rule: found.rule, bits: found.value.bits }, &shown)
+    })
+}
+
 /// A reader for a sentence a person reads: every value as [`NativeValues`]
 /// reads it, except a `Secret`, which is the redaction marker and is never
 /// opened, so no path from a secret's text reaches what it writes.

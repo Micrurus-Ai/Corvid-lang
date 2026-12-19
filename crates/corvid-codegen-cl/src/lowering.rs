@@ -54,6 +54,7 @@ pub(crate) use entry::check_entry_boundary;
 mod public_json;
 mod runtime_call;
 mod rule_rounds;
+mod rule_entries;
 mod table_call;
 mod parallel;
 pub(crate) mod job_runner;
@@ -380,6 +381,9 @@ pub(crate) fn lower_file(
     }
 
     streaming::define_streaming_entries(module, ir, &func_ids_by_def, &runtime)?;
+    // The program's rules, for the runtime's decoder to run on what it
+    // decodes (`rule_entries`).
+    rule_entries::define_rule_entries(module, ir, &mut runtime)?;
 
     // A library installs its declarations through one exported function,
     // which its runtime calls before it starts and each wrapper calls too

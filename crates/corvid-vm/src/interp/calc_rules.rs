@@ -40,7 +40,7 @@ impl<'ir> Interpreter<'ir> {
         let calc = rule
             .def_id
             .and_then(|id| self.agents_by_id.get(&DefId(id)).copied())
-            .ok_or_else(|| problem("is not in the compiled program".into()))?;
+            .ok_or_else(|| InterpError::new(InterpErrorKind::Other(corvid_ast::calc_rule_not_compiled(&slot, &rule.name)), span))?;
 
         let mut sub = Interpreter::new(self.ir, self.runtime);
         sub.mock_tools = self.mock_tools.clone();
@@ -115,11 +115,23 @@ impl RuleRefusal {
     /// (docs/proposals/one-answer-for-every-refused-value.md). `message`
     /// is the author's own words when the rule has `else "..."`.
     pub fn entry(&self) -> serde_json::Value {
-        let InterpErrorKind::RuleRefused { rule, message, value, .. } = &self.error.kind else {
-            return serde_json::json!({ "path": self.path, "message": self.error.kind.to_string(), "found": "", "rule": "" });
-        };
-        let message = message.clone().unwrap_or_else(|| format!("must satisfy `{rule}`"));
-        serde_json::json!({ "path": self.path, "message": message, "found": value, "rule": rule })
+        match self.refused_by_rule() {
+            Some(refused) => refused.entry(),
+            None => serde_json::json!({ "path": self.path, "message": self.error.kind.to_string(), "found": "", "rule": "" }),
+        }
+    }
+
+    /// This refusal in the shape every engine reports one in, when it is a
+    /// rule's refusal.
+    pub fn refused_by_rule(&self) -> Option<corvid_public_json::calc_rule_answers::RefusedByRule> {
+        let InterpErrorKind::RuleRefused { slot, rule, message, value } = &self.error.kind else { return None };
+        Some(corvid_public_json::calc_rule_answers::RefusedByRule {
+            path: self.path.clone(),
+            slot: slot.clone(),
+            rule: rule.clone(),
+            message: message.clone(),
+            found: value.clone(),
+        })
     }
 }
 
@@ -289,6 +301,9 @@ impl<'ir> Interpreter<'ir> {
                 Value::Struct(record) => {
                     let declared = self.types_by_id.get(&record.type_id()).copied().ok_or_else(|| unknown(record.type_name()))?;
                     for field in &declared.fields {
+                        if refused.len() >= MOST_REFUSED {
+                            break;
+                        }
                         let Some(inner) = record.get_field(&field.name) else { continue };
                         push_path_key(path, field.key());
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
@@ -305,6 +320,9 @@ impl<'ir> Interpreter<'ir> {
                     push_path_key(path, "fields");
                     let fields_mark = path.len();
                     for (position, (field, inner)) in shape.fields.iter().zip(variant.fields_cloned()).enumerate() {
+                        if refused.len() >= MOST_REFUSED {
+                            break;
+                        }
                         path.push_str(&format!("[{position}]"));
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
                             let held = self.hold_field(&shape.name, field, &inner, span).await;

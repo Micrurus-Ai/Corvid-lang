@@ -475,6 +475,8 @@ pub(super) fn emit_runtime_start(
         let register_ref = module.declare_func_in_func(runtime.register_connectors, builder.func);
         builder.ins().call(register_ref, &[text]);
     }
+    // The program's rules, which its decoder runs on what it decodes.
+    super::rule_entries::emit_register_rules(builder, module, runtime);
     if uses_runtime {
         // The tables the program reaches, before the runtime is built.
         if let Some(tables) = &runtime.tables.declaration {
