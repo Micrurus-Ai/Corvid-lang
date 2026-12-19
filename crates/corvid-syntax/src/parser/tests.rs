@@ -3533,6 +3533,35 @@ traces: none
         assert_eq!(agent.body.stmts.len(), 2);
     }
 
+    /// A word that starts a statement, used as a local's name (`if = 3`),
+    /// is told it is reserved like any other reserved word, not handed to
+    /// that statement's parser: one error at the name, and the binding is
+    /// read, so the lines after it are read too.
+    #[test]
+    fn a_word_that_starts_a_statement_as_a_locals_name_is_told_it_is_reserved() {
+        for word in ["if", "for", "while", "approve", "return", "yield", "break", "continue", "pass"] {
+            for binding in [format!("{word} = 3"), format!("{word}: Int = 3")] {
+                let src = format!("agent main() -> Int:\n    {binding}\n    return 2\n");
+                let tokens = lex(&src).expect("lex failed");
+                let (file, errors) = parse_file(&tokens);
+                assert_eq!(errors.len(), 1, "`{binding}`: {errors:#?}");
+                assert_eq!(errors[0].kind, ParseErrorKind::ReservedWordAsName { word }, "`{binding}`");
+                let Some(Decl::Agent(agent)) = file.decls.first() else { panic!("the agent is declared") };
+                assert!(matches!(&agent.body.stmts[0], Stmt::Let { name, .. } if name.name == word), "`{binding}`: {:#?}", agent.body.stmts[0]);
+                assert_eq!(agent.body.stmts.len(), 2, "`{binding}`");
+            }
+        }
+    }
+
+    /// A statement that starts with its own word is still that statement.
+    #[test]
+    fn a_statement_word_followed_by_its_statement_is_not_read_as_a_name() {
+        let src = "agent main(ready: Bool) -> Int:\n    if ready:\n        pass\n    for n in [1]:\n        continue\n    while ready:\n        break\n    return 2\n";
+        let tokens = lex(src).expect("lex failed");
+        let (_, errors) = parse_file(&tokens);
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
     /// A keyword where a name goes that is followed by another word is not
     /// read as a name: the line is some other mistake, and reading on
     /// would report it twice. It is still said in the same words.
