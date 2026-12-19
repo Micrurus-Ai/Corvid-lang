@@ -1652,46 +1652,6 @@ server board:
 /// requires a signed-in caller, and a program with both a live route and
 /// an action, are refused by name until their slices ship
 /// (`docs/proposals/live-routes-in-a-built-server.md`).
-#[test]
-fn a_built_server_refuses_the_live_routes_it_cannot_serve_yet() {
-    let source = r#"
-identity users:
-    provider google
-    provisioning:
-        first_login: open
-        tenant: fixed("public")
-    roles:
-        board_member: "board.view"
-
-database boards:
-    engine: sqlite
-    location: "boards.sqlite"
-
-table Card:
-    key card: Int
-    board: String
-
-action ping() -> String requires anyone:
-    return "pong"
-
-traces: none
-
-server boards_app:
-    live "/boards/{board}/cards" -> Card requires anyone:
-        return Card.where(c -> c.board == path.board)
-    live "/boards/{board}/mine" -> Card requires permission("board.view"):
-        return Card.where(c -> c.board == path.board)
-"#;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = write_program(dir.path(), source);
-    let out = build_server(dir.path(), &path);
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success(), "the build should refuse: {said}");
-    assert!(!said.contains("route `GET /boards/{board}/cards`"), "a live route that lets anyone watch is served: {said}");
-    assert!(!said.contains("route `GET /boards/{board}/mine`"), "a live route that requires a signed-in caller is served: {said}");
-    assert!(said.contains("a program with both a `live` route and an action runs under `corvid serve` only for now"), "{said}");
-}
-
 const PATIENCE: &str = r#"identity users:
     provider google
     provisioning:

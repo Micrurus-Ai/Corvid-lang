@@ -200,12 +200,6 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
     if !ir.actions.is_empty() && ir.servers.iter().any(|server| server.retries_answered_ms.is_some()) {
         refused.push("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now".into());
     }
-    // A browser's live socket offers action calls (`corvid.live.v2`) to a
-    // program with actions, which a built server does not carry yet.
-    let live = ir.servers.iter().flat_map(|server| &server.routes).any(|route| route.response_kind == RouteResponseKind::Live);
-    if live && !ir.actions.is_empty() {
-        refused.push("a program with both a `live` route and an action runs under `corvid serve` only for now: its live socket offers the actions to the page".into());
-    }
     if refused.is_empty() {
         Ok(routes)
     } else {

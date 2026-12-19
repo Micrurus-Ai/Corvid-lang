@@ -32,7 +32,7 @@ impl LiveSocket {
 /// The generated module, appended to the server's source.
 pub(super) fn render_module(live: &LiveSocket) -> String {
     use corvid_runtime::{ffi_bridge, live_socket};
-    let (status, code, detail) = live_socket::UNKNOWN_ACTION;
+    let refusal = |(status, code, detail): (u16, &str, &str)| format!("({status}, {code:?}, {detail:?})");
     let list = |entries: &[usize]| entries.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
     let filled = [
         ("__PATH__", format!("{:?}", live_socket::PATH)),
@@ -50,7 +50,15 @@ pub(super) fn render_module(live: &LiveSocket) -> String {
         ("__SESSION_LINE__", format!("{:?}", ffi_bridge::SESSION_LINE)),
         ("__COMMITTED_LINE__", format!("{:?}", ffi_bridge::COMMITTED_LINE)),
         ("__REPORT_COMMITS_ENV__", format!("{:?}", ffi_bridge::REPORT_COMMITS_ENV)),
-        ("__UNKNOWN_ACTION__", format!("({status}, {code:?}, {detail:?})")),
+        ("__UNKNOWN_ACTION__", refusal(live_socket::UNKNOWN_ACTION)),
+        ("__TOO_MANY_CALLS__", refusal(live_socket::TOO_MANY_CALLS)),
+        ("__STREAMING_ACTION__", refusal(live_socket::STREAMING_ACTION)),
+        ("__INPUT_TOO_LARGE__", refusal(live_socket::INPUT_TOO_LARGE)),
+        ("__CSRF_INVALID__", refusal(live_socket::CSRF_INVALID)),
+        ("__MOST_CALLS_IN_FLIGHT__", live_socket::MOST_CALLS_IN_FLIGHT.to_string()),
+        ("__MOST_INPUT_BYTES__", live_socket::MOST_INPUT_BYTES.to_string()),
+        ("__FORM_ERROR_ENV__", format!("{:?}", ffi_bridge::FORM_ERROR_ENV)),
+        ("__RUN_HEADER__", format!("{:?}", "corvid-run")),
         ("__ENTRIES__", list(&live.entries)),
         ("__SIGNED_IN__", list(&live.signed_in)),
     ];

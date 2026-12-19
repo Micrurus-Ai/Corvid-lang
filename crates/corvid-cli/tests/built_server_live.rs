@@ -65,6 +65,11 @@ server boards_app:
             Some(row) -> saved(Card.save(Card { board: body.board, ..row }))
             None -> "missing"
 
+action place(card: Int, board: String) -> Result<String, String> requires permission("board.view"):
+    return match Card.insert(Card(card, board)):
+        Ok(row) -> Ok("placed")
+        Err(_) -> Err("That card is already on a board.")
+
 fn saved(result: Result<Card, Conflict<Card>>) -> String:
     return match result:
         Ok(row) -> "moved"
@@ -205,7 +210,9 @@ fn send(socket: &mut Socket, text: &str) {
 /// frame the signed-in pages receive, and the code the socket whose
 /// session ended was closed with.
 fn session(dir: &Path, port: u16) -> (Vec<u16>, Vec<String>, u16) {
-    let cookie = cookie_of(&serve_support::seed_actor(&dir.join("state"), "ana", "board_member"));
+    let ana = serve_support::seed_actor(&dir.join("state"), "ana", "board_member");
+    let cookie = cookie_of(&ana);
+    let token = ana.iter().find(|(name, _)| name.eq_ignore_ascii_case("x-csrf-token")).map(|(_, value)| value.clone()).expect("a CSRF token");
     let own = format!("http://127.0.0.1:{port}");
     let refused = vec![
         open(port, Some(&cookie), "https://other.example", "corvid.live.v1").err().expect("another origin is refused"),
@@ -252,6 +259,26 @@ fn session(dir: &Path, port: u16) -> (Vec<u16>, Vec<String>, u16) {
     frames.push(frame(&mut theirs));
     assert_eq!(post(port, "/cards", r#"{"card":8,"board":"cy"}"#), "\"added\"");
     frames.push(frame(&mut theirs));
+    // A page that opens the socket for actions calls them over it: the
+    // answer comes back as the action's HTTP endpoint gives it, and the
+    // change it commits reaches the page's subscription. A reply and a
+    // change may come in either order, so each pair is kept sorted.
+    let mut calling = open(port, Some(&cookie), &own, "corvid.live.v2").expect("a signed-in page opens the socket for actions");
+    send(&mut calling, r#"{"type":"subscribe","id":"seven","path":"/boards/b3/cards"}"#);
+    frames.push(frame(&mut calling));
+    send(&mut calling, &format!(r#"{{"type":"call","call":1,"action":"place","input":{{"json":{{"card":20,"board":"b3"}}}},"csrf":"{token}"}}"#));
+    let mut pair = vec![frame(&mut calling), frame(&mut calling)];
+    pair.sort();
+    frames.extend(pair);
+    // An action that returns its declared error, called with a form, says
+    // what a page shows.
+    send(&mut calling, &format!(r#"{{"type":"call","call":2,"action":"place","input":{{"form":"card=20&board=b3"}},"csrf":"{token}"}}"#));
+    frames.push(frame(&mut calling));
+    send(&mut calling, r#"{"type":"call","call":3,"action":"nowhere","input":{"json":{}}}"#);
+    frames.push(frame(&mut calling));
+    // A call without its CSRF token is refused as the endpoint refuses it.
+    send(&mut calling, r#"{"type":"call","call":4,"action":"place","input":{"json":{"card":21,"board":"b3"}}}"#);
+    frames.push(frame(&mut calling));
     // A socket whose session ends is closed, before any frame of cy's
     // card could reach it.
     serve_support::revoke_sessions(&dir.join("state"), "ana");
@@ -283,6 +310,12 @@ fn a_built_server_serves_a_live_route_as_corvid_serve_does() {
     assert!(served.1[10].contains("\"board\":\"ana\""), "{:?}", served.1);
     assert!(served.1[11].contains("\"rows\":[]"), "cy does not see ana's card: {:?}", served.1);
     assert!(served.1[12].contains("\"board\":\"cy\""), "{:?}", served.1);
+    assert!(served.1[13].contains("\"id\":\"seven\"") && served.1[13].contains("snapshot"), "{:?}", served.1);
+    assert!(served.1[14..16].iter().any(|frame| frame.contains("\"type\":\"action_result\"") && frame.contains("\"status\":200")), "{:?}", served.1);
+    assert!(served.1[14..16].iter().any(|frame| frame.contains("\"id\":\"seven\"") && frame.contains("\"kind\":\"added\"")), "{:?}", served.1);
+    assert!(served.1[16].contains("\"form_error\":\"That card is already on a board.\""), "{:?}", served.1);
+    assert!(served.1[17].contains("unknown_action"), "{:?}", served.1);
+    assert!(served.1[18].contains("\"call\":4") && served.1[18].contains("\"status\":403"), "{:?}", served.1);
     assert_eq!(served.2, 1008, "corvid serve closes a socket whose session ended");
     assert_eq!(built.2, served.2, "the built server closes it as corvid serve does");
 }

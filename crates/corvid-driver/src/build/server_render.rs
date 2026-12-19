@@ -58,6 +58,8 @@ mod package_name_tests {
 pub(super) fn render_server_cargo_toml(package: &str, live: bool) -> String {
     // A program with a `live` route serves its socket with axum's `ws`.
     let axum = if live { r#"{ version = "0.7", features = ["ws"] }"# } else { r#""0.7""# };
+    // The live socket runs a page's action calls side by side.
+    let futures = if live { "futures = \"0.3\"\n" } else { "" };
     format!(
         r#"[package]
 name = "{package}"
@@ -78,7 +80,7 @@ base64 = "0.22"
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
 tokio-stream = "0.1"
-"#
+{futures}"#
     )
 }
 
@@ -431,6 +433,12 @@ struct AnsweredAction {{
     name: String,
     returned_error: bool,
 }}
+
+/// Marks an action request the live socket made for a page's `call`
+/// frame. It is set only by this server, never by a header a client sends.
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+struct LiveCall;
 
 /// Read a request's body to keep, no further than one byte past the
 /// largest body this server reads, and hand the request on with the same
@@ -992,6 +1000,8 @@ async fn handle_app(
         }}
     }}
     let request_headers = request.headers().clone();
+    // A page's call over the live socket, which its record names.
+    let live_call = request.extensions().get::<LiveCall>().is_some();
     let body = if body_kind.is_empty() {{
         None
     }} else {{
@@ -1021,6 +1031,7 @@ async fn handle_app(
                     .and_then(|value| value.strip_prefix("Bearer ").map(|token| token.trim().to_string())),
                 "respond_async": respond_async,
                 "idempotency_key": request_headers.contains_key("idempotency-key"),
+                "live": live_call,
             }});
             let mut payload = format!("{{credentials}}\n").into_bytes();
             payload.extend(body.unwrap_or_default());

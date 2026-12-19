@@ -120,7 +120,7 @@ Each slice ends with a test that subscribes to `corvid serve` and to the built s
 
   It refused at build, by name: a `live` route that requires a signed-in caller, and a program that has both a live route and an action, because `corvid serve` would offer that program action calls over the socket (v2), and a built server that refused them would answer differently.
 - [x] **2. A signed-in live route.** Done 2026-12-19 on #1016. A `requires` on a `live` route is checked by a runner when a page subscribes, and again when its session changes, as `corvid serve` checks it. The runner prints the caller it verified and the key the subscription shares an evaluation under, which names the caller only when the query reads `actor`. Each evaluation then runs as that caller, and no credentials reach it. A caller the policy refuses gets a `forbidden` frame, and a session with no signed-in caller closes the socket with 1008.
-- [ ] **3. Action calls over the socket (`corvid.live.v2`).** A `call` frame runs the action through the action runner a built server already uses for `POST /actions/<name>`, with its CSRF token, and answers with the same frame. The refusal of programs with an action is lifted.
+- [x] **3. Action calls over the socket (`corvid.live.v2`).** Done 2026-12-19 on #1016. A `call` frame runs the action through the answer a built server already gives `POST /actions/<name>`, with the opening's cookie, origin and host and the frame's CSRF token, and answers with the same frame as `corvid serve`. The action's record names the call's surface `live`, and a form call whose action returns its declared error carries the same `form_error`, which the runner words from `browser_answers`. The refusal of programs with an action is lifted.
 
 ## Out of scope
 

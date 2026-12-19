@@ -11,9 +11,12 @@
 // `corvid serve`'s transport (`serve_cmd/live/mod.rs`, `connection.rs`,
 // `shared.rs`), which `native_live_routes` holds it to.
 mod live {
-    use super::{BAD_REQUEST_EXIT, FORBIDDEN_EXIT, HANDLER, SIGNS_IN, UNAUTHENTICATED_EXIT};
+    use super::{AnsweredAction, AppState, LiveCall, BAD_REQUEST_EXIT, FORBIDDEN_EXIT, HANDLER, ROUTES, SIGNS_IN, UNAUTHENTICATED_EXIT};
     use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-    use axum::http::{HeaderMap, StatusCode};
+    use axum::extract::State;
+    use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+    use futures::future::BoxFuture;
+    use futures::stream::{FuturesUnordered, StreamExt};
     use axum::response::{IntoResponse, Response};
     use serde::Deserialize;
     use std::collections::{BTreeMap, HashMap};
@@ -41,6 +44,14 @@ mod live {
     pub const COMMITTED_LINE: &str = __COMMITTED_LINE__;
     pub const REPORT_COMMITS_ENV: &str = __REPORT_COMMITS_ENV__;
     const UNKNOWN_ACTION: (u16, &str, &str) = __UNKNOWN_ACTION__;
+    const TOO_MANY_CALLS: (u16, &str, &str) = __TOO_MANY_CALLS__;
+    const STREAMING_ACTION: (u16, &str, &str) = __STREAMING_ACTION__;
+    const INPUT_TOO_LARGE: (u16, &str, &str) = __INPUT_TOO_LARGE__;
+    const CSRF_INVALID: (u16, &str, &str) = __CSRF_INVALID__;
+    const MOST_CALLS_IN_FLIGHT: usize = __MOST_CALLS_IN_FLIGHT__;
+    const MOST_INPUT_BYTES: usize = __MOST_INPUT_BYTES__;
+    const FORM_ERROR_ENV: &str = __FORM_ERROR_ENV__;
+    const RUN_HEADER: &str = __RUN_HEADER__;
     /// The route runner's entries that are `live` declarations: a page
     /// subscribes to them, and no request is answered by them.
     pub const ENTRIES: &[usize] = &[__ENTRIES__];
@@ -167,7 +178,7 @@ mod live {
 
     /// Open a socket as `corvid serve` does: the origin, then the
     /// subprotocol, then a signed-in session.
-    pub async fn upgrade(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    pub async fn upgrade(State(server): State<AppState>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
         let Some(listener) = LISTENER.get() else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
@@ -214,12 +225,22 @@ mod live {
         // The credentials each subscription is authorized with. They stay
         // in this server, and reach a runner only on its standard input.
         let cookie = (!cookie.is_empty()).then(|| cookie.join("; "));
+        // A call is made with the opening's own headers. A frame never
+        // supplies cookies, a caller, a grant or forwarding headers.
+        let calls = calls.then(|| {
+            let mut kept = HeaderMap::new();
+            for name in [axum::http::header::COOKIE, axum::http::header::ORIGIN, axum::http::header::HOST] {
+                for value in headers.get_all(&name) {
+                    kept.append(name.clone(), value.clone());
+                }
+            }
+            Calls { state: server, headers: kept }
+        });
         ws.protocols([protocol]).on_upgrade(move |ws| connection(ws, socket, calls, session, cookie))
     }
 
     #[derive(Debug, Deserialize)]
     #[serde(rename_all = "lowercase")]
-    #[allow(dead_code)]
     enum Input {
         Json(serde_json::Value),
         Form(String),
@@ -228,7 +249,6 @@ mod live {
     /// What a page sends, as `corvid serve` reads it.
     #[derive(Debug, Deserialize)]
     #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-    #[allow(dead_code)]
     enum Request {
         Call { call: u64, action: String, input: Input, csrf: Option<String> },
         Subscribe { id: String, path: String },
@@ -330,12 +350,12 @@ mod live {
         }
     }
 
-    async fn connection(mut ws: WebSocket, socket: u64, calls: bool, mut session: mpsc::UnboundedReceiver<String>, cookie: Option<String>) {
+    async fn connection(mut ws: WebSocket, socket: u64, calls: Option<Calls>, mut session: mpsc::UnboundedReceiver<String>, cookie: Option<String>) {
         let mut stopping = shutdown().subscribe();
         let mut page = Page { paths: BTreeMap::new(), running: HashMap::new(), generation: 0, cookie: Arc::new(cookie) };
         let outcome = tokio::select! {
             _ = stopping.wait_for(|stop| *stop) => Err(CLOSE_SHUTDOWN),
-            outcome = process(&mut ws, calls, &mut session, &mut page) => outcome,
+            outcome = process(&mut ws, calls.as_ref(), &mut session, &mut page) => outcome,
         };
         page.stop_all();
         closed(socket);
@@ -345,9 +365,10 @@ mod live {
         }
     }
 
-    async fn process(ws: &mut WebSocket, calls: bool, session: &mut mpsc::UnboundedReceiver<String>, page: &mut Page) -> Result<(), u16> {
+    async fn process(ws: &mut WebSocket, calls: Option<&Calls>, session: &mut mpsc::UnboundedReceiver<String>, page: &mut Page) -> Result<(), u16> {
         let (deliveries, mut delivered) = mpsc::unbounded_channel::<Delivery>();
         let mut last_call = 0;
+        let mut running: FuturesUnordered<BoxFuture<'static, Result<String, u16>>> = FuturesUnordered::new();
         let mut refresh: Vec<String> = Vec::new();
         let mut deadline = Instant::now() + IDLE;
         let mut waiting_for_pong = false;
@@ -367,6 +388,11 @@ mod live {
                         // The session's authority may differ: every
                         // subscription is authorized and opened again.
                         Some("changed") => {
+                            // An answer made under the earlier authority
+                            // may not be sent under the new one.
+                            if !running.is_empty() {
+                                return Err(CLOSE_SESSION_ENDED);
+                            }
                             page.stop_all();
                             refresh = page.paths.keys().rev().cloned().collect();
                             continue;
@@ -381,15 +407,20 @@ mod live {
                         }
                         match message {
                             Some(Ok(Message::Text(text))) => match parse(&text).ok_or(CLOSE_PROTOCOL)? {
-                                Request::Call { call, .. } => {
-                                    if !calls || call <= last_call {
+                                Request::Call { call, action, input, csrf } => {
+                                    let Some(calls) = calls else {
+                                        return Err(CLOSE_PROTOCOL);
+                                    };
+                                    if call <= last_call {
                                         return Err(CLOSE_PROTOCOL);
                                     }
                                     last_call = call;
-                                    // This program has no actions.
-                                    let (status, code, detail) = UNKNOWN_ACTION;
-                                    let body = serde_json::json!({ "error": code, "detail": detail }).to_string();
-                                    Some(Message::Text(serde_json::json!({ "type": "action_result", "call": call, "status": status, "body": body, "run": null }).to_string()))
+                                    if running.len() >= MOST_CALLS_IN_FLIGHT {
+                                        Some(Message::Text(refusal(call, TOO_MANY_CALLS)))
+                                    } else {
+                                        running.push(Box::pin(calls.start(call, action, input, csrf)));
+                                        None
+                                    }
                                 }
                                 Request::Subscribe { id, path } if !page.paths.contains_key(&id) => {
                                     page.paths.insert(id.clone(), path);
@@ -412,6 +443,15 @@ mod live {
                             Some(Ok(Message::Close(_))) | None => return Ok(()),
                             Some(Err(_)) | Some(Ok(Message::Binary(_))) => return Err(CLOSE_PROTOCOL),
                         }
+                    }
+                    Some(reply) = running.next(), if !running.is_empty() => {
+                        // An action's answer goes only to the session that
+                        // asked; a change since closes the socket, as
+                        // `corvid serve` does.
+                        if !session.is_empty() {
+                            return Err(CLOSE_SESSION_ENDED);
+                        }
+                        Some(Message::Text(reply?))
                     }
                     Some((id, generation, result)) = delivered.recv() => {
                         if !page.current(&id, generation) {
@@ -436,6 +476,96 @@ mod live {
                 }
             }
         }
+    }
+
+    /// A call refused before its action runs, as `corvid serve` words it.
+    /// A copy of `corvid_runtime::live_socket::action_refusal`, which this
+    /// crate cannot depend on; `built_server_live` compares both servers'
+    /// refusals byte for byte, so the two cannot drift unseen.
+    fn refusal(call: u64, (status, code, detail): (u16, &str, &str)) -> String {
+        let body = serde_json::json!({ "error": code, "detail": detail }).to_string();
+        serde_json::json!({ "type": "action_result", "call": call, "status": status, "body": body, "run": null }).to_string()
+    }
+
+    /// What a socket that offers actions calls them with: the server, and
+    /// the headers its opening carried.
+    struct Calls {
+        state: AppState,
+        headers: HeaderMap,
+    }
+
+    impl Calls {
+        /// Run action `name` as `POST /actions/<name>` runs it, through the
+        /// server's own answer, and write its answer as an `action_result`
+        /// frame, as `corvid serve` does (`serve_cmd/live/actions.rs`).
+        fn start(&self, call: u64, name: String, input: Input, csrf: Option<String>) -> impl std::future::Future<Output = Result<String, u16>> + Send + 'static {
+            let state = self.state.clone();
+            let mut headers = self.headers.clone();
+            async move {
+                let path = format!("/actions/{name}");
+                let Some(index) = ROUTES.iter().position(|route| route.3 == "action" && route.1 == path) else {
+                    return Ok(refusal(call, UNKNOWN_ACTION));
+                };
+                if ROUTES[index].4 {
+                    return Ok(refusal(call, STREAMING_ACTION));
+                }
+                let form = matches!(input, Input::Form(_));
+                let (mime, bytes) = match input {
+                    Input::Json(value) => ("application/json", value.to_string().into_bytes()),
+                    Input::Form(body) => ("application/x-www-form-urlencoded", body.into_bytes()),
+                };
+                if bytes.len() > MOST_INPUT_BYTES {
+                    return Ok(refusal(call, INPUT_TOO_LARGE));
+                }
+                headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static(mime));
+                if let Some(csrf) = csrf {
+                    let Ok(value) = HeaderValue::from_str(&csrf) else {
+                        return Ok(refusal(call, CSRF_INVALID));
+                    };
+                    headers.insert("x-csrf-token", value);
+                }
+                let mut request = axum::http::Request::post(&path).body(axum::body::Body::from(bytes)).map_err(|_| CLOSE_UNAVAILABLE)?;
+                *request.headers_mut() = headers;
+                request.extensions_mut().insert(LiveCall);
+                let response = super::handle_app(State(state), Method::POST, request).await;
+                let status = response.status().as_u16();
+                let returned_error = form && response.extensions().get::<AnsweredAction>().is_some_and(|answered| answered.returned_error);
+                let run = response.headers().get(RUN_HEADER).and_then(|value| value.to_str().ok()).map(str::to_owned);
+                // An answer that cannot be delivered closes the socket: the
+                // action may have committed, so the page must say so.
+                let bytes = axum::body::to_bytes(response.into_body(), MOST_INPUT_BYTES).await.map_err(|_| CLOSE_UNAVAILABLE)?;
+                let body = std::str::from_utf8(&bytes).map_err(|_| CLOSE_UNAVAILABLE)?.to_string();
+                let mut reply = serde_json::json!({ "type": "action_result", "call": call, "status": status, "body": body, "run": run });
+                if returned_error {
+                    reply["form_error"] = form_error(body).await?.into();
+                }
+                Ok(reply.to_string())
+            }
+        }
+    }
+
+    /// What an action's returned error says to a page that called it with a
+    /// form, from the runner, which words it as `corvid serve` does.
+    async fn form_error(body: String) -> Result<String, u16> {
+        tokio::task::spawn_blocking(move || {
+            let mut child = Command::new(HANDLER)
+                .env(FORM_ERROR_ENV, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(|_| CLOSE_UNAVAILABLE)?;
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(body.as_bytes());
+            }
+            let out = child.wait_with_output().map_err(|_| CLOSE_UNAVAILABLE)?;
+            if !out.status.success() {
+                return Err(CLOSE_UNAVAILABLE);
+            }
+            String::from_utf8(out.stdout).map_err(|_| CLOSE_UNAVAILABLE)
+        })
+        .await
+        .unwrap_or(Err(CLOSE_UNAVAILABLE))
     }
 
     /// One evaluation's frames, or why it ended.
