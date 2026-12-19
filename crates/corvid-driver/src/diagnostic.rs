@@ -77,13 +77,16 @@ impl From<ParseError> for Diagnostic {
     }
 }
 
-impl From<ResolveError> for Diagnostic {
-    fn from(e: ResolveError) -> Self {
+impl Diagnostic {
+    /// A name-resolution error of the file whose text is `source`. The
+    /// text is needed to word it: a duplicate name says which line the
+    /// first declaration is on.
+    pub fn from_resolve(e: &ResolveError, source: &str) -> Self {
         Diagnostic {
             origin: None,
             span: e.span,
-            message: e.kind.to_string(),
-            hint: None,
+            message: e.message(source),
+            hint: e.hint.clone(),
             code: e.kind.code(),
         }
     }

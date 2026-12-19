@@ -21,14 +21,15 @@ name: changed code
 # so it does not take runners from pull requests that can. Marking it
 # ready runs its workflows again (`ready_for_review`), in full.
 #
-# It also answers long_checks: 'false' for every pull request, 'true' for
-# everything else. The long checks (local models, ONNX Runtime, llama.cpp,
-# tables on PostgreSQL, the Windows record/replay guard, platform parity,
-# the demo gates, deploy manifests and the bit-identical rebuild) run in
-# the merge queue, on main and nightly, not on each push to a pull request.
-# Main requires them, so on a pull request they skip, which GitHub counts
-# as passed, and the merge queue runs them in full before anything reaches
-# main: a pull request whose long check fails is taken out of the queue.
+# It also answers long_checks: 'false' for a pull request without the
+# `full-ci` label, 'true' for everything else. The long checks (local
+# models, ONNX Runtime, llama.cpp, tables on PostgreSQL, the Windows
+# record/replay guard, platform parity, the demo gates, deploy manifests
+# and the bit-identical rebuild) run on a pull request labelled full-ci,
+# in a merge queue when main has one, on main and nightly; not on each
+# push to an unlabelled pull request. Main requires them, so there they
+# skip, which GitHub counts as passed: without the label, the first full
+# run of a change is the push to main.
 #
 # And it answers full_suite: 'false' for a pull request that changes code,
 # but not CI, the workspace's manifest or lockfile or the toolchain, and
@@ -36,8 +37,8 @@ name: changed code
 # pull request then runs a short check (ci.yml): `cargo check --workspace
 # --all-targets`, the documentation gates, and the library and binary
 # tests of the crates it touches, listed in `touched`, with the
-# documentation drift gate. The whole suite runs in the merge queue, which
-# tests each entry on top of the latest main before it lands, and on main.
+# documentation drift gate. The whole suite runs with the label, in a
+# merge queue when main has one, and on main.
 # Measured over 25 runs before 2026-12-19, a pull request's full run took
 # about 47 minutes and the queue ran it again, so each change waited about
 # 93. The label takes effect on the next push, and on a pull request
@@ -62,7 +63,7 @@ on:
         description: "'false' when the pull request changes no file the dependency advisories read, otherwise 'true'"
         value: ${{ jobs.decide.outputs.dependencies }}
       long_checks:
-        description: "'false' on a pull request, whose long checks run in the merge queue; otherwise 'true'"
+        description: "'false' on a pull request without the full-ci label; otherwise 'true'"
         value: ${{ jobs.decide.outputs.long_checks }}
       full_suite:
         description: "'false' on a pull request that changes code without the full-ci label, which runs a short check; otherwise 'true'"
@@ -98,7 +99,10 @@ jobs:
           long_checks=true
           full_suite=true
           touched=
-          if [ "$EVENT" = "pull_request" ]; then
+          # A pull request labelled full-ci runs the long checks too: with
+          # no merge queue to run them before main, the label is what
+          # tests a pull request in full before it lands.
+          if [ "$EVENT" = "pull_request" ] && [ "$FULL_CI_LABEL" != "true" ]; then
             long_checks=false
           fi
           if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" = "true" ]; then

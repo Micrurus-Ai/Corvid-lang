@@ -382,9 +382,9 @@ fn typecheck_imported_modules(
         .collect();
 
     for module in loaded {
-        diagnostics.extend(module.resolved.errors.iter().cloned().map(|err| Diagnostic {
+        diagnostics.extend(module.resolved.errors.iter().map(|err| Diagnostic {
             origin: Some((module.path.clone(), module.source.clone())),
-            ..Diagnostic::from(err)
+            ..Diagnostic::from_resolve(err, &module.source)
         }));
         // Each module's calls are typed against its own model files, opened
         // relative to its file by `open_module_models`, and it reads the

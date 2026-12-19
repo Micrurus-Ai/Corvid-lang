@@ -292,6 +292,11 @@ impl<'a> Checker<'a> {
             })
             .collect();
         for (name, ty) in fields {
+            // A field whose type is not known is not "not a form field":
+            // the error is at the type.
+            if ty.did_not_resolve() {
+                continue;
+            }
             let plain = |ty: &Type| self.has_plain_variants(ty);
             let shape = crate::text_parameters::query_field_shape(&ty, &plain);
             match shape {

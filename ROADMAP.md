@@ -13,7 +13,7 @@ Corvid is a language for building a whole application, interface, backend, datab
 
 ## Where Corvid is today
 
-The current release is **0.2.4**. Corvid is before 1.0: the language can still change between releases, under [a written promise](docs/stability.md) of how much warning you get and what rewrites your code for you.
+The current release is **0.2.6** ([its notes](docs/releases/v0.2.6.md)). Corvid is before 1.0: the language can still change between releases, under [a written promise](docs/stability.md) of how much warning you get and what rewrites your code for you.
 
 What you can build today, each with a test behind it:
 
@@ -38,8 +38,8 @@ Corvid launches as one language for building AI applications end to end, growing
 | Six applications built from the public documentation alone, each using different parts of the language, run by a test on every change | Done |
 | The limits a developer meets in their first week, removed: a page's colours, checked links, a rule for blank text, two commands to a running board, real redirects, a readable `--help` | Done |
 | The board checked with large and small models from three providers | Done |
-| A release with all of the above | Now |
-| Private testing: five developers who have never seen Corvid each build an application of their own choosing. The gate is that at least four finish | Planned |
+| A release with all of the above | Done: 0.2.6, released 2026-12-19 after five AI testers each built an application of their own on it and none found a wrong result |
+| Private testing: five developers who have never seen Corvid each build an application of their own choosing. The gate is that at least four finish | Next |
 | A quiet public preview with about twenty invited developers | Planned |
 | The announcement | Planned |
 

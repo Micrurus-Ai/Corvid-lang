@@ -82,7 +82,7 @@ pub fn compile_with_config(source: &str, config: Option<&CorvidConfig>) -> Compi
 
     // 3. Resolve (collects errors)
     let resolved = resolve(&file);
-    diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+    diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
 
     // 4. Typecheck (collects errors — this is where the killer feature lives)
     let checked = typecheck_with_config(&file, &resolved, config);
@@ -162,7 +162,7 @@ fn compile_front_at_path(
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let syntax_errors = diagnostics.len();
     let resolved = crate::modules::resolve_at_path(&file, source_path, open_source);
-    diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+    diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
 
     let typechecked = typecheck_with_sources(&file, &resolved, source_path, config, open_source);
     diagnostics.extend(typechecked.diagnostics);

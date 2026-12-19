@@ -1,5 +1,6 @@
 //! Name-resolution error types.
 
+use crate::scope::DeclKind;
 use corvid_ast::Span;
 use std::fmt;
 
@@ -7,11 +8,41 @@ use std::fmt;
 pub struct ResolveError {
     pub kind: ResolveErrorKind,
     pub span: Span,
+    /// What to write instead, where the place the name was written says
+    /// it: a type other languages have and Corvid names differently, or
+    /// the name a route gives the value it reads.
+    pub hint: Option<String>,
+}
+
+impl ResolveError {
+    /// An error with nothing to add about what to write instead.
+    pub fn new(kind: ResolveErrorKind, span: Span) -> Self {
+        Self { kind, span, hint: None }
+    }
+
+    /// The message a person reads. `source` is the text of the file the
+    /// error is in: a message that points at an earlier declaration names
+    /// the line it is on.
+    pub fn message(&self, source: &str) -> String {
+        self.kind.worded(&|span| format!("on line {}", corvid_ast::line_column(source, span.start).0))
+    }
+}
+
+/// `a database`, `an identity`: a kind of declaration with its article.
+fn a_kind(kind: DeclKind) -> String {
+    let label = kind.label();
+    let article = if label.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    format!("{article} {label}")
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResolveErrorKind {
     /// An identifier was used but never declared in any enclosing scope.
+    /// Its help says what to write where that is known: for a type other
+    /// languages have (`Date`, `Number`, `string`), what Corvid has; for
+    /// a misspelt type of the program, the type; and in a route's body,
+    /// for a word that means the request (`form`, `request`, `params`),
+    /// the names the route gives the values it reads.
     UndefinedName(String),
 
     /// `actor` is used where nobody is known to be signed in. `actor` is
@@ -36,8 +67,11 @@ pub enum ResolveErrorKind {
 
     /// Two top-level declarations share the same name.
     /// `first_span` points to the first declaration; `span` (on the
-    /// outer `ResolveError`) points to the duplicate.
-    DuplicateDecl { name: String, first_span: Span },
+    /// outer `ResolveError`) points to the duplicate. Every declaration
+    /// in a file shares one set of names, so the two may be of different
+    /// kinds: `first_kind` is what the first one is and `kind` what the
+    /// duplicate is.
+    DuplicateDecl { name: String, first_span: Span, first_kind: DeclKind, kind: DeclKind },
 
     /// `extend T:` block targets a type that doesn't exist
     /// (or isn't a type — e.g., the user wrote `extend foo:` where
@@ -125,7 +159,24 @@ impl ResolveErrorKind {
 }
 
 impl fmt::Display for ResolveErrorKind {
+    /// The message where the file's text is not at hand, so an earlier
+    /// declaration is "in this file" and not on a line
+    /// ([`ResolveError::message`] names the line).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.worded(&|_| "in this file".to_string()))
+    }
+}
+
+impl ResolveErrorKind {
+    /// The message, with `place` saying where an earlier declaration is.
+    fn worded(&self, place: &dyn Fn(Span) -> String) -> String {
+        let mut said = String::new();
+        self.write_worded(&mut said, place).expect("writing to a String cannot fail");
+        said
+    }
+
+    fn write_worded(&self, f: &mut String, place: &dyn Fn(Span) -> String) -> fmt::Result {
+        use fmt::Write;
         match self {
             Self::UndefinedName(name) => write!(f, "undefined name `{name}`"),
             Self::NoSignedInPerson { in_route: true } => write!(
@@ -150,10 +201,18 @@ impl fmt::Display for ResolveErrorKind {
                     " A capitalized name in a pattern tests for a variant and never binds the value; a name that binds it starts with a lowercase letter, and `_` matches anything"
                 )
             }
-            Self::DuplicateDecl { name, first_span } => write!(
+            Self::DuplicateDecl { name, first_span, first_kind, kind } if first_kind == kind => write!(
                 f,
-                "duplicate declaration `{name}` (first declared at [{}..{}])",
-                first_span.start, first_span.end
+                "duplicate declaration `{name}`: there is already {} named `{name}`, declared {}; give one of the two another name",
+                a_kind(*first_kind),
+                place(*first_span)
+            ),
+            Self::DuplicateDecl { name, first_span, first_kind, kind } => write!(
+                f,
+                "duplicate declaration `{name}`: `{name}` is already the name of the {} declared {}; {} needs a name of its own, because every declaration in a file shares one set of names",
+                first_kind.label(),
+                place(*first_span),
+                a_kind(*kind)
             ),
             Self::ExtendTargetNotAType(name) => write!(
                 f,
@@ -165,8 +224,8 @@ impl fmt::Display for ResolveErrorKind {
                 first_span,
             } => write!(
                 f,
-                "duplicate method `{method_name}` on type `{type_name}` (first declared at [{}..{}])",
-                first_span.start, first_span.end
+                "duplicate method `{method_name}` on type `{type_name}` (first declared {})",
+                place(*first_span)
             ),
             Self::MethodFieldCollision {
                 type_name,
@@ -174,8 +233,8 @@ impl fmt::Display for ResolveErrorKind {
                 field_span,
             } => write!(
                 f,
-                "method `{method_name}` on type `{type_name}` collides with a field of the same name (declared at [{}..{}])",
-                field_span.start, field_span.end
+                "method `{method_name}` on type `{type_name}` collides with a field of the same name (declared {})",
+                place(*field_span)
             ),
             Self::BuiltinMethodName { type_name, method_name } => write!(
                 f,
