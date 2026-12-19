@@ -1648,13 +1648,12 @@ server board:
     assert!(!dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" }).exists(), "no server is built");
 }
 
-/// A built server does not carry the live socket yet, so every `live`
-/// route is refused by name. A `requires` on one, and a program with both a
-/// live route and an action, are refused with their own reasons, because
-/// the first live slice will still refuse them
+/// A built server serves a `live` route that lets anyone watch. One that
+/// requires a signed-in caller, and a program with both a live route and
+/// an action, are refused by name until their slices ship
 /// (`docs/proposals/live-routes-in-a-built-server.md`).
 #[test]
-fn a_built_server_refuses_live_routes_by_name() {
+fn a_built_server_refuses_the_live_routes_it_cannot_serve_yet() {
     let source = r#"
 identity users:
     provider google
@@ -1688,7 +1687,7 @@ server boards_app:
     let out = build_server(dir.path(), &path);
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(!out.status.success(), "the build should refuse: {said}");
-    assert!(said.contains("route `GET /boards/{board}/cards`: a `live` route runs under `corvid serve` only for now"), "{said}");
+    assert!(!said.contains("route `GET /boards/{board}/cards`"), "a live route that lets anyone watch is served: {said}");
     assert!(said.contains("route `GET /boards/{board}/mine`: a `live` route that requires a signed-in caller runs under `corvid serve` only for now"), "{said}");
     assert!(said.contains("a program with both a `live` route and an action runs under `corvid serve` only for now"), "{said}");
 }

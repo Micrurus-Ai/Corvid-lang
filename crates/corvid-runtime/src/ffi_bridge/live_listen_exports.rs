@@ -108,7 +108,7 @@ pub(super) fn listen_when_asked(table: &RouteTable) {
     };
     let databases = table.live_databases();
     let names: Vec<String> = databases.iter().map(|database| database.name.clone()).collect();
-    bridge.tokio_handle().block_on(async move {
+    super::waiting::wait(&bridge.tokio_handle(), async move {
         let mut commits = runtime.subscribe_table_commits();
         for database in databases {
             let engine = TableEngine::from_declaration(&database.engine, database.tls.as_deref(), database.connections)

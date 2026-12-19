@@ -204,16 +204,6 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
     if live && !ir.actions.is_empty() {
         refused.push("a program with both a `live` route and an action runs under `corvid serve` only for now: its live socket offers the actions to the page".into());
     }
-    // Until the server carries the socket, every live route is refused by
-    // name, as before; its runner entry is ready.
-    if live {
-        for route in ir.servers.iter().flat_map(|server| &server.routes).filter(|route| route.response_kind == RouteResponseKind::Live) {
-            let label = format!("route `{} {}`", method_name(route.method), route.path);
-            if !refused.iter().any(|reason| reason.starts_with(&label)) {
-                refused.push(format!("{label}: a `live` route runs under `corvid serve` only for now"));
-            }
-        }
-    }
     if refused.is_empty() {
         Ok(routes)
     } else {
