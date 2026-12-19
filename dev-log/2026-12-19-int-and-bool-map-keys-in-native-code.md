@@ -10,7 +10,7 @@
 
 **Single source.** How a map holds a key is now `EqualityLayout::of_map_key`. The compiler (`map_support::map_key_layout`) and the runtime's JSON builder both read it.
 
-**Found and fixed.** The runtime's JSON builder made every map it built `String`-keyed, whatever its key type. A grouped total by a `Decimal` key was therefore built natively with text comparison: a lookup by `9.990` missed the key `9.99`, which the interpreter finds. It now takes the key kind from `of_map_key`.
+**Found and fixed: a wrong result in built programs.** The runtime's JSON builder made every map it built `String`-keyed, whatever its key type. So a built program got a grouped total by a `Decimal` key (`count_by(fn (b) -> b.price)`) as a map that compared its keys as text. Looking up `9.990` answered `None` where `corvid run` finds the key `9.99`. No error was raised: the built program simply answered differently from the interpreter. The builder now takes the key kind from `of_map_key`. `crates/corvid-driver/tests/native_table_queries.rs::a_grouped_total_by_a_number_or_a_flag_is_the_same_on_the_interpreter_and_built` holds it: it looks up a decimal key at another scale on both engines. With the builder's change taken out, that test fails.
 
 **Found and filed.** A map keyed by a decimal or a time still has no native JSON form, and is refused by name (backend roadmap).
 
