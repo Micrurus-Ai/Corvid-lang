@@ -132,7 +132,7 @@ pub enum BuiltinMethodKind {
     /// `List<T>.reverse() -> Nothing` — in place.
     ListReverse,
     /// Cut a list to its first `length` items, in place, releasing the
-    /// rest: `(length: Int) -> Nothing`. No program can name it; only the
+    /// rest: `__list_truncate(length: Int) -> Nothing`. No program can name it; only the
     /// loop native code writes for `filter` (`list_transform_loop`) does,
     /// on the copy it made for itself, after moving each kept item forward.
     ListTruncate,
