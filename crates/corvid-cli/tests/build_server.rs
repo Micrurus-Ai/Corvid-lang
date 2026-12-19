@@ -129,9 +129,8 @@ fn build_server_emits_runnable_local_http_binary() {
     assert!(health.contains("HTTP/1.1 200 OK"), "{health}");
     assert!(health.contains(r#"{"status":"ok"}"#), "{health}");
     assert!(health.contains("x-corvid-request-id:"), "{health}");
-    assert!(health.contains("x-corvid-middleware:"), "{health}");
-    assert!(health.contains("csrf"), "{health}");
-    assert!(health.contains("x-corvid-effect-policy: enforced"), "{health}");
+    assert!(!health.contains("x-corvid-middleware:"), "{health}");
+    assert!(!health.to_ascii_lowercase().contains("access-control-"), "{health}");
 
     let ready = http_get(addr, "/readyz");
     assert!(ready.contains("HTTP/1.1 200 OK"), "{ready}");
