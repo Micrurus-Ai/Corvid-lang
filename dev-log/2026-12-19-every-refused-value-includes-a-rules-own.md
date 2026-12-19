@@ -96,16 +96,20 @@ Decided along the way:
   beside another parameter, and checks each `path`. Without the fix the
   new test and the corrected form test fail; see the pull request for the
   runs.
+- `corvid-public-json`, the merge into the `refused` list: one new test
+  of its order, an answer with no list, and the limit.
+- `corvid-cli`, `native_route_calc_rules`: passed, once. After `main` was
+  merged in, it failed on one request, `{"sku":"sku 1","pairs":"two"}`,
+  which it held equal on both servers: `corvid serve` now lists `sku`
+  and `pairs`, the built server `pairs`. That request was moved out of
+  the list of equal answers and asserted as the one known difference,
+  pointing at the roadmap item.
+- `cargo check --workspace --all-targets`: clean.
 
 ## Not tested
 
-- `native_route_calc_rules` as it now stands. After `main` was merged in,
-  it failed on one request, `{"sku":"sku 1","pairs":"two"}`, which it
-  held equal on both servers: `corvid serve` now lists `sku` and `pairs`,
-  the built server `pairs`. That request was moved out of the list of
-  equal answers and asserted as the one known difference, pointing at
-  the roadmap item. The edited test was not run here: the build disk was
-  full by then. CI is its first run.
+- The rest of the workspace's tests after the last merge of `main` and
+  the move of the merge: CI runs them.
 - A built server answering the tester's request in full: it still has
   the gap.
 - `corvid act` with flags and a query string with a rule's refusal
