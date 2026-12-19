@@ -25,8 +25,11 @@ mkdir -p dist
 # 0.0.1 in a 0.2.0 release).
 workspace_version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
 extension_version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' extensions/vscode-corvid/package.json)"
-if [ "$extension_version" != "$workspace_version" ]; then
-  echo "the editor extension is $extension_version but Corvid is $workspace_version; set \"version\" in extensions/vscode-corvid/package.json" >&2
+# A test release (0.2.6-beta.1) carries the extension of the release it
+# tests (0.2.6): an extension's version cannot hold a prerelease part.
+release_version="${workspace_version%%-*}"
+if [ "$extension_version" != "$release_version" ]; then
+  echo "the editor extension is $extension_version but Corvid is $workspace_version; set \"version\" in extensions/vscode-corvid/package.json to $release_version" >&2
   exit 1
 fi
 # Node on Windows needs the Windows form of the path, which Git Bash's

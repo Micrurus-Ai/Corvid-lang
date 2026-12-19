@@ -89,13 +89,14 @@ pub fn compile_with_config(source: &str, config: Option<&CorvidConfig>) -> Compi
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
     // Self-trial round 4 Gap A: thread warnings through so the CLI can
     // surface them at `corvid check` time. Previously dropped silently.
-    let warnings: Vec<Diagnostic> = checked
+    let mut warnings: Vec<Diagnostic> = checked
         .warnings
         .iter()
         .cloned()
         .map(Diagnostic::from)
         .collect();
 
+    super::warnings_beside_syntax_errors(&mut warnings, &diagnostics[..syntax_errors], source);
     super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return CompileResult {
@@ -178,7 +179,7 @@ fn compile_front_at_path(
     // errors) for `corvid check`. Pre-fix these were silently
     // dropped — including the new ScheduleNotExecutable warning that
     // tells reviewers their cron won't fire on v1.0.
-    let warnings: Vec<Diagnostic> = typechecked
+    let mut warnings: Vec<Diagnostic> = typechecked
         .result
         .checked
         .warnings
@@ -187,6 +188,7 @@ fn compile_front_at_path(
         .map(Diagnostic::from)
         .collect();
 
+    super::warnings_beside_syntax_errors(&mut warnings, &diagnostics[..syntax_errors], source);
     super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return (

@@ -57,10 +57,19 @@ server board:
 /// its standard error when it fails. A run that succeeds must release
 /// every allocation it made.
 async fn both_tiers(main: &str) -> (Result<String, String>, Result<String, String>) {
-    let program = format!("{BOARD}\n{main}");
+    both_tiers_with(&format!("{BOARD}\n{main}"), &[]).await
+}
+
+/// [`both_tiers`] for a whole program, `src/main.cor`, beside the other
+/// files it imports, each `(name, source)` in `src/`.
+async fn both_tiers_with(program: &str, others: &[(&str, &str)]) -> (Result<String, String>, Result<String, String>) {
+    let program = program.to_string();
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).unwrap();
+    for (name, text) in others {
+        std::fs::write(src.join(name), text).unwrap();
+    }
     let source = src.join("main.cor");
     std::fs::write(&source, &program).unwrap();
     let ir = compile_to_ir_with_config_at_path(&program, &source, None).unwrap_or_else(|e| panic!("program compiles: {e:#?}"));
@@ -146,6 +155,65 @@ agent main() -> String:
     assert!(interpreted.contains(sentence), "{interpreted}");
     let native = native.expect_err("a built program refuses an empty part");
     assert!(native.contains(sentence), "{native}");
+}
+
+/// A record, and a choice, declared in another file and imported.
+const KINDS: &str = r#"public type Column:
+    | Todo
+    | Done
+
+public type Card:
+    title: String where len_between(1, 80)
+    column: Column
+"#;
+
+/// A blank form, and a form with values, for a record imported from
+/// another file, and for a record of this file with an imported choice:
+/// each is drawn like any other, alike on the interpreter and as a built
+/// binary (readiness 15b).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_form_for_an_imported_record_is_drawn_alike_on_both_tiers() {
+    let (interpreted, native) = both_tiers_with(
+        r#"import "./kinds" use Card, Column
+
+type Task:
+    name: String
+    column: Column
+
+action add_card(card: Card) -> String requires anyone:
+    return card.title
+
+action add_task(task: Task) -> String requires anyone:
+    return task.name
+
+traces: none
+
+server board:
+    route POST "/save" form Card -> html:
+        return body.title
+
+agent main() -> String:
+    out = form_for(add_card, "Add")
+    out = out + "\n" + form_for("POST /save", "Save")
+    out = out + "\n" + form_for(add_task, "Add task")
+    out = out + "\n" + form_for(add_task, Task("Plan", Done), "Edit task")
+    return out
+"#,
+        &[("kinds.cor", KINDS)],
+    )
+    .await;
+    let interpreted = interpreted.expect("the interpreter draws a form for an imported record");
+    let forms: Vec<&str> = interpreted.lines().collect();
+    assert_eq!(forms.len(), 4, "{interpreted}");
+    // The imported record's own fields, its rule and its choice's variants.
+    assert!(forms[0].contains(r#"<form method="POST" action="/actions/add_card" data-corvid-action="add_card">"#), "{}", forms[0]);
+    assert!(forms[0].contains(r#"name="title""#) && forms[0].contains("required"), "{}", forms[0]);
+    assert!(forms[0].contains(r#"name="column""#) && forms[0].contains(">Todo<") && forms[0].contains(">Done<"), "{}", forms[0]);
+    assert!(forms[1].contains(r#"action="/save""#) && forms[1].contains(r#"name="column""#), "{}", forms[1]);
+    // A record of this file whose field is an imported choice.
+    assert!(forms[2].contains(">Todo<") && forms[2].contains(">Done<"), "{}", forms[2]);
+    assert!(forms[3].contains(r#"value="Plan""#) && forms[3].contains("<option selected>Done</option>"), "{}", forms[3]);
+    assert_eq!(native.as_deref(), Ok(interpreted.as_str()), "a built program draws what the interpreter draws");
 }
 
 /// A record named from another file is found by its id in the merged

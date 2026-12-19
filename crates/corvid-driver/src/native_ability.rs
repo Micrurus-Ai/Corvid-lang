@@ -31,8 +31,10 @@ pub enum NotNativeReason {
     TableNotNative {
         why: String,
     },
-    /// A field or parameter refined by a calc (calc refinements). Native
-    /// code does not run the rule yet, and never builds a value unchecked.
+    /// A field refined by a calc, in a type the program decodes (calc
+    /// refinements). Native code runs the rule where a value is built and on
+    /// a route's or an action's input, and not yet where a value is decoded
+    /// elsewhere; it never decodes a value unchecked.
     CalcRefinement {
         slot: String,
         calc: String,
@@ -224,7 +226,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::CalcRefinement { slot, calc } => write!(
                 f,
-                "`{slot}` is refined by the calc `{calc}`, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built and on a route's or an action's input, not yet where a value is decoded elsewhere (a tool's or a model's answer, a job's argument). It runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,
@@ -499,15 +501,11 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
 }
 
 fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_runner: bool) -> Result<(), NotNativeReason> {
-    // A rule a tier cannot run refuses the program for that tier.
-    for ty in &ir.types {
-        let fields = ty.fields.iter().map(|field| (ty.name.as_str(), field));
-        let payloads = ty.variants.iter().flat_map(|variant| variant.fields.iter().map(move |field| (variant.name.as_str(), field)));
-        for (owner, field) in fields.chain(payloads) {
-            if let Some(rule) = field.refinement.as_ref().and_then(corvid_ast::Refinement::calc) {
-                return Err(NotNativeReason::CalcRefinement { slot: format!("{owner}.{}", field.name), calc: rule.name.clone() });
-            }
-        }
+    // A rule a tier cannot run refuses the program for that tier: native
+    // code runs a calc rule where a value is built or assigned, and not yet
+    // on a value it decodes.
+    if let Some((slot, calc)) = crate::native_decoded_rules::decoded_calc_rule(ir) {
+        return Err(NotNativeReason::CalcRefinement { slot, calc });
     }
     // In a built server's route runner, a `Caller` is either a route
     // handler's `actor`, verified against the session store before the

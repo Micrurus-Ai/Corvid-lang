@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 
 use super::route_runner_exports::{
     answer_envelope, answer_policy_refusal, answer_refused, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
-    session_store, stop, field_json, text_record, text_refused_entry, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
+    session_store, stop, field_json, text_record_leaving_rules, text_refused_entry, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
 };
 use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 
@@ -290,19 +290,44 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
 /// `plan`, `plan_len` and `typeinfos` describe the parameter's type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
+        return bits;
+    }
     let request = request();
     let (Some(entry), Some(call)) = (request.action_entry(), request.action.as_ref()) else {
         stop("internal compiler error: an action's input was read outside an action's call".into())
     };
     let param = entry.params.get(index as usize).unwrap_or_else(|| stop(format!("internal compiler error: `{}` has no input parameter {index}", entry.name)));
     let bits = match INPUT.get_or_init(|| input(entry, call)) {
-        Input::Json(json) if entry.whole => match unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) } {
-            Ok(bits) => bits,
-            Err(error) => answer_refused(&refusals::whole_input_refused_every(&error)),
-        },
+        Input::Json(json) if entry.whole => {
+            let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) });
+            match decoded {
+                Ok(bits) => bits,
+                // Every refused value, a calc rule's among them.
+                Err(error) => unsafe {
+                    super::decoded_rules::answer_refused_with_rules(
+                        refusals::whole_input_refused_every(&error),
+                        &[super::decoded_rules::PassedOverIn::new(passed, plan, plan_len, typeinfos)],
+                        super::decoded_rules::input_rule_not_checked,
+                    )
+                },
+            }
+        }
         Input::Json(json) => {
             let given = json.get(&param.name).unwrap_or(&Value::Null);
-            match unsafe { super::typed_json::native_value_from_json_every_refusal(given, plan, plan_len, typeinfos) } {
+            // A value left to a calc rule is listed under this parameter,
+            // and placed after the refusals of the parameters before it,
+            // as `corvid serve` lists it: if any parameter is refused, the
+            // rules of every value passed over are run when the call begins.
+            let before = REFUSED.lock().unwrap().as_ref().map_or(0, |(_, every)| every.len());
+            let (decoded, mut passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
+                corvid_public_json::passing_over_under(&param.name, || unsafe { super::typed_json::native_value_from_json_every_refusal(given, plan, plan_len, typeinfos) })
+            });
+            for one in &mut passed {
+                one.refused_before += before;
+            }
+            PASSED.lock().unwrap().push(super::decoded_rules::PassedOverIn::new(passed, plan, plan_len, typeinfos));
+            match decoded {
                 Ok(bits) => bits,
                 // Held, so every parameter is read and every refused one is
                 // answered together when the call begins, as `corvid serve`
@@ -325,7 +350,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                     None => bad_request("invalid_form", &field_cannot_be_text("form", &field.name)),
                 })
                 .collect();
-            unsafe { text_record(&fields, given, "form", "invalid_form", plan, plan_len, typeinfos) }
+            unsafe { text_record_leaving_rules(&fields, given, "form", "invalid_form", plan, plan_len, typeinfos, super::decoded_rules::form_rule_not_checked) }
         }
         Input::Form(given) => {
             let shape = param.shape.unwrap_or_else(|| stop(format!("internal compiler error: `{}` was read from a form", param.name)));
@@ -341,9 +366,13 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                 every.push(entry);
                 return 0;
             }
-            unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) }
+            leaving_rules(|| unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) })
         }
     };
+    // Its calc rules run once every input is decoded, as `corvid serve`
+    // runs them.
+    let place = if entry.whole { "" } else { param.name.as_str() };
+    unsafe { super::decoded_rules::keep_action_input(bits, plan, plan_len, typeinfos, place) };
     // What the record keeps is the decoded value in its public form, as
     // every client reads it, not the text as it was sent.
     let kept = unsafe { super::typed_json::native_value_to_json(bits, plan, plan_len, typeinfos) }.unwrap_or(Value::Null);
@@ -351,9 +380,20 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
     bits
 }
 
+/// Decode with the calc rules left to the runner, which holds the call's
+/// inputs to them before the action runs.
+fn leaving_rules<R>(decode: impl FnOnce() -> R) -> R {
+    corvid_public_json::leaving_calc_rules_to_the_caller(decode)
+}
+
 /// The first refused parameter's answer and every refused field, held
 /// while the remaining parameters are read.
 static REFUSED: Mutex<Option<(Value, Vec<Value>)>> = Mutex::new(None);
+
+/// The values each JSON parameter's decode left to a calc rule: their
+/// rules are run when a parameter is refused, so the answer names every
+/// refused value, whichever kind of rule refused it.
+static PASSED: Mutex<Vec<super::decoded_rules::PassedOverIn>> = Mutex::new(Vec::new());
 
 /// The call's entry in the activity store, while the run has not ended it.
 static ACTIVITY: Mutex<Option<(ActivityStore, String)>> = Mutex::new(None);
@@ -370,7 +410,7 @@ pub(super) fn change_log() -> Option<std::sync::Arc<crate::change_log::ChangeLog
 }
 
 /// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`.
-fn activity_store() -> Result<ActivityStore, String> {
+pub(super) fn activity_store() -> Result<ActivityStore, String> {
     let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).ok_or("CORVID_SERVE_DATA_DIR is not set")?;
     ActivityStore::open(std::path::Path::new(data_dir.trim()).join("activity.sqlite")).map_err(|error| error.to_string())
 }
@@ -380,6 +420,11 @@ fn activity_store() -> Result<ActivityStore, String> {
 /// `corvid serve` does before the body runs. Returns 0.
 #[no_mangle]
 pub extern "C" fn corvid_action_begin() -> i64 {
+    // A held request's call was recorded when it was made; its run is
+    // recorded by the decision that releases it.
+    if super::held_run_exports::running() {
+        return 0;
+    }
     let request = request();
     let (Some(entry), Some(call)) = (request.action_entry(), request.action.as_ref()) else {
         stop("internal compiler error: an action began outside an action's call".into())
@@ -392,8 +437,11 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         if !every.is_empty() {
             body["refused"] = Value::Array(every);
         }
-        answer_refused(&body);
+        let passed = std::mem::take(&mut *PASSED.lock().unwrap());
+        let not_checked = if call.media == Media::Form { super::decoded_rules::form_rule_not_checked } else { super::decoded_rules::input_rule_not_checked };
+        unsafe { super::decoded_rules::answer_refused_with_rules(body, &passed, not_checked) }
     }
+    super::decoded_rules::hold_action_inputs(call.media == Media::Form);
     if call.head.idempotency_key {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
@@ -470,6 +518,18 @@ fn end_activity(execution: impl FnOnce() -> Execution) {
     }
 }
 
+/// The call waits for a reviewer: its entry names the approval, pending,
+/// and its execution stays pending until the approval is decided, as
+/// `corvid serve` records it.
+pub(super) fn waits_for_approval(approval_id: &str) {
+    if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
+        let approval = crate::activity::Approval { id: approval_id.to_string(), status: "pending".into(), reviewer: None, at_ms: None };
+        if let Err(error) = store.set_approval(&id, &approval) {
+            eprintln!("corvid: the activity store failed: {error}");
+        }
+    }
+}
+
 /// The action's answer: recorded on the call's entry, then printed for the
 /// server as a route's is. `error_status` is the status an `Err` the
 /// action returns is answered with (`crate::action_status`), from the type
@@ -483,6 +543,10 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
     let declared_error = error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
+    if super::held_run_exports::running() {
+        super::held_run_exports::answered(answer, declared_error);
+        return 0;
+    }
     if !declared_error {
         offer_undo();
     }

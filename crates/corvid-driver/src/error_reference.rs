@@ -7,6 +7,18 @@
 
 use std::collections::BTreeMap;
 
+mod fixes;
+
+const DRIVER_SOURCES: [&str; 7] = [
+    include_str!("pipeline/mod.rs"),
+    include_str!("pipeline/constant_calls.rs"),
+    include_str!("pipeline/model_imports.rs"),
+    include_str!("table_schema.rs"),
+    include_str!("build/mod.rs"),
+    include_str!("contract_closure.rs"),
+    include_str!("connector_startup.rs"),
+];
+
 /// The diagnostic kind enums, read as source: (area label, enum name, file).
 const KIND_SOURCES: &[(&str, &str, &str)] = &[
     ("lexer", "LexErrorKind", include_str!("../../corvid-syntax/src/errors.rs")),
@@ -87,8 +99,7 @@ fn entries() -> BTreeMap<String, Entry> {
     entries
 }
 
-/// The `Self::Kind { .. } => "CODE"` arms of `enum_name`'s `code()`.
-fn code_match(source: &str, enum_name: &str) -> Vec<(String, String)> {
+fn method<'a>(source: &'a str, enum_name: &str, name: &str) -> Option<&'a str> {
     let header = format!("impl {enum_name} {{");
     let body = source
         .match_indices(&header)
@@ -96,9 +107,13 @@ fn code_match(source: &str, enum_name: &str) -> Vec<(String, String)> {
             let block = &source[start..];
             &block[..block[1..].find("\nimpl ").map_or(block.len(), |end| end + 1)]
         })
-        .find_map(|block| block.find("pub fn code(&self)").map(|at| &block[at..]))
-        .unwrap_or_else(|| panic!("`{enum_name}::code()`"));
-    let body = &body[..body.find("\n    }\n").expect("end of code()")];
+        .find_map(|block| block.find(&format!("pub fn {name}(&self)")).map(|at| &block[at..]))?;
+    Some(&body[..body.find("\n    }\n").expect("end of diagnostic method")])
+}
+
+/// The `Self::Kind { .. } => "CODE"` arms of `enum_name`'s `code()`.
+fn code_match(source: &str, enum_name: &str) -> Vec<(String, String)> {
+    let body = method(source, enum_name, "code").expect("diagnostic code method");
     body.lines()
         .filter(|line| line.contains("=> \""))
         .map(|line| {
@@ -157,15 +172,22 @@ pub fn error_reference() -> String {
          This page is generated from the compiler's diagnostic kinds by\n\
          `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.\n",
     );
+    let fixes = fixes::codes();
+    out.push_str(&format!(
+        "\n**{} of {}** error and warning codes can show a fix on a `help:` line. \
+         A code counts once, even when the advice depends on what you wrote.\n",
+        fixes.len(), entries.len()
+    ));
     for (prefix, title) in AREAS {
         let in_area: Vec<_> = entries.iter().filter(|(code, _)| code.starts_with(prefix)).collect();
         if in_area.is_empty() {
             continue;
         }
-        out.push_str(&format!("\n## {prefix}xx: {title}\n\n| Code | Error | Meaning |\n| --- | --- | --- |\n"));
+        out.push_str(&format!("\n## {prefix}xx: {title}\n\n| Code | Error | Meaning | Help |\n| --- | --- | --- | --- |\n"));
         for (code, entry) in in_area {
+            let help = if fixes.contains(code) { "Yes" } else { "No" };
             let meaning = entry.meaning.replace('|', "\\|");
-            out.push_str(&format!("| `{code}` | `{}` | {meaning} |\n", entry.kind));
+            out.push_str(&format!("| `{code}` | `{}` | {meaning} | {help} |\n", entry.kind));
         }
     }
     out
@@ -174,6 +196,42 @@ pub fn error_reference() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_reference_holds_the_words_for_first_mistakes() {
+        use crate::Diagnostic;
+        use corvid_syntax::errors::{LexError, LexErrorKind as L, ParseError, ParseErrorKind as P};
+        let span = corvid_ast::Span::new(0, 0);
+        let lex = |kind| Diagnostic::from(LexError { kind, span });
+        let parse = |kind| Diagnostic::from(ParseError { kind, span });
+        for (error, words) in [
+            (lex(L::TabIndentation), "replace the tab with spaces to line up with the other lines in this block"),
+            (lex(L::InconsistentDedent { found: 2, inner: 4, outer: 0 }), "use 4 spaces to stay in this block or 0 to return to the block around it"),
+            (parse(P::UnexpectedEof), "check the last unfinished line and line up each statement with the others in its block"),
+            (parse(P::UnexpectedIndent), "line this up with the previous statement, or end the line above with `:` to start a block"),
+            (parse(P::ExpectedBlock), "indent the next line under the line ending in `:`"),
+            (parse(P::EmptyBlock), "write `pass` on an indented line if this block should do nothing"),
+            (parse(P::UnexpectedToken { got: "the number `7`".into(), expected: "a name".into() }), "write a name such as `reviewer` here"),
+            (parse(P::ReservedWordAsName { word: "tool" }), "use another name, such as `tool_name`: write `tool_name` here and wherever this name is used"),
+        ] {
+            assert_eq!(error.hint.as_deref(), Some(words), "{}", error.code);
+            assert!(fixes::codes().contains(error.code));
+        }
+    }
+
+    #[test]
+    fn error_reference_counts_codes_with_help() {
+        let page = error_reference();
+        let count = page.lines().filter(|line| line.ends_with("| Yes |")).count();
+        let total = entries().len();
+        println!("{count} of {total} diagnostic codes have help");
+        assert!(count >= 212, "fewer diagnostic codes carry a fix");
+        assert!(page.contains(&format!("**{count} of {total}**")));
+        for (code, help) in [("E0208", "Yes"), ("E0330", "Yes"), ("E0331", "No"), ("W0213", "No")] {
+            let row = page.lines().find(|line| line.starts_with(&format!("| `{code}` |"))).unwrap();
+            assert!(row.ends_with(&format!("| {help} |")), "{row}");
+        }
+    }
 
     fn reference_path() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/errors.md")
@@ -212,16 +270,7 @@ mod tests {
     /// the table above, and the table names no code nothing writes.
     #[test]
     fn every_written_code_is_described() {
-        let sources = [
-            include_str!("pipeline/mod.rs"),
-            include_str!("pipeline/constant_calls.rs"),
-            include_str!("pipeline/model_imports.rs"),
-            include_str!("table_schema.rs"),
-            include_str!("build/mod.rs"),
-            include_str!("contract_closure.rs"),
-            include_str!("connector_startup.rs"),
-        ]
-        .map(|source| source.replace("\r\n", "\n"));
+        let sources = DRIVER_SOURCES.map(|source| source.replace("\r\n", "\n"));
         let mut written = std::collections::BTreeSet::new();
         for source in &sources {
             for piece in source.split("code: \"").skip(1) {

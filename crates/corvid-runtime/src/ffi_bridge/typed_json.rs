@@ -143,6 +143,141 @@ pub(crate) unsafe fn native_value_to_json(value: i64, plan: *const u8, plan_len:
     corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
 }
 
+/// [`native_value_to_json`], with each `Secret` written as the redaction
+/// marker, as the interpreter shows a value in an error: for a sentence a
+/// person reads, which must never hold a secret's text.
+///
+/// # Safety
+/// As for [`native_value_to_json`].
+pub(crate) unsafe fn native_value_to_shown_json(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<J, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None });
+    corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
+}
+
+/// One field a calc rule holds inside a decoded native value: where it
+/// sits, the field and its declaring type, the rule, and its value's bits
+/// as the record holds them.
+pub(crate) struct RuledField<'a> {
+    pub path: &'a str,
+    pub owner: &'a str,
+    pub field: &'a corvid_ir::IrField,
+    pub rule: &'a corvid_ast::CalcRule,
+    pub bits: i64,
+}
+
+/// Call `visit` on each calc-refined field inside `value`, a live value of
+/// the plan's root type placed under `root`, outermost first, by the walk
+/// every engine shares (`corvid_public_json::for_each_calc_field`). `visit`
+/// is handed the field and a way to show its value as a person reads it,
+/// a `Secret` redacted; it answers whether to go on.
+///
+/// # Safety
+/// `value` must be a live value of the plan's root type; `plan`,
+/// `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn each_calc_field(
+    value: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    root: &str,
+    visit: &mut dyn FnMut(RuledField<'_>, &dyn Fn() -> String) -> Result<bool, String>,
+) -> Result<(), String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::for_each_calc_field(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader, root, &mut |found| {
+        let shown = || {
+            let mut shown = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None });
+            corvid_public_json::encode(found.value, &found.field.ty, &types_by_id, &mut shown)
+                .map(|json| json.to_string())
+                .unwrap_or_else(|reason| format!("<a value that cannot be shown: {reason}>"))
+        };
+        visit(RuledField { path: found.path, owner: found.owner, field: found.field, rule: found.rule, bits: found.value.bits }, &shown)
+    })
+}
+
+/// A value a failed decode passed over, read again as its field's type `ty`
+/// through the plan it was read with, and shown as a refusal shows it, a
+/// `Secret` redacted: what its calc rule is run on, and what a refusal of it
+/// says was found. `Err` is the decoder's message, when the value does not
+/// read again.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`];
+/// `ty` is reachable from the plan's root type.
+pub(crate) unsafe fn passed_over_value(json: &J, ty: &Type, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<(i64, String), String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let value = corvid_public_json::leaving_calc_rules_to_the_caller(|| corvid_public_json::decode(json, ty, &types_by_id, UnknownFields::Ignore, &mut builder))
+        .map_err(|error| error.message().to_string())?;
+    let mut shown = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None });
+    let found = corvid_public_json::encode(&value, ty, &types_by_id, &mut shown)
+        .map(|json| json.to_string())
+        .unwrap_or_else(|reason| format!("<a value that cannot be shown: {reason}>"));
+    Ok((value.bits, found))
+}
+
+/// A reader for a sentence a person reads: every value as [`NativeValues`]
+/// reads it, except a `Secret`, which is the redaction marker and is never
+/// opened, so no path from a secret's text reaches what it writes.
+struct Shown<'a>(NativeValues<'a>);
+
+impl corvid_public_json::ValueReader for Shown<'_> {
+    type Value = Slot;
+
+    fn int(&mut self, value: &Slot) -> Result<i64, String> {
+        corvid_public_json::ValueReader::int(&mut self.0, value)
+    }
+    fn float(&mut self, value: &Slot) -> Result<f64, String> {
+        corvid_public_json::ValueReader::float(&mut self.0, value)
+    }
+    fn bool(&mut self, value: &Slot) -> Result<bool, String> {
+        corvid_public_json::ValueReader::bool(&mut self.0, value)
+    }
+    fn string(&mut self, value: &Slot) -> Result<String, String> {
+        corvid_public_json::ValueReader::string(&mut self.0, value)
+    }
+    fn option(&mut self, option: &Type, value: &Slot) -> Result<Option<Slot>, String> {
+        corvid_public_json::ValueReader::option(&mut self.0, option, value)
+    }
+    fn list(&mut self, list: &Type, value: &Slot) -> Result<Vec<Slot>, String> {
+        corvid_public_json::ValueReader::list(&mut self.0, list, value)
+    }
+    fn map(&mut self, map: &Type, value: &Slot) -> Result<Vec<(Slot, Slot)>, String> {
+        corvid_public_json::ValueReader::map(&mut self.0, map, value)
+    }
+    fn result(&mut self, result: &Type, value: &Slot) -> Result<(bool, Slot), String> {
+        corvid_public_json::ValueReader::result(&mut self.0, result, value)
+    }
+    fn record(&mut self, record: &corvid_ir::IrType, value: &Slot) -> Result<Vec<Slot>, String> {
+        corvid_public_json::ValueReader::record(&mut self.0, record, value)
+    }
+    fn variant(&mut self, sum: &corvid_ir::IrType, value: &Slot) -> Result<(usize, Vec<Slot>), String> {
+        corvid_public_json::ValueReader::variant(&mut self.0, sum, value)
+    }
+    fn grounded(&mut self, grounded: &Type, value: &Slot) -> Result<(Slot, Vec<J>), String> {
+        corvid_public_json::ValueReader::grounded(&mut self.0, grounded, value)
+    }
+    fn confidence(&mut self, value: &Slot) -> f64 {
+        corvid_public_json::ValueReader::confidence(&mut self.0, value)
+    }
+    fn json(&mut self, value: &Slot) -> Result<J, String> {
+        corvid_public_json::ValueReader::json(&mut self.0, value)
+    }
+    fn text_scalar(&mut self, ty: &Type, value: &Slot) -> Result<corvid_public_json::text_scalar::TextScalar, String> {
+        corvid_public_json::ValueReader::text_scalar(&mut self.0, ty, value)
+    }
+    fn secret(&mut self, _value: &Slot) -> Result<J, String> {
+        Ok(J::String(crate::REDACTED_SECRET.to_string()))
+    }
+    fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
+        corvid_public_json::ValueReader::tensor(&mut self.0, value)
+    }
+}
+
 /// [`native_value_from_json_checked`] keeping the decoder's whole error,
 /// with the place in `json` it refused: a built server's route runner words
 /// a refused request field from it as `corvid serve` does (native route

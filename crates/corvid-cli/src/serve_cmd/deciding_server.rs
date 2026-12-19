@@ -98,7 +98,8 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
     }
 
     fn ran_after_approval(&self, id: &str, handler: &str, ran: &corvid_runtime::approval_decisions::Ran) {
-        activity_log::ran_after_approval(self.0, id, handler, ran);
+        let _ = handler;
+        activity_log::ran_after_approval(self.0, id, ran);
     }
 
     fn log_internal(&self, route: &str, code: &str, cause: &str) {

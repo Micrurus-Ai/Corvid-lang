@@ -17,7 +17,7 @@ use crate::request_text::urlencoded_record;
 use corvid_runtime::queue_approver::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
 
 use super::caller::{enforce_route_policy, optional_route_actor, stub_actor_value, EnforcedRouteActor};
-use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_body};
+use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_body, refused_values};
 use super::reply::{capture_pending_invocation_if_queued, finish, reply_encoding};
 use super::route_table::{bind_path, RouteMeta};
 use super::upload_body::{parse_multipart_upload, RouteRequestBody};
@@ -96,7 +96,7 @@ pub(super) async fn run_route(
     let query_value = match &meta.query_ty {
         Some(ty) => match holding_rules(&state, "invalid_query", || urlencoded_record(&raw_query, ty, &types_by_id, "query")) {
             Ok(Ok(v)) => Some(v),
-            Ok(Err(e)) => return (StatusCode::BAD_REQUEST, Json(e.body("invalid_query"))).into_response(),
+            Ok(Err(e)) => return refused_values(e.error.body("invalid_query"), &e.by_rules),
             Err(refused) => return refused,
         },
         None => None,
@@ -131,7 +131,7 @@ pub(super) async fn run_route(
             };
             match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, "form")) {
                 Ok(Ok(value)) => Some(value),
-                Ok(Err(err)) => return refused_form((StatusCode::BAD_REQUEST, Json(err.body("invalid_form"))).into_response()),
+                Ok(Err(err)) => return refused_form(refused_values(err.error.body("invalid_form"), &err.by_rules)),
                 Err(refused) => return refused_form(refused),
             }
         }

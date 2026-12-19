@@ -232,6 +232,20 @@ pub(crate) fn text_scalar_of_value(value: &Value) -> Option<TextScalar> {
 
 /// Encode `value`, of type `ty`, as compact public JSON text with sorted
 /// object keys: `value.to_json()`.
+/// The place of each calc-refined field inside `value`, of type `ty`, by
+/// the shared walk (`corvid_public_json::for_each_calc_field`), which native
+/// code walks its decoded values with. For the test that holds it to the
+/// interpreter's own walk.
+#[cfg(test)]
+pub(crate) fn calc_field_places(value: &Value, ty: &Type, types_by_id: &HashMap<DefId, &IrType>, root: &str) -> Result<Vec<String>, String> {
+    let mut places = Vec::new();
+    corvid_public_json::for_each_calc_field(value, ty, types_by_id, &mut InterpreterValues::default(), root, &mut |found| {
+        places.push(found.path.to_string());
+        Ok(true)
+    })?;
+    Ok(places)
+}
+
 pub fn encode_public_json_text(
     value: &Value,
     ty: &Type,

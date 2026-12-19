@@ -758,7 +758,7 @@ Alerts we recommend you build from those signals:
 
 #### A. A write route does not run
 
-**Diagnose** by status code (see `crates/corvid-cli/src/serve_cmd.rs`):
+**Diagnose** by status code (see `crates/corvid-cli/src/serve_cmd/caller.rs` and `crates/corvid-cli/src/serve_cmd/reply.rs`):
 
 - `401` — no valid session. The caller must sign in through Google.
 - `202` with `approval_id` and `poll` — queued, waiting for a reviewer.
@@ -972,7 +972,7 @@ properties hold, because nothing in the app provides them yet:
 
 1. A signed-in caller posts to a write route. `corvid serve` queues an
    approval and answers `202` with `approval_id` and a `poll` URL (see
-   `crates/corvid-cli/src/serve_cmd.rs`).
+   `crates/corvid-cli/src/serve_cmd/reply.rs`).
 2. A reviewer lists pending approvals with `GET /__approvals` and reads
    one with `GET /__approvals/<id>`.
 3. The reviewer decides with `POST /__approvals/<id>/approve` (runs the
@@ -1072,7 +1072,7 @@ should check:
 ### Segregation of duties
 
 `corvid serve` refuses a decision from the requester, for every route
-(see `crates/corvid-cli/src/serve_cmd.rs`, `approve_approval`). The
+(see `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`, `approve_approval`). The
 query in §10 incident C audits it from the stored rows.
 
 ---

@@ -148,6 +148,27 @@ pub fn has_credentials(provider: &IdentityProvider, env: &dyn Fn(&str) -> Option
     read_credentials(&preset_for(&provider.kind).provider_name, env).is_ok()
 }
 
+/// The line that names a setting a server needs and lacks: the built
+/// server prints these together, one per line.
+pub fn setting_not_set(name: &str, what: &str) -> String {
+    format!("`{name}` is not set: {what}")
+}
+
+/// Every credential `provider` needs that `env` does not hold, each as
+/// `(variable, what it is)`: what a server that signs people in names at
+/// start, all at once.
+pub fn missing_credentials(provider: &IdentityProvider, env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let provider_name = preset_for(&provider.kind).provider_name;
+    let set = |var: &str| env(var).is_some_and(|value| !value.trim().is_empty());
+    [
+        (client_id_var(&provider_name), format!("the OAuth client id of the `{provider_name}` sign-in provider")),
+        (client_secret_var(&provider_name), format!("the OAuth client secret of the `{provider_name}` sign-in provider")),
+    ]
+    .into_iter()
+    .filter(|(var, _)| !set(var))
+    .collect()
+}
+
 fn read_credentials(
     provider_name: &str,
     env: &dyn Fn(&str) -> Option<String>,

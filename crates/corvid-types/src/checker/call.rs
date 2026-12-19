@@ -82,8 +82,8 @@ impl<'a> Checker<'a> {
                     DeclKind::ImportedUse => {
                         self.check_imported_use_call(def_id, &name.name, args, name.span, span)
                     }
-                    DeclKind::Import if self.models.and_then(|models| models.get(&entry.name)).is_some() => {
-                        let loaded = self.models.and_then(|models| models.get(&entry.name)).cloned().expect("checked above");
+                    DeclKind::Import if self.models.is_some_and(|models| models.contains(&entry.name)) => {
+                        let loaded = self.models.and_then(|models| models.declaration(&entry.name)).expect("checked above");
                         let model = entry.name.clone();
                         self.check_model_call(&model, loaded, args, span)
                     }

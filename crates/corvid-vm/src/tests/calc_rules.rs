@@ -26,18 +26,80 @@ type Shipment:
     | Boxed(sku: String where valid_sku, weight: Int)
     | Loose
 
+type Crate:
+    label: String where not_blank
+    lines: List<Line>
+    stamp: String where valid_sku
+    weight: Int where between(1, 500)
+
 agent main() -> Int:
     return 0
 ";
 
 /// Decode `json` as the type named `name`, in the public JSON form a
 /// request body has, through `decode_holding_rules`.
-fn decoded(ir: &corvid_ir::IrFile, name: &str, json: serde_json::Value) -> Result<Result<Value, String>, RulesRefused> {
+fn decoded(ir: &corvid_ir::IrFile, name: &str, json: serde_json::Value) -> Result<Result<Value, Undecoded<String>>, RulesRefused> {
     let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let ty = corvid_types::Type::Struct(ir.types.iter().find(|ty| ty.name == name).expect("declared").id);
     decode_holding_rules(ir, &empty_runtime(), || {
         crate::public_json::decode_public_json(&json, &ty, &types, corvid_public_json::UnknownFields::Reject).map_err(|e| format!("{e:?}"))
     })
+}
+
+/// Decode `json` as a `Crate` the way a server reads a request's value,
+/// every refusal reported, and give the `refused` list of the answer: the
+/// decoder's entries with the rules' entries put among them.
+fn refused_in_a_crate(ir: &corvid_ir::IrFile, json: serde_json::Value) -> Vec<(String, String)> {
+    let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let ty = corvid_types::Type::Struct(ir.types.iter().find(|ty| ty.name == "Crate").expect("declared").id);
+    let undecoded = decode_holding_rules(ir, &empty_runtime(), || {
+        crate::public_json::decode_public_json_every_refusal(&json, &ty, &types, corvid_public_json::UnknownFields::Reject)
+    })
+    .unwrap_or_else(|refused| panic!("the decoder refuses this first: {refused}"))
+    .expect_err("a value the decoder refuses");
+    let serde_json::Value::Array(mut refused) = undecoded.error.refused_json() else { panic!("a list") };
+    undecoded.by_rules.add_to(&mut refused);
+    refused.iter().map(|entry| (entry["path"].as_str().unwrap().to_string(), entry["rule"].as_str().unwrap().to_string())).collect()
+}
+
+/// A value the decoder refuses does not hide the values a rule of the
+/// program's own refuses: every refused value is listed, in the order
+/// what was sent is read, each at its place. It used to list only what
+/// the decoder refused, because the rules ran only on a value that
+/// decoded.
+#[test]
+fn a_value_the_decoder_refuses_does_not_hide_what_a_rule_refuses() {
+    let ir = ir_of(SHOP);
+    let listed = |json| refused_in_a_crate(&ir, json);
+    let pair = |path: &str, rule: &str| (path.to_string(), rule.to_string());
+    let good = json!({"sku": "SKU-123456", "pairs": 2});
+
+    let both = listed(json!({"label": "   ", "lines": [good, {"sku": "nope", "pairs": 2}], "stamp": "14 May", "weight": 0}));
+    assert_eq!(
+        both,
+        [pair("label", "not_blank"), pair("lines[1].sku", "valid_sku"), pair("stamp", "valid_sku"), pair("weight", "between(1, 500)")]
+    );
+
+    // A value that passes its rule is not listed, and one of the wrong
+    // kind is refused once, by the decoder: its rule never ran on it.
+    let wrong_kind = listed(json!({"label": "Tea", "lines": [good], "stamp": 14, "weight": 0}));
+    assert_eq!(wrong_kind, [pair("stamp", "String"), pair("weight", "between(1, 500)")]);
+
+    // A record refused inside a list: the value beside it is still held.
+    let inside = listed(json!({"label": "Tea", "lines": [{"sku": "nope", "pairs": "two"}], "stamp": "SKU-123456", "weight": 3}));
+    assert_eq!(inside, [pair("lines[0].sku", "valid_sku"), pair("lines[0].pairs", "Int")]);
+}
+
+/// The list never grows past the most an answer names, wherever the
+/// rules' entries fall in it.
+#[test]
+fn rules_entries_keep_the_list_within_its_limit() {
+    let ir = ir_of(SHOP);
+    let bad = json!({"sku": "nope", "pairs": "two"});
+    let lines: Vec<_> = std::iter::repeat(bad).take(corvid_public_json::MOST_REFUSED).collect();
+    let listed = refused_in_a_crate(&ir, json!({"label": "Tea", "lines": lines, "stamp": "SKU-123456", "weight": 3}));
+    assert_eq!(listed.len(), corvid_public_json::MOST_REFUSED);
+    assert_eq!((listed[0].0.as_str(), listed[1].0.as_str()), ("lines[0].sku", "lines[0].pairs"));
 }
 
 #[test]
@@ -54,7 +116,7 @@ fn a_decoded_value_is_held_to_every_rule_inside_it() {
     assert!(refused.contains("`Line.pairs` must satisfy `even`"), "{refused}");
 
     // Inside a list, and inside an option.
-    decoded(&ir, "Basket", json!({"lines": [good.clone(), good.clone()], "gift": good.clone()})).unwrap().unwrap_or_else(|e| panic!("{e}"));
+    decoded(&ir, "Basket", json!({"lines": [good.clone(), good.clone()], "gift": good.clone()})).unwrap().unwrap_or_else(|e| panic!("{}", e.error));
     let second = decoded(&ir, "Basket", json!({"lines": [good.clone(), {"sku": "nope", "pairs": 2}], "gift": null})).unwrap_err().to_string();
     assert!(second.contains("`Line.sku`: Use the format SKU-123456") && second.contains("\"nope\""), "{second}");
     let gift = decoded(&ir, "Basket", json!({"lines": [], "gift": {"sku": "SKU-123456", "pairs": 5}})).unwrap_err().to_string();
@@ -130,6 +192,24 @@ fn every_value_a_rule_refuses_is_reported_where_it_was_sent() {
     assert_eq!(refused.iter().map(|one| one.path.as_str()).collect::<Vec<_>>(), ["shipment.fields[0]"]);
 }
 
+/// At most `MOST_REFUSED` refusals are reported, however many fields of
+/// one record a rule refuses, and no rule runs past that: a record whose
+/// two fields are both refused does not carry the count one over.
+#[test]
+fn no_more_refusals_are_reported_than_the_limit() {
+    let ir = ir_of(SHOP);
+    let bad = json!({"sku": "nope", "pairs": 3});
+    let lines: Vec<_> = (0..corvid_public_json::MOST_REFUSED).map(|_| bad.clone()).collect();
+    let refused = decoded(&ir, "Basket", json!({"lines": lines, "gift": null})).unwrap_err();
+    assert_eq!(refused.every.len(), corvid_public_json::MOST_REFUSED);
+    // One refusal first, so a line's first refusal reaches the limit and
+    // its second would pass it.
+    let mut odd: Vec<_> = (0..corvid_public_json::MOST_REFUSED).map(|_| bad.clone()).collect();
+    odd.insert(0, json!({"sku": "SKU-123456", "pairs": 3}));
+    let refused = decoded(&ir, "Basket", json!({"lines": odd, "gift": null})).unwrap_err();
+    assert_eq!(refused.every.len(), corvid_public_json::MOST_REFUSED);
+}
+
 /// The walk names a field exactly as the decoder does: the same value
 /// refused for its kind by the decoder and by a rule is at one path.
 #[test]
@@ -145,4 +225,33 @@ fn a_rule_and_the_decoder_name_a_field_alike() {
     .unwrap_err();
     let by_rule = decoded(&ir, "Basket", json!({"lines": [good, {"sku": "SKU-123456", "pairs": 3}], "gift": null})).unwrap_err();
     assert_eq!(by_decoder.path, by_rule.every[0].path);
+}
+
+/// Native code walks a decoded value by its type
+/// (`corvid_public_json::for_each_calc_field`); the interpreter walks its
+/// values without their types. The two must find the same fields at the
+/// same places in the same order: here every rule refuses, so the
+/// interpreter reports every field it found.
+#[test]
+fn the_shared_walk_finds_the_fields_the_interpreter_finds() {
+    let ir = ir_of(&format!(
+        "{SHOP}\ntype Depot:\n    baskets: Map<String, Basket>\n    by_count: Map<Int, Line>\n    last: Result<Line, Line>\n    shipped: List<Shipment>\n"
+    ));
+    let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let depot = corvid_types::Type::Struct(ir.types.iter().find(|ty| ty.name == "Depot").unwrap().id);
+    let bad = json!({"sku": "no", "pairs": 1});
+    let sent = json!({
+        "baskets": {"front": {"lines": [bad.clone(), bad.clone()], "gift": bad.clone()}, "odd key": {"lines": [], "gift": null}},
+        "by_count": [[2, bad.clone()]],
+        "last": {"err": bad.clone()},
+        "shipped": [{"variant": "Boxed", "fields": ["no", 1]}, {"variant": "Loose", "fields": []}],
+    });
+    let value = corvid_public_json::leaving_calc_rules_to_the_caller(|| {
+        crate::public_json::decode_public_json(&sent, &depot, &types, corvid_public_json::UnknownFields::Reject)
+    })
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let by_interpreter: Vec<String> = hold_decoded_every(&ir, &empty_runtime(), &value, "depot").unwrap().into_iter().map(|one| one.path).collect();
+    let shared = crate::public_json::calc_field_places(&value, &depot, &types, "depot").unwrap();
+    assert_eq!(shared, by_interpreter);
+    assert_eq!(by_interpreter.len(), 11, "{by_interpreter:#?}");
 }

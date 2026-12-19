@@ -70,6 +70,8 @@ impl Refusals {
             self.refused.push(entry);
         }
         self.first.get_or_insert(sentence);
+        // What places a value left to a calc rule among these.
+        corvid_public_json::note_refused_so_far(self.refused.len());
     }
 
     pub(crate) fn full(&self) -> bool {
@@ -121,8 +123,11 @@ pub(crate) fn record_from_values(
             }
         };
         // The field's `where` refinement, by the rule and in the words the
-        // JSON decoder and a built server's route runner use.
-        if let Some(error) = corvid_public_json::refinement_violation(&field.name, field, &corvid_vm::value_to_json(&value)) {
+        // JSON decoder and a built server's route runner use. The value is
+        // given in its public JSON form, as a JSON body's is: a value left
+        // to a calc rule is read back from it when another field is refused.
+        let sent = corvid_vm::encode_public_json(&value, &field.ty, types_by_id).unwrap_or_else(|_| corvid_vm::value_to_json(&value));
+        if let Some(error) = corvid_public_json::refinement_violation_in(&ir_type.name, &field.name, field, &sent) {
             let raw = match &value {
                 Value::List(_) => None,
                 _ => given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str),
@@ -186,6 +191,11 @@ pub(crate) fn urlencoded_value(
 }
 
 
+/// Read request text (a path segment or one query value) as a value of
+/// its declared type, through the public JSON decoder, so a `Decimal`,
+/// time or plain variant reads exactly as in a JSON body. A type that
+/// cannot be request text is refused here as the checker refuses it,
+/// never passed on as text where another type was declared.
 pub(crate) fn coerce_str_to_value(raw: &str, ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Result<Value, String> {
     corvid_vm::public_json::decode_request_text(raw, ty, types_by_id)
         .unwrap_or_else(|| Err(format!("`{}` cannot be read from request text", ty.display_name())))

@@ -37,8 +37,10 @@ pub struct Checked {
     pub stream_views: HashMap<Span, String>,
     /// The record each blank form, `form_for(target, label)`, draws its
     /// controls from, keyed by the callee's span: the one resolution of
-    /// the target, which lowering reads and never repeats.
-    pub blank_forms: HashMap<Span, DefId>,
+    /// the target, which lowering reads and never repeats. A record of
+    /// this module or one imported from another, as the checker named it;
+    /// lowering finds it in the merged program.
+    pub blank_forms: HashMap<Span, Type>,
     /// The calc each `where <calc>` refinement runs, keyed by where the
     /// calc's name is written: resolved once, here, and read by lowering.
     pub calc_rules: HashMap<Span, DefId>,
@@ -529,7 +531,7 @@ struct Checker<'a> {
     /// retires a family at once.
     inside_retired: bool,
     stream_views: HashMap<Span, String>,
-    blank_forms: HashMap<Span, DefId>,
+    blank_forms: HashMap<Span, Type>,
     calc_rules: HashMap<Span, DefId>,
     imported_calls: HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7): every value-expression
@@ -1496,10 +1498,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether the program asks for the approval `label`: an `approve`
+    /// line names it, in this file or in a file it imports, or it is the
+    /// label of a dangerous tool declared here. An `approve` needs no
+    /// dangerous tool behind it, so the lines themselves are read, from
+    /// the resolver's list of them.
     fn has_known_approval_label(&self, label: &str) -> bool {
-        self.tools_by_id.values().any(|tool| {
-            matches!(tool.effect, Effect::Dangerous) && pascal_case(&tool.name.name) == label
-        })
+        self.resolved.approval_labels.contains(label)
+            || self.module_resolution.is_some_and(|modules| {
+                modules.all_modules.values().any(|module| module.resolved.approval_labels.contains(label))
+            })
+            || self.tools_by_id.values().any(|tool| {
+                matches!(tool.effect, Effect::Dangerous) && pascal_case(&tool.name.name) == label
+            })
     }
 
     /// Provenance Propagation D5 (slice 7): record `span` if `from`

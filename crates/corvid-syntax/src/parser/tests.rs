@@ -3384,7 +3384,7 @@ replay \"t.jsonl\":
             message("type Roles:
     agent: String
 "),
-            "found the keyword `agent`, expected a name; `agent` is a word of the language, so choose another"
+            "`agent` is a word the language keeps for itself, so it cannot be a name here"
         );
         assert_eq!(message("agent 7() -> Int:
     return 1
@@ -3435,8 +3435,8 @@ agent main() -> Int:
         assert_eq!(
             said,
             [
-                "found the keyword `agent`, expected a name; `agent` is a word of the language, so choose another",
-                "found the keyword `tool`, expected a name; `tool` is a word of the language, so choose another"
+                "`agent` is a word the language keeps for itself, so it cannot be a name here",
+                "`tool` is a word the language keeps for itself, so it cannot be a name here"
             ]
         );
         let kinds: Vec<&str> = file
@@ -3472,14 +3472,88 @@ traces: none
         let tokens = lex(src).expect("lex failed");
         let (file, errors) = parse_file(&tokens);
         let said: Vec<String> = errors.iter().map(|e| e.kind.to_string()).collect();
-        assert_eq!(said, ["found the keyword `agent`, expected a name; `agent` is a word of the language, so choose another"]);
+        assert_eq!(said, ["`agent` is a word the language keeps for itself, so it cannot be a name here"]);
         let identity = file.decls.iter().find_map(|decl| match decl {
             Decl::Identity(identity) => Some(identity),
             _ => None,
         });
         let roles: Vec<&str> = identity.expect("the identity block is declared").roles.iter().map(|role| role.name.as_str()).collect();
-        assert_eq!(roles, ["manager"]);
+        // The role is read under the word written, so a use of it is known.
+        assert_eq!(roles, ["agent", "manager"]);
         assert!(file.decls.iter().any(|decl| matches!(decl, Decl::Traces(_))));
+    }
+
+    /// Every word the lexer reads as a keyword, written where a field's
+    /// name goes, is one error that names the word and offers a name that
+    /// is not itself reserved. The field is read under the word written,
+    /// so the type keeps both fields and nothing follows from the mistake.
+    #[test]
+    fn every_reserved_word_as_a_field_name_is_one_error_and_the_field_is_read() {
+        for word in TokKind::KEYWORDS {
+            let src = format!("type Roles:\n    {word}: String\n    manager: String\n");
+            let tokens = lex(&src).expect("lex failed");
+            let (file, errors) = parse_file(&tokens);
+            assert_eq!(errors.len(), 1, "`{word}`: {errors:#?}");
+            assert_eq!(errors[0].kind, ParseErrorKind::ReservedWordAsName { word }, "`{word}`");
+            assert_eq!(&src[errors[0].span.start..errors[0].span.end], *word);
+            assert_eq!(
+                errors[0].kind.to_string(),
+                format!("`{word}` is a word the language keeps for itself, so it cannot be a name here")
+            );
+            let offered = crate::errors::name_in_place_of(word);
+            assert!(TokKind::keyword_from(&offered).is_none(), "`{offered}` is offered for `{word}` and is reserved");
+            assert!(offered.contains(word), "`{offered}` is made from `{word}`");
+            let hint = errors[0].kind.hint().expect("a reserved word as a name has a hint");
+            assert_eq!(hint, format!("use another name, such as `{offered}`: write `{offered}` here and wherever this name is used"));
+            let Some(Decl::Type(roles)) = file.decls.first() else { panic!("`{word}`: the type is declared") };
+            let fields: Vec<&str> = roles.fields.iter().map(|field| field.name.name.as_str()).collect();
+            assert_eq!(fields, [*word, "manager"], "`{word}`");
+        }
+    }
+
+    /// A reserved word as a parameter's name, as a local's name and where
+    /// the name is read: one error at each place, and the agent is read
+    /// whole, so its body is checked and its other names are known.
+    #[test]
+    fn a_reserved_word_as_a_parameter_and_a_local_is_read_as_the_name() {
+        let src = "agent lend(tool: String, borrower: String) -> String:\n    propose = tool + borrower\n    return propose.trim()\n";
+        let tokens = lex(src).expect("lex failed");
+        let (file, errors) = parse_file(&tokens);
+        let words: Vec<&str> = errors
+            .iter()
+            .map(|error| match &error.kind {
+                ParseErrorKind::ReservedWordAsName { word } => *word,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(words, ["tool", "propose", "tool", "propose"]);
+        let Some(Decl::Agent(agent)) = file.decls.first() else { panic!("the agent is declared") };
+        assert_eq!(agent.params.iter().map(|param| param.name.name.as_str()).collect::<Vec<_>>(), ["tool", "borrower"]);
+        assert!(matches!(&agent.body.stmts[0], Stmt::Let { name, .. } if name.name == "propose"), "{:#?}", agent.body.stmts[0]);
+        assert_eq!(agent.body.stmts.len(), 2);
+    }
+
+    /// A keyword where a name goes that is followed by another word is not
+    /// read as a name: the line is some other mistake, and reading on
+    /// would report it twice. It is still said in the same words.
+    #[test]
+    fn a_reserved_word_followed_by_a_word_is_one_error() {
+        let src = "agent main() -> Int:\n    return 1\n\ntype if broken:\n    name: String\n\nagent other() -> Int:\n    return 2\n";
+        let tokens = lex(src).expect("lex failed");
+        let (file, errors) = parse_file(&tokens);
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert_eq!(errors[0].kind, ParseErrorKind::ReservedWordAsName { word: "if" });
+        assert_eq!(file.decls.len(), 2);
+    }
+
+    /// A word that is not reserved keeps the general hint; only a reserved
+    /// word is told it is reserved.
+    #[test]
+    fn a_number_where_a_name_goes_is_not_called_a_reserved_word() {
+        let tokens = lex("agent 7() -> Int:\n    return 1\n").expect("lex failed");
+        let (_, errors) = parse_file(&tokens);
+        assert_eq!(errors[0].kind.to_string(), "found the number `7`, expected a name");
+        assert_eq!(errors[0].kind.hint().as_deref(), Some("write a name such as `reviewer` here"));
     }
 
     /// An item whose error is found after its last line (a

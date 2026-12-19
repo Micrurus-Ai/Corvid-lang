@@ -120,7 +120,12 @@ pub(crate) fn decode_json_input(
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, serde_json::Value> {
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || json_input(endpoint, json, types_by_id)) {
-        Ok(decoded) => decoded,
+        // An input that did not decode: the decoder's answer, its `refused`
+        // list also naming each value a calc rule refuses.
+        Ok(decoded) => decoded.map_err(|mut undecoded| {
+            undecoded.by_rules.add_to_answer(&mut undecoded.error);
+            undecoded.error
+        }),
         Err(refused) => Err(rule_refusal("invalid_input", &refused)),
     }
 }
@@ -159,19 +164,9 @@ pub(crate) struct Rules<'a> {
 /// listed in (docs/proposals/one-answer-for-every-refused-value.md), so a
 /// caller reads one shape whichever rule refused a value.
 pub(crate) fn rule_refusal(error: &str, refused: &corvid_vm::RulesRefused) -> serde_json::Value {
-    let first = &refused.first;
-    let mut body = serde_json::json!({ "error": error, "detail": first.kind.to_string() });
-    if let corvid_vm::InterpErrorKind::RuleRefused { slot, rule, message, .. } = &first.kind {
-        body["field"] = serde_json::json!(slot);
-        body["rule"] = serde_json::json!(rule);
-        if let Some(message) = message {
-            body["message"] = serde_json::json!(message);
-        }
-    }
-    if !refused.every.is_empty() {
-        body["refused"] = refused.refused_json();
-    }
-    body
+    use corvid_public_json::calc_rule_answers::{rules_not_checked, rules_refused};
+    let every: Vec<_> = refused.every.iter().filter_map(corvid_vm::RuleRefusal::refused_by_rule).collect();
+    rules_refused(error, &every).unwrap_or_else(|| rules_not_checked(error, &refused.first.kind.to_string()))
 }
 
 fn json_input(
@@ -198,7 +193,11 @@ fn json_input(
     let mut refused: Vec<serde_json::Value> = Vec::new();
     for (name, ty) in &endpoint.params {
         let given = object.get(name).unwrap_or(&serde_json::Value::Null);
-        match corvid_vm::decode_public_json_every_refusal(given, ty, types_by_id, UnknownFields::Reject) {
+        // A value left to a calc rule is listed under this parameter, and
+        // placed after the refusals of the parameters before it.
+        corvid_public_json::note_refused_so_far(refused.len());
+        let decoded = corvid_public_json::passing_over_under(name, || corvid_vm::decode_public_json_every_refusal(given, ty, types_by_id, UnknownFields::Reject));
+        match decoded {
             Ok(value) => values.push(value),
             Err(e) => {
                 refused.extend(refusals::refused_under(name, &e));
@@ -242,7 +241,15 @@ pub(crate) fn decode_text_input(
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, TextInputRefusal> {
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || text_input(endpoint, given, types_by_id, source)) {
-        Ok(decoded) => decoded,
+        // Fields that did not read: each value a calc rule refuses is
+        // named among them.
+        Ok(decoded) => decoded.map_err(|undecoded| match undecoded.error {
+            TextInputRefusal::RefusedFields(mut refused) => {
+                undecoded.by_rules.add_to(&mut refused.refused);
+                TextInputRefusal::RefusedFields(refused)
+            }
+            other => other,
+        }),
         Err(refused) => Err(TextInputRefusal::RuleRefused(rule_refusal("invalid_form", &refused))),
     }
 }

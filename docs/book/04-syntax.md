@@ -59,6 +59,22 @@ generic `calc first<T>(...)` forms stay post-v1.0 (see
 Identifiers are snake_case. Type names are PascalCase. Effect names are
 snake_case (they look like values, not types — they ARE values).
 
+The language keeps some words for itself, and a field, a parameter or
+any other name cannot be one of them. `corvid check` names the word and
+offers another name, such as `tool_name` for `tool`.
+
+Reserved words: `agent`, `tool`, `prompt`, `eval`, `test`, `fixture`,
+`mock`, `server`, `schedule`, `zone`, `type`, `session`, `identity`,
+`connector`, `memory`, `import`, `as`, `pub`, `extern`, `extend`,
+`public`, `package`, `try`, `on`, `error`, `retry`, `times`, `backoff`,
+`linear`, `exponential`, `approve`, `dangerous`, `effect`, `uses`,
+`assert`, `assert_snapshot`, `model`, `requires`, `route`,
+`progressive`, `below`, `rollout`, `ensemble`, `vote`, `adversarial`,
+`propose`, `challenge`, `adjudicate`, `if`, `else`, `elif`, `for`,
+`while`, `in`, `return`, `yield`, `break`, `continue`, `pass`,
+`replay`, `match`, `fn`, `when`, `true`, `false`, `nothing`, `and`,
+`or`, `not`.
+
 Built-in types: `Int`, `Float`, `Bool`, `String`, `Nothing`,
 `List<T>`, `Stream<T>`, `Option<T>`, `Result<T,E>`, `Grounded<T>`,
 `Map<K,V>`.

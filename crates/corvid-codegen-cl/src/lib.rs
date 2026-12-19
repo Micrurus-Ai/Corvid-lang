@@ -41,6 +41,7 @@ pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_ground
 pub mod grounded_option;
 pub use grounded_option::{grounded_option, unsupported_grounded_option_use};
 mod list_transform_loop;
+mod rule_rounds;
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;

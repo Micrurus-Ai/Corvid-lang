@@ -18,7 +18,7 @@ pub(super) use destructors::{
     define_option_destructor, define_result_destructor, define_struct_destructor,
 };
 pub(super) use form_funcs::FormFuncs;
-pub(super) use funcs::RuntimeFuncs;
+pub(super) use funcs::{RuleFuncs, RuntimeFuncs};
 pub(super) use payload::*;
 pub(super) use stackmap::{define_function_with_stack_maps, emit_stack_map_table};
 pub(super) use symbols::*;

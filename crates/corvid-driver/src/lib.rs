@@ -37,6 +37,7 @@ mod package_policy;
 mod package_registry;
 mod package_version;
 mod native_ability;
+mod native_decoded_rules;
 mod native_cache;
 mod render;
 pub mod spec_check;
@@ -153,7 +154,7 @@ pub use replay_job::replay_job_from_source;
 pub use trace_fresh::run_fresh_from_source_async;
 pub use build::{
     build_catalog_descriptor_for_source, build_job_runner_to_disk, build_native_to_disk, build_target_to_disk,
-    build_server_to_disk, build_wasm_to_disk, build_wasm_with_component_locations, wasm_output_dir_for, AbiBuildOutput,
+    build_server_to_disk, server_build_toolchain_status, SERVER_BUILD_NEEDS_RUST, build_wasm_to_disk, build_wasm_with_component_locations, wasm_output_dir_for, AbiBuildOutput,
     BuildTarget, NativeBuildOutput, ServerBuildOutput, SigningRequest, TargetBuildOutput,
     WasmBuildOutput,
 };

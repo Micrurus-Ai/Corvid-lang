@@ -42,11 +42,13 @@ A prompt with several messages is keyed by its messages: `asked` is then the JSO
 | `List<T>` | `[..., ...]` |
 | `Option<T>` | the value, or `null` |
 | a record | `{"field": ..., "other": ...}` |
-| a sum type's variant | `{"tag": "variant", "type": "Priority", "variant": "Urgent", "fields": []}` |
-| a variant with fields | the same, with the fields' values in declaration order in `fields` |
+| a choice whose options all carry no data | the option's name, `"Urgent"` |
+| a choice with an option that carries data | `{"tag": "variant", "type": "Priority", "variant": "Low", "fields": ["a typo"]}`, with the fields' values in declaration order in `fields`; an option without data has `"fields": []` |
 | `Result<T, E>` | `{"tag": "ok", "ok": ...}` or `{"tag": "err", "err": ...}` |
 
-For a sum type only `variant` is required when reading, and `fields` when the variant has any. A choice whose options all carry no data may also be written as the option's name alone, `"Urgent"`. That holds wherever Corvid reads JSON: a recorded answer, a request body, an action's input and an assistant's tool call. Corvid still writes the object; writing the name is [planned](../proposals/a-plain-choice-is-its-name-in-json.md).
+A choice whose options all carry no data is also read from the object, `{"tag": "variant", "type": "Priority", "variant": "Urgent", "fields": []}`, so a file written that way keeps working. In the object only `variant` is required when reading, and `fields` when the option has any. A choice with any option that carries data is written as the object for every option.
+
+The name is read wherever Corvid reads JSON: a recorded answer, a request body, an action's input and an assistant's tool call. The line to paste for a missing answer, below, writes the name. A route's or an action's reply still writes the object for every choice; writing the name there is [planned](../proposals/a-plain-choice-is-its-name-in-json.md).
 
 ## When an answer is missing
 
@@ -56,11 +58,11 @@ A question with no recorded answer stops the run. The message shows the exact qu
 prompt `triage` has no recorded answer for what it asked. It asked:
     Triage this ticket: "the site is down"
 To answer it offline, add this line to `/home/you/desk/answers/triage.jsonl` after changing its answer. The answer shown is a placeholder (empty text, zero, or the first of each choice):
-    {"asked":"Triage this ticket: \"the site is down\"","answer":{"priority":{"fields":[],"tag":"variant","type":"Priority","variant":"Urgent"},"score":0,"summary":"","tags":[]}}
+    {"asked":"Triage this ticket: \"the site is down\"","answer":{"priority":"Urgent","score":0,"summary":"","tags":[]}}
 Or record a model's answer once with `corvid run --live --record`.
 ```
 
-Paste the line, edit the values, and run again. The line is a template and not an answer: pasted as it is, it records empty text, zeros and first choices as if a model had said them. When the whole answer is one choice, the message names the choices to pick from. The template uses empty text, zeros, empty lists and the first variant of each sum type. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
+Paste the line, edit the values, and run again. The line is a template and not an answer: pasted as it is, it records empty text, zeros and first choices as if a model had said them. When the whole answer is one choice, the message names the choices to pick from. The template uses empty text, zeros, empty lists and the first option of each choice: its name when no option of the choice carries data (`Priority` here is `Urgent`, `Normal` or `Low`), and the object otherwise. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
 
 The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
 
@@ -79,7 +81,7 @@ A recorded answer is still used first, so tests and a first run stay exact and f
 - The model is one Ollama has: `ollama:<name>`. A hosted model is not accepted on this line yet, because it would spend money on every new question; the program refuses to start and says so.
 - The line belongs beside `answers = "recorded"`. With `answers = "live"` every question already goes to the model, and the line is refused.
 - Corvid does not look for a model and use it. The name is written in the project's file.
-- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, answers from neither: it asks the model its own configuration names.
+- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, does not read `corvid.toml` or `CORVID_ANSWERS`: it asks the model its own configuration names, unless whoever starts it sets `CORVID_RECORDED_ANSWERS_DIR` to the `answers/` directory, as below.
 - If Ollama is not running, a question nobody recorded fails as a model that cannot be reached, and `try ... else` catches it like any other.
 
 `corvid new` asks this computer once whether Ollama is running. If it is, the new project's `corvid.toml` carries the line with the first model Ollama lists, and the command says so; if not, the line is there as a comment. The message for a question nobody recorded offers the line too, when a model is running. Finding a model only ever writes or shows a line: nothing is used that the project's file does not name.
@@ -110,6 +112,16 @@ When a fallback answers for a missing recording, the application prints the ques
 In a test, check the answer directly to show that you expect the fallback. For example, `assert label("Printer") == None` passes quietly when the fallback returns `None`. You can also save the answer in a local name and check it later. Checking one answer leaves the notice for any other call, even if both returned the same value. Evals and unchecked answers still get a short notice.
 
 Without a `try`, an unrecorded question stops the run, and under `corvid serve` the request fails with HTTP 500.
+
+## A built program or server
+
+`corvid run`, `corvid serve` and `corvid test` read `[models] answers` in `corvid.toml` and `CORVID_ANSWERS`. A program or server built with `corvid build` reads neither. It answers from recorded answers only when whoever starts it names the directory:
+
+```sh
+CORVID_RECORDED_ANSWERS_DIR=answers ./target/server/main_server
+```
+
+Each request is then answered from the recordings, as `corvid serve` answers it. Without the variable, a built program asks the model its own settings name (`CORVID_MODEL` and the provider's key). With neither, a prompt fails, and the message names both ways. The variable is never set for you: a shipped server answers from recordings only when its start says so.
 
 ## Changing answers while a server runs
 

@@ -158,28 +158,12 @@ pub(super) async fn undo(State(state): State<Arc<ServeState>>, Path(id): Path<St
 /// A reviewer decided the approval `approval_id`: its call's approval part,
 /// and, when denied, its end.
 pub(super) fn reviewed(state: &ServeState, approval_id: &str, reviewer: &str, approved: bool) {
-    let Some(id) = logged(state.activity.by_approval(approval_id)).flatten() else { return };
-    let at = super::epoch_ms();
-    let status = if approved { "approved" } else { "denied" };
-    logged(state.activity.set_approval(&id, &Approval { id: approval_id.into(), status: status.into(), reviewer: Some(reviewer.into()), at_ms: Some(at) }));
-    if !approved {
-        logged(state.activity.set_execution(&id, &Execution::Refused { at_ms: at, reason: "the reviewer denied it".into() }));
-    }
+    logged(corvid_runtime::approval_activity::reviewed(&state.activity, approval_id, reviewer, approved, super::epoch_ms()));
 }
 
 /// The run an approval released: its execution, apart from the approval.
-pub(super) fn ran_after_approval(state: &ServeState, approval_id: &str, _agent: &str, ran: &corvid_runtime::approval_decisions::Ran) {
-    use corvid_runtime::approval_decisions::Ran;
-    let Some(id) = logged(state.activity.by_approval(approval_id)).flatten() else { return };
-    let at_ms = super::epoch_ms();
-    let execution = match ran {
-        Ran::Answered { encoded, returned_error } => {
-            let encoded = encoded.clone().unwrap_or_else(|reason| serde_json::json!({ "public": reason }));
-            Execution::answered(encoded, *returned_error, at_ms)
-        }
-        Ran::Failed { detail } => Execution::failed_to_answer(detail, at_ms),
-    };
-    logged(state.activity.set_execution(&id, &execution));
+pub(super) fn ran_after_approval(state: &ServeState, approval_id: &str, ran: &corvid_runtime::approval_decisions::Ran) {
+    logged(corvid_runtime::approval_activity::ran_after_approval(&state.activity, approval_id, ran, super::epoch_ms()));
 }
 
 fn execution_of(state: &ServeState, agent: &str, outcome: &Result<Value, RunError>) -> Execution {

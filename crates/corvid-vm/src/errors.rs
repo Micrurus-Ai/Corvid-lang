@@ -201,11 +201,9 @@ impl fmt::Display for InterpErrorKind {
             Self::IndexOutOfBounds { len, index } => {
                 write!(f, "index {index} out of bounds for list of length {len}")
             }
-            Self::RuleRefused { slot, rule, message: Some(message), value } => {
-                write!(f, "`{slot}`: {message} (this value is {value}, which `{rule}` refuses)")
-            }
-            Self::RuleRefused { slot, rule, message: None, value } => {
-                write!(f, "`{slot}` must satisfy `{rule}`, and this value does not: {value}")
+            Self::RuleRefused { slot, rule, message, value } => {
+                let (before, after) = corvid_ast::calc_rule_refusal(slot, rule, message.as_deref());
+                write!(f, "{before}{value}{after}")
             }
             Self::RefinementViolated { type_name, field, refinement, value } => {
                 write!(f, "`{type_name}.{field}` must be {refinement}, but this value is {value}")

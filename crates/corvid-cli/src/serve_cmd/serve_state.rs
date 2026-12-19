@@ -11,23 +11,6 @@ use super::{
     held_requests, live, request_traces,
 };
 
-/// What the serve loop remembers about each in-flight approval so the
-/// `/__approvals/:id/approve` handler can re-execute the original
-/// agent without the client having to re-POST. Captured when an
-/// `approve` boundary surfaces `ApprovalQueued` — the dispatch handler
-/// already has the agent name + args at that point and just stashes
-/// them under the freshly-minted approval id.
-///
-/// 33Q2 — `last_handler_error` carries the most recent
-/// re-execution failure when an approval was granted but the
-/// downstream handler errored. The approval stays `pending` so the
-/// reviewer can retry without re-granting; the captured error is
-/// surfaced by `GET /__approvals/<id>` and in the 500 body returned
-/// by `POST /__approvals/<id>/approve` so the reviewer can decide
-/// whether to retry (transient) or `/deny` (permanently broken).
-/// Pre-33Q2 a 500 silently consumed the approval — the bug
-/// anonymous-2026-06-04 P1.2 reported.
-
 /// Shared, read-only serving state: the lowered app, the interpreter
 /// runtime, and the approval queue the runtime's `QueueApprover` writes
 /// into. All three are constructed once at startup and shared across

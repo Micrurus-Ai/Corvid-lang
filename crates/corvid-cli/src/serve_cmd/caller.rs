@@ -10,15 +10,8 @@ use super::own_origin;
 use super::plain_answers::auth_error;
 use super::{epoch_ms, ServeState};
 
-/// Read request text (a path segment or one query value) as a value of
-/// its declared type, through the public JSON decoder, so a `Decimal`,
-/// time or plain variant reads exactly as in a JSON body. A type that
-/// cannot be request text is refused here as the checker refuses it,
-/// never passed on as text where another type was declared.
-/// The unauthenticated `actor` placeholder bound in a route body when
-/// the route carries a policy (slice 52a). Real session-derived actors
-/// land in slices 52e/52f; until then the fields are empty so a body
-/// that reads `actor.id` runs, and authorization is not yet enforced.
+/// An empty actor for a route or live query without a signed-in caller.
+/// A route that requires sign-in must pass the policy check first.
 pub(super) fn stub_actor_value() -> Value {
     let empty_list = Value::List(corvid_driver::ListValue::new(std::iter::empty::<Value>()));
     Value::Struct(corvid_driver::StructValue::new(
@@ -34,17 +27,15 @@ pub(super) fn stub_actor_value() -> Value {
     ))
 }
 
-/// Enforce a route's `requires` authorization policy before the handler
-/// runs (slice 52f). Returns the authenticated typed `actor` value on
-/// success, or a short-circuit `Response` (`401` unauthenticated, `403`
-/// unauthorized / CSRF failure). The actor is ALWAYS derived from the
-/// verified session — never from anything the request supplies.
+/// The verified caller and the actor value the handler receives.
 #[derive(Clone)]
 pub(super) struct EnforcedRouteActor {
     pub(super) actor: corvid_runtime::AuthActor,
     pub(super) value: Value,
 }
 
+/// Check the route's `requires` policy before running the handler.
+/// Return the actor from the verified session or the HTTP refusal.
 pub(super) fn enforce_route_policy(
     state: &ServeState,
     policy: &corvid_ir::IrRoutePolicy,
@@ -164,15 +155,13 @@ pub(super) fn authorize_stored_actor(
     let Some(ctx) = &state.auth_context else {
         return Err(auth_error(StatusCode::UNAUTHORIZED, "authentication required"));
     };
-    let actor = match ctx.auth.get_actor(actor_id) {
-        Ok(Some(actor)) if actor.tenant_id == tenant_id => actor,
-        _ => return Err(auth_error(StatusCode::FORBIDDEN, "the person who started this run is gone")),
-    };
-    let summary = corvid_runtime::route_policy::requirement_summary(policy);
     let trace = format!("durable-run-authz-{}", crate::serve_auth::pkce::random_token());
-    corvid_runtime::route_policy::authorize_actor(&ctx.auth, &ctx.role_permissions, actor, policy, route_path, &summary, &trace)
+    corvid_runtime::route_policy::authorize_stored_actor(&ctx.auth, &ctx.role_permissions, actor_id, tenant_id, policy, route_path, &trace)
         .map(enforced_actor)
-        .map_err(refused_by_policy)
+        .map_err(|refused| match refused {
+            corvid_runtime::route_policy::StoredActorRefusal::Gone => auth_error(StatusCode::FORBIDDEN, "the person who started this run is gone"),
+            corvid_runtime::route_policy::StoredActorRefusal::Refused(refusal) => refused_by_policy(refusal),
+        })
 }
 
 /// The authenticated typed `actor` value bound into a policy route's

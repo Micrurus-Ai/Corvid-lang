@@ -511,7 +511,7 @@ and retention to meet your own recovery objectives (§16).
 - **Request traces** — none: the program declares `traces: none`.
 - **Authorization decisions** — every approval read or decision records a
   redacted `route.authz` decision in the auth store (see
-  `enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd.rs`).
+  `enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`).
 - **Job traces** — `corvid schedule run` executes the job agents through the
   job executor, which writes a JSONL trace per job for `@replayable` agents
   under `target/trace/jobs` (see `crates/corvid-cli/src/cli/jobs.rs`,
@@ -582,7 +582,7 @@ use it. Supply metrics, alert rules and paging routes yourself.
    validation failed`, `cross-tenant approval`, `reviewer lacks the
    approval's required role`, `reviewer lacks the approvals.decide
    permission`, or a self-approval (see `enforce_approval_reviewer` in
-   `crates/corvid-cli/src/serve_cmd.rs`).
+   `crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`).
 4. `404` / `409` on approve or deny — unknown approval id, or already
    decided. On approve, `409 no_pending_invocation` means serve has no
    request held for it (it runs without `CORVID_SERVE_DATA_DIR` and
@@ -701,7 +701,7 @@ corvid serve src/main.cor --mode real
 
 Without `--mode` it exits with E5205 "Connector mode not selected"; there
 is no default (see `check_connector_startup` in
-`crates/corvid-cli/src/serve_cmd.rs`). Mock is an explicit mode, never a
+`crates/corvid-driver/src/connector_startup.rs`). Mock is an explicit mode, never a
 hidden fake (decision record:
 [`docs/proposals/reference-app-writes-as-connectors.md`](../../../../docs/proposals/reference-app-writes-as-connectors.md)).
 
@@ -759,7 +759,7 @@ the file `--approvals-state` names (see `crates/corvid-cli/src/auth_cmd/store.rs
 ### Who may decide
 
 `corvid serve` checks, in order (see `enforce_approval_reviewer` in
-`crates/corvid-cli/src/serve_cmd.rs`):
+`crates/corvid-cli/src/serve_cmd/approval_endpoints.rs`):
 
 1. The approval exists (`404`) and is still pending (`409`).
 2. A valid session (`401`).
