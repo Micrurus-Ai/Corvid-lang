@@ -23,6 +23,11 @@ pub struct RefusedByRule {
 }
 
 impl RefusedByRule {
+    /// This refusal as one refused value of an input that was `sent` so.
+    pub fn refused(&self, sent: crate::refused_input::Sent) -> crate::refused_input::Refused {
+        crate::refused_input::Refused::by_own_rule(sent, self.path.clone(), self.slot.clone(), self.rule.clone(), self.message.as_deref(), self.found.clone())
+    }
+
     /// The sentence a refusal is reported with: the author's message and
     /// the value, or that the value does not satisfy the rule.
     pub fn sentence(&self) -> String {
@@ -111,17 +116,30 @@ impl AlsoRefused {
     /// names no value keeps the answer's keys: nothing in the list says
     /// what it says.
     pub fn add_to(&self, refused: &mut Vec<Value>) -> Option<&RefusedByRule> {
+        self.place(refused, RefusedByRule::entry)
+    }
+
+    /// [`AlsoRefused::add_to`] the values of `input`, a refused input that
+    /// was `sent` so. When a value a rule refused is now the first, the
+    /// answer's keys beside the list describe it.
+    pub fn add_to_input(&self, sent: crate::refused_input::Sent, input: &mut crate::refused_input::RefusedInput) {
+        input.place_among(|refused| self.place(refused, |ours| ours.refused(sent)).is_some());
+    }
+
+    /// The merge itself, over entries of any kind: `entry` makes one from
+    /// a value a rule refused.
+    fn place<T>(&self, refused: &mut Vec<T>, entry: impl Fn(&RefusedByRule) -> T) -> Option<&RefusedByRule> {
         let (first_after, first) = self.0.first()?;
         let decoders = std::mem::take(refused);
         let now_first = (*first_after == 0 && !decoders.is_empty()).then_some(first);
         let mut ours = self.0.iter().peekable();
-        for (index, entry) in decoders.into_iter().enumerate() {
+        for (index, theirs) in decoders.into_iter().enumerate() {
             while let Some((_, ours)) = ours.next_if(|(after, _)| *after <= index) {
-                refused.push(ours.entry());
+                refused.push(entry(ours));
             }
-            refused.push(entry);
+            refused.push(theirs);
         }
-        refused.extend(ours.map(|(_, ours)| ours.entry()));
+        refused.extend(ours.map(|(_, ours)| entry(ours)));
         refused.truncate(crate::MOST_REFUSED);
         now_first
     }
