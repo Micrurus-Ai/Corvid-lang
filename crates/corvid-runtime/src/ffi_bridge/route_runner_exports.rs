@@ -136,6 +136,12 @@ impl RouteTable {
         &self.checked_tables
     }
 
+    /// The decode plan text of the record the route at `index` reads from
+    /// a form, when it reads one.
+    pub(super) fn form_plan(&self, index: usize) -> Option<&str> {
+        self.routes.get(index)?.form_plan.as_deref()
+    }
+
     /// The position of the entry behind `@approval` whose handler is
     /// `handler`: the entry a held request for it runs.
     pub(super) fn held_entry(&self, handler: &str) -> Option<usize> {
@@ -188,6 +194,10 @@ pub(super) struct RouteEntry {
     query: Option<Vec<QueryField>>,
     /// A form body's fields; a route whose body is not a form reads JSON.
     form: Option<Vec<QueryField>>,
+    /// The decode plan text of a form body's record, from which a refused
+    /// form is drawn again for a browser.
+    #[serde(default)]
+    form_plan: Option<String>,
     /// Who may call it.
     #[serde(default)]
     policy: Option<PolicyEntry>,
