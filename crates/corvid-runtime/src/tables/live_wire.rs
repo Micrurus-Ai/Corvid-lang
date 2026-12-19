@@ -3,7 +3,7 @@
 //! serve` and a built server's route runner
 //! (`docs/proposals/live-routes-in-a-built-server.md`).
 
-use super::{LiveChange, LiveChangeKind, LiveRow};
+use super::{live_changes, LiveChange, LiveChangeKind, LiveMessage, LiveRow, WrittenRows};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -48,6 +48,26 @@ pub enum Delivery {
         #[serde(flatten)]
         change: Change,
     },
+}
+
+/// The frames that carry a subscriber from `previous` to `next`: a
+/// snapshot when there is no `batch` (the first read, or one after missed
+/// commits), else the changes the batch's commits made, which may be none.
+/// `settled` says no newer commit was waiting when `next` was read; when
+/// one was, `next` may already show it, a removal's revision is not known
+/// yet, and a removal is sent as a snapshot rather than a guess. `None` for
+/// a row the wire cannot carry.
+pub fn frames(previous: &[LiveRow], next: &[LiveRow], batch: Option<&WrittenRows>, settled: bool) -> Option<Vec<Delivery>> {
+    let Some(written) = batch else {
+        return Some(vec![snapshot(next)?]);
+    };
+    let unknown = WrittenRows::default();
+    let revisions = if settled { written } else { &unknown };
+    match live_changes(previous, next, revisions) {
+        LiveMessage::Unchanged => Some(Vec::new()),
+        LiveMessage::Snapshot(rows) => Some(vec![snapshot(&rows)?]),
+        LiveMessage::Changes(changes) => changes.into_iter().map(change_frame).collect(),
+    }
 }
 
 fn wire_row(revision: i64, row: serde_json::Value) -> Option<Row> {

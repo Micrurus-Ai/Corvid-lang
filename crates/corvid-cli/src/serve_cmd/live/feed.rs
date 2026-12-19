@@ -7,8 +7,8 @@ use corvid_driver::{run_agent_reading_written_rows, run_ir_with_runtime, Runtime
 use corvid_ir::{for_each_expr, live_query, read_tables, IrAgent, IrExprKind, IrFile, IrRoute, IrTable, IrType, LiveQuery};
 use corvid_runtime::tables::{watched_tables, Watched, WrittenBatch};
 use corvid_runtime::tables::{
-    column_kind, live_changes, merge_rechecked, ColumnKind, LiveChange,
-    LiveMessage, LiveRow, OrderColumn, RowOrder, TableCommit, TableEngine, WrittenRows,
+    column_kind, merge_rechecked, ColumnKind,
+    LiveRow, OrderColumn, RowOrder, TableCommit, TableEngine, WrittenRows,
     MOST_ROWS_RECHECKED,
 };
 use corvid_types::Type;
@@ -94,10 +94,6 @@ pub(in crate::serve_cmd) async fn share_commits(
 /// The frame that carries a subscriber to `rows`, as the wire sends it.
 pub(super) fn snapshot(rows: &[LiveRow]) -> Result<Delivery, Failure> {
     corvid_runtime::tables::live_wire::snapshot(rows).ok_or(Failure::Unavailable)
-}
-
-fn change_frame(change: LiveChange) -> Result<Delivery, Failure> {
-    corvid_runtime::tables::live_wire::change_frame(change).ok_or(Failure::Unavailable)
 }
 
 /// Wait for a relevant commit. Lag requires a full replacement snapshot,
@@ -314,22 +310,10 @@ impl Evaluation {
                     Some(written) => self.after_commit(&previous, written).await?,
                     None => self.read(None).await?,
                 };
-                let mut frames = Vec::new();
-                if let Some(written) = &batch {
-                    // A newer commit may already be visible to this read. Its removal
-                    // revision is unknown until we consume that notification.
-                    let unknown = WrittenRows::default();
-                    let revisions = if commits.is_empty() { written } else { &unknown };
-                    match live_changes(&previous, &next, revisions) {
-                        LiveMessage::Unchanged => {}
-                        LiveMessage::Snapshot(rows) => frames.push(snapshot(&rows)?),
-                        LiveMessage::Changes(changes) => for change in changes {
-                            frames.push(change_frame(change)?);
-                        }
-                    }
-                } else {
-                    frames.push(snapshot(&next)?);
-                }
+                // A newer commit may already be visible to this read. Its removal
+                // revision is unknown until we consume that notification.
+                let frames = corvid_runtime::tables::live_wire::frames(&previous, &next, batch.as_ref(), commits.is_empty())
+                    .ok_or(Failure::Unavailable)?;
                 yield (next.clone(), frames);
                 previous = next;
                 batch = wait_for_commit(&mut commits, &self.watched).await?;
