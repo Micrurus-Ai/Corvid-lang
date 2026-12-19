@@ -40,10 +40,6 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// One embedded decode plan per `from_json` target type: the plan text,
     /// its length, and the typeinfo table the plan indexes.
     pub json_decode_plans: std::cell::RefCell<HashMap<Type, (cranelift_module::DataId, i64, cranelift_module::DataId)>>,
-    pub list_map_int: FuncId,
-    pub list_filter_int: FuncId,
-    pub list_fold_int: FuncId,
-    pub list_test_int: FuncId,
     pub list_snapshot: FuncId,
     /// `corvid_list_concat(left, right, typeinfo)`: `left + right` on lists.
     pub list_concat: FuncId,

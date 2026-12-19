@@ -62,3 +62,7 @@ Naming the `for`'s snapshot makes the `for` define a second local, which every o
 A program's `for` always has the flag `false`. The interpreter never sees these loops.
 
 Measured: [dev-log](../../dev-log/2026-12-19-a-list-map-writes-into-its-own-copy.md). The in-place `map` alone brings the loop level with the helpers. `filter` is next, the same way, with `corvid_list_truncate` to cut the copy to what it kept.
+
+## Slice 2 built (2026-12-20)
+
+The loop matched the helpers, so they are retired. A list of numbers takes the same loop as any other list. Measured in the [dev-log](../../dev-log/2026-12-20-a-list-of-numbers-takes-the-same-loop.md): 0.75 s against 0.77 s for `map`, `filter` and `fold`, and 0.43 s against 0.64 s for `any` and `all`. Retiring them brought the refusal of a failing lambda under `try` to lists of numbers, and that refusal is fixed in the same change for every list.

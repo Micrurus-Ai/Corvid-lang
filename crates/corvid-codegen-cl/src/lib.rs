@@ -527,12 +527,6 @@ pub fn native_unwrap_or(kind: corvid_types::BuiltinMethodKind, receiver: &corvid
     }
 }
 
-/// Integer callbacks share one native ABI: environment handle followed by arguments.
-pub fn native_callback_type(ty: &corvid_types::Type) -> bool {
-    use corvid_types::Type;
-    matches!(ty, Type::Function { params, ret, .. } if matches!(**ret, Type::Int | Type::Bool) && params.iter().all(|p| *p == Type::Int))
-}
-
 /// Whether native code runs a function value of this type: each parameter
 /// is a value a named function can take, and the result one it can return
 /// (or nothing). This is the question a named function's own signature is
@@ -620,22 +614,6 @@ pub fn native_lambda_locals(body: &corvid_ir::IrExpr) -> Option<Vec<(corvid_reso
     let mut locals = Vec::new();
     collect(body, &mut locals)?;
     Some(locals)
-}
-
-pub fn native_integer_list_transform(
-    method: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type, args: &[corvid_ir::IrExpr],
-) -> bool {
-    use corvid_types::{BuiltinMethodKind, Type};
-    let (callback, arity, result) = match (method, args) {
-        (BuiltinMethodKind::ListMap, [f]) => (f, 1, Type::Int),
-        (BuiltinMethodKind::ListFilter | BuiltinMethodKind::ListAny | BuiltinMethodKind::ListAll, [f]) => (f, 1, Type::Bool),
-        (BuiltinMethodKind::ListFold, [init, f]) if init.ty == Type::Int => (f, 2, Type::Int),
-        _ => return false,
-    };
-    matches!(receiver, Type::List(element) if **element == Type::Int)
-        && native_callback_type(&callback.ty)
-        && matches!(&callback.ty, Type::Function { params, ret, .. }
-            if params.len() == arity && **ret == result)
 }
 
 pub fn native_string_method(kind: corvid_types::BuiltinMethodKind) -> bool {

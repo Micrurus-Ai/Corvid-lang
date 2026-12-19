@@ -268,37 +268,45 @@ impl Lifter<'_> {
                 self.expr(receiver, owner);
                 args.iter_mut().for_each(|a| self.expr(a, owner));
                 // `map`, `filter`, `any`, `all` and `fold` with a function
-                // native code does not hand to the runtime's integer
-                // helpers become a call of the loop each one is.
-                if !crate::native_integer_list_transform(*kind, &receiver.ty, args) {
-                    let (start, function) = match args.as_slice() {
-                        [function] => (None, function),
-                        [start, function] => (Some(&start.ty), function),
-                        _ => return,
-                    };
-                    let span = expr.span;
-                    // A lambda is written into the loop; the locals it reads
-                    // from around it are passed to the loop beside it.
-                    let captured: Vec<(LocalId, String, corvid_types::Type)> = match &function.kind {
-                        IrExprKind::Lambda { .. } => free_locals(function).into_iter().map(|(id, (name, ty))| (id, name, ty)).collect(),
-                        _ => Vec::new(),
-                    };
-                    let inline = match &function.kind {
-                        IrExprKind::Lambda { params, body } => Some(crate::list_transform_loop::Inline { params: params.as_slice(), body: body.as_ref(), captured: &captured }),
-                        _ => None,
-                    };
-                    if let Some((params, body)) = crate::list_transform_loop::written_out(*kind, &receiver.ty, start, &function.ty, &expr.ty, inline, span) {
-                        let mut given = vec![std::mem::replace(receiver.as_mut(), nothing(span))];
-                        given.append(args);
-                        given.extend(captured.iter().map(|(local_id, name, ty)| IrExpr {
-                            kind: IrExprKind::Local { local_id: *local_id, name: name.clone() },
-                            ty: ty.clone(),
-                            span,
-                        }));
-                        let ty = expr.ty.clone();
-                        let (def_id, callee_name) = self.add(params, ty.clone(), body, owner, span);
-                        expr.kind = Call { kind: IrCallKind::Agent { def_id }, callee_name, args: given };
+                // become a call of the loop each one is.
+                let (start, function) = match args.as_slice() {
+                    [function] => (None, function),
+                    [start, function] => (Some(&start.ty), function),
+                    _ => return,
+                };
+                let span = expr.span;
+                // A lambda is written into the loop; the locals it reads
+                // from around it are passed to the loop beside it.
+                let captured: Vec<(LocalId, String, corvid_types::Type)> = match &function.kind {
+                    IrExprKind::Lambda { .. } => free_locals(function).into_iter().map(|(id, (name, ty))| (id, name, ty)).collect(),
+                    _ => Vec::new(),
+                };
+                // A body that can fail was lifted into an agent above, and
+                // stands as a checked call of it, which only a lambda's own
+                // body may be. Written into the loop it is a plain call,
+                // which the expansion hoists and tests as any call, so its
+                // outage unwinds out of the loop at the item that failed.
+                let inline = match &function.kind {
+                    IrExprKind::Lambda { params, body } => {
+                        let body = match &body.kind {
+                            Outage(corvid_ir::IrOutage::Checked(call)) => call.as_ref(),
+                            _ => body.as_ref(),
+                        };
+                        Some(crate::list_transform_loop::Inline { params: params.as_slice(), body, captured: &captured })
                     }
+                    _ => None,
+                };
+                if let Some((params, body)) = crate::list_transform_loop::written_out(*kind, &receiver.ty, start, &function.ty, &expr.ty, inline, span) {
+                    let mut given = vec![std::mem::replace(receiver.as_mut(), nothing(span))];
+                    given.append(args);
+                    given.extend(captured.iter().map(|(local_id, name, ty)| IrExpr {
+                        kind: IrExprKind::Local { local_id: *local_id, name: name.clone() },
+                        ty: ty.clone(),
+                        span,
+                    }));
+                    let ty = expr.ty.clone();
+                    let (def_id, callee_name) = self.add(params, ty.clone(), body, owner, span);
+                    expr.kind = Call { kind: IrCallKind::Agent { def_id }, callee_name, args: given };
                 }
             }
             TryRetry { body, fallback, .. } => {

@@ -6,8 +6,8 @@
 //! (`outage_lift`), so the ownership analysis, the failure expansion and
 //! the lowering treat it as any function's: there is no second rule for
 //! what a transform retains, releases or does when its function fails.
-//! The runtime's integer helpers (`corvid_list_map_int` and the rest)
-//! stay for a list of numbers with an integer function.
+//! A list of numbers takes the same loop: the runtime's integer helpers it
+//! once took were retired when the loop measured as fast.
 //!
 //! Each loop is a `for` over the list, and a native `for` over a list runs
 //! over a snapshot taken before the first item (`corvid_list_snapshot`),
@@ -19,7 +19,7 @@
 //! that takes no snapshot of its own (`walks_its_own_copy`). `map` writes
 //! each answer over its item; `filter` moves each kept item forward and
 //! cuts the copy to what it kept (`ListTruncate`). One list is made, as
-//! the runtime's integer helpers make one, and never grown.
+//! the runtime's integer helpers did, and never grown.
 //!
 //! A lambda is written into the loop: its parameters are bound to the item
 //! (and `fold`'s running value) and its body stands where the call would
