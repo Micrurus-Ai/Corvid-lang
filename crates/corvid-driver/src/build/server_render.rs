@@ -383,7 +383,11 @@ async fn serve() -> std::io::Result<()> {{
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_tables()?;
-    let listener = TcpListener::bind(format!("{{host}}:{{port}}")).await?;
+    // A port already taken names the address, in `corvid serve`'s words.
+    let address = format!("{{host}}:{{port}}");
+    let listener = TcpListener::bind(&address)
+        .await
+        .map_err(|error| std::io::Error::new(error.kind(), format!("bind {{address}}: {{error}}")))?;
     let addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let started_unix_ms = SystemTime::now()

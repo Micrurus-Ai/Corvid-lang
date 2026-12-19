@@ -56,6 +56,7 @@ pub mod held_requests;
 pub mod queue_approver;
 pub mod approval_policy;
 pub mod approval_queue;
+pub mod data_dir;
 pub mod approval_ui;
 pub mod approvals;
 pub mod approver_bridge;

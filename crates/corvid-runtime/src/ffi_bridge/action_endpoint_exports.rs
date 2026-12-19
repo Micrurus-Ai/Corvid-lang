@@ -411,8 +411,8 @@ pub(super) fn change_log() -> Option<std::sync::Arc<crate::change_log::ChangeLog
 
 /// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`.
 pub(super) fn activity_store() -> Result<ActivityStore, String> {
-    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).ok_or("CORVID_SERVE_DATA_DIR is not set")?;
-    ActivityStore::open(std::path::Path::new(data_dir.trim()).join("activity.sqlite")).map_err(|error| error.to_string())
+    let data_dir = crate::data_dir::from_environment()?.ok_or("CORVID_SERVE_DATA_DIR is not set")?;
+    ActivityStore::open(data_dir.join("activity.sqlite")).map_err(|error| error.to_string())
 }
 
 /// The input is decoded: admit the call. A signed-in person's call is

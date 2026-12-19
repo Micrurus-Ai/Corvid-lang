@@ -74,10 +74,8 @@ pub unsafe extern "C" fn corvid_route_hold_argument(value: i64, plan: *const u8,
 
 /// The data directory the queue and the held requests are kept in.
 fn data_dir() -> std::path::PathBuf {
-    std::env::var("CORVID_SERVE_DATA_DIR")
-        .ok()
-        .filter(|dir| !dir.trim().is_empty())
-        .map(|dir| std::path::PathBuf::from(dir.trim()))
+    crate::data_dir::from_environment()
+        .unwrap_or_else(|error| stop(error))
         .unwrap_or_else(|| stop("an approval is queued under CORVID_SERVE_DATA_DIR, which is not set".into()))
 }
 
