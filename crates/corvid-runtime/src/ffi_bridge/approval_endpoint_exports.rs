@@ -10,9 +10,10 @@
 //! it: the stores in its data directory, and a held request run in a run of
 //! its own (`super::held_run_exports`).
 //!
-//! A person's browser asking for the reviewer's page or the decision page
-//! is answered `501 page_answers_not_built`: the pages are `corvid serve`'s
-//! for now. Every JSON answer is the same as `corvid serve`'s.
+//! A person's browser is answered with the pages `corvid serve` shows
+//! (`crate::approval_pages`, `browser_answers::approval_page`): the list of
+//! what waits, one approval, and what a decision made from the page did.
+//! Every JSON answer is the same as `corvid serve`'s.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -52,6 +53,10 @@ struct ApprovalsRequest {
     /// Whether the body is a form: a person's browser deciding on the page.
     #[serde(default)]
     form: bool,
+    /// The form's text, which carries its CSRF token in the reserved
+    /// field, as a plain form cannot set the header.
+    #[serde(default)]
+    form_body: Option<String>,
     #[serde(flatten)]
     credentials: Credentials,
 }
@@ -66,17 +71,12 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         use std::io::BufRead;
         std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the approvals request could not be read: {error}")));
     }
-    let request: ApprovalsRequest = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the approvals request does not read: {error}")));
+    let mut request: ApprovalsRequest = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the approvals request does not read: {error}")));
     let browser = crate::browser_answers::accepts_page(request.accept.as_deref());
-    let deciding = matches!(request.action.as_str(), "approve" | "deny");
-    if (browser && !deciding) || (browser && request.form) {
-        answered(Answer {
-            status: 501,
-            body: json!({
-                "error": "page_answers_not_built",
-                "detail": "a built server answers approvals as JSON only for now: ask with `Accept: application/json`, or serve the program with `corvid serve`, which shows the approval pages",
-            }),
-        });
+    // A form from the reviewer's page carries its token in the reserved
+    // field; a program sends the header. The one check reads either.
+    if request.form && request.credentials.csrf_header.is_none() {
+        request.credentials.csrf_header = request.form_body.as_deref().and_then(super::action_endpoint_exports::form_csrf_token);
     }
     // A program that signs no one in has no reviewer and no requester.
     if table.identity.is_none() {
@@ -87,25 +87,49 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     match request.action.as_str() {
         "list" => {
             let reviewer = PolicyEntry { authenticated: true, roles: Vec::new(), permissions: vec![APPROVALS_DECIDE_PERMISSION.to_string()] };
-            let caller = authorize(table, &reviewer, "GET /__approvals", request.credentials);
-            answered(decisions::list(&server, &caller.actor.tenant_id))
+            let caller = authorize(table, &reviewer, "GET /__approvals", request.credentials.clone());
+            if !browser {
+                answered(decisions::list(&server, &caller.actor.tenant_id));
+            }
+            match crate::approval_pages::waiting_rows(&server.queue, Some(&session_store()), &caller.actor.id, &caller.actor.tenant_id) {
+                Ok(waiting) => {
+                    let cookie = request.credentials.cookie.unwrap_or_default();
+                    let csrf = crate::route_policy::cookie_value(&cookie, crate::route_policy::CSRF_COOKIE);
+                    page(200, crate::approval_pages::list_page(&waiting, &caller.actor.display_name, csrf.as_deref(), now_ms()))
+                }
+                Err(error) => answered(decisions::store_failure(&server, "GET /__approvals", "approval_queue_list_failed", &error, json!({}))),
+            }
         }
         "read" => {
             let id = id();
             let signed_in = PolicyEntry { authenticated: true, roles: Vec::new(), permissions: Vec::new() };
             let caller = authorize(table, &signed_in, &format!("GET /__approvals/{id}"), request.credentials);
-            let (_, answer) = decisions::read(&server, &session_store(), &caller.actor, &caller.permissions, &id, &authorization_trace());
-            answered(answer)
+            let (reader, answer) = decisions::read(&server, &session_store(), &caller.actor, &caller.permissions, &id, &authorization_trace());
+            // A person's browser, which "See where it stands" brought here,
+            // is shown a page; a program keeps the JSON.
+            match reader {
+                Some(reader) if browser && answer.status == 200 => page(200, crate::browser_answers::approval_page(&answer.body, reader == decisions::Reader::Reviewer)),
+                _ => answered(answer),
+            }
         }
         "approve" | "deny" => {
             let id = id();
-            let (reviewer, record) = server.reviewer(table, &id, request.credentials);
-            let answer = if request.action == "approve" {
-                let state = super::bridge();
-                super::wait(&state.tokio_handle(), async { decisions::approve(&server, &id, &reviewer, &record).await })
-            } else {
-                decisions::deny(&server, &id, &reviewer, &record)
+            let approving = request.action == "approve";
+            let answer = match server.reviewer(table, &id, request.credentials) {
+                Ok((reviewer, record)) if approving => {
+                    let state = super::bridge();
+                    super::wait(&state.tokio_handle(), async { decisions::approve(&server, &id, &reviewer, &record).await })
+                }
+                Ok((reviewer, record)) => decisions::deny(&server, &id, &reviewer, &record),
+                Err(refused) => refused,
             };
+            // A person's browser that decided from the page is shown what
+            // happened, with the endpoint's status.
+            if browser && request.form {
+                let reason = http::StatusCode::from_u16(answer.status).ok().and_then(|status| status.canonical_reason()).unwrap_or("refused");
+                let success = (200..300).contains(&answer.status);
+                page(answer.status, crate::approval_pages::decision_page(success, reason, &answer.body, if approving { "Approved" } else { "Denied" }));
+            }
             answered(answer)
         }
         other => stop(format!("internal compiler error: no approvals request `{other}`")),
@@ -114,6 +138,11 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
 
 fn answered(answer: Answer) -> ! {
     answer_envelope(answer.status, answer.body)
+}
+
+/// Answer a page, `html`, with `status`.
+fn page(status: u16, html: String) -> ! {
+    super::route_runner_exports::send_answer(crate::sign_in::answers::SignInAnswer { status, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Html(html) })
 }
 
 /// This server, as the runtime's decisions need it.
@@ -139,7 +168,7 @@ impl<'a> Deciding<'a> {
 
     /// The verified reviewer of approval `id` and its pending record, or the
     /// refusal answered, as `corvid serve` checks them.
-    fn reviewer(&self, table: &RouteTable, id: &str, credentials: Credentials) -> (crate::AuthActor, ApprovalQueueRecord) {
+    fn reviewer(&self, table: &RouteTable, id: &str, credentials: Credentials) -> Result<(crate::AuthActor, ApprovalQueueRecord), Answer> {
         use crate::approval_reviewer::{reviewer_of, SignIn};
         use crate::route_policy::{cookie_value, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
         let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a decision checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
@@ -151,12 +180,12 @@ impl<'a> Deciding<'a> {
         let given = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
         let sign_in = SignIn { auth: &auth, role_permissions: &role_permissions, csrf_secret: csrf_secret.as_bytes() };
         let trace = format!("approval-authz-{}", authorization_trace());
-        reviewer_of(&self.queue, Some(sign_in), id, "POST", given, &trace, now_ms()).unwrap_or_else(|refusal| {
+        reviewer_of(&self.queue, Some(sign_in), id, "POST", given, &trace, now_ms()).map_err(|refusal| {
             if let Some(cause) = refusal.log_detail() {
                 let code = refusal.public_json()["error"].as_str().unwrap_or("approval_refused").to_string();
                 self.log_internal(&format!("POST /__approvals/{id}"), &code, cause);
             }
-            answered(Answer::refused(refusal))
+            Answer::refused(refusal)
         })
     }
 

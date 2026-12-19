@@ -1,0 +1,9 @@
+# A job's calc-checked argument builds for native code, and the refusal goes
+
+**What.** Readiness item 231, from tester 4 on 0.2.6-beta.3: a server build refused `agent issue(new: NewPermit)`, a helper the route calls, because `NewPermit.plate` has a calc rule. The refusal counted the parameters of every agent a route runner does not decode, since any agent may run as a job. Its message pointed at the file's first line and spoke of a tool's answer, a model's answer and a job's argument, none of which the program had.
+
+**Change.** A job's argument was the last decoded place not yet compared on both engines. `a_jobs_calc_checked_argument_is_refused_alike` runs the same job through the interpreter's job executor and a built job runner: both refuse the argument with the decoder's sentence ("which decoding cannot check yet"), and the outcomes are equal. With every decoded place compared, the native refusal has nothing left to refuse: `native_decoded_rules.rs` and `NotNativeReason::CalcRefinement` are removed. The tester's program builds as a server.
+
+**Not changed.** Neither engine runs the rule on a decoded value yet; both refuse every value of such a field there. That is the open roadmap item for `from_json`, a table's row, a tool's answer, a model's answer and a job's argument; it changes what `corvid serve` gives.
+
+**Tested.** The job test fails before the change (the job runner's build is refused with E1001) and passes after. The unit test `a_calc_checked_value_from_a_tool_a_model_or_a_job_is_native` now includes an agent that takes the record. Also run: `a_calc_checked_answer_is_refused_alike`, `calc_rules_native`, `native_table_rows_as_stored`, `native_route_calc_rules`, and the tester's program built with `--target=server`. `cargo check --workspace --all-targets`. Not run locally: the full workspace suite.

@@ -2108,11 +2108,77 @@ fn a_built_server_decides_an_approval_as_corvid_serve_does() {
     let approved = &built.iter().find(|(what, ..)| what == "the reviewer approves the action").expect("approved").2;
     assert_eq!(approved["result"].as_str(), Some("Ticket 8 refunded for hana"), "{approved}");
 
-    // A person's browser asking for the reviewer's page is told the page is
-    // not built yet, and how to get the answer.
-    let mut browser = mo.clone();
-    browser.push(("Accept".into(), "text/html".into()));
-    let page = send_as(&built_addr, "GET", "/__approvals", "", &browser);
-    assert_eq!(page.status, 501, "{}", page.body);
-    assert!(page.body.contains("a built server answers approvals as JSON only for now"), "{}", page.body);
+}
+
+/// What a person's browser is shown at each step of deciding from the
+/// reviewer's page: the list, one approval as the reviewer and as the
+/// requester read it, and the page after each decision made with a form
+/// that carries its token in the reserved field. Each page is whole, with
+/// the approvals' ids and the times, which differ between runs, written
+/// over.
+fn approval_pages_as_shown(addr: &str, requester: &[(String, String)], reviewer: &[(String, String)]) -> Vec<(String, u16, String, String)> {
+    let refund = r#"{"reason":"charged twice","amount":"12.50"}"#;
+    let held = |path: &str| -> String {
+        let answer = send_as(addr, "POST", path, refund, requester);
+        serde_json::from_str::<serde_json::Value>(&answer.body).unwrap()["approval_id"].as_str().expect("an id").to_string()
+    };
+    let denied = held("/tickets/7/refund");
+    let approved = held("/tickets/9/refund");
+    let browser = |headers: &[(String, String)]| {
+        let mut headers = headers.to_vec();
+        headers.push(("Accept".into(), "text/html".into()));
+        headers
+    };
+    let token = reviewer.iter().find(|(name, _)| name.eq_ignore_ascii_case("x-csrf-token")).map(|(_, value)| value.clone()).expect("a CSRF token");
+    // A plain form sets no CSRF header: its token is in the reserved field.
+    let form_reviewer: Vec<(String, String)> = browser(reviewer).into_iter().filter(|(name, _)| !name.eq_ignore_ascii_case("x-csrf-token")).collect();
+    let with_token = format!("corvid_csrf={token}");
+    let mut pages = Vec::new();
+    let mut shown = |what: &str, answer: Answer| {
+        let mut page = answer.body.replace(&denied, "<denied>").replace(&approved, "<approved>");
+        while let Some(at) = page.find("asked by ") {
+            let end = page[at..].find("</p>").map_or(page.len(), |end| at + end);
+            page.replace_range(at..end, "<when>");
+        }
+        pages.push((what.to_string(), answer.status, answer.content_type, page));
+    };
+    shown("the reviewer's page", send_as(addr, "GET", "/__approvals", "", &browser(reviewer)));
+    shown("the reviewer reads one", send_as(addr, "GET", &format!("/__approvals/{denied}"), "", &browser(reviewer)));
+    shown("the requester reads their own", send_as(addr, "GET", &format!("/__approvals/{denied}"), "", &browser(requester)));
+    shown("a form without its token", send_typed_as(addr, "POST", &format!("/__approvals/{approved}/approve"), "application/x-www-form-urlencoded", "", &form_reviewer));
+    shown("the reviewer denies from the page", send_typed_as(addr, "POST", &format!("/__approvals/{denied}/deny"), "application/x-www-form-urlencoded", &with_token, &form_reviewer));
+    shown("denied twice", send_typed_as(addr, "POST", &format!("/__approvals/{denied}/deny"), "application/x-www-form-urlencoded", &with_token, &form_reviewer));
+    shown("the reviewer approves from the page", send_typed_as(addr, "POST", &format!("/__approvals/{approved}/approve"), "application/x-www-form-urlencoded", &with_token, &form_reviewer));
+    shown("nothing waits", send_as(addr, "GET", "/__approvals", "", &browser(reviewer)));
+    pages
+}
+
+/// A built server shows a person's browser the reviewer's pages that
+/// `corvid serve` shows, whole, and a reviewer decides from them.
+#[test]
+fn a_built_server_shows_the_approval_pages_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), REFUNDS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let hana = serve_support::seed_actor(&data, "hana", "helper");
+    let mo = serve_support::seed_actor(&data, "mo", "manager");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    let served = approval_pages_as_shown(&served_addr, &hana, &mo);
+    let built = approval_pages_as_shown(&built_addr, &hana, &mo);
+    for (by_serve, by_built) in served.iter().zip(&built) {
+        assert_eq!(by_serve, by_built, "corvid serve and the built server showed different pages");
+    }
+    assert_eq!(served.len(), built.len());
+    // What the pages say, so a change to both servers is still seen.
+    let page = |what: &str| served.iter().find(|(said, ..)| said == what).unwrap_or_else(|| panic!("{what}"));
+    assert!(page("the reviewer's page").3.contains("action=\"/__approvals/<denied>/deny\"") && page("the reviewer's page").3.starts_with("<!doctype html><html lang=\"en\">"), "{:?}", page("the reviewer's page"));
+    assert_eq!(page("a form without its token").1, 403, "{:?}", page("a form without its token"));
+    assert!(page("a form without its token").3.contains("This was not decided"), "{:?}", page("a form without its token"));
+    assert!(page("the reviewer denies from the page").3.contains("<h1>Denied</h1>"), "{:?}", page("the reviewer denies from the page"));
+    assert_eq!(page("denied twice").1, 409, "{:?}", page("denied twice"));
+    assert!(page("the reviewer approves from the page").3.contains("<h1>Approved</h1>") && page("the reviewer approves from the page").3.contains("Ticket 9 refunded for hana"), "{:?}", page("the reviewer approves from the page"));
+    assert!(page("nothing waits").3.contains("Nothing is waiting for approval."), "{:?}", page("nothing waits"));
+    assert!(page("the reviewer's page").2.starts_with("text/html"), "{:?}", page("the reviewer's page"));
 }

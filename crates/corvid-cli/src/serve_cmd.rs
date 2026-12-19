@@ -695,7 +695,7 @@ pub(crate) fn cmd_serve(
                     Ok(()) => StatusCode::OK.into_response(),
                     Err(error) => {
                         eprintln!("corvid serve: not ready: {error}");
-                        (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": "not_ready" }))).into_response()
+                        (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }))).into_response()
                     }
                 }
             }),
