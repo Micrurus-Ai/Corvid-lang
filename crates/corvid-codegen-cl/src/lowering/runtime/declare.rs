@@ -39,7 +39,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         module.declare_function(name, Linkage::Import, &sig)
             .map_err(|error| CodegenError::cranelift(format!("declare {name}: {error}"), Span::new(0, 0)))
     };
-    let list_map_int = declare("corvid_list_map_int", 4, true)?;
     // The handle an exported function stores for its host, for a grounded
     // record or a grounded number, from its pointer.
     let grounded_capture_pointer_handle = declare("corvid_grounded_capture_struct_handle", 1, true)?;
@@ -47,8 +46,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let grounded_sources_add = declare("corvid_grounded_sources_add", 1, false)?;
     let grounded_sources_derive = declare("corvid_grounded_sources_derive", 1, false)?;
     let grounded_sources_attach = declare("corvid_grounded_sources_attach", 2, true)?;
-    let list_filter_int = declare("corvid_list_filter_int", 4, true)?;
-    let list_fold_int = declare("corvid_list_fold_int", 5, true)?;
     let list_snapshot = declare("corvid_list_snapshot", 2, true)?;
     let list_concat = declare("corvid_list_concat", 3, true)?;
     let list_slice = declare("corvid_list_slice", 4, true)?;
@@ -61,11 +58,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let map_require_int = declare("corvid_ordered_map_require_int", 2, true)?;
     let map_find = declare("corvid_ordered_map_find", 2, true)?;
     let map_snapshot = declare("corvid_ordered_map_snapshot", 3, true)?;
-    let mut test_sig = module.make_signature();
-    test_sig.params.resize(5, AbiParam::new(I64));
-    test_sig.returns.push(AbiParam::new(I8));
-    let list_test_int = module.declare_function("corvid_list_test_int", Linkage::Import, &test_sig)
-        .map_err(|e| CodegenError::cranelift(format!("declare list any/all: {e}"), Span::new(0, 0)))?;
     let mut structural_sig = module.make_signature();
     structural_sig.params.resize(3, AbiParam::new(I64));
     structural_sig.returns.push(AbiParam::new(I8));
@@ -1171,7 +1163,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         retain: retain_id,
         release: release_id,
         structural_eq, list_contains, equality_layouts: Default::default(), json_decode_plans: Default::default(),
-        list_map_int, list_filter_int, list_fold_int, list_test_int,
         list_snapshot, list_concat, list_slice, list_truncate, list_new, list_append, list_bounds_error, return_temporaries: Default::default(),
         map_new, map_set, map_find, map_require_int, map_snapshot,
         string_concat: concat_id,
