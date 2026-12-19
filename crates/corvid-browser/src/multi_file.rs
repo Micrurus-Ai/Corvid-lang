@@ -320,9 +320,9 @@ fn load_dfs(
         diagnostics.push(Diagnostic {
             guarantee_id: None,
             severity: Severity::Error,
-            message: e.kind.to_string(),
+            message: e.message(source),
             span: browser_span_of(source, e.span),
-            help: None,
+            help: e.hint,
             path: Some(path_key.clone()),
         });
     }

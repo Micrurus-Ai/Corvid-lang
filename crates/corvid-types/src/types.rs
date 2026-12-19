@@ -711,6 +711,16 @@ impl Type {
         self.mentions(&|ty| matches!(ty, Type::Secret))
     }
 
+    /// Whether this type, or a type inside it, is one the checker could
+    /// not work out: a name nothing declares, or a type an error was
+    /// already reported for. A check that judges what a type can do (be
+    /// ordered, be a form field) says nothing about such a type: its
+    /// answer would be a second error about a type the author never
+    /// wrote, and it goes when the first is fixed.
+    pub fn did_not_resolve(&self) -> bool {
+        self.mentions(&|ty| matches!(ty, Type::Unknown))
+    }
+
     /// Whether this type, or any type inside it, satisfies `found`. The
     /// one walk over a type's parts; it does not enter a declared
     /// record's fields, which live in its declaration.

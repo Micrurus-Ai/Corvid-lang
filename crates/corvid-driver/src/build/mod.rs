@@ -732,7 +732,7 @@ fn build_frontend_bundle_with_parser(
     let (file, parse_errs) = parser(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let resolved = crate::modules::resolve_at_path(&file, source_path, &|_| None);
-    diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+    diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
     let typechecked = typecheck_driver_file(&file, &resolved, source_path, config);
     diagnostics.extend(typechecked.diagnostics);
     diagnostics.extend(

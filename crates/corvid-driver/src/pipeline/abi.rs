@@ -48,7 +48,7 @@ pub fn compile_to_abi_with_config(
     if super::has_corvid_imports(&file) {
         let path = crate::modules::no_file();
         let resolved = crate::modules::resolve_at_path(&file, path, &|_| None);
-        diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+        diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
         let outcome = super::typecheck_with_sources(&file, &resolved, path, config, &|_| None);
         diagnostics.extend(outcome.diagnostics);
         diagnostics.extend(outcome.result.checked.errors.iter().cloned().map(Diagnostic::from));
@@ -60,7 +60,7 @@ pub fn compile_to_abi_with_config(
         return Ok(emit(&file, &resolved, &outcome.result.checked, &ir, source, source_path_for_descriptor, generated_at, config));
     }
     let resolved = resolve(&file);
-    diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+    diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
     let checked = typecheck_with_config(&file, &resolved, config);
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
     super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
@@ -161,7 +161,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let syntax_errors = diagnostics.len();
     let resolved = crate::modules::resolve_at_path(&file, std::path::Path::new(source_path_for_contract), open_source);
-    diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+    diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
     let outcome = super::typecheck_with_sources(
         &file,
         &resolved,
