@@ -5,7 +5,7 @@ use super::{Failure, Subscription};
 use crate::serve_cmd::ReplyEncoding;
 use corvid_driver::{run_agent_reading_written_rows, run_ir_with_runtime, Runtime, Value, WrittenKeys};
 use corvid_ir::{for_each_expr, live_query, read_tables, IrAgent, IrExprKind, IrFile, IrRoute, IrTable, IrType, LiveQuery};
-use corvid_runtime::tables::{watched_tables, Watched};
+use corvid_runtime::tables::{watched_tables, Watched, WrittenBatch};
 use corvid_runtime::tables::{
     column_kind, live_changes, merge_rechecked, ColumnKind, LiveChange,
     LiveMessage, LiveRow, OrderColumn, RowOrder, TableCommit, TableEngine, WrittenRows,
@@ -118,21 +118,8 @@ async fn wait_for_commit(
         if !watched.relevant(&commit) {
             continue;
         }
-        let table = watched.table.as_str();
-        let mut written = WrittenRows::default();
-        let mut complete = true;
-        let mut merge = |commit: TableCommit| {
-            if watched.touches_others(&commit) {
-                complete = false;
-            }
-            if Watched::reads(&watched.database, table, &commit) {
-                if let Some(rows) = commit.rows.get(table) {
-                    written.merge(rows);
-                } else {
-                    complete = false;
-                }
-            }
-        };
+        let mut batch = WrittenBatch::default();
+        let mut merge = |commit: TableCommit| batch.add(watched, &commit);
         merge(commit);
         // Bound this batch even if another process is continuously writing.
         for _ in 0..commits.len() {
@@ -145,11 +132,7 @@ async fn wait_for_commit(
                 Err(_) => break,
             }
         }
-        return Ok(Some(if complete {
-            written
-        } else {
-            WrittenRows::default()
-        }));
+        return Ok(Some(batch.finish()));
     }
 }
 

@@ -31,7 +31,7 @@ mod embedding_record;
 mod live;
 mod live_watch;
 pub mod live_wire;
-pub use live_watch::{watched_tables, Watched};
+pub use live_watch::{watched_tables, Watched, WrittenBatch};
 mod test_databases;
 mod live_order;
 pub mod exact_columns;

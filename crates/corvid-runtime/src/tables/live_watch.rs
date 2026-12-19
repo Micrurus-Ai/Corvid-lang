@@ -1,7 +1,7 @@
 //! The tables a live subscription watches, and which commits concern it:
 //! one definition for `corvid serve` and a built server.
 
-use super::TableCommit;
+use super::{TableCommit, WrittenRows};
 use corvid_ir::{IrFile, IrTable};
 
 /// The tables a live query reads (J5): the one it delivers, whose written
@@ -41,4 +41,44 @@ pub fn watched_tables(ir: &IrFile, handler: &str, delivered: &IrTable) -> Watche
     others.sort();
     others.dedup();
     Watched { database: own.0, table: own.1, others }
+}
+
+/// The rows a batch of commits wrote to the delivered table, gathered one
+/// commit at a time. A commit that touches another table the query reads,
+/// or that does not name the delivered table's rows, leaves the batch
+/// knowing only that the query must be read whole. A commit that concerns
+/// neither changes nothing.
+#[derive(Debug)]
+pub struct WrittenBatch {
+    written: WrittenRows,
+    complete: bool,
+}
+
+impl Default for WrittenBatch {
+    fn default() -> Self {
+        Self { written: WrittenRows::default(), complete: true }
+    }
+}
+
+impl WrittenBatch {
+    pub fn add(&mut self, watched: &Watched, commit: &TableCommit) {
+        if watched.touches_others(commit) {
+            self.complete = false;
+        }
+        if Watched::reads(&watched.database, &watched.table, commit) {
+            match commit.rows.get(&watched.table) {
+                Some(rows) => self.written.merge(rows),
+                None => self.complete = false,
+            }
+        }
+    }
+
+    /// The rows to re-check, or no rows when the query must be read whole.
+    pub fn finish(self) -> WrittenRows {
+        if self.complete {
+            self.written
+        } else {
+            WrittenRows::default()
+        }
+    }
 }
