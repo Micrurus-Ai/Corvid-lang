@@ -1,4 +1,5 @@
 //! Observe the same durable cookie and actor authority that HTTP handlers use.
+use corvid_runtime::live_socket;
 use corvid_runtime::{
     auth::{SessionCheck, WatchedSession},
     SessionAuthRuntime,
@@ -28,8 +29,8 @@ impl Authority {
         match self.session.check() {
             SessionCheck::Unchanged => Ok(false),
             SessionCheck::Changed => Ok(true),
-            SessionCheck::Ended => Err(1008),
-            SessionCheck::Unreadable => Err(1011),
+            SessionCheck::Ended => Err(live_socket::CLOSE_SESSION_ENDED),
+            SessionCheck::Unreadable => Err(live_socket::CLOSE_UNAVAILABLE),
         }
     }
 
@@ -41,7 +42,7 @@ impl Authority {
         self.session
             .observation()
             .while_current(send)
-            .map_err(|_| 1011u16)?
+            .map_err(|_| live_socket::CLOSE_UNAVAILABLE)?
             .transpose().map(|sent| sent.is_some())
     }
 }

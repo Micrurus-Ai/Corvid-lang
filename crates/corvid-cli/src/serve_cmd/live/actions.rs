@@ -1,4 +1,5 @@
 //! Dispatch a mutation using the same checked input and authority as its HTTP endpoint.
+use corvid_runtime::live_socket;
 use crate::serve_cmd::{actions, reply_encoding, request_traces, ServeState};
 use axum::body::{to_bytes, Bytes};
 use axum::http::{header, HeaderMap, HeaderValue};
@@ -96,11 +97,11 @@ impl Dispatcher {
             // might already have committed, so the client must report ambiguity.
             let bytes = to_bytes(response.into_body(), MAX_BODY)
                 .await
-                .map_err(|_| 1011u16)?;
-            let body = std::str::from_utf8(&bytes).map_err(|_| 1011u16)?;
+                .map_err(|_| live_socket::CLOSE_UNAVAILABLE)?;
+            let body = std::str::from_utf8(&bytes).map_err(|_| live_socket::CLOSE_UNAVAILABLE)?;
             let mut reply = json!({"type":"action_result","call":call,"status":status,"body":body,"run":run});
             if returned_error {
-                let value = serde_json::from_slice(&bytes).map_err(|_| 1011u16)?;
+                let value = serde_json::from_slice(&bytes).map_err(|_| live_socket::CLOSE_UNAVAILABLE)?;
                 reply["form_error"] = crate::serve_cmd::browser_form::returned_error_detail(&value).into();
             }
             Ok(reply.to_string())

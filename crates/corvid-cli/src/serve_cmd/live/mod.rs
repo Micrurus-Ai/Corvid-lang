@@ -24,9 +24,9 @@ use protocol::Delivery;
 use protocol::Row;
 use std::sync::Arc;
 
-pub(super) const PATH: &str = "/.well-known/corvid/live";
-const ACTION_PROTOCOL: &str = "corvid.live.v2";
-const PROTOCOL: &str = "corvid.live.v1";
+pub(super) const PATH: &str = corvid_runtime::live_socket::PATH;
+const ACTION_PROTOCOL: &str = corvid_runtime::live_socket::ACTION_PROTOCOL;
+const PROTOCOL: &str = corvid_runtime::live_socket::PROTOCOL;
 
 pub(super) struct Session {
     source: Box<dyn AuthorizedSource>,
