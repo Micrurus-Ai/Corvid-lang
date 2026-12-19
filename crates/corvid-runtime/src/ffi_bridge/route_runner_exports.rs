@@ -94,6 +94,10 @@ pub(super) struct RouteTable {
     /// before it listens (`CORVID_TABLES_CHECK`).
     #[serde(default)]
     checked_tables: Vec<crate::tables::DeclaredTable>,
+    /// Whether the program has a prompt, for the line the server prints
+    /// at start about where model answers come from.
+    #[serde(default)]
+    asks_a_model: bool,
 }
 
 impl RouteTable {
@@ -322,13 +326,26 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         super::state::not_a_run();
         check_tables(&table);
     }
-    // The line the server prints at start about what it keeps.
+    // The lines the server prints at start, in `corvid serve`'s order:
+    // where model answers come from, then what it keeps.
     if std::env::var("CORVID_KEPT_STATE_LINE").ok().as_deref() == Some("1") {
         super::state::not_a_run();
-        // A server told to keep nothing has a directory for its run alone,
-        // and says what `corvid serve` says with none.
-        let data_dir = if crate::data_dir::keeps_nothing() { None } else { crate::data_dir::from_environment().unwrap_or_else(|error| stop(error)) };
-        println!("{}", crate::kept_state_line::kept_state_line(data_dir.as_deref(), !table.checked_tables.is_empty()));
+        // Recorded answers and the default model, read as the runtime
+        // that answers a prompt reads them (`with_model_wiring`).
+        let recorded = std::env::var_os(crate::llm::providers::RECORDED_ANSWERS_DIR_ENV).map(std::path::PathBuf::from);
+        let default_model = std::env::var("CORVID_MODEL").unwrap_or_default();
+        let asks_a_model = table.asks_a_model || recorded.is_some();
+        if let Some(line) = crate::model_answers_line::model_answers_line(asks_a_model, recorded.as_deref(), &default_model) {
+            println!("{line}");
+        }
+        // The kept-state line is said for a server that keeps its state
+        // in a directory, or was told to keep nothing; a server with
+        // neither was refused before it listened.
+        if crate::data_dir::keeps_nothing() {
+            println!("{}", crate::kept_state_line::kept_state_line(None, !table.checked_tables.is_empty()));
+        } else if let Some(data_dir) = crate::data_dir::from_environment().unwrap_or_else(|error| stop(error)) {
+            println!("{}", crate::kept_state_line::kept_state_line(Some(&data_dir), !table.checked_tables.is_empty()));
+        }
         std::process::exit(0)
     }
     // The server's `/readyz`.

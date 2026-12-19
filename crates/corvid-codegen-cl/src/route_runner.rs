@@ -144,6 +144,9 @@ pub struct RunnerFacts {
     /// Each declared table, as the runtime describes it
     /// (`corvid_driver::program_tables`, then `DeclaredTable::from_ir`).
     pub checked_tables: Vec<corvid_runtime::tables::DeclaredTable>,
+    /// Whether the program has a prompt, so the server says at start where
+    /// model answers come from, as `corvid serve` does.
+    pub asks_a_model: bool,
 }
 
 /// How a route's body is read.
@@ -438,7 +441,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
         })
         .collect();
     let identity = facts.identity.as_ref().map(|identity| serde_json::json!({ "role_permissions": identity.role_permissions, "declaration": identity.declaration }));
-    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables }).to_string()
+    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables, "asks_a_model": facts.asks_a_model }).to_string()
 }
 
 /// An approval's policy as the route table carries it, with its cost

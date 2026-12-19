@@ -9,4 +9,4 @@ When `corvid serve` starts a program that asks a model, one of its first lines s
   no model is set: a prompt that names no model of its own fails when it is called (set CORVID_MODEL and the provider's key)
 ```
 
-A program with no prompt prints none of them. A built server does not print the line yet.
+A program with no prompt prints none of them. A built server prints the same line; it reads recorded answers from `CORVID_RECORDED_ANSWERS_DIR` when whoever starts it sets that.

@@ -502,10 +502,9 @@ async fn stop_asked() {{
 /// The line `corvid serve` prints about what it keeps, in the runtime's
 /// words, asked of a runner. Printed only when a directory is in force:
 /// without one, a built server keeps nothing between requests.
-fn print_kept_state_line() {{
-    if std::env::var(DATA_DIR_ENV).map_or(true, |dir| dir.trim().is_empty()) {{
-        return;
-    }}
+fn print_start_lines() {{
+    // The runner says where model answers come from, and what this server
+    // keeps when it has a directory for it.
     if let Ok(out) = Command::new(HANDLER).env("CORVID_KEPT_STATE_LINE", "1").stdin(Stdio::null()).output() {{
         if out.status.success() {{
             print!("{{}}", String::from_utf8_lossy(&out.stdout));
@@ -557,7 +556,7 @@ async fn serve() -> std::io::Result<()> {{
         .layer(TraceLayer::new_for_http())
         .with_state(state);
     println!("listening: http://{{addr}}");
-    print_kept_state_line();
+    print_start_lines();
     axum::serve(listener, app)
         .with_graceful_shutdown(async {{
             tokio::select! {{
