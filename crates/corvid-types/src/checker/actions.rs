@@ -51,11 +51,12 @@ impl<'a> Checker<'a> {
         });
     }
 
-    /// No action input may be named like the hidden CSRF field a form for
-    /// an action carries (B10-2b-5): neither a parameter nor, when the
-    /// input is one record, a field of that record.
+    /// No action input may be named like a hidden field a form for an
+    /// action carries for the server, its CSRF token or its own number
+    /// (B10-2b-5): neither a parameter nor, when the input is one record,
+    /// a field of that record.
     pub(super) fn check_action_reserved_names(&mut self, file: &File) {
-        use crate::action_input::{whole_input_type, CSRF_FORM_FIELD};
+        use crate::action_input::{form_own_field, whole_input_type};
         for decl in &file.decls {
             let Decl::Agent(agent) = decl else { continue };
             if agent.action.is_none() {
@@ -68,15 +69,24 @@ impl<'a> Checker<'a> {
                 .filter(|(_, ty, _)| !is_caller(ty))
                 .collect();
             let mut names: Vec<(String, corvid_ast::Span)> = inputs.iter().map(|(n, _, s)| (n.clone(), *s)).collect();
-            if let Some(crate::Type::Struct(id)) = whole_input_type(inputs.iter().map(|(_, ty, _)| ty)) {
-                if let Some(record) = self.types_by_id.get(id) {
-                    names = record.fields.iter().map(|f| (f.name.name.clone(), f.name.span)).collect();
+            if let Some(input) = whole_input_type(inputs.iter().map(|(_, ty, _)| ty)) {
+                // A record of this file is refused at its field. One of
+                // another file is refused at the parameter that takes it:
+                // the field's own place is in that file.
+                let parameter = inputs.iter().find(|(_, ty, _)| ty == input).map(|(_, _, span)| *span);
+                let imported = matches!(input, crate::Type::ImportedStruct(_));
+                if let Some(record) = self.record_decl(input) {
+                    names = record
+                        .fields
+                        .iter()
+                        .map(|f| (f.name.name.clone(), parameter.filter(|_| imported).unwrap_or(f.name.span)))
+                        .collect();
                 }
             }
             for (name, span) in names {
-                if name == CSRF_FORM_FIELD {
+                if let Some(carries) = form_own_field(&name) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::ActionInputReservedName { action: agent.name.name.clone(), name },
+                        TypeErrorKind::ActionInputReservedName { action: agent.name.name.clone(), name, carries },
                         span,
                     ));
                 }

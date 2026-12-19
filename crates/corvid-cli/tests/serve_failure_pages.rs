@@ -24,6 +24,36 @@ server shares:
         return 100 / path.people
 "#;
 
+/// Four forms, numbered in the order the source writes them: 1 holds a
+/// book, 2 adds one through a route, 3 has a label worked out as the page
+/// is drawn, and 4 is a second form for the action of 1 with other words.
+const LIBRARY: &str = r#"type Hold:
+    book: String where len_between(1, 80)
+    days: Int where between(1, 30)
+
+type Book:
+    title: String where len_between(1, 80)
+
+action place_hold(hold: Hold) -> String requires anyone:
+    return hold.book
+
+action cancel_hold(hold: Hold) -> String requires anyone:
+    return hold.book
+
+traces: none
+
+server library:
+    route GET "/" -> html:
+        words = "Cancel " + "it"
+        page = form_for(place_hold, "Hold this book")
+        page = page + form_for("POST /books", "Add book")
+        page = page + form_for(cancel_hold, words)
+        return page + form_for(place_hold, "Reserve")
+
+    route POST "/books" form Book -> html:
+        return body.title
+"#;
+
 const BROWSER: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
 struct Served {
@@ -40,9 +70,13 @@ impl Drop for Served {
 }
 
 fn serve() -> Served {
+    serve_program(SHARES)
+}
+
+fn serve_program(program: &str) -> Served {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
-    std::fs::write(&src, SHARES).unwrap();
+    std::fs::write(&src, program).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
     command.arg("serve").arg(&src).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path());
     let (child, port) = serve_support::serve_on_its_own_port(&mut command);
@@ -150,4 +184,95 @@ fn a_form_the_route_refuses_names_the_field_on_a_page_or_in_json() {
         assert!(!page.contains("form param"), "{sent}: no wording of the server's own: {page}");
         assert!(page.contains("Back</a>"), "{sent}: {page}");
     }
+}
+
+/// The button of the form a refused post gets back.
+fn button(page: &str) -> &str {
+    let (_, after) = page.split_once("<button type=\"submit\">").unwrap_or_else(|| panic!("a form with a button: {page}"));
+    after.split_once("</button>").expect("the button closes").0
+}
+
+/// Post `form` to `path` of the library as a person's browser does, and
+/// read the page that comes back for a refused value.
+fn refused_page(port: u16, path: &str, form: &str) -> String {
+    let asked = [header("Accept", BROWSER), header("Referer", "http://localhost/")];
+    let (status, headers, body) =
+        serve_support::request_as(port, "POST", path, "application/x-www-form-urlencoded", form, &asked).expect("the server answers");
+    assert_eq!(status, 400, "{path} {form}: {body}");
+    assert!(content_type(&headers).starts_with("text/html"), "{path} {form}: {headers:?}");
+    body.as_str().unwrap_or_else(|| panic!("{path} {form}: a page, not {body}")).to_string()
+}
+
+/// A form that names itself by its number comes back, refused, with the
+/// button the source gave it (market readiness, item 228): an action's
+/// form, a second form for the same action with other words, and a
+/// route's form. The form drawn again carries its number, so it keeps its
+/// words when it is refused a second time.
+#[test]
+fn a_refused_form_keeps_the_words_its_source_put_on_the_button() {
+    let app = serve_program(LIBRARY);
+    // The page draws the four forms, each with the words its source gave it.
+    let (status, _, page) = serve_support::request(app.port, "GET", "/", "", &[header("Accept", BROWSER)]).expect("the server answers");
+    let page = page.as_str().unwrap_or_else(|| panic!("a page, not {page}"));
+    assert_eq!(status, 200, "{page}");
+    for words in ["Hold this book", "Add book", "Cancel it", "Reserve"] {
+        assert!(page.contains(&format!("<button type=\"submit\">{words}</button></form>")), "{words}: {page}");
+    }
+    for (path, form, words, number) in [
+        ("/actions/place_hold", "book=&days=3&corvid_form=1", "Hold this book", "1"),
+        ("/actions/place_hold", "book=&days=3&corvid_form=4", "Reserve", "4"),
+        ("/books", "title=&corvid_form=2", "Add book", "2"),
+    ] {
+        let page = refused_page(app.port, path, form);
+        assert_eq!(button(&page), words, "{path} {form}: {page}");
+        assert!(page.contains(&format!("<input type=\"hidden\" name=\"corvid_form\" value=\"{number}\">")), "{path} {form}: the form says again which form it is: {page}");
+        assert_eq!(page.matches("name=\"corvid_form\"").count(), 1, "{path} {form}: {page}");
+    }
+}
+
+/// The number only chooses among the labels the source declared for the
+/// address posted to. Without one, with one that is not a number, names
+/// no form, is given twice or belongs to a form for another address, the
+/// button says what it said before, and nothing that was sent is written
+/// on it. So does a form whose label is worked out as the page is drawn.
+#[test]
+fn a_form_number_that_is_not_this_forms_leaves_the_button_as_it_was() {
+    let app = serve_program(LIBRARY);
+    for (path, form, words) in [
+        ("/actions/place_hold", "book=&days=3", "Place hold"),
+        ("/actions/place_hold", "book=&days=3&corvid_form=", "Place hold"),
+        ("/actions/place_hold", "book=&days=3&corvid_form=Confirm", "Place hold"),
+        ("/actions/place_hold", "book=&days=3&corvid_form=%2B1", "Place hold"),
+        ("/actions/place_hold", "book=&days=3&corvid_form=99", "Place hold"),
+        ("/actions/place_hold", "book=&days=3&corvid_form=1&corvid_form=4", "Place hold"),
+        // Form 2 posts to the route and form 3 to another action.
+        ("/actions/place_hold", "book=&days=3&corvid_form=2", "Place hold"),
+        ("/actions/place_hold", "book=&days=3&corvid_form=3", "Place hold"),
+        ("/books", "title=", "Send"),
+        ("/books", "title=&corvid_form=Confirm", "Send"),
+        ("/books", "title=&corvid_form=1", "Send"),
+        // Form 3 is this action's, and its label is not written in the source.
+        ("/actions/cancel_hold", "book=&days=3&corvid_form=3", "Cancel hold"),
+    ] {
+        let page = refused_page(app.port, path, form);
+        assert_eq!(button(&page), words, "{path} {form}: {page}");
+        assert!(!page.contains("Confirm"), "{path} {form}: nothing the caller sent is on the page as words: {page}");
+    }
+    // A number that is not this form's is not written back either.
+    let page = refused_page(app.port, "/actions/place_hold", "book=&days=3&corvid_form=2");
+    assert!(!page.contains("name=\"corvid_form\""), "{page}");
+}
+
+/// The number is the form's own and no part of the input: a post that
+/// carries it is read as one without it, by an action and by a route.
+#[test]
+fn a_forms_number_is_left_out_of_what_the_program_reads() {
+    let app = serve_program(LIBRARY);
+    let post = |path: &str, form: &str| {
+        serve_support::request_as(app.port, "POST", path, "application/x-www-form-urlencoded", form, &[]).expect("the server answers")
+    };
+    let (status, _, body) = post("/actions/place_hold", "book=Dune&days=3&corvid_form=1");
+    assert_eq!((status, &body), (200, &serde_json::json!("Dune")));
+    let (status, _, body) = post("/books", "title=Dune&corvid_form=2");
+    assert_eq!((status, body.as_str()), (200, Some("Dune")));
 }

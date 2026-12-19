@@ -30,6 +30,14 @@ Nothing the caller sends is ever written on the page as the button's words. The 
 
 `form_for(place_hold, t("hold"))` gives a label the compiler cannot read. Such a form is in the table without a label, and its refused page says what it says today. The reference says so, and the widening is on the list: the form carries its label signed with the server's own secret, so the server can show it again knowing it wrote it. That is a second mechanism with a key to manage, and the literal label covers every form in the book, the starters and the testers' programs, so it is not built first.
 
+### How native code gets the same answer
+
+Agreed with the session that owns native code, before anything is built:
+
+- A form's number is a constant fixed when the program is compiled, on the `form_for` call in the lowered program, from one function. It is never a counter that runs as a page draws. The interpreter and native code both draw `form_for`, and both read the number from that one place.
+- A built server is handed the table as one of the facts it is given about its program, beside the others the route table carries, and passes it to the function that draws the refused page.
+- Every decoder of a posted form leaves `corvid_form` out of the input as it leaves `corvid_csrf` out, in `corvid serve` and in a built server alike. Otherwise one server would refuse a field the other ignores.
+
 ## All three tiers
 
 - **Interface.** The person fixing a form sees the same button they pressed. Nothing for the developer to write.
@@ -50,7 +58,8 @@ A form gains a hidden field. A program whose record has a field named `corvid_fo
 ## Slices
 
 1. The table in the compiled program, the reserved name, the hidden field in `form_for`, and `corvid serve` reading it for an action's form and a route's form. A test posts a wrong value from a form labelled in the source and reads that label on the page that comes back; another posts a number that belongs to a different target and reads today's words.
-2. The built server reads the same table (native code's area). One test, both servers.
+   **Built 2026-12-19, without the hidden field in `form_for`.** The table is `IrFile::forms`, numbered by `corvid_ir::form_numbers` and read from a call by `corvid_ir::form_number`; the reserved names are `corvid_types::action_input::FORM_OWN_FIELDS`; `corvid serve` finds the form with `corvid_runtime::refused_form::posted_form` and draws the form again with its number in it, so a second refusal keeps the words. `form_for` does not write the field yet. The interpreter and native code draw a form through one function and `crates/corvid-driver/tests/native_forms.rs` holds the two texts equal byte for byte, so the interpreter cannot write the field before native code passes the number too, and that is native code's area. Until then no browser sends the number and a person still sees today's words. The tests post the number themselves.
+2. `form_for` writes the field on both engines in one change (the interpreter reads the number from the call; native code passes it to the same drawing), and the built server reads the same table (native code's area). One test, both servers.
 3. The reference and the forms chapter say what the button says, and when it falls back.
 4. Later: the agent graph lists a form's label with its action; a computed label, signed.
 

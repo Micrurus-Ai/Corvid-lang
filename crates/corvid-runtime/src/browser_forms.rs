@@ -218,7 +218,7 @@ pub fn refused_action_form(
     label: &str,
     types: &Types<'_>,
 ) -> Option<String> {
-    refused_form(FormTarget::Action(path), fields, given, refused, label, types)
+    refused_form(FormTarget::Action(path), fields, given, refused, label, None, types)
 }
 
 /// Where a form posts: an action at its path (`/actions/add_card`), or a
@@ -237,19 +237,43 @@ impl FormTarget<'_> {
             FormTarget::Route(target) => route_form_open(target).ok(),
         }
     }
+
+    /// Whether the compiled program's form `declared` posts here.
+    pub fn is(self, declared: &corvid_ir::IrFormTarget) -> bool {
+        match (self, declared) {
+            (FormTarget::Action(path), corvid_ir::IrFormTarget::Action(declared)) => path == declared,
+            (FormTarget::Route(target), corvid_ir::IrFormTarget::Route(declared)) => target == declared,
+            _ => false,
+        }
+    }
+}
+
+/// The hidden field a form says which `form_for` call drew it in: the
+/// number the compiler gave that call. The server finds the form's own
+/// button by it when the form is refused
+/// (docs/proposals/a-refused-form-keeps-its-buttons-words.md).
+fn form_number_field(number: u32) -> String {
+    format!("<input type=\"hidden\" name=\"{}\" value=\"{number}\">", corvid_types::action_input::FORM_NUMBER_FIELD)
 }
 
 /// [`refused_action_form`] for either target: an action's form or a
 /// route's, drawn again by the one loop that marks refused fields.
+/// `number` is the form's own, when the post named a form of the program
+/// that posts to `target`: the form drawn again says it too, so it keeps
+/// its button when it is refused a second time.
 pub fn refused_form(
     target: FormTarget<'_>,
     fields: &[FormField<'_>],
     given: &HashMap<String, Vec<String>>,
     refused: &[(String, String)],
     label: &str,
+    number: Option<u32>,
     types: &Types<'_>,
 ) -> Option<String> {
     let mut html = target.open()?;
+    if let Some(number) = number {
+        html.push_str(&form_number_field(number));
+    }
     let first = fields.iter().find(|field| refused.iter().any(|(name, _)| name == field.name)).map(|field| field.name);
     for field in fields {
         // The text a person sent is held exactly as typed: a refused

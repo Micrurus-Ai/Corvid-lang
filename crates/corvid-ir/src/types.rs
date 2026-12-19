@@ -62,6 +62,12 @@ pub struct IrFile {
     /// runs are recorded, where and for how long. `None` when the program
     /// declares none. `corvid serve` and a compiled binary both follow it.
     pub traces: Option<IrTraces>,
+    /// Every `form_for` call of the program, in the order of their
+    /// numbers: what each posts to, and the words on its button when the
+    /// source writes them as text. A refused form is drawn again with the
+    /// button of the form it says it is
+    /// (docs/proposals/a-refused-form-keeps-its-buttons-words.md).
+    pub forms: Vec<crate::IrForm>,
 }
 
 /// A `traces:` declaration as a run follows it.

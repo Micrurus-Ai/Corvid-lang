@@ -12,7 +12,8 @@ impl<'a> Checker<'a> {
             .push(TypeError::new(TypeErrorKind::InvalidForm { message }, span));
     }
 
-    fn record_decl(&self, ty: &Type) -> Option<&corvid_ast::TypeDecl> {
+    /// The declaration of a record type, of this file or imported.
+    pub(super) fn record_decl(&self, ty: &Type) -> Option<&corvid_ast::TypeDecl> {
         match ty {
             Type::Struct(id) => self.types_by_id.get(id).copied(),
             Type::ImportedStruct(t) => self
@@ -246,18 +247,18 @@ impl<'a> Checker<'a> {
         !invalid
     }
 
-    /// A route's form record may not have a field named like the hidden
-    /// CSRF field a form to that route carries: the two would arrive under
-    /// one name. An action's input is held to the same rule by
-    /// `check_action_reserved_names`.
+    /// A route's form record may not have a field named like a hidden
+    /// field a form to that route carries for the server (its CSRF token,
+    /// its own number): the two would arrive under one name. An action's
+    /// input is held to the same rule by `check_action_reserved_names`.
     pub(super) fn check_route_form_reserved_name(&mut self, ty: &Type, span: Span) {
-        use crate::action_input::CSRF_FORM_FIELD;
-        let taken = self.record_decl(ty).is_some_and(|record| record.fields.iter().any(|field| field.name.name == CSRF_FORM_FIELD));
-        if taken {
-            self.form_error(
-                span,
-                format!("field `{CSRF_FORM_FIELD}` is reserved: a form carries its CSRF token under that name; rename the field"),
-            );
+        use crate::action_input::form_own_field;
+        let taken: Vec<(String, &str)> = self
+            .record_decl(ty)
+            .map(|record| record.fields.iter().filter_map(|field| Some((field.name.name.clone(), form_own_field(&field.name.name)?))).collect())
+            .unwrap_or_default();
+        for (name, carries) in taken {
+            self.form_error(span, format!("field `{name}` is reserved: a form carries {carries} under that name; rename the field"));
         }
     }
 

@@ -26,6 +26,34 @@ pub const ACTIONS_PATH: &str = "/actions/";
 /// absent. It is reserved: no action input may use the name.
 pub const CSRF_FORM_FIELD: &str = "corvid_csrf";
 
+/// The hidden form field a form says which `form_for` call drew it in:
+/// the number the compiler gave that call
+/// (docs/proposals/a-refused-form-keeps-its-buttons-words.md). A form
+/// that is refused comes back with the button its source gave it, found
+/// by this number among the program's own forms; nothing else is read
+/// from the field. It is reserved as [`CSRF_FORM_FIELD`] is.
+pub const FORM_NUMBER_FIELD: &str = "corvid_form";
+
+/// Every field a form carries for the server and not for the program,
+/// each with what it carries, as an error says it. No input of a form may
+/// take one of these names, and every reader of a posted form leaves them
+/// out of the input: this list is the one place both rules read.
+pub const FORM_OWN_FIELDS: [(&str, &str); 2] = [(CSRF_FORM_FIELD, "its CSRF token"), (FORM_NUMBER_FIELD, "its own number")];
+
+/// What a form carries under `name`, when the name is one of the form's
+/// own ([`FORM_OWN_FIELDS`]) and so no input may take it.
+pub fn form_own_field(name: &str) -> Option<&'static str> {
+    FORM_OWN_FIELDS.iter().find(|(reserved, _)| *reserved == name).map(|(_, carries)| *carries)
+}
+
+/// A posted form's values without the form's own fields: what is left is
+/// the input the program reads.
+pub fn leave_out_form_own_fields<V>(given: &mut std::collections::HashMap<String, V>) {
+    for (name, _) in FORM_OWN_FIELDS {
+        given.remove(name);
+    }
+}
+
 /// The attribute on a form that posts to a route (not an action) and
 /// carries [`CSRF_FORM_FIELD`]. It is how the page script finds the form to
 /// fill the field, and how `corvid serve` knows a page needs that script.
@@ -58,6 +86,17 @@ mod tests {
         assert_eq!(whole_input_type([&record]), Some(&record));
         let caller = Type::actor();
         assert_eq!(whole_input_type([&record, &caller]), Some(&record), "the caller is not input");
+    }
+
+    #[test]
+    fn a_forms_own_fields_are_named_once_and_left_out_of_the_input() {
+        assert_eq!(form_own_field("corvid_csrf"), Some("its CSRF token"));
+        assert_eq!(form_own_field("corvid_form"), Some("its own number"));
+        assert_eq!(form_own_field("title"), None);
+        let mut given: std::collections::HashMap<String, Vec<String>> =
+            ["title", "corvid_csrf", "corvid_form"].into_iter().map(|name| (name.to_string(), vec!["x".to_string()])).collect();
+        leave_out_form_own_fields(&mut given);
+        assert_eq!(given.keys().collect::<Vec<_>>(), ["title"]);
     }
 
     #[test]

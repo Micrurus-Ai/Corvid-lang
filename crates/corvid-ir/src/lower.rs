@@ -58,8 +58,10 @@ pub fn lower_with_modules(
             Some(modules),
             Some(module),
             &imported_def_ids,
-        );
+        )
+        .numbering_forms_after(ir.forms.len());
         let module_ir = module_lowerer.lower_file(module.file.as_ref());
+        ir.forms.extend(module_ir.forms);
         ir.types.extend(module_ir.types);
         ir.tools.extend(module_ir.tools);
         ir.prompts.extend(module_ir.prompts);
@@ -114,6 +116,15 @@ fn conflict_constructor(case: corvid_types::ConflictCase, args: Vec<IrExpr>) -> 
         kind: IrCallKind::EnumConstructor { def_id: corvid_types::CONFLICT_TYPE_ID, variant_index: case.index() },
         callee_name: case.name().to_string(),
         args,
+    }
+}
+
+/// The route a `form_for` call posts to, which the checker holds to a
+/// literal such as `"POST /books"`.
+fn route_form_target(target: &Expr) -> Option<crate::IrFormTarget> {
+    match target {
+        Expr::Literal { value: corvid_ast::Literal::String(route), .. } => Some(crate::IrFormTarget::Route(route.clone())),
+        _ => None,
     }
 }
 
@@ -242,6 +253,9 @@ struct Lowerer<'a> {
     /// invoked by name, so the id just needs to be unique in the
     /// runtime's `agents_by_id` map.
     next_synthetic_def_id: u32,
+    /// The number of each `form_for` call lowered here, and the list of
+    /// them the compiled program keeps.
+    form_numbers: crate::form_numbers::FormNumbers,
 }
 
 impl<'a> Lowerer<'a> {
@@ -320,7 +334,15 @@ impl<'a> Lowerer<'a> {
             wrapping_arithmetic: false,
             route_locals: &resolved.route_locals,
             next_synthetic_def_id: SYNTHETIC_ROUTE_AGENT_DEF_ID_BASE,
+            form_numbers: crate::form_numbers::FormNumbers::after(0),
         }
+    }
+
+    /// The same lowering, numbering its forms after the `before` forms
+    /// the files lowered ahead of this one hold.
+    fn numbering_forms_after(mut self, before: usize) -> Self {
+        self.form_numbers = crate::form_numbers::FormNumbers::after(before);
+        self
     }
 
     fn remap_def_id(&self, def_id: DefId) -> DefId {
@@ -704,6 +726,7 @@ impl<'a> Lowerer<'a> {
             connectors,
             actions,
             traces,
+            forms: self.form_numbers.take(),
         }
     }
 
@@ -2527,7 +2550,7 @@ impl<'a> Lowerer<'a> {
                 {
                     let agent = self.action_named(&args[0]).expect("checked by the guard");
                     let path = format!("{}{}", corvid_types::action_input::ACTIONS_PATH, agent.name.name);
-                    let receiver = IrExpr { kind: IrExprKind::Literal(IrLiteral::String(path)), ty: Type::String, span: args[0].span() };
+                    let receiver = IrExpr { kind: IrExprKind::Literal(IrLiteral::String(path.clone())), ty: Type::String, span: args[0].span() };
                     let mut lowered: Vec<IrExpr> = args[1..].iter().map(|arg| self.lower_expr(arg)).collect();
                     let is_button = matches!(self.bindings.get(&name.span), Some(Binding::BuiltIn(BuiltIn::ButtonFor)));
                     if is_button {
@@ -2536,6 +2559,8 @@ impl<'a> Lowerer<'a> {
                         // record travels field by field ("").
                         let field = self.single_input_name(agent).unwrap_or_default();
                         lowered.push(IrExpr { kind: IrExprKind::Literal(IrLiteral::String(field)), ty: Type::String, span: name.span });
+                    } else {
+                        lowered.push(self.form_numbers.number(crate::IrFormTarget::Action(path), &args[2], name.span));
                     }
                     return IrExprKind::BuiltinMethod {
                         kind: if is_button {
@@ -2558,15 +2583,17 @@ impl<'a> Lowerer<'a> {
                         other => unreachable!("the checker records only a record for a blank form, not {other:?}"),
                     };
                     let record = IrExpr { kind: IrExprKind::Literal(IrLiteral::Int(i64::from(record.0))), ty: Type::Int, span: name.span };
-                    let (kind, receiver) = match self.action_named(&args[0]) {
+                    let (kind, receiver, target) = match self.action_named(&args[0]) {
                         Some(agent) => {
                             let path = format!("{}{}", corvid_types::action_input::ACTIONS_PATH, agent.name.name);
-                            let path = IrExpr { kind: IrExprKind::Literal(IrLiteral::String(path)), ty: Type::String, span: args[0].span() };
-                            (corvid_types::BuiltinMethodKind::BlankActionForm, path)
+                            let receiver = IrExpr { kind: IrExprKind::Literal(IrLiteral::String(path.clone())), ty: Type::String, span: args[0].span() };
+                            (corvid_types::BuiltinMethodKind::BlankActionForm, receiver, Some(crate::IrFormTarget::Action(path)))
                         }
-                        None => (corvid_types::BuiltinMethodKind::BlankRouteForm, self.lower_expr(&args[0])),
+                        None => (corvid_types::BuiltinMethodKind::BlankRouteForm, self.lower_expr(&args[0]), route_form_target(&args[0])),
                     };
-                    return IrExprKind::BuiltinMethod { kind, receiver: Box::new(receiver), args: vec![record, self.lower_expr(&args[1])] };
+                    let mut lowered = vec![record, self.lower_expr(&args[1])];
+                    lowered.extend(target.map(|target| self.form_numbers.number(target, &args[1], name.span)));
+                    return IrExprKind::BuiltinMethod { kind, receiver: Box::new(receiver), args: lowered };
                 }
                 // `address_for(target, values)`: the checker proved the
                 // route and that the values are its query.
@@ -2578,10 +2605,12 @@ impl<'a> Lowerer<'a> {
                     };
                 }
                 Some(Binding::BuiltIn(BuiltIn::FormFor)) if args.len() == 3 => {
+                    let mut lowered: Vec<IrExpr> = args[1..].iter().map(|arg| self.lower_expr(arg)).collect();
+                    lowered.extend(route_form_target(&args[0]).map(|target| self.form_numbers.number(target, &args[2], name.span)));
                     return IrExprKind::BuiltinMethod {
                         kind: corvid_types::BuiltinMethodKind::RouteForm,
                         receiver: Box::new(self.lower_expr(&args[0])),
-                        args: args[1..].iter().map(|arg| self.lower_expr(arg)).collect(),
+                        args: lowered,
                     };
                 }
                 Some(Binding::BuiltIn(BuiltIn::Range)) => {

@@ -437,9 +437,9 @@ fn decode_input(
         "application/x-www-form-urlencoded" => {
             let text = std::str::from_utf8(body).map_err(|_| bad_request("invalid_form", "form body must be UTF-8"))?;
             let mut given = urlencoded_values(text).map_err(|err| bad_request("invalid_form", &err))?;
-            // The CSRF field is the form's, not the action's input; no
-            // action input may take its name.
-            given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
+            // The CSRF field and the form's number are the form's, not the
+            // action's input; no action input may take either name.
+            corvid_types::action_input::leave_out_form_own_fields(&mut given);
             decode_text_input(endpoint, &given, types_by_id, corvid_public_json::refused_input::Sent::ActionForm, rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
                 TextInputRefusal::RefusedFields(refused) => (StatusCode::BAD_REQUEST, Json(refused.to_json())).into_response(),
