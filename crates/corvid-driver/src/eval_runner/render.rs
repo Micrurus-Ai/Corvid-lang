@@ -150,7 +150,7 @@ pub(super) fn write_eval_html_report(report: &CorvidEvalReport) -> std::io::Resu
 
 fn render_eval_html_report(report: &CorvidEvalReport) -> String {
     let mut out = String::new();
-    out.push_str("<!doctype html><html><head><meta charset=\"utf-8\">");
+    out.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">");
     out.push_str("<title>Corvid eval report</title>");
     out.push_str("<style>body{font-family:system-ui,sans-serif;margin:2rem;line-height:1.45;color:#17202a}table{border-collapse:collapse;width:100%;margin-top:1rem}th,td{border:1px solid #d7dde5;padding:.5rem;text-align:left;vertical-align:top}.pass{color:#146c2e}.fail{color:#a51d2d}.meta{color:#5c6570}</style>");
     out.push_str("</head><body>");
