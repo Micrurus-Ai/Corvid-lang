@@ -106,6 +106,21 @@ impl RouteTable {
             .map(|entry| (entry.route.as_str(), entry.policy.as_ref()))
     }
 
+    /// Every database a `live` entry's query reads, once each.
+    pub(super) fn live_databases(&self) -> Vec<crate::tables::DeclaredDatabase> {
+        let mut databases: Vec<crate::tables::DeclaredDatabase> = Vec::new();
+        for name in self.routes.iter().filter_map(|entry| entry.live.as_ref()).flat_map(|live| live.databases()) {
+            if databases.iter().any(|database| database.name == name) {
+                continue;
+            }
+            match self.checked_tables.iter().find(|table| table.database.name == name) {
+                Some(table) => databases.push(table.database.clone()),
+                None => stop(format!("internal compiler error: a live query reads the database `{name}`, which the program does not declare")),
+            }
+        }
+        databases
+    }
+
     /// Every table the program declares.
     pub(super) fn checked_tables(&self) -> &[crate::tables::DeclaredTable] {
         &self.checked_tables
@@ -281,6 +296,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
+    // The listening runner of a program with a live route runs until its
+    // server closes it.
+    super::live_listen_exports::listen_when_asked(&table);
     // A browser's answer, when the server asks for one.
     super::browser_answer_exports::answer_when_asked(&table);
     // The person's activity feed, and the end of a call whose run was

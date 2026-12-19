@@ -25,6 +25,13 @@ pub(super) struct LiveEntry {
     watched: Watched,
 }
 
+impl LiveEntry {
+    /// The name of every database whose commits concern the query.
+    pub(super) fn databases(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.watched.database.as_str()).chain(self.watched.others.iter().map(|(database, _)| database.as_str()))
+    }
+}
+
 /// What the server asks, on one line of standard input.
 #[derive(Deserialize, Debug, Default)]
 struct Ask {
