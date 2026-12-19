@@ -42,14 +42,6 @@ struct Ask {
     /// Each commit it heard since, as `TableCommit::to_json` writes it.
     #[serde(default)]
     commits: Vec<Value>,
-    /// Whether no newer commit was waiting when the server started the
-    /// run (see `live_wire::frames`).
-    #[serde(default = "settled")]
-    settled: bool,
-}
-
-fn settled() -> bool {
-    true
 }
 
 /// An evaluation the runner will make: the rows it starts from and what
@@ -60,7 +52,6 @@ struct Evaluation {
     previous: Vec<LiveRow>,
     /// `None` for a snapshot.
     batch: Option<WrittenRows>,
-    settled: bool,
 }
 
 static EVALUATION: OnceLock<Evaluation> = OnceLock::new();
@@ -69,7 +60,7 @@ static EVALUATION: OnceLock<Evaluation> = OnceLock::new();
 /// commits concerns it, so its rows stand and nothing runs.
 fn evaluation(entry: &LiveEntry, ask: Ask) -> Result<Option<Evaluation>, String> {
     let Some(previous) = ask.previous else {
-        return Ok(Some(Evaluation { keys: entry.keys.clone(), previous: Vec::new(), batch: None, settled: ask.settled }));
+        return Ok(Some(Evaluation { keys: entry.keys.clone(), previous: Vec::new(), batch: None }));
     };
     let previous = previous
         .into_iter()
@@ -84,12 +75,15 @@ fn evaluation(entry: &LiveEntry, ask: Ask) -> Result<Option<Evaluation>, String>
             batch.add(&entry.watched, &commit);
         }
     }
-    Ok(relevant.then(|| Evaluation { keys: entry.keys.clone(), previous, batch: Some(batch.finish()), settled: ask.settled }))
+    Ok(relevant.then(|| Evaluation { keys: entry.keys.clone(), previous, batch: Some(batch.finish()) }))
 }
 
 /// What the runner prints once the query ran: the new rows, the snapshot
 /// a subscriber who joins now receives, and the frames that carry every
-/// current subscriber from the previous rows to the new.
+/// current subscriber from the previous rows to the new. Those frames
+/// depend on whether a newer commit was waiting once the read was done
+/// (see `live_wire::frames`), which only the server knows then, so both
+/// are printed: `frames` for none waiting, `frames_unsettled` for one.
 fn answer(evaluation: &Evaluation, rows: Value) -> Result<Value, String> {
     let Value::Array(rows) = rows else {
         return Err("the live query's answer is not a list of rows".into());
@@ -100,11 +94,13 @@ fn answer(evaluation: &Evaluation, rows: Value) -> Result<Value, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let unsendable = || "a row's revision cannot be sent".to_string();
     let snapshot = live_wire::snapshot(&next).ok_or_else(unsendable)?;
-    let frames = live_wire::frames(&evaluation.previous, &next, evaluation.batch.as_ref(), evaluation.settled).ok_or_else(unsendable)?;
+    let frames = live_wire::frames(&evaluation.previous, &next, evaluation.batch.as_ref(), true).ok_or_else(unsendable)?;
+    let unsettled = live_wire::frames(&evaluation.previous, &next, evaluation.batch.as_ref(), false).ok_or_else(unsendable)?;
     Ok(json!({
         "rows": next.into_iter().map(|row| row.row).collect::<Vec<_>>(),
         "snapshot": snapshot,
         "frames": frames,
+        "frames_unsettled": unsettled,
     }))
 }
 
@@ -172,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_first_evaluation_is_a_snapshot() {
-        let evaluation = evaluation(&entry(), Ask { settled: true, ..Ask::default() }).unwrap().unwrap();
+        let evaluation = evaluation(&entry(), Ask::default()).unwrap().unwrap();
         let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
         assert_eq!(answer["frames"].as_array().unwrap().len(), 1);
         assert_eq!(answer["frames"][0]["type"], "snapshot");
@@ -182,13 +178,13 @@ mod tests {
 
     #[test]
     fn a_commit_to_no_table_the_query_reads_runs_nothing() {
-        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Note"], &[])], settled: true };
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Note"], &[])] };
         assert!(evaluation(&entry(), ask).unwrap().is_none());
     }
 
     #[test]
     fn a_commit_that_writes_a_row_sends_its_change() {
-        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Card"], &[("[2]", 2)])], settled: true };
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Card"], &[("[2]", 2)])] };
         let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
         assert_eq!(evaluation.batch.as_ref().unwrap().revision("[2]"), Some(2));
         let answer = answer(&evaluation, json!([card(1, 1), card(2, 2)])).unwrap();
@@ -197,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_commit_to_another_table_the_query_reads_reads_it_whole() {
-        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Board"], &[])], settled: true };
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Board"], &[])] };
         let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
         assert!(evaluation.batch.as_ref().unwrap().is_empty());
         let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
@@ -206,15 +202,16 @@ mod tests {
 
     #[test]
     fn a_removal_while_a_newer_commit_waits_is_a_snapshot() {
-        let ask = Ask { previous: Some(vec![card(1, 1), card(2, 1)]), commits: vec![commit(&["Card"], &[("[2]", 3)])], settled: false };
+        let ask = Ask { previous: Some(vec![card(1, 1), card(2, 1), card(3, 1)]), commits: vec![commit(&["Card"], &[("[2]", 3)])] };
         let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
-        let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
-        assert_eq!(answer["frames"][0]["type"], "snapshot");
+        let answer = answer(&evaluation, json!([card(1, 1), card(3, 1)])).unwrap();
+        assert_eq!(answer["frames"][0]["kind"], "removed");
+        assert_eq!(answer["frames_unsettled"][0]["type"], "snapshot");
     }
 
     #[test]
     fn a_row_without_its_revision_is_refused() {
-        let evaluation = evaluation(&entry(), Ask { settled: true, ..Ask::default() }).unwrap().unwrap();
+        let evaluation = evaluation(&entry(), Ask::default()).unwrap().unwrap();
         assert!(answer(&evaluation, json!([{ "card": 1 }])).is_err());
     }
 }
