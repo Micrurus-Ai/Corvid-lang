@@ -66,12 +66,16 @@ Decided along the way:
   values before a refused one can still leave a rule's refusal out of
   that answer; the next answer names it. The limit bounds how much of a
   hostile request is copied.
-- A built server does not have this gap, because it cannot reach it:
-  `corvid build` refuses, by name, a program that decodes a type with a
-  calc rule (`corvid-driver/src/native_ability.rs`,
-  `native_decoded_rules.rs`). When native code runs rules on decoded
-  values, its decoder needs the same listing; `refinement_violation_in`
-  and the list are in `corvid-public-json`, which the runtime links.
+- A built server has the same gap, since #1002 merged while this was
+  being built: its route runner runs the rules on a value that decoded
+  (`corvid-runtime/src/ffi_bridge/decoded_rules.rs`, `hold_route_value`
+  and `hold_action_inputs`) and answers a refused decode before any rule
+  runs. That file belongs to another session, so it is not changed here.
+  It is filed on the backend roadmap with what the fix needs: the list
+  and `refinement_violation_in` are in `corvid-public-json`, which the
+  runtime links. Until then the two servers answer this one kind of
+  request differently: `corvid serve` names every refused value, a built
+  server names those the decoder refused.
 - The interpreter's own JSON form (`json_to_value`, used for tools and
   models) passes a calc-ruled value over without listing it. Nothing
   that answers a request reads through it.
@@ -92,8 +96,15 @@ Decided along the way:
 
 ## Not tested
 
-- A built server: it refuses to build such a program, so there is
-  nothing to run.
+- `native_route_calc_rules` as it now stands. After `main` was merged in,
+  it failed on one request, `{"sku":"sku 1","pairs":"two"}`, which it
+  held equal on both servers: `corvid serve` now lists `sku` and `pairs`,
+  the built server `pairs`. That request was moved out of the list of
+  equal answers and asserted as the one known difference, pointing at
+  the roadmap item. The edited test was not run here: the build disk was
+  full by then. CI is its first run.
+- A built server answering the tester's request in full: it still has
+  the gap.
 - `corvid act` with flags and a query string with a rule's refusal
   beside a built-in one: they read through the functions the form tests
   cover, and have no test of their own for this case.
