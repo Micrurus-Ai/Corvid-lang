@@ -164,14 +164,19 @@ impl ActionCall {
     pub(super) fn credentials(&self) -> Credentials {
         let mut credentials = self.head.credentials.clone();
         if self.media == Media::Form && credentials.csrf_header.is_none() {
-            credentials.csrf_header = std::str::from_utf8(&self.body)
-                .ok()
-                .and_then(|text| lenient_pairs(text).remove(corvid_types::action_input::CSRF_FORM_FIELD))
-                .and_then(|values| values.into_iter().next())
-                .filter(|token| !token.is_empty());
+            credentials.csrf_header = std::str::from_utf8(&self.body).ok().and_then(form_csrf_token);
         }
         credentials
     }
+}
+
+/// The CSRF token a form carries in its reserved field, when it carries
+/// one: a plain form cannot set the header.
+pub(super) fn form_csrf_token(text: &str) -> Option<String> {
+    lenient_pairs(text)
+        .remove(corvid_types::action_input::CSRF_FORM_FIELD)
+        .and_then(|values| values.into_iter().next())
+        .filter(|token| !token.is_empty())
 }
 
 /// Form-encoded `text` by name, or nothing when it does not read: the CSRF

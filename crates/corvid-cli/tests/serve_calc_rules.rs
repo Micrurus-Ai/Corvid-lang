@@ -376,8 +376,61 @@ fn a_value_a_rule_of_the_programs_own_refuses_is_listed_beside_the_others() {
     assert_eq!(listed(&refused), [pair("places", "between(1, 20)")], "{refused}");
 }
 
+/// The keys outside the `refused` list describe its first entry, whichever
+/// kind of rule refused it. When a rule of the program's own refused the
+/// first value sent and the decoder a later one, they used to describe the
+/// later one: `detail` was about `pairs` while `refused[0]` was `sku`.
+#[test]
+fn the_keys_outside_the_list_describe_the_first_refused_value_when_a_rule_of_the_programs_own_refused_it() {
+    let app = serve();
+    let json_to = |path: &str, body: serde_json::Value| serve_support::request(app.port, "POST", path, &body.to_string(), &[]).expect("the server answers");
+    let form_to = |path: &str, body: &str| serve_support::request_as(app.port, "POST", path, "application/x-www-form-urlencoded", body, &[]).expect("the server answers");
+    let record = json!({"sku": "nope", "pairs": "two"});
+    let answers = [
+        ("a route's JSON body", "invalid_body", "sku", json_to("/order", record.clone())),
+        ("a route's form", "invalid_form", "sku", form_to("/order-form", "sku=nope&pairs=two")),
+        ("a route's query", "invalid_query", "sku", serve_support::request(app.port, "GET", "/find?sku=nope&pairs=two", "", &[]).expect("the server answers")),
+        // `error` is the decoder's, kept: one record that is an action's
+        // whole input is answered `invalid_body` when it does not decode.
+        ("an action's JSON input", "invalid_body", "sku", json_to("/actions/place", record.clone())),
+        ("an action's form", "invalid_form", "sku", form_to("/actions/place", "sku=nope&pairs=two")),
+        ("an action's several parameters", "invalid_input", "order.sku", json_to("/actions/label", json!({"sku": "x", "order": record}))),
+    ];
+    for (sent_as, error, first_path, (status, _, refused)) in answers {
+        assert_eq!((status, refused["error"].as_str()), (400, Some(error)), "{sent_as}: {refused}");
+        let first = &refused["refused"][0];
+        assert_eq!((first["path"].as_str(), first["rule"].as_str()), (Some(first_path), Some("valid_sku")), "{sent_as}: {refused}");
+        assert_eq!(refused["refused"].as_array().map(Vec::len), Some(2), "{sent_as}: {refused}");
+        // What the rule's refusal alone answers, and nothing of the later value.
+        assert_eq!(
+            (refused["field"].as_str(), refused["rule"].as_str(), refused["message"].as_str()),
+            (Some("Order.sku"), Some("valid_sku"), Some("Use the format SKU-123456")),
+            "{sent_as}: {refused}"
+        );
+        assert_eq!(refused["detail"], "`Order.sku`: Use the format SKU-123456 (this value is \"nope\", which `valid_sku` refuses)", "{sent_as}: {refused}");
+        for key in ["path", "expected", "found", "parameter"] {
+            assert!(refused.get(key).is_none(), "{sent_as}: `{key}` would describe the second entry: {refused}");
+        }
+    }
+
+    // The same keys as the rule's refusal gets when it is the only one.
+    let (_, _, alone) = json_to("/order", json!({"sku": "nope", "pairs": 2}));
+    let (_, _, mixed) = json_to("/order", json!({"sku": "nope", "pairs": "two"}));
+    for key in ["error", "detail", "field", "rule", "message"] {
+        assert_eq!(mixed[key], alone[key], "`{key}`: {mixed} beside {alone}");
+    }
+
+    // The decoder's refusal first: its own keys, as before.
+    let (_, _, refused) = json_to("/actions/label", json!({"sku": 5, "order": {"sku": "nope", "pairs": 2}}));
+    assert_eq!((refused["parameter"].as_str(), refused["refused"][0]["path"].as_str(), refused["refused"][1]["path"].as_str()), (Some("sku"), Some("sku"), Some("order.sku")), "{refused}");
+    assert!(refused.get("field").is_none(), "{refused}");
+    let (_, _, refused) = form_to("/booking-form", "title=+++&day=14+May&places=0");
+    assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][1]["rule"].as_str()), (Some("title"), Some("looks_like_a_day")), "{refused}");
+    assert!(refused.get("field").is_none() && refused["detail"].as_str().is_some_and(|detail| detail.contains("title")), "{refused}");
+}
+
 /// A form and a query name every refused field too, in the same shape as
-/// a JSON body's, and keep their `detail` as before.
+/// a JSON body's.
 #[test]
 fn a_form_and_a_query_name_every_refused_field() {
     let app = serve();
@@ -385,9 +438,9 @@ fn a_form_and_a_query_name_every_refused_field() {
     let (status, refused) = (form.0, form.2);
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["error"], "invalid_form", "{refused}");
-    assert!(refused["detail"].as_str().is_some_and(|detail| detail.starts_with("form param")), "the first, as before: {refused}");
     let paths: Vec<&str> = refused["refused"].as_array().expect("a refused list").iter().filter_map(|entry| entry["path"].as_str()).collect();
     assert_eq!(paths, ["sku", "pairs"], "the value the calc rule on `sku` refuses is named beside the one the text refuses: {refused}");
+    assert!(refused["detail"].as_str().is_some_and(|detail| detail.starts_with("`Order.sku`")), "the detail is about the first of the list: {refused}");
     assert_eq!(refused["refused"][0]["message"], "Use the format SKU-123456", "{refused}");
     for entry in refused["refused"].as_array().unwrap() {
         for key in ["path", "message", "found", "rule"] {

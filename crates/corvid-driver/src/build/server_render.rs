@@ -152,6 +152,8 @@ pub(super) fn render_axum_server_source(
     let forbidden_exit = corvid_runtime::ffi_bridge::FORBIDDEN_EXIT;
     let answer_exit = corvid_runtime::ffi_bridge::ANSWER_EXIT;
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
+    let ready_check_env = format!("{:?}", corvid_runtime::ffi_bridge::READY_CHECK_ENV);
+    let not_ready_body = format!("{:?}", serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }).to_string());
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
@@ -701,24 +703,34 @@ async fn healthz(State(state): State<AppState>, request: Request<axum::body::Bod
         "GET",
         request.uri().path(),
         200,
-        "application/json",
-        "{{\"status\":\"ok\"}}".to_string(),
+        "",
+        String::new(),
         request_id(),
         Instant::now(),
     )
 }}
 
+/// Ready means the stores a request needs answer, as under `corvid
+/// serve`: the runner checks them (`corvid_runtime::readiness`), and a
+/// store that does not answer is a 503 with serve's body, its reason
+/// logged. `/healthz` says only that the process is up.
 async fn readyz(State(state): State<AppState>, request: Request<axum::body::Body>) -> Response {{
-    complete(
-        state,
-        "GET",
-        request.uri().path(),
-        200,
-        "application/json",
-        "{{\"ready\":true}}".to_string(),
-        request_id(),
-        Instant::now(),
-    )
+    let started = Instant::now();
+    let checked = tokio::task::spawn_blocking(|| Command::new(HANDLER).env({ready_check_env}, "1").stdin(Stdio::null()).output()).await;
+    let problem = match checked {{
+        Ok(Ok(out)) if out.status.success() => None,
+        Ok(Ok(out)) => Some(String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("corvid: ").to_string()),
+        Ok(Err(error)) => Some(format!("its handlers did not start: {{error}}")),
+        Err(error) => Some(format!("the check did not finish: {{error}}")),
+    }};
+    let (status, content_type, body) = match problem {{
+        None => (200, "", String::new()),
+        Some(why) => {{
+            eprintln!("corvid server: not ready: {{why}}");
+            (503, "application/json", {not_ready_body}.to_string())
+        }}
+    }};
+    complete(state, "GET", request.uri().path(), status, content_type, body, request_id(), started)
 }}
 
 async fn metrics(State(state): State<AppState>, request: Request<axum::body::Body>) -> Response {{
@@ -957,19 +969,28 @@ async fn handle_app(
             if method != allowed {{
                 return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
             }}
-            let payload = {{
+            let mut asked = {{
                 let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
                 let form = header("content-type").is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
-                let asked = serde_json::json!({{
+                serde_json::json!({{
                     "action": action,
                     "id": id,
                     "accept": header("accept"),
                     "form": form,
                     "cookie": header("cookie"),
                     "csrf_header": header("x-csrf-token"),
-                }});
-                format!("{{asked}}\n").into_bytes()
+                }})
             }};
+            let form = asked["form"].as_bool().unwrap_or(false);
+            // A form from the reviewer's page carries its CSRF token in its
+            // text, which the runner reads it from.
+            if form {{
+                match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+                    Ok(bytes) => asked["form_body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+                    Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                }}
+            }}
+            let payload = format!("{{asked}}\n").into_bytes();
             return runner_answer(state, method_text, path, request_id, started, Run::Approvals(payload), true).await;
         }}
     }}
@@ -1391,9 +1412,11 @@ fn refusal_status(code: Option<i32>) -> Option<u16> {{
     }}
 }}
 
-/// The public failure body: `{{"error": code, "detail": sentence}}`.
+/// The public failure body, `{{"detail": sentence, "error": code}}`, in
+/// the bytes `corvid serve` writes (`PublicFailure::body`, whose keys
+/// serde_json writes in sorted order).
 fn failure_body(error: &str, detail: &str) -> String {{
-    format!("{{{{\"error\":{{}},\"detail\":{{}}}}}}", json_string(error), json_string(detail))
+    format!("{{{{\"detail\":{{}},\"error\":{{}}}}}}", json_string(detail), json_string(error))
 }}
 
 /// The sign-in route `path` names, its provider, and the one method it
@@ -1586,15 +1609,9 @@ fn error_response(
     request_id: String,
     started: Instant,
 ) -> Response {{
-    // The public failure answer both Corvid servers give:
-    // `{{"error": code, "detail": sentence}}` (`corvid_driver::public_failure`).
+    // The public failure answer both Corvid servers give (`failure_body`).
     // The request id travels in the `x-corvid-request-id` header.
-    let body = format!(
-        "{{{{\"error\":{{}},\"detail\":{{}}}}}}",
-        json_string(kind),
-        json_string(message),
-    );
-    complete(state, method, route, status, "application/json", body, request_id, started)
+    complete(state, method, route, status, "application/json", failure_body(kind, message), request_id, started)
 }}
 
 fn complete(
@@ -1615,7 +1632,12 @@ fn complete(
     maybe_shutdown(&state);
     let mut response = (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), body).into_response();
     let headers = response.headers_mut();
-    headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_str(content_type).unwrap());
+    // An empty answer, as `corvid serve` gives `/healthz`, carries no type.
+    if content_type.is_empty() {{
+        headers.remove(axum::http::header::CONTENT_TYPE);
+    }} else {{
+        headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_str(content_type).unwrap());
+    }}
     headers.insert("x-corvid-request-id", HeaderValue::from_str(&request_id).unwrap());
     headers.insert(axum::http::header::CONNECTION, HeaderValue::from_static("close"));
     response

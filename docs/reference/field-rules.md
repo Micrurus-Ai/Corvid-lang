@@ -92,9 +92,17 @@ posted comes back with each of those messages beside its field. The
 ## What is not built yet
 
 - A native build (`corvid build`) checks `between`, `len_between` and
-  `not_blank`, with the same sentence as `corvid run`. It refuses, by
-  name, to build a program that uses a calc of your own; run such a
-  program with `corvid run` or `corvid serve`.
+  `not_blank`, with the same sentence as `corvid run`. It runs a calc
+  of your own where a value is built or a field assigned, and a built
+  server (`corvid build --target=server`) runs it on a route's query,
+  form and body and on an action's input, with the same sentence and
+  the same answer as `corvid serve`.
+- A native build still refuses, by name, a program that reads a type
+  with a calc rule from a tool's or a model's answer or from a job's
+  argument; run such a program with `corvid run` or `corvid serve`.
+- `T.from_json` and a table's row run no calc rule yet, on the
+  interpreter or in a native build: every value of a field with a calc
+  rule is refused there, the same way on both.
 - A calc of your own is still being built place by place. The
   [types chapter](../book/05-types.md#a-calc-as-the-rule) lists where a
   value held by one cannot go yet. Where it cannot, the program is

@@ -131,6 +131,12 @@ impl RouteTable {
         self.routes[route].policy.as_ref().filter(|policy| policy.as_ir().requires_auth())
     }
 
+    /// Whether a route holds requests for approval, which are kept in the
+    /// data directory.
+    pub(super) fn holds_for_approval(&self) -> bool {
+        self.routes.iter().any(|entry| entry.approval.is_some())
+    }
+
     /// Every table the program declares.
     pub(super) fn checked_tables(&self) -> &[crate::tables::DeclaredTable] {
         &self.checked_tables
@@ -313,6 +319,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     if std::env::var("CORVID_TABLES_CHECK").ok().as_deref() == Some("1") {
         check_tables(&table);
     }
+    // The server's `/readyz`.
+    super::ready_check_exports::answer_when_asked(&table);
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
@@ -856,6 +864,9 @@ pub(super) unsafe fn text_record(
     typeinfos: *const *const c_void,
 ) -> Result<i64, Value> {
     let (declared, record_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
+    // A value left to a calc rule is listed under the record's own name:
+    // the rule's refusal names its field by it (`Order.sku`).
+    let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
     let mut record = serde_json::Map::new();
     let mut first: Option<String> = None;
     let mut refused: Vec<Value> = Vec::new();
@@ -1055,7 +1066,7 @@ fn answer_text(status: u16, text: String) -> ! {
 }
 
 /// Print an answer envelope, and end the run with [`ANSWER_EXIT`].
-fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
+pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());

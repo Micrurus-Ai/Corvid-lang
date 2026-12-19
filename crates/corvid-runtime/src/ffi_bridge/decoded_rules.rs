@@ -112,7 +112,7 @@ unsafe fn refused_among(passed: &[PassedOverIn]) -> Result<AlsoRefused, String> 
                 Some(true) => {}
                 Some(false) => {
                     let refused = RefusedByRule { path: one.path.clone(), slot: slot.clone(), rule: rule.name.clone(), message: rule.message.clone(), found };
-                    also.push(one.refused_before, refused.entry());
+                    also.push(one.refused_before, refused);
                 }
             }
         }
