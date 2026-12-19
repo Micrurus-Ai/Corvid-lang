@@ -89,6 +89,18 @@ test lending_adds_a_loan:
 
 Not yet: a table in a Postgres database. A test that reaches one is refused and says so; it is never run against the application's database. A database opened by hand with `std.db`'s `db_open` is a file like any other, and a test writes to it.
 
+## Prompts in a test
+
+`corvid test` answers each prompt from the project's `answers/` folder, so tests are exact and cost nothing; `--live` asks a model instead. [Recorded answers](../reference/recorded-answers.md) says how a line is written and how each parameter is written into the question a line must match: a `String` and a `Decimal` in quotes, an `Int` bare.
+
+A question with no recorded answer fails the test with the question and the line to paste, unless the call sits in a `try ... else`. Then the fallback answers, and the test is told in one line on standard error, even when it passes:
+
+```text
+corvid: prompt `triage` has no recorded answer, so its `try ... else` fallback answered
+```
+
+The line is left out only when a `test` holds the fallback's own answer equal to a value you wrote, with `==`, and the assertion passes: `assert label("Printer") == "not triaged yet"`. Checking something made from the answer, such as what another agent returns for it, still prints the line. The [whole rule](../reference/recorded-answers.md#handling-a-question-nobody-recorded) is in the reference.
+
 ## Trace-bound tests
 
 A test can bind a recorded trace with `from_trace` — the runner

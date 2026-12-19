@@ -336,6 +336,6 @@ test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
 
 ## Not yet
 
-- A form posted to a route of your own (`route POST "/save" form NewItem -> html`) does not come back when it is refused: the page names what was refused and links back to the form. Only an action's form, the kind this chapter uses, comes back holding what was typed.
+- A field cannot be a calendar date. A date is text with a rule of your own that checks it, as `looks_like_email` checks an address here, and the browser shows a plain text box for it.
 
-It is on the list of what is being built.
+It is on the list of what is being built. [What works today](../reference/what-works-today.md) lists the rest.
