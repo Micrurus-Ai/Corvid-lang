@@ -37,7 +37,6 @@ mod package_policy;
 mod package_registry;
 mod package_version;
 mod native_ability;
-mod native_decoded_rules;
 mod native_cache;
 mod render;
 pub mod spec_check;
