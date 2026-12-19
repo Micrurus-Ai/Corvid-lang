@@ -17,14 +17,7 @@ use corvid_types::Type;
 /// agent, tool and prompt signatures, and agent bodies.
 pub fn for_each_compiled_type_mut(file: &mut IrFile, visit: &mut dyn FnMut(&mut Type)) {
     for ty in &mut file.types {
-        for field in &mut ty.fields {
-            visit(&mut field.ty);
-        }
-        for variant in &mut ty.variants {
-            for field in &mut variant.fields {
-                visit(&mut field.ty);
-            }
-        }
+        record_slots(ty, visit);
     }
     for tool in &mut file.tools {
         for param in &mut tool.params {
@@ -39,12 +32,27 @@ pub fn for_each_compiled_type_mut(file: &mut IrFile, visit: &mut dyn FnMut(&mut 
         visit(&mut prompt.return_ty);
     }
     for agent in &mut file.agents {
-        for param in &mut agent.params {
-            visit(&mut param.ty);
-        }
-        visit(&mut agent.return_ty);
-        visit_block(&mut agent.body, visit);
+        agent_slots(agent, visit);
     }
+}
+
+pub(super) fn record_slots(ty: &mut crate::IrType, visit: &mut dyn FnMut(&mut Type)) {
+    for field in &mut ty.fields {
+        visit(&mut field.ty);
+    }
+    for variant in &mut ty.variants {
+        for field in &mut variant.fields {
+            visit(&mut field.ty);
+        }
+    }
+}
+
+pub(super) fn agent_slots(agent: &mut crate::IrAgent, visit: &mut dyn FnMut(&mut Type)) {
+    for param in &mut agent.params {
+        visit(&mut param.ty);
+    }
+    visit(&mut agent.return_ty);
+    visit_block(&mut agent.body, visit);
 }
 
 fn visit_block(block: &mut IrBlock, visit: &mut dyn FnMut(&mut Type)) {
