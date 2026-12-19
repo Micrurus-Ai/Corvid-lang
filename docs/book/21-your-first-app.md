@@ -336,6 +336,5 @@ test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
 
 ## Not yet
 
-- A form posted to a route of your own (`route POST "/save" form NewItem -> html`) does not come back when it is refused: the page names what was refused and links back to the form. Only an action's form, the kind this chapter uses, comes back holding what was typed.
 
 It is on the list of what is being built.
