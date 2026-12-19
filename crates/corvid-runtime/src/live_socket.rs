@@ -63,3 +63,7 @@ pub const TOO_MANY_CALLS: (u16, &str, &str) = (429, "too_many_calls", "Wait for 
 
 /// How many action calls one page may wait on at once.
 pub const MOST_CALLS_IN_FLIGHT: usize = 32;
+
+/// The largest message a page may send on a socket that offers action
+/// calls, checked before it is read as JSON.
+pub const MOST_MESSAGE_BYTES: usize = 4 * 1024 * 1024;

@@ -79,7 +79,7 @@ fn evaluation(entry: &LiveEntry, ask: Ask) -> Result<Option<Evaluation>, String>
 }
 
 /// What the runner prints once the query ran: the new rows, the snapshot
-/// a subscriber who joins now receives, and the frames that carry every
+/// a subscriber who joins now receives (each frame as its text), and the frames that carry every
 /// current subscriber from the previous rows to the new. Those frames
 /// depend on whether a newer commit was waiting once the read was done
 /// (see `live_wire::frames`), which only the server knows then, so both
@@ -93,9 +93,13 @@ fn answer(evaluation: &Evaluation, rows: Value) -> Result<Value, String> {
         .map(|row| LiveRow::from_json(row, &evaluation.keys).ok_or_else(|| "a row of the live query's answer has no key or revision".to_string()))
         .collect::<Result<Vec<_>, _>>()?;
     let unsendable = || "a row's revision cannot be sent".to_string();
-    let snapshot = live_wire::snapshot(&next).ok_or_else(unsendable)?;
-    let frames = live_wire::frames(&evaluation.previous, &next, evaluation.batch.as_ref(), true).ok_or_else(unsendable)?;
-    let unsettled = live_wire::frames(&evaluation.previous, &next, evaluation.batch.as_ref(), false).ok_or_else(unsendable)?;
+    // Each frame as the text a subscriber receives after its id, in the
+    // field order `corvid serve` writes.
+    let text = |frame: &live_wire::Delivery| serde_json::to_string(frame).map_err(|error| error.to_string());
+    let texts = |frames: Vec<live_wire::Delivery>| frames.iter().map(text).collect::<Result<Vec<_>, _>>();
+    let snapshot = text(&live_wire::snapshot(&next).ok_or_else(unsendable)?)?;
+    let frames = texts(live_wire::frames(&evaluation.previous, &next, evaluation.batch.as_ref(), true).ok_or_else(unsendable)?)?;
+    let unsettled = texts(live_wire::frames(&evaluation.previous, &next, evaluation.batch.as_ref(), false).ok_or_else(unsendable)?)?;
     Ok(json!({
         "rows": next.into_iter().map(|row| row.row).collect::<Vec<_>>(),
         "snapshot": snapshot,
@@ -150,6 +154,10 @@ mod tests {
         }
     }
 
+    fn frame(text: &Value) -> Value {
+        serde_json::from_str(text.as_str().expect("a frame is text")).unwrap()
+    }
+
     fn card(card: i64, revision: i64) -> Value {
         json!({ "card": card, "title": format!("card {card}"), "revision": revision })
     }
@@ -171,8 +179,9 @@ mod tests {
         let evaluation = evaluation(&entry(), Ask::default()).unwrap().unwrap();
         let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
         assert_eq!(answer["frames"].as_array().unwrap().len(), 1);
-        assert_eq!(answer["frames"][0]["type"], "snapshot");
-        assert_eq!(answer["snapshot"]["rows"][0]["revision"], "1");
+        assert_eq!(frame(&answer["frames"][0])["type"], "snapshot");
+        assert_eq!(frame(&answer["snapshot"])["rows"][0]["revision"], "1");
+        assert!(answer["snapshot"].as_str().unwrap().starts_with("{\"type\":\"snapshot\","), "{}", answer["snapshot"]);
         assert_eq!(answer["rows"], json!([card(1, 1)]));
     }
 
@@ -188,7 +197,7 @@ mod tests {
         let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
         assert_eq!(evaluation.batch.as_ref().unwrap().revision("[2]"), Some(2));
         let answer = answer(&evaluation, json!([card(1, 1), card(2, 2)])).unwrap();
-        assert_eq!(answer["frames"], json!([{ "type": "change", "kind": "added", "index": 1, "revision": "2", "row": card(2, 2) }]));
+        assert_eq!(frame(&answer["frames"][0]), json!({ "type": "change", "kind": "added", "index": 1, "revision": "2", "row": card(2, 2) }));
     }
 
     #[test]
@@ -205,8 +214,8 @@ mod tests {
         let ask = Ask { previous: Some(vec![card(1, 1), card(2, 1), card(3, 1)]), commits: vec![commit(&["Card"], &[("[2]", 3)])] };
         let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
         let answer = answer(&evaluation, json!([card(1, 1), card(3, 1)])).unwrap();
-        assert_eq!(answer["frames"][0]["kind"], "removed");
-        assert_eq!(answer["frames_unsettled"][0]["type"], "snapshot");
+        assert_eq!(frame(&answer["frames"][0])["kind"], "removed");
+        assert_eq!(frame(&answer["frames_unsettled"][0])["type"], "snapshot");
     }
 
     #[test]

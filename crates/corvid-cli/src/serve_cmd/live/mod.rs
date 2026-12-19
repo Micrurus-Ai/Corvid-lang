@@ -85,7 +85,7 @@ pub(super) async fn upgrade(
             let shutdown = state.live_shutdown.subscribe();
             // Bound incoming envelopes before JSON decoding or action dispatch.
             let ws = if protocol == ACTION_PROTOCOL {
-                ws.max_message_size(4 * 1024 * 1024).max_frame_size(4 * 1024 * 1024)
+                ws.max_message_size(corvid_runtime::live_socket::MOST_MESSAGE_BYTES).max_frame_size(corvid_runtime::live_socket::MOST_MESSAGE_BYTES)
             } else {
                 ws
             };
