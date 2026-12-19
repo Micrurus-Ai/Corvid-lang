@@ -1284,9 +1284,10 @@ fn a_browser_is_answered_alike_by_both_servers() {
     // and words its body holds.
     type Case<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, Vec<(String, String)>, u16, Option<&'a str>, &'a [&'a str]);
     let cases: Vec<Case> = vec![
-        // A route's failure, and input its types refuse, as a page.
+        // A route's failure as a page, and a form its types refuse as the form
+        // again, with what to fix.
         ("a form whose route fails", "POST", "/split", FORM, "people=0", browser.clone(), 500, None, &["<!doctype html>", "<h1>Internal Server Error</h1>", "<a href=\"/?from=form\">Back</a>"]),
-        ("a form the route refuses", "POST", "/split", FORM, "people=many", browser.clone(), 400, None, &["<h1>Bad Request</h1>", "`people`"]),
+        ("a form the route refuses", "POST", "/split", FORM, "people=many", browser.clone(), 400, None, &["<h1>Split: one thing to fix</h1>", "is not a whole number", "<form method=\"POST\" action=\"/split\""]),
         ("a link to a route that fails", "GET", "/each/0", JSON, "", browser.clone(), 500, None, &["<h1>Internal Server Error</h1>"]),
         ("a link the route refuses", "GET", "/each/many", JSON, "", browser.clone(), 400, None, &["<h1>Bad Request</h1>"]),
         // Failures the server makes with no handler run.
