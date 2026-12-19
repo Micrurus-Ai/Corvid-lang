@@ -555,9 +555,10 @@ agent ticket_about(subject: String, note: String) -> Ticket:
 
 A value that is only spaces, tabs or line ends is refused wherever a
 `Ticket` is made: in your code, from a form, from a JSON body, from a
-model's answer and from an assistant's call. A form's field carries the
-rule to the browser, which will not send a blank one; the server checks
-either way. Blank text written in the source is refused before anything
+model's answer and from an assistant's call. A form's one-line field
+carries the rule to the browser, which will not send a blank one; a box
+of several lines must only be filled in, and the server checks either
+way. Blank text written in the source is refused before anything
 runs. It works the same on a table's column and on a parameter
 (`agent titled(title: String where not_blank)`), and `not_blank and
 len_between(1, 80)` is the same rule written the other way round.
@@ -595,8 +596,8 @@ table Recipe:
 A value of a type with a calc rule cannot yet be a tool's result, a
 model's reply, a job's argument or a `T.from_json` result: no engine
 runs the rule there, so every such value is refused when the program
-runs, even one the rule accepts. A parameter takes a range but not a
-calc, and the calc must be declared in the same module as the type.
+runs, even one the rule accepts. A parameter takes a range, a length
+and `not_blank` but not a calc, and the calc must be declared in the same module as the type.
 
 ### Refined parameters
 
