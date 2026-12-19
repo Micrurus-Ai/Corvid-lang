@@ -56,10 +56,10 @@ calc looks_like_email(s: String) -> Bool:
 type NewItem:
     name: String where len_between(2, 60) and not_blank
     owner_email: String where looks_like_email else "Write an email address, like ana@example.com"
-    value_eur: Int where between(1, 2000)
+    value_eur: Int shown as "Replacement value (EUR)" where between(1, 2000)
 ```
 
-`NewItem` is what the form will send: the fields a person fills in, without the ones the program supplies. A `calc` is a function that only computes. Any `calc` that takes the value and returns a `Bool` can be a rule, and the text after `else` is what the person is told. The rules a field can carry are in [Types](05-types.md).
+`NewItem` is what the form will send: the fields a person fills in, without the ones the program supplies. A `calc` is a function that only computes. Any `calc` that takes the value and returns a `Bool` can be a rule, and the text after `else` is what the person is told. A form labels each field with its name, so `owner_email` is "Owner email"; `shown as` gives a field a label of your own. The rules a field can carry are in [Types](05-types.md).
 
 ## 3. One step by a model
 
@@ -136,6 +136,8 @@ Inside a route that `requires` a signed-in person, `actor` is that person: `acto
 
 ```corvid-fragment
 agent written_off(id: Int) -> String:
+    if Item.get(id) == None:
+        return "There is no such item"
     approve WriteOff(id)
     return match Item.get(id):
         None -> "There is no such item"
@@ -148,7 +150,11 @@ action write_off(id: Int) -> String requires permission("shelf.view"):
     return written_off(id)
 ```
 
-`approve WriteOff(id)` marks the point that needs a person. The lines after it do not run until someone with the role named in `@approval` says yes, and nobody approves their own request. A member who asks is told the request is waiting; a keeper decides it on the page `/__approvals`. The role named must grant `approvals.decide`. More in [Approve](08-approve.md).
+`approve WriteOff(id)` marks the point that needs a person. The lines after it do not run until someone with the role named in `@approval` says yes, and nobody approves their own request. A member who asks is told the request is waiting; a keeper decides it on the page `/__approvals`. The role named must grant `approvals.decide`.
+
+**Check the record before you ask.** Everything above `approve` runs when the request arrives, and `approve` asks whatever it is given. Written as the first line, it would ask a keeper to approve writing off item 999 when there is no item 999. So the agent looks first and answers at once when there is nothing to write off. It looks again after the approval, because the item may have been removed while the request waited.
+
+A waiting request is kept in memory, so restarting the server loses it. To keep waiting requests, and who is signed in, across a restart, name a directory in `CORVID_SERVE_DATA_DIR` before you start the server. The server says which it is doing as it starts. More in [Approve](08-approve.md).
 
 ## 7. The page
 
@@ -162,7 +168,7 @@ calc item_row(item: Item, can_remove: Bool) -> List<View>:
     return cells
 ```
 
-`form_for(add_item, "Add to shelf")` draws the form for an action: one field for each field of `NewItem`, with the rules a browser can check itself. `button_for(remove_item, item.id, "Remove")` is one button that calls an action with a value. Neither needs HTML, and renaming a field of `NewItem` is a compile error at the form.
+`form_for(add_item, "Add to shelf")` draws the form for an action: one field for each field of `NewItem`, with the rules a browser can check itself. `button_for(remove_item, item.id, "Remove")` is one button that calls an action with a value. Neither needs HTML, and renaming a field of `NewItem` is a compile error at the form. When the action refuses what a person sent, the form comes back holding what they typed, with the reason under each refused field.
 
 A page is a list of views: `ui.h1`, `ui.table`, `ui.section`, `ui.link`. A `route` serves it. The public page is at `/`; the keeper's page asks for a signed-in person and so can read `actor`. More in [Browser views](19-browser-views.md#serving-a-form-and-its-result).
 
@@ -180,13 +186,41 @@ test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
 
 ```sh
 corvid check
-corvid test
+corvid test src/main.cor
 corvid migrate plan
 corvid migrate up
-corvid serve --dev-sign-in
+corvid serve src/main.cor --listen 127.0.0.1:8080 --dev-sign-in
 ```
 
+These are the next steps `corvid new` printed, with two additions the starter program did not need: the `migrate` commands, because this program has a table, and `--dev-sign-in`, because it has an `identity` block and you have no provider set up.
+
 Open http://127.0.0.1:8080. Add something with the form. Then open `/keeper`: you are sent to sign in. Type a name, tick `keeper`, and the page has a "Remove" button. Sign in under another name as `member` in a second browser, ask to write something off, and approve it as the keeper at `/__approvals`.
+
+## Call it from a program
+
+Everything the page does, a program can do at the same addresses. Three things differ from a browser.
+
+**A page that needs a signed-in person answers a program `401`.** A browser says it wants a page, and is sent to sign in. `curl` does not say so, and gets JSON:
+
+```sh
+curl -i http://127.0.0.1:8080/keeper
+curl -i -H 'Accept: text/html' http://127.0.0.1:8080/keeper
+```
+
+The first is answered `401` with `{"error":"authentication required"}`. The second is answered as a browser is: `303`, to the sign-in page.
+
+**A signed-in request that changes something carries two things.** Signing in sets two cookies, `corvid_session` and `corvid_csrf`. A `POST` sends both back, and repeats the value of `corvid_csrf` in an `X-CSRF-Token` header:
+
+```sh
+curl http://127.0.0.1:8080/actions/write_off -X POST \
+  -H 'content-type: application/json' \
+  -b 'corvid_session=<session>; corvid_csrf=<token>' -H 'X-CSRF-Token: <token>' \
+  -d '{"id": 1}'
+```
+
+Without the header the answer is `403`, and says what to send. On a page you write nothing for this: a form made by `form_for` or `button_for` has a hidden `corvid_csrf` field, and the page's script fills it in from the cookie.
+
+**A request that waits for approval is answered `202`**, with the address to ask at for the outcome. More in [Approve](08-approve.md) and the [authentication guide](../guides/auth.md).
 
 ## The whole program
 
@@ -226,7 +260,7 @@ calc looks_like_email(s: String) -> Bool:
 type NewItem:
     name: String where len_between(2, 60) and not_blank
     owner_email: String where looks_like_email else "Write an email address, like ana@example.com"
-    value_eur: Int where between(1, 2000)
+    value_eur: Int shown as "Replacement value (EUR)" where between(1, 2000)
 
 prompt classify(name: String) -> Kind:
     "An office lends this item to colleagues. Is it a Book, a Tool, a Cable or Other: {name}"
@@ -243,6 +277,8 @@ action remove_item(id: Int) -> Result<Item, Conflict<Item>> requires permission(
         None -> Err(Deleted)
 
 agent written_off(id: Int) -> String:
+    if Item.get(id) == None:
+        return "There is no such item"
     approve WriteOff(id)
     return match Item.get(id):
         None -> "There is no such item"
@@ -300,8 +336,6 @@ test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
 
 ## Not yet
 
-- The page a person sees when a form is refused names the action and does not show the form again.
-- A page anyone may open cannot tell whether someone is signed in, which is why the keeper has a page of their own.
-- A field's label is its name; `value_eur` is shown as "Value eur".
+- A form posted to a route of your own (`route POST "/save" form NewItem -> html`) does not come back when it is refused: the page names what was refused and links back to the form. Only an action's form, the kind this chapter uses, comes back holding what was typed.
 
-Each is on the list of what is being built.
+It is on the list of what is being built.

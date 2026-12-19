@@ -305,7 +305,10 @@ pub enum Command {
         /// credentials set, to try an app with an `identity` block on
         /// this computer. The page signs anyone in as any role: the
         /// server refuses to start with this flag unless it listens on
-        /// this computer only, and nothing the page creates is stored.
+        /// this computer only. The users and sessions the page makes are
+        /// kept apart from real ones: in memory, or, with
+        /// `CORVID_SERVE_DATA_DIR` set, in `dev-sign-in.sqlite` there,
+        /// where they survive a restart.
         #[arg(long)]
         dev_sign_in: bool,
     },

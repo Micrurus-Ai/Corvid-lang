@@ -220,9 +220,66 @@ fn a_development_sign_in_survives_a_restart_and_only_under_the_flag() {
     assert_eq!(rename(&app, &editor).0, 401);
 }
 
-/// The page refuses what is not its own form, and stores nothing.
+/// What a server started by `command` says as it starts about where
+/// development users are kept, and what its page says. The warning is
+/// printed after the line that names the port.
+fn warning_and_page(command: &mut Command) -> (String, String) {
+    use std::io::BufRead;
+    let mut child = command.stdout(Stdio::piped()).spawn().expect("start corvid serve");
+    let mut lines = std::io::BufReader::new(child.stdout.take().expect("serve's output")).lines();
+    let mut port = None;
+    let warning = loop {
+        let line = lines.next().and_then(Result::ok).expect("serve prints the development sign-in warning");
+        if let Some(address) = line.strip_prefix("corvid serve: listening on http://") {
+            port = address.rsplit(':').next().and_then(|port| port.trim().parse::<u16>().ok());
+        }
+        if line.contains("development sign-in is on") {
+            break line;
+        }
+    };
+    std::thread::spawn(move || lines.for_each(drop));
+    let page = serve_support::request(port.expect("the port, printed before the warning"), "GET", "/auth/dev", "", &[]);
+    let _ = child.kill();
+    let _ = child.wait();
+    (warning, page.expect("the page answers").2.as_str().unwrap_or_default().to_string())
+}
+
+/// With a data directory the development users are in a file there and
+/// survive a restart (the test above). The warning and the page said
+/// "kept in memory only" and "nothing it creates is stored" all the same
+/// (market readiness, item 211). Each now says which it is.
 #[test]
-fn the_page_refuses_other_sites_and_unknown_roles_and_stores_nothing() {
+fn the_warning_and_the_page_say_where_development_users_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (warning, page) = warning_and_page(serve_command(&dir, "127.0.0.1:0").arg("--dev-sign-in"));
+    for said in [&warning, &page] {
+        assert!(said.contains("dev-sign-in.sqlite and survive a restart"), "{said}");
+        assert!(!said.contains("memory only") && !said.contains("nothing it creates is stored"), "{said}");
+    }
+    assert!(dir.path().join("state").join("dev-sign-in.sqlite").exists(), "the file the server names is the file it keeps them in");
+
+    let dir = tempfile::tempdir().unwrap();
+    let (warning, page) = warning_and_page(serve_command(&dir, "127.0.0.1:0").arg("--dev-sign-in").env_remove("CORVID_SERVE_DATA_DIR"));
+    for said in [&warning, &page] {
+        assert!(said.contains("kept in memory only"), "{said}");
+        assert!(!said.contains("survive a restart") && !said.contains("nothing it creates is stored"), "{said}");
+    }
+    assert!(!dir.path().join("state").join("dev-sign-in.sqlite").exists());
+}
+
+/// `corvid serve --help` cannot know which, so it says both.
+#[test]
+fn the_help_says_both_places_development_users_may_be_kept() {
+    let output = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["serve", "--help"]).output().unwrap();
+    let help = String::from_utf8_lossy(&output.stdout).split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("in memory, or, with `CORVID_SERVE_DATA_DIR` set, in `dev-sign-in.sqlite` there, where they survive a restart"), "{help}");
+    assert!(!help.contains("nothing the page creates is stored"), "{help}");
+}
+
+/// The page refuses what is not its own form, and what it makes never
+/// reaches the store real sign-ins are kept in.
+#[test]
+fn the_page_refuses_other_sites_and_unknown_roles_and_keeps_out_of_the_real_store() {
     let app = serve_with_dev_sign_in();
     let post = |form: &str, headers: &[(String, String)]| {
         serve_support::request_as(app.port, "POST", "/auth/dev", "application/x-www-form-urlencoded", form, headers).expect("the page answers").0
