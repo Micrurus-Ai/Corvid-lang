@@ -869,6 +869,11 @@ impl<'a> Checker<'a> {
     /// carry values stays refused, since a `Float` or a `Map` inside one
     /// has more than one text for the same value.
     fn why_not_comparable(&self, ty: &Type) -> Option<&'static str> {
+        // A column whose type is not known is not "stored as JSON": the
+        // error is at the type.
+        if ty.did_not_resolve() {
+            return None;
+        }
         let why = crate::table_columns::column_kind(ty).0.not_comparable()?;
         let carries_values = self.declared_type(ty).is_some_and(|(decl, _)| !decl.variants.is_empty());
         match self.has_plain_variants(ty) {
@@ -885,6 +890,11 @@ impl<'a> Checker<'a> {
         use crate::table_columns::{column_kind, ColumnKind};
         let Some(field) = table.record.fields.iter().find(|f| f.name.name == column) else { return };
         let ty = self.type_ref_to_type(&field.ty);
+        // A column whose type is not known is not "stored as JSON": the
+        // error is at the type.
+        if ty.did_not_resolve() {
+            return;
+        }
         let kind = column_kind(&ty).0;
         if kind == ColumnKind::Json {
             self.query_error(span, &format!("column `{column}` is stored as JSON, so the database cannot order it"));

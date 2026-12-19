@@ -1032,10 +1032,10 @@ impl Resolver {
 
     fn resolve_type_ref(&mut self, ty: &TypeRef) {
         match ty {
-            TypeRef::Named { name, .. } => self.resolve_ident(name),
+            TypeRef::Named { name, .. } => self.resolve_type_name(name),
             TypeRef::Qualified { alias, .. } => self.resolve_ident(alias),
             TypeRef::Generic { name, args, .. } => {
-                self.resolve_ident(name);
+                self.resolve_type_name(name);
                 // `Upload<Format>` (slice 51f): the argument is a
                 // free-form format tag (`Pdf`, `Image`, `Xml`, ...),
                 // not a type reference — skip resolving it so any tag
@@ -1581,6 +1581,19 @@ impl Resolver {
     fn resolve_ident(&mut self, id: &Ident) {
         if !self.bind_name(id) {
             let hint = self.route_value_hint(&id.name);
+            self.undefined(id, hint);
+        }
+    }
+
+    /// A name written where a type goes. One that is not declared is told
+    /// what Corvid has for it, when it is a type other languages have, or
+    /// the type of this file it is nearest to.
+    fn resolve_type_name(&mut self, id: &Ident) {
+        if !self.bind_name(id) {
+            let hint = crate::expected_types::what_corvid_has(&id.name).map(str::to_string).or_else(|| {
+                let declared = self.symbols.entries().iter().filter(|entry| entry.kind == DeclKind::Type).map(|entry| entry.name.as_str());
+                corvid_ast::spelling::nearest_name(&id.name, declared).map(|nearest| format!("did you mean `{nearest}`?"))
+            });
             self.undefined(id, hint);
         }
     }

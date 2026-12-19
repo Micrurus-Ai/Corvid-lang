@@ -1361,7 +1361,9 @@ impl<'a> Checker<'a> {
             // second error for the same mistake, about a type the author
             // never wrote. With no error reported yet, the type is unknown
             // for a reason nobody has been told, and the error stands.
-            Type::Unknown if !self.errors.is_empty() => {
+            // The resolver's errors count: a name nothing declares, such
+            // as a field's type, is reported there and not here.
+            Type::Unknown if !self.errors.is_empty() || !self.resolved.errors.is_empty() => {
                 for a in args {
                     let _ = self.check_expr(a);
                 }
