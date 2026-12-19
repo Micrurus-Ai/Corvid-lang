@@ -93,13 +93,17 @@ Not yet: a table in a Postgres database. A test that reaches one is refused and 
 
 `corvid test` answers each prompt from the project's `answers/` folder, so tests are exact and cost nothing; `--live` asks a model instead. [Recorded answers](../reference/recorded-answers.md) says how a line is written and how each parameter is written into the question a line must match: a `String` and a `Decimal` in quotes, an `Int` bare.
 
-A question with no recorded answer fails the test with the question and the line to paste, unless the call sits in a `try ... else`. Then the fallback answers, and the test is told in one line on standard error, even when it passes:
+A question with no recorded answer fails the test with the question and the line to paste, unless the call sits in a `try ... else`. Then the fallback answers, and the test is told on standard error, with the question as it was asked and the line to paste, as `corvid run` tells it:
 
 ```text
-corvid: prompt `triage` has no recorded answer, so its `try ... else` fallback answered
+corvid: answered by a `try ... else` fallback: prompt `triage` has no recorded answer for what it asked. It asked:
+    Label this ticket Low, Normal or Urgent: "Printer"
+To answer it offline, add this line to `answers/triage.jsonl` after changing its answer. The answer shown is a placeholder, the first of Low, Normal, Urgent:
+    {"asked":"Label this ticket Low, Normal or Urgent: \"Printer\"","answer":"Low"}
+Or record a model's answer once with `corvid run --live --record`.
 ```
 
-The line is left out only when a `test` holds the fallback's own answer equal to a value you wrote, with `==`, and the assertion passes: `assert label("Printer") == "not triaged yet"`. Checking something made from the answer, such as what another agent returns for it, still prints the line. The [whole rule](../reference/recorded-answers.md#handling-a-question-nobody-recorded) is in the reference.
+Nothing is printed when a `test` holds the fallback's answer equal to a value you wrote, with `==`, and the assertion passes: `assert label("Printer") == "not triaged yet"`. That covers the answer wrapped in `Some(...)`, a `match` on it, and what a `calc` returns for it: `assert kind_name(kind_of("something nobody recorded")) == "Not sorted yet"` is quiet when `kind_name` is a calc. A test that fails, an answer no assertion checks, and what an `agent` that is not a calc returns for the answer still print the notice. The [whole rule](../reference/recorded-answers.md#handling-a-question-nobody-recorded) is in the reference.
 
 ## Trace-bound tests
 

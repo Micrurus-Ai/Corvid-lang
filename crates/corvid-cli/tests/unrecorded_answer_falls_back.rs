@@ -199,63 +199,171 @@ fn a_hosted_model_named_for_unrecorded_questions_is_refused_before_anything_runs
 
 const LABEL: &str = r#"agent label(message: String) -> String:
     return try name(triage(message)) else "not triaged yet"
+
+agent priority_of(message: String) -> Option<Priority>:
+    return try Some(triage(message)) else None
+
+calc shown(priority: Option<Priority>) -> String:
+    return match priority:
+        Some(_) -> "Triaged"
+        None -> "Not sorted yet"
 "#;
 
-fn test_notices(tests: &str, passes: bool) -> Vec<String> {
+/// What `corvid test` said on standard error for `tests`, which pass or not.
+fn test_said(tests: &str, passes: bool) -> String {
     let dir = project(&format!("{LABEL}\n{tests}"));
     let ran = corvid(dir.path()).args(["test", "src/main.cor"]).output().unwrap();
-    let err = String::from_utf8_lossy(&ran.stderr);
     assert_eq!(ran.status.success(), passes, "{ran:?}");
-    assert!(!err.contains("add this line to"), "no lines to paste for a check: {err}");
-    err.lines().filter(|line| line.contains("fallback")).map(str::to_owned).collect()
+    String::from_utf8_lossy(&ran.stderr).to_string()
 }
 
-const NOTICE: &str = "corvid: prompt `triage` has no recorded answer, so its `try ... else` fallback answered";
+/// The first line of each notice in `said`. A notice goes on to the
+/// question and the line to paste, which [`asked`] reads.
+fn notices(said: &str) -> Vec<&str> {
+    said.lines().filter(|line| line.contains("fallback")).collect()
+}
+
+/// Whether `said` holds the whole notice for `question`: the question as
+/// it was asked, and the line to paste with that question in it.
+fn asked(said: &str, question: &str) -> bool {
+    let line = format!("{{\"asked\":{},", serde_json::Value::from(format!("Label this ticket Low, Normal or Urgent: \"{question}\"")));
+    said.contains(&format!("    Label this ticket Low, Normal or Urgent: \"{question}\"\n")) && said.contains("add this line to") && said.contains("triage.jsonl") && said.contains(&line)
+}
+
+/// The words `corvid run` and `corvid serve` begin the notice with.
+const NOTICE: &str = "corvid: answered by a `try ... else` fallback: prompt `triage` has no recorded answer for what it asked. It asked:";
 
 #[test]
 fn checking_the_fallback_answer_is_quiet() {
-    let notices = test_notices(r#"test an_unknown_ticket_waits:
+    let said = test_said(r#"test an_unknown_ticket_waits:
     answer = label("Printer")
     assert label("Screen") == "not triaged yet"
     assert "not triaged yet" == answer
 "#, true);
-    assert!(notices.is_empty(), "{notices:?}");
+    assert!(notices(&said).is_empty() && !said.contains("add this line to"), "{said}");
+}
+
+/// The first application's own test (`docs/book/21-your-first-app.md`):
+/// the fallback answers `None`, and a calc turns that into words. A calc
+/// only computes, so holding its result holds the fallback's answer.
+#[test]
+fn checking_what_a_calc_makes_of_the_fallback_answer_is_quiet() {
+    let said = test_said(r#"test a_recorded_ticket_is_sorted_and_an_unknown_one_is_left_unsorted:
+    assert shown(priority_of("The site is down")) == "Triaged"
+    assert shown(priority_of("something nobody recorded")) == "Not sorted yet"
+"#, true);
+    assert!(notices(&said).is_empty() && !said.contains("add this line to"), "{said}");
+    // The answer wrapped in `Some`, and a `match` on it, are the answer
+    // still; so is a calc given a local that holds it.
+    let said = test_said(r#"agent wrapped(message: String) -> Option<String>:
+    answer = label(message)
+    return Some(answer)
+
+agent sorted(message: String) -> String:
+    return match priority_of(message):
+        Some(_) -> "Triaged"
+        None -> "Not sorted yet"
+
+test the_answer_is_followed_through_what_only_computes:
+    kept = priority_of("Keyboard")
+    assert wrapped("Printer") == Some("not triaged yet")
+    assert sorted("Screen") == "Not sorted yet"
+    assert shown(kept) == "Not sorted yet"
+"#, true);
+    assert!(notices(&said).is_empty() && !said.contains("add this line to"), "{said}");
+}
+
+#[test]
+fn a_calc_does_not_hide_an_answer_it_was_not_given() {
+    // The calc's result is right, and has nothing to do with the fallback.
+    let said = test_said(r#"test the_calc_was_given_something_else:
+    unchecked = priority_of("Printer")
+    assert shown(None) == "Not sorted yet"
+"#, true);
+    assert_eq!(notices(&said), [NOTICE]);
+    assert!(asked(&said, "Printer"), "{said}");
+    // An agent may do anything with the answer, so its result is not it.
+    let said = test_said(r#"agent describe(priority: Option<Priority>) -> String:
+    return shown(priority)
+
+test an_agent_is_not_a_calc:
+    assert describe(priority_of("Printer")) == "Not sorted yet"
+"#, true);
+    assert_eq!(notices(&said), [NOTICE]);
 }
 
 #[test]
 fn only_the_call_whose_answer_was_checked_is_quiet() {
-    let notices = test_notices(r#"test two_identical_answers:
+    let said = test_said(r#"test two_identical_answers:
     first = label("Printer")
     second = label("Screen")
     assert first == "not triaged yet"
     assert second != ""
 "#, true);
-    assert_eq!(notices, [NOTICE]);
+    assert_eq!(notices(&said), [NOTICE]);
+    assert!(asked(&said, "Screen") && !said.contains("Printer"), "{said}");
+}
+
+/// A failing test is told what `corvid run` tells: the question as it was
+/// asked and the line to paste, so nothing about how a value is written
+/// into the question has to be guessed.
+#[test]
+fn a_failing_test_shows_the_question_and_the_line_to_paste() {
+    let said = test_said(r#"test a_surprise:
+    assert label("Printer") == "Urgent"
+"#, false);
+    assert_eq!(notices(&said), [NOTICE]);
+    assert!(asked(&said, "Printer"), "{said}");
+    // What a calc made of the answer, held to the wrong value.
+    let said = test_said(r#"test a_surprise_through_a_calc:
+    assert shown(priority_of("Printer")) == "Triaged"
+"#, false);
+    assert_eq!(notices(&said), [NOTICE]);
+    assert!(asked(&said, "Printer"), "{said}");
+    // A number and an amount, written into the question as they are asked.
+    let said = test_said(r#"prompt band(amount: Decimal, units: Int) -> String:
+    """
+    Name the price band of {amount} for {units} units.
+    """
+
+agent band_of(amount: Decimal, units: Int) -> String:
+    return try band(amount, units) else "no band"
+
+test a_band_nobody_recorded:
+    amount: Decimal = 19.99
+    assert band_of(amount, 3) == "Standard"
+"#, false);
+    assert_eq!(notices(&said), ["corvid: answered by a `try ... else` fallback: prompt `band` has no recorded answer for what it asked. It asked:"]);
+    assert!(said.contains("    Name the price band of \"19.99\" for 3 units.\n"), "{said}");
+    assert!(said.contains(r#"{"asked":"Name the price band of \"19.99\" for 3 units.","answer":""}"#) && said.contains("band.jsonl"), "{said}");
 }
 
 #[test]
-fn a_wrong_expectation_or_two_missing_answers_still_say_what_happened() {
-    assert_eq!(test_notices(r#"test a_surprise:
-    assert label("Printer") == "Urgent"
-"#, false), [NOTICE]);
-    assert_eq!(test_notices(r#"test two_surprises:
+fn two_missing_answers_compared_with_each_other_are_both_said() {
+    let said = test_said(r#"test two_surprises:
     assert label("Printer") == label("Screen")
-"#, true), [NOTICE, NOTICE]);
+"#, true);
+    assert_eq!(notices(&said), [NOTICE, NOTICE]);
+    assert!(asked(&said, "Printer") && asked(&said, "Screen"), "{said}");
 }
 
 #[test]
 fn checking_a_different_value_does_not_hide_a_missing_recording() {
-    assert_eq!(test_notices(r#"test the_length_is_not_the_answer:
+    let said = test_said(r#"test the_length_is_not_the_answer:
     answer = label("Printer")
     assert answer.length() == 15
-"#, true), [NOTICE]);
+"#, true);
+    assert_eq!(notices(&said), [NOTICE]);
     // A value changed after the call is not the answer either.
-    assert_eq!(test_notices(r#"test the_answer_was_changed:
+    let said = test_said(r#"test the_answer_was_changed:
     answer = label("Printer")
     answer += "!"
     assert answer == "not triaged yet!"
-"#, true), [NOTICE]);
-    assert_eq!(test_notices(r#"eval score_the_model:
+"#, true);
+    assert_eq!(notices(&said), [NOTICE]);
+    let said = test_said(r#"eval score_the_model:
     assert label("Printer") == "not triaged yet"
-"#, true), [NOTICE]);
+"#, true);
+    assert_eq!(notices(&said), [NOTICE]);
+    assert!(asked(&said, "Printer"), "{said}");
 }

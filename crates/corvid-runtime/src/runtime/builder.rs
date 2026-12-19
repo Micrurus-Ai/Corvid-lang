@@ -489,7 +489,7 @@ impl RuntimeBuilder {
             }
         }
         Runtime {
-            brief_fallback_notices: false,
+            fallback_notices_held_for_tests: false,
             protocol_invocations: Default::default(),
             embedding_models: Default::default(),
             transcription_models: Default::default(),

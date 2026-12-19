@@ -114,8 +114,9 @@ async fn run_test_setup<'ir>(
     test: &'ir IrTest,
 ) -> Result<(), InterpError> {
     // Evals also use this runner, but a missing answer there still
-    // matters to the score. Only tests can acknowledge the notice.
-    if interp.runtime.brief_fallback_notices() && !interp.ir.evals.iter().any(|eval| eval.id == test.id) {
+    // matters to the score. Only tests can settle the notice; an eval is
+    // told as the fallback answers.
+    if interp.runtime.fallback_notices_held_for_tests() && !interp.ir.evals.iter().any(|eval| eval.id == test.id) {
         interp.test_fallbacks = Some(Box::default());
     }
     match interp.eval_block(&test.body).await? {
