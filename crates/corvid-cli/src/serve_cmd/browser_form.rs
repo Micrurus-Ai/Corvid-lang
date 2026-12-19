@@ -108,7 +108,8 @@ pub(super) async fn failures_as_pages(
         let back = browser_answers::back_path(single("referer"), single("host"), base);
         let drawn = std::str::from_utf8(&refused.posted)
             .ok()
-            .and_then(|posted| corvid_runtime::refused_form::refused_route_form_page(&target, &refused.record, posted, &json, &back, &types));
+            // The program's forms say what the button of this one said.
+            .and_then(|posted| corvid_runtime::refused_form::refused_route_form_page_among(&state.ir.forms, &target, &refused.record, posted, &json, &back, &types));
         if let Some(form) = drawn {
             let mut page = (status, Html(form)).into_response();
             for (name, value) in &parts.headers {

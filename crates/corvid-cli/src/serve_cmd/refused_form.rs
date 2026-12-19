@@ -8,7 +8,11 @@
 //! JSON as before. Every word comes from that JSON and the program's
 //! declarations, through `corvid_runtime::browser_answers`.
 //!
-//! A built server draws the same page through the same function.
+//! A built server draws the same page through the same function. It does
+//! not yet hand that function the program's forms, so when a post says
+//! which form it is, a built server's button says the action's name where
+//! this one says the words that form had
+//! (docs/proposals/a-refused-form-keeps-its-buttons-words.md, slice 2).
 
 use std::collections::HashMap;
 
@@ -16,13 +20,14 @@ use axum::body::{Body, Bytes};
 use axum::response::{Html, IntoResponse, Response};
 use corvid_ir::IrType;
 use corvid_resolve::DefId;
-use corvid_runtime::refused_form::{refused_form_page, FormInput};
+use corvid_runtime::refused_form::{refused_form_page_among, FormInput};
 
 use crate::action_calls::ActionEndpoint;
 
 /// The page that brings the form posted as `body` to `endpoint` back, for
 /// the refusal `json`, drawn by the one answer a built server draws too
-/// (`corvid_runtime::refused_form`).
+/// (`corvid_runtime::refused_form`). Its button says what the form's own
+/// said, when the post says which of the program's forms it is.
 pub(super) fn page(
     ir: &corvid_ir::IrFile,
     endpoint: &ActionEndpoint,
@@ -35,7 +40,7 @@ pub(super) fn page(
         Some(record) => FormInput::Record(record),
         None => FormInput::Parameters(&endpoint.params),
     };
-    refused_form_page(&endpoint.name, &endpoint.path, input, std::str::from_utf8(body).ok()?, json, back, &types_by_id)
+    refused_form_page_among(&ir.forms, &endpoint.name, &endpoint.path, input, std::str::from_utf8(body).ok()?, json, back, &types_by_id)
 }
 
 /// The action's `400` for a browser's form: `Ok` with the form again when
