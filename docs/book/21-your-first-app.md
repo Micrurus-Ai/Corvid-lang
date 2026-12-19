@@ -106,6 +106,8 @@ An `action` is something the application lets a caller do. It is defined once an
 
 Leaving it out is an error: there is no default.
 
+What a program sends follows the action's parameters. An action that takes one record, as `add_item` does, is sent that record's fields themselves, not wrapped under the parameter's name: `{"name": "Stapler", "owner_email": "ana@example.com", "value_eur": 12}`, never `{"new": {...}}`. An action with any other parameters is sent one field for each: `remove_item` takes `{"id": 3}`.
+
 ## 5. Who people are: the identity block
 
 An action that needs a signed-in person needs the program to say how people sign in and what they may do.
