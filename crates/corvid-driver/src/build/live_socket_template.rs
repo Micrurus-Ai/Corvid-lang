@@ -11,7 +11,7 @@
 // `corvid serve`'s transport (`serve_cmd/live/mod.rs`, `connection.rs`,
 // `shared.rs`), which `native_live_routes` holds it to.
 mod live {
-    use super::{BAD_REQUEST_EXIT, HANDLER, SIGNS_IN};
+    use super::{BAD_REQUEST_EXIT, FORBIDDEN_EXIT, HANDLER, SIGNS_IN, UNAUTHENTICATED_EXIT};
     use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::{IntoResponse, Response};
@@ -44,6 +44,9 @@ mod live {
     /// The route runner's entries that are `live` declarations: a page
     /// subscribes to them, and no request is answered by them.
     pub const ENTRIES: &[usize] = &[__ENTRIES__];
+    /// The live entries that require a signed-in caller: each subscription
+    /// to one is authorized first, as `corvid serve` authorizes it.
+    const SIGNED_IN: &[usize] = &[__SIGNED_IN__];
 
     /// The listening runner: where the server writes, and who waits on
     /// what it says.
@@ -173,7 +176,7 @@ mod live {
         let (session_changes, session) = mpsc::unbounded_channel();
         lock(&listener.openings).insert(socket, opened);
         lock(&listener.sessions).insert(socket, session_changes);
-        let cookie: Vec<&str> = headers.get_all("cookie").iter().filter_map(|value| value.to_str().ok()).collect();
+        let cookie: Vec<String> = headers.get_all("cookie").iter().filter_map(|value| value.to_str().ok()).map(str::to_string).collect();
         tell(listener, serde_json::json!({
             "socket": socket,
             "host": single_header(&headers, "host"),
@@ -208,7 +211,10 @@ mod live {
         }
         let calls = protocol == ACTION_PROTOCOL;
         let ws = if calls { ws.max_message_size(MOST_MESSAGE_BYTES).max_frame_size(MOST_MESSAGE_BYTES) } else { ws };
-        ws.protocols([protocol]).on_upgrade(move |ws| connection(ws, socket, calls, session))
+        // The credentials each subscription is authorized with. They stay
+        // in this server, and reach a runner only on its standard input.
+        let cookie = (!cookie.is_empty()).then(|| cookie.join("; "));
+        ws.protocols([protocol]).on_upgrade(move |ws| connection(ws, socket, calls, session, cookie))
     }
 
     #[derive(Debug, Deserialize)]
@@ -251,6 +257,8 @@ mod live {
     #[derive(Clone, Copy, Debug)]
     enum Failure {
         Forbidden,
+        /// The session no longer names a signed-in caller.
+        InvalidSession,
         Unavailable,
     }
 
@@ -280,11 +288,11 @@ mod live {
     /// A page's subscriptions: each id's path, and the task that forwards
     /// its frames, under a generation so a frame of a closed subscription
     /// is never sent.
-    #[derive(Default)]
     struct Page {
         paths: BTreeMap<String, String>,
         running: HashMap<String, (u64, tokio::task::AbortHandle)>,
         generation: u64,
+        cookie: Arc<Option<String>>,
     }
 
     impl Page {
@@ -312,7 +320,7 @@ mod live {
             };
             self.generation += 1;
             let generation = self.generation;
-            let task = tokio::spawn(subscription(index, segments, id.to_string(), generation, deliveries.clone()));
+            let task = tokio::spawn(subscription(index, segments, self.cookie.clone(), id.to_string(), generation, deliveries.clone()));
             self.running.insert(id.to_string(), (generation, task.abort_handle()));
             None
         }
@@ -322,9 +330,9 @@ mod live {
         }
     }
 
-    async fn connection(mut ws: WebSocket, socket: u64, calls: bool, mut session: mpsc::UnboundedReceiver<String>) {
+    async fn connection(mut ws: WebSocket, socket: u64, calls: bool, mut session: mpsc::UnboundedReceiver<String>, cookie: Option<String>) {
         let mut stopping = shutdown().subscribe();
-        let mut page = Page::default();
+        let mut page = Page { paths: BTreeMap::new(), running: HashMap::new(), generation: 0, cookie: Arc::new(cookie) };
         let outcome = tokio::select! {
             _ = stopping.wait_for(|stop| *stop) => Err(CLOSE_SHUTDOWN),
             outcome = process(&mut ws, calls, &mut session, &mut page) => outcome,
@@ -415,6 +423,7 @@ mod live {
                                 page.remove(&id);
                                 Some(Message::Text(forbidden(&id)))
                             }
+                            Err(Failure::InvalidSession) => return Err(CLOSE_SESSION_ENDED),
                             Err(Failure::Unavailable) => return Err(CLOSE_UNAVAILABLE),
                         }
                     }
@@ -432,9 +441,9 @@ mod live {
     /// One evaluation's frames, or why it ended.
     type Step = Arc<Result<Vec<String>, Failure>>;
 
-    /// What makes two subscriptions see the same rows: the declaration and
-    /// its path's segments. A query of slice 1 reads no caller.
-    type Key = (usize, String);
+    /// What makes two subscriptions see the same rows: the declaration,
+    /// its path's segments, and the caller when the query reads `actor`.
+    type Key = (usize, String, Option<String>);
 
     struct Shared {
         sender: broadcast::Sender<Step>,
@@ -471,19 +480,31 @@ mod live {
     /// Forward one subscription's frames: the current snapshot when the
     /// evaluation has one, then each evaluation's frames; a fresh snapshot
     /// for a subscriber too far behind.
-    async fn subscription(index: usize, segments: String, id: String, generation: u64, deliveries: mpsc::UnboundedSender<Delivery>) {
-        let key = (index, segments);
+    async fn subscription(index: usize, segments: String, cookie: Arc<Option<String>>, id: String, generation: u64, deliveries: mpsc::UnboundedSender<Delivery>) {
+        let send = |result: Result<String, Failure>| deliveries.send((id.clone(), generation, result)).is_ok();
+        let caller = if SIGNED_IN.contains(&index) {
+            match authorize(index, segments.clone(), cookie).await {
+                Ok(caller) => caller,
+                Err(failure) => {
+                    send(Err(failure));
+                    return;
+                }
+            }
+        } else {
+            Authorized::default()
+        };
+        let key = (index, segments, caller.key);
+        let actor = caller.actor;
         let (receiver, latest) = {
             let mut running = running();
             let shared = running.entry(key.clone()).or_insert_with(|| {
                 let (sender, _) = broadcast::channel(BACKLOG);
-                let task = tokio::spawn(evaluate(key.clone(), sender.clone()));
+                let task = tokio::spawn(evaluate(key.clone(), actor, sender.clone()));
                 Shared { sender, latest: None, task: task.abort_handle() }
             });
             (shared.sender.subscribe(), shared.latest.clone())
         };
         let mut member = Member { key, receiver: Some(receiver) };
-        let send = |result: Result<String, Failure>| deliveries.send((id.clone(), generation, result)).is_ok();
         if let Some(snapshot) = latest {
             if !send(Ok(snapshot)) {
                 return;
@@ -545,13 +566,16 @@ mod live {
         frames_unsettled: Vec<String>,
     }
 
-    /// Run the declaration's query in a route runner, with the rows last
-    /// sent and the commits heard since.
-    async fn run_live(key: Key, ask: String) -> Result<Evaluated, Failure> {
+    /// Ask a route runner about live entry `index` at `segments`, with
+    /// `ask` on its standard input, and read what it printed. A refusal is
+    /// read as `corvid serve` reads a subscription's: a caller the policy
+    /// refused, or a path that does not read, is forbidden; no signed-in
+    /// caller ends the session.
+    async fn run_live<T: serde::de::DeserializeOwned + Send + 'static>(index: usize, segments: String, ask: String) -> Result<T, Failure> {
         tokio::task::spawn_blocking(move || {
             let mut child = Command::new(HANDLER)
-                .env("CORVID_ROUTE", key.0.to_string())
-                .env("CORVID_ROUTE_PATH", &key.1)
+                .env("CORVID_ROUTE", index.to_string())
+                .env("CORVID_ROUTE_PATH", &segments)
                 .env("CORVID_ROUTE_QUERY", "")
                 .env(LIVE_ENV, "1")
                 .stdin(Stdio::piped())
@@ -563,12 +587,14 @@ mod live {
                 let _ = writeln!(stdin, "{ask}");
             }
             let out = child.wait_with_output().map_err(|_| Failure::Unavailable)?;
-            if out.status.code() == Some(BAD_REQUEST_EXIT) {
-                return Err(Failure::Forbidden);
-            }
-            if !out.status.success() {
-                eprintln!("corvid server: a live query failed: {}", String::from_utf8_lossy(&out.stderr).trim());
-                return Err(Failure::Unavailable);
+            match out.status.code() {
+                Some(code) if code == BAD_REQUEST_EXIT || code == FORBIDDEN_EXIT => return Err(Failure::Forbidden),
+                Some(code) if code == UNAUTHENTICATED_EXIT => return Err(Failure::InvalidSession),
+                _ if !out.status.success() => {
+                    eprintln!("corvid server: a live query failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+                    return Err(Failure::Unavailable);
+                }
+                _ => {}
             }
             serde_json::from_slice(&out.stdout).map_err(|_| Failure::Unavailable)
         })
@@ -576,15 +602,33 @@ mod live {
         .unwrap_or(Err(Failure::Unavailable))
     }
 
+    /// Who a subscription watches as, once its route's policy let them in:
+    /// the caller, and the key that keeps their rows from another
+    /// caller's when the query reads `actor`.
+    #[derive(Deserialize, Default)]
+    struct Authorized {
+        #[serde(default)]
+        actor: Option<serde_json::Value>,
+        #[serde(default)]
+        key: Option<String>,
+    }
+
+    /// Check the socket's caller against live entry `index`'s policy in a
+    /// route runner, as `corvid serve` checks a subscription.
+    async fn authorize(index: usize, segments: String, cookie: Arc<Option<String>>) -> Result<Authorized, Failure> {
+        let ask = serde_json::json!({ "authorize": { "cookie": cookie.as_deref() } }).to_string();
+        run_live(index, segments, ask).await
+    }
+
     /// Run a shared query once, then once per batch of commits, as
     /// `corvid serve`'s evaluation does.
-    async fn evaluate(key: Key, sender: broadcast::Sender<Step>) {
+    async fn evaluate(key: Key, actor: Option<serde_json::Value>, sender: broadcast::Sender<Step>) {
         let mut commits = commits().subscribe();
         let mut previous: Option<serde_json::Value> = None;
         let mut pending: Vec<serde_json::Value> = Vec::new();
         loop {
-            let ask = serde_json::json!({ "previous": previous, "commits": pending }).to_string();
-            let evaluated = run_live(key.clone(), ask).await;
+            let ask = serde_json::json!({ "previous": previous, "commits": pending, "actor": actor }).to_string();
+            let evaluated: Result<Evaluated, Failure> = run_live(key.0, key.1.clone(), ask).await;
             // Whether a newer commit waits, decided once the read is done.
             let settled = commits.is_empty();
             {

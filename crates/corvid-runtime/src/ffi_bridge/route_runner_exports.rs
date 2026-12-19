@@ -121,6 +121,16 @@ impl RouteTable {
         databases
     }
 
+    /// What entry `route` declares as a `live` query, when it is one.
+    pub(super) fn live_entry(&self, route: usize) -> Option<&super::live_runner_exports::LiveEntry> {
+        self.routes[route].live.as_ref()
+    }
+
+    /// Entry `route`'s policy, when it requires a signed-in caller.
+    pub(super) fn signed_in_policy(&self, route: usize) -> Option<&PolicyEntry> {
+        self.routes[route].policy.as_ref().filter(|policy| policy.as_ir().requires_auth())
+    }
+
     /// Every table the program declares.
     pub(super) fn checked_tables(&self) -> &[crate::tables::DeclaredTable] {
         &self.checked_tables
@@ -326,6 +336,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
     ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
     let label = table.routes[route].route.clone();
+    // A live entry's authorization is answered here and ends the run; a
+    // live evaluation runs as the caller its question carries.
+    let live = super::live_runner_exports::answer_when_asked(&table, route, &label);
     // An action's call is read whole before its caller is checked: a form
     // may carry the CSRF token the check reads.
     let mut action = table.routes[route].action.as_ref().map(|_| super::action_endpoint_exports::read_call());
@@ -338,6 +351,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         _ => None,
     };
     let caller = granted.or_else(|| {
+        if live {
+            return None;
+        }
         let policy = table.routes[route].policy.as_ref()?;
         // A route that lets anyone in reads who is signed in only when the
         // program signs people in; otherwise its server sends no
@@ -355,9 +371,6 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
             optional_caller(&table, policy, &label, credentials)
         }
     });
-    // A live evaluation whose commits do not concern its query ends here,
-    // before anything runs.
-    super::live_runner_exports::read_when_asked(table.routes[route].live.as_ref(), &label);
     if REQUEST.set(Request { route, path, query, table, caller, action }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
@@ -631,19 +644,26 @@ pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, type
     let request = request();
     // Nobody signed in is `null`, which only an `Option<Caller>`, the
     // `actor` of a route that lets anyone in, decodes.
-    let actor = match &request.caller {
-        Some(caller) => json!({
-            "id": caller.actor.id,
-            "tenant": caller.actor.tenant_id,
-            "display_name": caller.actor.display_name,
-            "roles": caller.roles,
-            "permissions": caller.permissions,
-        }),
-        None => Value::Null,
+    // A live evaluation runs as the caller its authorization verified.
+    let actor = match (&request.caller, super::live_runner_exports::actor()) {
+        (Some(caller), _) => caller_actor(caller),
+        (None, Some(actor)) => actor.clone(),
+        (None, None) => Value::Null,
     };
-    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }.unwrap_or_else(|error| match request.caller {
-        Some(_) => stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())),
-        None => stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route)),
+    unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }.unwrap_or_else(|error| match actor {
+        Value::Object(_) => stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())),
+        _ => stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route)),
+    })
+}
+
+/// A verified caller as the handler's `actor` record.
+pub(super) fn caller_actor(caller: &crate::route_policy::AuthorizedCaller) -> Value {
+    json!({
+        "id": caller.actor.id,
+        "tenant": caller.actor.tenant_id,
+        "display_name": caller.actor.display_name,
+        "roles": caller.roles,
+        "permissions": caller.permissions,
     })
 }
 

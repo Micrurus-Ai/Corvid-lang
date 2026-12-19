@@ -1688,7 +1688,7 @@ server boards_app:
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(!out.status.success(), "the build should refuse: {said}");
     assert!(!said.contains("route `GET /boards/{board}/cards`"), "a live route that lets anyone watch is served: {said}");
-    assert!(said.contains("route `GET /boards/{board}/mine`: a `live` route that requires a signed-in caller runs under `corvid serve` only for now"), "{said}");
+    assert!(!said.contains("route `GET /boards/{board}/mine`"), "a live route that requires a signed-in caller is served: {said}");
     assert!(said.contains("a program with both a `live` route and an action runs under `corvid serve` only for now"), "{said}");
 }
 

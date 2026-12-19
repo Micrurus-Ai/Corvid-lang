@@ -11,6 +11,8 @@ use std::borrow::Cow;
 /// (`crate::live_script`, the bytes `corvid serve` sends).
 pub(super) struct LiveSocket {
     entries: Vec<usize>,
+    /// The entries whose `requires` needs a signed-in caller.
+    signed_in: Vec<usize>,
     assets: Vec<(&'static str, &'static str, Cow<'static, [u8]>)>,
 }
 
@@ -22,7 +24,8 @@ impl LiveSocket {
         if entries.is_empty() {
             return Ok(None);
         }
-        Ok(Some(Self { entries, assets: crate::live_script::for_contract(live)? }))
+        let signed_in = entries.iter().copied().filter(|index| routes[*index].policy.as_ref().is_some_and(|policy| policy.requires_auth())).collect();
+        Ok(Some(Self { entries, signed_in, assets: crate::live_script::for_contract(live)? }))
     }
 }
 
@@ -30,7 +33,7 @@ impl LiveSocket {
 pub(super) fn render_module(live: &LiveSocket) -> String {
     use corvid_runtime::{ffi_bridge, live_socket};
     let (status, code, detail) = live_socket::UNKNOWN_ACTION;
-    let entries = live.entries.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+    let list = |entries: &[usize]| entries.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
     let filled = [
         ("__PATH__", format!("{:?}", live_socket::PATH)),
         ("__PROTOCOL__", format!("{:?}", live_socket::PROTOCOL)),
@@ -48,7 +51,8 @@ pub(super) fn render_module(live: &LiveSocket) -> String {
         ("__COMMITTED_LINE__", format!("{:?}", ffi_bridge::COMMITTED_LINE)),
         ("__REPORT_COMMITS_ENV__", format!("{:?}", ffi_bridge::REPORT_COMMITS_ENV)),
         ("__UNKNOWN_ACTION__", format!("({status}, {code:?}, {detail:?})")),
-        ("__ENTRIES__", entries),
+        ("__ENTRIES__", list(&live.entries)),
+        ("__SIGNED_IN__", list(&live.signed_in)),
     ];
     let mut module = include_str!("live_socket_template.rs").to_string();
     for (name, value) in filled {
@@ -77,11 +81,12 @@ mod tests {
     /// Every place the template marks is filled.
     #[test]
     fn the_module_leaves_nothing_unfilled() {
-        let live = LiveSocket { entries: vec![0, 2], assets: Vec::new() };
+        let live = LiveSocket { entries: vec![0, 2], signed_in: vec![2], assets: Vec::new() };
         let module = render_module(&live);
         let unfilled: Vec<&str> = module.split("__").skip(1).step_by(2).filter(|name| name.chars().all(|c| c.is_ascii_uppercase() || c == '_') && !name.is_empty()).collect();
         assert!(unfilled.is_empty(), "unfilled: {unfilled:?}");
         assert!(module.contains("pub const ENTRIES: &[usize] = &[0, 2];"));
+        assert!(module.contains("const SIGNED_IN: &[usize] = &[2];"));
         assert!(module.contains(&format!("const CLOSE_SESSION_ENDED: u16 = {};", corvid_runtime::live_socket::CLOSE_SESSION_ENDED)));
     }
 }

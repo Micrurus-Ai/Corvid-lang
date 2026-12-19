@@ -56,6 +56,8 @@ pub struct RunnerRoute {
 pub struct RunnerLive {
     pub keys: Vec<String>,
     pub watched: corvid_runtime::tables::Watched,
+    /// Whether the query reads `actor`, so each caller sees their own rows.
+    pub reads_actor: bool,
 }
 
 /// An entry behind `@approval`: its policy, and how many arguments its
@@ -341,9 +343,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         None => None,
         Some(query_ty) => Some(record_fields(ir, query_ty, plain, "query", "a query string")?),
     };
-    // A live entry reads no caller (see `runner_live`), so the runner reads
-    // no credentials for it.
-    let policy = route.policy.as_ref().filter(|_| live.is_none()).map(|policy| RunnerPolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() });
+    let policy = route.policy.as_ref().map(|policy| RunnerPolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() });
     let body = match &route.body_ty {
         None => None,
         Some(Type::Bytes) => return Err("a `Bytes` body runs under `corvid serve` only for now".into()),
@@ -361,20 +361,18 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
 /// A `live` declaration as the runner evaluates it, or what about it a
 /// built server does not do yet.
 fn runner_live(ir: &IrFile, route: &IrRoute) -> Result<RunnerLive, String> {
-    // Every `live` says who may watch it. One that lets anyone watch is
-    // evaluated without a caller; a signed-in one, and a query that reads
-    // `actor`, are the next slice.
-    if route.policy.as_ref().is_some_and(|policy| policy.requires_auth()) {
-        return Err("a `live` route that requires a signed-in caller runs under `corvid serve` only for now".into());
-    }
-    let reads_actor = ir.agents.iter().find(|agent| agent.name == route.handler_agent).is_some_and(|agent| agent.params.iter().any(|param| param.name == "actor"));
-    if reads_actor {
-        return Err("a `live` route whose query reads `actor` runs under `corvid serve` only for now".into());
+    let agent = ir.agents.iter().find(|agent| agent.name == route.handler_agent).ok_or_else(|| "internal compiler error: the `live` route has no handler".to_string())?;
+    // A query that lets anyone watch runs without a caller; serve hands
+    // its `actor` a caller of nobody, which a built server does not yet.
+    let signed_in = route.policy.as_ref().is_some_and(|policy| policy.requires_auth());
+    if !signed_in && agent.params.iter().any(|param| param.name == "actor") {
+        return Err("a `live` route that lets anyone watch and takes `actor` runs under `corvid serve` only for now".into());
     }
     let query = corvid_ir::live_query(route).ok_or_else(|| "internal compiler error: the `live` route has no query".to_string())?;
     Ok(RunnerLive {
         keys: query.table.keys.clone(),
         watched: corvid_runtime::tables::watched_tables(ir, &route.handler_agent, query.table),
+        reads_actor: corvid_ir::reads_actor(ir, agent),
     })
 }
 
@@ -423,7 +421,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     Some(RunnerBody::Form(fields)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
                     _ => None,
                 },
-                "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched })),
+                "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched, "reads_actor": live.reads_actor })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": approval.policy, "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();

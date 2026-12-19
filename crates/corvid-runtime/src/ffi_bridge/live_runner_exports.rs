@@ -23,6 +23,11 @@ pub const LIVE_ENV: &str = "CORVID_LIVE";
 pub(super) struct LiveEntry {
     keys: Vec<String>,
     watched: Watched,
+    /// Whether the query reads `actor` (`corvid_ir::reads_actor`): then
+    /// each caller's rows are their own, and an evaluation is shared only
+    /// among subscribers who are the same caller.
+    #[serde(default)]
+    reads_actor: bool,
 }
 
 impl LiveEntry {
@@ -33,7 +38,7 @@ impl LiveEntry {
 }
 
 /// What the server asks, on one line of standard input.
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Default)]
 struct Ask {
     /// The rows it last sent, as the runner printed them; absent for the
     /// first evaluation, or when the server wants a fresh snapshot.
@@ -42,6 +47,16 @@ struct Ask {
     /// Each commit it heard since, as `TableCommit::to_json` writes it.
     #[serde(default)]
     commits: Vec<Value>,
+    /// The caller an authorization verified, as the handler's `actor`
+    /// record; absent for a query that lets anyone watch. The server keeps
+    /// it from the authorization and sends no credentials with an
+    /// evaluation.
+    #[serde(default)]
+    actor: Option<Value>,
+    /// Set, with the credentials a page's socket carries, to ask whether
+    /// their caller may watch the entry, in place of an evaluation.
+    #[serde(default)]
+    authorize: Option<super::route_runner_exports::Credentials>,
 }
 
 /// An evaluation the runner will make: the rows it starts from and what
@@ -55,6 +70,7 @@ struct Evaluation {
 }
 
 static EVALUATION: OnceLock<Evaluation> = OnceLock::new();
+static ACTOR: OnceLock<Value> = OnceLock::new();
 
 /// What the server's question asks of the query: `None` when none of the
 /// commits concerns it, so its rows stand and nothing runs.
@@ -108,32 +124,62 @@ fn answer(evaluation: &Evaluation, rows: Value) -> Result<Value, String> {
     }))
 }
 
-/// When the server asked for a live evaluation, read its question; when
-/// no commit concerns the query, say so and end the run before the
-/// handler starts.
-pub(super) fn read_when_asked(entry: Option<&LiveEntry>, label: &str) {
+/// When the server asked about a live entry, read its question. An
+/// authorization is checked against the entry's policy as `corvid serve`
+/// checks a subscription (a refusal is answered as any route's is), its
+/// caller printed with the key it shares an evaluation under, and the run
+/// ends. An evaluation whose commits do not concern its query says so and
+/// ends the run before the handler starts. Returns whether this run is a
+/// live evaluation: its caller is the one the question carries, never
+/// read from credentials.
+pub(super) fn answer_when_asked(table: &super::route_runner_exports::RouteTable, route: usize, label: &str) -> bool {
+    use super::route_runner_exports::{authorize, caller_actor, print_answer, stop};
     if std::env::var(LIVE_ENV).as_deref() != Ok("1") {
-        return;
+        return false;
     }
-    let Some(entry) = entry else {
-        super::route_runner_exports::stop(format!("internal compiler error: the server asked for a live evaluation of `{label}`, which is not live"));
+    let Some(entry) = table.live_entry(route) else {
+        stop(format!("internal compiler error: the server asked for a live evaluation of `{label}`, which is not live"));
     };
     let mut line = String::new();
     {
         use std::io::BufRead;
-        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| super::route_runner_exports::stop(format!("the live question could not be read: {error}")));
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the live question could not be read: {error}")));
     }
-    let ask: Ask = serde_json::from_str(line.trim()).unwrap_or_else(|error| super::route_runner_exports::stop(format!("the live question does not read: {error}")));
+    let mut ask: Ask = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the live question does not read: {error}")));
+    if let Some(credentials) = ask.authorize.take() {
+        let Some(policy) = table.signed_in_policy(route) else {
+            stop(format!("internal compiler error: the server asked who may watch `{label}`, which lets anyone watch"));
+        };
+        let actor = caller_actor(&authorize(table, policy, label, credentials));
+        print_answer(&authorized(entry, actor).to_string());
+        std::process::exit(0)
+    }
+    if let Some(actor) = ask.actor.take() {
+        let _ = ACTOR.set(actor);
+    }
     match evaluation(entry, ask) {
         Ok(Some(evaluation)) => {
             let _ = EVALUATION.set(evaluation);
         }
         Ok(None) => {
-            super::route_runner_exports::print_answer(&json!({ "unchanged": true }).to_string());
+            print_answer(&json!({ "unchanged": true }).to_string());
             std::process::exit(0)
         }
-        Err(why) => super::route_runner_exports::stop(why),
+        Err(why) => stop(why),
     }
+    true
+}
+
+/// The answer to an authorization: the caller, and the key that keeps
+/// one caller's rows from another's when the query reads `actor`.
+fn authorized(entry: &LiveEntry, actor: Value) -> Value {
+    let key = entry.reads_actor.then(|| actor.to_string());
+    json!({ "actor": actor, "key": key })
+}
+
+/// The caller this live evaluation runs as, when its question carries one.
+pub(super) fn actor() -> Option<&'static Value> {
+    ACTOR.get()
 }
 
 /// The text to print for the query's answer, when this run is a live
@@ -151,6 +197,7 @@ mod tests {
         LiveEntry {
             keys: vec!["card".into()],
             watched: Watched { database: "main".into(), table: "Card".into(), others: vec![("main".into(), "Board".into())] },
+            reads_actor: false,
         }
     }
 
@@ -175,6 +222,14 @@ mod tests {
     }
 
     #[test]
+    fn a_caller_keys_an_evaluation_only_when_the_query_reads_actor() {
+        let actor = json!({ "id": "ana", "tenant": "public", "display_name": "ana", "roles": [], "permissions": [] });
+        assert_eq!(authorized(&entry(), actor.clone()), json!({ "actor": actor, "key": null }));
+        let reads = LiveEntry { reads_actor: true, ..entry() };
+        assert_eq!(authorized(&reads, actor.clone())["key"], json!(actor.to_string()));
+    }
+
+    #[test]
     fn a_first_evaluation_is_a_snapshot() {
         let evaluation = evaluation(&entry(), Ask::default()).unwrap().unwrap();
         let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
@@ -187,13 +242,13 @@ mod tests {
 
     #[test]
     fn a_commit_to_no_table_the_query_reads_runs_nothing() {
-        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Note"], &[])] };
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Note"], &[])], ..Ask::default() };
         assert!(evaluation(&entry(), ask).unwrap().is_none());
     }
 
     #[test]
     fn a_commit_that_writes_a_row_sends_its_change() {
-        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Card"], &[("[2]", 2)])] };
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Card"], &[("[2]", 2)])], ..Ask::default() };
         let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
         assert_eq!(evaluation.batch.as_ref().unwrap().revision("[2]"), Some(2));
         let answer = answer(&evaluation, json!([card(1, 1), card(2, 2)])).unwrap();
@@ -202,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_commit_to_another_table_the_query_reads_reads_it_whole() {
-        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Board"], &[])] };
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Board"], &[])], ..Ask::default() };
         let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
         assert!(evaluation.batch.as_ref().unwrap().is_empty());
         let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
@@ -211,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_removal_while_a_newer_commit_waits_is_a_snapshot() {
-        let ask = Ask { previous: Some(vec![card(1, 1), card(2, 1), card(3, 1)]), commits: vec![commit(&["Card"], &[("[2]", 3)])] };
+        let ask = Ask { previous: Some(vec![card(1, 1), card(2, 1), card(3, 1)]), commits: vec![commit(&["Card"], &[("[2]", 3)])], ..Ask::default() };
         let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
         let answer = answer(&evaluation, json!([card(1, 1), card(3, 1)])).unwrap();
         assert_eq!(frame(&answer["frames"][0])["kind"], "removed");

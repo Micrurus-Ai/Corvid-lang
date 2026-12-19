@@ -1,12 +1,15 @@
 //! A built server serves a `live` route as `corvid serve` does
-//! (`docs/proposals/live-routes-in-a-built-server.md`, slice 1): a signed-in
-//! page opens the socket, subscribes to a live query that lets anyone
-//! watch, and receives the same frames, byte for byte, as rows are added,
-//! moved away and added again through routes; a second subscriber joins the
-//! running evaluation with its snapshot; a path no live route answers is
-//! forbidden; and an opening from another origin, with another protocol or
-//! without a session is refused with the same status. Each server runs the
-//! same requests on its own project, database and session store.
+//! (`docs/proposals/live-routes-in-a-built-server.md`, slices 1 and 2): a
+//! signed-in page opens the socket, subscribes to a live query that lets
+//! anyone watch, and receives the same frames, byte for byte, as rows are
+//! added, moved away and added again through routes; a second subscriber
+//! joins the running evaluation with its snapshot; a path no live route
+//! answers is forbidden; and an opening from another origin, with another
+//! protocol or without a session is refused with the same status. A route
+//! that requires a signed-in caller lets in one its policy allows and
+//! refuses one it does not; a query that reads `actor` gives each caller
+//! their own rows; and a socket whose session ends is closed. Each server
+//! runs the same requests on its own project, database and session store.
 
 mod serve_support;
 
@@ -23,6 +26,7 @@ const BOARDS: &str = r#"identity users:
         tenant: fixed("public")
     roles:
         board_member: "board.view"
+        auditor: "board.audit"
 
 database boards:
     engine: sqlite
@@ -41,6 +45,15 @@ traces: none
 server boards_app:
     live "/boards/{board}/cards" -> Card requires anyone:
         return Card.where(c -> c.board == path.board).order_by(c -> c.card)
+
+    live "/boards/{board}/watched" -> Card requires permission("board.view"):
+        return Card.where(c -> c.board == path.board).order_by(c -> c.card)
+
+    live "/boards/{board}/audited" -> Card requires permission("board.audit"):
+        return Card.where(c -> c.board == path.board)
+
+    live "/my/own" -> Card requires permission("board.view"):
+        return Card.where(c -> c.board == actor.id).order_by(c -> c.card)
 
     route POST "/cards" body Placed -> json String:
         return match Card.insert(Card(body.card, body.board)):
@@ -167,15 +180,32 @@ fn frame(socket: &mut Socket) -> String {
     }
 }
 
+/// The code the server closed the socket with, once its other frames
+/// are read; a text frame first is a failure.
+fn close_code(socket: &mut Socket) -> u16 {
+    loop {
+        match socket.read() {
+            Ok(tungstenite::Message::Close(Some(frame))) => return frame.code.into(),
+            Ok(tungstenite::Message::Ping(_) | tungstenite::Message::Pong(_)) => continue,
+            Ok(other) => panic!("a frame before the close: {other:?}"),
+            Err(error) => panic!("the socket ended without a close frame: {error}"),
+        }
+    }
+}
+
+fn cookie_of(headers: &[(String, String)]) -> String {
+    headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("cookie")).map(|(_, value)| value.clone()).expect("a session cookie")
+}
+
 fn send(socket: &mut Socket, text: &str) {
     socket.send(tungstenite::Message::Text(text.into())).unwrap();
 }
 
-/// What one server sends, in order: the refused openings' statuses, then
-/// each frame a signed-in page receives through the session.
-fn session(dir: &Path, port: u16) -> (Vec<u16>, Vec<String>) {
-    let headers = serve_support::seed_actor(&dir.join("state"), "ana", "board_member");
-    let cookie = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("cookie")).map(|(_, value)| value.clone()).expect("a session cookie");
+/// What one server sends, in order: the refused openings' statuses, each
+/// frame the signed-in pages receive, and the code the socket whose
+/// session ended was closed with.
+fn session(dir: &Path, port: u16) -> (Vec<u16>, Vec<String>, u16) {
+    let cookie = cookie_of(&serve_support::seed_actor(&dir.join("state"), "ana", "board_member"));
     let own = format!("http://127.0.0.1:{port}");
     let refused = vec![
         open(port, Some(&cookie), "https://other.example", "corvid.live.v1").err().expect("another origin is refused"),
@@ -205,7 +235,28 @@ fn session(dir: &Path, port: u16) -> (Vec<u16>, Vec<String>) {
     frames.push(frame(&mut socket));
     assert_eq!(post(port, "/moves", r#"{"card":2,"board":"b1"}"#), "\"moved\"");
     frames.push(frame(&mut socket));
-    (refused, frames)
+    // A route that requires a signed-in caller lets in one its policy
+    // allows, and refuses one it does not.
+    send(&mut socket, r#"{"type":"subscribe","id":"four","path":"/boards/b1/watched"}"#);
+    frames.push(frame(&mut socket));
+    send(&mut socket, r#"{"type":"subscribe","id":"five","path":"/boards/b1/audited"}"#);
+    frames.push(frame(&mut socket));
+    // A query that reads `actor` gives each caller their own rows.
+    send(&mut socket, r#"{"type":"subscribe","id":"six","path":"/my/own"}"#);
+    frames.push(frame(&mut socket));
+    assert_eq!(post(port, "/cards", r#"{"card":7,"board":"ana"}"#), "\"added\"");
+    frames.push(frame(&mut socket));
+    let other = cookie_of(&serve_support::seed_actor(&dir.join("state"), "cy", "board_member"));
+    let mut theirs = open(port, Some(&other), &own, "corvid.live.v1").expect("another signed-in page opens the socket");
+    send(&mut theirs, r#"{"type":"subscribe","id":"six","path":"/my/own"}"#);
+    frames.push(frame(&mut theirs));
+    assert_eq!(post(port, "/cards", r#"{"card":8,"board":"cy"}"#), "\"added\"");
+    frames.push(frame(&mut theirs));
+    // A socket whose session ends is closed, before any frame of cy's
+    // card could reach it.
+    serve_support::revoke_sessions(&dir.join("state"), "ana");
+    let closed = close_code(&mut socket);
+    (refused, frames, closed)
 }
 
 #[test]
@@ -226,4 +277,12 @@ fn a_built_server_serves_a_live_route_as_corvid_serve_does() {
     assert!(served.1[0].contains("\"type\":\"snapshot\""), "{:?}", served.1);
     assert!(served.1[3].contains("\"kind\":\"removed\""), "{:?}", served.1);
     assert!(served.1[5].contains("\"code\":\"forbidden\""), "{:?}", served.1);
+    assert!(served.1[7].contains("\"id\":\"four\",\"type\":\"snapshot\""), "{:?}", served.1);
+    assert!(served.1[8].contains("\"id\":\"five\"") && served.1[8].contains("forbidden"), "{:?}", served.1);
+    assert!(served.1[9].contains("\"rows\":[]"), "{:?}", served.1);
+    assert!(served.1[10].contains("\"board\":\"ana\""), "{:?}", served.1);
+    assert!(served.1[11].contains("\"rows\":[]"), "cy does not see ana's card: {:?}", served.1);
+    assert!(served.1[12].contains("\"board\":\"cy\""), "{:?}", served.1);
+    assert_eq!(served.2, 1008, "corvid serve closes a socket whose session ended");
+    assert_eq!(built.2, served.2, "the built server closes it as corvid serve does");
 }
