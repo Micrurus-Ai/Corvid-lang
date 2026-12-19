@@ -19,7 +19,7 @@ Each line is a JSON object with two fields:
 {"asked": "Summarize: \"buy milk\"", "answer": {"text": "Buy milk.", "urgent": false}}
 ```
 
-- `asked` is the text the prompt sent to the model, after its parameters were filled in. A prompt puts quotes round a `String` it is given, so `"Summarize: {notes}"` with `notes = "buy milk"` asks `Summarize: "buy milk"`.
+- `asked` is the text the prompt sent to the model, after its parameters were filled in. A prompt writes each parameter as its JSON, so it puts quotes round a `String` it is given: `"Summarize: {notes}"` with `notes = "buy milk"` asks `Summarize: "buy milk"`. A `Decimal` is in quotes too, with its exact digits (`for "250.00" EUR`), as are the other types whose [JSON form](stdlib/json.md#public-json-mapping) is text. An `Int`, a `Float` and a `Bool` are written bare (`: 2`), and a record or a list is its JSON on one line, with no spaces added. When unsure, run the prompt once: the message for a missing answer shows the exact text.
 - `answer` is the reply, in the form the prompt's return type has as JSON.
 
 Blank lines are ignored. A line that is not such an object is an error naming the file and the line number.
@@ -107,9 +107,17 @@ agent label(message: String) -> Option<Priority>:
 
 `label` gives `None` for a ticket with no recorded answer, and the application stores it as not triaged yet instead of failing. The same line handles a live model that is down. With `else failure -> ...`, `failure.kind` is `Model` and `failure.message` is the message above.
 
-When a fallback answers for a missing recording, the application prints the question and the line to paste on standard error.
+When a fallback answers for a missing recording under `corvid run` or `corvid serve`, the application prints the question and the line to paste on standard error.
 
-In a test, check the answer directly to show that you expect the fallback. For example, `assert label("Printer") == None` passes quietly when the fallback returns `None`. You can also save the answer in a local name and check it later. Checking one answer leaves the notice for any other call, even if both returned the same value. Evals and unchecked answers still get a short notice.
+`corvid test` prints one line instead, with no question and no line to paste:
+
+```text
+corvid: prompt `triage` has no recorded answer, so its `try ... else` fallback answered
+```
+
+A test that passes can still print it. The line is left out in one case only: a `test` holds the fallback's own answer equal to a value you wrote, with `==`, and that assertion passes. For example, `assert label("Printer") == None` prints nothing when the fallback returns `None`. The answer may come back through the agents that return it unchanged, and you can save it in a local name and check it later.
+
+Everything else prints the line: an answer no assertion checks; an assertion that fails; any comparison other than `==`; a value made from the answer, such as its length, the answer with text added, or the result of passing it to another agent (`assert describe(label("Printer")) == "Not triaged yet"` prints it, since `describe`'s result is checked and not the fallback's answer); two fallback answers compared with each other; and every `eval`. Checking one answer leaves the line for any other call, even if both returned the same value.
 
 Without a `try`, an unrecorded question stops the run, and under `corvid serve` the request fails with HTTP 500.
 
