@@ -110,6 +110,65 @@ async fn an_approval_the_program_never_asks_for_is_refused_when_checked() {
     assert!(found.iter().any(|m| m.contains("IssueRefnud")), "{found:#?}");
 }
 
+/// An `approve` needs no dangerous tool behind it, and a test can hold
+/// that such an approval stops the work too (readiness item 214: the
+/// assertion was refused as naming an approval nothing asks for, though
+/// the agent's own `approve` line asked for it).
+const CONTRACTOR: &str = "agent call_out(id: String) -> String:
+    approve CallContractor(id)
+    return \"called \" + id
+";
+
+async fn run_contractor(tests: &str) -> corvid_driver::CorvidTestReport {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("contractor.cor");
+    std::fs::write(&path, format!("{CONTRACTOR}\n{tests}")).expect("write");
+    run_tests_at_path(&path, &runtime()).await.expect("the file runs")
+}
+
+#[tokio::test]
+async fn a_test_can_hold_that_an_approval_with_no_dangerous_tool_stops_the_work() {
+    let report = run_contractor("test nobody_is_called_without_a_yes:
+    approvals: deny all
+    assert call_out(\"c1\") stops at CallContractor
+").await;
+    assert!(report.compile_diagnostics.is_empty(), "{:?}", report.compile_diagnostics);
+    assert!(report.tests[0].passed(), "{report:?}");
+}
+
+#[tokio::test]
+async fn an_approval_with_no_dangerous_tool_that_was_given_fails_the_assertion() {
+    let report = run_contractor("test the_call_went_out:
+    approvals: approve all
+    assert call_out(\"c1\") stops at CallContractor
+").await;
+    assert!(report.compile_diagnostics.is_empty(), "{:?}", report.compile_diagnostics);
+    assert!(!report.tests[0].passed(), "{report:?}");
+    assert_eq!(
+        report.tests[0].assertions[0].message.clone().unwrap_or_default(),
+        "the call did not stop at `CallContractor`: it returned \"called c1\""
+    );
+}
+
+/// A misspelled label is still refused by name, with what to write.
+#[tokio::test]
+async fn a_misspelled_approval_with_no_dangerous_tool_is_still_refused_by_name() {
+    let report = run_contractor("test nobody_is_called_without_a_yes:
+    approvals: deny all
+    assert call_out(\"c1\") stops at CallContracter
+").await;
+    let found: Vec<String> = report
+        .compile_diagnostics
+        .iter()
+        .map(|d| format!("{} | {}", d.message, d.hint.clone().unwrap_or_default()))
+        .collect();
+    assert!(
+        found.iter().any(|m| m.contains("`CallContracter`, which nothing in this program asks for")
+            && m.contains("the name written after `approve`")),
+        "{found:#?}"
+    );
+}
+
 /// With no line the test fails at once, naming the approval and both
 /// lines it can write. It does not wait for input.
 #[tokio::test]

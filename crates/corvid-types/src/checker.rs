@@ -1498,10 +1498,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether the program asks for the approval `label`: an `approve`
+    /// line names it, in this file or in a file it imports, or it is the
+    /// label of a dangerous tool declared here. An `approve` needs no
+    /// dangerous tool behind it, so the lines themselves are read, from
+    /// the resolver's list of them.
     fn has_known_approval_label(&self, label: &str) -> bool {
-        self.tools_by_id.values().any(|tool| {
-            matches!(tool.effect, Effect::Dangerous) && pascal_case(&tool.name.name) == label
-        })
+        self.resolved.approval_labels.contains(label)
+            || self.module_resolution.is_some_and(|modules| {
+                modules.all_modules.values().any(|module| module.resolved.approval_labels.contains(label))
+            })
+            || self.tools_by_id.values().any(|tool| {
+                matches!(tool.effect, Effect::Dangerous) && pascal_case(&tool.name.name) == label
+            })
     }
 
     /// Provenance Propagation D5 (slice 7): record `span` if `from`

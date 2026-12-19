@@ -4033,6 +4033,32 @@ eval bad_eval:
     );
 }
 
+/// An approval is known by its `approve` line, with or without a
+/// dangerous tool behind it; a name no line uses is still refused.
+#[test]
+fn an_assertion_may_name_an_approval_with_no_dangerous_tool_behind_it() {
+    let src = "\
+agent call_out(id: String) -> String:
+    approve CallContractor(id)
+    return id
+
+eval calls:
+    assert approved CallContractor
+    assert call_out(\"c1\") stops at CallContractor
+    assert approved CallContracter
+";
+    let c = check(src);
+    let refused: Vec<&str> = c
+        .errors
+        .iter()
+        .filter_map(|e| match &e.kind {
+            TypeErrorKind::EvalUnknownApproval { label } => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refused, ["CallContracter"], "got: {:?}", c.errors);
+}
+
 #[test]
 fn eval_invalid_confidence_is_flagged() {
     let src = "\
