@@ -27,14 +27,7 @@ pub fn refused_under(parameter: &str, error: &JsonDecodeError) -> Vec<Value> {
     entries
         .into_iter()
         .map(|mut entry| {
-            let inner = entry["path"].as_str().unwrap_or("").to_string();
-            let joined = if inner.is_empty() {
-                parameter.to_string()
-            } else if inner.starts_with('[') {
-                format!("{parameter}{inner}")
-            } else {
-                format!("{parameter}.{inner}")
-            };
+            let joined = crate::path_under(parameter, entry["path"].as_str().unwrap_or(""));
             entry["path"] = json!(joined);
             entry
         })

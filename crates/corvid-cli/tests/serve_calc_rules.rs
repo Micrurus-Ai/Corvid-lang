@@ -22,9 +22,23 @@ type Order:
 type Basket:
     orders: List<Order>
 
+calc looks_like_a_day(s: String) -> Bool:
+    return s.length() == 10 and s.contains("-")
+
+type Booking:
+    title: String where not_blank
+    day: String where looks_like_a_day else "Write the day as 2026-05-14"
+    places: Int where between(1, 20)
+
 traces: none
 
 server shop:
+    route POST "/booking" body Booking -> json String:
+        return body.day
+
+    route POST "/booking-form" form Booking -> html:
+        return body.day
+
     route POST "/order" body Order -> json String:
         return body.sku
 
@@ -42,6 +56,12 @@ action place(order: Order) -> String requires anyone:
 
 action label(sku: String, order: Order) -> String requires anyone:
     return sku + "/" + order.sku
+
+action book(booking: Booking) -> String requires anyone:
+    return booking.day
+
+action book_for(guest: String, booking: Booking) -> String requires anyone:
+    return guest + "/" + booking.day
 "#;
 
 struct Served {
@@ -293,6 +313,69 @@ fn every_refused_field_is_named_in_one_answer() {
     assert_eq!(refused["parameter"], "sku", "the first parameter, as before: {refused}");
 }
 
+/// A value a rule of the program's own refuses is listed even when a
+/// built-in rule refuses another value in the same request: a JSON body, a
+/// form, and an action's input sent either way. The list used to leave it
+/// out, so a person fixed two fields, sent the form again and was then
+/// told about the third.
+#[test]
+fn a_value_a_rule_of_the_programs_own_refuses_is_listed_beside_the_others() {
+    let app = serve();
+    let json_to = |path: &str, body: serde_json::Value| serve_support::request(app.port, "POST", path, &body.to_string(), &[]).expect("the server answers");
+    let form_to = |path: &str, body: &str| serve_support::request_as(app.port, "POST", path, "application/x-www-form-urlencoded", body, &[]).expect("the server answers");
+    let listed = |refused: &serde_json::Value| -> Vec<(String, String)> {
+        refused["refused"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no `refused` list: {refused}"))
+            .iter()
+            .map(|entry| (entry["path"].as_str().unwrap_or("").to_string(), entry["rule"].as_str().unwrap_or("").to_string()))
+            .collect()
+    };
+    let pair = |path: &str, rule: &str| (path.to_string(), rule.to_string());
+    let all_three = [pair("title", "not_blank"), pair("day", "looks_like_a_day"), pair("places", "between(1, 20)")];
+    let sent = json!({"title": "   ", "day": "14 May", "places": 0});
+    let sent_as_a_form = "title=+++&day=14+May&places=0";
+
+    // A route's JSON body. The answer's own keys still describe the first.
+    let (status, _, refused) = json_to("/booking", sent.clone());
+    assert_eq!((status, refused["error"].as_str(), refused["path"].as_str()), (400, Some("invalid_body"), Some("title")), "{refused}");
+    assert_eq!(listed(&refused), all_three, "{refused}");
+    let day = &refused["refused"][1];
+    assert_eq!((day["message"].as_str(), day["found"].as_str()), (Some("Write the day as 2026-05-14"), Some("\"14 May\"")), "{refused}");
+    assert!(refused.get("field").is_none(), "the first refusal is the decoder's, as before: {refused}");
+
+    // A route's form.
+    let (status, _, refused) = form_to("/booking-form", sent_as_a_form);
+    assert_eq!((status, refused["error"].as_str()), (400, Some("invalid_form")), "{refused}");
+    assert_eq!(listed(&refused), all_three, "{refused}");
+    assert_eq!(refused["refused"][1]["message"], "Write the day as 2026-05-14", "{refused}");
+
+    // An action's input: its one record as JSON and as a form, and a
+    // record beside another parameter, each named under its parameter.
+    let (status, _, refused) = json_to("/actions/book", sent.clone());
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(listed(&refused), all_three, "{refused}");
+    let (status, _, refused) = form_to("/actions/book", sent_as_a_form);
+    assert_eq!((status, refused["error"].as_str()), (400, Some("invalid_form")), "{refused}");
+    assert_eq!(listed(&refused), all_three, "{refused}");
+    let (status, _, refused) = json_to("/actions/book_for", json!({"guest": 3, "booking": sent}));
+    assert_eq!((status, refused["parameter"].as_str()), (400, Some("guest")), "{refused}");
+    assert_eq!(
+        listed(&refused),
+        [pair("guest", "String"), pair("booking.title", "not_blank"), pair("booking.day", "looks_like_a_day"), pair("booking.places", "between(1, 20)")],
+        "{refused}"
+    );
+
+    // A value of the wrong kind never decoded, so its own rule is not run
+    // on it: it is listed once, as what the decoder refused.
+    let (_, _, refused) = json_to("/booking", json!({"title": "   ", "day": 14, "places": 3}));
+    assert_eq!(listed(&refused), [pair("title", "not_blank"), pair("day", "String")], "{refused}");
+
+    // A value its rule accepts is not listed, and nothing is refused twice.
+    let (_, _, refused) = json_to("/booking", json!({"title": "Tea", "day": "2026-05-14", "places": 0}));
+    assert_eq!(listed(&refused), [pair("places", "between(1, 20)")], "{refused}");
+}
+
 /// A form and a query name every refused field too, in the same shape as
 /// a JSON body's, and keep their `detail` as before.
 #[test]
@@ -304,7 +387,8 @@ fn a_form_and_a_query_name_every_refused_field() {
     assert_eq!(refused["error"], "invalid_form", "{refused}");
     assert!(refused["detail"].as_str().is_some_and(|detail| detail.starts_with("form param")), "the first, as before: {refused}");
     let paths: Vec<&str> = refused["refused"].as_array().expect("a refused list").iter().filter_map(|entry| entry["path"].as_str()).collect();
-    assert_eq!(paths, ["pairs"], "the calc rule on `sku` is held after the fields are read, so `pairs` is what the text refuses: {refused}");
+    assert_eq!(paths, ["sku", "pairs"], "the value the calc rule on `sku` refuses is named beside the one the text refuses: {refused}");
+    assert_eq!(refused["refused"][0]["message"], "Use the format SKU-123456", "{refused}");
     for entry in refused["refused"].as_array().unwrap() {
         for key in ["path", "message", "found", "rule"] {
             assert!(entry.get(key).is_some(), "every entry has `{key}`: {entry}");
