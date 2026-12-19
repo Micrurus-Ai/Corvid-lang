@@ -336,5 +336,6 @@ test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
 
 ## Not yet
 
+- A field cannot be a calendar date. A date is text with a rule of your own that checks it, as `looks_like_email` checks an address here, and the browser shows a plain text box for it.
 
-It is on the list of what is being built.
+It is on the list of what is being built. [What works today](../reference/what-works-today.md) lists the rest.
