@@ -43,7 +43,7 @@ pub mod request_text;
 pub mod schema;
 pub mod text_scalar;
 
-pub use calc_rules::{caller_checks_calc_rules, leaving_calc_rules_to_the_caller};
+pub use calc_rules::{calc_rule_expected, calc_rule_unchecked, caller_checks_calc_rules, leaving_calc_rules_to_the_caller};
 pub use calc_fields::{for_each_calc_field, CalcField};
 pub use decode::{decode, decode_entries_in_order, decode_every_refusal, decode_text, no_json_form, push_path_key, refinement_violation, ValueBuilder};
 pub use encode::{encode, encode_shown_to_a_model, encode_text, variant_json, ValueReader};

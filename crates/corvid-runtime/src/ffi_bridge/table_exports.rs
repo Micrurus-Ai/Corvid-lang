@@ -582,7 +582,14 @@ fn stored_rule_broken(table: &DeclaredTable, err: &corvid_public_json::JsonDecod
     let rule = err.rule.as_deref()?;
     let field = err.path.rsplit('.').next().unwrap_or(&err.path);
     let field = field.split('[').next().unwrap_or(field);
-    Some(crate::tables::stored_row_breaks_its_rule(&table.name, field, rule, &err.found))
+    // A calc rule the decoder could not run: shown as the interpreter
+    // shows a stored value no rule has checked.
+    let shown = if err.expected == corvid_public_json::calc_rule_expected(rule) {
+        corvid_public_json::calc_rule_unchecked(&err.found, rule)
+    } else {
+        err.found.clone()
+    };
+    Some(crate::tables::stored_row_breaks_its_rule(&table.name, field, rule, &shown))
 }
 
 #[cfg(test)]
@@ -813,6 +820,12 @@ mod tests {
         assert_eq!(
             stored_rule_broken(&table, &refused).as_deref(),
             Some("a stored `Book` row breaks `Book.copies` must be between(0, 10): it holds 50")
+        );
+        // A calc rule the decoder could not run is shown as unchecked.
+        let calc = corvid_public_json::JsonDecodeError::new("ok.copies", corvid_public_json::calc_rule_expected("stocked"), "50").by_rule("stocked");
+        assert_eq!(
+            stored_rule_broken(&table, &calc).as_deref(),
+            Some("a stored `Book` row breaks `Book.copies` must be stocked: it holds 50, which the calc `stocked` has not checked here")
         );
         let shape = corvid_public_json::JsonDecodeError::new("copies", "Int", "a string");
         assert_eq!(stored_rule_broken(&table, &shape), None);

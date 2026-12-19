@@ -810,7 +810,7 @@ pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) 
         if corvid_public_json::caller_checks_calc_rules() {
             return None;
         }
-        return Some(format!("{}, which the calc `{}` has not checked here", value_to_json(value), rule.name));
+        return Some(corvid_public_json::calc_rule_unchecked(&value_to_json(value).to_string(), &rule.name));
     }
     // A list is shown by its length: its items may be large, and the
     // length is what the refinement measures.
