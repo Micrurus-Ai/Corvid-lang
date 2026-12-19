@@ -131,7 +131,7 @@ mod tests {
                 "field": "Line.sku",
                 "rule": "valid_sku",
                 "message": "a SKU is three letters",
-                "refused": [{ "path": "lines[1].sku", "message": "a SKU is three letters", "found": "\"ab\"", "rule": "valid_sku" }],
+                "refused": [{ "path": "lines[1].sku", "in": "body", "message": "a SKU is three letters", "found": "\"ab\"", "rule": "valid_sku" }],
             })
         );
     }

@@ -246,15 +246,19 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     let form: serde_json::Value = serde_json::from_str(&form.body).expect("a JSON refusal");
     let named: Vec<&str> = form["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
     assert_eq!(named, ["item", "quantity"], "{form}");
+    // Each entry says which part of the request its value was sent in: a form is a body.
+    assert_eq!((form["refused"][0]["in"].as_str(), form["refused"][1]["in"].as_str()), (Some("body"), Some("body")), "{form}");
     // A list its rule refused as a whole is found as what was measured.
     let query = request(&built_addr, "GET", "/orders/7?status=late&status=early&tag=a&tag=b&tag=c");
     let query: serde_json::Value = serde_json::from_str(&query.body).expect("a JSON refusal");
     let tag = query["refused"].as_array().expect("every refused field").iter().find(|entry| entry["path"] == "tag").expect("the tag is refused").clone();
     assert_eq!(tag["found"], "a list of 3 items", "{query}");
+    assert_eq!(tag["in"], "query", "{query}");
     let every = send(&built_addr, "POST", "/orders", JSON, r#"{"item":7,"quantity":"two","tags":[]}"#);
     let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
     let paths: Vec<&str> = every["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
     assert_eq!(paths, ["item", "quantity"], "{every}");
+    assert_eq!(every["refused"][0]["in"], "body", "{every}");
     // A path with routes for some methods: one it declares runs, another is 405.
     assert_eq!(request(&built_addr, "GET", "/orders").body, r#""every order""#);
     for addr in [&served_addr, &built_addr] {
@@ -1190,6 +1194,7 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
     let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
     let paths: Vec<&str> = every["refused"].as_array().expect("every refused parameter").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
     assert_eq!(paths, ["card", "title"], "{every}");
+    assert_eq!((every["refused"][0]["in"].as_str(), every["refused"][1]["in"].as_str()), (Some("body"), Some("body")), "{every}");
 
     // The person's record: both servers answer the same feed, and each
     // call the built server ran reads as the one `corvid serve` ran.

@@ -9,8 +9,9 @@
 //! Today the answer differs by how a value arrived and by which kind of
 //! rule refused it: the `error` code, the keys beside the list, the words
 //! of `message` and the encoding of `found`. This type carries those
-//! differences so that it writes exactly what was written before it; the
-//! later slices of the proposal remove them one at a time.
+//! differences; the later slices of the proposal remove them one at a
+//! time. Every entry says which part of the request its value was sent
+//! in, as `in` ([`Sent::part`]).
 
 use serde_json::{json, Value};
 
@@ -41,6 +42,19 @@ impl Sent {
     /// Every way a value is sent.
     pub const ALL: [Sent; 8] =
         [Sent::Path, Sent::Query, Sent::Body, Sent::Form, Sent::ActionJson, Sent::ActionParameter, Sent::ActionForm, Sent::Flag];
+
+    /// The part of the request a value sent so is in, as an entry's `in`
+    /// says it: `path`, `query` or `body`, the words OpenAPI uses. A form
+    /// is a body, and so is an action's input however it was sent. A flag
+    /// of `corvid act` is an action's input, which is the body of the call
+    /// when the command sends it to a server.
+    pub fn part(self) -> &'static str {
+        match self {
+            Sent::Path => "path",
+            Sent::Query => "query",
+            Sent::Body | Sent::Form | Sent::ActionJson | Sent::ActionParameter | Sent::ActionForm | Sent::Flag => "body",
+        }
+    }
 
     /// The word a sentence about request text names this part of a request
     /// with: ``query param `page` ``, ``form param `seats` ``. Only a
@@ -254,9 +268,11 @@ impl Refused {
     }
 
     /// This refusal as an entry of an answer's `refused` list:
-    /// `{path, message, found, rule}`, whichever rule refused the value.
+    /// `{path, in, message, found, rule}`, whichever rule refused the
+    /// value. `in` is the part of the request the value was sent in
+    /// ([`Sent::part`]).
     pub fn entry(&self) -> Value {
-        json!({ "path": self.place(), "message": self.message(), "found": self.found(), "rule": self.rule() })
+        json!({ "path": self.place(), "in": self.sent.part(), "message": self.message(), "found": self.found(), "rule": self.rule() })
     }
 }
 
@@ -476,12 +492,12 @@ mod tests {
             (
                 "a route's body the decoder refuses",
                 RefusedInput::new("invalid_body", Refused::every_from_decoder(Sent::Body, &decoders())).unwrap(),
-                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","message":"is required","path":"name","rule":"String"}]}"#,
+                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","path":"name","rule":"String"}]}"#,
             ),
             (
                 "a body that is not of its type at the top",
                 RefusedInput::new("invalid_body", vec![Refused::by_decoder(Sent::Body, "", "NewSignUp", "a string", None)]).unwrap(),
-                r#"{"detail":"expected NewSignUp, found a string","error":"invalid_body","expected":"NewSignUp","found":"a string","path":"","refused":[{"found":"a string","message":"must be NewSignUp","path":"","rule":"NewSignUp"}]}"#,
+                r#"{"detail":"expected NewSignUp, found a string","error":"invalid_body","expected":"NewSignUp","found":"a string","path":"","refused":[{"found":"a string","in":"body","message":"must be NewSignUp","path":"","rule":"NewSignUp"}]}"#,
             ),
             (
                 "one of an action's several parameters",
@@ -494,17 +510,17 @@ mod tests {
                     ],
                 )
                 .unwrap(),
-                r#"{"detail":"parameter `order`: at `pairs`: expected Int, found a string","error":"invalid_input","expected":"Int","found":"a string","parameter":"order","path":"pairs","refused":[{"found":"a string","message":"must be Int","path":"order.pairs","rule":"Int"},{"found":"a string","message":"must be Int","path":"order[1]","rule":"Int"},{"found":"nothing","message":"is required","path":"limit","rule":"Int"}]}"#,
+                r#"{"detail":"parameter `order`: at `pairs`: expected Int, found a string","error":"invalid_input","expected":"Int","found":"a string","parameter":"order","path":"pairs","refused":[{"found":"a string","in":"body","message":"must be Int","path":"order.pairs","rule":"Int"},{"found":"a string","in":"body","message":"must be Int","path":"order[1]","rule":"Int"},{"found":"nothing","in":"body","message":"is required","path":"limit","rule":"Int"}]}"#,
             ),
             (
                 "a rule of the program's own, with the author's words",
                 RefusedInput::new("invalid_input", vec![date(Sent::ActionJson, Some(WORDS))]).unwrap(),
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "a rule of the program's own, without words",
                 RefusedInput::new("invalid_query", vec![date(Sent::Query, None)]).unwrap(),
-                r#"{"detail":"`NewSignUp.date` must satisfy `is_workshop_date`, and this value does not: \"tomorrow\"","error":"invalid_query","field":"NewSignUp.date","refused":[{"found":"\"tomorrow\"","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date` must satisfy `is_workshop_date`, and this value does not: \"tomorrow\"","error":"invalid_query","field":"NewSignUp.date","refused":[{"found":"\"tomorrow\"","in":"query","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "both kinds, the rule of the program's own first",
@@ -515,7 +531,7 @@ mod tests {
                     also.add_to_input(Sent::ActionJson, &mut input);
                     input
                 },
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"},{"found":"0","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","message":"is required","path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"},{"found":"0","in":"body","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "both kinds, the decoder's first",
@@ -526,7 +542,7 @@ mod tests {
                     also.add_to_input(Sent::Body, &mut input);
                     input
                 },
-                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"\"tomorrow\"","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"},{"found":"nothing","message":"is required","path":"name","rule":"String"}]}"#,
+                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"},{"found":"nothing","in":"body","message":"is required","path":"name","rule":"String"}]}"#,
             ),
             (
                 "a form's fields, in the sentence request text has",
@@ -540,17 +556,17 @@ mod tests {
                     ],
                 )
                 .unwrap(),
-                r#"{"detail":"form param `seats`: `0` is not a number between 1 and 6","error":"invalid_form","refused":[{"found":"0","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","message":"is required","path":"name","rule":"String"},{"found":"a","message":"form param `tag` is given 2 times, but holds one value","path":"tag","rule":"Option<String>"},{"found":"a list of 3 items","message":"a list of 3 items is not a list of 1 to 2 items","path":"tags","rule":"len_between(1, 2)"}]}"#,
+                r#"{"detail":"form param `seats`: `0` is not a number between 1 and 6","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","path":"name","rule":"String"},{"found":"a","in":"body","message":"form param `tag` is given 2 times, but holds one value","path":"tag","rule":"Option<String>"},{"found":"a list of 3 items","in":"body","message":"a list of 3 items is not a list of 1 to 2 items","path":"tags","rule":"len_between(1, 2)"}]}"#,
             ),
             (
                 "a query's missing field",
                 RefusedInput::new("invalid_query", vec![Refused::missing_text(Sent::Query, "seats", "Int")]).unwrap(),
-                r#"{"detail":"missing query param `seats`","error":"invalid_query","refused":[{"found":"nothing","message":"is required","path":"seats","rule":"Int"}]}"#,
+                r#"{"detail":"missing query param `seats`","error":"invalid_query","refused":[{"found":"nothing","in":"query","message":"is required","path":"seats","rule":"Int"}]}"#,
             ),
             (
                 "a form's field named by its label",
                 RefusedInput::new("invalid_form", vec![seats_text()]).unwrap().said("Seats must be a number between 1 and 6."),
-                r#"{"detail":"Seats must be a number between 1 and 6.","error":"invalid_form","refused":[{"found":"0","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"}]}"#,
+                r#"{"detail":"Seats must be a number between 1 and 6.","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"}]}"#,
             ),
             (
                 "a form's field, a rule of the program's own first",
@@ -561,7 +577,7 @@ mod tests {
                     also.add_to_input(Sent::Form, &mut input);
                     input
                 },
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"},{"found":"0","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"},{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "the whole request, naming no value",
@@ -577,7 +593,7 @@ mod tests {
                     also.add_to_input(Sent::Form, &mut input);
                     input
                 },
-                r#"{"detail":"form body is not form data","error":"invalid_form","refused":[{"found":"\"tomorrow\"","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"}]}"#,
+                r#"{"detail":"form body is not form data","error":"invalid_form","refused":[{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"}]}"#,
             ),
         ]
     }
@@ -670,6 +686,47 @@ mod tests {
         assert_eq!(refusals::whole_input_refusal(&refused).error(), error_code(ActionJson, BuiltIn));
         assert_eq!(refusals::input_not_an_object().error(), error_code(ActionParameter, BuiltIn));
         assert_eq!(refusals::no_such_parameter("sign_up", "seat").error(), error_code(ActionParameter, BuiltIn));
+    }
+
+    /// Every entry says which part of the request its value was sent in:
+    /// `path`, `query` or `body`, whichever rule refused it. A form is a
+    /// body, and so is an action's input however it was sent.
+    #[test]
+    fn an_entry_says_which_part_of_the_request_its_value_was_sent_in() {
+        use Sent::*;
+        let parts = [
+            (Path, "path"),
+            (Query, "query"),
+            (Body, "body"),
+            (Form, "body"),
+            (ActionJson, "body"),
+            (ActionParameter, "body"),
+            (ActionForm, "body"),
+            (Flag, "body"),
+        ];
+        assert_eq!(parts.len(), Sent::ALL.len());
+        let seats = JsonDecodeError::new("seats", "a number between 1 and 6", "0").by_rule("between(1, 6)");
+        for (sent, part) in parts {
+            let every_kind = [
+                Refused::from_decoder(sent, &seats),
+                Refused::from_decoder(sent, &seats).under("order"),
+                date(sent, Some(WORDS)),
+                date_by_rule(None).refused(sent),
+                Refused::missing_text(sent, "seats", "Int"),
+                Refused::text_by_rule(sent, "seats", Some("0"), &seats),
+                Refused::text_as_said(sent, "seats", "a sentence of its own", Some("0"), "Int"),
+            ];
+            for refused in every_kind {
+                assert_eq!(refused.entry()["in"], part, "{sent:?}: {refused:?}");
+            }
+        }
+        // The value a rule refused beside the decoder's says where it was sent too.
+        let mut input = RefusedInput::from_decoder("invalid_query", Query, &seats);
+        let mut also = AlsoRefused::default();
+        also.push(0, date_by_rule(None));
+        also.add_to_input(Query, &mut input);
+        let body = input.to_json();
+        assert_eq!((body["refused"][0]["in"].as_str(), body["refused"][1]["in"].as_str()), (Some("query"), Some("query")), "{body}");
     }
 
     /// A list refused as a whole is found as what the rule measured, never
