@@ -12,7 +12,7 @@ An action with several parameters reads one field of the input's object for each
 
 ## Runs where
 
-`corvid serve`. **A built server still reads a parameter left out as `null`**: its loop is in native code's area, the function is where it can call it, and its session swaps the one line next. Until then the two servers word this refusal differently.
+`corvid serve` and a built server. The built server's half was written by the session that owns native code, in the same pull request: its typed decoder gained `native_parameter_from_json_every_refusal`, which calls the same reader, and `native_routes.rs` holds the two servers to one answer for `{"card": 3}`. The first run of the pull request failed on exactly that test while only `corvid serve` had the fix: a both-servers test caught the half-done state before it reached `main`.
 
 ## Changes what a caller reads
 
@@ -26,4 +26,5 @@ For a parameter left out of a JSON input: `found` is `nothing` where it was `nul
 ## Not tested
 
 - An `Option` parameter left out has no new test; it is read as none, as before, and the existing tests that leave one out pass.
-- The built server; an assistant's tool call over MCP, which reads its input through the same function but has no test of a parameter left out.
+- The built server's half was run by its own session (the both-servers test passes with it and fails without), not here.
+- An assistant's tool call over MCP, which reads its input through the same function but has no test of a parameter left out.
