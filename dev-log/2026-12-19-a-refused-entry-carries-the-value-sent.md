@@ -54,14 +54,23 @@ Existing tests changed, each only to add the new key to an expected value or to 
 
 - `corvid-public-json/src/refused_input.rs`: the literal bodies of `shapes()` gain `"value"` in the entries that carry one, and three of its sample refusals are given the value they would carry; `what_both_servers_build_a_refusal_with_answers_the_same_bytes` gives its list sample its items; `a_sentence_about_request_text_is_read_back_as_what_it_is` expects the text read back to carry its value.
 - `corvid-public-json/src/calc_rule_answers.rs`: `a_refusal_names_the_field_the_rule_and_the_authors_words`.
+- `corvid-vm/src/public_json/tests.rs`: `option_field_rejects_the_internal_envelope` and `refinements_are_enforced_at_their_path` compare a whole decoder error, and expect the value it now carries.
 - `corvid-public-json/src/decode/tests.rs`: `every_refused_field_is_reported_and_nothing_built_is_kept`, one entry.
 - `corvid-tour-catalog/src/recorded_session.rs`: the recorded `400` of the opening example.
 - `corvid-cli/tests/serve_refusals_in_words.rs`: `a_refused_value_is_described_in_words` asserts the value of a form field, a missing field (none), a query list and a JSON text, and sends one more JSON body to assert a number.
 - `corvid-cli/tests/native_routes.rs` (shared with the built server's session): three assertions added on the built server's answers, for a form, a query list and a JSON body. Nothing else in the file changed.
 
-What ran is in the pull request.
+Ran on the final tree, in WSL:
+
+- `cargo check --workspace --all-targets`: passed, no warning.
+- `cargo nextest run -p corvid-public-json -p corvid-vm -p corvid-abi -p corvid-runtime -p corvid-tour-catalog --lib`: 1370 passed, 2 skipped.
+- `corvid-cli`: `serve_calc_rules`, `serve_refusals_in_words`, `serve_public_json`, `serve_actions`, `serve_failure_pages`, `serve_smoke`, `act_command`, `act_remote`, `readme_example_runs`, `the_opening_example_runs_as_recorded`: 88 passed. `native_routes`, `native_route_calc_rules`: 30 passed.
+- `cargo nextest run -p corvid-abi --tests`, because the entry's schema changed: 202 passed.
+
+Not run here: `built_server_*`, the other `corvid-cli` test files and the unit tests inside `corvid-cli`. The pull request's full suite runs them. No browser was driven: no page changed. No test here sends a `Secret` to a built server; the rule is the decoder's, which both servers run, and the decoder's own test holds it.
 
 ## Found and not fixed
 
 - `corvid-runtime-core/src/approval_card.rs` writes the literal `"<redacted>"` and does not use the constant. I did not check whether that crate can depend on `corvid-public-json`; noted here, not changed.
 - A value refused inside a `Map` is carried by the same rule; no test of this change sends one.
+- A refusal the decoder places at a key of an envelope it reads by hand carries no value: `variant` and `fields` of a choice written as an object, `tag` of a `Result`. A plain choice sent as a bare name does carry it. The decoder has the JSON at those keys, so this can be widened; it is on item 225's remaining work for the entry.
