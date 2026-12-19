@@ -32,7 +32,12 @@ permissions:
 
 # Each merge-queue group has its own ref, so it never cancels another.
 # On main the running check finishes and only the newest waits, so main
-# always has a result.
+# always has a result. A check still waiting is replaced by a newer push's,
+# so not every commit on main gets one, on purpose: it is heavy, and what
+# it proves matters for the commit a release is tagged from, which is
+# tagged only when its whole run on main passed, this check included (it
+# can be run again for that commit before the tag). `ci` is the run that
+# names which commit broke what (decided 2026-12-19).
 concurrency:
   group: release-archive-check-${{ github.ref }}
   cancel-in-progress: false
