@@ -11,6 +11,9 @@ use corvid_types::Type;
 use serde_json::{json, Map, Value as J};
 use std::collections::HashMap;
 
+/// What every trace record writes in place of a secret's text.
+pub const REDACTED_SECRET: &str = "<redacted>";
+
 /// Reads values of one representation for the encoder. Each method
 /// receives a value its type says has that shape; a representation
 /// that finds otherwise reports it, and encoding fails with that reason.

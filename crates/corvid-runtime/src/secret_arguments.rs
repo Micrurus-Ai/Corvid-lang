@@ -33,8 +33,7 @@
 
 use serde_json::Value as J;
 
-/// What every trace record writes in place of a secret's text.
-pub const REDACTED_SECRET: &str = "<redacted>";
+pub use corvid_public_json::REDACTED_SECRET;
 
 /// Why a key made by `decode_base64_after` cannot reach a tool: it is
 /// bytes, so there is no text to reveal. Both tiers stop with this.
