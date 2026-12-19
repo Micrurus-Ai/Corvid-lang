@@ -126,7 +126,7 @@ pub(in crate::lowering) fn lower_form_builtin(
         BuiltinMethodKind::RouteForm | BuiltinMethodKind::ActionForm => {
             // After the two comes the form's number (`corvid_ir::form_number`),
             // which native code does not draw yet.
-            let [initial, label, ..] = args else { return Err(malformed()) };
+            let [initial, label, _number] = args else { return Err(malformed()) };
             let target = lowering.text(builder, module, receiver)?;
             let value = lowering.json(builder, module, initial)?;
             let label = lowering.text(builder, module, label)?;
@@ -138,7 +138,7 @@ pub(in crate::lowering) fn lower_form_builtin(
         // `form_for(target, label)`: the record is a literal the lowering
         // of the call wrote, the input record the checker resolved.
         BuiltinMethodKind::BlankRouteForm | BuiltinMethodKind::BlankActionForm => {
-            let [record, label, ..] = args else { return Err(malformed()) };
+            let [record, label, _number] = args else { return Err(malformed()) };
             let IrExprKind::Literal(IrLiteral::Int(record)) = record.kind else { return Err(malformed()) };
             let record = Type::Struct(DefId(u32::try_from(record).map_err(|_| malformed())?));
             let target = lowering.text(builder, module, receiver)?;
