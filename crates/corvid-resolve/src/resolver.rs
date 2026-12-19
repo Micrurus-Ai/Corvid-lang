@@ -270,6 +270,7 @@ impl Resolver {
                         .map(|owner| format!("a variant of the imported type `{}`", owner.type_name))
                         .unwrap_or_else(|| "declared in this file".to_string());
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::ImportedVariantClash {
                             variant: variant.variant.clone(),
                             type_name: variant.type_name.clone(),
@@ -298,13 +299,7 @@ impl Resolver {
                         .map(|a| a.name.clone())
                         .unwrap_or_else(|| i.module.clone());
                     if let Err(first_span) = self.symbols.declare(&name, DeclKind::Import, i.span) {
-                        self.errors.push(ResolveError {
-                            kind: ResolveErrorKind::DuplicateDecl {
-                                name,
-                                first_span,
-                            },
-                            span: i.span,
-                        });
+                        self.duplicate_decl(name, DeclKind::Import, i.span, first_span);
                     }
                     for function in &i.python_functions {
                         let id = self.symbols.allocate_def(&function.name.name, DeclKind::Tool, function.name.span);
@@ -319,13 +314,7 @@ impl Resolver {
                         if let Err(first_span) =
                             self.symbols.declare(&lifted, DeclKind::ImportedUse, item.span)
                         {
-                            self.errors.push(ResolveError {
-                                kind: ResolveErrorKind::DuplicateDecl {
-                                    name: lifted,
-                                    first_span,
-                                },
-                                span: item.span,
-                            });
+                            self.duplicate_decl(lifted, DeclKind::ImportedUse, item.span, first_span);
                         }
                     }
                     continue;
@@ -344,13 +333,7 @@ impl Resolver {
                         {
                             Ok(id) => id,
                             Err(first_span) => {
-                                self.errors.push(ResolveError {
-                                    kind: ResolveErrorKind::DuplicateDecl {
-                                        name: t.name.name.clone(),
-                                        first_span,
-                                    },
-                                    span: t.span,
-                                });
+                                self.duplicate_decl(t.name.name.clone(), DeclKind::Type, t.span, first_span);
                                 continue;
                             }
                         };
@@ -364,13 +347,7 @@ impl Resolver {
                                     self.variant_owners.insert(vid, (owner_id, idx as u32));
                                 }
                                 Err(first_span) => {
-                                    self.errors.push(ResolveError {
-                                        kind: ResolveErrorKind::DuplicateDecl {
-                                            name: variant.name.name.clone(),
-                                            first_span,
-                                        },
-                                        span: variant.span,
-                                    });
+                                    self.duplicate_decl(variant.name.name.clone(), DeclKind::Variant, variant.span, first_span);
                                 }
                             }
                         }
@@ -412,13 +389,7 @@ impl Resolver {
                         if let Err(first_span) =
                             self.symbols.declare(&op.name.name, DeclKind::Tool, op.span)
                         {
-                            self.errors.push(ResolveError {
-                                kind: ResolveErrorKind::DuplicateDecl {
-                                    name: op.name.name.clone(),
-                                    first_span,
-                                },
-                                span: op.span,
-                            });
+                            self.duplicate_decl(op.name.name.clone(), DeclKind::Tool, op.span, first_span);
                         }
                     }
                     continue;
@@ -434,15 +405,16 @@ impl Resolver {
                 }
             };
             if let Err(first_span) = self.symbols.declare(&name, kind, span) {
-                self.errors.push(ResolveError {
-                    kind: ResolveErrorKind::DuplicateDecl {
-                        name,
-                        first_span,
-                    },
-                    span,
-                });
+                self.duplicate_decl(name, kind, span, first_span);
             }
         }
+    }
+
+    /// Records that `name`, declared as a `kind` at `span`, is already
+    /// the name of the declaration at `first_span`.
+    fn duplicate_decl(&mut self, name: String, kind: DeclKind, span: Span, first_span: Span) {
+        let first_kind = self.symbols.lookup_def(&name).map_or(kind, |id| self.symbols.get(id).kind);
+        self.errors.push(ResolveError::new(ResolveErrorKind::DuplicateDecl { name, first_span, first_kind, kind }, span));
     }
 
     // ---------------- pass 1.5: collect methods ----------------
@@ -465,6 +437,7 @@ impl Resolver {
                 let entry = self.symbols.get(id);
                 if entry.kind != DeclKind::Type {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::ExtendTargetNotAType(ext.type_name.name.clone()),
                         span: ext.type_name.span,
                     });
@@ -474,6 +447,7 @@ impl Resolver {
             }
             None => {
                 self.errors.push(ResolveError {
+                    hint: None,
                     kind: ResolveErrorKind::ExtendTargetNotAType(ext.type_name.name.clone()),
                     span: ext.type_name.span,
                 });
@@ -510,6 +484,7 @@ impl Resolver {
             // Collision: a method every type already has.
             if crate::BUILTIN_METHODS_ON_EVERY_TYPE.contains(&name.as_str()) {
                 self.errors.push(ResolveError {
+                    hint: None,
                     kind: ResolveErrorKind::BuiltinMethodName {
                         type_name: ext.type_name.name.clone(),
                         method_name: name,
@@ -522,6 +497,7 @@ impl Resolver {
             // Collision: method vs field on same type.
             if let Some(&field_span) = field_spans.get(name.as_str()) {
                 self.errors.push(ResolveError {
+                    hint: None,
                     kind: ResolveErrorKind::MethodFieldCollision {
                         type_name: ext.type_name.name.clone(),
                         method_name: name,
@@ -535,6 +511,7 @@ impl Resolver {
             // Collision: duplicate method on same type.
             if let Some(existing) = entry_table.get(&name) {
                 self.errors.push(ResolveError {
+                    hint: None,
                     kind: ResolveErrorKind::DuplicateMethod {
                         type_name: ext.type_name.name.clone(),
                         method_name: name,
@@ -597,6 +574,7 @@ impl Resolver {
                                 self.bindings.insert(database.span, binding);
                             }
                             None => self.errors.push(ResolveError {
+                                hint: None,
                                 kind: ResolveErrorKind::UndefinedName(database.name.clone()),
                                 span: database.span,
                             }),
@@ -711,6 +689,7 @@ impl Resolver {
                     // dimensions into the effect registry.
                     if entry.kind != DeclKind::Effect && entry.kind != DeclKind::ImportedUse {
                         self.errors.push(ResolveError {
+                            hint: None,
                             kind: ResolveErrorKind::UndefinedName(
                                 effect_ref.name.name.clone(),
                             ),
@@ -722,6 +701,7 @@ impl Resolver {
                 }
                 _ => {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(
                             effect_ref.name.name.clone(),
                         ),
@@ -755,6 +735,7 @@ impl Resolver {
                 self.bindings.insert(model.span, Binding::Decl(def_id));
             } else {
                 self.errors.push(ResolveError {
+                    hint: None,
                     kind: ResolveErrorKind::UndefinedName(model.name.clone()),
                     span: model.span,
                 });
@@ -775,6 +756,7 @@ impl Resolver {
                         .insert(arm.model.span, Binding::Decl(def_id));
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(arm.model.name.clone()),
                         span: arm.model.span,
                     });
@@ -791,6 +773,7 @@ impl Resolver {
                         .insert(stage.model.span, Binding::Decl(def_id));
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(stage.model.name.clone()),
                         span: stage.model.span,
                     });
@@ -804,6 +787,7 @@ impl Resolver {
                     self.bindings.insert(ident.span, Binding::Decl(def_id));
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(ident.name.clone()),
                         span: ident.span,
                     });
@@ -817,6 +801,7 @@ impl Resolver {
                     self.bindings.insert(model.span, Binding::Decl(def_id));
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(model.name.clone()),
                         span: model.span,
                     });
@@ -827,6 +812,7 @@ impl Resolver {
                     self.bindings.insert(model.span, Binding::Decl(def_id));
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(model.name.clone()),
                         span: model.span,
                     });
@@ -840,6 +826,7 @@ impl Resolver {
                     self.bindings.insert(ident.span, Binding::Decl(def_id));
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(ident.name.clone()),
                         span: ident.span,
                     });
@@ -1182,6 +1169,7 @@ impl Resolver {
                 // would match every value.
                 if name.name.chars().next().is_some_and(char::is_uppercase) {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::NotAVariant { name: name.name.clone(), nearest: self.nearest_variant(&name.name) },
                         span: name.span,
                     });
@@ -1203,6 +1191,7 @@ impl Resolver {
                     self.bindings.insert(name.span, Binding::BuiltIn(b));
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(name.name.clone()),
                         span: name.span,
                     });
@@ -1216,6 +1205,7 @@ impl Resolver {
                     self.bindings.insert(name.span, Binding::Decl(def_id));
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UndefinedName(name.name.clone()),
                         span: name.span,
                     });
@@ -1454,6 +1444,7 @@ impl Resolver {
                                 .insert(*span, ReplayPatternBinding::Llm(def_id));
                         } else {
                             self.errors.push(ResolveError {
+                                hint: None,
                                 kind: ResolveErrorKind::ReplayPatternKindMismatch {
                                     name: prompt.clone(),
                                     expected_kind: "prompt",
@@ -1465,6 +1456,7 @@ impl Resolver {
                     }
                     None => {
                         self.errors.push(ResolveError {
+                            hint: None,
                             kind: ResolveErrorKind::UnknownReplayPrompt {
                                 name: prompt.clone(),
                             },
@@ -1482,6 +1474,7 @@ impl Resolver {
                                 .insert(*span, ReplayPatternBinding::Tool(def_id));
                         } else {
                             self.errors.push(ResolveError {
+                                hint: None,
                                 kind: ResolveErrorKind::ReplayPatternKindMismatch {
                                     name: tool.clone(),
                                     expected_kind: "tool",
@@ -1493,6 +1486,7 @@ impl Resolver {
                     }
                     None => {
                         self.errors.push(ResolveError {
+                            hint: None,
                             kind: ResolveErrorKind::UnknownReplayTool {
                                 name: tool.clone(),
                             },
@@ -1507,6 +1501,7 @@ impl Resolver {
                         .insert(*span, ReplayPatternBinding::Approve);
                 } else {
                     self.errors.push(ResolveError {
+                        hint: None,
                         kind: ResolveErrorKind::UnknownReplayApproval {
                             label: label.clone(),
                         },
@@ -1572,7 +1567,7 @@ impl Resolver {
         } else {
             ResolveErrorKind::UndefinedName(id.name.clone())
         };
-        self.errors.push(ResolveError { kind, span: id.span });
+        self.errors.push(ResolveError::new(kind, id.span));
     }
 
     // ---------------- scope helpers ----------------

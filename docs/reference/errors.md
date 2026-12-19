@@ -135,8 +135,8 @@ This page is generated from the compiler's diagnostic kinds by
 
 | Code | Error | Meaning | Help |
 | --- | --- | --- | --- |
-| `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. | No |
-| `E0302` | `ResolveErrorKind::DuplicateDecl` | Two top-level declarations share the same name. `first_span` points to the first declaration; `span` (on the outer `ResolveError`) points to the duplicate. | No |
+| `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. Its help says what to write where that is known: for a type other languages have (`Date`, `Number`, `string`), what Corvid has; for a misspelt type of the program, the type; and in a route's body, for a word that means the request (`form`, `request`, `params`), the names the route gives the values it reads. | No |
+| `E0302` | `ResolveErrorKind::DuplicateDecl` | Two top-level declarations share the same name. `first_span` points to the first declaration; `span` (on the outer `ResolveError`) points to the duplicate. Every declaration in a file shares one set of names, so the two may be of different kinds: `first_kind` is what the first one is and `kind` what the duplicate is. | No |
 | `E0303` | `TypeErrorKind::ImportsNotLoaded` | `alias.Name` names something in an imported Corvid module, but the file was checked alone, without the modules it imports. Imports are read by the compiler's driver (`corvid check`, `corvid run`, and its compile functions, with or without a file); the type checker called on one file has nothing to look the name up in. | Yes |
 | `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. | Yes |
 | `E0305` | `TypeErrorKind::ImportedDeclIsPrivate` | `alias.Name` references an imported file that exists, but the declaration `Name` in that file is `Private` (no `public` / `public(package)` modifier). The `lang-pub-toplevel` private-by-default rule means imports only see declarations their owner opted to expose. | Yes |

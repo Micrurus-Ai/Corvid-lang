@@ -66,7 +66,7 @@ pub fn compile_program_at_path(
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let syntax_errors = diagnostics.len();
     let resolved = crate::modules::resolve_at_path(&file, source_path, &|_| None);
-    diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+    diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
     let typechecked = typecheck_driver_file(&file, &resolved, source_path, config);
     diagnostics.extend(typechecked.diagnostics);
     diagnostics.extend(
@@ -119,7 +119,7 @@ pub fn compile_to_ir_with_config(
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let syntax_errors = diagnostics.len();
     let resolved = resolve(&file);
-    diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
+    diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
     let checked = typecheck_with_config(&file, &resolved, config);
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
     super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
