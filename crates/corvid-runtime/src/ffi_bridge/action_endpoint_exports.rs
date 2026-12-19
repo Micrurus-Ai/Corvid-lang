@@ -130,6 +130,10 @@ struct CallHead {
     /// Whether the call carries an `Idempotency-Key`.
     #[serde(default)]
     idempotency_key: bool,
+    /// Whether a page called the action over the live socket, which its
+    /// record names as `corvid serve` does.
+    #[serde(default)]
+    live: bool,
 }
 
 /// How an action's input was sent.
@@ -485,7 +489,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             "action": entry.name,
             "actor": request.caller.as_ref().map(|caller| caller.actor.id.clone()),
             "tenant": request.caller.as_ref().map(|caller| caller.actor.tenant_id.clone()),
-            "surface": "http",
+            "surface": if call.head.live { "live" } else { "http" },
         });
         if let Some((id, label)) = &call.grant {
             event["surface"] = json!("assistant");

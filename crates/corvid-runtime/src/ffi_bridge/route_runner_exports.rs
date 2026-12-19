@@ -309,6 +309,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // The listening runner of a program with a live route runs until its
     // server closes it.
     super::live_listen_exports::listen_when_asked(&table);
+    // What an action's returned error says to a page that called it over
+    // the live socket with a form.
+    super::live_runner_exports::form_error_when_asked();
     // A browser's answer, when the server asks for one.
     super::browser_answer_exports::answer_when_asked(&table);
     // The person's activity feed, and the end of a call whose run was

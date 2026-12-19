@@ -17,6 +17,27 @@ use std::sync::OnceLock;
 /// The server sets it to `1` to ask for a live entry's evaluation.
 pub const LIVE_ENV: &str = "CORVID_LIVE";
 
+/// The server sets it to `1` to ask what an action's returned error says to
+/// a page that called it with a form over the live socket, writing the
+/// action's JSON answer on standard input; the runner prints the text, as
+/// `corvid serve` writes it in the call's `form_error`.
+pub const FORM_ERROR_ENV: &str = "CORVID_LIVE_FORM_ERROR";
+
+/// When the server asked what a returned error says, answer and end the run.
+pub(super) fn form_error_when_asked() {
+    if std::env::var(FORM_ERROR_ENV).as_deref() != Ok("1") {
+        return;
+    }
+    let mut body = String::new();
+    {
+        use std::io::Read;
+        let _ = std::io::stdin().read_to_string(&mut body);
+    }
+    let answer: Value = serde_json::from_str(body.trim()).unwrap_or(Value::Null);
+    super::route_runner_exports::print_answer(&crate::browser_answers::returned_error_detail(&answer));
+    std::process::exit(0)
+}
+
 /// What the route table says of a live entry: the delivered table's key
 /// fields, which name each row, and the tables whose commits concern it.
 #[derive(Deserialize, Debug, Clone)]

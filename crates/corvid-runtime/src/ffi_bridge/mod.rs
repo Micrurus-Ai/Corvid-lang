@@ -76,7 +76,7 @@ mod generator_stream {
 }
 mod route_runner_exports;
 mod live_runner_exports;
-pub use live_runner_exports::LIVE_ENV;
+pub use live_runner_exports::{FORM_ERROR_ENV, LIVE_ENV};
 mod live_listen_exports;
 pub use live_listen_exports::{LIVE_LISTEN_ENV, SESSION_LINE};
 mod action_caller_exports;
