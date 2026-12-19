@@ -191,8 +191,8 @@ names every refused value, each in one shape, whichever rule refused it:
   "found": "a string",
   "detail": "at `lines[0].quantity`: expected Int, found a string",
   "refused": [
-    { "path": "lines[0].quantity", "message": "must be Int", "found": "a string", "rule": "Int" },
-    { "path": "lines[0].sku", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)" }
+    { "path": "lines[0].quantity", "in": "body", "message": "must be Int", "found": "a string", "rule": "Int" },
+    { "path": "lines[0].sku", "in": "body", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)" }
   ]
 }
 ```
@@ -200,6 +200,7 @@ names every refused value, each in one shape, whichever rule refused it:
 | Key of an entry | What it is |
 | --- | --- |
 | `path` | Where the value sits in what was sent: `minutes`, `lines[0].quantity`. A form's field is its name. |
+| `in` | Which part of the request the value was sent in: `query` or `body`. A form is a body, and so is an action's input. A route can read a query and a body at once, and this says which one a `path` is in. A value in the route's own path is refused without a list today (`invalid_path_param`); when it has one, its entry will say `path`. |
 | `message` | What to tell a person, without the field's name: your own words where the rule has `else "..."`. |
 | `found` | What was sent there. |
 | `rule` | What refused it, as the source writes it: `between(1, 120)`, `web_address`, or the expected type. |
