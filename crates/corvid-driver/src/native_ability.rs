@@ -31,14 +31,6 @@ pub enum NotNativeReason {
     TableNotNative {
         why: String,
     },
-    /// A field refined by a calc, in a type the program decodes (calc
-    /// refinements). Native code runs the rule where a value is built and on
-    /// a route's or an action's input, and not yet where a value is decoded
-    /// elsewhere; it never decodes a value unchecked.
-    CalcRefinement {
-        slot: String,
-        calc: String,
-    },
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
@@ -223,10 +215,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::TableNotNative { why } => write!(
                 f,
                 "{why}; using it runs on the interpreter (`corvid run --target interp`)"
-            ),
-            Self::CalcRefinement { slot, calc } => write!(
-                f,
-                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built and on a route's or an action's input, not yet where a job's argument is decoded. It runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,
@@ -501,12 +489,6 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
 }
 
 fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_runner: bool) -> Result<(), NotNativeReason> {
-    // A rule a tier cannot run refuses the program for that tier: native
-    // code runs a calc rule where a value is built or assigned, and not yet
-    // on a value it decodes.
-    if let Some((slot, calc)) = crate::native_decoded_rules::decoded_calc_rule(ir) {
-        return Err(NotNativeReason::CalcRefinement { slot, calc });
-    }
     // In a built server's route runner, a `Caller` is either a route
     // handler's `actor`, verified against the session store before the
     // handler runs, or an action's, held against the
@@ -1807,15 +1789,19 @@ agent main() -> String:
         assert_eq!(native_ability_with_tools(&ir, true), Ok(()));
     }
 
-    /// A tool's or a model's answer whose type carries a calc rule builds
-    /// for native code: the built binary refuses that answer at decode in
-    /// the interpreter's words, so nothing sends the program back to it.
+    /// A tool's or a model's answer, or an agent's parameter, whose type
+    /// carries a calc rule builds for native code: the built binary refuses
+    /// such a decoded value in the interpreter's words, so nothing sends the
+    /// program back to it.
     #[test]
-    fn a_calc_checked_answer_from_a_tool_or_a_model_is_native() {
+    fn a_calc_checked_value_from_a_tool_a_model_or_a_job_is_native() {
         let rule = "calc short(text: String) -> Bool:\n    return text.length() < 40\n\ntype Ticket:\n    title: String where short\n\n";
         for body in [
             "tool assign() -> Ticket\nagent main() -> String:\n    return assign().title\n",
             "prompt pick() -> Ticket:\n    \"Pick one\"\nagent main() -> String:\n    return pick().title\n",
+            // An agent that takes the record: a helper a route calls, or a
+            // job, whose argument both engines' decoders refuse alike.
+            "agent file(ticket: Ticket) -> String:\n    return ticket.title\nagent main() -> String:\n    return file(Ticket(\"Login fails\"))\n",
         ] {
             let src = format!("{rule}{body}");
             let ir = crate::compile_to_ir(&src).expect("valid calc-checked answer program");
