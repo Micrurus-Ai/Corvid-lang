@@ -116,7 +116,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
 /// cannot be drawn, so the page that says what to fix answers instead.
 fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Asked<'_>, public_base: Option<&str>) -> Option<browser_answers::BrowserAnswer> {
     use super::action_endpoint_exports::ActionForm;
-    use crate::refused_form::{refused_form_page, FormInput};
+    use crate::refused_form::{refused_form_page_among, FormInput};
     use corvid_public_json::DecodePlan;
     if request.status != 400 || !browser_answers::accepts_page(asked.accept) || !browser_answers::is_form(asked.content_type) {
         return None;
@@ -130,7 +130,7 @@ fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Aske
         let types = plan.types.iter().map(|ty| (ty.id, ty)).collect();
         let path = request.path.as_deref()?.split('?').next()?;
         let target = format!("{} {path}", request.method);
-        let page = crate::refused_form::refused_route_form_page(&target, &plan.root, request.posted.as_deref()?, &refusal, &back, &types)?;
+        let page = crate::refused_form::refused_route_form_page_among(&table.forms(), &target, &plan.root, request.posted.as_deref()?, &refusal, &back, &types)?;
         return Some(browser_answers::BrowserAnswer { status: 400, location: None, page: Some(page) });
     }
     let name = request.action.as_deref()?;
@@ -145,6 +145,6 @@ fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Aske
         Some(_) => FormInput::Parameters(&parameters),
     };
     let path = format!("{}{name}", corvid_types::action_input::ACTIONS_PATH);
-    let page = refused_form_page(name, &path, input, request.posted.as_deref()?, &refusal, &back, &types)?;
+    let page = refused_form_page_among(&table.forms(), name, &path, input, request.posted.as_deref()?, &refusal, &back, &types)?;
     Some(browser_answers::BrowserAnswer { status: 400, location: None, page: Some(page) })
 }

@@ -247,7 +247,7 @@ fn records_from_two_files_each_draw_their_own_fields() {
             corvid_types::Type::Struct(id) => *id,
             other => panic!("a record, not {other:?}"),
         };
-        drawn.push(corvid_runtime::browser_forms::blank_form("POST /save", id, "Save", false, &types).expect("draws"));
+        drawn.push(corvid_runtime::browser_forms::blank_form("POST /save", id, "Save", false, None, &types).expect("draws"));
     }
     let names = |html: &str| html.match_indices("name=\"").map(|(at, _)| html[at + 6..].split('"').next().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(names(&drawn[0]), ["corvid_csrf", "title", "points"], "{}", drawn[0]);

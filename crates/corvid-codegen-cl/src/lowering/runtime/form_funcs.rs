@@ -6,11 +6,13 @@ use super::*;
 /// answer is a 64-bit word: a String, a plan's address or length, or a
 /// count.
 pub(in crate::lowering) struct FormFuncs {
-    /// `corvid_form_route(target, label, json, plan, plan_len) -> String`
+    /// `corvid_form_route(target, label, json, plan, plan_len, number) -> String`
     pub route: FuncId,
-    /// `corvid_form_action(path, label, json, plan, plan_len) -> String`
+    /// `corvid_form_action(path, label, json, plan, plan_len, number) -> String`
     pub action: FuncId,
-    /// `corvid_form_blank(target, label, for_action, plan, plan_len) -> String`
+    /// `corvid_form_blank(target, label, for_action, plan, plan_len, number) -> String`
+    ///
+    /// `number` is the form's own (`corvid_ir::form_number`), 0 for none.
     pub blank: FuncId,
     /// `corvid_form_button(path, label, field, json, plan, plan_len) -> String`
     pub button: FuncId,
@@ -33,9 +35,9 @@ pub(in crate::lowering) fn declare_form_funcs(module: &mut ObjectModule) -> Resu
             .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
     };
     Ok(FormFuncs {
-        route: declare("corvid_form_route", 5)?,
-        action: declare("corvid_form_action", 5)?,
-        blank: declare("corvid_form_blank", 5)?,
+        route: declare("corvid_form_route", 6)?,
+        action: declare("corvid_form_action", 6)?,
+        blank: declare("corvid_form_blank", 6)?,
         button: declare("corvid_form_button", 6)?,
         address: declare("corvid_route_address", 5)?,
         browser_fields: declare("corvid_browser_fields", 6)?,

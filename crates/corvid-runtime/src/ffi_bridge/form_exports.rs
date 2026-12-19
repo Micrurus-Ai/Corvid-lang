@@ -46,6 +46,12 @@ fn record(plan: &DecodePlan) -> Result<DefId, String> {
     }
 }
 
+/// The number a `form_for` call passes: the compiler's for that call,
+/// which starts at 1, or 0 for none.
+fn form_number(number: i64) -> Option<u32> {
+    u32::try_from(number).ok().filter(|number| *number > 0)
+}
+
 /// `form_for("POST /save", initial, label)`.
 ///
 /// # Safety
@@ -53,10 +59,10 @@ fn record(plan: &DecodePlan) -> Result<DefId, String> {
 /// `plan_len` bytes of a decode plan written by the compiler, which stay
 /// valid for the program's lifetime.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_form_route(target: CorvidString, label: CorvidString, value: CorvidString, plan: *const u8, plan_len: i64) -> CorvidString {
+pub unsafe extern "C" fn corvid_form_route(target: CorvidString, label: CorvidString, value: CorvidString, plan: *const u8, plan_len: i64, number: i64) -> CorvidString {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let (target, label, value) = unsafe { (text(&target), text(&label), json(&value)) };
-    drawn(record(&plan).and_then(|record| browser_forms::route_form(target, record, &value, label, &plan.types_by_id())))
+    drawn(record(&plan).and_then(|record| browser_forms::route_form(target, record, &value, label, form_number(number), &plan.types_by_id())))
 }
 
 /// `form_for(action, initial, label)`, posting to the action's `path`.
@@ -64,10 +70,10 @@ pub unsafe extern "C" fn corvid_form_route(target: CorvidString, label: CorvidSt
 /// # Safety
 /// As for [`corvid_form_route`].
 #[no_mangle]
-pub unsafe extern "C" fn corvid_form_action(path: CorvidString, label: CorvidString, value: CorvidString, plan: *const u8, plan_len: i64) -> CorvidString {
+pub unsafe extern "C" fn corvid_form_action(path: CorvidString, label: CorvidString, value: CorvidString, plan: *const u8, plan_len: i64, number: i64) -> CorvidString {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let (path, label, value) = unsafe { (text(&path), text(&label), json(&value)) };
-    drawn(record(&plan).and_then(|record| browser_forms::action_form(path, record, &value, label, &plan.types_by_id())))
+    drawn(record(&plan).and_then(|record| browser_forms::action_form(path, record, &value, label, form_number(number), &plan.types_by_id())))
 }
 
 /// `form_for(target, label)`: the blank form for the plan's root record,
@@ -76,10 +82,10 @@ pub unsafe extern "C" fn corvid_form_action(path: CorvidString, label: CorvidStr
 /// # Safety
 /// As for [`corvid_form_route`].
 #[no_mangle]
-pub unsafe extern "C" fn corvid_form_blank(target: CorvidString, label: CorvidString, for_action: i64, plan: *const u8, plan_len: i64) -> CorvidString {
+pub unsafe extern "C" fn corvid_form_blank(target: CorvidString, label: CorvidString, for_action: i64, plan: *const u8, plan_len: i64, number: i64) -> CorvidString {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let (target, label) = unsafe { (text(&target), text(&label)) };
-    drawn(record(&plan).and_then(|record| browser_forms::blank_form(target, record, label, for_action != 0, &plan.types_by_id())))
+    drawn(record(&plan).and_then(|record| browser_forms::blank_form(target, record, label, for_action != 0, form_number(number), &plan.types_by_id())))
 }
 
 /// `button_for(action, value, label)`: `value` travels in `field`, or
