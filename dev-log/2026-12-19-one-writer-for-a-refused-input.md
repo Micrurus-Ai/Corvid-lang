@@ -63,13 +63,19 @@ Four functions take or patch a JSON value a caller hands them, so they could not
 
 ## Tested
 
-See the pull request for the exact commands and counts. In short: the unit tests of `corvid-public-json`, `corvid-vm`, `corvid-runtime` and `corvid-abi`; the unit tests of `corvid-cli`; and the `corvid serve` and `corvid act` test files that read a refusal. `cargo check --workspace --all-targets` passed on the tree of commits 5 and 6.
+On the final tree, in WSL:
+
+- `cargo nextest run -p corvid-public-json -p corvid-vm -p corvid-runtime -p corvid-abi --lib`: 1349 passed, 2 skipped.
+- `cargo nextest run -p corvid-cli --bins` (the unit tests inside the command): 450 of 451 passed in the first run, which I cut short myself while its last test was running; that test and eight beside it were then run again and passed.
+- `cargo check --workspace --all-targets` passed on the trees of commits 5 and 6 and on the final tree, with no warning.
+- The tests of `corvid-public-json` ran and passed on each of commits 1 to 4.
 
 Four new tests in `refused_input.rs` are the proof for the type: `to_json` against thirteen bodies written out literally; the builders a built server still calls against the same thirteen; every row of `error_code`; and a sentence about request text read back as the typed refusal it is.
 
 ## Not tested
 
-- The tests that build a server (`native_routes`, `native_route_calc_rules`, `built_server_*`) were not run here; the pull request's full suite runs them.
+- **The `corvid serve` and `corvid act` test files were not run here** (`serve_calc_rules`, `serve_refusals_in_words`, `serve_public_json`, `serve_actions`, `serve_failure_pages`, `serve_smoke`, `act_command`, `act_remote`, and the others that read a refusal). They are the tests that hold a served answer's bytes, so until they pass this change is proved for the type and its wrappers and not yet for the server. The build machine had 6.3 GB free when they were due, and building them would have taken it under the 6 GB this machine's sessions stop at. The pull request's full suite runs them.
+- The tests that build a server (`native_routes`, `native_route_calc_rules`, `built_server_*`) were not run here either; the pull request's full suite runs them.
 - `cargo check --workspace --all-targets` was not run on the trees of commits 1 to 4 one by one. Each of those changes only `corvid-public-json` and keeps every signature; the crate's own tests ran on each, and the workspace check ran on commit 5, which holds the same `corvid-public-json`.
 - The thirteen literal bodies were written from the code and the existing tests, then held against the old builders by the second test at the first commit, before any builder became a wrapper. They were not captured from a running server.
 
