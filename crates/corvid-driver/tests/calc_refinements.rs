@@ -206,14 +206,14 @@ agent tree(depth: Int) -> Int:
     assert!(stopped.contains("`Tree.depth`: the rule `nests` did not finish for this value"), "{stopped}");
 }
 
-/// Native code runs a rule where a value is built, and not yet where one
-/// is decoded: a program that takes a rule-checked record from outside is
-/// refused by name, and one that builds it is not.
+/// Native code builds a program that takes a rule-checked record from
+/// outside as well as one that builds it: where a value is decoded, both
+/// engines' decoders refuse it alike (`a_jobs_calc_checked_argument_is_refused_alike`,
+/// `a_calc_checked_answer_is_refused_alike`), so nothing is left to refuse.
 #[test]
-fn a_native_build_that_decodes_a_rule_is_refused_by_name() {
+fn a_native_build_that_decodes_a_rule_is_not_refused() {
     let ir = compile_to_ir(&format!("{SHOP}\nagent main(order: Order) -> String:\n    return order.sku\n")).unwrap();
-    let refused = native_ability(&ir).unwrap_err().to_string();
-    assert!(refused.contains("`Order.sku` is refined by the calc `valid_sku`, and the program decodes it"), "{refused}");
+    assert_eq!(native_ability(&ir), Ok(()));
     let built = compile_to_ir(&format!("{SHOP}\nagent main(sku: String) -> String:\n    return Order(sku, 2).sku\n")).unwrap();
-    assert!(native_ability(&built).is_ok());
+    assert_eq!(native_ability(&built), Ok(()));
 }
