@@ -173,6 +173,9 @@ pub(super) struct RouteEntry {
     /// What the entry declares with `@approval`, when it does.
     #[serde(default)]
     approval: Option<super::approval_wait_exports::ApprovalEntry>,
+    /// What a `live` entry's evaluation reads, when it is one.
+    #[serde(default)]
+    live: Option<super::live_runner_exports::LiveEntry>,
 }
 
 impl RouteEntry {
@@ -334,6 +337,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
             optional_caller(&table, policy, &label, credentials)
         }
     });
+    // A live evaluation whose commits do not concern its query ends here,
+    // before anything runs.
+    super::live_runner_exports::read_when_asked(table.routes[route].live.as_ref(), &label);
     if REQUEST.set(Request { route, path, query, table, caller, action }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
@@ -907,6 +913,11 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
     // decides its approval; a page is not dressed for a browser.
     if super::held_run_exports::running() {
         super::held_run_exports::answered(answer, false);
+        return 0;
+    }
+    // A live evaluation's answer is its rows and the frames they make.
+    if let Some(text) = super::live_runner_exports::answered(&answer) {
+        print_answer(&text);
         return 0;
     }
     let text = match (page != 0, answer) {

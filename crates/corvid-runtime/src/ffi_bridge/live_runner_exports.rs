@@ -1,0 +1,213 @@
+//! A `live` route's evaluation in a built server's route runner
+//! (`docs/proposals/live-routes-in-a-built-server.md`). The server keeps the
+//! rows it last sent each shared evaluation, and the commits it has heard
+//! since. With [`LIVE_ENV`] set, it starts the runner on the live entry and
+//! writes them on one line of standard input. The runner decides from the
+//! commits whether the query needs reading again (the runtime's `Watched`
+//! and `WrittenBatch`, as `corvid serve` decides), runs the query, and
+//! prints the new rows and the frames that carry a subscriber to them
+//! (`live_wire::frames`, as `corvid serve` sends them). The server only
+//! moves the frames.
+
+use crate::tables::{live_wire, LiveRow, TableCommit, Watched, WrittenBatch, WrittenRows};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+/// The server sets it to `1` to ask for a live entry's evaluation.
+pub const LIVE_ENV: &str = "CORVID_LIVE";
+
+/// What the route table says of a live entry: the delivered table's key
+/// fields, which name each row, and the tables whose commits concern it.
+#[derive(Deserialize, Debug, Clone)]
+pub(super) struct LiveEntry {
+    keys: Vec<String>,
+    watched: Watched,
+}
+
+/// What the server asks, on one line of standard input.
+#[derive(Deserialize, Debug, Default)]
+struct Ask {
+    /// The rows it last sent, as the runner printed them; absent for the
+    /// first evaluation, or when the server wants a fresh snapshot.
+    #[serde(default)]
+    previous: Option<Vec<Value>>,
+    /// Each commit it heard since, as `TableCommit::to_json` writes it.
+    #[serde(default)]
+    commits: Vec<Value>,
+    /// Whether no newer commit was waiting when the server started the
+    /// run (see `live_wire::frames`).
+    #[serde(default = "settled")]
+    settled: bool,
+}
+
+fn settled() -> bool {
+    true
+}
+
+/// An evaluation the runner will make: the rows it starts from and what
+/// the commits wrote.
+#[derive(Debug)]
+struct Evaluation {
+    keys: Vec<String>,
+    previous: Vec<LiveRow>,
+    /// `None` for a snapshot.
+    batch: Option<WrittenRows>,
+    settled: bool,
+}
+
+static EVALUATION: OnceLock<Evaluation> = OnceLock::new();
+
+/// What the server's question asks of the query: `None` when none of the
+/// commits concerns it, so its rows stand and nothing runs.
+fn evaluation(entry: &LiveEntry, ask: Ask) -> Result<Option<Evaluation>, String> {
+    let Some(previous) = ask.previous else {
+        return Ok(Some(Evaluation { keys: entry.keys.clone(), previous: Vec::new(), batch: None, settled: ask.settled }));
+    };
+    let previous = previous
+        .into_iter()
+        .map(|row| LiveRow::from_json(row, &entry.keys).ok_or_else(|| "a row the server sent back has no key or revision".to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut batch = WrittenBatch::default();
+    let mut relevant = false;
+    for commit in &ask.commits {
+        let commit = TableCommit::from_json(commit).ok_or_else(|| format!("a commit the server sent does not read: {commit}"))?;
+        if entry.watched.relevant(&commit) {
+            relevant = true;
+            batch.add(&entry.watched, &commit);
+        }
+    }
+    Ok(relevant.then(|| Evaluation { keys: entry.keys.clone(), previous, batch: Some(batch.finish()), settled: ask.settled }))
+}
+
+/// What the runner prints once the query ran: the new rows, the snapshot
+/// a subscriber who joins now receives, and the frames that carry every
+/// current subscriber from the previous rows to the new.
+fn answer(evaluation: &Evaluation, rows: Value) -> Result<Value, String> {
+    let Value::Array(rows) = rows else {
+        return Err("the live query's answer is not a list of rows".into());
+    };
+    let next = rows
+        .into_iter()
+        .map(|row| LiveRow::from_json(row, &evaluation.keys).ok_or_else(|| "a row of the live query's answer has no key or revision".to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let unsendable = || "a row's revision cannot be sent".to_string();
+    let snapshot = live_wire::snapshot(&next).ok_or_else(unsendable)?;
+    let frames = live_wire::frames(&evaluation.previous, &next, evaluation.batch.as_ref(), evaluation.settled).ok_or_else(unsendable)?;
+    Ok(json!({
+        "rows": next.into_iter().map(|row| row.row).collect::<Vec<_>>(),
+        "snapshot": snapshot,
+        "frames": frames,
+    }))
+}
+
+/// When the server asked for a live evaluation, read its question; when
+/// no commit concerns the query, say so and end the run before the
+/// handler starts.
+pub(super) fn read_when_asked(entry: Option<&LiveEntry>, label: &str) {
+    if std::env::var(LIVE_ENV).as_deref() != Ok("1") {
+        return;
+    }
+    let Some(entry) = entry else {
+        super::route_runner_exports::stop(format!("internal compiler error: the server asked for a live evaluation of `{label}`, which is not live"));
+    };
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| super::route_runner_exports::stop(format!("the live question could not be read: {error}")));
+    }
+    let ask: Ask = serde_json::from_str(line.trim()).unwrap_or_else(|error| super::route_runner_exports::stop(format!("the live question does not read: {error}")));
+    match evaluation(entry, ask) {
+        Ok(Some(evaluation)) => {
+            let _ = EVALUATION.set(evaluation);
+        }
+        Ok(None) => {
+            super::route_runner_exports::print_answer(&json!({ "unchanged": true }).to_string());
+            std::process::exit(0)
+        }
+        Err(why) => super::route_runner_exports::stop(why),
+    }
+}
+
+/// The text to print for the query's answer, when this run is a live
+/// evaluation.
+pub(super) fn answered(rows: &Value) -> Option<String> {
+    let evaluation = EVALUATION.get()?;
+    Some(answer(evaluation, rows.clone()).unwrap_or_else(|why| super::route_runner_exports::stop(why)).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry() -> LiveEntry {
+        LiveEntry {
+            keys: vec!["card".into()],
+            watched: Watched { database: "main".into(), table: "Card".into(), others: vec![("main".into(), "Board".into())] },
+        }
+    }
+
+    fn card(card: i64, revision: i64) -> Value {
+        json!({ "card": card, "title": format!("card {card}"), "revision": revision })
+    }
+
+    fn commit(tables: &[&str], rows: &[(&str, i64)]) -> Value {
+        let mut commit = TableCommit::of_tables("main", tables.iter().map(|t| t.to_string()));
+        if !rows.is_empty() {
+            let mut written = WrittenRows::default();
+            for (key, revision) in rows {
+                written.note(*key, *revision);
+            }
+            commit.rows.insert("Card".into(), written);
+        }
+        commit.to_json()
+    }
+
+    #[test]
+    fn a_first_evaluation_is_a_snapshot() {
+        let evaluation = evaluation(&entry(), Ask { settled: true, ..Ask::default() }).unwrap().unwrap();
+        let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
+        assert_eq!(answer["frames"].as_array().unwrap().len(), 1);
+        assert_eq!(answer["frames"][0]["type"], "snapshot");
+        assert_eq!(answer["snapshot"]["rows"][0]["revision"], "1");
+        assert_eq!(answer["rows"], json!([card(1, 1)]));
+    }
+
+    #[test]
+    fn a_commit_to_no_table_the_query_reads_runs_nothing() {
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Note"], &[])], settled: true };
+        assert!(evaluation(&entry(), ask).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_commit_that_writes_a_row_sends_its_change() {
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Card"], &[("[2]", 2)])], settled: true };
+        let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
+        assert_eq!(evaluation.batch.as_ref().unwrap().revision("[2]"), Some(2));
+        let answer = answer(&evaluation, json!([card(1, 1), card(2, 2)])).unwrap();
+        assert_eq!(answer["frames"], json!([{ "type": "change", "kind": "added", "index": 1, "revision": "2", "row": card(2, 2) }]));
+    }
+
+    #[test]
+    fn a_commit_to_another_table_the_query_reads_reads_it_whole() {
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Board"], &[])], settled: true };
+        let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
+        assert!(evaluation.batch.as_ref().unwrap().is_empty());
+        let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
+        assert_eq!(answer["frames"], json!([]));
+    }
+
+    #[test]
+    fn a_removal_while_a_newer_commit_waits_is_a_snapshot() {
+        let ask = Ask { previous: Some(vec![card(1, 1), card(2, 1)]), commits: vec![commit(&["Card"], &[("[2]", 3)])], settled: false };
+        let evaluation = evaluation(&entry(), ask).unwrap().unwrap();
+        let answer = answer(&evaluation, json!([card(1, 1)])).unwrap();
+        assert_eq!(answer["frames"][0]["type"], "snapshot");
+    }
+
+    #[test]
+    fn a_row_without_its_revision_is_refused() {
+        let evaluation = evaluation(&entry(), Ask { settled: true, ..Ask::default() }).unwrap().unwrap();
+        assert!(answer(&evaluation, json!([{ "card": 1 }])).is_err());
+    }
+}

@@ -8,7 +8,7 @@ use corvid_ir::{IrFile, IrTable};
 /// rows can be re-checked alone, and any its condition reads through a
 /// list or an inner query, a write to which can change which rows match
 /// without writing them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Watched {
     pub database: String,
     pub table: String,
