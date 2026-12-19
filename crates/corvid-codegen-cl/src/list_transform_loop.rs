@@ -12,8 +12,14 @@
 //! Each loop is a `for` over the list, and a native `for` over a list runs
 //! over a snapshot taken before the first item (`corvid_list_snapshot`),
 //! as the interpreter's does (`items = list.iter_cloned()`), so a function
-//! that adds to the list it is mapping sees the list as it was. The loop
-//! takes no copy of its own on top of that one.
+//! that adds to the list it is mapping sees the list as it was.
+//!
+//! `map` to the list's own element type, and `filter`, take that copy
+//! themselves (`list.slice(0, list.length())`) and walk it with a `for`
+//! that takes no snapshot of its own (`walks_its_own_copy`). `map` writes
+//! each answer over its item; `filter` moves each kept item forward and
+//! cuts the copy to what it kept (`ListTruncate`). One list is made, as
+//! the runtime's integer helpers make one, and never grown.
 //!
 //! A lambda is written into the loop: its parameters are bound to the item
 //! (and `fold`'s running value) and its body stands where the call would
@@ -124,13 +130,26 @@ pub(crate) fn written_out(
     let write_at = |value: IrExpr| IrStmt::Assign { local_id: RESULT, root_ty: receiver.clone(), name: "result".to_string(), path: vec![IrPathSeg::Index(index())], op: None, value, span };
     let step = || IrStmt::Assign { local_id: INDEX, root_ty: Type::Int, name: "index".to_string(), path: Vec::new(), op: Some(BinaryOp::Add), value: int(1), span };
     let count_from_zero = || IrStmt::Let { local_id: INDEX, name: "index".to_string(), ty: Type::Int, value: int(0), span };
+    // `result` cut to its first `index` items, releasing the rest.
+    let cut = || IrStmt::Expr {
+        expr: IrExpr {
+            kind: IrExprKind::BuiltinMethod { kind: BuiltinMethodKind::ListTruncate, receiver: Box::new(local(RESULT, "result", receiver)), args: vec![index()] },
+            ty: Type::Nothing,
+            span,
+        },
+        span,
+    };
+    // The loops that write into their copy. A list of grounded numbers
+    // keeps the loops that build a new list: native code runs only
+    // `append`, `first`, `last` and `length` on one.
+    let in_its_copy = crate::native_list_slice(receiver) && !receiver.mentions(&crate::grounded_scalar);
     let begin = |ty: &Type, value: IrExpr| IrStmt::Let { local_id: RESULT, name: "result".to_string(), ty: ty.clone(), value, span };
 
     let mut params = vec![param(LIST, "list", receiver)];
     let body = match kind {
         // An answer of the list's own element type is written over the
         // item it came from, in the copy: one list, never grown.
-        BuiltinMethodKind::ListMap if result == receiver && crate::native_list_slice(receiver) => vec![
+        BuiltinMethodKind::ListMap if result == receiver && in_its_copy => vec![
             begin(result, copy()),
             count_from_zero(),
             each_in_the_copy({
@@ -143,6 +162,15 @@ pub(crate) fn written_out(
         BuiltinMethodKind::ListMap => vec![
             begin(result, empty(result)),
             each(applied(vec![item()], &|value| add(result, value))),
+            give(local(RESULT, "result", result)),
+        ],
+        // Each kept item is moved forward over the copy, to the place the
+        // next kept item goes, and the copy is cut to what was kept.
+        BuiltinMethodKind::ListFilter if result == receiver && in_its_copy => vec![
+            begin(result, copy()),
+            count_from_zero(),
+            each_in_the_copy(applied(vec![item()], &|kept| IrStmt::If { cond: kept, then_block: block(vec![write_at(item()), step()]), else_block: None, span })),
+            cut(),
             give(local(RESULT, "result", result)),
         ],
         BuiltinMethodKind::ListFilter => vec![

@@ -245,6 +245,28 @@ fn map_leaves_the_list_it_maps_and_its_other_names_as_they_were() {
     );
 }
 
+/// A `filter` moves each kept item forward in a copy made for it and cuts
+/// the copy to what it kept, releasing the rest: the list filtered, and
+/// another name for it, keep every item, and nothing is left unreleased
+/// (the leak check), when some, none and all of the items are kept.
+#[test]
+fn filter_leaves_the_list_it_filters_as_it_was_and_releases_what_it_drops() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    names = [\"ann\" + \"\", \"bo\" + \"\", \"cy\" + \"\", \"dee\" + \"\", \"ed\" + \"\"]\n    same = names\n    long = names.filter(name -> name.length() > 2)\n    none = names.filter(name -> name == \"zed\")\n    every = names.filter(name -> name.length() > 0)\n    short = long.filter(name -> name.length() < 3)\n    return long[0] + long[1] + \"|\" + names[0] + names[1] + names[2] + names[3] + names[4] + \"|\" + same[1] + \"|\" + long.length().to_string() + none.length().to_string() + every.length().to_string() + short.length().to_string() + every[4] == \"anndee|annbocydeeed|bo|2050ed\"\n",
+        true,
+    );
+}
+
+/// `filter` on a list of records keeps the records it keeps, in order.
+#[test]
+fn filter_keeps_records_in_their_order() {
+    assert_parity(
+        "type Card:\n    owner: String\n    points: Int\n\n\
+         agent main() -> Int:\n    cards = [Card(\"ana\" + \"\", 2), Card(\"bo\" + \"\", 5), Card(\"cy\" + \"\", 7), Card(\"di\" + \"\", 1)]\n    high = cards.filter(card -> card.points > 1)\n    return high[0].points * 100 + high[1].points * 10 + high[2].points + high.length() * 1000 + cards.length() * 10000\n",
+        43257,
+    );
+}
+
 /// The same for a list of numbers with a decimal point, whose answers are
 /// written over the items they came from.
 #[test]

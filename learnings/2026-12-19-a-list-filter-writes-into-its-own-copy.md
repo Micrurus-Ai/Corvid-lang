@@ -1,0 +1,3 @@
+# A list `filter` in a built program writes into one copy
+
+In a built program, `list.filter(f)` now makes one copy of the list, moves each item it keeps to the front of that copy, and cuts the copy to what it kept. It no longer grows a second list. The list you filter, and any other name for it, keep every item, as before and as on the interpreter. A program of `map`, `filter` and `fold` over 100,000 numbers ran a little faster through these loops than through the runtime's own integer helpers (0.71 s against 0.74 s typical, ten runs each, one Apple M3). Lists of numbers still use those helpers for now.

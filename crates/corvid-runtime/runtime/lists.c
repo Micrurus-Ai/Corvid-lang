@@ -154,6 +154,20 @@ corvid_list* corvid_list_filter_int(corvid_list* source, void* closure,
     return out;
 }
 
+/* Cut `list` to its first `length` items, in place, releasing the rest:
+ * the end of the loop native code writes for `filter`, which has moved
+ * each kept item forward in a copy made for it alone. Each slot owns one
+ * reference, the slots past the cut included, so each is released once.
+ * A length at or past the end leaves the list as it is. */
+void corvid_list_truncate(corvid_list* list, int64_t length, const struct corvid_typeinfo* info) {
+    if (length < 0) length = 0;
+    if (length >= list->length) return;
+    if (info->elem_typeinfo) {
+        for (int64_t i = length; i < list->length; i++) corvid_release((void*)(intptr_t)list->data[i]);
+    }
+    list->length = length;
+}
+
 int64_t corvid_list_fold_int(corvid_list* source, void* closure,
                              int64_t (*step)(void*, int64_t, int64_t),
                              const struct corvid_typeinfo* info, int64_t acc) {
