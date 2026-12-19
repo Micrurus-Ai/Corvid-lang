@@ -37,6 +37,41 @@ pub struct Waiting {
 
 use crate::approval_decisions::call_text;
 
+/// Each request waiting in `tenant`, as the page shows it to the person
+/// `reader` (their actor id): who asked, by the name they signed in with
+/// (`auth`, when the program signs people in), and whether `reader` asked
+/// it themselves.
+pub fn waiting_rows(
+    queue: &crate::approval_queue::ApprovalQueueRuntime,
+    auth: Option<&crate::SessionAuthRuntime>,
+    reader: &str,
+    tenant: &str,
+) -> Result<Vec<Waiting>, crate::RuntimeError> {
+    Ok(crate::approval_decisions::waiting(queue, tenant)?
+        .into_iter()
+        .map(|(r, arguments)| Waiting {
+            own: r.requester_actor_id == reader,
+            asked_again: queue.asked_again(&r.id).unwrap_or(0),
+            id: r.id,
+            action: r.action,
+            arguments,
+            // Who asked, by the name they signed in with: an id such as
+            // `dev:ana` only when no name is known.
+            requester: auth
+                .and_then(|auth| auth.get_actor(&r.requester_actor_id).ok().flatten())
+                .map(|person| person.display_name)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or(r.requester_actor_id),
+            created_ms: r.created_ms,
+            expires_ms: r.expires_ms,
+            risk: r.risk_level,
+            data: r.data_class,
+            max_cost: r.max_cost_usd.to_string(),
+            irreversible: r.irreversible,
+        })
+        .collect())
+}
+
 /// A span of time in the largest unit that fits: "40 seconds", "1
 /// minute", "3 hours".
 fn span(ms: u64) -> String {
