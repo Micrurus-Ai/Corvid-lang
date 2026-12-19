@@ -4,11 +4,11 @@ use super::shared::{QueryKey, SharedQueries, Step};
 use super::{Failure, Subscription};
 use crate::serve_cmd::ReplyEncoding;
 use corvid_driver::{run_agent_reading_written_rows, run_ir_with_runtime, Runtime, Value, WrittenKeys};
-use corvid_ir::{live_query, read_tables, reads_actor, IrFile, IrRoute, IrTable, IrType, LiveQuery};
+use corvid_ir::{live_query, read_tables, reads_actor, IrFile, IrRoute, IrTable, IrType};
 use corvid_runtime::tables::{watched_tables, Watched, WrittenBatch};
 use corvid_runtime::tables::{
-    column_kind, merge_rechecked, ColumnKind,
-    LiveRow, OrderColumn, RowOrder, TableCommit, TableEngine, WrittenRows,
+    merge_rechecked,
+    LiveRow, RowOrder, TableCommit, TableEngine, WrittenRows,
     MOST_ROWS_RECHECKED,
 };
 use corvid_types::Type;
@@ -20,40 +20,6 @@ use tokio::sync::broadcast::{error::RecvError, Receiver};
 
 fn query_table(route: &IrRoute) -> Option<&IrTable> {
     live_query(route).map(|query| query.table)
-}
-
-/// The query's order when re-checked rows can be placed in it exactly,
-/// else `None`, and every commit re-runs the full query.
-fn row_order(query: &LiveQuery<'_>, types: &[IrType]) -> Option<RowOrder> {
-    let table = query.table;
-    let record = types.iter().find(|t| t.id == table.def_id)?;
-    let column = |name: &str| {
-        let field = record.fields.iter().find(|f| f.name == name)?;
-        let (kind, nullable) = column_kind(&field.ty);
-        Some((field.name.clone(), kind, nullable))
-    };
-    let order = match query.order {
-        Some(name) => Some(column(name)?),
-        None => None,
-    };
-    let keys = table.keys.iter().map(|k| column(k)).collect::<Option<Vec<_>>>()?;
-    let engine = TableEngine::from_declaration(
-        &table.database.engine,
-        table.database.tls.as_deref(),
-        table.database.connections,
-    )?;
-    fn as_column((name, kind, nullable): &(String, ColumnKind, bool)) -> OrderColumn<'_> {
-        OrderColumn {
-            name,
-            kind: *kind,
-            nullable: *nullable,
-        }
-    }
-    RowOrder::of_query(
-        engine,
-        order.as_ref().map(|c| (as_column(c), query.descending)),
-        &keys.iter().map(as_column).collect::<Vec<_>>(),
-    )
 }
 
 pub(in crate::serve_cmd) async fn share_commits(
@@ -172,7 +138,7 @@ fn evaluation(
     actor: Value,
 ) -> Result<(QueryKey, Evaluation), Failure> {
     let query = live_query(route).ok_or(Failure::Unavailable)?;
-    let order = row_order(&query, &types);
+    let order = RowOrder::of_live_query(&query, &types);
     let table = query.table.clone();
     let handler = route.handler_agent.clone();
     let agent = ir
