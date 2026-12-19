@@ -207,12 +207,23 @@ names every refused value, each in one shape, whichever rule refused it:
 This answers `{"lines": [{"quantity": "two", "sku": ""}]}` sent to a
 route whose `Line` has `quantity: Int` and `sku: String where
 len_between(1, 12)`. Inside a list, the first item with a refused value
-is the last one read. A value of the wrong kind is reported before any
-`calc` rule runs, so a body with both is told about the wrong kind
-first. The keys outside
-the list (`path`, `expected` and `found` for a value of the wrong kind;
-`field`, `rule` and `message` for a `calc` rule) describe the first
-refusal, as they did before the list was added, and stay.
+is the last one read. The list is in the order the values are read,
+whichever kind of rule refused each.
+
+The keys outside the list describe its first entry, as they did before
+the list was added, and stay. Which keys they are depends on what
+refused that first value:
+
+| The first value was refused by | Keys outside the list |
+| --- | --- |
+| its type or a built-in rule | `detail`, `path`, `expected` and `found`; an action with several inputs adds `parameter` |
+| a `calc` rule of your own | `detail`, `field` (`Order.sku`), `rule`, and `message` when the rule has `else "..."` |
+
+A form or a query has `detail` alone for a value its type refused. An
+answer never mixes the two rows: when a `calc` rule refused the first
+value and a later value is of the wrong kind, there is no `path`,
+`expected` or `found` outside the list, because they would describe the
+later value. Every refused value's `path` and `found` are in the list.
 
 Route types do not need to be `public` to appear in the published
 schema. The [JSON reference](../reference/stdlib/json.md#public-json-mapping)

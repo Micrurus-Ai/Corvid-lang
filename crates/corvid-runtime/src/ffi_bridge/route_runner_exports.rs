@@ -792,6 +792,9 @@ pub(super) unsafe fn text_record(
     typeinfos: *const *const c_void,
 ) -> Result<i64, Value> {
     let (declared, record_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
+    // A value left to a calc rule is listed under the record's own name:
+    // the rule's refusal names its field by it (`Order.sku`).
+    let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
     let mut record = serde_json::Map::new();
     let mut first: Option<String> = None;
     let mut refused: Vec<Value> = Vec::new();
