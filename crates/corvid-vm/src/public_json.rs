@@ -70,6 +70,19 @@ pub fn decode_public_json_every_refusal(
     corvid_public_json::decode_every_refusal(json, expected, types_by_id, unknown_fields, &mut InterpreterValues::default())
 }
 
+/// [`decode_public_json_every_refusal`] of one of an action's several
+/// parameters, `given` being what the input holds under its name: a
+/// parameter left out is refused as missing, never read as `null`
+/// (`corvid_public_json::decode_parameter_every_refusal`).
+pub fn decode_public_json_parameter_every_refusal(
+    given: Option<&J>,
+    expected: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+    unknown_fields: UnknownFields,
+) -> Result<Value, JsonDecodeError> {
+    corvid_public_json::decode_parameter_every_refusal(given, expected, types_by_id, unknown_fields, &mut InterpreterValues::default())
+}
+
 /// Read request text (a path segment or one query value) as a value of
 /// type `expected`, through the public mapping's decoder. `None` when
 /// the type cannot be written as request text, which the checker
