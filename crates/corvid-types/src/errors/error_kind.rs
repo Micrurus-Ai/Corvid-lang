@@ -522,8 +522,8 @@ pub enum TypeErrorKind {
     EvalUnknownTool { name: String },
 
     /// `assert approved <label>` or `assert <call> stops at <label>` names
-    /// an approval label that does not match any dangerous tool label in
-    /// the file.
+    /// an approval the program never asks for: no `approve` line names
+    /// it, and it is not the label of a dangerous tool in the file.
     EvalUnknownApproval { label: String },
 
     /// Statistical assertion modifiers must stay in range.
@@ -1489,7 +1489,7 @@ impl TypeErrorKind {
                 format!("eval trace assertion references unknown callable `{name}`")
             }
             Self::EvalUnknownApproval { label } => {
-                format!("the assertion names the approval `{label}`, which nothing in this file asks for")
+                format!("the assertion names the approval `{label}`, which nothing in this program asks for")
             }
             Self::InvalidConfidence { value } => {
                 format!("statistical assertion confidence must be in [0.0, 1.0], got `{value}`")
@@ -2113,7 +2113,7 @@ impl TypeErrorKind {
                 "declare the referenced tool, prompt, or agent before using it in `assert called ...`".into(),
             ),
             Self::EvalUnknownApproval { .. } => Some(
-                "use the PascalCase approval label for a dangerous tool declared in this file".into(),
+                "name an approval the program asks for: the name written after `approve`, as `IssueRefund` in `approve IssueRefund(id)`".into(),
             ),
             Self::InvalidConfidence { .. } => Some(
                 "use `with confidence P over N runs` with 0.0 <= P <= 1.0 and N > 0".into(),

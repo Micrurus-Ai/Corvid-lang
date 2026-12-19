@@ -53,6 +53,11 @@ pub struct Resolved {
     /// these ids, so `corvid serve` can execute ANY route body (path /
     /// query / typed body) through the ordinary agent machinery.
     pub route_locals: HashMap<Span, RouteLocals>,
+    /// Every label this file asks an approval for: the name written after
+    /// `approve`, wherever the statement is in an agent, a method or a
+    /// route. The one list of what the file's `approve` lines name; an
+    /// assertion about an approval is checked against it.
+    pub approval_labels: HashSet<String>,
 }
 
 /// A variant of a sum type a file imports with `use`, which the file's
@@ -192,6 +197,7 @@ pub fn resolve_with_imported_variants(file: &File, imported: &[ImportedVariant])
         variant_owners: r.variant_owners,
         imported_variants: r.imported_variants,
         route_locals: r.route_locals,
+        approval_labels: r.known_approval_labels,
     }
 }
 
@@ -1595,35 +1601,21 @@ impl Resolver {
 /// Recursively walk a block collecting every `approve Label(...)`
 /// site's label name into `out`. The label is the callee of a
 /// `Call` expression inside a `Stmt::Approve`.
+///
+/// Every statement of the block is read, nested blocks included, through
+/// the walk every such pass shares, so an `approve` inside a `while` or
+/// an `atomic:` block is found as one inside an `if` is.
 fn collect_approval_labels_in_block(block: &Block, out: &mut HashSet<String>) {
-    for stmt in &block.stmts {
-        collect_approval_labels_in_stmt(stmt, out);
-    }
-}
-
-fn collect_approval_labels_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
-    match stmt {
-        Stmt::Approve { action, .. } => {
-            if let Expr::Call { callee, .. } = action {
+    corvid_ast::visit::walk_block(
+        block,
+        &mut |stmt| {
+            if let Stmt::Approve { action: Expr::Call { callee, .. }, .. } = stmt {
                 if let Expr::Ident { name, .. } = callee.as_ref() {
                     out.insert(name.name.clone());
                 }
             }
-        }
-        Stmt::If {
-            then_block,
-            else_block,
-            ..
-        } => {
-            collect_approval_labels_in_block(then_block, out);
-            if let Some(b) = else_block {
-                collect_approval_labels_in_block(b, out);
-            }
-        }
-        Stmt::For { body, .. } => {
-            collect_approval_labels_in_block(body, out);
-        }
-        _ => {}
-    }
+        },
+        &mut |_| {},
+    );
 }
 
