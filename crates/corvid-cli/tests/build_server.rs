@@ -298,8 +298,10 @@ fn build_server_emits_runnable_local_http_binary() {
     assert!(limited.contains(r#""error":"rate_limited""#), "{limited}");
     drop(rate_child);
 
+    // A server whose handlers are missing refuses to start (see
+    // `a_built_server_starts_from_any_directory`); one whose handlers go
+    // missing after it starts answers each request with a 500.
     let hidden_handler = handler.with_extension("missing");
-    std::fs::rename(&handler, &hidden_handler).expect("hide handler binary");
     let isolated_child = Command::new(&server)
         .env("CORVID_PORT", "0")
         .stdout(Stdio::piped())
@@ -324,6 +326,7 @@ fn build_server_emits_runnable_local_http_binary() {
         .trim()
         .strip_prefix("listening: http://")
         .expect("handler-isolation listening prefix");
+    std::fs::rename(&handler, &hidden_handler).expect("hide handler binary");
     let failed_handler = http_get(isolated_addr, "/");
     assert!(
         failed_handler.contains("HTTP/1.1 500 Internal Server Error"),

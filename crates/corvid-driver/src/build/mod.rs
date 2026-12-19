@@ -651,7 +651,10 @@ pub fn build_server_to_disk(
     }
     let answers_events = native.server_routes.iter().any(|route| route.method.eq_ignore_ascii_case("GET") && route.path == "/target/wasm/events.js");
     let events_script = (!answers_events).then_some(crate::FORM_CONTROLS_JS);
-    std::fs::write(&source_rs, render_axum_server_source(&handler_path, &native.server_routes, signs_in, native.checks_tables, &forms_script, events_script))?;
+    // The server finds its handlers from where its own binary is, so it
+    // starts from any directory.
+    let handler_beside = path_from(&server_dir, &handler_path)?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, native.checks_tables, &forms_script, events_script))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
@@ -794,6 +797,22 @@ pub(super) fn target_output_dir_for(source_path: &Path, target: BuildTarget) -> 
     }
 }
 
+/// The path from directory `from` to `to`, both as they are on disk, so a
+/// server can find its handlers from its own folder.
+fn path_from(from: &Path, to: &Path) -> anyhow::Result<PathBuf> {
+    let from = from.canonicalize()?;
+    let to = to.canonicalize()?;
+    let shared = from.components().zip(to.components()).take_while(|(a, b)| a == b).count();
+    let mut path = PathBuf::new();
+    for _ in from.components().skip(shared) {
+        path.push("..");
+    }
+    for part in to.components().skip(shared) {
+        path.push(part);
+    }
+    Ok(path)
+}
+
 pub(super) fn server_output_dir_for(source_path: &Path) -> PathBuf {
     let mut ancestor: Option<&Path> = source_path.parent();
     while let Some(dir) = ancestor {
@@ -898,5 +917,24 @@ mod carried_config_tests {
         std::fs::remove_file(project.path().join("corvid.toml")).unwrap();
         carry_config_beside(&source, &binary).unwrap();
         assert!(!bin.join("corvid.toml").exists(), "a dropped project config leaves no stale copy");
+    }
+}
+
+#[cfg(test)]
+mod path_from_tests {
+    use super::path_from;
+    use std::path::Path;
+
+    /// A server finds its handlers from its own folder: `../bin/<name>`
+    /// from `target/server`, however the build named the program.
+    #[test]
+    fn the_handlers_are_named_from_the_servers_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("target").join("server");
+        let bin = dir.path().join("target").join("bin");
+        std::fs::create_dir_all(&server).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("main"), b"").unwrap();
+        assert_eq!(path_from(&server, &bin.join("main")).unwrap(), Path::new("..").join("bin").join("main"));
     }
 }
