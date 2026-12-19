@@ -30,6 +30,14 @@ Nothing the caller sends is ever written on the page as the button's words. The 
 
 `form_for(place_hold, t("hold"))` gives a label the compiler cannot read. Such a form is in the table without a label, and its refused page says what it says today. The reference says so, and the widening is on the list: the form carries its label signed with the server's own secret, so the server can show it again knowing it wrote it. That is a second mechanism with a key to manage, and the literal label covers every form in the book, the starters and the testers' programs, so it is not built first.
 
+### How native code gets the same answer
+
+Agreed with the session that owns native code, before anything is built:
+
+- A form's number is a constant fixed when the program is compiled, on the `form_for` call in the lowered program, from one function. It is never a counter that runs as a page draws. The interpreter and native code both draw `form_for`, and both read the number from that one place.
+- A built server is handed the table as one of the facts it is given about its program, beside the others the route table carries, and passes it to the function that draws the refused page.
+- Every decoder of a posted form leaves `corvid_form` out of the input as it leaves `corvid_csrf` out, in `corvid serve` and in a built server alike. Otherwise one server would refuse a field the other ignores.
+
 ## All three tiers
 
 - **Interface.** The person fixing a form sees the same button they pressed. Nothing for the developer to write.
