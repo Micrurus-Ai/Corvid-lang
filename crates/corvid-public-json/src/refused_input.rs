@@ -153,7 +153,7 @@ impl Refused {
 
     /// The first refusal `error` carries.
     pub fn from_decoder(sent: Sent, error: &JsonDecodeError) -> Self {
-        Self::by_decoder(sent, error.path.clone(), error.expected.clone(), error.found.clone(), error.rule.as_deref())
+        Self { path: error.path.clone(), under: None, sent, by: error.refused_by() }
     }
 
     /// Every refusal `error` carries, the first first.
@@ -333,6 +333,12 @@ impl RefusedInput {
     /// the list describe the first. `None` when nothing was refused.
     pub fn new(error: impl Into<String>, refused: Vec<Refused>) -> Option<Self> {
         (!refused.is_empty()).then(|| Self { error: error.into(), refused, beside: Beside::First })
+    }
+
+    /// The decoder's refusal of what was `sent`: every value `error`
+    /// carries, the first first.
+    pub fn from_decoder(error: impl Into<String>, sent: Sent, refused: &JsonDecodeError) -> Self {
+        Self { error: error.into(), refused: Refused::every_from_decoder(sent, refused), beside: Beside::First }
     }
 
     /// A refusal of the request as a whole, which names no value: text
