@@ -43,6 +43,19 @@ pub struct RunnerRoute {
     /// What the route declares with `@approval`: a request that reaches
     /// `approve` is queued under it and held.
     pub approval: Option<RunnerApproval>,
+    /// What a `live` declaration's evaluation reads, when the entry is one
+    /// (`docs/proposals/live-routes-in-a-built-server.md`).
+    pub live: Option<RunnerLive>,
+}
+
+/// A `live` declaration, as the runner evaluates it: the delivered table's
+/// key fields, which name each row, and the tables whose commits concern
+/// the query, by the rules `corvid serve` follows (`corvid_ir::live_query`,
+/// `corvid_runtime::tables::watched_tables`).
+#[derive(Debug, Clone)]
+pub struct RunnerLive {
+    pub keys: Vec<String>,
+    pub watched: corvid_runtime::tables::Watched,
 }
 
 /// An entry behind `@approval`: its policy, and how many arguments its
@@ -185,6 +198,22 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
     if !ir.actions.is_empty() && ir.servers.iter().any(|server| server.retries_answered_ms.is_some()) {
         refused.push("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now".into());
     }
+    // A browser's live socket offers action calls (`corvid.live.v2`) to a
+    // program with actions, which a built server does not carry yet.
+    let live = ir.servers.iter().flat_map(|server| &server.routes).any(|route| route.response_kind == RouteResponseKind::Live);
+    if live && !ir.actions.is_empty() {
+        refused.push("a program with both a `live` route and an action runs under `corvid serve` only for now: its live socket offers the actions to the page".into());
+    }
+    // Until the server carries the socket, every live route is refused by
+    // name, as before; its runner entry is ready.
+    if live {
+        for route in ir.servers.iter().flat_map(|server| &server.routes).filter(|route| route.response_kind == RouteResponseKind::Live) {
+            let label = format!("route `{} {}`", method_name(route.method), route.path);
+            if !refused.iter().any(|reason| reason.starts_with(&label)) {
+                refused.push(format!("{label}: a `live` route runs under `corvid serve` only for now"));
+            }
+        }
+    }
     if refused.is_empty() {
         Ok(routes)
     } else {
@@ -248,6 +277,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
             reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
         }),
         approval: action.approval.clone().map(|policy| RunnerApproval { policy, arguments: agent.params.len() }),
+        live: None,
     })
 }
 
@@ -273,10 +303,13 @@ fn action_form(ir: &IrFile, whole: Option<&Type>, inputs: &[&corvid_ir::IrParam]
 
 fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
     let page = match route.response_kind {
-        RouteResponseKind::Json => false,
+        RouteResponseKind::Json | RouteResponseKind::Live => false,
         RouteResponseKind::Html => true,
-        RouteResponseKind::Live => return Err("a `live` route runs under `corvid serve` only for now".into()),
         _ => return Err("a media answer runs under `corvid serve` only for now".into()),
+    };
+    let live = match route.response_kind {
+        RouteResponseKind::Live => Some(runner_live(ir, route)?),
+        _ => None,
     };
     if !matches!(route.method, HttpMethod::Get | HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch | HttpMethod::Delete) {
         return Err("a route's method must be `GET`, `POST`, `PUT`, `PATCH` or `DELETE`".into());
@@ -318,7 +351,9 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         None => None,
         Some(query_ty) => Some(record_fields(ir, query_ty, plain, "query", "a query string")?),
     };
-    let policy = route.policy.as_ref().map(|policy| RunnerPolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() });
+    // A live entry reads no caller (see `runner_live`), so the runner reads
+    // no credentials for it.
+    let policy = route.policy.as_ref().filter(|_| live.is_none()).map(|policy| RunnerPolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() });
     let body = match &route.body_ty {
         None => None,
         Some(Type::Bytes) => return Err("a `Bytes` body runs under `corvid serve` only for now".into()),
@@ -330,7 +365,27 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }) })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live })
+}
+
+/// A `live` declaration as the runner evaluates it, or what about it a
+/// built server does not do yet.
+fn runner_live(ir: &IrFile, route: &IrRoute) -> Result<RunnerLive, String> {
+    // Every `live` says who may watch it. One that lets anyone watch is
+    // evaluated without a caller; a signed-in one, and a query that reads
+    // `actor`, are the next slice.
+    if route.policy.as_ref().is_some_and(|policy| policy.requires_auth()) {
+        return Err("a `live` route that requires a signed-in caller runs under `corvid serve` only for now".into());
+    }
+    let reads_actor = ir.agents.iter().find(|agent| agent.name == route.handler_agent).is_some_and(|agent| agent.params.iter().any(|param| param.name == "actor"));
+    if reads_actor {
+        return Err("a `live` route whose query reads `actor` runs under `corvid serve` only for now".into());
+    }
+    let query = corvid_ir::live_query(route).ok_or_else(|| "internal compiler error: the `live` route has no query".to_string())?;
+    Ok(RunnerLive {
+        keys: query.table.keys.clone(),
+        watched: corvid_runtime::tables::watched_tables(ir, &route.handler_agent, query.table),
+    })
 }
 
 /// The fields of a record read from form-encoded text, a query or a form
@@ -378,6 +433,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     Some(RunnerBody::Form(fields)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
                     _ => None,
                 },
+                "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": approval.policy, "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
