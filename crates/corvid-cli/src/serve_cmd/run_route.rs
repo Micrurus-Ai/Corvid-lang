@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use corvid_driver::{run_ir_with_runtime, Runtime, Value};
 use corvid_ir::IrType;
-use corvid_public_json::refused_input::Sent;
+use corvid_public_json::refused_input::{error_code, Sent, WhichRules};
 use corvid_resolve::DefId;
 use corvid_types::Type;
 use corvid_vm::UnknownFields;
@@ -90,14 +90,14 @@ pub(super) async fn run_route(
     let path_lookup: HashMap<&str, &str> = raw_path.iter().collect();
     let path_value = match bind_path(&meta.path_params, &types_by_id, |name| path_lookup.get(name).copied().map(Into::into)) {
         Ok(value) => value,
-        Err(error) => return bad_request("invalid_path_param", &error),
+        Err(error) => return bad_request(error_code(Sent::Path, WhichRules::BuiltIn), &error),
     };
 
     // Query string → the declared query struct value.
     let query_value = match &meta.query_ty {
-        Some(ty) => match holding_rules(&state, "invalid_query", || urlencoded_record(&raw_query, ty, &types_by_id, Sent::Query)) {
+        Some(ty) => match holding_rules(&state, Sent::Query, || urlencoded_record(&raw_query, ty, &types_by_id, Sent::Query)) {
             Ok(Ok(v)) => Some(v),
-            Ok(Err(e)) => return refused_values(e.error.to_json(), &e.by_rules),
+            Ok(Err(e)) => return refused_values(e.error, Sent::Query, &e.by_rules),
             Err(refused) => return refused,
         },
         None => None,
@@ -121,7 +121,7 @@ pub(super) async fn run_route(
                 return internal_error("request_body_mode_mismatch", "form requires a buffered body");
             };
             let Ok(text) = std::str::from_utf8(&bytes) else {
-                return bad_request("invalid_form", "form body must be UTF-8");
+                return bad_request(error_code(Sent::Form, WhichRules::BuiltIn), "form body must be UTF-8");
             };
             // A refused value is marked with the form that was posted, so
             // a person's browser gets the form back holding what was typed
@@ -130,9 +130,9 @@ pub(super) async fn run_route(
                 answer.extensions_mut().insert(browser_form::RefusedRouteForm { record: ty.clone(), posted: bytes.clone() });
                 answer
             };
-            match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, Sent::Form)) {
+            match holding_rules(&state, Sent::Form, || urlencoded_record(text, ty, &types_by_id, Sent::Form)) {
                 Ok(Ok(value)) => Some(value),
-                Ok(Err(err)) => return refused_form(refused_values(err.error.to_json(), &err.by_rules)),
+                Ok(Err(err)) => return refused_form(refused_values(err.error, Sent::Form, &err.by_rules)),
                 Err(refused) => return refused_form(refused),
             }
         }
@@ -191,7 +191,7 @@ pub(super) async fn run_route(
             // `T.from_json` on an outside API; its declared fields are read
             // and the rest skipped.
             let unknown = if meta.webhook.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
-            match holding_rules(&state, "invalid_body", || corvid_vm::decode_public_json_every_refusal(&json, ty, &types_by_id, unknown)) {
+            match holding_rules(&state, Sent::Body, || corvid_vm::decode_public_json_every_refusal(&json, ty, &types_by_id, unknown)) {
                 Ok(Ok(v)) => Some(v),
                 Ok(Err(e)) => return invalid_body(&e),
                 Err(refused) => return refused,
