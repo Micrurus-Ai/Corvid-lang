@@ -188,6 +188,12 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 J::Number(n) => {
                     if let Some(i) = n.as_i64() {
                         Ok(self.builder.int(i))
+                    } else if n.as_f64().is_some_and(|f| !n.is_u64() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0) {
+                        // `8.0`: a whole number an `Int` holds, refused
+                        // for its decimal point. Told so, since "out of
+                        // range" sends the reader to the wrong fix. Above
+                        // 2^53 a float no longer names one whole number.
+                        Err(JsonDecodeError::new(path, "Int", format!("{n}, a whole number written with a decimal point")))
                     } else if n.is_u64() || n.as_f64().is_some_and(|f| f.fract() == 0.0) {
                         Err(JsonDecodeError::new(path, "Int", format!("the out-of-range integer {n}")))
                     } else {

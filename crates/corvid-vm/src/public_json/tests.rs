@@ -119,6 +119,20 @@ fn int_rejects_fractions_and_out_of_range_numbers() {
     assert!(matches!(decode(json!(2), &Type::Float, UnknownFields::Ignore), Ok(Value::Float(f)) if f == 2.0));
 }
 
+/// `8.0` sent where a whole number goes is in range: it is refused for
+/// how it is written, and told so, not called out of range. A number
+/// with a point that is too large to be an `Int` still is.
+#[test]
+fn a_whole_number_written_with_a_point_is_not_called_out_of_range() {
+    let pointed = decode(json!(8.0), &Type::Int, UnknownFields::Ignore).unwrap_err();
+    assert_eq!(pointed.found, "8.0, a whole number written with a decimal point");
+    assert_eq!(pointed.message(), "expected Int, found 8.0, a whole number written with a decimal point");
+    let negative = decode(json!(-3.0), &Type::Int, UnknownFields::Ignore).unwrap_err();
+    assert_eq!(negative.found, "-3.0, a whole number written with a decimal point");
+    let too_large = decode(json!(1e30), &Type::Int, UnknownFields::Ignore).unwrap_err();
+    assert!(too_large.found.starts_with("the out-of-range integer"), "{}", too_large.found);
+}
+
 #[test]
 fn result_uses_ok_and_err_keys() {
     let ty = Type::Result(Box::new(Type::Int), Box::new(Type::String));
