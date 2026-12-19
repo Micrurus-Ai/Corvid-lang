@@ -959,7 +959,36 @@ fn a_built_server_that_signs_people_in_refuses_to_start_without_a_providers_cred
         .expect("run the built server");
     assert!(!out.status.success(), "the server must not start");
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("cannot sign people in") && said.contains("CORVID_OAUTH_GOOGLE_CLIENT_ID"), "{said}");
+    assert!(said.contains("`CORVID_OAUTH_GOOGLE_CLIENT_ID` is not set") && said.contains("`CORVID_OAUTH_GOOGLE_CLIENT_SECRET` is not set"), "{said}");
+}
+
+/// A server missing several settings names every one in one plain
+/// message, each as not set, never as a debug value, so one start tells
+/// the operator all there is to set.
+#[test]
+fn a_built_server_names_every_missing_setting_at_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), DESK);
+    let built = build_server(dir.path(), &source);
+    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let binary = dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" });
+    let out = Command::new(&binary)
+        .env("CORVID_PORT", "0")
+        .env("CORVID_MAX_REQUESTS", "a-secret-looking-value")
+        .env_remove("CORVID_SERVE_DATA_DIR")
+        .env_remove("CORVID_CSRF_SECRET")
+        .env_remove("CORVID_OAUTH_GOOGLE_CLIENT_ID")
+        .env_remove("CORVID_OAUTH_GOOGLE_CLIENT_SECRET")
+        .output()
+        .expect("run the built server");
+    assert!(!out.status.success(), "the server must not start");
+    let said = String::from_utf8_lossy(&out.stderr);
+    for name in ["CORVID_SERVE_DATA_DIR", "CORVID_CSRF_SECRET", "CORVID_OAUTH_GOOGLE_CLIENT_ID", "CORVID_OAUTH_GOOGLE_CLIENT_SECRET"] {
+        assert_eq!(said.matches(&format!("`{name}` is not set")).count(), 1, "{name} named once: {said}");
+    }
+    assert!(said.contains("`CORVID_MAX_REQUESTS` is not valid"), "{said}");
+    assert!(!said.contains("a-secret-looking-value"), "a value is never shown: {said}");
+    assert!(!said.contains("Custom {") && !said.contains("kind:"), "said in plain words: {said}");
 }
 
 const BOARD: &str = r#"identity users:
