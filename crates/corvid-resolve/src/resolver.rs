@@ -1320,11 +1320,18 @@ impl Resolver {
             } => {
                 self.resolve_expr(scrutinee);
                 for arm in arms {
+                    let scoped = arm.origin != corvid_ast::ArmOrigin::Expression;
+                    if scoped {
+                        self.push_scope();
+                    }
                     self.resolve_pattern(&arm.pattern);
                     if let Some(g) = &arm.guard {
                         self.resolve_expr(g);
                     }
                     self.resolve_expr(&arm.body);
+                    if scoped {
+                        self.pop_scope();
+                    }
                 }
             }
             Expr::StructLiteral {

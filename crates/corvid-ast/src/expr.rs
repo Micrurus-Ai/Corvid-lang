@@ -278,9 +278,21 @@ pub struct LambdaParam {
     pub span: Span,
 }
 
+/// Only the two statement forms introduce branch-local scopes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArmOrigin {
+    #[default]
+    Expression,
+    Returning,
+    /// A binding or conditional inside a returning arm.
+    BlockStep,
+}
+
 /// One arm of a `match` expression (slice 45i).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MatchArm {
+    #[serde(default)]
+    pub origin: ArmOrigin,
     pub pattern: Pattern,
     pub guard: Option<Expr>,
     pub body: Expr,

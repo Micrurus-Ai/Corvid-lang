@@ -15,6 +15,9 @@
 //! live in an `INDENT … DEDENT` block that the expression parser
 //! consumes explicitly.
 
+#[path = "match_statements.rs"]
+mod match_statements;
+
 use super::{describe_token, Parser};
 use crate::errors::{ParseError, ParseErrorKind};
 use crate::token::TokKind;
@@ -22,6 +25,10 @@ use corvid_ast::{Expr, FieldPattern, Ident, Literal, MatchArm, Pattern, Stmt};
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_match_expr(&mut self) -> Result<Expr, ParseError> {
+        self.parse_match(false)
+    }
+
+    pub(super) fn parse_match(&mut self, standalone: bool) -> Result<Expr, ParseError> {
         let start = self.peek_span();
         self.bump(); // `match`
 
@@ -43,7 +50,7 @@ impl<'a> Parser<'a> {
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
                 break;
             }
-            arms.push(self.parse_match_arm()?);
+            arms.push(self.parse_match_arm(standalone)?);
         }
 
         let end = self.peek_span();
@@ -70,7 +77,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_match_arm(&mut self) -> Result<MatchArm, ParseError> {
+    fn parse_match_arm(&mut self, standalone: bool) -> Result<MatchArm, ParseError> {
         let start = self.peek_span();
         let pattern = self.parse_pattern()?;
         let guard = if matches!(self.peek(), TokKind::KwIf) {
@@ -80,8 +87,12 @@ impl<'a> Parser<'a> {
             None
         };
         self.expect(TokKind::Arrow, "`->` between pattern and arm body")?;
+        if standalone && matches!(self.peek(), TokKind::Newline | TokKind::KwReturn) {
+            let body = self.arm_result()?;
+            return Ok(MatchArm { origin: corvid_ast::ArmOrigin::Returning, pattern, guard, span: start.merge(body.span()), body });
+        }
         if let Some(body) = self.block_arm_refused() {
-            return Ok(MatchArm { pattern, guard, span: start.merge(body.span()), body });
+            return Ok(MatchArm { origin: corvid_ast::ArmOrigin::Expression, pattern, guard, span: start.merge(body.span()), body });
         }
         // An arm gives a value. `-> return x` is said once and read as
         // `-> x`, so the rest of the match is still checked.
@@ -93,6 +104,7 @@ impl<'a> Parser<'a> {
         let end = body.span();
         self.expect_newline()?;
         Ok(MatchArm {
+            origin: corvid_ast::ArmOrigin::Expression,
             pattern,
             guard,
             body,

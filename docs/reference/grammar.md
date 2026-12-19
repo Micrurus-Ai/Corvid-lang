@@ -744,6 +744,7 @@ assertion         ::= 'assert' expr NEWLINE
 
 ```ebnf
 stmt              ::= return_stmt
+                    | returning_match
                     | yield_stmt
                     | if_stmt
                     | for_stmt
@@ -921,6 +922,14 @@ atomic_stmt       ::= 'atomic' ':' NEWLINE INDENT stmt+ DEDENT
 # binds and narrows.
 match_expr        ::= 'match' expr ':' INDENT match_arm+ DEDENT
 match_arm         ::= pattern ('if' expr)? '->' expr NEWLINE
+
+# On a line of its own, a match can return from every arm.
+# Each block ends in an explicit return on every path. A block can
+# bind local names and branch with if. Values and conditions here
+# use names, literals and operators. A match used as a value still
+# takes a single expression in each arm.
+returning_match   ::= 'match' expr ':' INDENT returning_arm+ DEDENT
+returning_arm     ::= pattern ('if' expr)? '->' ('return' expr NEWLINE | NEWLINE INDENT block DEDENT)
 
 pattern           ::= literal_pattern
                     | '_'                                    # wildcard

@@ -25,7 +25,7 @@ fn return_in_a_match_arm_says_where_return_goes() {
     let errors = compile_errors(
         "
 agent area(s: Shape) -> Int:
-    match s:
+    return match s:
         Circle(r) -> return r * r * 3
         Square(side) -> return side * side
 ",

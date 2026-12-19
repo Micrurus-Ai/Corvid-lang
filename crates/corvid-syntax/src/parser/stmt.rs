@@ -90,6 +90,7 @@ impl<'a> Parser<'a> {
             {
                 self.parse_browser_state()
             }
+            TokKind::KwMatch => self.standalone_match(),
             TokKind::KwReturn => self.parse_return_stmt(),
             TokKind::KwYield => self.parse_yield_stmt(),
             TokKind::KwIf => self.parse_if_stmt(),
