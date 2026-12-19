@@ -132,12 +132,9 @@ fn send(addr: &str, method: &str, path: &str, content_type: Option<&str>, body: 
     Answer { status, content_type, run: header("corvid-run"), cache_control: header("cache-control"), location: header("location"), body: body.to_string() }
 }
 
-/// JSON bodies compare as values, so key order does not matter.
+/// The same bytes: a client may read a body as text, so key order counts.
 fn same_body(served: &Answer, built: &Answer) -> bool {
-    match (serde_json::from_str::<serde_json::Value>(&served.body), serde_json::from_str::<serde_json::Value>(&built.body)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => served.body == built.body,
-    }
+    served.body == built.body
 }
 
 fn write_program(dir: &Path, source: &str) -> PathBuf {
@@ -207,6 +204,8 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
         // Every refused field of a query is named in one answer.
         ("GET", "/orders/7?status=late&status=early&tag=a&tag=b&tag=c", 400),
         ("GET", "/", 200),
+        ("GET", "/healthz", 200),
+        ("GET", "/readyz", 200),
         ("GET", "/missing", 404),
         ("POST", "/orders/7", 405),
         ("POST", "/missing", 404),

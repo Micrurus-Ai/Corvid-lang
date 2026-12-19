@@ -127,7 +127,8 @@ fn build_server_emits_runnable_local_http_binary() {
 
     let health = http_get(addr, "/healthz");
     assert!(health.contains("HTTP/1.1 200 OK"), "{health}");
-    assert!(health.contains(r#"{"status":"ok"}"#), "{health}");
+    // Up, with no body, as `corvid serve` answers it.
+    assert!(health.ends_with("\r\n\r\n"), "{health}");
     assert!(health.contains("x-corvid-request-id:"), "{health}");
     assert!(health.contains("x-corvid-middleware:"), "{health}");
     assert!(health.contains("csrf"), "{health}");
@@ -135,7 +136,7 @@ fn build_server_emits_runnable_local_http_binary() {
 
     let ready = http_get(addr, "/readyz");
     assert!(ready.contains("HTTP/1.1 200 OK"), "{ready}");
-    assert!(ready.contains(r#"{"ready":true}"#), "{ready}");
+    assert!(ready.ends_with("\r\n\r\n"), "{ready}");
 
     let root = http_get(addr, "/");
     if !root.contains("HTTP/1.1 200 OK") {
@@ -162,7 +163,7 @@ fn build_server_emits_runnable_local_http_binary() {
     assert!(rejected.contains("x-corvid-request-id: req-"), "{rejected}");
     // The body is the public failure answer `corvid serve` gives too.
     assert!(
-        rejected.ends_with(r#"{"error":"method_not_allowed","detail":"method not allowed"}"#),
+        rejected.ends_with(r#"{"detail":"method not allowed","error":"method_not_allowed"}"#),
         "{rejected}"
     );
     assert!(
