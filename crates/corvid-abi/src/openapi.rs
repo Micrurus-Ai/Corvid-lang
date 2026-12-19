@@ -274,8 +274,16 @@ pub fn action_input_schema(action: &ContractAction) -> Value {
 
 /// A malformed request has only the common fields. Located refusals can
 /// also name a parameter and carry a list of individual field messages.
-/// Project the keys from the actual wire builders, including list entries.
+/// Project the keys from the actual wire builders, including list entries,
+/// each with the type the sample answer writes it with.
 fn input_refusal_schema() -> Value {
+    // A key of an entry is text, or a boolean where the answer writes one.
+    fn written_as(value: &Value) -> Value {
+        match value {
+            Value::Bool(_) => json!({"type": "boolean"}),
+            _ => json!({"type": "string"}),
+        }
+    }
     use corvid_public_json::refused_input::{error_code, RefusedInput, Sent, WhichRules};
     use corvid_public_json::{action_input_refusals as refusals, schema, JsonDecodeError};
 
@@ -287,9 +295,9 @@ fn input_refusal_schema() -> Value {
     let fields = located.as_object().unwrap().iter().map(|(name, value)| {
         let field_schema = if let Value::Array(entries) = value {
             let entry = entries[0].as_object().unwrap();
-            schema::list(schema::record(entry.keys().map(|key| schema::RecordField {
+            schema::list(schema::record(entry.iter().map(|(key, written)| schema::RecordField {
                 name: key.clone(),
-                schema: json!({"type": "string"}),
+                schema: written_as(written),
                 optional: false,
             }).collect()))
         } else {
@@ -1042,6 +1050,19 @@ mod tests {
         // Round-trips as JSON.
         let s = serde_json::to_string(&openapi).unwrap();
         let _: Value = serde_json::from_str(&s).unwrap();
+    }
+
+    /// A refusal's schema gives each key of an entry the type the answer
+    /// writes it with: `missing` is a boolean, the rest are text.
+    #[test]
+    fn a_refused_entrys_schema_types_each_key_as_it_is_written() {
+        let schema = input_refusal_schema();
+        let entry = &schema["properties"]["refused"]["items"]["properties"];
+        assert_eq!(entry["missing"], json!({"type": "boolean"}), "{schema}");
+        for text in ["path", "in", "message", "found", "rule"] {
+            assert_eq!(entry[text], json!({"type": "string"}), "`{text}`: {schema}");
+        }
+        assert_eq!(entry.as_object().map(|keys| keys.len()), Some(6), "{schema}");
     }
 
     /// A table write's conflict is described as the sum type it is on

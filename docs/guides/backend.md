@@ -191,8 +191,8 @@ names every refused value, each in one shape, whichever rule refused it:
   "found": "a string",
   "detail": "at `lines[0].quantity`: expected Int, found a string",
   "refused": [
-    { "path": "lines[0].quantity", "in": "body", "message": "must be Int", "found": "a string", "rule": "Int" },
-    { "path": "lines[0].sku", "in": "body", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)" }
+    { "path": "lines[0].quantity", "in": "body", "message": "must be Int", "found": "a string", "rule": "Int", "missing": false },
+    { "path": "lines[0].sku", "in": "body", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)", "missing": false }
   ]
 }
 ```
@@ -204,6 +204,7 @@ names every refused value, each in one shape, whichever rule refused it:
 | `message` | What to tell a person, without the field's name: your own words where the rule has `else "..."`. |
 | `found` | What was sent there. |
 | `rule` | What refused it, as the source writes it: `between(1, 120)`, `web_address`, or the expected type. |
+| `missing` | `true` when nothing was sent there: a required field left out. `false` for a value that was sent and refused. Read this, and not the words of `found` or `message`, to tell the two apart. |
 
 This answers `{"lines": [{"quantity": "two", "sku": ""}]}` sent to a
 route whose `Line` has `quantity: Int` and `sku: String where

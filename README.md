@@ -112,7 +112,7 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 "Ticket 1 is Urgent"
 
 $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"customer":"","message":"hi"}'
-{"detail":"at `customer`: expected text of 1 to 80 characters, found \"\"","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","path":"customer","refused":[{"found":"\"\"","in":"body","message":"must be text of 1 to 80 characters","path":"customer","rule":"len_between(1, 80)"}]}
+{"detail":"at `customer`: expected text of 1 to 80 characters, found \"\"","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","path":"customer","refused":[{"found":"\"\"","in":"body","message":"must be text of 1 to 80 characters","missing":false,"path":"customer","rule":"len_between(1, 80)"}]}
 ```
 
 **Now build a [reading club](examples/reading_club/README.md).** Sign in, nominate a book from the page or an assistant, and save a discussion question in SQLite. Recorded answers need no key. Use `corvid serve`: it has the development sign-in, and a built server signs people in through a provider only.

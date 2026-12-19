@@ -250,6 +250,18 @@ impl Refused {
         rule_of(&self.by)
     }
 
+    /// Whether nothing was sent there: a required field left out. It is
+    /// `true` exactly where [`Refused::found`] says `nothing` for that
+    /// reason, and never because text that reads "nothing" was sent.
+    pub fn missing(&self) -> bool {
+        match &self.by {
+            RefusedBy::Decoder { found, .. } => nothing_sent(found),
+            RefusedBy::OwnRule { .. } => false,
+            RefusedBy::MissingText { .. } => true,
+            RefusedBy::Text { text, .. } | RefusedBy::TextAsSaid { text, .. } => text.is_none(),
+        }
+    }
+
     /// This refusal as one line: what `detail` says when it is the first.
     pub fn sentence(&self) -> String {
         match &self.by {
@@ -268,11 +280,19 @@ impl Refused {
     }
 
     /// This refusal as an entry of an answer's `refused` list:
-    /// `{path, in, message, found, rule}`, whichever rule refused the
-    /// value. `in` is the part of the request the value was sent in
-    /// ([`Sent::part`]).
+    /// `{path, in, message, found, rule, missing}`, whichever rule refused
+    /// the value. `in` is the part of the request the value was sent in
+    /// ([`Sent::part`]), and `missing` whether nothing was sent there
+    /// ([`Refused::missing`]).
     pub fn entry(&self) -> Value {
-        json!({ "path": self.place(), "in": self.sent.part(), "message": self.message(), "found": self.found(), "rule": self.rule() })
+        json!({
+            "path": self.place(),
+            "in": self.sent.part(),
+            "message": self.message(),
+            "found": self.found(),
+            "rule": self.rule(),
+            "missing": self.missing(),
+        })
     }
 }
 
@@ -492,12 +512,12 @@ mod tests {
             (
                 "a route's body the decoder refuses",
                 RefusedInput::new("invalid_body", Refused::every_from_decoder(Sent::Body, &decoders())).unwrap(),
-                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","path":"name","rule":"String"}]}"#,
+                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}]}"#,
             ),
             (
                 "a body that is not of its type at the top",
                 RefusedInput::new("invalid_body", vec![Refused::by_decoder(Sent::Body, "", "NewSignUp", "a string", None)]).unwrap(),
-                r#"{"detail":"expected NewSignUp, found a string","error":"invalid_body","expected":"NewSignUp","found":"a string","path":"","refused":[{"found":"a string","in":"body","message":"must be NewSignUp","path":"","rule":"NewSignUp"}]}"#,
+                r#"{"detail":"expected NewSignUp, found a string","error":"invalid_body","expected":"NewSignUp","found":"a string","path":"","refused":[{"found":"a string","in":"body","message":"must be NewSignUp","missing":false,"path":"","rule":"NewSignUp"}]}"#,
             ),
             (
                 "one of an action's several parameters",
@@ -510,17 +530,17 @@ mod tests {
                     ],
                 )
                 .unwrap(),
-                r#"{"detail":"parameter `order`: at `pairs`: expected Int, found a string","error":"invalid_input","expected":"Int","found":"a string","parameter":"order","path":"pairs","refused":[{"found":"a string","in":"body","message":"must be Int","path":"order.pairs","rule":"Int"},{"found":"a string","in":"body","message":"must be Int","path":"order[1]","rule":"Int"},{"found":"nothing","in":"body","message":"is required","path":"limit","rule":"Int"}]}"#,
+                r#"{"detail":"parameter `order`: at `pairs`: expected Int, found a string","error":"invalid_input","expected":"Int","found":"a string","parameter":"order","path":"pairs","refused":[{"found":"a string","in":"body","message":"must be Int","missing":false,"path":"order.pairs","rule":"Int"},{"found":"a string","in":"body","message":"must be Int","missing":false,"path":"order[1]","rule":"Int"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"limit","rule":"Int"}]}"#,
             ),
             (
                 "a rule of the program's own, with the author's words",
                 RefusedInput::new("invalid_input", vec![date(Sent::ActionJson, Some(WORDS))]).unwrap(),
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "a rule of the program's own, without words",
                 RefusedInput::new("invalid_query", vec![date(Sent::Query, None)]).unwrap(),
-                r#"{"detail":"`NewSignUp.date` must satisfy `is_workshop_date`, and this value does not: \"tomorrow\"","error":"invalid_query","field":"NewSignUp.date","refused":[{"found":"\"tomorrow\"","in":"query","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date` must satisfy `is_workshop_date`, and this value does not: \"tomorrow\"","error":"invalid_query","field":"NewSignUp.date","refused":[{"found":"\"tomorrow\"","in":"query","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "both kinds, the rule of the program's own first",
@@ -531,7 +551,7 @@ mod tests {
                     also.add_to_input(Sent::ActionJson, &mut input);
                     input
                 },
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"},{"found":"0","in":"body","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date"},{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "both kinds, the decoder's first",
@@ -542,7 +562,7 @@ mod tests {
                     also.add_to_input(Sent::Body, &mut input);
                     input
                 },
-                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"},{"found":"nothing","in":"body","message":"is required","path":"name","rule":"String"}]}"#,
+                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","message":"must be a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"},{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"}]}"#,
             ),
             (
                 "a form's fields, in the sentence request text has",
@@ -556,17 +576,17 @@ mod tests {
                     ],
                 )
                 .unwrap(),
-                r#"{"detail":"form param `seats`: `0` is not a number between 1 and 6","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","path":"name","rule":"String"},{"found":"a","in":"body","message":"form param `tag` is given 2 times, but holds one value","path":"tag","rule":"Option<String>"},{"found":"a list of 3 items","in":"body","message":"a list of 3 items is not a list of 1 to 2 items","path":"tags","rule":"len_between(1, 2)"}]}"#,
+                r#"{"detail":"form param `seats`: `0` is not a number between 1 and 6","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"},{"found":"nothing","in":"body","message":"is required","missing":true,"path":"name","rule":"String"},{"found":"a","in":"body","message":"form param `tag` is given 2 times, but holds one value","missing":false,"path":"tag","rule":"Option<String>"},{"found":"a list of 3 items","in":"body","message":"a list of 3 items is not a list of 1 to 2 items","missing":false,"path":"tags","rule":"len_between(1, 2)"}]}"#,
             ),
             (
                 "a query's missing field",
                 RefusedInput::new("invalid_query", vec![Refused::missing_text(Sent::Query, "seats", "Int")]).unwrap(),
-                r#"{"detail":"missing query param `seats`","error":"invalid_query","refused":[{"found":"nothing","in":"query","message":"is required","path":"seats","rule":"Int"}]}"#,
+                r#"{"detail":"missing query param `seats`","error":"invalid_query","refused":[{"found":"nothing","in":"query","message":"is required","missing":true,"path":"seats","rule":"Int"}]}"#,
             ),
             (
                 "a form's field named by its label",
                 RefusedInput::new("invalid_form", vec![seats_text()]).unwrap().said("Seats must be a number between 1 and 6."),
-                r#"{"detail":"Seats must be a number between 1 and 6.","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"}]}"#,
+                r#"{"detail":"Seats must be a number between 1 and 6.","error":"invalid_form","refused":[{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"}]}"#,
             ),
             (
                 "a form's field, a rule of the program's own first",
@@ -577,7 +597,7 @@ mod tests {
                     also.add_to_input(Sent::Form, &mut input);
                     input
                 },
-                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"},{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"}],"rule":"is_workshop_date"}"#,
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date"},{"found":"0","in":"body","message":"`0` is not a number between 1 and 6","missing":false,"path":"seats","rule":"between(1, 6)"}],"rule":"is_workshop_date"}"#,
             ),
             (
                 "the whole request, naming no value",
@@ -593,7 +613,7 @@ mod tests {
                     also.add_to_input(Sent::Form, &mut input);
                     input
                 },
-                r#"{"detail":"form body is not form data","error":"invalid_form","refused":[{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"}]}"#,
+                r#"{"detail":"form body is not form data","error":"invalid_form","refused":[{"found":"\"tomorrow\"","in":"body","message":"must satisfy `is_workshop_date`","missing":false,"path":"date","rule":"is_workshop_date"}]}"#,
             ),
         ]
     }
@@ -727,6 +747,41 @@ mod tests {
         also.add_to_input(Query, &mut input);
         let body = input.to_json();
         assert_eq!((body["refused"][0]["in"].as_str(), body["refused"][1]["in"].as_str()), (Some("query"), Some("query")), "{body}");
+    }
+
+    /// Every entry says whether anything was sent there: `missing` is
+    /// `true` exactly where `found` says `nothing`, and `false` for a
+    /// value that was sent and refused, however it was sent.
+    #[test]
+    fn an_entry_says_when_nothing_was_sent_there() {
+        let seats = JsonDecodeError::new("seats", "a number between 1 and 6", "0").by_rule("between(1, 6)");
+        let absent = JsonDecodeError::new("seats", "Int", "no value (the field is missing)");
+        for sent in Sent::ALL {
+            let nothing_sent = [
+                Refused::from_decoder(sent, &absent),
+                Refused::from_decoder(sent, &absent).under("order"),
+                Refused::missing_text(sent, "seats", "Int"),
+                Refused::text_as_said(sent, "seats", &missing_text_sentence(sent.word(), "seats"), None, "Int"),
+                Refused::text_as_said(sent, "seats", "a sentence of its own", None, "Int"),
+            ];
+            for refused in nothing_sent {
+                let entry = refused.entry();
+                assert_eq!((entry["missing"].as_bool(), entry["found"].as_str()), (Some(true), Some("nothing")), "{sent:?}: {refused:?}");
+            }
+            let something_sent = [
+                Refused::from_decoder(sent, &seats),
+                date(sent, Some(WORDS)),
+                date_by_rule(None).refused(sent),
+                Refused::text_by_rule(sent, "seats", Some("0"), &seats),
+                Refused::text_by_rule(sent, "seats", None, &seats),
+                Refused::text_as_said(sent, "seats", "a sentence of its own", Some("0"), "Int"),
+                // Text that reads "nothing" was sent: it is not missing.
+                Refused::text(sent, "seats", "`nothing` is not a whole number", Some("nothing"), "Int"),
+            ];
+            for refused in something_sent {
+                assert_eq!(refused.entry()["missing"].as_bool(), Some(false), "{sent:?}: {refused:?}");
+            }
+        }
     }
 
     /// A list refused as a whole is found as what the rule measured, never
