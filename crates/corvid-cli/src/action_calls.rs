@@ -120,7 +120,12 @@ pub(crate) fn decode_json_input(
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, serde_json::Value> {
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || json_input(endpoint, json, types_by_id)) {
-        Ok(decoded) => decoded,
+        // An input that did not decode: the decoder's answer, its `refused`
+        // list also naming each value a calc rule refuses.
+        Ok(decoded) => decoded.map_err(|mut undecoded| {
+            undecoded.by_rules.add_to_answer(&mut undecoded.error);
+            undecoded.error
+        }),
         Err(refused) => Err(rule_refusal("invalid_input", &refused)),
     }
 }
@@ -198,7 +203,11 @@ fn json_input(
     let mut refused: Vec<serde_json::Value> = Vec::new();
     for (name, ty) in &endpoint.params {
         let given = object.get(name).unwrap_or(&serde_json::Value::Null);
-        match corvid_vm::decode_public_json_every_refusal(given, ty, types_by_id, UnknownFields::Reject) {
+        // A value left to a calc rule is listed under this parameter, and
+        // placed after the refusals of the parameters before it.
+        corvid_public_json::note_refused_so_far(refused.len());
+        let decoded = corvid_public_json::passing_over_under(name, || corvid_vm::decode_public_json_every_refusal(given, ty, types_by_id, UnknownFields::Reject));
+        match decoded {
             Ok(value) => values.push(value),
             Err(e) => {
                 refused.extend(refusals::refused_under(name, &e));
@@ -242,7 +251,15 @@ pub(crate) fn decode_text_input(
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, TextInputRefusal> {
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || text_input(endpoint, given, types_by_id, source)) {
-        Ok(decoded) => decoded,
+        // Fields that did not read: each value a calc rule refuses is
+        // named among them.
+        Ok(decoded) => decoded.map_err(|undecoded| match undecoded.error {
+            TextInputRefusal::RefusedFields(mut refused) => {
+                undecoded.by_rules.add_to(&mut refused.refused);
+                TextInputRefusal::RefusedFields(refused)
+            }
+            other => other,
+        }),
         Err(refused) => Err(TextInputRefusal::RuleRefused(rule_refusal("invalid_form", &refused))),
     }
 }

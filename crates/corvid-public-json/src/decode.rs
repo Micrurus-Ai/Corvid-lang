@@ -137,35 +137,45 @@ struct Decoder<'a, B: ValueBuilder> {
 }
 
 /// Refusals gathered while reading a record, the first first.
-#[derive(Default)]
-struct Refused(Vec<JsonDecodeError>);
+struct Refused {
+    list: Vec<JsonDecodeError>,
+    /// How many values the decode had refused before these.
+    before: usize,
+}
 
 impl Refused {
+    fn start() -> Self {
+        Self { list: Vec::new(), before: crate::calc_rules::refused_so_far() }
+    }
+
     /// Take `error` and the refusals it carries.
     fn take(&mut self, mut error: JsonDecodeError) {
         let also = std::mem::take(&mut error.also);
         let stopped = error.stopped_at_most;
-        self.0.push(error);
-        self.0.extend(also);
+        self.list.push(error);
+        self.list.extend(also);
         if stopped {
-            self.0.truncate(crate::MOST_REFUSED);
+            self.list.truncate(crate::MOST_REFUSED);
         }
+        // What places a value passed over later among these
+        // (`crate::calc_rules::PassedOver::refused_before`).
+        crate::calc_rules::note_refused_so_far(self.before + self.list.len());
     }
 
     fn full(&self) -> bool {
-        self.0.len() >= crate::MOST_REFUSED
+        self.list.len() >= crate::MOST_REFUSED
     }
 
     /// The error a record's decode fails with, or `None` when nothing
     /// was refused.
     fn into_error(mut self) -> Option<JsonDecodeError> {
-        if self.0.is_empty() {
+        if self.list.is_empty() {
             return None;
         }
-        let stopped = self.0.len() >= crate::MOST_REFUSED;
-        self.0.truncate(crate::MOST_REFUSED);
-        let mut first = self.0.remove(0);
-        first.also = self.0;
+        let stopped = self.list.len() >= crate::MOST_REFUSED;
+        self.list.truncate(crate::MOST_REFUSED);
+        let mut first = self.list.remove(0);
+        first.also = self.list;
         first.stopped_at_most = stopped;
         Some(first)
     }
@@ -226,7 +236,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 J::Array(items) => {
                     let mut out = Vec::with_capacity(items.len());
                     // Refusals so far. Without `every` the first one ends the decode.
-                    let mut refused = Refused::default();
+                    let mut refused = Refused::start();
                     for (index, item) in items.iter().enumerate() {
                         if refused.full() {
                             break;
@@ -333,7 +343,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
     ) -> Result<B::Value, JsonDecodeError> {
         let mut entries: Vec<(B::Value, B::Value)> = Vec::new();
         // Refusals so far. Without `every` the first one ends the decode.
-        let mut refused = Refused::default();
+        let mut refused = Refused::start();
         match (key, json) {
             (Type::String, J::Object(object)) => {
                 for (name, raw) in object {
@@ -404,7 +414,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             if !self.every {
                 return Err(error);
             }
-            let mut refused = Refused::default();
+            let mut refused = Refused::start();
             refused.take(error);
             path.push_str("[1]");
             let decoded_item = self.decode(&kv[1], item, path);
@@ -488,7 +498,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             return Err(mismatch(path, &ir_type.name, json));
         };
         // Refusals so far. Without `every` the first one ends the decode.
-        let mut refused = Refused::default();
+        let mut refused = Refused::start();
         if self.unknown_fields == UnknownFields::Reject {
             for extra in object.keys().filter(|k| !ir_type.fields.iter().any(|f| f.key() == k.as_str())) {
                 let mark = path.len();
@@ -515,7 +525,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             push_path_key(path, field.key());
             let outcome = match object.get(field.key()) {
                 Some(raw) => match self.decode(raw, &field.ty, path) {
-                    Ok(value) => match refinement_violation(path, field, raw) {
+                    Ok(value) => match refinement_violation_in(&ir_type.name, path, field, raw) {
                         Some(error) => {
                             self.builder.discard(value);
                             Err(error)
@@ -614,7 +624,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             path.push_str(&format!("[{position}]"));
             match self.decode(raw, &field.ty, path) {
                 Ok(value) => {
-                    if let Some(error) = refinement_violation(path, field, raw) {
+                    if let Some(error) = refinement_violation_in(&variant.name, path, field, raw) {
                         self.builder.discard(value);
                         return Err(self.discard_all(fields, error));
                     }
@@ -668,6 +678,16 @@ impl<B: ValueBuilder> Decoder<'_, B> {
 /// JSON, so `"ab"` keeps its quotes, or a list by its length, which is what
 /// the refinement measures and which stays short however large the list.
 pub fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<JsonDecodeError> {
+    refinement_violation_in("", path, field, raw)
+}
+
+/// [`refinement_violation`] for a reader whose caller may have promised
+/// to run calc rules itself ([`crate::leaving_calc_rules_to_the_caller`]).
+/// `owner` is the record or variant that declares `field`, which a rule's
+/// refusal names. A value passed over for the caller is listed for it
+/// ([`crate::PassedOver`]), so its rule is run even when another value
+/// fails the decode. `raw` is then the value in its public JSON form.
+pub fn refinement_violation_in(owner: &str, path: &str, field: &IrField, raw: &J) -> Option<JsonDecodeError> {
     let refinement = field.refinement.as_ref()?;
     // A calc rule has to be run, and nothing here can run one. The value
     // is refused whatever it is, saying so: never decoded unchecked
@@ -676,6 +696,7 @@ pub fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<Json
     if let Some(rule) = refinement.calc() {
         // The caller runs the rule on the decoded value, and said so.
         if crate::caller_checks_calc_rules() {
+            crate::calc_rules::pass_over(owner, path, field, raw);
             return None;
         }
         return Some(
@@ -734,6 +755,21 @@ pub fn push_path_key(path: &mut String, key: &str) {
         path.push_str(key);
     } else {
         path.push_str(&format!("[{}]", J::String(key.to_string())));
+    }
+}
+
+/// The path of a value at `inner` within the value that sits at `place`,
+/// such as a field of one parameter of several: `order.sku`, `lines[1]`,
+/// or `place` alone for the value itself.
+pub fn path_under(place: &str, inner: &str) -> String {
+    if inner.is_empty() {
+        place.to_string()
+    } else if place.is_empty() {
+        inner.to_string()
+    } else if inner.starts_with('[') {
+        format!("{place}{inner}")
+    } else {
+        format!("{place}.{inner}")
     }
 }
 

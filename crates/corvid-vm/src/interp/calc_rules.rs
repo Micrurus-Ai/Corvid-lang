@@ -136,23 +136,136 @@ pub fn hold_decoded_every(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runt
     if !has_calc_rules(ir) {
         return Ok(Vec::new());
     }
-    let cannot_start = |why: String| InterpError::new(InterpErrorKind::Other(format!("the rules of a decoded value could not be checked: {why}")), Span::new(0, 0));
+    on_a_thread_for_rules(|executor| {
+        executor.block_on(async {
+            let mut interp = Interpreter::new(ir, runtime);
+            let mut path = root.to_string();
+            let mut refused = Vec::new();
+            interp.hold_rules_within(value, &mut path, &mut refused).await.map(|()| refused)
+        })
+    })
+}
+
+/// A check of decoded values that could not be made: the server's failure.
+fn could_not_check(why: String) -> InterpError {
+    InterpError::new(InterpErrorKind::Other(format!("the rules of a decoded value could not be checked: {why}")), Span::new(0, 0))
+}
+
+/// Run `check` on a thread of its own with an executor of its own, so
+/// rules can be run from where the decoders are called: inside an async
+/// runtime or outside one.
+fn on_a_thread_for_rules<T: Send>(check: impl FnOnce(&tokio::runtime::Runtime) -> Result<T, InterpError> + Send) -> Result<T, InterpError> {
     std::thread::scope(|scope| {
         let check = std::thread::Builder::new().name("corvid-calc-rules".into()).spawn_scoped(scope, || {
             let executor = tokio::runtime::Builder::new_current_thread().build().map_err(|e| e.to_string())?;
-            Ok::<_, String>(executor.block_on(async {
-                let mut interp = Interpreter::new(ir, runtime);
-                let mut path = root.to_string();
-                let mut refused = Vec::new();
-                interp.hold_rules_within(value, &mut path, &mut refused).await.map(|()| refused)
-            }))
+            Ok::<_, String>(check(&executor))
         });
         match check.map(|thread| thread.join()) {
             Ok(Ok(Ok(outcome))) => outcome,
-            Ok(Ok(Err(why))) => Err(cannot_start(why)),
-            Ok(Err(_)) => Err(cannot_start("the check stopped unexpectedly".into())),
-            Err(e) => Err(cannot_start(e.to_string())),
+            Ok(Ok(Err(why))) => Err(could_not_check(why)),
+            Ok(Err(_)) => Err(could_not_check("the check stopped unexpectedly".into())),
+            Err(e) => Err(could_not_check(e.to_string())),
         }
+    })
+}
+
+/// A value a calc rule refused in something the decoder refused too, and
+/// its place among the decoder's refusals.
+#[derive(Debug, Clone)]
+struct Placed {
+    /// How many of the decoder's refusals come before it, in the order
+    /// what was sent is read.
+    after: usize,
+    refusal: RuleRefusal,
+}
+
+/// The values calc rules refused in something that did not decode. The
+/// decoder's error names the values it refused; these are the others, so
+/// one answer names every refused value, whichever kind of rule refused
+/// it.
+#[derive(Debug, Clone, Default)]
+pub struct AlsoRefused(Vec<Placed>);
+
+impl AlsoRefused {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The refusals, in the order what was sent is read.
+    pub fn refusals(&self) -> impl Iterator<Item = &RuleRefusal> {
+        self.0.iter().map(|placed| &placed.refusal)
+    }
+
+    /// Put an entry for each into `refused`, the decoder's own list of the
+    /// values it refused, each where the order what was sent is read
+    /// puts it. The list keeps at most
+    /// [`corvid_public_json::MOST_REFUSED`] entries.
+    pub fn add_to(&self, refused: &mut Vec<serde_json::Value>) {
+        if self.0.is_empty() {
+            return;
+        }
+        let decoders = std::mem::take(refused);
+        let mut ours = self.0.iter().peekable();
+        for (index, entry) in decoders.into_iter().enumerate() {
+            while let Some(placed) = ours.next_if(|placed| placed.after <= index) {
+                refused.push(placed.refusal.entry());
+            }
+            refused.push(entry);
+        }
+        refused.extend(ours.map(|placed| placed.refusal.entry()));
+        refused.truncate(corvid_public_json::MOST_REFUSED);
+    }
+
+    /// [`AlsoRefused::add_to`] the `refused` list of `answer`, the body
+    /// that answers a refused request; the list is made when the answer
+    /// has none.
+    pub fn add_to_answer(&self, answer: &mut serde_json::Value) {
+        if self.0.is_empty() || !answer.is_object() {
+            return;
+        }
+        let mut refused = match answer["refused"].take() {
+            serde_json::Value::Array(entries) => entries,
+            _ => Vec::new(),
+        };
+        self.add_to(&mut refused);
+        answer["refused"] = serde_json::Value::Array(refused);
+    }
+}
+
+/// Something that did not decode: the decoder's error, as it has always
+/// been, and the values in what was sent that calc rules refuse.
+#[derive(Debug, Clone)]
+pub struct Undecoded<E> {
+    pub error: E,
+    pub by_rules: AlsoRefused,
+}
+
+/// Run the rule of each value a failed decode passed over, on the value
+/// alone: what it holds was passed over, and is listed, in its own right.
+/// A value the decoder refused is not among them, since it never decoded.
+fn hold_passed_over(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, passed: &[corvid_public_json::PassedOver]) -> Result<AlsoRefused, InterpError> {
+    if passed.is_empty() {
+        return Ok(AlsoRefused::default());
+    }
+    on_a_thread_for_rules(|executor| {
+        executor.block_on(async {
+            let types: std::collections::HashMap<DefId, &corvid_ir::IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+            let mut interp = Interpreter::new(ir, runtime);
+            let mut also = Vec::new();
+            for one in passed {
+                // The decoder read this JSON as the field's type a moment
+                // ago, so it reads again; if it does not, the rule cannot
+                // be run, and that is said.
+                let value = corvid_public_json::leaving_calc_rules_to_the_caller(|| {
+                    crate::public_json::decode_public_json(&one.raw, &one.field.ty, &types, corvid_public_json::UnknownFields::Ignore)
+                })
+                .map_err(|error| could_not_check(format!("`{}` did not read again as its type: {}", one.path, error.message())))?;
+                let mut refused = Vec::new();
+                hold_one(interp.hold_field(&one.owner, &one.field, &value, Span::new(0, 0)).await, &one.path, &mut refused)?;
+                also.extend(refused.into_iter().map(|refusal| Placed { after: one.refused_before, refusal }));
+            }
+            Ok(AlsoRefused(also))
+        })
     })
 }
 
@@ -300,17 +413,30 @@ impl std::fmt::Display for RulesRefused {
 ///
 /// A decode error is `decode`'s own; refused rules are [`RulesRefused`]:
 /// every value a rule refused, at its place in what was sent.
+///
+/// When the decode fails, the rules are still run on each value that did
+/// decode, and what they refuse comes with the error ([`Undecoded`]): the
+/// answer names every refused value, not only those the decoder refused.
 pub fn decode_holding_rules<E>(
     ir: &corvid_ir::IrFile,
     runtime: &corvid_runtime::Runtime,
     decode: impl FnOnce() -> Result<Value, E>,
-) -> Result<Result<Value, E>, RulesRefused> {
-    let decoded = match corvid_public_json::leaving_calc_rules_to_the_caller(decode) {
-        Ok(value) => value,
-        Err(error) => return Ok(Err(error)),
+) -> Result<Result<Value, Undecoded<E>>, RulesRefused> {
+    let decoded = match corvid_public_json::leaving_calc_rules_and_listing_them(decode) {
+        (Ok(value), _) => value,
+        (Err(error), passed) => return undecoded(error, hold_passed_over(ir, runtime, &passed)),
     };
     RulesRefused::from_check(hold_decoded_every(ir, runtime, &decoded, ""))?;
     Ok(Ok(decoded))
+}
+
+/// A failed decode with what the rules refused beside it; a rule that
+/// could not be run is the server's failure, as for a value that decoded.
+fn undecoded<T, E>(error: E, held: Result<AlsoRefused, InterpError>) -> Result<Result<T, Undecoded<E>>, RulesRefused> {
+    match held {
+        Ok(by_rules) => Ok(Err(Undecoded { error, by_rules })),
+        Err(first) => Err(RulesRefused { first, every: Vec::new() }),
+    }
 }
 
 /// [`decode_holding_rules`] for a decode that gives several values at
@@ -324,11 +450,8 @@ pub fn decode_all_holding_rules<E>(
     runtime: Option<&corvid_runtime::Runtime>,
     places: &[String],
     decode: impl FnOnce() -> Result<Vec<Value>, E>,
-) -> Result<Result<Vec<Value>, E>, RulesRefused> {
-    let decoded = match corvid_public_json::leaving_calc_rules_to_the_caller(decode) {
-        Ok(values) => values,
-        Err(error) => return Ok(Err(error)),
-    };
+) -> Result<Result<Vec<Value>, Undecoded<E>>, RulesRefused> {
+    let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(decode);
     if has_calc_rules(ir) {
         let plain;
         let runtime = match runtime {
@@ -337,6 +460,10 @@ pub fn decode_all_holding_rules<E>(
                 plain = corvid_runtime::Runtime::builder().build();
                 &plain
             }
+        };
+        let decoded = match decoded {
+            Ok(values) => values,
+            Err(error) => return undecoded(error, hold_passed_over(ir, runtime, &passed)),
         };
         let mut every = Vec::new();
         for (index, value) in decoded.iter().enumerate() {
@@ -348,6 +475,7 @@ pub fn decode_all_holding_rules<E>(
         }
         every.truncate(corvid_public_json::MOST_REFUSED);
         RulesRefused::from_check(Ok(every))?;
+        return Ok(Ok(decoded));
     }
-    Ok(Ok(decoded))
+    Ok(decoded.map_err(|error| Undecoded { error, by_rules: AlsoRefused::default() }))
 }

@@ -38,12 +38,13 @@ pub(super) fn bad_request(error: &str, detail: &str) -> Response {
 /// (calc refinements): the one step, so no request value is decoded with
 /// its rules left unchecked. A decode error is `decode`'s own. A value a
 /// rule refuses is `400` under `error`, naming the field, with the
-/// rule's message for people.
+/// rule's message for people. When the decode fails, its error comes with
+/// the values the rules refuse beside it, for [`refused_values`].
 pub(super) fn holding_rules<E>(
     state: &ServeState,
     error: &str,
     decode: impl FnOnce() -> Result<Value, E>,
-) -> Result<Result<Value, E>, Response> {
+) -> Result<Result<Value, corvid_vm::Undecoded<E>>, Response> {
     corvid_vm::decode_holding_rules(&state.ir, &state.runtime, decode).map_err(|refused| {
         if matches!(refused.first.kind, corvid_vm::InterpErrorKind::RuleRefused { .. }) {
             return (StatusCode::BAD_REQUEST, Json(crate::action_calls::rule_refusal(error, &refused))).into_response();
@@ -53,10 +54,18 @@ pub(super) fn holding_rules<E>(
     })
 }
 
+/// 400 with `body`, the answer to request values that did not decode,
+/// its `refused` list also naming each value a calc rule refuses: every
+/// refused value in one answer.
+pub(super) fn refused_values(mut body: serde_json::Value, by_rules: &corvid_vm::AlsoRefused) -> Response {
+    by_rules.add_to_answer(&mut body);
+    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+}
+
 /// 400 for a JSON body that does not match the route's declared type.
 /// `path`, `expected` and `found` locate the problem for the client.
-pub(super) fn invalid_body(error: &JsonDecodeError) -> Response {
-    (StatusCode::BAD_REQUEST, Json(corvid_public_json::action_input_refusals::invalid_body(error))).into_response()
+pub(super) fn invalid_body(undecoded: &corvid_vm::Undecoded<JsonDecodeError>) -> Response {
+    refused_values(corvid_public_json::action_input_refusals::invalid_body(&undecoded.error), &undecoded.by_rules)
 }
 
 pub(super) fn internal_error(error: &str, detail: &str) -> Response {
