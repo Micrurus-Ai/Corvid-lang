@@ -137,6 +137,8 @@ pub(super) fn render_axum_server_source(
     let forbidden_exit = corvid_runtime::ffi_bridge::FORBIDDEN_EXIT;
     let answer_exit = corvid_runtime::ffi_bridge::ANSWER_EXIT;
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
+    let ready_check_env = format!("{:?}", corvid_runtime::ffi_bridge::READY_CHECK_ENV);
+    let not_ready_body = format!("{:?}", serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }).to_string());
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
@@ -687,17 +689,27 @@ async fn healthz(State(state): State<AppState>, request: Request<axum::body::Bod
     )
 }}
 
+/// Ready means the stores a request needs answer, as under `corvid
+/// serve`: the runner checks them (`corvid_runtime::readiness`), and a
+/// store that does not answer is a 503 with serve's body, its reason
+/// logged. `/healthz` says only that the process is up.
 async fn readyz(State(state): State<AppState>, request: Request<axum::body::Body>) -> Response {{
-    complete(
-        state,
-        "GET",
-        request.uri().path(),
-        200,
-        "",
-        String::new(),
-        request_id(),
-        Instant::now(),
-    )
+    let started = Instant::now();
+    let checked = tokio::task::spawn_blocking(|| Command::new(HANDLER).env({ready_check_env}, "1").stdin(Stdio::null()).output()).await;
+    let problem = match checked {{
+        Ok(Ok(out)) if out.status.success() => None,
+        Ok(Ok(out)) => Some(String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("corvid: ").to_string()),
+        Ok(Err(error)) => Some(format!("its handlers did not start: {{error}}")),
+        Err(error) => Some(format!("the check did not finish: {{error}}")),
+    }};
+    let (status, content_type, body) = match problem {{
+        None => (200, "", String::new()),
+        Some(why) => {{
+            eprintln!("corvid server: not ready: {{why}}");
+            (503, "application/json", {not_ready_body}.to_string())
+        }}
+    }};
+    complete(state, "GET", request.uri().path(), status, content_type, body, request_id(), started)
 }}
 
 async fn metrics(State(state): State<AppState>, request: Request<axum::body::Body>) -> Response {{
