@@ -248,6 +248,8 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     assert_eq!(named, ["item", "quantity"], "{form}");
     // Each entry says which part of the request its value was sent in: a form is a body.
     assert_eq!((form["refused"][0]["in"].as_str(), form["refused"][1]["in"].as_str()), (Some("body"), Some("body")), "{form}");
+    // `item` was not sent; `quantity` was sent and refused.
+    assert_eq!((form["refused"][0]["missing"].as_bool(), form["refused"][1]["missing"].as_bool()), (Some(true), Some(false)), "{form}");
     // A list its rule refused as a whole is found as what was measured.
     let query = request(&built_addr, "GET", "/orders/7?status=late&status=early&tag=a&tag=b&tag=c");
     let query: serde_json::Value = serde_json::from_str(&query.body).expect("a JSON refusal");

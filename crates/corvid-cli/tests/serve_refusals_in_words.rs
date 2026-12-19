@@ -87,6 +87,10 @@ fn a_refused_value_is_described_in_words() {
     assert_eq!(refused["detail"], "form param `priority`: `9` is not a number between 1 and 5", "{refused}");
     // Each entry says which part of the request its value was sent in: a form is a body.
     assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("priority"), Some("body")), "{refused}");
+    // It was sent and refused, so it is not missing; a field left out is.
+    assert_eq!(refused["refused"][0]["missing"], false, "{refused}");
+    let (_, _, refused) = form("priority=2", &[]);
+    assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["missing"].as_bool()), (Some("customer"), Some(true)), "{refused}");
 
     let get = |path: &str| serve_support::request(app.port, "GET", path, "", &[]).expect("the server answers");
     let (status, _, refused) = get("/find?customer=Ada&tags=a&tags=b&tags=c");
