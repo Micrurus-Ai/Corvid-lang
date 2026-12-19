@@ -36,8 +36,12 @@ A test that held behaviour still in use was moved onto the typed call, not dropp
 
 ## Tested
 
-See the pull request.
+On the final tree, in WSL:
+
+- `cargo check --workspace --all-targets`: passed, no warning.
+- `cargo nextest run -p corvid-public-json -p corvid-vm -p corvid-abi --lib`: 493 passed.
+- `cargo nextest run -p corvid-cli --test serve_calc_rules --test serve_refusals_in_words --test serve_public_json --test serve_actions --test serve_failure_pages --test serve_smoke --test act_command --test act_remote`: 81 passed.
 
 ## Not tested
 
-The tests that start a server were not run for this piece: no function a server calls changed except `corvid serve`'s one call to `Refused::text_by_rule`, which the unit test holds. The pull request's full suite runs them.
+The tests that build a server (`native_routes`, `native_route_calc_rules`, `built_server_*`) and the unit tests of `corvid-runtime` and of `corvid-cli` itself were not run here. No file of the built server changed. The pull request's full suite runs them.
