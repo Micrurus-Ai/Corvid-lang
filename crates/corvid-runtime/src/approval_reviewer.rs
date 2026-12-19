@@ -53,15 +53,36 @@ pub enum ReviewerRefusal {
     /// `since_ms` ago by the clock, so its request may have run. Approving
     /// is refused; a denial closes it.
     DecisionInterrupted { id: String, since_ms: u64 },
+    /// The reviewer may decide, but the decision could not be written to
+    /// the access record, so it is not made: the approval stays pending.
+    /// An approval exists to leave a record of who decided.
+    NotRecorded { detail: String },
 }
 
+/// What a person is told when the approval store cannot be read or
+/// written. The cause goes to the server's log.
+pub const APPROVAL_STORE_FAILED: &str = "the approvals could not be read or saved; the server's log says why";
+
+/// What a reviewer is told when their decision cannot be recorded.
+pub const DECISION_NOT_RECORDED: &str =
+    "this decision could not be recorded, so it was not made, and the approval is still pending; try again shortly. The server's log says why";
+
 impl ReviewerRefusal {
+    /// What the server's operator should see in the log, beside the
+    /// answer: the store's own error, when there is one.
+    pub fn log_detail(&self) -> Option<&str> {
+        match self {
+            Self::QueueFailed { detail } | Self::NotRecorded { detail } => Some(detail),
+            _ => None,
+        }
+    }
+
     /// The HTTP status the refusal is answered with.
     pub fn status(&self) -> u16 {
         match self {
             Self::NotFound { .. } => 404,
             Self::AlreadyDecided { .. } => 409,
-            Self::QueueFailed { .. } => 500,
+            Self::QueueFailed { .. } | Self::NotRecorded { .. } => 500,
             Self::NoSignIn => 401,
             Self::Session(refusal) => refusal.status,
             Self::NotAllowed(_) => 403,
@@ -74,7 +95,9 @@ impl ReviewerRefusal {
         match self {
             Self::NotFound { id } => serde_json::json!({ "error": "approval_not_found", "id": id }),
             Self::AlreadyDecided { id, status } => serde_json::json!({ "error": "approval_already_decided", "id": id, "status": status }),
-            Self::QueueFailed { detail } => serde_json::json!({ "error": "approval_queue_get_failed", "detail": detail }),
+            // The store's own error names paths and internals; it goes to
+            // the server's log (`log_detail`), never into the answer.
+            Self::QueueFailed { .. } => serde_json::json!({ "error": "approval_queue_get_failed", "detail": APPROVAL_STORE_FAILED }),
             Self::NoSignIn => serde_json::json!({ "error": "approval decisions require an authenticated reviewer" }),
             Self::Session(refusal) => refusal.public_json(),
             Self::NotAllowed(reason) => serde_json::json!({ "error": reason }),
@@ -83,6 +106,7 @@ impl ReviewerRefusal {
                 "id": id,
                 "detail": "another decision on this approval is being made now; read the approval again to see how it ended",
             }),
+            Self::NotRecorded { .. } => serde_json::json!({ "error": "approval_decision_not_recorded", "detail": DECISION_NOT_RECORDED }),
             Self::DecisionInterrupted { id, since_ms } => serde_json::json!({
                 "error": "decision_interrupted",
                 "id": id,
@@ -96,14 +120,16 @@ impl ReviewerRefusal {
 /// The verified reviewer of approval `id` and its still-pending record, or
 /// the refusal.
 ///
-/// An unknown or already decided id is answered first, before the caller
-/// is known. Then, in order:
+/// Who is calling is settled before the approval is looked up. In order:
 /// 1. and 2. the session and, for a request that changes something, its
 ///    CSRF token, by [`route_policy::verify_session`];
-/// 3. the reviewer is in the approval's tenant;
-/// 4. they hold the role the approval's source asks for, and
-///    [`APPROVALS_DECIDE_PERMISSION`];
-/// 5. they are not the person who made the request.
+/// 3. they hold [`APPROVALS_DECIDE_PERMISSION`];
+/// 4. the approval exists in their tenant (another tenant's reads as
+///    missing) and is still pending;
+/// 5. they hold the role the approval's source asks for;
+/// 6. they are not the person who made the request;
+/// 7. the decision is written to the access record. If it cannot be, the
+///    decision is refused and the approval stays pending.
 #[allow(clippy::too_many_arguments)]
 pub fn reviewer_of(
     queue: &ApprovalQueueRuntime,
@@ -114,46 +140,58 @@ pub fn reviewer_of(
     trace: &str,
     at: u64,
 ) -> Result<(AuthActor, ApprovalQueueRecord), ReviewerRefusal> {
-    let record = match queue.get(id) {
-        Ok(Some(record)) if record.status == "pending" => record,
-        Ok(Some(record)) => return Err(ReviewerRefusal::AlreadyDecided { id: id.to_string(), status: record.status }),
-        Ok(None) => return Err(ReviewerRefusal::NotFound { id: id.to_string() }),
-        Err(error) => return Err(ReviewerRefusal::QueueFailed { detail: error.to_string() }),
-    };
+    // Who is calling is settled before the approval is looked up, so a
+    // caller who may decide no approval learns nothing about this one:
+    // not whether the id exists, nor how it ended.
     let Some(SignIn { auth, role_permissions, csrf_secret }) = sign_in else { return Err(ReviewerRefusal::NoSignIn) };
     let route = format!("POST /__approvals/{id}");
     let summary = format!("permission:{APPROVALS_DECIDE_PERMISSION}");
 
     let actor = route_policy::verify_session(auth, csrf_secret, method, &route, &summary, credentials, trace, at).map_err(ReviewerRefusal::Session)?;
+    // A refusal that cannot be recorded is still a refusal; the gap is
+    // said in the log.
     let audit = |allowed: bool| {
-        let _ = auth.record_authorization_decision(&route, Some(&actor.id), Some(&actor.tenant_id), &summary, allowed, trace);
+        auth.record_authorization_decision_or_say_why(&route, Some(&actor.id), Some(&actor.tenant_id), &summary, allowed, trace);
     };
     let refuse = |reason: &'static str| {
         audit(false);
         ReviewerRefusal::NotAllowed(reason)
     };
 
-    if actor.tenant_id != record.tenant_id {
-        return Err(refuse("cross-tenant approval"));
-    }
     // The role is checked against what the person holds now. It is never
     // taken from the record, which would be granting it to whoever asks.
     let roles = match auth.actor_roles(&actor.id) {
         Ok(roles) => roles,
         Err(_) => return Err(refuse("authorization failed")),
     };
-    if !roles.iter().any(|role| role == &record.required_role) {
-        return Err(refuse("reviewer lacks the approval's required role"));
-    }
     let requirement = RoutePolicyRequirement { authenticated: true, roles: Vec::new(), permissions: vec![APPROVALS_DECIDE_PERMISSION.to_string()] };
     if let RouteAuthzOutcome::Denied(_) = authorize_route(&roles, role_permissions, &requirement) {
         return Err(refuse("reviewer lacks the approvals.decide permission"));
+    }
+
+    // An approval of another tenant is answered as one that does not
+    // exist, so an id is never confirmed across tenants.
+    let record = match queue.get(id) {
+        Ok(Some(record)) if record.tenant_id != actor.tenant_id => {
+            audit(false);
+            return Err(ReviewerRefusal::NotFound { id: id.to_string() });
+        }
+        Ok(Some(record)) if record.status == "pending" => record,
+        Ok(Some(record)) => return Err(ReviewerRefusal::AlreadyDecided { id: id.to_string(), status: record.status }),
+        Ok(None) => return Err(ReviewerRefusal::NotFound { id: id.to_string() }),
+        Err(error) => return Err(ReviewerRefusal::QueueFailed { detail: error.to_string() }),
+    };
+    if !roles.iter().any(|role| role == &record.required_role) {
+        return Err(refuse("reviewer lacks the approval's required role"));
     }
     // Separation of duties.
     if actor.id == record.requester_actor_id {
         return Err(refuse("a requester cannot decide their own approval"));
     }
-    audit(true);
+    // A decision is made only once it is recorded.
+    if let Err(error) = auth.record_authorization_decision(&route, Some(&actor.id), Some(&actor.tenant_id), &summary, true, trace) {
+        return Err(ReviewerRefusal::NotRecorded { detail: error.to_string() });
+    }
     Ok((actor, record))
 }
 
@@ -179,5 +217,18 @@ mod tests {
             assert_eq!(refusal.status(), status, "{refusal:?}");
             assert_eq!(refusal.public_json(), body, "{refusal:?}");
         }
+    }
+
+    /// A failure of the approval store keeps its own words for the log:
+    /// they can name files and internals a caller must not see.
+    #[test]
+    fn a_store_failure_answers_without_the_stores_own_words() {
+        let inner = "unable to open database file: /srv/app/data/approvals.sqlite";
+        let refusal = ReviewerRefusal::QueueFailed { detail: inner.into() };
+        assert_eq!(refusal.status(), 500);
+        let answer = refusal.public_json().to_string();
+        assert!(!answer.contains("approvals.sqlite") && !answer.contains("unable to open"), "{answer}");
+        assert_eq!(refusal.public_json(), serde_json::json!({ "error": "approval_queue_get_failed", "detail": APPROVAL_STORE_FAILED }));
+        assert_eq!(refusal.log_detail(), Some(inner), "the operator still sees the cause");
     }
 }

@@ -181,7 +181,7 @@ fn edit_fields(html: &mut String, record: DefId, initial: &J, types: &Types<'_>)
     for field in &record.fields {
         let value = initial.get(&field.name).ok_or_else(invalid)?;
         let text = field_text(&field.ty, value, types)?;
-        control(html, &field.name, Some(&text), &field.ty, field.refinement.as_ref(), None, types)?;
+        control(html, &FormField::from(field), Some(&text), None, types)?;
     }
     Ok(())
 }
@@ -189,9 +189,16 @@ fn edit_fields(html: &mut String, record: DefId, initial: &J, types: &Types<'_>)
 /// One field of a form drawn again after a refusal: its name, its declared
 /// type and the rule declared on it.
 pub struct FormField<'a> {
+    pub label: Option<&'a str>,
     pub name: &'a str,
     pub ty: &'a Type,
     pub rule: Option<&'a corvid_ast::Refinement>,
+}
+
+impl<'a> From<&'a corvid_ir::IrField> for FormField<'a> {
+    fn from(field: &'a corvid_ir::IrField) -> Self {
+        Self { name: &field.name, label: field.label.as_deref(), ty: &field.ty, rule: field.refinement.as_ref() }
+    }
 }
 
 /// A form posted to the action at `path` and refused, drawn again
@@ -221,7 +228,7 @@ pub fn refused_action_form(
             .iter()
             .find(|(name, _)| name == field.name)
             .map(|(_, sentence)| Refused { sentence, first: first == Some(field.name) });
-        control(&mut html, field.name, held, field.ty, field.rule, note, types).ok()?;
+        control(&mut html, field, held, note, types).ok()?;
     }
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Some(html)
@@ -236,7 +243,7 @@ pub fn blank_form(target: &str, record: DefId, label: &str, for_action: bool, ty
     let mut html = if for_action { action_form_open(target) } else { route_form_open(target)? };
     let record = types.get(&record).ok_or_else(invalid)?;
     for field in &record.fields {
-        control(&mut html, &field.name, None, &field.ty, field.refinement.as_ref(), None, types)?;
+        control(&mut html, &FormField::from(field), None, None, types)?;
     }
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(html)
@@ -276,8 +283,15 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
         Type::Int => Kind::Int,
         Type::Float => Kind::Float,
         Type::Bool => Kind::Truth,
-        // A type of plain variants: one option per variant, by name.
-        Type::Struct(id) => {
+        // A type of plain variants: one option per variant, by name. One
+        // imported from another module is found by its id in the merged
+        // program, as a record of this module is.
+        Type::Struct(_) | Type::ImportedStruct(_) => {
+            let id = match ty {
+                Type::ImportedStruct(record) => &record.def_id,
+                Type::Struct(id) => id,
+                _ => unreachable!(),
+            };
             let declared = types.get(id).filter(|declared| !declared.variants.is_empty()).ok_or_else(invalid)?;
             Kind::Choice(declared.variants.iter().map(|variant| variant.name.clone()).collect())
         }
@@ -304,16 +318,15 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
 /// its `min` and `max`. The server checks every value again.
 fn control(
     html: &mut String,
-    field: &str,
+    declared: &FormField<'_>,
     held: Option<&str>,
-    ty: &Type,
-    rule: Option<&corvid_ast::Refinement>,
     refused: Option<Refused<'_>>,
     types: &Types<'_>,
 ) -> Result<(), String> {
+    let FormField { name: field, label, ty, rule } = *declared;
     let kind = kind(ty, types)?;
     let name = escape(field);
-    write!(html, "<label>{}", escape(&readable_label(field))).unwrap();
+    write!(html, "<label>{}", escape(&label.map(str::to_owned).unwrap_or_else(|| readable_label(field)))).unwrap();
     // No `maxlength`: a browser counts UTF-16 units where Corvid counts
     // characters, so it would refuse text the server accepts.
     // Text that must not be blank is held by the browser too: a field's

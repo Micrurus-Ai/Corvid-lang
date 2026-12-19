@@ -13,6 +13,9 @@ mod audit;
 mod decision_in_progress;
 mod records;
 mod sqlite;
+mod whether_it_ran;
+
+pub use whether_it_ran::{WhetherItRan, NOT_NEEDED_REASON};
 
 pub use records::{
     ApprovalAuditCoverage, ApprovalContractRecord, ApprovalCreate, ApprovalQueueAuditEvent,
@@ -24,6 +27,12 @@ pub use decision_in_progress::{DecisionBegin, DecisionInProgress};
 use audit::insert_audit_tx;
 use decision_in_progress::settle_tx;
 use sqlite::{read_approval_row, sqlite_error};
+
+/// The approval queue a server keeps in its data directory. `corvid
+/// approvals` opens this same file when no other is named.
+pub fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("approvals.sqlite")
+}
 
 pub struct ApprovalQueueRuntime {
     conn: Mutex<Connection>,

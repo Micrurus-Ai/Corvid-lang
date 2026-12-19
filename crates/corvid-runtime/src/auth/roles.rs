@@ -105,6 +105,30 @@ impl SessionAuthRuntime {
         )
     }
 
+    /// Record the decision, and if it cannot be recorded, say so in the
+    /// server's log with the route, the decision and the cause. A failed
+    /// write is never silent: the operator learns that the access record
+    /// has a gap. Whether the request then goes on is the caller's; see
+    /// `docs/proposals/when-a-decision-cannot-be-recorded.md`. Returns the
+    /// line that was logged, when one was.
+    pub fn record_authorization_decision_or_say_why(
+        &self,
+        route: &str,
+        actor_id: Option<&str>,
+        tenant_id: Option<&str>,
+        requirement_summary: &str,
+        allowed: bool,
+        trace_id: &str,
+    ) -> Option<String> {
+        let error = self.record_authorization_decision(route, actor_id, tenant_id, requirement_summary, allowed, trace_id).err()?;
+        let decision = if allowed { "allowed" } else { "refused" };
+        let line = format!(
+            "corvid: the access record could not be written for {route} (the request was {decision}, trace {trace_id}): {error}"
+        );
+        eprintln!("{line}");
+        Some(line)
+    }
+
     /// The set of role names an actor holds, sorted for determinism.
     pub fn actor_roles(&self, actor_id: &str) -> Result<Vec<String>, RuntimeError> {
         let conn = self.conn.lock().unwrap();
@@ -204,6 +228,23 @@ fn effective_permissions<'a>(
 mod tests {
     use super::*;
     use crate::auth::AuthActor;
+
+    /// A decision that cannot be written is reported, with the route, the
+    /// decision and the cause, and one that can be written says nothing.
+    #[test]
+    fn a_decision_that_cannot_be_recorded_is_said_in_the_log() {
+        let store = SessionAuthRuntime::open_in_memory().unwrap();
+        assert_eq!(store.record_authorization_decision_or_say_why("GET /notes", Some("ana"), Some("org-1"), "authenticated", true, "t-1"), None);
+
+        // The record's table is gone, as a broken database file would leave it.
+        store.conn.lock().unwrap().execute("drop table auth_audit_events", []).unwrap();
+        let line = store
+            .record_authorization_decision_or_say_why("GET /notes", Some("ana"), Some("org-1"), "authenticated", true, "t-2")
+            .expect("a failed write is reported");
+        assert!(line.contains("the access record could not be written for GET /notes"), "{line}");
+        assert!(line.contains("the request was allowed") && line.contains("trace t-2"), "{line}");
+        assert!(line.contains("auth_audit_events"), "the cause is named: {line}");
+    }
 
     fn actor(id: &str) -> AuthActor {
         AuthActor {

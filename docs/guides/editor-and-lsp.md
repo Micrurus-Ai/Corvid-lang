@@ -1,7 +1,7 @@
 # Corvid LSP
 
-Phase 24 starts with a reusable language-server core rather than an editor-only
-prototype. The first shipped layer is transport-independent diagnostics:
+Corvid's editor support starts with a reusable language-server core rather than
+an editor-only prototype. The first shipped layer is transport-independent diagnostics:
 
 - `DocumentSnapshot` holds an open document URI and text.
 - `analyze_document` runs the real Corvid frontend through `corvid-driver`.

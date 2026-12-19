@@ -68,7 +68,7 @@ impl ValueBuilder for Counting {
 }
 
 fn field(name: &str, ty: Type) -> IrField {
-    IrField { name: name.into(), ty, refinement: None, json_key: None, span: Span::new(0, 0) }
+    IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span: Span::new(0, 0) }
 }
 
 /// `Line { sku: String, quantity: Int where between(1, 99) }`,
@@ -358,4 +358,34 @@ fn the_decode_stops_at_the_most_refusals_it_reports() {
     assert_eq!(error.refusals().count(), crate::MOST_REFUSED);
     assert!(error.stopped_at_most);
     assert!(builder.live.is_empty());
+}
+
+/// A table's grouped answer: the outermost map, keyed by `String`, is read
+/// from `[key, value]` pairs in order, and nothing else is. An ordinary
+/// decode still wants an object, so what a person or a program sends is
+/// read as before, and a map inside the answer keeps its public form.
+#[test]
+fn only_the_outermost_map_of_an_answer_reads_text_keys_from_pairs() {
+    let types = types();
+    let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
+    let text_keyed = Type::Map(Box::new(Type::String), Box::new(Type::Int));
+    let pairs = json!([["Dune", 3], ["Beloved", 1]]);
+
+    let mut builder = Counting::default();
+    let root = decode_entries_in_order(&pairs, &text_keyed, &by_id, UnknownFields::Reject, &mut builder).expect("pairs decode in order");
+    assert_eq!(builder.live, HashSet::from([root]));
+
+    let mut builder = Counting::default();
+    assert!(decode(&pairs, &text_keyed, &by_id, UnknownFields::Reject, &mut builder).is_err(), "an ordinary decode still wants an object");
+    assert!(builder.live.is_empty());
+
+    let nested = Type::Map(Box::new(Type::String), Box::new(text_keyed.clone()));
+    let mut builder = Counting::default();
+    let inner_pairs = json!([["shelf", [["Dune", 3]]]]);
+    assert!(decode_entries_in_order(&inner_pairs, &nested, &by_id, UnknownFields::Reject, &mut builder).is_err(), "a map inside keeps its public form");
+    assert!(builder.live.is_empty(), "what was built for the refused answer is released");
+    let inner_object = json!([["shelf", {"Dune": 3}]]);
+    let mut builder = Counting::default();
+    let root = decode_entries_in_order(&inner_object, &nested, &by_id, UnknownFields::Reject, &mut builder).expect("the inner map as an object");
+    assert_eq!(builder.live, HashSet::from([root]));
 }

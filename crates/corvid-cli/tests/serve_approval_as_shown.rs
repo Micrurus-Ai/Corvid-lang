@@ -232,6 +232,19 @@ fn a_request_that_no_longer_needs_approval_is_closed_and_not_run_twice() {
     assert!(done["detail"].as_str().is_some_and(|said| said.contains("without asking for `Refund(2, 30)`")), "{done}");
     assert_eq!(desk.call("/show", json!({"id": 2})), json!("closed 30"));
 
+    // Its record is closed as denied, yet it ran: the reviewer and the
+    // person who asked are both told so, and the person's page does not
+    // say it did not run, which would have them send it again.
+    let closed = desk.shown(&approval);
+    assert_eq!((&closed["status"], &closed["ran"]), (&json!("denied"), &json!("yes")), "{closed}");
+    let (status, _, own) = serve_support::request(desk.port, "GET", &format!("/__approvals/{approval}"), "", &desk.helper).expect("the server answers");
+    assert_eq!((status, &own["ran"]), (200, &json!("yes")), "{own}");
+    let as_a_page = serve_support::with(&desk.helper, ("Accept", "text/html"));
+    let (status, _, page) = serve_support::request(desk.port, "GET", &format!("/__approvals/{approval}"), "", &as_a_page).expect("the server answers");
+    assert_eq!(status, 200, "{page}");
+    let page = page.as_str().unwrap_or_else(|| panic!("a page, not {page}")).to_string();
+    assert!(page.contains("<h1>Done</h1>") && !page.contains("did not run"), "{page}");
+
     // It is decided: it cannot be approved, and so run, a second time.
     let (status, again) = desk.decide(&approval, "approve");
     assert_eq!((status, again["error"].as_str()), (409, Some("approval_already_decided")), "{again}");

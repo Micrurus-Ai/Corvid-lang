@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 impl<'ir> Interpreter<'ir> {
     pub(super) async fn run_body(&mut self, agent: &'ir IrAgent) -> Result<Value, InterpError> {
+        // Entering a body is a round of a calc rule's budget.
+        self.spend_round(agent.span)?;
         let risk = self.ir.actions.iter()
             .find(|action| action.agent == agent.id)
             .and_then(|action| action.approval.as_ref())
@@ -473,6 +475,7 @@ impl<'ir> Interpreter<'ir> {
                     Value::List(items) => {
                         self.stream_locals.remove(var_local);
                         for item in items.iter_cloned() {
+                            self.spend_round(*span)?;
                             self.env.bind(*var_local, ground(item));
                             match self.eval_block(body).await? {
                                 Flow::Normal | Flow::Continue => continue,
@@ -484,6 +487,7 @@ impl<'ir> Interpreter<'ir> {
                     Value::String(s) => {
                         self.stream_locals.remove(var_local);
                         for item in s.chars().map(|c| Value::String(Arc::from(c.to_string()))) {
+                            self.spend_round(*span)?;
                             self.env.bind(*var_local, ground(item));
                             match self.eval_block(body).await? {
                                 Flow::Normal | Flow::Continue => continue,
@@ -626,6 +630,7 @@ impl<'ir> Interpreter<'ir> {
                     if !keep_going {
                         break;
                     }
+                    self.spend_round(*span)?;
                     match self.eval_block(body).await? {
                         Flow::Normal | Flow::Continue => continue,
                         Flow::Break => break,

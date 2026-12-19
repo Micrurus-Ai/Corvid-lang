@@ -36,11 +36,9 @@ pub(super) struct Waiting {
 }
 
 /// What is asked, written as the source wrote it: `CloseAsRefunded(7,
-/// "charged twice")`. A record or a list argument is its JSON.
-pub(super) fn call_text(action: &str, arguments: &[serde_json::Value]) -> String {
-    let written: Vec<String> = arguments.iter().map(|argument| argument.to_string()).collect();
-    format!("{action}({})", written.join(", "))
-}
+/// "charged twice")`. A record or a list argument is its JSON. The
+/// runtime's, which a decision's answer words its call with too.
+pub(super) use corvid_runtime::approval_decisions::call_text;
 
 /// A span of time in the largest unit that fits: "40 seconds", "1
 /// minute", "3 hours".

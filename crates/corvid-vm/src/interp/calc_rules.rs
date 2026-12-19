@@ -5,26 +5,28 @@
 //! A calc rule is a calc the program declares: `sku: String where
 //! valid_sku`. Every value of the field satisfies it, so each place a
 //! record or a variant is built, or a field assigned, comes here. The
-//! rule runs under a step budget and with little room to nest calls, so
+//! rule runs under a budget of rounds and with little room to nest calls, so
 //! a rule that loops or recurses on some value ends that run with an
 //! error and can neither hang it nor overflow the interpreter's stack.
 
-use super::{hold_refinement, Interpreter, BUDGETED_CALL_DEPTH};
+use super::{hold_refinement, BudgetUnit, Interpreter, BUDGETED_CALL_DEPTH};
 use crate::conv::value_to_json;
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::Value;
-use corvid_ast::{Refinement, Span};
+use corvid_ast::{CalcRule, Refinement, Span};
 use corvid_ir::IrField;
 use corvid_resolve::DefId;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
-/// Steps one rule may use on one value, when it runs in a program.
-const RULE_STEPS: u64 = 1_000_000;
+/// Rounds one rule may use on one value, when it runs in a program: one
+/// for each function body entered and each pass of a loop, as native
+/// code counts them (`corvid_runtime::ffi_bridge::rule_budget`).
+const RULE_STEPS: u64 = CalcRule::ROUNDS;
 /// Calls a rule may nest, when it runs in a program. A rule runs on
 /// whatever thread the program is on, whose stack is not sized for deep
 /// recursion as the compiler's evaluation thread is.
-const RULE_CALL_DEPTH: u32 = 16;
+const RULE_CALL_DEPTH: u32 = CalcRule::CALL_DEPTH;
 
 impl<'ir> Interpreter<'ir> {
     /// Stop the run when `value` breaks `field`'s refinement. `owner` is
@@ -38,7 +40,7 @@ impl<'ir> Interpreter<'ir> {
         let calc = rule
             .def_id
             .and_then(|id| self.agents_by_id.get(&DefId(id)).copied())
-            .ok_or_else(|| problem("is not in the compiled program".into()))?;
+            .ok_or_else(|| InterpError::new(InterpErrorKind::Other(corvid_ast::calc_rule_not_compiled(&slot, &rule.name)), span))?;
 
         let mut sub = Interpreter::new(self.ir, self.runtime);
         sub.mock_tools = self.mock_tools.clone();
@@ -47,10 +49,12 @@ impl<'ir> Interpreter<'ir> {
         match &self.step_budget {
             Some(budget) => {
                 sub.step_budget = Some(Arc::clone(budget));
+                sub.budget_unit = self.budget_unit;
                 sub.call_depth = self.call_depth + 1;
             }
             None => {
                 sub.step_budget = Some(Arc::new(AtomicU64::new(RULE_STEPS)));
+                sub.budget_unit = BudgetUnit::Rounds;
                 sub.call_depth = BUDGETED_CALL_DEPTH.saturating_sub(RULE_CALL_DEPTH);
             }
         }
@@ -65,9 +69,9 @@ impl<'ir> Interpreter<'ir> {
             // Inside the compiler's evaluation, a spent budget means "not
             // known here" for the whole expression, and stays that.
             Err(error) if matches!(error.kind, InterpErrorKind::StepLimit) && self.step_budget.is_some() => Err(error),
-            Err(error) if matches!(error.kind, InterpErrorKind::StepLimit) => Err(problem(format!(
-                "did not finish for this value: it needs more than {RULE_STEPS} steps, or nests more than {RULE_CALL_DEPTH} calls"
-            ))),
+            Err(error) if matches!(error.kind, InterpErrorKind::StepLimit) => {
+                Err(InterpError::new(InterpErrorKind::Other(corvid_ast::calc_rule_did_not_finish(&slot, &rule.name)), span))
+            }
             Err(error) => Err(error),
         }
     }
@@ -111,11 +115,23 @@ impl RuleRefusal {
     /// (docs/proposals/one-answer-for-every-refused-value.md). `message`
     /// is the author's own words when the rule has `else "..."`.
     pub fn entry(&self) -> serde_json::Value {
-        let InterpErrorKind::RuleRefused { rule, message, value, .. } = &self.error.kind else {
-            return serde_json::json!({ "path": self.path, "message": self.error.kind.to_string(), "found": "", "rule": "" });
-        };
-        let message = message.clone().unwrap_or_else(|| format!("must satisfy `{rule}`"));
-        serde_json::json!({ "path": self.path, "message": message, "found": value, "rule": rule })
+        match self.refused_by_rule() {
+            Some(refused) => refused.entry(),
+            None => serde_json::json!({ "path": self.path, "message": self.error.kind.to_string(), "found": "", "rule": "" }),
+        }
+    }
+
+    /// This refusal in the shape every engine reports one in, when it is a
+    /// rule's refusal.
+    pub fn refused_by_rule(&self) -> Option<corvid_public_json::calc_rule_answers::RefusedByRule> {
+        let InterpErrorKind::RuleRefused { slot, rule, message, value } = &self.error.kind else { return None };
+        Some(corvid_public_json::calc_rule_answers::RefusedByRule {
+            path: self.path.clone(),
+            slot: slot.clone(),
+            rule: rule.clone(),
+            message: message.clone(),
+            found: value.clone(),
+        })
     }
 }
 
@@ -172,6 +188,9 @@ impl<'ir> Interpreter<'ir> {
                 Value::Struct(record) => {
                     let declared = self.types_by_id.get(&record.type_id()).copied().ok_or_else(|| unknown(record.type_name()))?;
                     for field in &declared.fields {
+                        if refused.len() >= MOST_REFUSED {
+                            break;
+                        }
                         let Some(inner) = record.get_field(&field.name) else { continue };
                         push_path_key(path, field.key());
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
@@ -188,6 +207,9 @@ impl<'ir> Interpreter<'ir> {
                     push_path_key(path, "fields");
                     let fields_mark = path.len();
                     for (position, (field, inner)) in shape.fields.iter().zip(variant.fields_cloned()).enumerate() {
+                        if refused.len() >= MOST_REFUSED {
+                            break;
+                        }
                         path.push_str(&format!("[{position}]"));
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
                             let held = self.hold_field(&shape.name, field, &inner, span).await;

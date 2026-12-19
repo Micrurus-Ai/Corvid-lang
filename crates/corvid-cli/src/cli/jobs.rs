@@ -108,7 +108,7 @@ pub enum JobsCommand {
         #[arg(long, default_value = "0")]
         max_runtime_ms: u64,
         /// A Rust tools library built as a cdylib (`crate-type =
-        /// ["cdylib"]`), as `corvid serve --with-tools-cdylib` takes it:
+        /// ["cdylib"]`), as `corvid serve --with-tools-cdylib <path>` takes it:
         /// each tool the program declares is registered from its
         /// `__corvid_tool_<name>` symbol. A project's `tools.py` is loaded
         /// without a flag.

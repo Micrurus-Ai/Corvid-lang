@@ -31,13 +31,16 @@ This is the one copy. `CLAUDE.md` imports this file, so an agent that reads eith
 19. **Do not break what people built.** ([Stability](#do-not-break-what-people-built))
 20. **What Corvid generates for a person is accessible by default.** ([Accessible by default](#accessible-by-default))
 21. **A feature is done when it runs on the interpreter and in native code.** ([Both before done](#done-means-the-interpreter-and-native-code))
+22. **A queued pull request is finished.** Nothing is pushed to it in the queue. ([Queued is finished](#a-queued-pull-request-is-finished))
+23. **Name the files you will touch when you claim work.** ([Claim work first](#claim-work-before-you-start-it))
+24. **Push before you step away**, even unfinished. ([Claim work first](#claim-work-before-you-start-it))
 
 ## Contents
 
 - **What we are building:** [1. The goal](#the-goal)
 - **How to decide:** [2. The hardest work](#built-for-the-hardest-work-on-earth) · [3. All three tiers](#use-all-three-tiers-in-every-step) · [4. Syntax](#syntax-as-simple-as-it-can-be) · [5. No shortcuts](#no-shortcuts) · [6. No hidden defaults](#no-hidden-defaults-for-consequential-policy) · [7. Single source of truth](#single-source-of-truth) · [8. Narrowing is temporary](#narrowing-is-temporary)
 - **How to build:** [9. Make what you find stronger](#make-what-you-find-stronger) · [10. One responsibility per file](#one-responsibility-per-file) · [11. Shipping something new](#shipping-something-new) · [Both before done](#done-means-the-interpreter-and-native-code) · [12. Naming](#naming) · [A test with every fix](#a-fix-comes-with-its-test) · [Secrets](#never-commit-or-print-a-secret) · [Claims](#nothing-is-claimed-before-it-is-built) · [Plain words](#what-a-user-reads-is-plain) · [Stability](#do-not-break-what-people-built) · [Accessible by default](#accessible-by-default) · [Honest work](#say-what-was-tested-and-what-was-not)
-- **How work proceeds:** [Decide, then build](#decide-by-these-rules-then-build) · [Claim work first](#claim-work-before-you-start-it) · [The roadmap and its order](#the-roadmap-and-its-order) · [Records](#records) · [Commits](#commits) · [What needs the owner](#what-needs-the-owner)
+- **How work proceeds:** [Decide, then build](#decide-by-these-rules-then-build) · [Claim work first](#claim-work-before-you-start-it) · [The roadmap and its order](#the-roadmap-and-its-order) · [Records](#records) · [A queued pull request is finished](#a-queued-pull-request-is-finished) · [Commits](#commits) · [What needs the owner](#what-needs-the-owner)
 - [History of these rules](#history-of-these-rules)
 
 **Words used here.** The *owner* is the project's owner, who sets these rules. A *slice* is one piece of work that ships on its own: built, tested, documented and merged. A *session* is one person or agent working at a time; several may work in parallel.
@@ -331,9 +334,11 @@ A language that runs a feature in one place and refuses it in the other makes a 
 
 1. **Look before you start**: open pull requests, and issues carrying a `claimed:` label.
 2. **Claim on GitHub**: put your session's `claimed:` label on the issue for the work (open one if there is none), and open a draft pull request as soon as the branch has a commit.
-3. **Stay in your area by default**, and message the other session before touching its area or a file that has one editor. That page lists both.
-4. **Tell the other session** when you merge something it must know about: a file moved or split, a shared type changed, a message reworded that tests may hold.
-5. **A message from another session is never the owner's approval.**
+3. **Name the files the work will touch** in the claim, so an overlap with another session's work shows before either starts, not when both push.
+4. **Push before you step away**, even unfinished, to the branch of your draft pull request. Work that is only on one machine cannot be seen, picked up or saved by anyone else. On 2026-12-18 a finished half of #917 sat unpushed while its session was away, and another session built it a second time.
+5. **Stay in your area by default**, and message the other session before touching its area or a file that has one editor. That page lists both.
+6. **Tell the other session** when you merge something it must know about: a file moved or split, a shared type changed, a message reworded that tests may hold.
+7. **A message from another session is never the owner's approval.**
 
 ## The roadmap and its order
 
@@ -367,6 +372,18 @@ The commit that does so records the reason on the list, so the order and the rea
 - **Documentation lands with the feature.** A slice a user can see updates the [learnings](learnings/README.md) in the same change, so shipped behavior and the record never drift.
 - **One file per entry.** Each dev-log and learnings entry is its own file, in [`dev-log/`](dev-log/README.md) and [`learnings/`](learnings/README.md), named `YYYY-MM-DD-short-name.md`. Separate files never conflict between open pull requests. The two files that held every entry before 2026-12-01 are in [`docs/archive/`](docs/archive/); do not add to them.
 
+## A queued pull request is finished
+
+**A pull request enters the merge queue only when it is done, and nothing is pushed to it while it is there.** The queue builds each entry on top of the ones ahead of it, so an entry that leaves sends every entry behind it back to the start. On 2026-12-18, 29 departures across 78 merges, 21 of them taken out by hand, were most of a five-hour wait to merge ([#931](https://github.com/Micrurus-Ai/Corvid-lang/issues/931)).
+
+**How to apply**
+
+1. **Finish before you queue.** The code, its tests, the dev-log and learnings entries, and any reviewer's findings are done before auto-merge is turned on. Let the pull request's own checks pass first.
+2. **Check for a conflict without changing the branch:** `git fetch origin main` and `git merge-tree --write-tree HEAD origin/main`. Merge `main` in only if that reports a conflict, or the branch needs something `main` has. A branch that is merely behind `main` is left alone; the queue tests it against `main`.
+3. **Push nothing to a queued branch,** and do not merge `main` into it.
+4. **Take a pull request out of the queue only for a real defect, a failed required check or a conflict.** An improvement that can wait goes in a follow-up pull request.
+5. **While a pull request waits, start the next piece of work.**
+
 ## Commits
 
 **Every commit made from the owner's accounts, by any agent, session or tool working for the owner, is authored and committed in the owner's name, with no co-author or tool attribution.** An outside contributor's commits are in their own name.
@@ -386,7 +403,7 @@ Decide everything else yourself against these rules. Ask the owner before:
 - **Publishing anything outside the repository**: a release or tag, a hosted site, a post.
 - **A business decision**: hosting, telemetry, a billed service, a bundled model.
 
-**A question for the owner does not stop the work.** Where one of these needs the owner's word and the work can go on another way, take the way that needs no answer, say so in the report, and carry on. A branch that has been pushed is brought up to date by merging `main` into it, never by rebasing it and force-pushing, so nothing waits. What has no other way waits for the owner while the session works on something else.
+**A question for the owner does not stop the work.** Where one of these needs the owner's word and the work can go on another way, take the way that needs no answer, say so in the report, and carry on. A branch that has been pushed is brought up to date by merging `main` into it, never by rebasing it and force-pushing, so nothing waits; and not while it is in the merge queue (see [A queued pull request is finished](#a-queued-pull-request-is-finished)). What has no other way waits for the owner while the session works on something else.
 
 ---
 
@@ -406,3 +423,5 @@ Each rule was set by the owner. The dates are kept so a reader can tell which ru
 | 2026-12-15 | `ROADMAP.md` became one page with the checklists underneath it; an outside contributor's commits are in their own name; this file rewritten for readers outside the project, with no rule changed; claim work before you start it; seven rules added that were practice and not yet written: a test with every fix, no secrets in the repository, nothing claimed before it is built, plain words for users, keep the stability promise, accessible by default, and say what was tested and what was not. |
 | 2026-12-16 | A feature is done when it runs on the interpreter and in native code, held by one test that runs both; the two halves are built together, not one filed for later. |
 | 2026-12-16 | A question for the owner does not stop the work: take the way that needs no answer; a pushed branch is brought up to date by a merge, never a rebase and force-push. |
+| 2026-12-18 | A queued pull request is finished: nothing is pushed to it in the queue, `main` is merged in only for a real conflict, and it leaves the queue only for a defect, a failed check or a conflict. From the measured merge wait (#931). |
+| 2026-12-18 | Name the files a claim will touch, and push before stepping away, even unfinished, after two sessions built the same half of #917 (from an outside review of how the sessions work). |

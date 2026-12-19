@@ -62,7 +62,7 @@ Dangerous tools are outlined in red. The never-reached declarations are a separa
 
 ## JSON
 
-`--format json` writes a `GraphDocument` (`corvid_driver::agent_graph`). That one serde type is what the dev console and an assistant asking the compiler (B22) serialize, so every reader gets the same shape. Every document carries `"schema": "corvid.agent_graph.v1"`, and a change a reader must handle differently takes a new version.
+`--format json` writes a `GraphDocument` (`corvid_driver::agent_graph`). That one serde type is what the dev console and an assistant asking the compiler serialize, so every reader gets the same shape. Every document carries `"schema": "corvid.agent_graph.v1"`, and a change a reader must handle differently takes a new version.
 
 ```json
 {

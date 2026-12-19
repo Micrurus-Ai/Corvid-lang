@@ -1281,7 +1281,7 @@ fn a_browser_is_answered_alike_by_both_servers() {
         // A page the person may not open says why, offers to sign in as
         // someone else, and leads back somewhere other than itself.
         ("a page the person may not open", "GET", "/ledger", JSON, "", reloading, 403, None, &["<h1>You cannot open this page</h1>", "href=\"/auth/google/login?next=%2Fledger\">Sign in as someone else</a>", "<a href=\"/\">Back</a>"]),
-        ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission `board.edit`, which your account does not have."]),
+        ("an action's form the person may not post", "POST", "/actions/settle", FORM, "amount=3", without_the_permission, 403, None, &["<h1>You cannot do this</h1>", "Settle needs the permission board.edit, which your account does not have."]),
         // Successes that are not an action's form are untouched.
         ("a page", "GET", "/", JSON, "", browser.clone(), 200, None, &["<h1>Shares</h1>"]),
         // Forms, a button and an address, drawn by each server.
@@ -1337,6 +1337,25 @@ fn a_browser_is_answered_alike_by_both_servers() {
     assert_eq!((served.status, served.content_type.as_str()), (200, "text/css; charset=utf-8"), "{:?}", served.status);
     assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "the stylesheet");
     assert_eq!(built.body, corvid_runtime::page_look::LOOK_CSS);
+
+    // The script that sends a page's forms, which fills a signed-in
+    // person's CSRF token, is sent by both, the same bytes at the same
+    // address. Without it a built server's forms were refused.
+    let forms = corvid_runtime::page_forms::FORMS_SCRIPT_PATH;
+    let served = request(&served_addr, "GET", forms);
+    let built = request(&built_addr, "GET", forms);
+    assert_eq!(served.status, 200, "{served:?}");
+    assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "the forms script");
+    // And every module it imports: a browser runs none of the script when
+    // one of them cannot be fetched.
+    for (name, module) in corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS {
+        let path = format!("/target/wasm/{name}");
+        let served = request(&served_addr, "GET", &path);
+        let built = request(&built_addr, "GET", &path);
+        assert_eq!(served.status, 200, "{name}: {served:?}");
+        assert_eq!((built.status, &built.content_type, &built.body), (served.status, &served.content_type, &served.body), "{name}");
+        assert_eq!(built.body, *module, "{name}: the built server sends the shared bytes");
+    }
 }
 
 // The pages are written out, with the marks `std:ui`'s `ui.accent` and
@@ -1487,8 +1506,10 @@ fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
         // never a paragraph inside a paragraph, which a browser breaks
         // apart (readiness 196).
         ("/plain", vec!["<h1>Plain</h1>", "<p>No styling was written.</p>"]),
-        ("/own", vec!["rebeccapurple", "The author's look."]),
-        ("/none", vec!["No look at all."]),
+        // A page whose content has no top-level heading is named by its
+        // title, so a screen reader can jump to it.
+        ("/own", vec!["rebeccapurple", "<main><h1>Own</h1>", "The author's look."]),
+        ("/none", vec!["<main><h1>None</h1>", "No look at all."]),
     ] {
         let served = request(&served_addr, "GET", path);
         let built = request(&built_addr, "GET", path);
@@ -1496,6 +1517,8 @@ fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
         for word in words {
             assert!(served.body.contains(word), "{path}: `corvid serve` does not say `{word}`: {served:?}");
         }
+        // A page with its own heading gets no second one.
+        assert_eq!(served.body.matches("<h1").count(), 1, "{path}: one top-level heading: {served:?}");
         assert_eq!(
             (built.status, &built.content_type, &built.body),
             (served.status, &served.content_type, &served.body),
@@ -1548,9 +1571,16 @@ fn an_action_a_built_server_cannot_serve_yet_is_refused_at_build_by_name() {
     provisioning:
         first_login: open
         tenant: fixed("public")
+    roles:
+        reviewer: "approvals.decide"
 
 agent tick() -> Stream<String>:
     yield "one"
+
+@approval(role: "reviewer", risk: "board_change", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action wipe(column: Int) -> Int requires authenticated:
+    approve Wipe(column)
+    return column
 
 action watch() -> Stream<String> requires anyone:
     return tick()
@@ -1580,6 +1610,9 @@ server board:
     assert!(!out.status.success(), "the build should refuse: {said}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("action `watch`: an action that answers a stream runs under `corvid serve` only for now"), "{said}");
+    // A built server serves an action behind `@approval` as `corvid serve`
+    // does, so it is not refused.
+    assert!(!said.contains("action `wipe`"), "an action behind `@approval` is served: {said}");
     assert!(said.contains("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now"), "{said}");
     assert!(said.contains("action `digest`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"), "{said}");
     assert!(!said.contains("action `ping`"), "an action a built server serves is not refused: {said}");
@@ -1803,4 +1836,194 @@ fn a_built_server_runs_an_action_for_an_assistant_with_a_grant_as_corvid_serve_d
     let built = send_as(&built_addr, "POST", "/actions/pin_card", r#"{"card":7}"#, &assistant);
     assert_eq!((served.status, built.status), (401, 401), "corvid serve gave {served:?}, the built server {built:?}");
     assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
+}
+
+const REFUNDS: &str = r#"identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        helper: "tickets.use"
+        manager: "approvals.decide"
+
+type CloseRequest:
+    reason: String
+    amount: Decimal
+
+agent close_as_refunded(ticket: Int, reason: String, by: String) -> String:
+    approve CloseAsRefunded(ticket, reason)
+    return "Ticket " + ticket.to_string() + " refunded for " + by
+
+@approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+action refund(ticket: Int, reason: String, by: Caller) -> String requires authenticated:
+    return close_as_refunded(ticket, reason, by.id)
+
+traces: none
+
+server helpdesk:
+    @approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+    route POST "/tickets/{ticket: Int}/refund" body CloseRequest -> json String requires authenticated:
+        return close_as_refunded(path.ticket, body.reason, actor.id)
+"#;
+
+/// A request to a route behind `@approval` is queued and held by a built
+/// server exactly as `corvid serve` queues and holds it: the same `202`,
+/// the same queue record, and a held request the other server can run.
+#[test]
+fn a_built_server_queues_an_approval_and_holds_its_request_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), REFUNDS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let hana = serve_support::seed_actor(&data, "hana", "helper");
+    let mo = serve_support::seed_actor(&data, "mo", "manager");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    let json = |answer: &Answer| serde_json::from_str::<serde_json::Value>(&answer.body).unwrap_or_else(|_| panic!("JSON, not {}", answer.body));
+    let body = r#"{"reason":"charged twice","amount":"12.50"}"#;
+
+    // The same request, queued by each server.
+    let queued = |addr: &str, ticket: u32| {
+        let answer = send_as(addr, "POST", &format!("/tickets/{ticket}/refund"), body, &hana);
+        assert_eq!(answer.status, 202, "{}", answer.body);
+        let receipt = json(&answer);
+        let id = receipt["approval_id"].as_str().expect("an approval id").to_string();
+        assert_eq!(receipt, serde_json::Value::from(corvid_runtime::approval_answers::queued(&id)), "the answer is the one both servers give");
+        id
+    };
+    let by_serve = queued(&served_addr, 7);
+    let by_built = queued(&built_addr, 9);
+
+    // A reviewer reads both in one queue, and they differ only in what the
+    // requests differ in.
+    let read = |id: &str| {
+        let answer = send_as(&served_addr, "GET", &format!("/__approvals/{id}"), "", &mo);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let mut record = json(&answer);
+        let fields = record.as_object_mut().expect("a record");
+        for differs in ["id", "created_ms", "updated_ms"] {
+            fields.remove(differs);
+        }
+        record
+    };
+    let (from_serve, from_built) = (read(&by_serve), read(&by_built));
+    assert_eq!(from_serve["arguments"], serde_json::json!([7, "charged twice"]));
+    assert_eq!(from_built["arguments"], serde_json::json!([9, "charged twice"]));
+    let without_arguments = |mut record: serde_json::Value| {
+        record.as_object_mut().unwrap().remove("arguments");
+        record
+    };
+    assert_eq!(without_arguments(from_serve), without_arguments(from_built), "one record, whichever server queued it");
+
+    // The request the built server held is one `corvid serve` can run: one
+    // store and one form. Approved there, it answers as the request would.
+    let approved = send_as(&served_addr, "POST", &format!("/__approvals/{by_built}/approve"), "", &mo);
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    let approved = json(&approved);
+    assert_eq!((approved["status"].as_str(), approved["result"].as_str()), (Some("approved"), Some("Ticket 9 refunded for hana")), "{approved}");
+
+    // An action behind `@approval` waits the same way, and its person reads
+    // the call as waiting on the approval, whichever server took it.
+    let asked = |addr: &str, ticket: u32| {
+        let answer = send_as(addr, "POST", "/actions/refund", &format!(r#"{{"ticket":{ticket},"reason":"never arrived"}}"#), &hana);
+        assert_eq!(answer.status, 202, "{}", answer.body);
+        json(&answer)["approval_id"].as_str().expect("an approval id").to_string()
+    };
+    let (by_serve, by_built) = (asked(&served_addr, 11), asked(&built_addr, 11));
+    let feed = json(&send_as(&served_addr, "GET", "/__activity", "", &hana));
+    let waiting = |approval: &str| {
+        let entries = feed["activity"].as_array().unwrap_or_else(|| panic!("a feed, not {feed}"));
+        let entry = entries.iter().find(|entry| entry["approval"]["id"] == approval).unwrap_or_else(|| panic!("an entry waiting on {approval} in {feed}"));
+        let mut entry = entry_without_times(entry);
+        entry["approval"].as_object_mut().unwrap().remove("id");
+        entry
+    };
+    assert_eq!(waiting(&by_serve), waiting(&by_built), "one record of a waiting call");
+    assert_eq!(waiting(&by_built)["approval"]["status"], "pending");
+    // Approved under `corvid serve`, the call the built server recorded ends.
+    let approved = json(&send_as(&served_addr, "POST", &format!("/__approvals/{by_built}/approve"), "", &mo));
+    assert_eq!((approved["status"].as_str(), approved["result"].as_str()), (Some("approved"), Some("Ticket 11 refunded for hana")), "{approved}");
+}
+
+/// What each server answers a reviewer and the requester as one approval
+/// is listed, read, refused, approved and denied, with what differs between
+/// any two requests (ids and times) taken out.
+fn approvals_as_answered(addr: &str, requester: &[(String, String)], reviewer: &[(String, String)]) -> Vec<(String, u16, serde_json::Value)> {
+    fn without_ids(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                for differs in ["id", "approval_id", "created_ms", "updated_ms", "expires_ms", "result_kept_until_ms"] {
+                    fields.remove(differs);
+                }
+                fields.values_mut().for_each(without_ids);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_ids),
+            serde_json::Value::String(text) if text.starts_with("/__approvals/") => *text = "/__approvals/<id>".into(),
+            _ => {}
+        }
+    }
+    let mut answers = Vec::new();
+    let mut said = |what: &str, answer: Answer| -> serde_json::Value {
+        let mut body: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("{what}: JSON, not {:?}", answer.body));
+        let kept = body.clone();
+        without_ids(&mut body);
+        answers.push((what.to_string(), answer.status, body));
+        kept
+    };
+    let ask = |path: &str, body: &str| send_as(addr, "POST", path, body, requester);
+    let refund = r#"{"reason":"charged twice","amount":"12.50"}"#;
+    let route = said("a route waits", ask("/tickets/7/refund", refund))["approval_id"].as_str().expect("an id").to_string();
+    let action = said("an action waits", ask("/actions/refund", r#"{"ticket":8,"reason":"never arrived"}"#))["approval_id"].as_str().expect("an id").to_string();
+    let denied = said("another waits", ask("/tickets/9/refund", refund))["approval_id"].as_str().expect("an id").to_string();
+
+    said("the reviewer lists them", send_as(addr, "GET", "/__approvals", "", reviewer));
+    said("nobody signed in lists them", send(addr, "GET", "/__approvals", None, ""));
+    said("the requester may not list them", send_as(addr, "GET", "/__approvals", "", requester));
+    said("the reviewer reads one", send_as(addr, "GET", &format!("/__approvals/{route}"), "", reviewer));
+    said("the requester reads their own", send_as(addr, "GET", &format!("/__approvals/{route}"), "", requester));
+    said("an unknown id", send_as(addr, "GET", "/__approvals/apr-none", "", reviewer));
+    said("the requester may not approve", send_as(addr, "POST", &format!("/__approvals/{route}/approve"), "", requester));
+    said("the reviewer approves the route", send_as(addr, "POST", &format!("/__approvals/{route}/approve"), "", reviewer));
+    said("approved twice", send_as(addr, "POST", &format!("/__approvals/{route}/approve"), "", reviewer));
+    said("the requester reads what it returned", send_as(addr, "GET", &format!("/__approvals/{route}"), "", requester));
+    said("the reviewer approves the action", send_as(addr, "POST", &format!("/__approvals/{action}/approve"), "", reviewer));
+    said("the reviewer denies one", send_as(addr, "POST", &format!("/__approvals/{denied}/deny"), "", reviewer));
+    said("the reviewer reads the denied one", send_as(addr, "GET", &format!("/__approvals/{denied}"), "", reviewer));
+    said("nothing waits", send_as(addr, "GET", "/__approvals", "", reviewer));
+    answers
+}
+
+/// A built server lists, reads, approves and denies an approval exactly as
+/// `corvid serve` does: the same status and body at every step, from the
+/// same runtime code, with the held request run by the handler each was
+/// built with.
+#[test]
+fn a_built_server_decides_an_approval_as_corvid_serve_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), REFUNDS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let hana = serve_support::seed_actor(&data, "hana", "helper");
+    let mo = serve_support::seed_actor(&data, "mo", "manager");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    let served = approvals_as_answered(&served_addr, &hana, &mo);
+    let built = approvals_as_answered(&built_addr, &hana, &mo);
+    for (by_serve, by_built) in served.iter().zip(&built) {
+        assert_eq!(by_serve, by_built, "corvid serve and the built server answered differently");
+    }
+    assert_eq!(served.len(), built.len());
+    // The run each approval released is the handler's own answer.
+    let approved = &built.iter().find(|(what, ..)| what == "the reviewer approves the route").expect("approved").2;
+    assert_eq!((approved["status"].as_str(), approved["result"].as_str()), (Some("approved"), Some("Ticket 7 refunded for hana")), "{approved}");
+    let approved = &built.iter().find(|(what, ..)| what == "the reviewer approves the action").expect("approved").2;
+    assert_eq!(approved["result"].as_str(), Some("Ticket 8 refunded for hana"), "{approved}");
+
+    // A person's browser asking for the reviewer's page is told the page is
+    // not built yet, and how to get the answer.
+    let mut browser = mo.clone();
+    browser.push(("Accept".into(), "text/html".into()));
+    let page = send_as(&built_addr, "GET", "/__approvals", "", &browser);
+    assert_eq!(page.status, 501, "{}", page.body);
+    assert!(page.body.contains("a built server answers approvals as JSON only for now"), "{}", page.body);
 }

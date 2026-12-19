@@ -118,12 +118,9 @@ pub(super) fn ran(state: &ServeState, id: Option<&str>, agent: &str, outcome: &R
 /// what undo cannot restore offers no undo.
 pub(super) fn changed(state: &ServeState, id: &str, outcome: &Result<Value, RunError>, log: &corvid_runtime::change_log::ChangeLog) {
     let succeeded = matches!(outcome, Ok(value) if !matches!(value, Value::ResultErr(_)));
-    let changes = log.net_changes();
-    if !succeeded || changes.is_empty() || log.unrestorable().is_some() {
-        return;
+    if succeeded {
+        logged(state.activity.offer_undo(id, log));
     }
-    logged(state.activity.set_changes(id, &changes));
-    logged(state.activity.set_undo(id, &serde_json::json!({ "available": true })));
 }
 
 /// `POST /__activity/<id>/undo`: undo the person's own reversible change.
@@ -137,19 +134,12 @@ pub(super) async fn undo(State(state): State<Arc<ServeState>>, Path(id): Path<St
         Err(refused) => return refused,
     };
     let (tenant, actor) = (enforced.actor.tenant_id.clone(), enforced.actor.id.clone());
-    let entry = match state.activity.get(&id, &tenant, &actor) {
-        Ok(Some(entry)) => entry,
-        Ok(None) => return feed_response(activity_feed::unknown_activity()),
-        Err(error) => return feed_response(activity_feed::store_failure(error)),
+    let action = match activity_feed::undo_requested(&state.activity, &tenant, &actor, &id) {
+        Ok(action) => action,
+        Err(answer) => return feed_response(answer),
     };
-    let not_undoable = |detail: &str| {
-        private((StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": "not_undoable", "detail": detail }))).into_response())
-    };
-    if entry.undo != Some(serde_json::json!({ "available": true })) {
-        return not_undoable("this change cannot be undone, or already was");
-    }
-    let Some(endpoint) = state.action_catalog.iter().find(|endpoint| endpoint.name == entry.action) else {
-        return not_undoable("the action no longer exists");
+    let Some(endpoint) = state.action_catalog.iter().find(|endpoint| endpoint.name == action) else {
+        return feed_response(activity_feed::not_undoable("the action no longer exists"));
     };
     // The person's authority, now: undoing is calling the action again.
     if endpoint.policy.requires_auth() {
@@ -157,44 +147,23 @@ pub(super) async fn undo(State(state): State<Arc<ServeState>>, Path(id): Path<St
             return refused;
         }
     }
-    let changes = match state.activity.changes(&id) {
+    let changes = match activity_feed::changes_to_undo(&state.activity, &id) {
         Ok(changes) => changes,
-        Err(error) => return feed_response(activity_feed::store_failure(error)),
+        Err(answer) => return feed_response(answer),
     };
-    let at_ms = super::epoch_ms();
-    match corvid_vm::undo_changes(&state.ir, &state.runtime, &changes).await {
-        Ok(corvid_vm::UndoOutcome::Undone) => {
-            logged(state.activity.set_undo(&id, &serde_json::json!({ "status": "undone", "by": actor, "at_ms": at_ms })));
-            feed_response(activity_feed::get(&state.activity, &tenant, &actor, &id))
-        }
-        Ok(corvid_vm::UndoOutcome::Conflict(current)) => {
-            logged(state.activity.set_undo(&id, &serde_json::json!({ "status": "conflict", "at_ms": at_ms, "current": current })));
-            let conflict = serde_json::json!({ "tag": "variant", "type": "Conflict", "variant": "Changed", "fields": current });
-            private((StatusCode::CONFLICT, Json(conflict)).into_response())
-        }
-        Err(reason) => {
-            eprintln!("corvid serve: undo of {id} failed: {reason}");
-            private((StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "undo_failed" }))).into_response())
-        }
-    }
+    let outcome = corvid_vm::undo_changes(&state.ir, &state.runtime, &changes).await;
+    feed_response(activity_feed::undo_answered(&state.activity, &tenant, &actor, &id, outcome, super::epoch_ms()))
 }
 
 /// A reviewer decided the approval `approval_id`: its call's approval part,
 /// and, when denied, its end.
 pub(super) fn reviewed(state: &ServeState, approval_id: &str, reviewer: &str, approved: bool) {
-    let Some(id) = logged(state.activity.by_approval(approval_id)).flatten() else { return };
-    let at = super::epoch_ms();
-    let status = if approved { "approved" } else { "denied" };
-    logged(state.activity.set_approval(&id, &Approval { id: approval_id.into(), status: status.into(), reviewer: Some(reviewer.into()), at_ms: Some(at) }));
-    if !approved {
-        logged(state.activity.set_execution(&id, &Execution::Refused { at_ms: at, reason: "the reviewer denied it".into() }));
-    }
+    logged(corvid_runtime::approval_activity::reviewed(&state.activity, approval_id, reviewer, approved, super::epoch_ms()));
 }
 
 /// The run an approval released: its execution, apart from the approval.
-pub(super) fn ran_after_approval(state: &ServeState, approval_id: &str, agent: &str, outcome: &Result<Value, RunError>) {
-    let Some(id) = logged(state.activity.by_approval(approval_id)).flatten() else { return };
-    logged(state.activity.set_execution(&id, &execution_of(state, agent, outcome)));
+pub(super) fn ran_after_approval(state: &ServeState, approval_id: &str, ran: &corvid_runtime::approval_decisions::Ran) {
+    logged(corvid_runtime::approval_activity::ran_after_approval(&state.activity, approval_id, ran, super::epoch_ms()));
 }
 
 fn execution_of(state: &ServeState, agent: &str, outcome: &Result<Value, RunError>) -> Execution {

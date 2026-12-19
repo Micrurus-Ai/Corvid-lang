@@ -474,9 +474,16 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 version,
                 out,
                 url_base,
+                input,
                 key,
                 key_id,
-            } => cmd_package_publish(&source, &name, &version, &out, &url_base, &key, &key_id),
+            } => {
+                let seed = input.read("--key", key)?;
+                if seed.len() != 64 || corvid_hex::decode(&seed).is_err() {
+                    anyhow::bail!("The signing seed is invalid. Supply 64 hexadecimal digits with --key-file or --key-env.");
+                }
+                cmd_package_publish(&source, &name, &version, &out, &url_base, &seed, &key_id)
+            }
         },
         Some(Command::Claim {
             command,

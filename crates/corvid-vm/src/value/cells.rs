@@ -106,6 +106,9 @@ pub(crate) struct ClosureInner {
     pub(super) params: Vec<(LocalId, String)>,
     pub(super) body: IrExpr,
     pub(super) env: Mutex<Option<Vec<(LocalId, Value)>>>,
+    /// Whether this closure only passes its arguments on to a named
+    /// function: a declaration used as a value. Its body is that call.
+    pub(super) forwards: bool,
 }
 
 impl ClosureValue {
@@ -119,7 +122,26 @@ impl ClosureValue {
             params,
             body,
             env: Mutex::new(Some(env)),
+            forwards: false,
         }))
+    }
+
+    /// A named function used as a value: a closure whose body calls it
+    /// with the closure's own arguments, and captures nothing.
+    pub fn forwarding(params: Vec<(LocalId, String)>, call: IrExpr) -> Self {
+        Self(Arc::new(ClosureInner {
+            meta: HeapMeta::new(),
+            params,
+            body: call,
+            env: Mutex::new(Some(Vec::new())),
+            forwards: true,
+        }))
+    }
+
+    /// Whether this closure only passes its arguments on to a named
+    /// function ([`Self::forwarding`]).
+    pub fn forwards(&self) -> bool {
+        self.0.forwards
     }
 
     pub fn params(&self) -> &[(LocalId, String)] {

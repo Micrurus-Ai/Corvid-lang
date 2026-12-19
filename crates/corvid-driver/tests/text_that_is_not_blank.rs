@@ -123,6 +123,21 @@ fn it_is_said_of_text_and_only_a_length_joins_it() {
     assert!(with_else.iter().any(|m| m.contains("the built-in `not_blank` says what it refused in its own words")), "{with_else:?}");
 }
 
+#[path = "support/printed_text.rs"]
+mod printed_text;
+
+#[test]
+fn remove_only_the_line_ending_added_by_the_program() {
+    use printed_text::decode;
+    assert_eq!(decode("  x  \r\n", true), "  x  ");
+    assert_eq!(decode("  x  \n", false), "  x  ");
+    assert_eq!(decode("x\n\n", false), "x\n");
+    assert_eq!(decode("x\r\n\r\n", true), "x\n");
+    assert_eq!(decode("x\r\r\n", true), "x\r");
+    assert_eq!(decode("x\r\n", false), "x\r");
+    assert_eq!(decode("x\r\r\ny\r\n", true), "x\r\ny");
+}
+
 /// What `main` of `source` gives on the interpreter and as a built
 /// binary: its text, or the sentence it stopped with. A built binary that
 /// runs to its end frees everything it made.
@@ -142,7 +157,7 @@ async fn both_ways(source: &str) -> (Result<String, String>, Result<String, Stri
             stderr.lines().find_map(|line| line.strip_prefix(&format!("{name}="))).unwrap_or_else(|| panic!("no {name} in {stderr}")).trim().parse().unwrap()
         };
         assert_eq!(count("ALLOCS"), count("RELEASES"), "{stderr}");
-        Ok(String::from_utf8_lossy(&output.stdout).trim_end_matches('\n').to_string())
+        Ok(printed_text::answer(&output.stdout).to_string())
     } else {
         let line = stderr.lines().find_map(|line| line.strip_prefix("corvid: runtime error: ")).unwrap_or_else(|| panic!("no runtime error in {stderr}"));
         Err(line.to_string())

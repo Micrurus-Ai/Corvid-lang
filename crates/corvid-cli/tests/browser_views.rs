@@ -168,7 +168,24 @@ test renders_heading_levels:
 test escapes_document_language:
     page = ui.page_in_language("en\" & <tag>", "Map & guide", [ui.text("Map")])
     assert page.contains("<!doctype html><html lang=\"en&quot; &amp; &lt;tag&gt;\"><head>")
-    assert page.contains("<title>Map &amp; guide</title></head><body><main><p>Map</p></main>")
+    assert page.contains("<title>Map &amp; guide</title></head><body><main><h1>Map &amp; guide</h1><p>Map</p></main>")
+
+test a_page_with_no_heading_is_named_by_its_title:
+    page = ui.page("Orders & <returns>", [ui.text("None yet")])
+    assert page.contains("<main><h1>Orders &amp; &lt;returns&gt;</h1><p>None yet</p></main>")
+
+test a_page_with_its_own_heading_gets_no_second_one:
+    page = ui.page("Orders", [ui.text("Intro"), ui.h1("Your orders")])
+    assert page.contains("<main><p>Intro</p><h1>Your orders</h1></main>")
+    assert not page.contains("<h1>Orders</h1>")
+
+test text_that_mentions_a_heading_is_not_one:
+    page = ui.page("Orders", [ui.text("<h1>")])
+    assert page.contains("<main><h1>Orders</h1><p>&lt;h1&gt;</p></main>")
+
+test a_heading_in_the_header_names_the_page:
+    page = ui.page_with_landmarks("en", "Orders", [ui.h1("Shop")], [ui.text("None yet")], [])
+    assert page.contains("<header><h1>Shop</h1></header><main><p>None yet</p></main>")
 
 test trusted_markup_and_text_in_one_page:
     fragment = "<h1 data-topic=\"notes\">Maps &amp; trails</h1>"
@@ -242,7 +259,7 @@ test renders_labelled_navigation_in_order:
     links = [ui.link("Map", "/map"), ui.link("Trails", "/trails")]
     nav = ui.navigation("Walks & \"rides\" <nearby>", links)
     assert nav.html == "<nav aria-label=\"Walks &amp; &quot;rides&quot; &lt;nearby&gt;\"><a href=\"/map\" tabindex=\"0\">Map</a><a href=\"/trails\" tabindex=\"0\">Trails</a></nav>"
-    assert ui.page("Guide", [nav]).contains("<main>" + nav.html + "</main>")
+    assert ui.page("Guide", [nav]).contains("<main><h1>Guide</h1>" + nav.html + "</main>")
 
 test numbered_list_item_sets_ordinal_and_preserves_children:
     stop = ui.numbered_list_item(-1, [ui.inline_text("<Bridge> & "), ui.strong([ui.inline_text("Lookout")])])
@@ -298,7 +315,7 @@ test agent_query_uses_the_same_form:
     };
     let good = run("test");
     assert!(
-        good.status.success() && String::from_utf8_lossy(&good.stdout).contains("42 passed"),
+        good.status.success() && String::from_utf8_lossy(&good.stdout).contains("46 passed"),
         "{good:?}"
     );
     let slot_call = r#"packing_list(ui.h2("Weekend"), items)"#;

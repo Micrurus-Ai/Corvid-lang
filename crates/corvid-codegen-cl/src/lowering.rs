@@ -34,7 +34,7 @@ const _: () = {
 /// concat / eq / cmp) and bundle their FuncIds with the overflow
 /// handler into a `RuntimeFuncs`.
 mod equality;
-pub use equality::{supports_structural_comparison, uses_structural_equality};
+pub use equality::{supports_list_contains, supports_structural_comparison, uses_structural_equality};
 mod runtime;
 use runtime::*;
 pub use runtime::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
@@ -53,6 +53,8 @@ mod library_declare;
 pub(crate) use entry::check_entry_boundary;
 mod public_json;
 mod runtime_call;
+mod rule_rounds;
+mod rule_entries;
 mod table_call;
 mod parallel;
 pub(crate) mod job_runner;
@@ -84,7 +86,7 @@ pub(crate) fn lower_file(
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name) => Some(name),
-        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner | crate::ObjectEntry::RouteRunner(_) => None,
+        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner(_) | crate::ObjectEntry::RouteRunner(_) => None,
     };
 
     // A `match` arm that can raise an outage becomes a call to an agent
@@ -161,7 +163,7 @@ pub(crate) fn lower_file(
     // A job runner reaches the program's own tools by name at run time,
     // from the library its worker names (worker tools WT-2): nothing is
     // linked for them.
-    runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner);
+    runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner(_));
     // A route runner links the program's tools as its native binary does.
 
     // Same pattern for prompt declarations. `IrCallKind::Prompt`
@@ -176,9 +178,15 @@ pub(crate) fn lower_file(
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
-    // A built program and a built server's route runner read their tables;
-    // a library and a job runner refuse a table operation by name for now.
-    runtime.tables_run_here = matches!(entry, crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_)) && !tools_via_registry;
+    // Every target reads its tables where they are registered before its
+    // runtime starts: a built program, a built server's route runner and a
+    // job runner in their `main`, a library in `corvid_library_declare`,
+    // which only a library that dispatches its tools through the registry
+    // has (below). Any other build refuses a table operation by name.
+    runtime.tables_run_here = match entry {
+        crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(_) => !tools_via_registry,
+        crate::ObjectEntry::Library => tools_via_registry,
+    };
     runtime.tables = tables;
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
     runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
@@ -235,7 +243,7 @@ pub(crate) fn lower_file(
         let typeinfo_id = emit_struct_typeinfo(module, ty, destroy_id, trace_id, &runtime)?;
         runtime.struct_typeinfos.insert(ty.id, typeinfo_id);
         for (index, variant) in ty.variants.iter().enumerate() {
-            let tag = corvid_ir::IrField { name: "tag".into(), ty: Type::Int, refinement: None, json_key: None, span: variant.span };
+            let tag = corvid_ir::IrField { name: "tag".into(), ty: Type::Int, refinement: None, label: None, json_key: None, span: variant.span };
             let layout = corvid_ir::IrType {
                 id: ty.id, name: format!("variant.{}.{}", ty.id.0, index),
                 fields: std::iter::once(tag).chain(variant.fields.iter().cloned()).collect(),
@@ -354,6 +362,10 @@ pub(crate) fn lower_file(
     // entry (NS-6b), so each entry is declared before any body is lowered.
     streaming::declare_streaming_entries(module, ir, &mut runtime)?;
 
+    // The functions a calc rule reaches count its rounds (`rule_rounds`).
+    runtime.rules.reached = crate::rule_rounds::reached_by_rules(ir);
+    runtime.rules.functions = runtime.rules.reached.iter().filter_map(|id| Some((*id, *func_ids_by_def.get(id)?))).collect();
+
     // Pass 2: define each agent's body.
     for agent in &ir.agents {
         let &func_id = func_ids_by_def
@@ -369,6 +381,9 @@ pub(crate) fn lower_file(
     }
 
     streaming::define_streaming_entries(module, ir, &func_ids_by_def, &runtime)?;
+    // The program's rules, for the runtime's decoder to run on what it
+    // decodes (`rule_entries`).
+    rule_entries::define_rule_entries(module, ir, &mut runtime)?;
 
     // A library installs its declarations through one exported function,
     // which its runtime calls before it starts and each wrapper calls too

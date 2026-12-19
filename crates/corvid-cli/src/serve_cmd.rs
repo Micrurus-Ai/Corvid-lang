@@ -64,6 +64,7 @@ mod durable_runs;
 use corvid_runtime::granted_approval;
 mod begun_decision;
 mod decision_claims;
+mod deciding_server;
 mod durable_settings;
 pub(crate) mod held_requests;
 mod kept_state_line;
@@ -79,7 +80,6 @@ mod caller;
 mod delegations;
 mod live_assets;
 mod live;
-mod missing_tables;
 mod own_origin;
 mod plain_answers;
 mod public_failure;
@@ -92,12 +92,12 @@ mod serve_state;
 mod upload_body;
 mod webhook;
 use approval_endpoints::{
-    approve_approval, deny_approval, get_approval, held_entry_point, list_approvals, APPROVALS_DECIDE_PERMISSION,
+    approve_approval, deny_approval, get_approval, list_approvals,
 };
 use approve_reach::{agent_body_contains_approve, approval_gated};
 use browser_asset::browser_asset;
 use caller::{
-    authorize_stored_actor, authorized_caller, cookie_value, enforce_grant, enforce_route_policy, refused_by_policy,
+    authorize_stored_actor, authorized_caller, cookie_value, enforce_grant, enforce_route_policy,
     stub_actor_value, EnforcedRouteActor,
 };
 use durable_settings::durable_run_settings;
@@ -533,39 +533,24 @@ pub(crate) fn cmd_serve(
     ));
     {
         let mime = "text/javascript; charset=utf-8";
-        let ordinary: Vec<_> = contract.actions.iter().filter(|action| !action.callable.capabilities.streaming)
-            .map(|action| &action.callable.name).collect();
-        let progress: Vec<_> = contract.actions.iter().filter_map(|action| {
-            action.progress.as_ref().map(|capability| (&action.callable.name, capability))
-        }).collect();
-        let forms = Bytes::from(format!(
-            "const liveFormActions = new Set({});\nconst progressCapabilities = new Map({});\n{}",
-            serde_json::to_string(&ordinary)?,
-            serde_json::to_string(&progress)?,
-            include_str!("serve_cmd/action-forms.js")
-        ));
-        page_scripts.action_forms = Some(browser_asset::PageScripts::tag("action-forms.js", &forms));
-        compiled_assets.push(("action-forms.js", mime, forms));
-        compiled_assets.push(("action-progress.js", mime, Bytes::from_static(include_bytes!(
-            "serve_cmd/action-progress.js"
-        ))));
-        if !ir.servers.iter().flat_map(http_routes).any(|route|
-            route.method == HttpMethod::Get && route.path == "/target/wasm/project-board.js") {
-            compiled_assets.push(("project-board.js", mime, Bytes::from_static(include_bytes!(
-                "serve_cmd/project-board.js"
-            ))));
+        // The script that sends a page's forms: the same bytes a built
+        // server sends (`corvid_driver::forms_script`).
+        use corvid_runtime::page_forms::FORMS_SCRIPT_NAME;
+        let forms = Bytes::from(corvid_driver::forms_script::forms_script_for(&contract));
+        page_scripts.action_forms = Some(browser_asset::PageScripts::tag(FORMS_SCRIPT_NAME, &forms));
+        compiled_assets.push((FORMS_SCRIPT_NAME, mime, forms));
+        // The fixed scripts a page loads: the same list, and the same
+        // bytes, a built server sends (`corvid_runtime::page_scripts`).
+        for script in corvid_runtime::page_scripts::served_by(|path| {
+            ir.servers.iter().flat_map(http_routes).any(|route| route.method == HttpMethod::Get && route.path == path)
+        }) {
+            compiled_assets.push((script.name, mime, Bytes::from_static(script.body.as_bytes())));
         }
-        // The person's activity panel, which `ui.activity_history` places
-        // (agent activity AA-3).
-        compiled_assets.push(("activity-history.js", mime, Bytes::from_static(include_bytes!(
-            "serve_cmd/activity-history.js"
-        ))));
-        compiled_assets.push(("live-actions.js", mime, Bytes::from_static(include_bytes!(
-            "../../../sdk/typescript/client/browser/live-actions.js"
-        ))));
-        compiled_assets.push(("csrf.js", mime, Bytes::from_static(include_bytes!(
-            "../../../sdk/typescript/client/browser/csrf.js"
-        ))));
+        // The modules the forms script imports, the same bytes a built
+        // server sends (`corvid_runtime::page_forms`).
+        for &(name, module) in corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS {
+            compiled_assets.push((name, mime, Bytes::from_static(module.as_bytes())));
+        }
     }
     if asset_dir.join("events.js").try_exists()? || asset_dir.join("events.wasm").try_exists()? {
         for (name, mime) in [
@@ -947,12 +932,12 @@ pub(crate) fn cmd_serve(
         .enable_all()
         .build()
         .context("build tokio runtime")?;
-    let declared_tables = corvid_driver::program_tables(&state_for_banner.ir, &source, file);
-    let stores_rows = !declared_tables.is_empty();
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
-        missing_tables::refuse_missing_tables(&state_for_banner.ir, &state_for_banner.runtime, &declared_tables, &source, file).await?;
+        let stores_rows = crate::missing_tables::refuse_missing_tables(
+            "corvid serve", &state_for_banner.ir, &state_for_banner.runtime, &source, file,
+        ).await?;
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
         if state_for_banner.durable_runs.is_some() {
             durable_runs::spawn_worker(state_for_banner.clone());
@@ -1103,15 +1088,14 @@ async fn shutdown_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
 }
 
-/// Resolve the durable serve data directory from `CORVID_SERVE_DATA_DIR`
-/// (slice 52f). Returns `None` for the in-memory default, or `Some(dir)`
-/// after creating the directory. An empty value is treated as unset.
 /// The approval queue `corvid serve` keeps in its data directory.
 /// `corvid approvals` opens this same file when no other is named.
 pub(crate) fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
-    data_dir.join("approvals.sqlite")
+    corvid_runtime::approval_queue::approval_store_in(data_dir)
 }
 
+/// Create and return the directory named by `CORVID_SERVE_DATA_DIR`.
+/// An unset or empty value keeps the server's data in memory.
 pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
     match std::env::var("CORVID_SERVE_DATA_DIR") {
         Ok(value) if !value.trim().is_empty() => {
@@ -1218,6 +1202,7 @@ mod tests {
                     name: "limit".into(),
                     ty: Type::Int,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },
@@ -1225,6 +1210,7 @@ mod tests {
                     name: "q".into(),
                     ty: Type::String,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },
@@ -1253,6 +1239,7 @@ mod tests {
                 name: "limit".into(),
                 ty: Type::Int,
                 refinement: None,
+                label: None,
                 json_key: None,
                 span: Span::new(0, 0),
             }],

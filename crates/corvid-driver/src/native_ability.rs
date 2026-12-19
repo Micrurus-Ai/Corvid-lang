@@ -19,18 +19,22 @@ use corvid_types::Type;
 /// Why a program can't run via the native tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
-    /// A table query. Native code reads and writes one row at a time; a
-    /// query runs on the interpreter until it is built.
-    TableOperation {
+    /// `nearest`, which needs an `Embedding` column native code does not
+    /// store yet.
+    TableAggregate {
         table: String,
+        stage: String,
+        why: &'static str,
     },
     /// A table's `get` that native code does not run yet, with the rule's
     /// own words (`corvid_ir::table_not_native`).
     TableNotNative {
         why: String,
     },
-    /// A field or parameter refined by a calc (calc refinements). Native
-    /// code does not run the rule yet, and never builds a value unchecked.
+    /// A field refined by a calc, in a type the program decodes (calc
+    /// refinements). Native code runs the rule where a value is built and on
+    /// a route's or an action's input, and not yet where a value is decoded
+    /// elsewhere; it never decodes a value unchecked.
     CalcRefinement {
         slot: String,
         calc: String,
@@ -135,7 +139,9 @@ pub enum NotNativeReason {
     /// one bound to a name with no type written.
     LambdaTypeNotWritten,
     PromptToolsRequireInterpreter,
-    UnsupportedMap,
+    /// A map native code does not hold; `why` names its type and the part
+    /// not held (`corvid_codegen_cl::native_map_refusal`).
+    UnsupportedMap { why: String },
     /// A `match` native code does not run; `why` names the arm and what
     /// in it is not run.
     UnsupportedMatch { why: String },
@@ -210,9 +216,9 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses a tagged-union or retry shape outside the current native subset - native AOT supports nullable-pointer `Option<T>`, wide scalar `Option<Int|Bool|Float>`, compositional native `Result<T, E>`, postfix `?`, and `try ... retry` over native `Result<T, E>` and `Option<T>` bodies; wider shapes still run in the interpreter"
             ),
-            Self::TableOperation { table } => write!(
+            Self::TableAggregate { table, stage, why } => write!(
                 f,
-                "program queries table `{table}` - native code reads and writes one row at a time (`get`, `insert`, `add`, `save`, `delete`), and a query runs on the interpreter for now (`corvid run --target interp`)"
+                "program asks table `{table}` for `{stage}`, which runs on the interpreter for now (`corvid run --target interp`): {why}"
             ),
             Self::TableNotNative { why } => write!(
                 f,
@@ -220,7 +226,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::CalcRefinement { slot, calc } => write!(
                 f,
-                "`{slot}` is refined by the calc `{calc}`, which native code does not run yet; it runs on the interpreter (`corvid run --target interp`)"
+                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built and on a route's or an action's input, not yet where a value is decoded elsewhere (`json.decode`, a tool's or a model's answer, a table's row, a job's argument). It runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,
@@ -263,7 +269,7 @@ impl std::fmt::Display for NotNativeReason {
             Self::BuiltinMethodNotNative { method } => {
                 write!(f, "program calls {method}, which native code does not run yet")
             }
-            Self::UnsupportedMap => f.write_str(corvid_codegen_cl::NATIVE_MAP_REQUIREMENTS),
+            Self::UnsupportedMap { why } => f.write_str(why),
             Self::ToolTypeNotNative { name } => write!(
                 f,
                 "tool `{name}` sends or reads a type with no native JSON form; the auto-dispatcher runs the interpreter tier"
@@ -386,10 +392,8 @@ impl NativeRefusal {
     /// not record which file an imported agent came from, so with imports
     /// only the agent is named.
     pub fn describe(&self, ir: &IrFile, source: &str) -> String {
-        let one_file = !ir.imports.iter().any(|import| !matches!(import.source, IrImportSource::Python));
         let line = self
-            .span
-            .filter(|span| one_file && span.start < span.end && span.start <= source.len())
+            .place_in(ir, source)
             .map(|span| source.as_bytes()[..span.start].iter().filter(|byte| **byte == b'\n').count() + 1);
         // An agent the compiler made (a lifted `match` arm) is not one
         // the author can look for.
@@ -409,6 +413,16 @@ impl NativeRefusal {
 struct RefusalPlace {
     span: std::cell::Cell<Option<corvid_ast::Span>>,
     agent: std::cell::RefCell<Option<String>>,
+}
+
+impl NativeRefusal {
+    /// Where the refusal is in `source`, for a program of one file whose
+    /// source it is: a program's IR does not record which file an imported
+    /// agent came from.
+    pub fn place_in(&self, ir: &IrFile, source: &str) -> Option<corvid_ast::Span> {
+        let one_file = !ir.imports.iter().any(|import| !matches!(import.source, IrImportSource::Python));
+        self.span.filter(|span| one_file && span.start < span.end && span.end <= source.len())
+    }
 }
 
 /// [`native_ability_with_tools`], with where the reason was found.
@@ -487,15 +501,11 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
 }
 
 fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_runner: bool) -> Result<(), NotNativeReason> {
-    // A rule a tier cannot run refuses the program for that tier.
-    for ty in &ir.types {
-        let fields = ty.fields.iter().map(|field| (ty.name.as_str(), field));
-        let payloads = ty.variants.iter().flat_map(|variant| variant.fields.iter().map(move |field| (variant.name.as_str(), field)));
-        for (owner, field) in fields.chain(payloads) {
-            if let Some(rule) = field.refinement.as_ref().and_then(corvid_ast::Refinement::calc) {
-                return Err(NotNativeReason::CalcRefinement { slot: format!("{owner}.{}", field.name), calc: rule.name.clone() });
-            }
-        }
+    // A rule a tier cannot run refuses the program for that tier: native
+    // code runs a calc rule where a value is built or assigned, and not yet
+    // on a value it decodes.
+    if let Some((slot, calc)) = crate::native_decoded_rules::decoded_calc_rule(ir) {
+        return Err(NotNativeReason::CalcRefinement { slot, calc });
     }
     // In a built server's route runner, a `Caller` is either a route
     // handler's `actor`, verified against the session store before the
@@ -576,9 +586,13 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         if !route_runner && agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
             return Err(NotNativeReason::CallerNotNative { agent: agent.name.clone() });
         }
-        if agent.params.iter().map(|p| &p.ty).chain(std::iter::once(&agent.return_ty))
-            .any(|ty| matches!(ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(ty)) {
-            return Err(NotNativeReason::UnsupportedMap);
+        if let Some(ty) = agent.params.iter().map(|p| &p.ty).chain(std::iter::once(&agent.return_ty))
+            .find(|ty| matches!(ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(ty)) {
+            // The map is in the agent's signature: say which agent, and
+            // point at it.
+            *place.agent.borrow_mut() = Some(agent.name.clone());
+            place.span.set(Some(agent.span));
+            return Err(NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| ir.type_name(ty)) });
         }
         // An agent may hand a prompt's stream to its caller (native streamed
         // prompts NS-6a); one that yields, or a stream of another kind, is
@@ -690,6 +704,12 @@ fn adversarial_stage_refusal(def_id: corvid_resolve::DefId, context: ScanContext
 
 /// Scan one expression, remembering the innermost one refused: the
 /// first to fail on the way back out is where the reason is.
+/// The refusal of a map native code does not hold, naming it as the
+/// program does.
+fn map_refused(ty: &Type, context: ScanContext<'_>) -> NotNativeReason {
+    NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| corvid_ir::type_name_among(context.types, ty)) }
+}
+
 fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
     let scanned = scan_expr_parts(expr, current_return_ty, context);
     if scanned.is_err() && context.place.span.get().is_none() {
@@ -710,7 +730,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         return scan_expr(key, current_return_ty, context);
     }
     if matches!(expr.ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(&expr.ty) {
-        return Err(NotNativeReason::UnsupportedMap);
+        return Err(map_refused(&expr.ty, context));
     }
     // Native code runs a stream of text or typed items that a prompt call opens and a
     // `for` loop reads, directly or through a local (native streamed
@@ -727,7 +747,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         IrExprKind::MapLiteral { keys, values } if corvid_codegen_cl::native_string_map(&expr.ty) => {
             keys.iter().chain(values).try_for_each(|item| scan_expr(item, current_return_ty, context))
         }
-        IrExprKind::MapLiteral { .. } => Err(NotNativeReason::UnsupportedMap),
+        IrExprKind::MapLiteral { .. } => Err(map_refused(&expr.ty, context)),
         // `supports_match` is the one list of subjects and patterns; an
         // `Option` or a `Result` must also be one native code lays out.
         IrExprKind::Match { scrutinee, arms }
@@ -803,7 +823,35 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             }
             Ok(())
         }
-        IrExprKind::TableQuery { table, .. } => Err(NotNativeReason::TableOperation { table: table.name.clone() }),
+        // A query's rows, read through the runtime with its condition as
+        // plain data; every table it reads, the inner query's too, under
+        // the same rule.
+        IrExprKind::TableQuery { table, filter, nearest, take, .. } => {
+            // A grouped stage answers a map in the database's order: its
+            // entries cross as `[key, value]` pairs, read in order whatever
+            // the key's type (`decode_query_answer`). A key native maps do
+            // not hold is refused by the map check below.
+            let refused = match nearest {
+                Some(_) => Some(("nearest".to_string(), "native code does not store an `Embedding` yet")),
+                None => None,
+            };
+            if let Some((stage, why)) = refused {
+                return Err(NotNativeReason::TableAggregate { table: table.name.clone(), stage, why });
+            }
+            let mut tables = vec![table];
+            if let Some(filter) = filter {
+                filter.for_each_subquery(&mut |inner| tables.push(&inner.table));
+            }
+            for table in tables {
+                if let Some(why) = corvid_ir::table_not_native(table, context.types) {
+                    return Err(NotNativeReason::TableNotNative { why });
+                }
+            }
+            for operand in corvid_ir::table_query_operands(filter, nearest, take) {
+                scan_expr(operand, current_return_ty, context)?;
+            }
+            Ok(())
+        }
         IrExprKind::BuiltinMethod {
             kind: corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast,
             receiver,
@@ -835,6 +883,16 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             if corvid_codegen_cl::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Program) && args.len() == 1 => {
             scan_expr(receiver, current_return_ty, context)?;
             scan_expr(&args[0], current_return_ty, context)
+        }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListContains, receiver, args }
+            if args.len() == 1 && corvid_codegen_cl::lowering::supports_list_contains(&receiver.ty, &args[0].ty, context.types) => {
+            scan_expr(receiver, current_return_ty, context)?;
+            scan_expr(&args[0], current_return_ty, context)
+        }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListSlice, receiver, args }
+            if args.len() == 2 && corvid_codegen_cl::native_list_slice(&receiver.ty) => {
+            scan_expr(receiver, current_return_ty, context)?;
+            args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListAppend, receiver, args }
             if args.len() == 1 && corvid_codegen_cl::native_list_append(&receiver.ty, &args[0].ty) => {
@@ -1034,7 +1092,13 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             if matches!(&target.ty, Type::Grounded(inner) if matches!(inner.as_ref(), Type::Map(_, _)))
                 && corvid_codegen_cl::grounded_map_read(expr).is_none()
             {
-                return Err(NotNativeReason::UnsupportedMap);
+                return Err(NotNativeReason::UnsupportedMap {
+                    why: format!(
+                        "a built program reads a grounded map only when it is a map it holds with `String` keys, read by a `String` key; this reads a `{}` by a `{}`",
+                        corvid_ir::type_name_among(context.types, &target.ty),
+                        corvid_ir::type_name_among(context.types, &index.ty)
+                    ),
+                });
             }
             scan_expr(target, current_return_ty, context)?;
             scan_expr(index, current_return_ty, context)

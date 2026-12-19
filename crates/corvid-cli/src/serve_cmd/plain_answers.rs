@@ -34,8 +34,6 @@ pub(super) fn bad_request(error: &str, detail: &str) -> Response {
         .into_response()
 }
 
-/// 400 for a JSON body that does not match the route's declared type.
-/// `path`, `expected` and `found` locate the problem for the client.
 /// Decode part of a request and hold it to the calc rules of its type
 /// (calc refinements): the one step, so no request value is decoded with
 /// its rules left unchecked. A decode error is `decode`'s own. A value a
@@ -51,10 +49,12 @@ pub(super) fn holding_rules<E>(
             return (StatusCode::BAD_REQUEST, Json(crate::action_calls::rule_refusal(error, &refused))).into_response();
         }
         // A rule that could not be run is the server's failure, not the caller's.
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(crate::action_calls::rule_refusal("rule_not_checked", &refused))).into_response()
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(crate::action_calls::rule_refusal(corvid_public_json::calc_rule_answers::RULE_NOT_CHECKED, &refused))).into_response()
     })
 }
 
+/// 400 for a JSON body that does not match the route's declared type.
+/// `path`, `expected` and `found` locate the problem for the client.
 pub(super) fn invalid_body(error: &JsonDecodeError) -> Response {
     (StatusCode::BAD_REQUEST, Json(corvid_public_json::action_input_refusals::invalid_body(error))).into_response()
 }

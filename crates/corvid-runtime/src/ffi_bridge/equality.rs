@@ -178,3 +178,22 @@ pub unsafe extern "C" fn corvid_structural_eq(layout: *const u32, left: u64, rig
     }
     1
 }
+
+/// `list.contains(value)`: whether an element of `list` equals `value`, each
+/// compared as `==` compares two values of the element's type (`layout`).
+///
+/// # Safety
+/// `list` must be a live native list whose elements match `layout`, and
+/// `value` a live native value of that type, as a list slot holds it.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_list_contains(layout: *const u32, list: u64, value: u64) -> u8 {
+    let length = unsafe { *(list as *const i64) }.max(0) as usize;
+    let slots = unsafe { corvid_list_slots(list) };
+    for index in 0..length {
+        let element = unsafe { read_slot(layout, slots.add(index)) };
+        if unsafe { corvid_structural_eq(layout, element, value) } != 0 {
+            return 1;
+        }
+    }
+    0
+}

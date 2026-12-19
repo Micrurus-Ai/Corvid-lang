@@ -181,8 +181,7 @@ The outer agent's `@budget` must cover the inner agent's worst case.
 
 ## Loop bounds
 
-Agent loops iterate with `for … in` today (`while` lands with slice
-45k):
+Use `for … in` to visit each item in a list.
 
 ```corvid
 agent drain(work_items: List<Int>) -> Int:

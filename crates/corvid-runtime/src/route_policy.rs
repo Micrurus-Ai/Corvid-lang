@@ -63,7 +63,10 @@ pub struct PolicyRefusal {
 
 impl PolicyRefusal {
     pub const UNAUTHENTICATED: Self = Self { status: 401, message: "authentication required" };
-    const CSRF_FAILED: Self = Self { status: 403, message: "csrf validation failed" };
+    /// A signed-in request that changes something came without the
+    /// session's CSRF token, or with another session's. A person's browser
+    /// is told to reload the page (`browser_answers`).
+    pub const CSRF_FAILED: Self = Self { status: 403, message: "csrf validation failed" };
     const AUTHORIZATION_FAILED: Self = Self { status: 403, message: "authorization failed" };
     pub const INSUFFICIENT_AUTHORITY: Self = Self { status: 403, message: "insufficient authority" };
     const GRANT_REFUSED: Self = Self { status: 401, message: "the grant is unknown, expired or revoked" };
@@ -168,7 +171,7 @@ pub fn verify_session(
     at: u64,
 ) -> Result<AuthActor, PolicyRefusal> {
     let deny_401 = || {
-        let _ = auth.record_authorization_decision(route_path, None, None, summary, false, trace);
+        auth.record_authorization_decision_or_say_why(route_path, None, None, summary, false, trace);
         PolicyRefusal::UNAUTHENTICATED
     };
     let Some(token) = credentials.session else { return Err(deny_401()) };
@@ -179,7 +182,7 @@ pub fn verify_session(
     if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
         && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
     {
-        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, false, trace);
+        auth.record_authorization_decision_or_say_why(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, false, trace);
         return Err(PolicyRefusal::CSRF_FAILED);
     }
     Ok(actor)
@@ -230,7 +233,7 @@ pub fn optional_session(
     if CsrfRequestMethod::classify(method) == CsrfRequestMethod::StateChanging
         && verify_csrf_double_submit(CsrfRequestMethod::StateChanging, credentials.csrf_header, credentials.csrf_cookie, csrf_secret).is_err()
     {
-        let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), &summary, false, trace);
+        auth.record_authorization_decision_or_say_why(route_path, Some(&actor.id), Some(&actor.tenant_id), &summary, false, trace);
         return Err(PolicyRefusal::CSRF_FAILED);
     }
     authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace).map(Some)
@@ -277,12 +280,43 @@ pub fn authorize_actor(
     let roles = auth.actor_roles(&actor.id).map_err(|_| PolicyRefusal::AUTHORIZATION_FAILED)?;
     let requirement = RoutePolicyRequirement { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
     let allowed = !matches!(authorize_route(&roles, role_permissions, &requirement), RouteAuthzOutcome::Denied(_));
-    let _ = auth.record_authorization_decision(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, allowed, trace);
+    auth.record_authorization_decision_or_say_why(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, allowed, trace);
     if !allowed {
         return Err(PolicyRefusal::INSUFFICIENT_AUTHORITY);
     }
     let permissions = effective_permissions_for(&roles, role_permissions);
     Ok(AuthorizedCaller { actor, roles, permissions })
+}
+
+/// Why a stored person may not make a call again.
+#[derive(Debug)]
+pub enum StoredActorRefusal {
+    /// They no longer exist, or no longer in the tenant the call was made in.
+    Gone,
+    /// They exist, without the authority the call requires now.
+    Refused(PolicyRefusal),
+}
+
+/// The person `actor_id` who made a call earlier, with their authority over
+/// `policy` read afresh: they must still exist in `tenant_id`, and their
+/// roles and permissions must still satisfy it, by the same step a session
+/// takes. A durable run and an approved request each ask this before they
+/// run for them, under every server.
+pub fn authorize_stored_actor(
+    auth: &SessionAuthRuntime,
+    role_permissions: &HashMap<String, Vec<String>>,
+    actor_id: &str,
+    tenant_id: &str,
+    policy: &IrRoutePolicy,
+    route_path: &str,
+    trace: &str,
+) -> Result<AuthorizedCaller, StoredActorRefusal> {
+    let actor = match auth.get_actor(actor_id) {
+        Ok(Some(actor)) if actor.tenant_id == tenant_id => actor,
+        _ => return Err(StoredActorRefusal::Gone),
+    };
+    let summary = requirement_summary(policy);
+    authorize_actor(auth, role_permissions, actor, policy, route_path, &summary, trace).map_err(StoredActorRefusal::Refused)
 }
 
 #[cfg(test)]

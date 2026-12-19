@@ -72,6 +72,21 @@ pub fn whole_answer_json(return_ty: &Type, json: Value) -> Result<Value, String>
     }
 }
 
+/// A prompt's whole answer written as [`whole_answer_json`] reads it: a
+/// prompt that streams items gets its list back in `{"items": [...]}`, any
+/// other answer is written as it is. What a recorded answer is stored as,
+/// so a replay reads it back through the one rule.
+pub fn into_whole_answer_json(return_ty: &Type, json: Value) -> Value {
+    match streamed_item(return_ty) {
+        Some(_) => {
+            let mut map = serde_json::Map::new();
+            map.insert(STREAM_ITEMS_KEY.to_string(), json);
+            Value::Object(map)
+        }
+        None => json,
+    }
+}
+
 /// The list inside a typed stream's whole answer, `{"items": [...]}`.
 /// Native code, which knows from the compiler that the prompt streams
 /// items, asks this directly.
@@ -450,6 +465,7 @@ mod tests {
                     name: "should_refund".into(),
                     ty: Type::Bool,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },
@@ -457,6 +473,7 @@ mod tests {
                     name: "reason".into(),
                     ty: Type::String,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },
@@ -494,6 +511,7 @@ mod tests {
                 name: "id".into(),
                 ty: Type::String,
                 refinement: None,
+                label: None,
                 json_key: None,
                 span: Span::new(0, 0),
             }],
@@ -507,6 +525,7 @@ mod tests {
                 name: "order".into(),
                 ty: Type::Struct(inner_id),
                 refinement: None,
+                label: None,
                 json_key: None,
                 span: Span::new(0, 0),
             }],
@@ -547,7 +566,7 @@ mod tests {
                 corvid_ir::IrEnumVariant { name: "Low".into(), fields: Vec::new(), span: Span::new(0, 0) },
                 corvid_ir::IrEnumVariant {
                     name: "High".into(),
-                    fields: vec![IrField { name: "reason".into(), ty: Type::String, refinement: None, json_key: None, span: Span::new(0, 0) }],
+                    fields: vec![IrField { name: "reason".into(), ty: Type::String, refinement: None, label: None, json_key: None, span: Span::new(0, 0) }],
                     span: Span::new(0, 0),
                 },
             ],
@@ -558,15 +577,16 @@ mod tests {
             name: "Verdict".into(),
             variants: Vec::new(),
             fields: vec![
-                IrField { name: "summary".into(), ty: Type::String, refinement: None, json_key: None, span: Span::new(0, 0) },
+                IrField { name: "summary".into(), ty: Type::String, refinement: None, label: None, json_key: None, span: Span::new(0, 0) },
                 IrField {
                     name: "assignee".into(),
                     ty: Type::Option(Box::new(Type::String)),
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },
-                IrField { name: "severity".into(), ty: Type::Struct(sum_id), refinement: None, json_key: None, span: Span::new(0, 0) },
+                IrField { name: "severity".into(), ty: Type::Struct(sum_id), refinement: None, label: None, json_key: None, span: Span::new(0, 0) },
             ],
             span: Span::new(0, 0),
         }));
@@ -603,6 +623,7 @@ mod tests {
                     name: "title".into(),
                     ty: Type::String,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },
@@ -610,6 +631,7 @@ mod tests {
                     name: "ready".into(),
                     ty: Type::Bool,
                     refinement: None,
+                    label: None,
                     json_key: None,
                     span: Span::new(0, 0),
                 },

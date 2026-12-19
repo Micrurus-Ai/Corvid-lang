@@ -34,6 +34,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub grounded_value_confidence: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
+    /// `corvid_list_contains(element_layout, list, value) -> Bool`.
+    pub list_contains: FuncId,
     pub equality_layouts: std::cell::RefCell<HashMap<Type, cranelift_module::DataId>>,
     /// One embedded decode plan per `from_json` target type: the plan text,
     /// its length, and the typeinfo table the plan indexes.
@@ -45,6 +47,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub list_snapshot: FuncId,
     /// `corvid_list_concat(left, right, typeinfo)`: `left + right` on lists.
     pub list_concat: FuncId,
+    /// `corvid_list_slice(list, start, end, typeinfo)`: `list.slice(start, end)`,
+    /// with the interpreter's clamped bounds.
+    pub list_slice: FuncId,
     pub list_new: FuncId,
     pub list_bounds_error: FuncId,
     pub list_append: FuncId,
@@ -107,6 +112,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub route_answered: FuncId,
     pub action_input: FuncId,
     pub action_begin: FuncId,
+    /// Keeps one argument of a request that can wait for approval.
+    pub route_hold_argument: FuncId,
     pub action_answered: FuncId,
     /// Each streaming agent's entry, which its stream runs: takes the call's
     /// arguments from a buffer and runs the body.
@@ -376,6 +383,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Set while an agent's body is lowered, so its returns leave its frame;
     /// other functions lowered with the same helpers have none.
     pub in_agent_body: std::cell::Cell<bool>,
+    /// A calc rule run in native code (`rule_rounds`): the runtime's
+    /// budget for it, its refusal, and how the function being lowered
+    /// counts rounds.
+    pub rules: RuleFuncs,
     /// When true (library targets: cdylib/staticlib), a tool call is
     /// dispatched through the runtime registry
     /// (`corvid_invoke_tool_<type>`) so the binary links without the
@@ -455,6 +466,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub table_add: FuncId,
     pub table_save: FuncId,
     pub table_delete: FuncId,
+    /// `corvid_table_query(table, query, args, arg_count, plan, plan_len,
+    /// typeinfos, payload) -> tag`: a query's rows, `query` the
+    /// `DeclaredQuery` the compiler wrote.
+    pub table_query: FuncId,
     /// `corvid_atomic_begin(database)`, `corvid_atomic_commit()` and
     /// `corvid_atomic_rollback()`: an `atomic:` block's transaction, which
     /// the runtime holds for the table calls the block makes.
@@ -468,10 +483,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// the declaration `corvid_register_tables` installs and each table's
     /// number in a call.
     pub tables: crate::native_tables::NativeTables,
-    /// Whether this build runs table operations: a built program and a
-    /// built server's route runner do (the server checks its tables before
-    /// it listens). A library and a job runner refuse them by name until
-    /// each has what the interpreter gives it (a library's held failure).
+    /// Whether this build runs table operations: every target that
+    /// registers its tables before its runtime starts. A built program, a
+    /// built server's route runner (which checks its tables before it
+    /// listens) and a job runner do in `main`; a library does in
+    /// `corvid_library_declare`, and a failing operation reaches its host
+    /// as the call's status.
     pub tables_run_here: bool,
     /// Tool declarations, keyed by `DefId`. The codegen
     /// needs to know the declared signature (param types, return type)
@@ -533,4 +550,35 @@ impl RuntimeFuncs {
         self.literal_counter.set(n + 1);
         n
     }
+}
+
+/// The runtime's side of a calc rule run in native code, and what the
+/// lowering knows about the program's rules
+/// (`docs/proposals/calc-refinements.md`, "Native code, in detail").
+pub struct RuleFuncs {
+    /// `corvid_rule_begin(slot, rule)` and `corvid_rule_end()`, around a
+    /// rule's run.
+    pub begin: FuncId,
+    pub end: FuncId,
+    /// `corvid_rule_step()`: one round.
+    pub round: FuncId,
+    /// `corvid_rule_call_enter()` and `corvid_rule_call_leave()`, around a
+    /// call to a calc.
+    pub call_enter: FuncId,
+    pub call_leave: FuncId,
+    /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after)`.
+    pub refused: FuncId,
+    /// `corvid_register_rules(table, count)`: the program's rule entries.
+    pub register: FuncId,
+    /// The table of `(definition, entry)` pairs and its length, when the
+    /// program has a rule (`rule_entries`).
+    pub entries: Option<(cranelift_module::DataId, i64)>,
+    /// `CORVID_ACTIVE_RULES`: nonzero while any rule runs.
+    pub active: cranelift_module::DataId,
+    /// Every function a rule can reach.
+    pub reached: std::collections::HashSet<DefId>,
+    /// Each rule's calc, compiled, by its definition.
+    pub functions: HashMap<DefId, FuncId>,
+    /// How the function being lowered counts a rule's rounds.
+    pub counting: std::cell::Cell<crate::rule_rounds::Counting>,
 }

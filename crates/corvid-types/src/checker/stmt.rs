@@ -15,9 +15,21 @@ use corvid_resolve::Binding;
 
 impl<'a> Checker<'a> {
     pub(super) fn check_block(&mut self, b: &Block) {
+        let single = self.single_writes(b);
+        self.check_statements(b, Some(&single));
+    }
+
+    pub(super) fn check_nested_block(&mut self, b: &Block) {
+        self.check_statements(b, None);
+    }
+
+    fn check_statements(&mut self, b: &Block, single: Option<&std::collections::HashSet<corvid_resolve::LocalId>>) {
         // Save approval-stack depth so approvals don't leak out of this block.
         let saved_depth = self.approvals.len();
         for stmt in &b.stmts {
+            if let Some(single) = single {
+                self.record_constant(stmt, single);
+            }
             self.check_stmt(stmt);
         }
         self.approvals.truncate(saved_depth);
@@ -157,14 +169,14 @@ impl<'a> Checker<'a> {
 
                 self.effect_frontier = entry_frontier;
                 self.weak_refresh = entry_weak_refresh.clone();
-                self.check_block(then_block);
+                self.check_nested_block(then_block);
                 let then_frontier = self.effect_frontier;
                 let then_refresh = self.weak_refresh.clone();
 
                 let (else_frontier, else_refresh) = if let Some(b) = else_block {
                     self.effect_frontier = entry_frontier;
                     self.weak_refresh = entry_weak_refresh.clone();
-                    self.check_block(b);
+                    self.check_nested_block(b);
                     (self.effect_frontier, self.weak_refresh.clone())
                 } else {
                     (entry_frontier, entry_weak_refresh.clone())
@@ -268,7 +280,7 @@ impl<'a> Checker<'a> {
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
                 self.loop_depth += 1;
-                self.check_block(body);
+                self.check_nested_block(body);
                 self.loop_depth -= 1;
                 // The influence of anything in the body ends with the loop,
                 // unless the body can `return`: a `break` or `continue`
@@ -373,7 +385,7 @@ impl<'a> Checker<'a> {
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
                 self.loop_depth += 1;
-                self.check_block(body);
+                self.check_nested_block(body);
                 self.loop_depth -= 1;
                 // As for `for`: only a `return` in the body reaches past
                 // the loop.
@@ -512,28 +524,15 @@ impl<'a> Checker<'a> {
     /// cannot be assigned through, if anything. Valid roots are local
     /// variables (params, loop vars, and bindings).
     fn assign_target_root_problem(&self, target: &Expr) -> Option<String> {
-        let mut root = target;
-        loop {
-            match root {
-                Expr::FieldAccess { target, .. } | Expr::Index { target, .. } => {
-                    root = target;
-                }
-                Expr::Ident { name, .. } => {
-                    return match self.bindings.get(&name.span) {
-                        Some(Binding::Local(_)) => None,
-                        _ => Some(format!(
-                            "the path's root `{}` must be a local variable                              (a binding, parameter, or loop variable)",
-                            name.name
-                        )),
-                    };
-                }
-                _other => {
-                    return Some(
-                        "the path's root must be a local variable, not a call                          or literal expression"
-                            .to_string(),
-                    );
-                }
-            }
+        match assignment_root(target) {
+            Expr::Ident { name, .. } => match self.bindings.get(&name.span) {
+                Some(Binding::Local(_)) => None,
+                _ => Some(format!(
+                    "the path's root `{}` must be a local variable                              (a binding, parameter, or loop variable)",
+                    name.name
+                )),
+            },
+            _ => Some("the path's root must be a local variable, not a call                          or literal expression".to_string()),
         }
     }
 
@@ -601,4 +600,12 @@ fn block_can_leave(block: &Block, loop_exits: bool) -> bool {
         &mut |_| {},
     );
     leaves
+}
+
+/// An assignment through a field or an index writes the enclosing local.
+pub(super) fn assignment_root(mut target: &Expr) -> &Expr {
+    while let Expr::FieldAccess { target: inner, .. } | Expr::Index { target: inner, .. } = target {
+        target = inner;
+    }
+    target
 }

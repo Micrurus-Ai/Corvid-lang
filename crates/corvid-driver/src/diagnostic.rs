@@ -59,7 +59,7 @@ impl From<LexError> for Diagnostic {
             origin: None,
             span: e.span,
             message: e.kind.to_string(),
-            hint: None,
+            hint: e.kind.hint(),
             code: e.kind.code(),
         }
     }
@@ -71,7 +71,7 @@ impl From<ParseError> for Diagnostic {
             origin: None,
             span: e.span,
             message: e.kind.to_string(),
-            hint: None,
+            hint: e.kind.hint(),
             code: e.kind.code(),
         }
     }

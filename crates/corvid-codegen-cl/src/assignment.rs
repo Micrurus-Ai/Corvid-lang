@@ -60,6 +60,16 @@ pub fn native_indexed_assignment(
 }
 
 /// Element layouts supported by the native list append operation.
+/// Whether native code runs `list.slice(start, end)` on this list: every
+/// list whose element has a native slot, the same rule `append` keeps,
+/// because the new list holds the same kind of slot.
+pub fn native_list_slice(receiver: &corvid_types::Type) -> bool {
+    match receiver {
+        corvid_types::Type::List(element) => native_list_append(receiver, element),
+        _ => false,
+    }
+}
+
 pub fn native_list_append(receiver: &corvid_types::Type, item: &corvid_types::Type) -> bool {
     use corvid_types::Type;
     let Type::List(element) = receiver else {

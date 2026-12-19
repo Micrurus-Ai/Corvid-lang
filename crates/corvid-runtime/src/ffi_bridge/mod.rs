@@ -49,6 +49,7 @@ mod number_text;
 pub(crate) mod outage;
 mod durable_job;
 mod job_runner_exports;
+mod start_tables;
 // A streaming agent's body runs as a coroutine, which needs corosensei.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 mod generator_stream;
@@ -76,6 +77,11 @@ mod generator_stream {
 mod route_runner_exports;
 mod action_caller_exports;
 mod action_endpoint_exports;
+mod approval_wait_exports;
+mod approval_endpoint_exports;
+pub use approval_endpoint_exports::APPROVALS_ENV;
+pub mod held_run_exports;
+pub use approval_wait_exports::corvid_route_hold_argument;
 mod browser_answer_exports;
 mod form_exports;
 pub use action_endpoint_exports::{ACTIVITY_LINE, RETURNED_ERROR_LINE};
@@ -115,6 +121,10 @@ mod prompt_exports;
 mod prompt_stream_object;
 mod state;
 mod refinement_hold;
+pub mod rule_budget;
+mod rule_refusal;
+mod rule_entries;
+mod decoded_rules;
 mod strings;
 mod table_exports;
 mod atomic_exports;

@@ -564,7 +564,9 @@ fn retries_recover_committed_migrations_after_snapshot_write_failure() {
     assert_eq!(table_count("second"), 0);
     assert_eq!(table_count("first"), 1);
     std::fs::remove_dir(&mirror).unwrap();
-    assert!(ok("down").contains("recovered_rollback"));
+    let recovered = ok("down");
+    assert!(recovered.starts_with("saved the history of the previous rollback on "));
+    assert!(recovered.contains("recovered_rollback"));
     let snapshot: serde_json::Value = serde_json::from_slice(&std::fs::read(&mirror).unwrap()).unwrap();
     assert_eq!(snapshot["migrations"].as_array().unwrap().len(), 1);
     assert_eq!(snapshot["migrations"][0]["name"], "001.sql");

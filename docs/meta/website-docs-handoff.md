@@ -187,8 +187,9 @@ deliverables:
      JetBrains Mono for code, the ink/paper/red/green palette
      in `index.html`'s CSS).
 
-3. **Deploy hook** that rebuilds the docs site when either repo
-   pushes to `main`.
+3. **Deploy hook** that rebuilds the docs site when a Corvid release is
+   published, from that release's tag (decided 2026-12-18: the site's
+   docs never come from `main`; see `docs/release-policy.md`).
 
 ---
 
@@ -434,7 +435,7 @@ The slice is done when:
       and `docs/help/glossary.md`).
 - [ ] Mobile breakpoints are usable (hamburger nav at <768px).
 - [ ] Build pipeline runs in <2 minutes on a clean checkout.
-- [ ] A push to `main` on either repo rebuilds and redeploys.
+- [ ] A published Corvid release, or a push to the website's `main`, rebuilds and redeploys, always from the latest release tag.
 - [ ] The landing page at `/` is unchanged in behavior.
 
 ---

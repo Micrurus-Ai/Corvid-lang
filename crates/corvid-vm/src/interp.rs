@@ -120,6 +120,15 @@ enum ExprFlow {
 /// interpreter's own stack is never what stops a recursive calc.
 pub(super) const BUDGETED_CALL_DEPTH: u32 = 200;
 
+/// What a step budget counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BudgetUnit {
+    /// One step per expression evaluated.
+    Expressions,
+    /// One step per function body entered and per pass of a loop.
+    Rounds,
+}
+
 impl ExprFlow {
     fn into_value(self) -> Result<Value, Value> {
         match self {
@@ -189,6 +198,11 @@ struct Interpreter<'ir> {
     /// constant expression, so a calc that loops stops the evaluation
     /// and never the compiler (`constant_eval`).
     step_budget: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// What one step of [`Self::step_budget`] is: an expression, for the
+    /// compiler's evaluation of a constant, or a round, for a calc rule
+    /// (one function body entered, or one pass of a loop), which native
+    /// code counts the same way (`ffi_bridge::rule_budget`).
+    budget_unit: BudgetUnit,
     /// How many calls deep this interpreter is, counted only under a
     /// step budget. Each call nests the host's own stack, so a calc that
     /// recurses a hundred thousand deep would overflow it long before a
@@ -277,6 +291,7 @@ impl<'ir> Interpreter<'ir> {
             mock_tools: HashMap::new(),
             breaker_state: Arc::new(std::sync::Mutex::new(HashMap::new())),
             step_budget: None,
+            budget_unit: BudgetUnit::Expressions,
             call_depth: 0,
             waiting_on: Arc::new(std::sync::Mutex::new(None)),
             runtime,
@@ -373,6 +388,7 @@ impl<'ir> Interpreter<'ir> {
         let mut sub = Interpreter::new(self.ir, self.runtime);
         sub.mock_tools = self.mock_tools.clone();
         sub.step_budget = self.step_budget.clone();
+        sub.budget_unit = self.budget_unit;
         sub.bind_ir_params(name, &mock.params, args, span)?;
         // A mock for a streaming prompt or tool yields its items, so its
         // body runs as a stream's producer, as a streaming agent's does,
@@ -561,6 +577,7 @@ impl<'ir> Interpreter<'ir> {
         })?;
         let mut sub = Interpreter::new(self.ir, self.runtime);
         sub.step_budget = self.step_budget.clone();
+        sub.budget_unit = self.budget_unit;
         sub.bind_ir_params(callee_name, &tool.params, arg_values, span)?;
         match sub.eval_expr(mock_expr).await?.into_value() {
             Ok(value) => {
@@ -782,6 +799,27 @@ impl<'ir> Interpreter<'ir> {
             .is_some_and(|s| s.should_yield_on_boundary())
     }
 
+    /// Spend one step of the step budget, if there is one, or stop with
+    /// [`InterpErrorKind::StepLimit`] when none is left.
+    fn spend_step(&self, span: Span) -> Result<(), InterpError> {
+        if let Some(budget) = &self.step_budget {
+            use std::sync::atomic::Ordering;
+            if budget.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1)).is_err() {
+                return Err(InterpError::new(InterpErrorKind::StepLimit, span));
+            }
+        }
+        Ok(())
+    }
+
+    /// Spend one round, where the budget counts rounds: a function body
+    /// entered or a pass of a loop.
+    pub(super) fn spend_round(&self, span: Span) -> Result<(), InterpError> {
+        if self.budget_unit == BudgetUnit::Rounds {
+            self.spend_step(span)?;
+        }
+        Ok(())
+    }
+
     // NOTE: `expr` is NOT tied to the `'ir` file lifetime — closure
     // bodies (slice 45j) live inside `Value::Closure` cells and are
     // evaluated through this same entry point.
@@ -791,12 +829,9 @@ impl<'ir> Interpreter<'ir> {
     ) -> futures::future::BoxFuture<'a, Result<ExprFlow, InterpError>> {
         // An evaluation with a step budget spends one step here, and stops
         // when none is left. A run of a program has no budget.
-        if let Some(budget) = &self.step_budget {
-            use std::sync::atomic::Ordering;
-            let left = budget.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1));
-            if left.is_err() {
-                let span = expr.span;
-                return Box::pin(async move { Err(InterpError::new(InterpErrorKind::StepLimit, span)) });
+        if self.budget_unit == BudgetUnit::Expressions {
+            if let Err(error) = self.spend_step(expr.span) {
+                return Box::pin(async move { Err(error) });
             }
         }
         // Poll only the selected expression's future at each recursion level.
@@ -1036,8 +1071,11 @@ impl<'ir> Interpreter<'ir> {
                         out.push((fname.clone(), v));
                     }
                 }
+                // A field read from the spread already holds its refinement,
+                // so only the fields the source names are checked, in the
+                // order the record holds them, as native code checks them.
                 if let Some(record) = self.types_by_id.get(def_id).copied() {
-                    for (name, value) in &out {
+                    for (name, value) in out.iter().filter(|(name, _)| fields.iter().any(|(named, _)| named == name)) {
                         if let Some(field) = record.fields.iter().find(|f| f.name == *name) {
                             self.hold_field(type_name, field, value, expr.span).await?;
                         }
@@ -1090,7 +1128,7 @@ impl<'ir> Interpreter<'ir> {
                     span: expr.span,
                 };
                 let params = f.params.iter().map(|p| (p.local_id, p.name.clone())).collect();
-                Ok(ExprFlow::Value(Value::Closure(ClosureValue::new(params, call, Vec::new()))))
+                Ok(ExprFlow::Value(Value::Closure(ClosureValue::forwarding(params, call))))
             },
             IrExprKind::Decl { .. } => Err(InterpError::new(
                 InterpErrorKind::NotImplemented(
@@ -1694,7 +1732,7 @@ impl<'ir> Interpreter<'ir> {
                     }
                 }
                 match aggregate {
-                    Some(aggregate) => self.eval_table_aggregate(table, filter.as_ref(), aggregate, operands, expr.span).await,
+                    Some(aggregate) => self.eval_table_aggregate(table, filter.as_ref(), aggregate, operands, &expr.ty, expr.span).await,
                     None => {
                         let ranked_by = nearest.as_ref().map(|nearest| nearest.column.as_str());
                         self.eval_table_query(table, filter.as_ref(), order.as_deref(), *descending, ranked_by, operands, expr.span).await
@@ -1892,6 +1930,12 @@ impl<'ir> Interpreter<'ir> {
                 )),
                 span,
             ));
+        }
+        // A lambda's body is a round, as a lifted lambda's is in native
+        // code. A named function used as a value is counted once, when
+        // the function's own body is entered.
+        if !closure.forwards() {
+            self.spend_round(span)?;
         }
         let mut call_env = Env::new();
         for (lid, v) in closure.env_cloned() {
@@ -2603,6 +2647,7 @@ impl<'ir> Interpreter<'ir> {
                 sub.mock_tools = self.mock_tools.clone();
                 sub.breaker_state = Arc::clone(&self.breaker_state);
                 sub.step_budget = self.step_budget.clone();
+                sub.budget_unit = self.budget_unit;
                 if sub.step_budget.is_some() {
                     sub.call_depth = self.call_depth + 1;
                     if sub.call_depth > BUDGETED_CALL_DEPTH {
@@ -2683,6 +2728,7 @@ impl<'ir> Interpreter<'ir> {
                 let mut sub = Interpreter::new(self.ir, self.runtime);
                 sub.mock_tools = self.mock_tools.clone();
                 sub.step_budget = self.step_budget.clone();
+                sub.budget_unit = self.budget_unit;
                 sub.waiting_on = Arc::clone(&self.waiting_on);
                 sub.test_fallbacks = self.test_fallbacks.as_ref().map(|_| Box::default());
                 sub.bind_ir_params(callee_name, &fixture.params, arg_values, span)?;

@@ -256,7 +256,7 @@ Run `python scripts/benchmark_text_stream.py PATH_TO_CORVID --output stream.json
 ## What's slow, what's fast
 
 Corvid's optimization target is the AI-orchestration surface, not raw
-throughput. Honest numbers (Phase 17 baselines):
+throughput. Honest numbers:
 
 - **Orchestration overhead** (no model call): ~25–36× slower than
   Python LangChain on equivalent code paths. ~1.7–2.6× slower than

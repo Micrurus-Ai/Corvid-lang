@@ -1,6 +1,6 @@
 # Backend basics
 
-Phase 36 ships the backend server tier. `corvid build
+This guide covers the backend server tier. `corvid build
 --target=server` renders a production-shape axum 0.7 binary from
 a Corvid `server` declaration. The source-level surface is the
 shipped subset of `server { ... route ... }` shape that the
@@ -125,7 +125,7 @@ Notes on the shape:
   `None` and the program offers sign-in again; a provider that cannot be
   reached keeps them for the next read. A replay never contacts the
   provider. The contract marks the provider `kept_token_refreshed`.
-  **Narrowed for now:** native code refuses `by.token` by name (C4).
+  Native builds refuse `by.token`. Run the route with `corvid serve`.
 - A provider's webhook is a verified route:
   `route POST "/webhooks/stripe" body PaymentEvent verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json Nothing:`.
   `corvid serve` checks the signature over the exact bytes that arrived
@@ -266,6 +266,6 @@ the shape before running `corvid build` themselves.
 |---|---|---|---|
 | Dangerous route handler requires approve | `approval.dangerous_call_requires_token` | Static | `crates/corvid-types/src/checker/` |
 | Effect row propagates through route body | `effect_row.body_completeness` | Static | `crates/corvid-types/src/effects.rs` |
-| Cross-tenant value refused at compile time | `tenant.cross_tenant_compile_error` | OutOfScope | gated on `35V2-P39-I-post-v1.0-auth-syntax-sugar` |
-| Routes carry signed claim manifest | `claim.audit_runnable_artifacts` (43V) | RuntimeChecked | `crates/corvid-cli/src/claim_cmd.rs` |
+| Cross-tenant value refused at compile time | `tenant.cross_tenant_compile_error` | OutOfScope | not built yet |
+| Routes carry signed claim manifest | `claim.audit_runnable_artifacts` | RuntimeChecked | `crates/corvid-cli/src/claim_cmd.rs` |
 | Lineage IDs per request | `observability.lineage_completeness` | RuntimeChecked | `crates/corvid-runtime/src/lineage.rs` |

@@ -1,0 +1,108 @@
+//! This server, as the runtime's approval answers need it
+//! (`corvid_runtime::approval_decisions`): a held request runs in the
+//! interpreter, under the served runtime with only its approver swapped.
+
+use std::sync::Arc;
+
+use corvid_driver::run_ir_with_runtime;
+
+use super::approval_endpoints::held_entry_point;
+use super::caller::authorize_stored_actor;
+use super::public_failure::{log_failure, public_failure};
+use super::reply::{approved_answer, reply_encoding};
+use super::{activity_log, begun_decision, granted_approval, held_requests, ServeState};
+
+/// This server, as the runtime's decisions need it: the held request runs
+/// in the interpreter, under the served runtime with only its approver
+/// swapped.
+pub(super) struct Serving<'a>(pub(super) &'a ServeState);
+
+impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
+    type Held = held_requests::HeldRequest;
+    type Decision = begun_decision::BegunDecision;
+
+    fn queue(&self) -> &corvid_runtime::approval_queue::ApprovalQueueRuntime {
+        &self.0.approval_queue
+    }
+
+    fn results(&self) -> &corvid_runtime::approved_results::ApprovedResults {
+        &self.0.approved_results
+    }
+
+    fn begin(&self, id: &str, tenant_id: &str) -> Result<Self::Decision, corvid_runtime::approval_decision::CannotBegin> {
+        begun_decision::begin(self.0, id, tenant_id)
+    }
+
+    fn held(&self, id: &str) -> Option<Result<Self::Held, held_requests::CannotRestore>> {
+        self.0.held_requests.get(id, &self.0.ir.agents, &self.0.ir.types)
+    }
+
+    fn handler_of<'h>(&self, held: &'h Self::Held) -> &'h str {
+        &held.agent
+    }
+
+    fn drop_held(&self, id: &str) {
+        self.0.held_requests.remove(id);
+    }
+
+    fn held_failed(&self, id: &str, detail: &str) {
+        self.0.held_requests.set_error(id, detail);
+    }
+
+    fn last_held_error(&self, id: &str) -> Option<String> {
+        self.0.held_requests.last_error(id)
+    }
+
+    fn may_still_ask(&self, handler: &str, record: &corvid_runtime::approval_queue::ApprovalQueueRecord) -> bool {
+        // Their roles are read fresh and the decision audited, as a durable
+        // run checks its person before every run.
+        match held_entry_point(self.0, handler) {
+            Some((policy, path)) if policy.requires_auth() => {
+                authorize_stored_actor(self.0, &record.requester_actor_id, &record.tenant_id, &policy, &path).is_ok()
+            }
+            _ => true,
+        }
+    }
+
+    async fn run(&self, held: Self::Held, approver: Arc<granted_approval::GrantedApprover>) -> corvid_runtime::approval_decisions::Ran {
+        use corvid_runtime::approval_decisions::Ran;
+        // The served runtime with only its approver swapped, as each request
+        // gets one: the connector mode, connector calls, model wiring, caller
+        // tokens, tools and policies are all the ones serve started with. A
+        // fresh runtime here dropped the connector mode and the model wiring,
+        // so an approved request that reached a connector or a model failed.
+        let bypass_runtime = self.0.runtime.with_approver(approver);
+        let reply = reply_encoding(self.0, &held.agent);
+        match run_ir_with_runtime(&self.0.ir, Some(&held.agent), held.args, &bypass_runtime).await {
+            Ok(value) => Ran::Answered {
+                returned_error: matches!(value, corvid_vm::Value::ResultErr(_)),
+                encoded: reply.encode(&value, &reply.ty),
+            },
+            // The answer and the `last_handler_error` a reviewer reads carry
+            // the public sentence, never the error's own text, which may
+            // hold a URL or a path; the log has it all.
+            Err(err) => {
+                let failure = public_failure(&err);
+                log_failure("approved execution", &failure, &err.user_facing_detail());
+                Ran::Failed { detail: failure.detail }
+            }
+        }
+    }
+
+    fn decided_answer(&self, handler: &str, status: &str, detail: Option<String>, result: serde_json::Value) -> serde_json::Value {
+        approved_answer(self.0, handler, status, detail, result)
+    }
+
+    fn reviewed(&self, id: &str, reviewer: &str, approved: bool) {
+        activity_log::reviewed(self.0, id, reviewer, approved);
+    }
+
+    fn ran_after_approval(&self, id: &str, handler: &str, ran: &corvid_runtime::approval_decisions::Ran) {
+        let _ = handler;
+        activity_log::ran_after_approval(self.0, id, ran);
+    }
+
+    fn log_internal(&self, route: &str, code: &str, cause: &str) {
+        super::public_failure::log_internal_failure(route, code, cause);
+    }
+}

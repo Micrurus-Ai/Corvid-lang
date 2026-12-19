@@ -363,8 +363,13 @@ pub(super) fn lower_expr(
         IrExprKind::TableOp { op, table, args } => super::table_call::lower_table_op(
             builder, *op, table, args, expr, current_return_ty, env, func_ids_by_def, module, runtime,
         ),
-        IrExprKind::TableQuery { .. } => Err(CodegenError::not_supported(
-            "querying a table runs on the interpreter for now; native code reads and writes one row at a time. Use `corvid run --target interp`",
+        IrExprKind::TableQuery { table, filter, order, descending, take, aggregate, nearest: None } => {
+            super::table_call::lower_table_query(
+                builder, table, filter, order.as_deref(), *descending, take, aggregate.as_ref(), expr, current_return_ty, env, func_ids_by_def, module, runtime,
+            )
+        }
+        IrExprKind::TableQuery { table, .. } => Err(CodegenError::not_supported(
+            format!("`nearest` on table `{}` runs on the interpreter for now; native code does not store an `Embedding` yet. Use `corvid run --target interp`", table.name),
             expr.span,
         )),
         IrExprKind::MapLiteral { keys, values } if crate::native_string_map(&expr.ty) => {
@@ -475,9 +480,40 @@ pub(super) fn lower_expr(
             Ok(value)
         }
         IrExprKind::MapLiteral { .. } => Err(CodegenError::not_supported(
-            crate::NATIVE_MAP_REQUIREMENTS,
+            crate::native_map_refusal(&expr.ty, &|ty| ty.display_name()),
             expr.span,
         )),
+        // `list.slice(start, end)`: a new list; the runtime clamps the
+        // bounds as the interpreter does, so it never fails.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListSlice, receiver, args }
+            if args.len() == 2 && crate::native_list_slice(&receiver.ty) =>
+        {
+            let Type::List(element) = &receiver.ty else { unreachable!() };
+            let (list, borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            if !borrowed {
+                runtime.return_temporaries.borrow_mut().push(list);
+            }
+            let start = lower_expr(builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let end = lower_expr(builder, &args[1], current_return_ty, env, func_ids_by_def, module, runtime)?;
+            if !borrowed {
+                runtime.return_temporaries.borrow_mut().pop();
+            }
+            let info = runtime
+                .list_typeinfos
+                .get(element.as_ref())
+                .ok_or_else(|| CodegenError::cranelift("missing list typeinfo for `slice`", expr.span))?;
+            let data = module.declare_data_in_func(*info, builder.func);
+            let info = builder.ins().symbol_value(I64, data);
+            let slice = module.declare_func_in_func(runtime.list_slice, builder.func);
+            let call = builder.ins().call(slice, &[list, start, end, info]);
+            let result = builder.inst_results(call)[0];
+            if !borrowed {
+                emit_release(builder, module, runtime, list);
+            }
+            Ok(result)
+        }
         IrExprKind::BuiltinMethod { kind: kind @ (corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast), receiver, .. } => {
             let Type::Option(element) = &expr.ty else { unreachable!() };
             if !is_native_option_type(&expr.ty) {
@@ -743,6 +779,10 @@ pub(super) fn lower_expr(
                 emit_release(builder, module, runtime, text);
             }
             Ok(value)
+        }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListContains, receiver, args }
+            if args.len() == 1 => {
+            super::equality::lower_list_contains(builder, receiver, &args[0], current_return_ty, env, func_ids_by_def, module, runtime, expr.span)
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
             if crate::native_string_method(*kind) || crate::text_methods::native_regex_method(*kind)
@@ -1446,7 +1486,17 @@ pub(super) fn lower_expr(
                 if let Some(bound) = budget {
                     emit_budget_scope_begin(builder, module, runtime, bound, expr.span)?;
                 }
+                // A call to a calc nests one deeper in a rule that runs it,
+                // as the interpreter counts its calls (`rule_rounds`).
+                let nests = runtime.rules.counting.get() != crate::rule_rounds::Counting::Not
+                    && crate::rule_rounds::is_counted_call(callee_name);
+                if nests {
+                    super::rule_rounds::emit_call_enter(builder, module, runtime);
+                }
                 let call = builder.ins().call(callee_ref, &arg_vals);
+                if nests {
+                    super::rule_rounds::emit_call_leave(builder, module, runtime);
+                }
                 if budget.is_some() {
                     emit_budget_scope_end(builder, module, runtime);
                 }

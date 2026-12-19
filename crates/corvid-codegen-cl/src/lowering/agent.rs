@@ -467,8 +467,8 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
         Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         Type::Map(_, _) if crate::native_string_map(ty) => Ok(I64),
         Type::Map(_, _) => Err(CodegenError::not_supported(
-            crate::NATIVE_MAP_REQUIREMENTS,
-            Span::new(0, 0),
+            crate::native_map_refusal(ty, &|ty| ty.display_name()),
+            span,
         )),
         Type::Int => Ok(I64),
         Type::Bool => Ok(I8),
@@ -635,6 +635,12 @@ pub(super) fn define_agent(
             builder.ins().call(enter, &[name]);
         }
         let outer_body = runtime.in_agent_body.replace(framed);
+        // A function a calc rule reaches counts a round as its body begins,
+        // as the interpreter counts one when it enters a body.
+        runtime.rules.counting.set(crate::rule_rounds::Counting::of(agent, &runtime.rules.reached));
+        if runtime.rules.counting.get() == crate::rule_rounds::Counting::Declared {
+            super::rule_rounds::emit_round(&mut builder, module, runtime);
+        }
 
         for (i, p) in agent.params.iter().enumerate() {
             let block_arg = builder.block_params(entry)[i];

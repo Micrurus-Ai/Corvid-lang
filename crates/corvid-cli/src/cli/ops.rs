@@ -24,7 +24,7 @@ pub enum OpsCommand {
         envelope_file: PathBuf,
         /// Path to the ed25519 verifying key (32-byte hex or
         /// raw 32 bytes). Same format as
-        /// `corvid receipt verify-abi --pubkey`.
+        /// `corvid receipt verify-abi <library> --key <path>`.
         #[arg(long, value_name = "FILE")]
         pubkey: PathBuf,
     },

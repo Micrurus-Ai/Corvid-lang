@@ -1,5 +1,55 @@
 # Browser views
 
+## One page with a list, a table and a form
+
+Most first pages show some records and let a person add one. This whole program serves such a page:
+
+```corvid
+# src/main.cor
+import "std:ui" as ui
+import "std:ui" use View
+
+type Book:
+    title: String where len_between(1, 80)
+    author: String where len_between(1, 80)
+
+traces: none
+
+calc shelf() -> List<Book>:
+    return [Book("Dune", "Frank Herbert"), Book("Emma", "Jane Austen")]
+
+server library:
+    route GET "/" -> html:
+        books = shelf()
+        titles = ui.unordered_list(books.map(b -> ui.list_item([ui.inline_text(b.title)])))
+        table = ui.table("On the shelf", ["Title", "Author"], books.map(b -> [ui.inline_text(b.title), ui.inline_text(b.author)]))
+        adding = View(form_for("POST /books", "Add book"))
+        return ui.page("Library", [titles, table, adding])
+
+    route POST "/books" form Book -> html:
+        return ui.page("Added", [ui.text(body.title + " by " + body.author), ui.link("Back to the shelf", "/")])
+```
+
+Run it with `corvid serve src/main.cor` and open <http://127.0.0.1:8080/>.
+
+- `ui.page("Library", ...)` is the whole page. Its title is the browser tab's name, and the page's heading when the content has none of its own.
+- `ui.unordered_list` and `ui.table` draw the records. Each row of the table is a list of views, one per column.
+- `form_for("POST /books", "Add book")` draws a field for each field of `Book`, with nothing filled in. The rule `len_between(1, 80)` makes each field required in the browser, and the server checks it again.
+- The `POST /books` route reads what was sent as `body`, a `Book`. A text that breaks a rule never reaches it: the server answers with a page naming the field and the rule, and a link back.
+
+Corvid's look is applied for you, in light and dark. Renaming a field of `Book` is a compile error at each line that reads it, such as `b.title` or `body.title`, and the form follows the new name by itself.
+
+The records here live in the program. To keep what people add, put them in a table: [Your first application](21-your-first-app.md) builds the same kind of page on a database, with sign-in, an approval and a test.
+
+The rest of this chapter is the reference. Where to look next:
+
+- [Serve a page and an API](#serve-a-page-and-an-api): routes, how a served page looks, side panels and columns of cards.
+- [Serving a form and its result](#serving-a-form-and-its-result): forms with values, forms for an action, buttons and refused forms.
+- [Write a list with text and links](#write-a-list-with-text-and-links) and [Build a data table](#build-a-data-table): every option for lists and tables.
+- [Package an interactive page](#package-an-interactive-page): controls that react in the browser without a round trip.
+- [Displaying a streamed answer](#displaying-a-streamed-answer): a model's answer as it is written.
+- [Let an assistant read part of a screen](#let-an-assistant-read-part-of-a-screen): what an assistant may see of a page.
+
 ## Preview your first web project
 
 ```sh
@@ -53,6 +103,8 @@ The field keeps its current text as you type. Press Enter in the field or click 
 To show the tips when the page first loads, use `ui.disclosure_with_initial_state("Search tips", true, [ui.text("Use a word from the note.")])`. Passing `false` starts it collapsed, like `ui.disclosure`. Readers can toggle either version with scripts disabled.
 
 `ui.text`, `ui.text_field`, `ui.submit`, `ui.disclosure`, and `ui.page` escape their text arguments for HTML. Pass user input through those functions.
+
+A page names itself in a top-level heading, so a screen reader can jump straight to it. When the content you pass has no `ui.h1` (and no `<h1>` in trusted markup or, for `ui.page_with_landmarks`, in the header), `ui.page` draws the title as one at the top of `<main>`. The page above shows **Notes** as its heading. A page with its own `ui.h1` gets no second one. `ui.redirect_page` is the one exception: it moves on at once and shows only its link.
 
 Use `ui.class_group("trail-card river", children)` to give a group of views CSS classes. Pass your application stylesheet to `ui.styled_page(language, title, css, content)`. In the [trail conditions example](../../examples/trail_conditions/src/main.cor), each card sets its own `--trail-accent`. Its heading inherits the value, so the forest and river cards can share a layout and use different colors. A media query puts the same cards side by side at 42rem.
 
@@ -565,9 +617,11 @@ A route declared with `-> html` returns a Corvid `String`. The server sends it a
 ```corvid-fragment
 # src/search.cor
 public type Search:
-    term: String
-    limit: Int where between(1, 50)
+    term: String shown as "Search for"
+    limit: Int shown as "Number of results" where between(1, 50)
 ```
+
+The form shows “Search for” and “Number of results”. If someone asks for 51 results, the refusal uses “Number of results” too. The address and the submitted fields still use `term` and `limit`. Leave out `shown as` to let Corvid make the label from the field name.
 
 ```corvid-fragment
 # src/main.cor
@@ -620,7 +674,7 @@ calc board_page(card: Card) -> String:
     return ui.page("Board", [move, archive])
 ```
 
-To open a form with nothing filled in, leave the values out: `form_for(move_card, "Move")` or `form_for("POST /save", "Save")`. Text starts empty; a number, a `Bool` and a choice of variants must be filled in before the browser sends the form, and a choice opens on no variant, so nothing is picked on the person's behalf. Use it for a form that creates something, and the form with values for editing what exists. The server checks what arrives against the record's types and `where` refinements either way. A blank form is drawn from a record declared in the same module; one whose record, or a field's type, is imported is refused by name for now.
+To open a form with nothing filled in, leave the values out: `form_for(move_card, "Move")` or `form_for("POST /save", "Save")`. Text starts empty; a number, a `Bool` and a choice of variants must be filled in before the browser sends the form, and a choice opens on no variant, so nothing is picked on the person's behalf. Use it for a form that creates something, and the form with values for editing what exists. The server checks what arrives against the record's types and `where` refinements either way. The record, and a choice among its fields, may be declared in another module and imported, as `import "./kinds" use Card`.
 
 `form_for(move_card, ...)` needs an action whose input is one record, and posts to `/actions/move_card`. `button_for(action, value, label)` is a single button that posts `value` as the action's input, in hidden fields: either the action's one input record, or its one input of a form type, such as `archive_card(card: Int)`. Both forms carry a hidden `corvid_csrf` field. The page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script, the field stays empty and a signed-in action refuses the post. `corvid_csrf` is reserved, so no action input may use that name. A form submitted without the page script gets a page back: `303` to the page it came from when the action succeeds, or a page naming the refused field or the error, with a link back.
 
@@ -1319,7 +1373,7 @@ stop();
 
 Here `renderTitles` is the application's display function. Each update
 contains the whole ordered result. The returned function releases this
-observer. Live delivery requires an RT-3 server. [Live client transport](../reference/cli.md#live-client-transport)
+observer. Live delivery needs a server that answers `live` subscriptions, as `corvid serve` does. [Live client transport](../reference/cli.md#live-client-transport)
 
 ## Window a long inventory
 

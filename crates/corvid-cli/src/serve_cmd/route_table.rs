@@ -13,10 +13,7 @@ use crate::request_text::coerce_str_to_value;
 
 use super::webhook;
 
-/// Run a literal-arg handler agent and serialize its result to JSON.
-
-/// Per-route metadata captured for the general request handler
-/// (slice 52a).
+/// The handler and input and response types recorded for one route.
 pub(super) struct RouteMeta {
     pub(super) form_encoded: bool,
     pub(super) response_kind: RouteResponseKind,

@@ -328,16 +328,21 @@ fn write_fields(fields: &[IrField]) -> Result<J, String> {
                 Some(Refinement::LenBetween { min, max }) => json!({ "len_between": [min, max] }),
                 Some(Refinement::NotBlank { length: None }) => json!({ "not_blank": true }),
                 Some(Refinement::NotBlank { length: Some((min, max)) }) => json!({ "not_blank": true, "len_between": [min, max] }),
-                // A plan is data, and a calc has to be run. Refused by
-                // name, so no plan ever decodes the field unchecked.
-                Some(Refinement::Calc(rule)) => {
-                    return Err(format!(
-                        "field `{}` is refined by the calc `{}`, which a decode plan cannot run yet",
-                        field.name, rule.name
-                    ))
-                }
+                // A plan is data, and a calc has to be run: the plan names
+                // the rule, and a decoder that cannot run it refuses every
+                // value of the field (`refinement_violation`), so none is
+                // decoded unchecked. Encoding needs no rule.
+                Some(Refinement::Calc(rule)) => json!({
+                    "calc": rule.name,
+                    "message": rule.message,
+                    "def": rule.def_id,
+                    "refuses_empty_text": rule.refuses_empty_text,
+                }),
             };
             let mut written = json!({ "name": field.name, "type": write_type(&field.ty)?, "refinement": refinement });
+            if let Some(label) = &field.label {
+                written["label"] = json!(label);
+            }
             if let Some(key) = &field.json_key {
                 written["key"] = json!(key);
             }
@@ -361,7 +366,16 @@ fn read_fields(json: &J) -> Result<Vec<IrField>, String> {
             };
             let length = range("len_between").map(|(min, max)| (min as u64, max as u64));
             let not_blank = field.get("refinement").and_then(|rule| rule.get("not_blank")).and_then(J::as_bool) == Some(true);
-            let refinement = if let Some((min, max)) = range("between") {
+            let calc = field.get("refinement").and_then(|rule| Some((rule, rule.get("calc")?.as_str()?)));
+            let refinement = if let Some((rule, name)) = calc {
+                Some(Refinement::Calc(corvid_ast::CalcRule {
+                    name: name.to_string(),
+                    span,
+                    message: rule.get("message").and_then(J::as_str).map(str::to_string),
+                    def_id: rule.get("def").and_then(J::as_u64).and_then(|id| u32::try_from(id).ok()),
+                    refuses_empty_text: rule.get("refuses_empty_text").and_then(J::as_bool) == Some(true),
+                }))
+            } else if let Some((min, max)) = range("between") {
                 Some(Refinement::Between { min, max })
             } else if not_blank {
                 Some(Refinement::NotBlank { length })
@@ -369,7 +383,8 @@ fn read_fields(json: &J) -> Result<Vec<IrField>, String> {
                 length.map(|(min, max)| Refinement::LenBetween { min, max })
             };
             let json_key = field.get("key").and_then(J::as_str).map(str::to_string);
-            Ok(IrField { name: text(field, "name")?.to_string(), ty: read_type(member(field, "type")?)?, refinement, json_key, span })
+            let label = field.get("label").and_then(J::as_str).map(str::to_string);
+            Ok(IrField { label, name: text(field, "name")?.to_string(), ty: read_type(member(field, "type")?)?, refinement, json_key, span })
         })
         .collect()
 }

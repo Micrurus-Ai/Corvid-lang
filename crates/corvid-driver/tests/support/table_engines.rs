@@ -169,6 +169,17 @@ impl TestDatabase {
         }
     }
 
+    /// Run `sql` on the database as plain SQL, past the program's rules, as
+    /// another tool or an older release could have written it.
+    pub async fn execute(&self, sql: &str) {
+        match self {
+            TestDatabase::Sqlite { path, .. } => {
+                rusqlite::Connection::open(path).expect("open").execute_batch(sql).expect("plain SQL runs");
+            }
+            TestDatabase::Postgres { client, .. } => client.batch_execute(sql).await.expect("plain SQL runs"),
+        }
+    }
+
     /// Remove the database, so a replay is shown not to need it.
     pub async fn remove(&self) {
         match self {

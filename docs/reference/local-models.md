@@ -2,6 +2,8 @@
 
 A Corvid program runs a model file in-process, with no Python and no network. The model's inputs and outputs are typed from the file, so a tensor of the wrong shape is a compile error. Every call is traced with the file's identity, so a replay answers it without loading the model.
 
+The example checks use model declarations with the input and output types shown here. To run an example, supply the model it imports and replace any shortened hash with the full hash of your file.
+
 ```corvid-fragment
 import model "models/scorer.onnx" hash:sha256:"9f2c…" as scorer effects: local_inference
 
@@ -242,7 +244,7 @@ agent read_aloud(text: String) -> Bytes:
 **Serving it to a page.** A route that answers `-> audio <format>` sends the raw bytes with the format's media type, so an `<audio>` element can play a GET route directly, or a page can keep the `Blob` a POST returns:
 
 ```corvid-fragment
-route post "/notes/read" body Note -> audio mp3 requires authenticated:
+route POST "/notes/read" body Note -> audio mp3 requires authenticated:
     return narrator.speak(body.text)
 ```
 
@@ -356,7 +358,7 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 ## Not yet, refused by name
 
 - A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
-- Some model calls in native code. Native builds call a tensor model that the program's own file imports, on the built-in engine, with one output or several (see "Calling a model natively" below). Native builds also encode, decode and count with a tokenizer, and `embed` with a hosted embedding model the program declares or a local one its own file imports. Native builds also `speak` and `draw` with a hosted model the program declares. Still on the interpreter, each refused by name: a model imported by another module, a model on a backend `corvid.toml` chooses, `rerank` (NL-3d), `transcribe`, local or hosted, which waits on native streams, and model calls from a native library. A prompt routed to a local GGUF model answers natively too, through an unconditional `route: _ -> model`. WebAssembly waits on where a browser app runs its models (B37). [Native local models](../proposals/native-local-models.md).
+- Some model calls in native code. Native builds call a tensor model that the program's own file imports, on the built-in engine, with one output or several (see "Calling a model natively" below). Native builds also encode, decode and count with a tokenizer, and `embed` with a hosted embedding model the program declares or a local one its own file imports. Native builds also `speak` and `draw` with a hosted model the program declares. Still on the interpreter, each refused by name: a model imported by another module, a model on a backend `corvid.toml` chooses, `rerank`, `transcribe`, local or hosted, which waits on native streams, and model calls from a native library. A prompt routed to a local GGUF model answers natively too, through an unconditional `route: _ -> model`. WebAssembly waits on where a browser app runs its models (declared placement of model work, on the [backend and AI roadmap](../backend-ai-roadmap.md)). [Native local models](../proposals/native-local-models.md).
 
 [Proposal](../proposals/native-model-inference.md).
 

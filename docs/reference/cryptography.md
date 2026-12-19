@@ -2,7 +2,7 @@
 
 `Bytes` holds a byte string: a digest, a MAC tag, a signature, a key or a binary payload. The SHA-2 hashes, HMAC and Ed25519 signature verification are methods on it. Every `Bytes` method is pure: it runs in `@deterministic` agents, is not traced, and gives the same result on every run and in replay. `Secret` holds sensitive text, such as a signing key, a password or an API token, that the program can use but never reveal; see [Secrets](#secrets). `std/crypto` issues random tokens as secrets and hashes passwords with Argon2id at a declared cost; see [Random tokens](#random-tokens) and [Passwords](#passwords).
 
-Status: B04 in progress. `Bytes`, SHA-2 hashing, HMAC, Ed25519 verification, `Secret`, random tokens and password hashing run on the interpreter. `Bytes`, hashing, HMAC with a `Bytes` key and Ed25519 verification also compile to native code, and so does everything a program does with a `Secret`: reading, holding and comparing one, an HMAC keyed by one, `verify_password`, `decode_base64_after`, random tokens, `hash_password`, and passing one to a tool of the program's own (see [Native code](#native-code)). Ed25519 signing is not offered yet. [Proposal](../proposals/cryptography.md)
+Status: in progress. `Bytes`, SHA-2 hashing, HMAC, Ed25519 verification, `Secret`, random tokens and password hashing run on the interpreter. `Bytes`, hashing, HMAC with a `Bytes` key and Ed25519 verification also compile to native code, and so does everything a program does with a `Secret`: reading, holding and comparing one, an HMAC keyed by one, `verify_password`, `decode_base64_after`, random tokens, `hash_password`, and passing one to a tool of the program's own (see [Native code](#native-code)). Ed25519 signing is not offered yet. [Proposal](../proposals/cryptography.md)
 
 ```corvid
 agent content_hash(body: String) -> String:
@@ -186,7 +186,7 @@ Every other operator is a compile error that says why:
 
 ## JSON
 
-In JSON, at routes, tools, prompts, stores and `to_json`, a `Bytes` value is a string in unpadded base64url, such as `"3q2-7w"` for the bytes `de ad be ef`. Decoding accepts the string with or without `=` padding and refuses anything else, naming the field. OpenAPI and prompt schemas publish it as `type: string` with `contentEncoding: base64url`, and the TypeScript client and the SDKs hold it as a string. A table column of type `Bytes` is a compile error until B09 maps its storage; store `to_base64_url()` in a `String` column and read it back with `Bytes.from_base64_url(text)`.
+In JSON, at routes, tools, prompts, stores and `to_json`, a `Bytes` value is a string in unpadded base64url, such as `"3q2-7w"` for the bytes `de ad be ef`. Decoding accepts the string with or without `=` padding and refuses anything else, naming the field. OpenAPI and prompt schemas publish it as `type: string` with `contentEncoding: base64url`, and the TypeScript client and the SDKs hold it as a string. A table column may hold `Bytes` ([tables](tables.md)).
 
 A tool that takes or returns `Bytes` receives and returns that base64url text, and the trace records it.
 
@@ -197,7 +197,7 @@ A compiled program holds a `Bytes` value as its unpadded base64url text, the tex
 These run on the interpreter, chosen automatically by `corvid run` and refused by name in a native build:
 
 - **A secret passed to or returned by a tool of the program's own.** Native code holds a secret as the runtime's opaque object: `secret(name)` and `random_token(bytes)` run through the runtime, which records their results as `<redacted>`; a secret can sit in a local, a record, a list, an option or a result; `==` and `!=` compare secrets in constant time; and an HMAC keyed by a secret, `verify_password` and `decode_base64_after` run natively, so the webhook programs above build into a native binary; and `hash_password(password, cost)` runs through the runtime, which records the password as `<redacted>` and reveals it only to the implementation, so the sign-up and log-in programs below do too. Each is one call into the runtime, which uses the same `corvid_crypto::Secret` the interpreter does, so both tiers give the same tags, verdicts, records and messages. Native code calls a tool of the program's own through the runtime too, which reveals a secret argument only to the implementation and records it as `<redacted>`, as the interpreter does. A run's arguments and result and an `approve`'s arguments are recorded the same way on both tiers, with a secret as `<redacted>`.
-- **A tool or prompt whose signature holds `Bytes`**, as for the B06 types: native tool and prompt bridges have no `Bytes` form.
+- **A tool or prompt whose signature holds `Bytes`**, as for `Decimal` and the time types: native tool and prompt bridges have no `Bytes` form.
 - **`Bytes` as a map value**, since native maps hold `String`, `Int` and record values, and **`list.contains(bytes)`**, since native code compiles `contains` on no list yet.
 
 ## Secrets

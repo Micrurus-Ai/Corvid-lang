@@ -80,15 +80,45 @@ tokio-stream = "0.1"
     )
 }
 
-pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_codegen_cl::route_runner::RunnerRoute], signs_in: bool, checks_tables: bool) -> String {
+pub(super) fn render_axum_server_source(
+    handler_path: &Path,
+    routes: &[corvid_codegen_cl::route_runner::RunnerRoute],
+    signs_in: bool,
+    checks_tables: bool,
+    forms_script: &str,
+    events_script: Option<&str>,
+) -> String {
+    // The script that sends a page's forms: the bytes `corvid serve` sends
+    // (`crate::forms_script`), at the same address, with the tag a page
+    // loads it by, which the route runner attaches by the same rule.
+    let forms_script_path = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_PATH);
+    let forms_script_tag_env = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_TAG_ENV);
+    let forms_script_tag = format!("{:?}", corvid_runtime::page_forms::script_tag(corvid_runtime::page_forms::FORMS_SCRIPT_NAME, forms_script.as_bytes()));
+    let forms_script = format!("{forms_script:?}");
+    // The modules the forms script imports, served beside it: a browser
+    // fails the whole script when one is missing.
+    let forms_imports_routes: String = corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS
+        .iter()
+        .map(|(name, module)| {
+            format!(
+                "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {:?}).into_response() }}))",
+                format!("/target/wasm/{name}"),
+                module
+            )
+        })
+        .collect();
     let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
     // Whether the program answers `/favicon.ico` itself.
     let declares_favicon = routes
         .iter()
         .any(|route| route.method.eq_ignore_ascii_case("GET") && route.path == corvid_runtime::page_icon::FAVICON_PATH);
+    // The `GET` addresses the program answers itself, which a fixed script
+    // that yields to a route leaves to it.
+    let routes_declared: Vec<(String, String)> = routes.iter().map(|route| (route.method.clone(), route.path.clone())).collect();
     // The routes the handler, a route runner, serves, by the position it
     // reads. None: the handler is the
     // program's entry, run for every GET, as before routes ran natively.
+    let holds_approvals = routes.iter().any(|route| route.approval.is_some());
     let routes = routes
         .iter()
         .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.as_ref().is_some_and(|policy| policy.reads_a_session(signs_in))))
@@ -119,12 +149,36 @@ pub(super) fn render_axum_server_source(handler_path: &Path, routes: &[corvid_co
     let icon_path = format!("{:?}", corvid_runtime::page_icon::ICON_PATH);
     let icon_svg = format!("{:?}", corvid_runtime::page_icon::ICON_SVG);
     let icon_type = format!("{:?}", corvid_runtime::page_icon::ICON_TYPE);
+    // The fixed scripts a page loads (`corvid_runtime::page_scripts`): the
+    // list, and the bytes, `corvid serve` sends, each at its own address.
+    let fixed_scripts = corvid_runtime::page_scripts::served_by(|path| {
+        routes_declared.iter().any(|(method, route_path)| method.eq_ignore_ascii_case("GET") && route_path == path)
+    });
+    // The form-controls script a page with controls loads, when the program
+    // does not answer its address itself: served, and its tag passed to the
+    // runner, which attaches it by `corvid serve`'s rule. Empty: none.
+    let events_script_tag_env = format!("{:?}", corvid_runtime::page_scripts::EVENTS_SCRIPT_TAG_ENV);
+    let events_script_tag = format!("{:?}", events_script.map_or(String::new(), |script| corvid_runtime::page_forms::script_tag("events.js", script.as_bytes())));
+    let events_script_route = events_script.map_or(String::new(), |script| format!(
+        "\n        .route(\"/target/wasm/events.js\", get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {script:?}).into_response() }}))"
+    ));
+    let fixed_script_routes: String = fixed_scripts
+        .iter()
+        .map(|script| format!(
+            "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {:?}).into_response() }}))",
+            script.path(),
+            script.body
+        ))
+        .collect();
     let favicon_route = if declares_favicon {
         String::new()
     } else {
         format!("\n        .route({:?}, get(page_icon))", corvid_runtime::page_icon::FAVICON_PATH)
     };
     let feed_cache_control = format!("{:?}", corvid_runtime::activity_feed::CACHE_CONTROL);
+    // Whether any entry waits for approval, and how its runner is asked
+    // to answer the approvals (`corvid_runtime::ffi_bridge::APPROVALS_ENV`).
+    let approvals_env = format!("{:?}", corvid_runtime::ffi_bridge::APPROVALS_ENV);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     format!(
@@ -177,6 +231,9 @@ const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // answer envelope the runner printed: a sign-in answer, or a route's stop
 // on a limit the program declared, answered with that stop's own code.
 const SIGNS_IN: bool = {signs_in};
+// Whether a route or action of the program waits for approval: the server
+// then hands `/__approvals` to its runner, as `corvid serve` answers it.
+const HOLDS_APPROVALS: bool = {holds_approvals};
 /// Whether the runner checks the program's tables before this server
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
@@ -202,6 +259,18 @@ const LOOK_CSS: &str = {look_css};
 const ICON_PATH: &str = {icon_path};
 const ICON_SVG: &str = {icon_svg};
 const ICON_TYPE: &str = {icon_type};
+// The script that sends a page's forms (`corvid_runtime::page_forms`): where
+// it is served, its bytes, and the tag the route runner attaches, passed in
+// the variable it reads.
+const FORMS_SCRIPT_PATH: &str = {forms_script_path};
+const FORMS_SCRIPT: &str = {forms_script};
+const FORMS_SCRIPT_TAG_ENV: &str = {forms_script_tag_env};
+const FORMS_SCRIPT_TAG: &str = {forms_script_tag};
+// The form-controls script's tag, passed to the route runner in the
+// variable it reads (`corvid_runtime::page_scripts`); empty when the
+// program answers that address itself.
+const EVENTS_SCRIPT_TAG_ENV: &str = {events_script_tag_env};
+const EVENTS_SCRIPT_TAG: &str = {events_script_tag};
 // What every answer of the person's activity feed is sent with.
 const FEED_CACHE_CONTROL: &str = {feed_cache_control};
 // A failure's public answer is a fixed sentence (the mapping in
@@ -301,7 +370,8 @@ async fn main() -> std::io::Result<()> {{
         .route("/metrics", get(metrics))
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
-        .route(ICON_PATH, get(page_icon)){favicon_route}
+        .route(ICON_PATH, get(page_icon))
+        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -327,6 +397,11 @@ async fn page_look() -> Response {{
 /// The app's icon, which every page links unless it names its own.
 async fn page_icon() -> Response {{
     ([(axum::http::header::CONTENT_TYPE, ICON_TYPE), (axum::http::header::CACHE_CONTROL, "no-cache")], ICON_SVG).into_response()
+}}
+
+/// The script that sends a page's forms, which a page with a form loads.
+async fn forms_script() -> Response {{
+    ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FORMS_SCRIPT).into_response()
 }}
 
 /// The action a request called, and whether its answer is a declared error
@@ -811,17 +886,42 @@ async fn handle_app(
             return runner_answer(state, method_text, path, request_id, started, Run::SignIn(payload), false).await;
         }}
     }}
+    // The approvals a reviewer lists, reads and decides, answered by the
+    // runner from the code `corvid serve` answers them with.
+    if HOLDS_APPROVALS {{
+        if let Some((action, id, allowed)) = approvals_route(&path) {{
+            if method != allowed {{
+                return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
+            }}
+            let payload = {{
+                let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+                let form = header("content-type").is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
+                let asked = serde_json::json!({{
+                    "action": action,
+                    "id": id,
+                    "accept": header("accept"),
+                    "form": form,
+                    "cookie": header("cookie"),
+                    "csrf_header": header("x-csrf-token"),
+                }});
+                format!("{{asked}}\n").into_bytes()
+            }};
+            return runner_answer(state, method_text, path, request_id, started, Run::Approvals(payload), true).await;
+        }}
+    }}
     // The signed-in person's record of what their actions did, answered by
     // the runner as `corvid serve` answers it.
     if !ROUTES.is_empty() {{
-        if let Some(entry) = activity_feed_route(&path) {{
-            if method != Method::GET {{
+        if let Some((entry, undo)) = activity_feed_route(&path) {{
+            // Reading the feed is a GET; undoing an entry's change a POST.
+            if method != if undo {{ Method::POST }} else {{ Method::GET }} {{
                 return error_response(state, 405, &method_text, &path, "method_not_allowed", "method not allowed", request_id, started);
             }}
             let payload = {{
                 let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
                 let feed = serde_json::json!({{
                     "id": entry,
+                    "undo": undo,
                     "query_string": query,
                     "cookie": header("cookie"),
                     "csrf_header": header("x-csrf-token"),
@@ -1018,7 +1118,8 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         .stdin(if body.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }})
         .env("CORVID_ROUTE", index.to_string())
         .env("CORVID_ROUTE_PATH", segments)
-        .env("CORVID_ROUTE_QUERY", query);
+        .env("CORVID_ROUTE_QUERY", query)
+        .env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG);
     let mut child = match command.spawn() {{
         Ok(child) => child,
         Err(err) => {{
@@ -1254,14 +1355,30 @@ enum SignInEnvelopeBody {{
     Empty,
     Text(String),
     Json(serde_json::Value),
+    Html(String),
 }}
 
-/// The person's activity feed `path` names: the list, or one entry by id.
-fn activity_feed_route(path: &str) -> Option<Option<String>> {{
+/// The approvals request `path` names: what is asked, of which approval,
+/// and the method it is asked with.
+fn approvals_route(path: &str) -> Option<(&'static str, Option<String>, Method)> {{
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     match parts.as_slice() {{
-        ["__activity"] => Some(None),
-        ["__activity", id] => Some(Some(id.to_string())),
+        ["__approvals"] => Some(("list", None, Method::GET)),
+        ["__approvals", id] => Some(("read", Some(id.to_string()), Method::GET)),
+        ["__approvals", id, "approve"] => Some(("approve", Some(id.to_string()), Method::POST)),
+        ["__approvals", id, "deny"] => Some(("deny", Some(id.to_string()), Method::POST)),
+        _ => None,
+    }}
+}}
+
+/// The person's activity feed `path` names: the list, or one entry by id,
+/// and whether it asks to undo that entry's change.
+fn activity_feed_route(path: &str) -> Option<(Option<String>, bool)> {{
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match parts.as_slice() {{
+        ["__activity"] => Some((None, false)),
+        ["__activity", id] => Some((Some(id.to_string()), false)),
+        ["__activity", id, "undo"] => Some((Some(id.to_string()), true)),
         _ => None,
     }}
 }}
@@ -1316,6 +1433,7 @@ fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: Stri
         SignInEnvelopeBody::Empty => status.into_response(),
         SignInEnvelopeBody::Text(text) => (status, text).into_response(),
         SignInEnvelopeBody::Json(value) => (status, axum::Json(value)).into_response(),
+        SignInEnvelopeBody::Html(page) => (status, axum::response::Html(page)).into_response(),
     }};
     let headers = response.headers_mut();
     if let Some(location) = envelope.location.and_then(|location| HeaderValue::from_str(&location).ok()) {{
@@ -1557,6 +1675,7 @@ enum Run {{
     Route(MatchedRequest),
     SignIn(Vec<u8>),
     Feed(Vec<u8>),
+    Approvals(Vec<u8>),
     Browser(Vec<u8>),
 }}
 
@@ -1584,7 +1703,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let mut body = None;
     match run {{
         Run::Route((index, segments, query, given)) => {{
-            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query);
+            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG);
             command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
             body = given;
         }}
@@ -1594,6 +1713,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         }}
         Run::Feed(request) => {{
             command.env("CORVID_ACTIVITY_FEED", "1").stdin(Stdio::piped());
+            body = Some(request);
+        }}
+        Run::Approvals(request) => {{
+            command.env({approvals_env}, "1").stdin(Stdio::piped());
             body = Some(request);
         }}
         Run::Browser(request) => {{

@@ -57,6 +57,20 @@ impl GrantedApprover {
     pub fn used(&self) -> bool {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).used
     }
+
+    /// The one call granted: its label and arguments.
+    pub fn call(&self) -> (&str, &[serde_json::Value]) {
+        (&self.label, &self.arguments)
+    }
+
+    /// Take what another process's copy of this approver saw: a built
+    /// server's runner runs the held request in a run of its own, which
+    /// says what its approver saw when it ends.
+    pub fn settle(&self, used: bool, not_granted: Option<NotGranted>) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.used = used;
+        state.not_granted = not_granted;
+    }
 }
 
 impl Approver for GrantedApprover {

@@ -24,8 +24,8 @@ pub(super) fn declare_library_declarations(module: &mut ObjectModule) -> Result<
         .map_err(|e| CodegenError::cranelift(format!("declare {LIBRARY_DECLARE_SYMBOL}: {e}"), Span::new(0, 0)))
 }
 
-/// Define it: install the model declarations, the `traces:` declaration
-/// and the model imports the program embeds. The first installation counts.
+/// Define it: install the model declarations, the `traces:` declaration,
+/// the tables and the model imports the program embeds. The first installation counts.
 pub(super) fn define_library_declarations(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -51,6 +51,15 @@ pub(super) fn define_library_declarations(
         if let Some(declaration) = &runtime.traces_declaration {
             let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, span)?;
             let register = module.declare_func_in_func(runtime.register_traces, builder.func);
+            builder.ins().call(register, &[text]);
+        }
+        // The library's rules, as a built program registers them.
+        super::rule_entries::emit_register_rules(&mut builder, module, runtime);
+        // The tables the library reaches, as a built program registers them
+        // in its `main`.
+        if let Some(tables) = &runtime.tables.declaration {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, tables, span)?;
+            let register = module.declare_func_in_func(runtime.register_tables, builder.func);
             builder.ins().call(register, &[text]);
         }
         // The model files the library imports, opened beside it when it

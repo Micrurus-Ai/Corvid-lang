@@ -1,11 +1,10 @@
 # `std.db` — Executing SQLite surface
 
-> **Status:** Phase 33S3 (closed 2026-06-09). Four tools execute
+> **Status:** shipped 2026-06-09. Four tools execute
 > real SQLite operations against rusqlite; three RuntimeChecked
 > guarantees + the existing `io_source.fs_path_confinement`
 > guarantee (reused via `IoToolPolicy`) govern their behavior.
-> Earlier slices shipped envelope types only; 33S3 promotes the
-> SQLite path to executing. Since the stdlib Result-envelope
+> Since the stdlib Result-envelope
 > migration, all four tools return `Result<_, String>` —
 > recoverable failures are Err values. The Postgres path remains
 > envelope-only — `std.db`'s Postgres types are still the
@@ -236,7 +235,7 @@ Three RuntimeChecked rows in the canonical guarantee registry
 | `io_source.sqlite_read_passthrough_on_replay` | RuntimeChecked | `db_query` not blocked by write-quarantine (reads pass through; trace-substitution upper gate lands in a follow-up slice). |
 
 Plus the REUSED `io_source.fs_path_confinement` guarantee
-(from 33S1c) — `db_open` routes through the same
+(from `std.io`) — `db_open` routes through the same
 `IoToolPolicy` boundary, so `db_open(path)` is structurally
 as narrow as `io_write_text(path)`.
 
@@ -280,23 +279,22 @@ returns the verbatim metacharacter string.
 
 ## Post-v1.0 — what's deliberately NOT in scope
 
-- **Postgres executing surface.** 33S3 ships SQLite only. The
+- **Postgres executing surface.** `std.db` runs SQLite only. The
   Postgres types in `std/db.cor` (DbConnection,
   postgres_open, etc.) remain envelope-only — declare your
   Postgres tool in user code and reach the
   `corvid-runtime::PostgresDbRuntime` from a tool wrapper.
-- **Trace substitution for db_query rows.** 33S3d ships read-
-  passthrough; a follow-up slice will add the upper gate that
-  substitutes recorded row events during replay.
+- **Trace substitution for db_query rows.** Under replay, reads
+  pass through to the database; substituting the recorded rows
+  is not built yet.
 - **Early Arc-drop registry-slot release.** The runtime
   callback closer that releases the registry slot when the
   last `Arc<DbHandleInner>` drops lands in a follow-up slice.
   Today connections live until the registry drops (i.e.,
   runtime drop).
-- **cdylib codegen.** `DbHandle` is interpreter-only today
-  (the codegen-cl backend emits a structured "interpreter-only
-  in 33S3; future slice lands C-ABI opaque-pointer codegen"
-  diagnostic). The interpreter tier is fully supported.
+- **Native code.** `DbHandle` is interpreter-only today
+  (native code refuses it by name, saying a database handle is
+  not compiled to native code yet). The interpreter tier is fully supported.
 
 ## Related references
 

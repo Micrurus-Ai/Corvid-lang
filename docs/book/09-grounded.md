@@ -180,8 +180,8 @@ grounded number natively too. Native code writes a grounded value as JSON too,
 in the interpreter's form. **Narrowed for now:** in native code, a grounded
 number inside a map, and
 `contains`, `sort` or `==` on a list or record of grounded numbers are
-refused by name; such a program runs on the interpreter until the rest of
-grounded methods GM-4c is built.
+refused by name; such a program runs on the interpreter until native code
+supports it.
 
 ## Looping over a grounded list
 
@@ -310,7 +310,19 @@ results.filter(r -> r.length() > n) # grounded: the test only chooses
 
 An argument goes into the result when it can become part of it: text added to text, an item added to a list, the function `map` applies. An argument that only chooses (a position, a length, a key, a test) never makes the result plain.
 
-A name bound to a literal does not yet count as written in the program: `head = "Summary: "` then `head + result` is plain, where `"Summary: " + result` is grounded. Write the literal in place until this is widened.
+A name for a literal counts too. With a grounded `doc`, both results below keep the same sources as writing the literals in place.
+
+```corvid
+agent title(doc: Grounded<String>) -> Grounded<String>:
+    head = "Summary: "
+    return head + doc
+
+agent edited(doc: Grounded<String>) -> Grounded<String>:
+    suffix = "days."
+    return doc.replace("days", suffix)
+```
+
+Bind the name once outside branches and loops. A second assignment anywhere in the body, even later or in just one branch, rules it out. Updating one item of a list counts as a write to the list. A parameter or a plain answer from a model cannot supply a constant this way.
 
 When both operands are grounded, the result records the left and right operand chains in that order and uses the lower of their confidence scores. A literal contributes an empty chain and a confidence of 1.
 

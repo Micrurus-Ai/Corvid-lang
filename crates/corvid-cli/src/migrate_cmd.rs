@@ -103,6 +103,47 @@ impl<'a> Outcome<'a> {
         Self { action, dry_run, dir, database, pending, found: migrations.len(), drifted }
     }
 
+    /// Only start a rollback when there is a reviewed file to apply.
+    pub(crate) fn rollback<'h>(
+        &self,
+        down_dir: &Path,
+        history: &'h MigrationState,
+        details: impl Fn(),
+    ) -> Result<std::ops::ControlFlow<u8, Rollback<'h>>> {
+        use std::ops::ControlFlow::{Break, Continue};
+        let database = self.database;
+        if self.drifted {
+            println!("{}", self.sentence());
+            details();
+            return Ok(Break(1));
+        }
+        let Some((latest, earlier)) = history.migrations.split_last() else {
+            println!("nothing to roll back on {database}");
+            details();
+            println!("rollback: none");
+            println!("state_updated: false");
+            println!("mutation_intent: none");
+            return Ok(Break(0));
+        };
+        let name = &latest.name;
+        let path = rollback_migration_path(down_dir, name);
+        let rollback = Rollback { path, name, earlier };
+        if !rollback.path.exists() {
+            println!("cannot roll back {name} on {database}. Add the reviewed rollback SQL at `{}`", rollback.path.display());
+            rollback.fields(details);
+            println!("state_updated: false");
+            anyhow::bail!("missing rollback SQL `{}` for `{name}`", rollback.path.display());
+        }
+        if self.dry_run {
+            println!("would roll back {name} on {database}. A dry run changes nothing");
+            rollback.fields(details);
+            println!("state_updated: false");
+            println!("mutation_intent: rollback_latest");
+            return Ok(Break(0));
+        }
+        Ok(Continue(rollback))
+    }
+
     /// Whether this command applies the pending migrations.
     pub(crate) fn applies(&self) -> bool {
         self.action == "up" && !self.dry_run && !self.drifted
@@ -224,6 +265,37 @@ fn print_mutation_intent(action: &str, dry_run: bool, pending_count: usize) {
     );
 }
 
+pub(crate) struct Rollback<'a> {
+    pub(crate) path: PathBuf,
+    pub(crate) name: &'a str,
+    earlier: &'a [AppliedMigration],
+}
+
+impl Rollback<'_> {
+    pub(crate) fn remaining(&self) -> MigrationState {
+        MigrationState { migrations: self.earlier.to_vec() }
+    }
+
+    fn fields(&self, details: impl FnOnce()) {
+        details();
+        println!("rollback: {}", self.name);
+        println!("rollback_sql: {}", self.path.display());
+    }
+
+    pub(crate) fn finish(&self, database: &str, details: impl FnOnce(), result: Result<()>) -> Result<u8> {
+        if let Err(error) = result {
+            println!("could not finish the rollback of {} on {database}. Run `corvid migrate status` before retrying", self.name);
+            self.fields(details);
+            return Err(error);
+        }
+        println!("rolled back {} on {database}", self.name);
+        self.fields(details);
+        println!("state_updated: true");
+        println!("mutation_intent: rollback_latest");
+        Ok(0)
+    }
+}
+
 pub(crate) fn cmd_migrate_down(
     dir: &Path,
     down_dir: &Path,
@@ -244,62 +316,45 @@ pub(crate) fn cmd_migrate_down(
             })
         })
         .transpose()?;
-    let (mut migration_state, pending_export) = read_history(tx.as_deref(), state)?;
-
-    let drift = detect_migration_drift(&migrations, &migration_state);
-    println!("corvid migrate down");
-    println!("migrations: {}", dir.display());
-    println!("down_migrations: {}", down_dir.display());
-    println!("state: {}", state.display());
-    println!("database: {}", database.display());
-    println!("dry_run: {dry_run}");
-    println!("applied_count: {}", migration_state.migrations.len());
-    println!("drift_count: {}", drift.len());
-    for item in &drift {
-        println!("drift: {} {}", item.kind, item.message);
-    }
-    if !drift.is_empty() {
-        println!("drift_found: {}", drift.len());
-        println!("state_updated: false");
-        return Ok(1);
-    }
-    if writing && pending_export.as_deref() == Some("down") {
+    let (migration_state, pending_export) = read_history(tx.as_deref(), state)?;
+    let label = database.display().to_string();
+    let outcome = Outcome::before("down", dry_run, dir, &label, &migrations, &migration_state);
+    let details = || {
+        println!("corvid migrate down");
+        println!("migrations: {}", dir.display());
+        println!("down_migrations: {}", down_dir.display());
+        println!("state: {}", state.display());
+        println!("database: {label}");
+        println!("dry_run: {dry_run}");
+        println!("applied_count: {}", migration_state.migrations.len());
+        let drift = detect_migration_drift(&migrations, &migration_state);
+        println!("drift_count: {}", drift.len());
+        for item in &drift {
+            println!("drift: {} {}", item.kind, item.message);
+        }
+        if !drift.is_empty() {
+            println!("drift_found: {}", drift.len());
+            println!("state_updated: false");
+        }
+    };
+    if !outcome.drifted && writing && pending_export.as_deref() == Some("down") {
         drop(tx);
         export_history(connection.as_mut().unwrap(), state)?;
+        println!("saved the history of the previous rollback on {label}");
+        details();
         println!("state_updated: true");
         println!("mutation_intent: recovered_rollback");
         return Ok(0);
     }
-    let Some(latest) = migration_state.migrations.last().cloned() else {
-        println!("rollback: none");
-        println!("state_updated: false");
-        println!("mutation_intent: none");
-        return Ok(0);
+    let rollback = match outcome.rollback(down_dir, &migration_state, details)? {
+        std::ops::ControlFlow::Break(code) => return Ok(code),
+        std::ops::ControlFlow::Continue(rollback) => rollback,
     };
-    let rollback = rollback_migration_path(down_dir, &latest.name);
-    println!("rollback: {}", latest.name);
-    println!("rollback_sql: {}", rollback.display());
-    if !rollback.exists() {
-        println!("state_updated: false");
-        return Err(anyhow::anyhow!(
-            "missing rollback SQL `{}` for `{}`",
-            rollback.display(),
-            latest.name
-        ));
-    }
-    if dry_run {
-        println!("state_updated: false");
-        println!("mutation_intent: rollback_latest");
-        return Ok(0);
-    }
     let tx = tx.expect("writing opens the database");
-    execute_rollback_sql(&tx, &rollback, &latest.name)?;
-    migration_state.migrations.pop();
-    commit_history(tx, &migration_state, "down")?;
-    export_history(connection.as_mut().unwrap(), state)?;
-    println!("state_updated: true");
-    println!("mutation_intent: rollback_latest");
-    Ok(0)
+    let committed = execute_rollback_sql(&tx, &rollback.path, rollback.name)
+        .and_then(|_| commit_history(tx, &rollback.remaining(), "down"));
+    let result = committed.and_then(|_| export_history(connection.as_mut().unwrap(), state));
+    rollback.finish(&label, details, result)
 }
 
 pub(crate) struct MigrationFile {

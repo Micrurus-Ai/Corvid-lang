@@ -17,8 +17,8 @@ Persistence ships through these surfaces:
 
 ## CLI: migrations
 
-The shipped `corvid migrate` surface (verified against the
-Phase 37 spot-check, 2026-05-17):
+The shipped `corvid migrate` surface (verified in a spot-check on
+2026-05-17):
 
 ```sh
 corvid migrate status \

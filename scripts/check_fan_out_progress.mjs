@@ -1,6 +1,6 @@
 // Protocol fixtures for the form handler. Live admission is checked separately.
 import assert from "node:assert/strict";
-import { resumeRun, showRunProgress } from "../crates/corvid-cli/src/serve_cmd/action-progress.js";
+import { resumeRun, showRunProgress } from "../crates/corvid-runtime/src/page_scripts/action-progress.js";
 
 globalThis.location = new URL("https://app.example/");
 globalThis.window = new EventTarget();

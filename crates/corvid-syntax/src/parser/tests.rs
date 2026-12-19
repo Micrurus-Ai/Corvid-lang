@@ -4745,6 +4745,22 @@ fn parses_provisioning_claim_mapping_with_allowlist() {
 
 
 
+#[test]
+fn shown_as_keeps_the_label_separate_from_the_key_and_rule() {
+    let (file, errors) = parse_file_errs(
+        "type Expense:\n    @json(key: \"valueEur\")\n    value_eur: Int shown as \"Value (€)\" where between(1, 2000)\n    shown: String\n",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let corvid_ast::Decl::Type(expense) = &file.decls[0] else { panic!("expected Expense") };
+    assert_eq!(expense.fields[0].label.as_deref(), Some("Value (€)"));
+    assert_eq!(expense.fields[0].json_key.as_deref(), Some("valueEur"));
+    assert!(expense.fields[0].refinement.is_some());
+    assert!(expense.fields[1].label.is_none());
+    for bad in ["shown \"Note\"", "shown as note", "shown as \"A\" shown as \"B\""] {
+        assert!(!parse_file_errs(&format!("type Expense:\n    note: String {bad}\n")).1.is_empty(), "{bad}");
+    }
+}
+
 /// B01: `@json(key: "...")` on a field and `@json(case: ...)` before a
 /// type, in either order with `public`; a variant payload field takes no
 /// attribute, because its value travels by position.
