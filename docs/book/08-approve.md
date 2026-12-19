@@ -346,7 +346,7 @@ HTTP/1.1 200 OK
 ```text
 HTTP/1.1 403 Forbidden
 
-{"error":"reviewer lacks the approval's required role"}
+{"error":"reviewer lacks the approvals.decide permission"}
 ```
 
 Sign in again in another browser as `mo` with the role `manager`, and open `/__approvals`. The page lists what is waiting: `CloseAsRefunded(1)`, who asked and how long ago, when it expires, and the policy's labels, with **Approve** and **Deny**. Approve it, and the held request runs to its end. The page says what it returned: "Ticket 1 refunded". Deny refuses it instead, and the ticket stays open.

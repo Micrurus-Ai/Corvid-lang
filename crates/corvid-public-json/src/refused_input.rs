@@ -1,0 +1,714 @@
+//! A refused input: the values of a request that were refused, and the
+//! body that answers them (docs/proposals/one-shape-for-a-refused-input.md).
+//!
+//! [`RefusedInput::to_json`] is the one place that body is written, and
+//! [`Refused::entry`] the one place an entry of its `refused` list is.
+//! `corvid serve` and a built server both answer through them, so a refused
+//! value reads the same whichever server ran the program.
+//!
+//! Today the answer differs by how a value arrived and by which kind of
+//! rule refused it: the `error` code, the keys beside the list, the words
+//! of `message` and the encoding of `found`. This type carries those
+//! differences so that it writes exactly what was written before it; the
+//! later slices of the proposal remove them one at a time.
+
+use serde_json::{json, Value};
+
+use crate::JsonDecodeError;
+
+/// Where a refused value was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sent {
+    /// A segment of a route's path.
+    Path,
+    /// A route's query string.
+    Query,
+    /// A route's JSON body.
+    Body,
+    /// A route's form body.
+    Form,
+    /// JSON to an action that takes one record, which is its whole input.
+    ActionJson,
+    /// JSON to an action that takes several parameters, one field each.
+    ActionParameter,
+    /// A form to an action.
+    ActionForm,
+    /// A flag of `corvid act`.
+    Flag,
+}
+
+impl Sent {
+    /// Every way a value is sent.
+    pub const ALL: [Sent; 8] =
+        [Sent::Path, Sent::Query, Sent::Body, Sent::Form, Sent::ActionJson, Sent::ActionParameter, Sent::ActionForm, Sent::Flag];
+
+    /// The word a sentence about request text names this part of a request
+    /// with: ``query param `page` ``, ``form param `seats` ``. Only a
+    /// query's, a form's and a flag's word is written in an answer today.
+    pub fn word(self) -> &'static str {
+        match self {
+            Sent::Path => "path",
+            Sent::Query => "query",
+            Sent::Body | Sent::ActionJson | Sent::ActionParameter => "body",
+            Sent::Form | Sent::ActionForm => "form",
+            Sent::Flag => "flag",
+        }
+    }
+}
+
+/// Which rules refused the values of one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WhichRules {
+    /// At least one value was refused while it was read: it is not of its
+    /// type, or a built-in rule (`between(1, 6)`, `not_blank`) refuses it.
+    /// A rule of the program's own may have refused another.
+    BuiltIn,
+    /// Every value read as its type, and only rules of the program's own
+    /// (a `where` that names a calc) refused.
+    OnlyOwn,
+}
+
+/// The `error` code that answers a refused input today, from where it was
+/// sent and which rules refused it. The one copy of this table:
+///
+/// | Sent                    | [`WhichRules::BuiltIn`] | [`WhichRules::OnlyOwn`] |
+/// | ----------------------- | ----------------------- | ----------------------- |
+/// | [`Sent::Path`]          | `invalid_path_param`    | `invalid_path_param`    |
+/// | [`Sent::Query`]         | `invalid_query`         | `invalid_query`         |
+/// | [`Sent::Body`]          | `invalid_body`          | `invalid_body`          |
+/// | [`Sent::Form`]          | `invalid_form`          | `invalid_form`          |
+/// | [`Sent::ActionJson`]    | `invalid_body`          | `invalid_input`         |
+/// | [`Sent::ActionParameter`] | `invalid_input`       | `invalid_input`         |
+/// | [`Sent::ActionForm`]    | `invalid_form`          | `invalid_form`          |
+/// | [`Sent::Flag`]          | `invalid_form`          | `invalid_form`          |
+///
+/// The one row whose columns differ is the flip the proposal removes: an
+/// action that takes one record answers `invalid_input` when only a rule
+/// of the program's own refuses, and `invalid_body` as soon as anything is
+/// refused while the record is read. A path value is held to no rule of
+/// the program's own today, and a flag's refusal is printed by `corvid
+/// act`, never answered over HTTP; each has the code its neighbour has.
+///
+/// An action's JSON input that is no object, or that names a field which
+/// is no parameter, is [`Sent::ActionParameter`]: `invalid_input`.
+pub fn error_code(sent: Sent, rules: WhichRules) -> &'static str {
+    match (sent, rules) {
+        (Sent::Path, _) => "invalid_path_param",
+        (Sent::Query, _) => "invalid_query",
+        (Sent::Body, _) => "invalid_body",
+        (Sent::Form | Sent::ActionForm | Sent::Flag, _) => "invalid_form",
+        (Sent::ActionJson, WhichRules::BuiltIn) => "invalid_body",
+        (Sent::ActionJson, WhichRules::OnlyOwn) => "invalid_input",
+        (Sent::ActionParameter, _) => "invalid_input",
+    }
+}
+
+/// What refused a value, with what each kind of refusal says today.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefusedBy {
+    /// The JSON decoder: the value is not of its type, or a built-in rule
+    /// refuses it. `expected` and `found` are the decoder's own words
+    /// (`a number between 1 and 6`; `0`, `a string`, `no value ...`), and
+    /// `rule` what refused it as the source writes it, when that is not
+    /// simply the expected type.
+    Decoder { expected: String, found: String, rule: Option<String> },
+    /// A rule of the program's own: the calc `name` on the field `slot`
+    /// (`Order.sku`, by its declaring type), the author's `words` from
+    /// `else "..."`, and the value as public JSON text, a `Secret` redacted.
+    OwnRule { slot: String, name: String, words: Option<String>, found: String },
+    /// Request text with nothing sent under a required name. `rule` is the
+    /// field's type.
+    MissingText { rule: String },
+    /// Request text that is not a value of its type or of its rule.
+    /// `problem` says so without the field's name (`` `0` is not a number
+    /// between 1 and 6 ``); `text` is what was sent, or what a rule
+    /// measured for a list (`a list of 3 items`); `rule` is the rule as the
+    /// source writes it, or the type.
+    Text { problem: String, text: Option<String>, rule: String },
+    /// Request text refused in a sentence that names the field itself
+    /// (``query param `tag` is given 2 times, but holds one value``).
+    TextAsSaid { sentence: String, text: Option<String>, rule: String },
+}
+
+/// One refused value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    /// Where the value sits in what was sent (`date`, `lines[0].quantity`);
+    /// for request text, the field's name. When [`Refused::under`] is set,
+    /// the place within that parameter.
+    pub path: String,
+    /// The parameter the value sits in, when it is one of an action's
+    /// several and the decoder refused it.
+    pub under: Option<String>,
+    pub sent: Sent,
+    pub by: RefusedBy,
+}
+
+impl Refused {
+    /// A value the JSON decoder refused at `path`.
+    pub fn by_decoder(sent: Sent, path: impl Into<String>, expected: impl Into<String>, found: impl Into<String>, rule: Option<&str>) -> Self {
+        let by = RefusedBy::Decoder { expected: expected.into(), found: found.into(), rule: rule.map(str::to_string) };
+        Self { path: path.into(), under: None, sent, by }
+    }
+
+    /// The first refusal `error` carries.
+    pub fn from_decoder(sent: Sent, error: &JsonDecodeError) -> Self {
+        Self { path: error.path.clone(), under: None, sent, by: error.refused_by() }
+    }
+
+    /// Every refusal `error` carries, the first first.
+    pub fn every_from_decoder(sent: Sent, error: &JsonDecodeError) -> Vec<Self> {
+        error.refusals().map(|one| Self::from_decoder(sent, one)).collect()
+    }
+
+    /// This refusal, of a value inside `parameter`, one of an action's
+    /// several.
+    pub fn under(mut self, parameter: impl Into<String>) -> Self {
+        self.under = Some(parameter.into());
+        self
+    }
+
+    /// A value at `path` that the calc `name` refused, the rule of the
+    /// field `slot`. `found` is the value as public JSON text.
+    pub fn by_own_rule(sent: Sent, path: impl Into<String>, slot: impl Into<String>, name: impl Into<String>, words: Option<&str>, found: impl Into<String>) -> Self {
+        let by = RefusedBy::OwnRule { slot: slot.into(), name: name.into(), words: words.map(str::to_string), found: found.into() };
+        Self { path: path.into(), under: None, sent, by }
+    }
+
+    /// Request text with nothing sent under the required `name`, whose
+    /// type is `rule`.
+    pub fn missing_text(sent: Sent, name: impl Into<String>, rule: impl Into<String>) -> Self {
+        Self { path: name.into(), under: None, sent, by: RefusedBy::MissingText { rule: rule.into() } }
+    }
+
+    /// Request text under `name` that is not a value of its type or rule:
+    /// `problem` without the field's name, the `text` that was sent or
+    /// measured, and `rule`.
+    pub fn text(sent: Sent, name: impl Into<String>, problem: impl Into<String>, text: Option<&str>, rule: impl Into<String>) -> Self {
+        let by = RefusedBy::Text { problem: problem.into(), text: text.map(str::to_string), rule: rule.into() };
+        Self { path: name.into(), under: None, sent, by }
+    }
+
+    /// Request text under `name` refused in `sentence`, one of the
+    /// sentences [`crate::request_text`] words for the field: nothing sent
+    /// ([`Refused::missing_text`]), a problem after the field's name
+    /// ([`Refused::text`]), or a sentence of its own. For a reader that has
+    /// only the sentence; one that knows which it is calls that
+    /// constructor.
+    pub fn text_as_said(sent: Sent, name: &str, sentence: &str, text: Option<&str>, rule: &str) -> Self {
+        Self { path: name.to_string(), under: None, sent, by: text_refusal(sent.word(), name, sentence, text, rule) }
+    }
+
+    /// Where the value sits in everything that was sent: its path, under
+    /// its parameter when it has one.
+    pub fn place(&self) -> String {
+        match &self.under {
+            Some(parameter) => crate::path_under(parameter, &self.path),
+            None => self.path.clone(),
+        }
+    }
+
+    /// What is wrong, without the field's name, for a page to put beside
+    /// the field.
+    pub fn message(&self) -> String {
+        message_of(&self.by)
+    }
+
+    /// What was found there, in the encoding this kind of refusal has
+    /// today.
+    pub fn found(&self) -> &str {
+        found_of(&self.by)
+    }
+
+    /// What refused the value, as the source writes it.
+    pub fn rule(&self) -> &str {
+        rule_of(&self.by)
+    }
+
+    /// This refusal as one line: what `detail` says when it is the first.
+    pub fn sentence(&self) -> String {
+        match &self.by {
+            RefusedBy::Decoder { expected, found, .. } => {
+                let located = JsonDecodeError::new(&self.path, expected.clone(), found.clone()).message();
+                match &self.under {
+                    Some(parameter) => format!("parameter `{parameter}`: {located}"),
+                    None => located,
+                }
+            }
+            RefusedBy::OwnRule { slot, name, words, found } => own_rule_sentence(slot, name, words.as_deref(), found),
+            RefusedBy::MissingText { .. } => missing_text_sentence(self.sent.word(), &self.path),
+            RefusedBy::Text { problem, .. } => crate::request_text::field_text_refused(self.sent.word(), &self.path, problem),
+            RefusedBy::TextAsSaid { sentence, .. } => sentence.clone(),
+        }
+    }
+
+    /// This refusal as an entry of an answer's `refused` list:
+    /// `{path, message, found, rule}`, whichever rule refused the value.
+    pub fn entry(&self) -> Value {
+        entry_of(&self.place(), &self.by)
+    }
+}
+
+/// The sentence a refusal by a rule of the program's own is reported
+/// with: the author's words and the value, or that the value does not
+/// satisfy the rule.
+pub(crate) fn own_rule_sentence(slot: &str, name: &str, words: Option<&str>, found: &str) -> String {
+    let (before, after) = corvid_ast::calc_rule_refusal(slot, name, words);
+    format!("{before}{found}{after}")
+}
+
+/// The sentence for a required field of request text that was not sent.
+pub(crate) fn missing_text_sentence(source: &str, name: &str) -> String {
+    format!("missing {source} param `{name}`")
+}
+
+/// Which refusal `sentence` is, for the field `name` of request text from
+/// `source`. The one place a sentence about request text is read back.
+pub(crate) fn text_refusal(source: &str, name: &str, sentence: &str, text: Option<&str>, rule: &str) -> RefusedBy {
+    if sentence == missing_text_sentence(source, name) {
+        return RefusedBy::MissingText { rule: rule.to_string() };
+    }
+    let text = text.map(str::to_string);
+    match sentence.strip_prefix(&crate::request_text::field_text_refused(source, name, "")) {
+        Some(problem) => RefusedBy::Text { problem: problem.to_string(), text, rule: rule.to_string() },
+        None => RefusedBy::TextAsSaid { sentence: sentence.to_string(), text, rule: rule.to_string() },
+    }
+}
+
+/// A decoder's refusal of a value that was not sent.
+fn nothing_sent(found: &str) -> bool {
+    found.starts_with("no value")
+}
+
+fn message_of(by: &RefusedBy) -> String {
+    match by {
+        RefusedBy::Decoder { found, .. } if nothing_sent(found) => "is required".to_string(),
+        RefusedBy::Decoder { expected, .. } => format!("must be {expected}"),
+        RefusedBy::OwnRule { name, words, .. } => words.clone().unwrap_or_else(|| format!("must satisfy `{name}`")),
+        RefusedBy::MissingText { .. } => "is required".to_string(),
+        RefusedBy::Text { problem, .. } => problem.clone(),
+        RefusedBy::TextAsSaid { sentence, .. } => sentence.clone(),
+    }
+}
+
+fn found_of(by: &RefusedBy) -> &str {
+    match by {
+        RefusedBy::Decoder { found, .. } if nothing_sent(found) => "nothing",
+        RefusedBy::Decoder { found, .. } | RefusedBy::OwnRule { found, .. } => found,
+        RefusedBy::MissingText { .. } => "nothing",
+        RefusedBy::Text { text, .. } | RefusedBy::TextAsSaid { text, .. } => text.as_deref().unwrap_or("nothing"),
+    }
+}
+
+fn rule_of(by: &RefusedBy) -> &str {
+    match by {
+        RefusedBy::Decoder { expected, rule, .. } => rule.as_deref().unwrap_or(expected),
+        RefusedBy::OwnRule { name, .. } => name,
+        RefusedBy::MissingText { rule } | RefusedBy::Text { rule, .. } | RefusedBy::TextAsSaid { rule, .. } => rule,
+    }
+}
+
+/// The entry for a value at `place` refused by `by`.
+pub(crate) fn entry_of(place: &str, by: &RefusedBy) -> Value {
+    json!({ "path": place, "message": message_of(by), "found": found_of(by), "rule": rule_of(by) })
+}
+
+/// What the keys beside an answer's `refused` list say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Beside {
+    /// The first entry, in the keys its kind of refusal has.
+    First,
+    /// The first entry, with this sentence for `detail` and no other key.
+    FirstSaid(String),
+    /// This sentence about the request as a whole, whatever the list holds.
+    Whole(String),
+}
+
+/// A refused input: every refused value, and the answer that says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedInput {
+    error: String,
+    refused: Vec<Refused>,
+    beside: Beside,
+}
+
+impl RefusedInput {
+    /// The refusal of `refused`, the values in the order what was sent is
+    /// read, under today's `error` code ([`error_code`]). The keys beside
+    /// the list describe the first. `None` when nothing was refused.
+    pub fn new(error: impl Into<String>, refused: Vec<Refused>) -> Option<Self> {
+        (!refused.is_empty()).then(|| Self { error: error.into(), refused, beside: Beside::First })
+    }
+
+    /// The decoder's refusal of what was `sent`: every value `error`
+    /// carries, the first first.
+    pub fn from_decoder(error: impl Into<String>, sent: Sent, refused: &JsonDecodeError) -> Self {
+        Self { error: error.into(), refused: Refused::every_from_decoder(sent, refused), beside: Beside::First }
+    }
+
+    /// A refusal of the request as a whole, which names no value: text
+    /// that is not form data, an input that is no object.
+    pub fn whole(error: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self { error: error.into(), refused: Vec::new(), beside: Beside::Whole(detail.into()) }
+    }
+
+    /// This refusal with `detail` in place of the first entry's own
+    /// sentence: a form names a field by its `shown as` label. A refusal
+    /// of the whole request is left as it is.
+    pub fn said(mut self, detail: impl Into<String>) -> Self {
+        if !matches!(self.beside, Beside::Whole(_)) {
+            self.beside = Beside::FirstSaid(detail.into());
+        }
+        self
+    }
+
+    /// Today's `error` code.
+    pub fn error(&self) -> &str {
+        &self.error
+    }
+
+    /// Every refused value, in the order what was sent is read.
+    pub fn refused(&self) -> &[Refused] {
+        &self.refused
+    }
+
+    /// The one line: `detail`.
+    pub fn detail(&self) -> String {
+        match &self.beside {
+            Beside::First => self.refused.first().map(Refused::sentence).unwrap_or_default(),
+            Beside::FirstSaid(detail) | Beside::Whole(detail) => detail.clone(),
+        }
+    }
+
+    /// Put each value a calc rule refused among these, where the order
+    /// what was sent is read puts it ([`crate::calc_rule_answers::AlsoRefused`]).
+    /// When one is now the first, the keys beside the list describe it.
+    pub(crate) fn place_among(&mut self, place: impl FnOnce(&mut Vec<Refused>) -> bool) {
+        if place(&mut self.refused) {
+            self.beside = Beside::First;
+        }
+    }
+
+    /// The body that answers this refusal with `400`.
+    ///
+    /// `error`, `detail` and `refused` (left out when no value is named)
+    /// are always written. The other keys beside the list describe the
+    /// first entry, and depend on what refused it: `path`, `expected` and
+    /// `found` for the decoder, with `parameter` for one of an action's
+    /// several; `field`, `rule` and `message` for a rule of the program's
+    /// own; none for request text.
+    pub fn to_json(&self) -> Value {
+        let mut body = json!({ "error": self.error, "detail": self.detail() });
+        if !self.refused.is_empty() {
+            body["refused"] = Value::Array(self.refused.iter().map(Refused::entry).collect());
+        }
+        let (Beside::First, Some(first)) = (&self.beside, self.refused.first()) else { return body };
+        match &first.by {
+            RefusedBy::Decoder { expected, found, .. } => {
+                body["path"] = json!(first.path);
+                body["expected"] = json!(expected);
+                body["found"] = json!(found);
+                if let Some(parameter) = &first.under {
+                    body["parameter"] = json!(parameter);
+                }
+            }
+            RefusedBy::OwnRule { slot, name, words, .. } => {
+                body["field"] = json!(slot);
+                body["rule"] = json!(name);
+                if let Some(words) = words {
+                    body["message"] = json!(words);
+                }
+            }
+            RefusedBy::MissingText { .. } | RefusedBy::Text { .. } | RefusedBy::TextAsSaid { .. } => {}
+        }
+        body
+    }
+}
+
+impl std::fmt::Display for RefusedInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::action_input_refusals as refusals;
+    use crate::calc_rule_answers::{rules_not_checked, rules_refused, AlsoRefused, RefusedByRule};
+
+    /// The decoder's refusals of the workshop's sign-up: `seats` out of
+    /// range, and `name` not sent.
+    fn decoders() -> JsonDecodeError {
+        let mut seats = JsonDecodeError::new("seats", "a number between 1 and 6", "0").by_rule("between(1, 6)");
+        seats.also.push(JsonDecodeError::new("name", "String", "no value (the field is absent)"));
+        seats
+    }
+
+    fn date(sent: Sent, words: Option<&str>) -> Refused {
+        Refused::by_own_rule(sent, "date", "NewSignUp.date", "is_workshop_date", words, "\"tomorrow\"")
+    }
+
+    fn date_by_rule(words: Option<&str>) -> RefusedByRule {
+        RefusedByRule {
+            path: "date".into(),
+            slot: "NewSignUp.date".into(),
+            rule: "is_workshop_date".into(),
+            message: words.map(Into::into),
+            found: "\"tomorrow\"".into(),
+        }
+    }
+
+    const WORDS: &str = "Write the date as 2027-03-13.";
+
+    /// Each shape answered today: its name, the refusal, and the body
+    /// written out as it is sent, keys in the order `serde_json` writes
+    /// them.
+    fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
+        let seats_text = || Refused::text(Sent::Form, "seats", "`0` is not a number between 1 and 6", Some("0"), "between(1, 6)");
+        vec![
+            (
+                "a route's body the decoder refuses",
+                RefusedInput::new("invalid_body", Refused::every_from_decoder(Sent::Body, &decoders())).unwrap(),
+                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","message":"is required","path":"name","rule":"String"}]}"#,
+            ),
+            (
+                "a body that is not of its type at the top",
+                RefusedInput::new("invalid_body", vec![Refused::by_decoder(Sent::Body, "", "NewSignUp", "a string", None)]).unwrap(),
+                r#"{"detail":"expected NewSignUp, found a string","error":"invalid_body","expected":"NewSignUp","found":"a string","path":"","refused":[{"found":"a string","message":"must be NewSignUp","path":"","rule":"NewSignUp"}]}"#,
+            ),
+            (
+                "one of an action's several parameters",
+                RefusedInput::new(
+                    "invalid_input",
+                    vec![
+                        Refused::by_decoder(Sent::ActionParameter, "pairs", "Int", "a string", None).under("order"),
+                        Refused::by_decoder(Sent::ActionParameter, "[1]", "Int", "a string", None).under("order"),
+                        Refused::by_decoder(Sent::ActionParameter, "", "Int", "no value", None).under("limit"),
+                    ],
+                )
+                .unwrap(),
+                r#"{"detail":"parameter `order`: at `pairs`: expected Int, found a string","error":"invalid_input","expected":"Int","found":"a string","parameter":"order","path":"pairs","refused":[{"found":"a string","message":"must be Int","path":"order.pairs","rule":"Int"},{"found":"a string","message":"must be Int","path":"order[1]","rule":"Int"},{"found":"nothing","message":"is required","path":"limit","rule":"Int"}]}"#,
+            ),
+            (
+                "a rule of the program's own, with the author's words",
+                RefusedInput::new("invalid_input", vec![date(Sent::ActionJson, Some(WORDS))]).unwrap(),
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
+            ),
+            (
+                "a rule of the program's own, without words",
+                RefusedInput::new("invalid_query", vec![date(Sent::Query, None)]).unwrap(),
+                r#"{"detail":"`NewSignUp.date` must satisfy `is_workshop_date`, and this value does not: \"tomorrow\"","error":"invalid_query","field":"NewSignUp.date","refused":[{"found":"\"tomorrow\"","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"}],"rule":"is_workshop_date"}"#,
+            ),
+            (
+                "both kinds, the rule of the program's own first",
+                {
+                    let mut input = RefusedInput::new("invalid_body", Refused::every_from_decoder(Sent::ActionJson, &decoders())).unwrap();
+                    let mut also = AlsoRefused::default();
+                    also.push(0, date_by_rule(Some(WORDS)));
+                    also.add_to_input(Sent::ActionJson, &mut input);
+                    input
+                },
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"},{"found":"0","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","message":"is required","path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
+            ),
+            (
+                "both kinds, the decoder's first",
+                {
+                    let mut input = RefusedInput::new("invalid_body", Refused::every_from_decoder(Sent::Body, &decoders())).unwrap();
+                    let mut also = AlsoRefused::default();
+                    also.push(1, date_by_rule(None));
+                    also.add_to_input(Sent::Body, &mut input);
+                    input
+                },
+                r#"{"detail":"at `seats`: expected a number between 1 and 6, found 0","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","message":"must be a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"\"tomorrow\"","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"},{"found":"nothing","message":"is required","path":"name","rule":"String"}]}"#,
+            ),
+            (
+                "a form's fields, in the sentence request text has",
+                RefusedInput::new(
+                    "invalid_form",
+                    vec![
+                        seats_text(),
+                        Refused::missing_text(Sent::Form, "name", "String"),
+                        Refused::text_as_said(Sent::Form, "tag", "form param `tag` is given 2 times, but holds one value", Some("a"), "Option<String>"),
+                        Refused::text(Sent::Form, "tags", "a list of 3 items is not a list of 1 to 2 items", Some("a list of 3 items"), "len_between(1, 2)"),
+                    ],
+                )
+                .unwrap(),
+                r#"{"detail":"form param `seats`: `0` is not a number between 1 and 6","error":"invalid_form","refused":[{"found":"0","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"},{"found":"nothing","message":"is required","path":"name","rule":"String"},{"found":"a","message":"form param `tag` is given 2 times, but holds one value","path":"tag","rule":"Option<String>"},{"found":"a list of 3 items","message":"a list of 3 items is not a list of 1 to 2 items","path":"tags","rule":"len_between(1, 2)"}]}"#,
+            ),
+            (
+                "a query's missing field",
+                RefusedInput::new("invalid_query", vec![Refused::missing_text(Sent::Query, "seats", "Int")]).unwrap(),
+                r#"{"detail":"missing query param `seats`","error":"invalid_query","refused":[{"found":"nothing","message":"is required","path":"seats","rule":"Int"}]}"#,
+            ),
+            (
+                "a form's field named by its label",
+                RefusedInput::new("invalid_form", vec![seats_text()]).unwrap().said("Seats must be a number between 1 and 6."),
+                r#"{"detail":"Seats must be a number between 1 and 6.","error":"invalid_form","refused":[{"found":"0","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"}]}"#,
+            ),
+            (
+                "a form's field, a rule of the program's own first",
+                {
+                    let mut input = RefusedInput::new("invalid_form", vec![seats_text()]).unwrap().said("Seats must be a number between 1 and 6.");
+                    let mut also = AlsoRefused::default();
+                    also.push(0, date_by_rule(Some(WORDS)));
+                    also.add_to_input(Sent::Form, &mut input);
+                    input
+                },
+                r#"{"detail":"`NewSignUp.date`: Write the date as 2027-03-13. (this value is \"tomorrow\", which `is_workshop_date` refuses)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","message":"Write the date as 2027-03-13.","path":"date","rule":"is_workshop_date"},{"found":"0","message":"`0` is not a number between 1 and 6","path":"seats","rule":"between(1, 6)"}],"rule":"is_workshop_date"}"#,
+            ),
+            (
+                "the whole request, naming no value",
+                RefusedInput::whole("invalid_input", "the input is a JSON object with one field per parameter"),
+                r#"{"detail":"the input is a JSON object with one field per parameter","error":"invalid_input"}"#,
+            ),
+            (
+                "the whole request, with what a rule refused beside it",
+                {
+                    let mut input = RefusedInput::whole("invalid_form", "form body is not form data");
+                    let mut also = AlsoRefused::default();
+                    also.push(0, date_by_rule(None));
+                    also.add_to_input(Sent::Form, &mut input);
+                    input
+                },
+                r#"{"detail":"form body is not form data","error":"invalid_form","refused":[{"found":"\"tomorrow\"","message":"must satisfy `is_workshop_date`","path":"date","rule":"is_workshop_date"}]}"#,
+            ),
+        ]
+    }
+
+    #[test]
+    fn to_json_writes_todays_bytes_for_every_shape() {
+        for (shape, input, bytes) in shapes() {
+            assert_eq!(serde_json::to_string(&input.to_json()).unwrap(), bytes, "{shape}");
+        }
+    }
+
+    /// The builders both servers called before this type answer the same
+    /// bytes, shape for shape: a built server still calls them.
+    #[test]
+    fn the_builders_before_this_type_answer_the_same_bytes() {
+        let said = |body: Value| serde_json::to_string(&body).unwrap();
+        let expected: std::collections::HashMap<_, _> = shapes().into_iter().map(|(shape, _, bytes)| (shape, bytes)).collect();
+        let decoders = decoders();
+
+        assert_eq!(said(refusals::invalid_body(&decoders)), expected["a route's body the decoder refuses"]);
+        assert_eq!(said(refusals::whole_input_refused_every(&decoders)), expected["a route's body the decoder refuses"]);
+        assert_eq!(
+            said(refusals::invalid_body(&JsonDecodeError::new("", "NewSignUp", "a string"))),
+            expected["a body that is not of its type at the top"]
+        );
+
+        let order = {
+            let mut order = JsonDecodeError::new("pairs", "Int", "a string");
+            order.also.push(JsonDecodeError::new("[1]", "Int", "a string"));
+            order
+        };
+        let limit = JsonDecodeError::new("", "Int", "no value");
+        let mut several = refusals::parameter_refused("order", order.to_json(), &order.message());
+        let mut every = refusals::refused_under("order", &order);
+        every.extend(refusals::refused_under("limit", &limit));
+        several["refused"] = Value::Array(every);
+        assert_eq!(said(several), expected["one of an action's several parameters"]);
+
+        assert_eq!(
+            said(rules_refused("invalid_input", &[date_by_rule(Some(WORDS))]).unwrap()),
+            expected["a rule of the program's own, with the author's words"]
+        );
+        assert_eq!(said(rules_refused("invalid_query", &[date_by_rule(None)]).unwrap()), expected["a rule of the program's own, without words"]);
+
+        let mut first = AlsoRefused::default();
+        first.push(0, date_by_rule(Some(WORDS)));
+        let mut answer = refusals::whole_input_refused_every(&decoders);
+        first.add_to_answer(&mut answer);
+        assert_eq!(said(answer), expected["both kinds, the rule of the program's own first"]);
+
+        let mut second = AlsoRefused::default();
+        second.push(1, date_by_rule(None));
+        let mut answer = refusals::invalid_body(&decoders);
+        second.add_to_answer(&mut answer);
+        assert_eq!(said(answer), expected["both kinds, the decoder's first"]);
+
+        use crate::request_text::{refused_rule_entry, refused_text_entry};
+        let seats_sentence = "form param `seats`: `0` is not a number between 1 and 6";
+        let seats = JsonDecodeError::new("seats", "a number between 1 and 6", "0").by_rule("between(1, 6)");
+        let seats_entry = refused_rule_entry("form", "seats", seats_sentence, Some("0"), &seats);
+        let tags = JsonDecodeError::new("tags", "a list of 1 to 2 items", "a list of 3 items").by_rule("len_between(1, 2)");
+        let fields = json!({
+            "error": "invalid_form",
+            "detail": seats_sentence,
+            "refused": [
+                seats_entry,
+                refused_text_entry("form", "name", "missing form param `name`", None, "String"),
+                refused_text_entry("form", "tag", "form param `tag` is given 2 times, but holds one value", Some("a"), "Option<String>"),
+                refused_rule_entry("form", "tags", "form param `tags`: a list of 3 items is not a list of 1 to 2 items", None, &tags),
+            ],
+        });
+        assert_eq!(said(fields), expected["a form's fields, in the sentence request text has"]);
+        let missing = json!({
+            "error": "invalid_query",
+            "detail": "missing query param `seats`",
+            "refused": [refused_text_entry("query", "seats", "missing query param `seats`", None, "Int")],
+        });
+        assert_eq!(said(missing), expected["a query's missing field"]);
+
+        let labelled = json!({ "error": "invalid_form", "detail": "Seats must be a number between 1 and 6.", "refused": [seats_entry] });
+        assert_eq!(said(labelled.clone()), expected["a form's field named by its label"]);
+        let mut answer = labelled;
+        first.add_to_answer(&mut answer);
+        assert_eq!(said(answer), expected["a form's field, a rule of the program's own first"]);
+
+        assert_eq!(said(refusals::not_an_object()), expected["the whole request, naming no value"]);
+        let mut answer = rules_not_checked("invalid_form", "form body is not form data");
+        let mut beside = AlsoRefused::default();
+        beside.push(0, date_by_rule(None));
+        beside.add_to_answer(&mut answer);
+        assert_eq!(said(answer), expected["the whole request, with what a rule refused beside it"]);
+    }
+
+    #[test]
+    fn the_error_code_is_todays_for_every_way_of_arriving() {
+        use Sent::*;
+        use WhichRules::*;
+        let table = [
+            (Path, BuiltIn, "invalid_path_param"),
+            (Path, OnlyOwn, "invalid_path_param"),
+            (Query, BuiltIn, "invalid_query"),
+            (Query, OnlyOwn, "invalid_query"),
+            (Body, BuiltIn, "invalid_body"),
+            (Body, OnlyOwn, "invalid_body"),
+            (Form, BuiltIn, "invalid_form"),
+            (Form, OnlyOwn, "invalid_form"),
+            (ActionJson, BuiltIn, "invalid_body"),
+            (ActionJson, OnlyOwn, "invalid_input"),
+            (ActionParameter, BuiltIn, "invalid_input"),
+            (ActionParameter, OnlyOwn, "invalid_input"),
+            (ActionForm, BuiltIn, "invalid_form"),
+            (ActionForm, OnlyOwn, "invalid_form"),
+            (Flag, BuiltIn, "invalid_form"),
+            (Flag, OnlyOwn, "invalid_form"),
+        ];
+        assert_eq!(table.len(), Sent::ALL.len() * 2);
+        for (sent, rules, code) in table {
+            assert_eq!(error_code(sent, rules), code, "{sent:?} {rules:?}");
+        }
+        // The codes the builders a built server calls write are the table's.
+        let refused = JsonDecodeError::new("seats", "Int", "a string");
+        assert_eq!(refusals::invalid_body(&refused)["error"], error_code(Body, BuiltIn));
+        assert_eq!(refusals::whole_input_refused_every(&refused)["error"], error_code(ActionJson, BuiltIn));
+        assert_eq!(refusals::parameter_refused("order", refused.to_json(), "")["error"], error_code(ActionParameter, BuiltIn));
+        assert_eq!(refusals::not_an_object()["error"], error_code(ActionParameter, BuiltIn));
+        assert_eq!(refusals::unknown_parameter("sign_up", "seat")["error"], error_code(ActionParameter, BuiltIn));
+    }
+
+    #[test]
+    fn a_sentence_about_request_text_is_read_back_as_what_it_is() {
+        let read = |sentence: &str, text: Option<&str>| Refused::text_as_said(Sent::Query, "seats", sentence, text, "Int");
+        assert_eq!(read("missing query param `seats`", None), Refused::missing_text(Sent::Query, "seats", "Int"));
+        let typed = Refused::text(Sent::Query, "seats", "`two` is not a whole number", Some("two"), "Int");
+        assert_eq!(read("query param `seats`: `two` is not a whole number", Some("two")), typed);
+        assert_eq!(typed.sentence(), "query param `seats`: `two` is not a whole number");
+        let twice = read("query param `seats` is given 2 times, but holds one value", Some("1"));
+        assert_eq!(twice.message(), twice.sentence());
+        assert_eq!(RefusedInput::new("invalid_query", Vec::new()), None);
+    }
+}

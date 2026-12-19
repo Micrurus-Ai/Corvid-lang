@@ -101,7 +101,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                 eprintln!("error: action `{action}` takes no `--{unknown}`{meant}");
                 return Ok(1);
             }
-            match decode_text_input(endpoint, &given, &types_by_id, "flag", crate::action_calls::Rules { ir: &ir, runtime: None }) {
+            match decode_text_input(endpoint, &given, &types_by_id, corvid_public_json::refused_input::Sent::Flag, crate::action_calls::Rules { ir: &ir, runtime: None }) {
                 Ok(inputs) => inputs,
                 Err(TextInputRefusal::Unsupported(detail)) => {
                     eprintln!("error: {detail}");
@@ -109,11 +109,11 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                 }
                 // Every refused flag, one line each.
                 Err(TextInputRefusal::RefusedFields(refused)) => {
-                    for entry in &refused.refused {
-                        eprintln!("error: `--{}` {}", entry["path"].as_str().unwrap_or(""), entry["message"].as_str().unwrap_or(""));
+                    for entry in refused.refused() {
+                        eprintln!("error: `--{}` {}", entry.place(), entry.message());
                     }
-                    if refused.refused.is_empty() {
-                        eprintln!("error: {}", refused.detail);
+                    if refused.refused().is_empty() {
+                        eprintln!("error: {}", refused.detail());
                     }
                     return Ok(1);
                 }

@@ -118,7 +118,12 @@ fn a_rule_must_be_a_calc_of_the_fields_type_that_returns_bool() {
     assert!(one("calc size(s: String) -> Int:\n    return s.length()\n\ntype T:\n    a: String where size\n").contains("`size` returns `Int`; a rule returns `Bool`"));
     assert!(one("calc both(a: String, b: String) -> Bool:\n    return a == b\n\ntype T:\n    a: String where both\n").contains("takes 2 parameters; a rule takes the one value it judges"));
     // Narrowed for now, by name: a parameter's rule.
-    assert!(one("agent take(sku: String where valid_sku) -> String:\n    return sku\n").contains("a parameter cannot be refined by a calc yet"));
+    // It names every rule a parameter does take, not only a range.
+    let on_a_parameter = one("agent take(sku: String where valid_sku) -> String:\n    return sku\n");
+    assert!(on_a_parameter.contains("a parameter cannot be refined by a calc yet"), "{on_a_parameter}");
+    for works in ["`where between(1, 50)`", "`where len_between(1, 80)`", "`where not_blank`"] {
+        assert!(on_a_parameter.contains(works), "{works}: {on_a_parameter}");
+    }
     // The message is text.
     assert!(one("type T:\n    a: String where valid_sku else 3\n").contains("the message for a refused value"));
 }

@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
+use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
 use corvid_public_json::request_text::{decoded_text_refused, field_text_refused, field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
 use serde::Deserialize;
@@ -805,24 +806,13 @@ pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>
     })
 }
 
-/// The `refused` entry for `field` of request text from `source`, refused
-/// with `sentence`, as `corvid serve` writes it: the first text sent under
-/// its name (a list refused as a whole too, whose sentence says what was
-/// measured), and the rule that refused it or else the type it holds.
-pub(super) fn text_refused_entry(field: &str, given: &HashMap<String, Vec<String>>, source: &str, sentence: &str, rule: &str) -> Value {
+/// The refusal of `field` of request text `sent`, which `sentence` says, as
+/// `corvid serve` writes it: the first text sent under its name (a list
+/// refused as a whole too, whose sentence says what was measured), and the
+/// rule that refused it or else the type it holds.
+pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, sentence: &str, rule: &str) -> Refused {
     let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
-    corvid_public_json::request_text::refused_text_entry(source, field, sentence, raw, rule)
-}
-
-/// The 400 that answers request text with refused fields: the first
-/// refusal's sentence as `detail`, as before, and every refused field in
-/// `refused`, as `corvid serve` answers it.
-pub(super) fn text_refusal(kind: &str, detail: &str, refused: Vec<Value>) -> Value {
-    let mut body = json!({ "error": kind, "detail": detail });
-    if !refused.is_empty() {
-        body["refused"] = Value::Array(refused);
-    }
-    body
+    Refused::text_as_said(sent, field, sentence, raw, rule)
 }
 
 /// One value read from the form-encoded `given` texts under `field`'s
@@ -857,8 +847,8 @@ pub(super) unsafe fn text_value(
 /// the request-text rule `corvid serve` reads a query or a form by
 /// (`field_texts`), decoded through its plan. Every field is read, as
 /// `corvid serve` reads them: a text not of its field's type, or a value
-/// outside its field's rule, is refused, and the 400 of `kind` naming each
-/// refused field, up to `MOST_REFUSED`, is the `Err`: its caller adds each
+/// outside its field's rule, is refused, and the refusal of what was `sent`
+/// naming each refused field, up to `MOST_REFUSED`, is the `Err`: its caller adds each
 /// value a calc rule refuses, of those the reading passed over, before it
 /// answers ([`super::decoded_rules::answer_refused_with_rules`]).
 ///
@@ -867,19 +857,19 @@ pub(super) unsafe fn text_value(
 pub(super) unsafe fn text_record(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
-    source: &str,
-    kind: &str,
+    sent: Sent,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
-) -> Result<i64, Value> {
+) -> Result<i64, RefusedInput> {
+    let source = sent.word();
+    let kind = error_code(sent, WhichRules::BuiltIn);
     let (declared, record_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
     // A value left to a calc rule is listed under the record's own name:
     // the rule's refusal names its field by it (`Order.sku`).
     let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
     let mut record = serde_json::Map::new();
-    let mut first: Option<String> = None;
-    let mut refused: Vec<Value> = Vec::new();
+    let mut refused: Vec<Refused> = Vec::new();
     for field in fields {
         if refused.len() >= corvid_public_json::MOST_REFUSED {
             break;
@@ -889,8 +879,7 @@ pub(super) unsafe fn text_record(
         let value = match field_json(field, given, source) {
             Ok(value) => value,
             Err(sentence) => {
-                refused.push(text_refused_entry(&field.name, given, source, &sentence, &type_name));
-                first.get_or_insert(sentence);
+                refused.push(text_refused(&field.name, given, sent, &sentence, &type_name));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());
                 continue;
@@ -902,19 +891,23 @@ pub(super) unsafe fn text_record(
         // field is refused.
         if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation_in(&record_name, &field.name, declared, &value)) {
             let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
-            let sentence = field_text_refused(source, &field.name, &decoded_text_refused(raw, &error));
-            // The shared entry for a field its rule refused: a list
-            // measured as a whole is found as what was measured.
-            refused.push(corvid_public_json::request_text::refused_rule_entry(source, &field.name, &sentence, raw, &error));
-            first.get_or_insert(sentence);
+            // What was found is the one text sent, or what the rule
+            // measured for a list: "a list of 3 items", never one item.
+            let found = raw.unwrap_or(&error.found);
+            let rule = error.rule.as_deref().unwrap_or(&error.expected);
+            refused.push(Refused::text(sent, &field.name, decoded_text_refused(raw, &error), Some(found), rule));
             corvid_public_json::note_refused_so_far(refused.len());
             continue;
         }
         record.insert(field.name.clone(), value);
     }
-    if let Some(detail) = first {
-        let detail = refused.first().and_then(|entry| crate::refused_form::labelled_sentence(&declared, entry)).unwrap_or(detail);
-        return Err(text_refusal(kind, &detail, refused));
+    if let Some(input) = RefusedInput::new(kind, refused) {
+        // A field with a `shown as` label is named by it in `detail`.
+        let labelled = input.refused().first().and_then(|first| crate::refused_form::labelled_sentence(&declared, &first.entry()));
+        return Err(match labelled {
+            Some(words) => input.said(words),
+            None => input,
+        });
     }
     let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));
     Ok(unsafe { decode_record(Value::Object(record), given, &repeated, plan, plan_len, typeinfos) }
@@ -930,18 +923,17 @@ pub(super) unsafe fn text_record(
 pub(super) unsafe fn text_record_leaving_rules(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
-    source: &str,
-    kind: &str,
+    sent: Sent,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
     not_checked: fn(&str) -> !,
 ) -> i64 {
-    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, source, kind, plan, plan_len, typeinfos) });
+    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, plan, plan_len, typeinfos) });
     match read {
         Ok(bits) => bits,
-        Err(body) => unsafe {
-            super::decoded_rules::answer_refused_with_rules(body, &[super::decoded_rules::PassedOverIn::new(passed, plan, plan_len, typeinfos)], not_checked)
+        Err(refused) => unsafe {
+            super::decoded_rules::answer_refused_with_rules(refused, sent, &[super::decoded_rules::PassedOverIn::new(passed, plan, plan_len, typeinfos)], not_checked)
         },
     }
 }
@@ -961,8 +953,8 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
     // Decoded with its calc rules left to the runner, which runs them next.
-    let query = unsafe { text_record_leaving_rules(fields, &request.query, "query", "invalid_query", plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
-    unsafe { super::decoded_rules::hold_route_value(query, plan, plan_len, typeinfos, "invalid_query") };
+    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+    unsafe { super::decoded_rules::hold_route_value(query, plan, plan_len, typeinfos, Sent::Query) };
     query
 }
 
@@ -985,8 +977,8 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     if let Some(fields) = &entry.form {
         let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
         let given = form_pairs(text, "invalid_form");
-        let form = unsafe { text_record_leaving_rules(fields, &given, "form", "invalid_form", plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
-        unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, "invalid_form") };
+        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+        unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, Sent::Form) };
         return form;
     }
     let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
@@ -998,13 +990,14 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         // with each value a calc rule refuses among them.
         Err(error) => unsafe {
             super::decoded_rules::answer_refused_with_rules(
-                corvid_public_json::action_input_refusals::invalid_body(&error),
+                corvid_public_json::action_input_refusals::body_refused(&error),
+                Sent::Body,
                 &[super::decoded_rules::PassedOverIn::new(passed, plan, plan_len, typeinfos)],
                 super::decoded_rules::route_rule_not_checked,
             )
         },
     };
-    unsafe { super::decoded_rules::hold_route_value(body, plan, plan_len, typeinfos, "invalid_body") };
+    unsafe { super::decoded_rules::hold_route_value(body, plan, plan_len, typeinfos, Sent::Body) };
     body
 }
 

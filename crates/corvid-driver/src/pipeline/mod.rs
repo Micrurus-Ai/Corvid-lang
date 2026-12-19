@@ -112,8 +112,13 @@ struct BrokenDeclaration {
 
 impl BrokenDeclaration {
     /// Whether `diagnostic` follows from this declaration not parsing: it
-    /// lies in the declaration's text, or names what it declares.
+    /// lies in the declaration's text, or names what it declares. One from
+    /// an imported module does neither: its offset is into another file's
+    /// text, and a module cannot name what its importer declares.
     fn touches(&self, diagnostic: &Diagnostic) -> bool {
+        if diagnostic.origin.is_some() {
+            return false;
+        }
         if (self.start..self.end).contains(&diagnostic.span.start) {
             return true;
         }
@@ -691,4 +696,40 @@ fn root_file_models(file: &corvid_ast::File, path: &Path) -> HashMap<String, (Pa
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod what_follows_from_a_syntax_error {
+    use super::*;
+
+    fn at(start: usize, origin: Option<&str>) -> Diagnostic {
+        let undefined_name = "E0201";
+        Diagnostic {
+            origin: origin.map(|path| (PathBuf::from(path), std::sync::Arc::new("agent helper() -> Int:\n    return missing\n".to_string()))),
+            span: Span::new(start, start + 1),
+            message: "undefined name `missing`".to_string(),
+            hint: None,
+            // Not written as a field with its value: a test reads each code this file writes that way.
+            code: undefined_name,
+        }
+    }
+
+    /// An error is dropped for lying in a declaration that did not parse
+    /// only when it is in the same file. An imported module's error at an
+    /// offset inside that declaration's text is a mistake of its own, in
+    /// another file, and is kept.
+    #[test]
+    fn an_imported_modules_error_is_not_dropped_for_where_it_sits() {
+        let source = "agent broken( -> Int:\n    return missing\n\nagent fine() -> Int:\n    return 1\n";
+        let inside = source.find("return missing").expect("the line is there");
+        let mut diagnostics = vec![at(13, None), at(inside, None), at(inside, Some("lib.cor"))];
+        syntax_errors_alone(&mut diagnostics, 1, source);
+        assert_eq!(diagnostics.len(), 2, "{:?}", diagnostics.iter().map(|d| d.origin.is_some()).collect::<Vec<_>>());
+        assert!(diagnostics[1].origin.is_some(), "the imported module's error is the one kept");
+
+        let mut warnings = vec![at(inside, None), at(inside, Some("lib.cor"))];
+        warnings_beside_syntax_errors(&mut warnings, &[at(13, None)], source);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].origin.is_some(), "the imported module's warning is the one kept");
+    }
 }

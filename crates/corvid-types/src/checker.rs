@@ -932,7 +932,7 @@ impl<'a> Checker<'a> {
         // Narrowed for now, by name: a parameter's rule is run where the
         // call starts, which the next slice builds. A field's is run here.
         if what == "parameter" {
-            return Some(format!("a parameter cannot be refined by a calc yet; `where {name}` works on a record's field, and a range, `where between(1, 50)`, works here"));
+            return Some(format!("a parameter cannot be refined by a calc yet; `where {name}` works on a record's field, and a parameter takes a range, `where between(1, 50)`, a length, `where len_between(1, 80)`, or `where not_blank`"));
         }
         let calc = self.file.decls.iter().find_map(|decl| match decl {
             Decl::Fn(calc) if calc.name.name == *name => Some(calc),

@@ -62,7 +62,11 @@ write what a person is told when their value is refused:
 ```
 
 Without `else`, the message names the rule: "`NewItem.link` must satisfy
-`web_address`".
+`web_address`". For now the calc must be declared in the same module as
+the type; a calc imported from another module is refused, and the
+message says to declare one here that calls it. `else` after
+`not_blank` is refused: the built-in rule says what it refused in its
+own words.
 
 ## Where a rule can be written
 
@@ -94,7 +98,12 @@ action's input, a model's answer and an assistant's call. A constant in
 the source that breaks a rule is a compile error. A form generated for
 the type carries a number's range, a text's smallest length and
 `not_blank` to the browser, which checks before sending; the server
-checks either way.
+checks either way. A text's greatest length is checked by the server
+only. In a box of several lines, which a text that allows more than 100
+characters gets, the browser refuses empty text for `not_blank` and the
+server refuses text that is only white space. A rule of your own that
+refuses empty text makes its field required in the browser; the rest of
+what it refuses is checked by the server.
 
 A refused value from a request is answered `400`. Its `refused` list
 names every value a rule refused, each where it sits in what was sent
