@@ -540,6 +540,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
                     var_local: loop_local,
                     var_name: "chunk".into(),
                     iter: prompt_call,
+                    walks_its_own_copy: false,
                     body: IrBlock {
                         stmts: vec![IrStmt::Yield {
                             value: yielded_local,

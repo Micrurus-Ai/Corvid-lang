@@ -1633,6 +1633,7 @@ impl<'a> Lowerer<'a> {
                     var_name: var.name.clone(),
                     iter: self.lower_expr(iter),
                     body: self.lower_block(body),
+                    walks_its_own_copy: false,
                     span: *span,
                 }
             }

@@ -411,6 +411,7 @@ fn lower_stmt(
             var_local,
             iter,
             body,
+            walks_its_own_copy,
             span,
             ..
         } => lower_for(
@@ -418,6 +419,7 @@ fn lower_stmt(
             *var_local,
             iter,
             body,
+            *walks_its_own_copy,
             *span,
             runtime.rules.counting.get().counts_passes_of(stmt),
             current_return_ty,
@@ -620,6 +622,8 @@ fn lower_for(
     var_local: LocalId,
     iter: &IrExpr,
     body: &IrBlock,
+    // The list is a copy made for this loop alone (`IrStmt::For`).
+    walks_its_own_copy: bool,
     span: Span,
     // Whether each pass is a round of a calc rule's budget (`rule_rounds`).
     passes_are_rounds: bool,
@@ -693,8 +697,9 @@ fn lower_for(
         runtime,
     )?;
 
-    // Literals and map snapshots are already private to this iteration.
-    let fresh_list = matches!(&iter.kind, IrExprKind::List { .. } | IrExprKind::BuiltinMethod {
+    // Literals, map snapshots and a copy made for the loop are already
+    // private to this iteration.
+    let fresh_list = walks_its_own_copy || matches!(&iter.kind, IrExprKind::List { .. } | IrExprKind::BuiltinMethod {
         kind: corvid_types::BuiltinMethodKind::MapKeys | corvid_types::BuiltinMethodKind::MapValues, ..
     });
     let iter_ptr = if matches!(iter.ty, Type::List(_)) && !fresh_list {

@@ -234,6 +234,27 @@ fn map_and_filter_run_on_a_list_of_text() {
     );
 }
 
+/// A `map` whose answers are of the list's own element type writes them
+/// into a copy of the list made for it, never into the list: the list
+/// mapped, and another name for it, keep their items, on both tiers.
+#[test]
+fn map_leaves_the_list_it_maps_and_its_other_names_as_they_were() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    names = [\"a\" + \"\", \"b\" + \"\"]\n    same = names\n    loud = names.map(name -> name + \"!\")\n    again = loud.map(name -> name + \"?\")\n    return names[0] + names[1] + same[0] + same[1] + \"|\" + loud[0] + loud[1] + \"|\" + again[0] + again[1] + \"|\" + names.length().to_string() + loud.length().to_string() == \"abab|a!b!|a!?b!?|22\"\n",
+        true,
+    );
+}
+
+/// The same for a list of numbers with a decimal point, whose answers are
+/// written over the items they came from.
+#[test]
+fn map_writes_a_list_of_floats_into_its_own_copy() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    sizes = [1.5, 2.5, 4.0]\n    doubled = sizes.map(size -> size * 2.0)\n    return doubled[0] + doubled[1] + doubled[2] == 16.0 and sizes[0] + sizes[1] + sizes[2] == 8.0 and doubled.length() == 3\n",
+        true,
+    );
+}
+
 /// `map` from records to text and to numbers, with a named function.
 #[test]
 fn map_runs_on_a_list_of_records() {

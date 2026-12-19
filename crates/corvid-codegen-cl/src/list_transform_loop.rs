@@ -22,8 +22,8 @@
 //! the body reads them as it did. Any other function is called through the
 //! value passed.
 
-use corvid_ast::{Span, UnaryOp};
-use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrLambdaParam, IrLiteral, IrParam, IrStmt};
+use corvid_ast::{BinaryOp, Span, UnaryOp};
+use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrLambdaParam, IrLiteral, IrParam, IrPathSeg, IrStmt};
 use corvid_resolve::LocalId;
 use corvid_types::{BuiltinMethodKind, Type};
 
@@ -37,6 +37,7 @@ const FUNCTION: LocalId = LocalId(BASE + 1);
 const START: LocalId = LocalId(BASE + 2);
 const ITEM: LocalId = LocalId(BASE + 3);
 const RESULT: LocalId = LocalId(BASE + 4);
+const INDEX: LocalId = LocalId(BASE + 5);
 
 /// The parameters and body of the function that runs `kind` on a list of
 /// `receiver`'s type with a function of `function`'s type, giving
@@ -111,11 +112,34 @@ pub(crate) fn written_out(
         span,
     };
     let item = || local(ITEM, "item", element);
-    let each = |body: Vec<IrStmt>| IrStmt::For { var_local: ITEM, var_name: "item".to_string(), iter: local(LIST, "list", receiver), body: block(body), span };
+    let each = |body: Vec<IrStmt>| IrStmt::For { var_local: ITEM, var_name: "item".to_string(), iter: local(LIST, "list", receiver), body: block(body), walks_its_own_copy: false, span };
+    // A loop over `result`, a copy of the list made for it alone, which it
+    // walks without a snapshot of its own and writes its answers into.
+    let each_in_the_copy = |body: Vec<IrStmt>| IrStmt::For { var_local: ITEM, var_name: "item".to_string(), iter: local(RESULT, "result", receiver), body: block(body), walks_its_own_copy: true, span };
+    let int = |value: i64| IrExpr { kind: IrExprKind::Literal(IrLiteral::Int(value)), ty: Type::Int, span };
+    let method = |kind: BuiltinMethodKind, args: Vec<IrExpr>, ty: Type| IrExpr { kind: IrExprKind::BuiltinMethod { kind, receiver: Box::new(local(LIST, "list", receiver)), args }, ty, span };
+    // `list.slice(0, list.length())`: every item, in a new list.
+    let copy = || method(BuiltinMethodKind::ListSlice, vec![int(0), method(BuiltinMethodKind::ListLength, Vec::new(), Type::Int)], receiver.clone());
+    let index = || local(INDEX, "index", &Type::Int);
+    let write_at = |value: IrExpr| IrStmt::Assign { local_id: RESULT, root_ty: receiver.clone(), name: "result".to_string(), path: vec![IrPathSeg::Index(index())], op: None, value, span };
+    let step = || IrStmt::Assign { local_id: INDEX, root_ty: Type::Int, name: "index".to_string(), path: Vec::new(), op: Some(BinaryOp::Add), value: int(1), span };
+    let count_from_zero = || IrStmt::Let { local_id: INDEX, name: "index".to_string(), ty: Type::Int, value: int(0), span };
     let begin = |ty: &Type, value: IrExpr| IrStmt::Let { local_id: RESULT, name: "result".to_string(), ty: ty.clone(), value, span };
 
     let mut params = vec![param(LIST, "list", receiver)];
     let body = match kind {
+        // An answer of the list's own element type is written over the
+        // item it came from, in the copy: one list, never grown.
+        BuiltinMethodKind::ListMap if result == receiver && crate::native_list_slice(receiver) => vec![
+            begin(result, copy()),
+            count_from_zero(),
+            each_in_the_copy({
+                let mut pass = applied(vec![item()], &|value| write_at(value));
+                pass.push(step());
+                pass
+            }),
+            give(local(RESULT, "result", result)),
+        ],
         BuiltinMethodKind::ListMap => vec![
             begin(result, empty(result)),
             each(applied(vec![item()], &|value| add(result, value))),
