@@ -228,6 +228,7 @@ pub(crate) fn cmd_serve(
         None => None,
     };
     let dev_sign_in_served = auth_context.as_ref().is_some_and(|ctx| ctx.dev_sign_in.is_some());
+    let dev_sign_in_store = auth_context.as_ref().and_then(|ctx| ctx.dev_sign_in.as_ref()?.store.clone());
 
     let addr: SocketAddr = listen
         .parse()
@@ -1014,7 +1015,7 @@ pub(crate) fn cmd_serve(
         }
         if dev_sign_in_served {
             println!("  GET    /auth/dev                   -> development sign-in page");
-            println!("corvid serve: WARNING: development sign-in is on. Anyone who can open http://{bound}/auth/dev is signed in as any role; users and sessions are kept in memory only.");
+            println!("corvid serve: WARNING: development sign-in is on. Anyone who can open http://{bound}/auth/dev is signed in as any role; {}.", crate::serve_auth::dev_sign_in::kept_where(dev_sign_in_store.as_deref()));
         }
         let (shutdown, requested) = tokio::sync::oneshot::channel();
         let server = std::future::IntoFuture::into_future(
