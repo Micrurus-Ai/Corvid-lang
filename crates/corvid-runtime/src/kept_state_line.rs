@@ -1,4 +1,4 @@
-//! The start-up line that says what `corvid serve` keeps when it stops.
+//! The start-up line that says what a server keeps when it stops.
 //!
 //! It used to read "state is in-memory", which a tester took to mean
 //! that their table rows were not saved. Rows are always saved in the
@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// The line for a server started with or without a data directory.
 /// `stores_rows` is whether the program declares a table.
-pub(super) fn kept_state_line(data_dir: Option<&Path>, stores_rows: bool) -> String {
+pub fn kept_state_line(data_dir: Option<&Path>, stores_rows: bool) -> String {
     let rows = if stores_rows { "; table rows are saved in the database either way" } else { "" };
     match data_dir {
         Some(dir) => format!("  sign-ins, approvals and held requests are kept in {}{rows}", dir.display()),
