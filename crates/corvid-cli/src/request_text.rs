@@ -32,20 +32,33 @@ pub(crate) fn urlencoded_record(
 pub(crate) struct TextRefused {
     pub(crate) detail: String,
     pub(crate) refused: Vec<serde_json::Value>,
+    /// The value a calc rule refused, when it was put first in `refused`
+    /// ([`TextRefused::also`]): the answer's own keys describe it.
+    first_by_rule: Option<corvid_public_json::calc_rule_answers::RefusedByRule>,
 }
 
 impl TextRefused {
     /// A refusal of the text as a whole, naming no field.
     pub(crate) fn alone(detail: String) -> Self {
-        Self { detail, refused: Vec::new() }
+        Self { detail, refused: Vec::new(), first_by_rule: None }
+    }
+
+    /// Name each value a calc rule refuses among the refused fields, where
+    /// the order the text is read puts it.
+    pub(crate) fn also(&mut self, by_rules: &corvid_public_json::calc_rule_answers::AlsoRefused) {
+        self.first_by_rule = by_rules.add_to(&mut self.refused).cloned();
     }
 
     /// The 400 body for `error`: `detail`, and `refused` when a field
-    /// was named.
+    /// was named. Its keys outside the list describe the first refusal,
+    /// a calc rule's as a rule's refusal alone is answered.
     pub(crate) fn body(&self, error: &str) -> serde_json::Value {
         let mut body = serde_json::json!({ "error": error, "detail": self.detail });
         if !self.refused.is_empty() {
             body["refused"] = serde_json::Value::Array(self.refused.clone());
+        }
+        if let Some(first) = &self.first_by_rule {
+            first.describe_as_first(&mut body);
         }
         body
     }
@@ -79,7 +92,7 @@ impl Refusals {
     }
 
     pub(crate) fn into_refusal(self) -> Option<TextRefused> {
-        self.first.map(|detail| TextRefused { detail, refused: self.refused })
+        self.first.map(|detail| TextRefused { detail, refused: self.refused, first_by_rule: None })
     }
 }
 

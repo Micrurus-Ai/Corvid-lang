@@ -215,8 +215,9 @@ fn hold_passed_over(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, p
                 .map_err(|error| could_not_check(format!("`{}` did not read again as its type: {}", one.path, error.message())))?;
                 let mut refused = Vec::new();
                 hold_one(interp.hold_field(&one.owner, &one.field, &value, Span::new(0, 0)).await, &one.path, &mut refused)?;
-                for refusal in &refused {
-                    also.push(one.refused_before, refusal.entry());
+                // `hold_one` keeps a rule's refusal only, so each is one.
+                for refusal in refused.iter().filter_map(RuleRefusal::refused_by_rule) {
+                    also.push(one.refused_before, refusal);
                 }
             }
             Ok(also)

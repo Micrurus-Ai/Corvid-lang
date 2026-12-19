@@ -245,7 +245,7 @@ pub(crate) fn decode_text_input(
         // named among them.
         Ok(decoded) => decoded.map_err(|undecoded| match undecoded.error {
             TextInputRefusal::RefusedFields(mut refused) => {
-                undecoded.by_rules.add_to(&mut refused.refused);
+                refused.also(&undecoded.by_rules);
                 TextInputRefusal::RefusedFields(refused)
             }
             other => other,

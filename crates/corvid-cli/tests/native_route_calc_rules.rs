@@ -142,7 +142,7 @@ fn a_built_server_holds_a_requests_values_to_their_rules_as_corvid_serve_does() 
 
     const JSON: &str = "application/json";
     const FORM: &str = "application/x-www-form-urlencoded";
-    let cases: [(&str, &str, &str, &str, u16); 29] = [
+    let cases: [(&str, &str, &str, &str, u16); 31] = [
         ("POST", "/order", JSON, r#"{"sku":"SKU-123456","pairs":2}"#, 200),
         // Refused with the author's message; then with the rule's name.
         ("POST", "/order", JSON, r#"{"sku":"sku 1","pairs":2}"#, 400),
@@ -160,6 +160,10 @@ fn a_built_server_holds_a_requests_values_to_their_rules_as_corvid_serve_does() 
         ("POST", "/actions/place", JSON, r#"{"sku":"nope","pairs":"two"}"#, 400),
         ("POST", "/actions/place", FORM, "sku=nope&pairs=two", 400),
         ("POST", "/actions/label", JSON, r#"{"sku":5,"order":{"sku":"nope","pairs":2}}"#, 400),
+        // The value a rule refuses sent first, under a parameter and in a
+        // list: the keys outside the `refused` list describe it.
+        ("POST", "/actions/label", JSON, r#"{"sku":"x","order":{"sku":"nope","pairs":"two"}}"#, 400),
+        ("POST", "/basket", JSON, r#"{"orders":[{"sku":"SKU-123456","pairs":3},{"sku":"SKU-123456","pairs":"x"}]}"#, 400),
         // Inside a list, each at its place.
         ("POST", "/basket", JSON, r#"{"orders":[{"sku":"SKU-123456","pairs":2},{"sku":"nope","pairs":2},{"sku":"SKU-000000","pairs":5}]}"#, 400),
         ("POST", "/basket", JSON, r#"{"orders":[{"sku":"SKU-123456","pairs":2}]}"#, 200),
@@ -200,8 +204,37 @@ fn a_built_server_holds_a_requests_values_to_their_rules_as_corvid_serve_does() 
     let places: Vec<&str> = mixed["refused"].as_array().expect("every refusal").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
     assert_eq!(places, ["sku", "order.sku"], "{mixed}");
 
+    // The keys outside the list describe its first entry. A rule refused
+    // the first value sent in each of these, and the keys used to describe
+    // the later value the decoder refused, on both servers alike.
+    let rule_first: [(&str, &str, &str, &str, &str); 6] = [
+        ("POST", "/order", JSON, r#"{"sku":"nope","pairs":"two"}"#, "sku"),
+        ("POST", "/order-form", FORM, "sku=nope&pairs=two", "sku"),
+        ("GET", "/find?sku=nope&pairs=two", JSON, "", "sku"),
+        ("POST", "/actions/place", JSON, r#"{"sku":"nope","pairs":"two"}"#, "sku"),
+        ("POST", "/actions/place", FORM, "sku=nope&pairs=two", "sku"),
+        ("POST", "/actions/label", JSON, r#"{"sku":"x","order":{"sku":"nope","pairs":"two"}}"#, "order.sku"),
+    ];
+    for (method, path, content_type, body, first_path) in rule_first {
+        let refused = json_of(&send(&built_addr, method, path, content_type, body));
+        assert_eq!(refused["refused"][0]["path"], first_path, "{method} {path} {body}: {refused}");
+        assert_eq!(
+            (refused["field"].as_str(), refused["rule"].as_str(), refused["message"].as_str()),
+            (Some("Order.sku"), Some("valid_sku"), Some("Use the format SKU-123456")),
+            "{method} {path} {body}: {refused}"
+        );
+        assert_eq!(refused["detail"], "`Order.sku`: Use the format SKU-123456 (this value is \"nope\", which `valid_sku` refuses)", "{method} {path} {body}: {refused}");
+        for key in ["path", "expected", "found", "parameter"] {
+            assert!(refused.get(key).is_none(), "{method} {path} {body}: `{key}` would describe the second entry: {refused}");
+        }
+    }
+    // The decoder's refusal first: its own keys, as before.
+    let decoder_first = json_of(&send(&built_addr, "POST", "/actions/label", JSON, r#"{"sku":5,"order":{"sku":"nope","pairs":2}}"#));
+    assert_eq!(decoder_first["parameter"], "sku", "{decoder_first}");
+    assert!(decoder_first.get("field").is_none(), "{decoder_first}");
+
     // What both answered, read once on the built server.
-    let basket = json_of(&send(&built_addr, "POST", "/basket", JSON, r#"{"orders":[{"sku":"SKU-123456","pairs":2},{"sku":"nope","pairs":2},{"sku":"SKU-000000","pairs":5}]}"#));
+    let basket =json_of(&send(&built_addr, "POST", "/basket", JSON, r#"{"orders":[{"sku":"SKU-123456","pairs":2},{"sku":"nope","pairs":2},{"sku":"SKU-000000","pairs":5}]}"#));
     let places: Vec<&str> = basket["refused"].as_array().expect("every refusal").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
     assert_eq!(places, ["orders[1].sku", "orders[2].pairs"], "{basket}");
     assert_eq!(basket["message"], "Use the format SKU-123456", "{basket}");

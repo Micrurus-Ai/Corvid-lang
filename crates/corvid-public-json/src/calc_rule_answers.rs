@@ -38,6 +38,32 @@ impl RefusedByRule {
         let message = self.message.clone().unwrap_or_else(|| format!("must satisfy `{}`", self.rule));
         json!({ "path": self.path, "message": message, "found": self.found, "rule": self.rule })
     }
+
+    /// Make the keys of `answer` outside its `refused` list describe this
+    /// refusal, the first of the list: its sentence as `detail`, its
+    /// `field` and `rule`, and `message` when the author wrote one. `error`
+    /// and `refused` are kept. The keys that describe a value its type
+    /// refused (`path`, `expected`, `found`, and an action's `parameter`)
+    /// are taken out: left in, they would describe a later entry.
+    pub fn describe_as_first(&self, answer: &mut Value) {
+        let Some(body) = answer.as_object_mut() else { return };
+        let was = std::mem::take(body);
+        if let Some(error) = was.get("error") {
+            body.insert("error".into(), error.clone());
+        }
+        body.insert("detail".into(), json!(self.sentence()));
+        body.insert("field".into(), json!(self.slot));
+        body.insert("rule".into(), json!(self.rule));
+        if let Some(message) = &self.message {
+            body.insert("message".into(), json!(message));
+        }
+        const DESCRIBED_ANOTHER: [&str; 5] = ["path", "expected", "found", "parameter", "message"];
+        for (key, value) in was {
+            if !body.contains_key(&key) && !DESCRIBED_ANOTHER.contains(&key.as_str()) {
+                body.insert(key, value);
+            }
+        }
+    }
 }
 
 /// The body that answers values calc rules refused, under `error`
@@ -46,58 +72,64 @@ impl RefusedByRule {
 /// and every refusal in `refused`. `None` when nothing was refused.
 pub fn rules_refused(error: &str, every: &[RefusedByRule]) -> Option<Value> {
     let first = every.first()?;
-    let mut body = json!({ "error": error, "detail": first.sentence(), "field": first.slot, "rule": first.rule });
-    if let Some(message) = &first.message {
-        body["message"] = json!(message);
-    }
+    let mut body = json!({ "error": error });
+    first.describe_as_first(&mut body);
     body["refused"] = Value::Array(every.iter().map(RefusedByRule::entry).collect());
     Some(body)
 }
 
 /// The values calc rules refused in something that did not decode, each
-/// as its entry of the `refused` list and with its place among the
-/// decoder's own refusals. The decoder's error names the values it
-/// refused; these are the others, so one answer names every refused
-/// value, whichever kind of rule refused it. Each engine runs the rules
-/// its own way and puts what they refuse here; the merge is this one.
+/// with its place among the decoder's own refusals. The decoder's error
+/// names the values it refused; these are the others, so one answer names
+/// every refused value, whichever kind of rule refused it. Each engine
+/// runs the rules its own way and puts what they refuse here; the merge,
+/// and the choice of which refusal the answer's own keys describe, is
+/// this one.
 #[derive(Debug, Clone, Default)]
-pub struct AlsoRefused(Vec<(usize, Value)>);
+pub struct AlsoRefused(Vec<(usize, RefusedByRule)>);
 
 impl AlsoRefused {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// Add `entry`, the [`RefusedByRule::entry`] of a value read when the
-    /// decoder had refused `after` values
-    /// ([`crate::PassedOver::refused_before`]). Entries are added in the
-    /// order what was sent is read.
-    pub fn push(&mut self, after: usize, entry: Value) {
-        self.0.push((after, entry));
+    /// Add `refused`, a value read when the decoder had refused `after`
+    /// values ([`crate::PassedOver::refused_before`]). Values are added in
+    /// the order what was sent is read.
+    pub fn push(&mut self, after: usize, refused: RefusedByRule) {
+        self.0.push((after, refused));
     }
 
-    /// Put each entry into `refused`, the decoder's own list of the
-    /// values it refused, where the order what was sent is read puts it.
-    /// The list keeps at most [`crate::MOST_REFUSED`] entries.
-    pub fn add_to(&self, refused: &mut Vec<Value>) {
-        if self.0.is_empty() {
-            return;
-        }
+    /// Put each value's entry into `refused`, the decoder's own list of
+    /// the values it refused, where the order what was sent is read puts
+    /// it. The list keeps at most [`crate::MOST_REFUSED`] entries.
+    ///
+    /// The value a rule refused is given back when it is now the first of
+    /// the list, before everything the decoder refused: the answer's keys
+    /// outside the list describe the first entry, so they must describe
+    /// it ([`RefusedByRule::describe_as_first`]). A decoder's refusal that
+    /// names no value keeps the answer's keys: nothing in the list says
+    /// what it says.
+    pub fn add_to(&self, refused: &mut Vec<Value>) -> Option<&RefusedByRule> {
+        let (first_after, first) = self.0.first()?;
         let decoders = std::mem::take(refused);
+        let now_first = (*first_after == 0 && !decoders.is_empty()).then_some(first);
         let mut ours = self.0.iter().peekable();
         for (index, entry) in decoders.into_iter().enumerate() {
             while let Some((_, ours)) = ours.next_if(|(after, _)| *after <= index) {
-                refused.push(ours.clone());
+                refused.push(ours.entry());
             }
             refused.push(entry);
         }
-        refused.extend(ours.map(|(_, entry)| entry.clone()));
+        refused.extend(ours.map(|(_, ours)| ours.entry()));
         refused.truncate(crate::MOST_REFUSED);
+        now_first
     }
 
     /// [`AlsoRefused::add_to`] the `refused` list of `answer`, the body
     /// that answers a refused request; the list is made when the answer
-    /// has none.
+    /// has none. When a value a rule refused is now the first of the list,
+    /// the answer's other keys are made to describe it.
     pub fn add_to_answer(&self, answer: &mut Value) {
         if self.0.is_empty() || !answer.is_object() {
             return;
@@ -106,8 +138,11 @@ impl AlsoRefused {
             Value::Array(entries) => entries,
             _ => Vec::new(),
         };
-        self.add_to(&mut refused);
+        let now_first = self.add_to(&mut refused);
         answer["refused"] = Value::Array(refused);
+        if let Some(first) = now_first {
+            first.describe_as_first(answer);
+        }
     }
 }
 
@@ -165,12 +200,13 @@ mod tests {
     fn what_rules_refuse_is_put_among_the_decoders_refusals_in_reading_order() {
         let named = |list: &[Value]| list.iter().map(|entry| entry["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         let entry = |path: &str| json!({ "path": path });
+        let by_rule = |path: &str| RefusedByRule { path: path.into(), ..refused(None) };
         let mut also = AlsoRefused::default();
         assert!(also.is_empty());
         // Read before any decoder refusal, after the first, and after both.
-        also.push(0, entry("day"));
-        also.push(1, entry("code"));
-        also.push(2, entry("note"));
+        also.push(0, by_rule("day"));
+        also.push(1, by_rule("code"));
+        also.push(2, by_rule("note"));
         let mut refused = vec![entry("title"), entry("places")];
         also.add_to(&mut refused);
         assert_eq!(named(&refused), ["day", "title", "code", "places", "note"]);
@@ -190,5 +226,72 @@ mod tests {
         let mut full: Vec<Value> = (0..crate::MOST_REFUSED).map(|_| entry("x")).collect();
         also.add_to(&mut full);
         assert_eq!(full.len(), crate::MOST_REFUSED);
+    }
+
+    /// What a decoder answers for one value not of its type, as a route's
+    /// body and as one of an action's several parameters.
+    fn decoders_answer(error: &str) -> Value {
+        json!({
+            "error": error,
+            "parameter": "order",
+            "path": "pairs",
+            "expected": "Int",
+            "found": "a string",
+            "detail": "at `pairs`: expected Int, found a string",
+            "refused": [{ "path": "pairs", "message": "must be Int", "found": "a string", "rule": "Int" }],
+        })
+    }
+
+    #[test]
+    fn the_keys_outside_the_list_describe_a_rules_refusal_when_it_is_first() {
+        let mut also = AlsoRefused::default();
+        also.push(0, refused(Some("a SKU is three letters")));
+        let mut answer = decoders_answer("invalid_body");
+        also.add_to_answer(&mut answer);
+        // Exactly what the rule's refusal alone answers, with the list longer.
+        let mut alone = rules_refused("invalid_body", &[refused(Some("a SKU is three letters"))]).unwrap();
+        alone["refused"].as_array_mut().unwrap().push(decoders_answer("")["refused"][0].clone());
+        assert_eq!(answer, alone);
+        assert_eq!(answer["refused"][0]["path"], json!("lines[1].sku"));
+        for key in ["path", "expected", "found", "parameter"] {
+            assert!(answer.get(key).is_none(), "`{key}` described the second entry: {answer}");
+        }
+
+        // A rule without words of its own leaves no `message` behind.
+        let mut also = AlsoRefused::default();
+        also.push(0, refused(None));
+        let mut answer = decoders_answer("invalid_input");
+        answer["message"] = json!("another value's");
+        also.add_to_answer(&mut answer);
+        assert_eq!(answer["detail"], json!("`Line.sku` must satisfy `valid_sku`, and this value does not: \"ab\""));
+        assert!(answer.get("message").is_none(), "{answer}");
+        assert_eq!(answer["error"], json!("invalid_input"));
+    }
+
+    #[test]
+    fn the_keys_outside_the_list_stay_the_decoders_when_its_refusal_is_first() {
+        let mut also = AlsoRefused::default();
+        also.push(1, refused(Some("a SKU is three letters")));
+        also.push(1, refused(None));
+        let mut answer = decoders_answer("invalid_body");
+        also.add_to_answer(&mut answer);
+        let mut expected = decoders_answer("invalid_body");
+        expected["refused"] = json!([expected["refused"][0], refused(Some("a SKU is three letters")).entry(), refused(None).entry()]);
+        assert_eq!(serde_json::to_string(&answer).unwrap(), serde_json::to_string(&expected).unwrap());
+
+        // Several rules' refusals before the decoder's: the first of them.
+        let mut also = AlsoRefused::default();
+        also.push(0, RefusedByRule { slot: "Line.code".into(), ..refused(None) });
+        also.push(0, refused(Some("a SKU is three letters")));
+        let mut answer = decoders_answer("invalid_body");
+        also.add_to_answer(&mut answer);
+        assert_eq!(answer["field"], json!("Line.code"));
+        assert_eq!(answer["refused"].as_array().unwrap().len(), 3);
+
+        // A decoder's refusal that names no value keeps its own words.
+        let mut whole = json!({ "error": "invalid_form", "detail": "form body is not form data" });
+        also.add_to_answer(&mut whole);
+        assert_eq!(whole["detail"], json!("form body is not form data"));
+        assert!(whole.get("field").is_none(), "{whole}");
     }
 }
