@@ -118,10 +118,10 @@ async fn a_stored_value_that_breaks_its_rule_fails_the_read_both_ways() {
     }
 }
 
-/// A table whose row holds a calc rule. The row is written through the
-/// program, which runs the rule; reading it back decodes it, and no
-/// decoder runs a calc rule yet, so both engines stop the read alike,
-/// saying the rule has not checked the stored value.
+/// A table whose column holds a calc rule. The row would be written
+/// through the program, which runs the rule; reading it back decodes it,
+/// and no decoder runs a calc rule yet, so both engines stopped every
+/// read alike, for a value the rule accepts.
 fn items(settings: &str) -> String {
     format!(
         "calc valid_sku(s: String) -> Bool:\n    return s.starts_with(\"SKU-\")\n\n\
@@ -131,30 +131,26 @@ fn items(settings: &str) -> String {
     )
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_stored_row_with_a_calc_rule_fails_the_read_alike_on_both() {
-    let interpreter_db = TestDatabase::sqlite();
-    let source = items(&interpreter_db.settings());
-    interpreter_db.create_tables(&source).await;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (ir, _) = program_at(dir.path(), &source);
-    let on_interpreter = interpreted(run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await);
-    interpreter_db.finish().await;
+/// Such a program reaches neither engine: the check both share refuses
+/// the column, where the two used to stop every read with "which the calc
+/// `valid_sku` has not checked here". A build is refused as a run is, with
+/// the same words.
+#[test]
+fn a_column_with_a_calc_rule_is_refused_before_either_engine_reads_a_row() {
+    let database = TestDatabase::sqlite();
+    let source = items(&database.settings());
+    let refused = "field `sku` on `Item`: a table's row cannot run a rule of your own yet, so `where valid_sku` cannot go on a column. \
+                   Write the rule on the record a form or an action takes, `type NewItem:` with `sku: String where valid_sku`, and make the row from it; \
+                   a range, a length and `not_blank` work on a column";
+    let for_the_interpreter = compile_to_ir(&source).expect_err("the check refuses the column");
+    assert_eq!(for_the_interpreter.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(), [refused]);
 
-    let native_db = TestDatabase::sqlite();
-    let source = items(&native_db.settings());
-    native_db.create_tables(&source).await;
     let dir = tempfile::tempdir().expect("tempdir");
-    let (_, path) = program_at(dir.path(), &source);
-    let on_native = built(&path);
-    native_db.finish().await;
-
-    let unchecked = "a stored `Item` row breaks `Item.sku` must be valid_sku: it holds \"SKU-1\", which the calc `valid_sku` has not checked here";
-    let said = on_interpreter.expect_err("the interpreter stops the read");
-    let said = said.split_once("] ").map_or(said.as_str(), |(_, said)| said);
-    assert_eq!(said, unchecked);
-    let native = on_native.expect_err("the built binary stops the read");
-    assert_eq!(native.lines().next(), Some(format!("corvid: {unchecked}").as_str()));
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, &source).expect("write the program");
+    let build = corvid_driver::build_native_to_disk(&path, &[]).expect("the build answers");
+    assert!(build.output_path.is_none(), "no binary is made");
+    assert_eq!(build.diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(), [refused]);
 }
 
 fn edits(settings: &str, agents: &str) -> String {

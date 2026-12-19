@@ -55,7 +55,18 @@ impl<'a> Checker<'a> {
             }
         }
         self.check_numbered_key(table);
-        self.check_field_refinements(&table.record);
+        // Narrowed for now, by name: a row read back is decoded, and no
+        // decoder runs a calc rule yet, on either engine, so every row of
+        // such a column was refused when it ran. The built-in rules are
+        // checked by the decoder and stay.
+        self.check_field_refinements(&table.record, |column, rule| {
+            let (table, column, ty, rule) = (&name, &column.name.name, type_ref_text(&column.ty), &rule.name);
+            Some(format!(
+                "a table's row cannot run a rule of your own yet, so `where {rule}` cannot go on a column. \
+                 Write the rule on the record a form or an action takes, `type New{table}:` with `{column}: {ty} where {rule}`, and make the row from it; \
+                 a range, a length and `not_blank` work on a column"
+            ))
+        });
         self.check_column_history(table);
         self.check_unique_rules(table);
 
