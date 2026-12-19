@@ -169,7 +169,16 @@ impl QueryOperands for JsonOperands {
 async fn answer_query(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, query: &DeclaredQuery, operands: Vec<J>) -> Result<J, AggregateFailure> {
     let other = AggregateFailure::Other;
     let declared = query;
-    let query = declared.query(table, &mut JsonOperands(operands.into_iter())).map_err(other)?;
+    let mut query = declared.query(table, &mut JsonOperands(operands.into_iter())).map_err(other)?;
+    // A live evaluation that re-checks only the rows a commit wrote reads
+    // only those, under the query's own condition, as on the interpreter.
+    if let Some(keys) = super::live_runner_exports::rechecked_keys(&table.name) {
+        let only = crate::tables::written_keys_filter(&table.name, &table.keys, keys, |column, part| compared_column(table, column, part)).map_err(other)?;
+        query.filter = Some(match query.filter.take() {
+            Some(condition) => crate::tables::TableFilter::And(Box::new(condition), Box::new(only)),
+            None => only,
+        });
+    }
     let target = table.target(transaction).map_err(other)?;
     let Some(aggregate) = &declared.aggregate else {
         let rows = runtime.table_query(&target, &query).await?;

@@ -58,6 +58,9 @@ pub struct RunnerLive {
     pub watched: corvid_runtime::tables::Watched,
     /// Whether the query reads `actor`, so each caller sees their own rows.
     pub reads_actor: bool,
+    /// The query's order, when rows a commit wrote can be re-checked alone
+    /// and placed in it, as `corvid serve` re-checks them.
+    pub order: Option<corvid_runtime::tables::RowOrder>,
 }
 
 /// An entry behind `@approval`: its policy, and how many arguments its
@@ -372,6 +375,7 @@ fn runner_live(ir: &IrFile, route: &IrRoute) -> Result<RunnerLive, String> {
         keys: query.table.keys.clone(),
         watched: corvid_runtime::tables::watched_tables(ir, &route.handler_agent, query.table),
         reads_actor: corvid_ir::reads_actor(ir, agent),
+        order: corvid_runtime::tables::RowOrder::of_live_query(&query, &ir.types),
     })
 }
 
@@ -424,7 +428,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     Some(RunnerBody::Form(_, plan)) => Some(plan),
                     _ => None,
                 },
-                "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched, "reads_actor": live.reads_actor })),
+                "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched, "reads_actor": live.reads_actor, "order": live.order })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": approval.policy, "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();

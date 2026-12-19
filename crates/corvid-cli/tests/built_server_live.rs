@@ -319,3 +319,54 @@ fn a_built_server_serves_a_live_route_as_corvid_serve_does() {
     assert_eq!(served.2, 1008, "corvid serve closes a socket whose session ended");
     assert_eq!(built.2, served.2, "the built server closes it as corvid serve does");
 }
+
+/// What the built handler prints for a live evaluation of
+/// `/boards/b1/cards`, the route table's first entry, asked `ask`.
+fn evaluated(dir: &Path, ask: &str) -> serde_json::Value {
+    let handler = dir.join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" });
+    let mut child = Command::new(handler)
+        .env("CORVID_ROUTE", "0")
+        .env("CORVID_ROUTE_PATH", r#"{"board":"b1"}"#)
+        .env("CORVID_ROUTE_QUERY", "")
+        .env("CORVID_LIVE", "1")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start the handler");
+    writeln!(child.stdin.take().unwrap(), "{ask}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8(out.stdout).unwrap();
+    serde_json::from_str(printed.lines().last().expect("an answer")).expect("the answer is JSON")
+}
+
+/// After a commit that wrote one row, a built server's evaluation reads
+/// that row alone and places it among the rows it last sent, as `corvid
+/// serve` re-checks written rows; the frames it sends are the parity
+/// test's above.
+#[test]
+fn a_built_server_rereads_only_the_rows_a_commit_wrote() {
+    let project = project();
+    let (_built, port) = start_built(project.path());
+    for card in [1, 3, 4, 5] {
+        assert_eq!(post(port, "/cards", &format!(r#"{{"card":{card},"board":"b1"}}"#)), "\"added\"");
+    }
+    let whole = evaluated(project.path(), "{}");
+    assert_eq!(whole["read"], 4, "a first evaluation reads the query whole");
+    let rows = whole["rows"].as_array().unwrap().clone();
+    let card_four = rows[2].clone();
+    assert_eq!(card_four["card"], 4);
+    let without_four: Vec<_> = rows.iter().filter(|row| row["card"] != 4).cloned().collect();
+    let written = |key: &str| serde_json::json!({ "database": "boards", "tables": ["Card"], "rows": { "Card": { key: card_four["revision"] } } });
+    let ask = serde_json::json!({ "previous": without_four, "commits": [written("[4]")] }).to_string();
+    let rechecked = evaluated(project.path(), &ask);
+    assert_eq!(rechecked["read"], 1, "only the written row was read: {rechecked}");
+    assert_eq!(rechecked["rows"], whole["rows"], "it is placed where the whole query puts it");
+    assert!(rechecked["frames"][0].as_str().unwrap().contains("\"kind\":\"added\",\"index\":2"), "{rechecked}");
+    // When the runner answered that rows it re-checked could not be placed,
+    // the server asks again with `whole` set, and the query is read whole.
+    let ask = serde_json::json!({ "previous": rows, "commits": [written("[4]")], "whole": true }).to_string();
+    assert_eq!(evaluated(project.path(), &ask)["read"], 4, "an ask for the query whole reads it whole");
+}

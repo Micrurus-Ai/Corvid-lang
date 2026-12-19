@@ -114,7 +114,7 @@ Each slice ends with a test that subscribes to `corvid serve` and to the built s
 - [x] **1. An open live route.** Done 2026-12-19 on #1016. This slice covers:
   - commit lines from runners;
   - the listening runner on Postgres;
-  - the live mode of the runner, with the shared key. The written-row re-read is not built yet: a built server reads the query whole after each commit, with the same frames, and the widening is on the backend roadmap;
+  - the live mode of the runner, with the shared key. The written-row re-read followed the same day: after a commit that names few rows, the runner reads only those under the query's condition (`written_keys_filter`, which the interpreter also calls) and places them in the previous rows (`merge_rechecked`), with the order the code generator writes from `RowOrder::of_live_query`;
   - the socket with `corvid.live.v1`, opened only for a signed-in session and closed when it ends, as above;
   - the client script served by both servers.
 

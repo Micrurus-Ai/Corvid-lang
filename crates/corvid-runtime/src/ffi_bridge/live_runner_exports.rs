@@ -8,8 +8,15 @@
 //! prints the new rows and the frames that carry a subscriber to them
 //! (`live_wire::frames`, as `corvid serve` sends them). The server only
 //! moves the frames.
+//!
+//! When the commits name few enough of the delivered table's rows and the
+//! query's order lets the runner place them, the query reads only those
+//! rows and the runner merges them into the previous ones
+//! (`merge_rechecked`, as `corvid serve` does). A row it cannot place
+//! makes it answer `{"whole": true}`, and the server asks again with
+//! `whole` set, for the query read whole.
 
-use crate::tables::{live_wire, LiveRow, TableCommit, Watched, WrittenBatch, WrittenRows};
+use crate::tables::{live_wire, merge_rechecked, LiveRow, RowOrder, TableCommit, Watched, WrittenBatch, WrittenRows, MOST_ROWS_RECHECKED};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -49,6 +56,11 @@ pub(super) struct LiveEntry {
     /// among subscribers who are the same caller.
     #[serde(default)]
     reads_actor: bool,
+    /// The query's order, when re-checked rows can be placed in it
+    /// exactly (`RowOrder::of_live_query`); else every commit reads the
+    /// query whole.
+    #[serde(default)]
+    order: Option<RowOrder>,
 }
 
 impl LiveEntry {
@@ -78,6 +90,10 @@ struct Ask {
     /// their caller may watch the entry, in place of an evaluation.
     #[serde(default)]
     authorize: Option<super::route_runner_exports::Credentials>,
+    /// Set when the runner answered that the rows it re-checked could not
+    /// be placed: the query is read whole.
+    #[serde(default)]
+    whole: bool,
 }
 
 /// An evaluation the runner will make: the rows it starts from and what
@@ -88,6 +104,16 @@ struct Evaluation {
     previous: Vec<LiveRow>,
     /// `None` for a snapshot.
     batch: Option<WrittenRows>,
+    /// Set when the query reads only the written rows: the table they are
+    /// in, their keys, and the order that places them.
+    recheck: Option<Recheck>,
+}
+
+#[derive(Debug)]
+struct Recheck {
+    table: String,
+    keys: Vec<String>,
+    order: RowOrder,
 }
 
 static EVALUATION: OnceLock<Evaluation> = OnceLock::new();
@@ -97,7 +123,7 @@ static ACTOR: OnceLock<Value> = OnceLock::new();
 /// commits concerns it, so its rows stand and nothing runs.
 fn evaluation(entry: &LiveEntry, ask: Ask) -> Result<Option<Evaluation>, String> {
     let Some(previous) = ask.previous else {
-        return Ok(Some(Evaluation { keys: entry.keys.clone(), previous: Vec::new(), batch: None }));
+        return Ok(Some(Evaluation { keys: entry.keys.clone(), previous: Vec::new(), batch: None, recheck: None }));
     };
     let previous = previous
         .into_iter()
@@ -112,7 +138,27 @@ fn evaluation(entry: &LiveEntry, ask: Ask) -> Result<Option<Evaluation>, String>
             batch.add(&entry.watched, &commit);
         }
     }
-    Ok(relevant.then(|| Evaluation { keys: entry.keys.clone(), previous, batch: Some(batch.finish()) }))
+    if !relevant {
+        return Ok(None);
+    }
+    let written = batch.finish();
+    let few = !written.is_empty() && written.iter().count() <= MOST_ROWS_RECHECKED;
+    let recheck = match (&entry.order, few && !ask.whole) {
+        (Some(order), true) => Some(Recheck {
+            table: entry.watched.table.clone(),
+            keys: written.iter().map(|(key, _)| key.to_string()).collect(),
+            order: order.clone(),
+        }),
+        _ => None,
+    };
+    Ok(Some(Evaluation { keys: entry.keys.clone(), previous, batch: Some(written), recheck }))
+}
+
+/// The keys a query on `table` reads only, when this run is a live
+/// evaluation that re-checks that table's written rows.
+pub(super) fn rechecked_keys(table: &str) -> Option<&'static [String]> {
+    let recheck = EVALUATION.get()?.recheck.as_ref()?;
+    (recheck.table == table).then_some(recheck.keys.as_slice())
 }
 
 /// What the runner prints once the query ran: the new rows, the snapshot
@@ -121,14 +167,24 @@ fn evaluation(entry: &LiveEntry, ask: Ask) -> Result<Option<Evaluation>, String>
 /// depend on whether a newer commit was waiting once the read was done
 /// (see `live_wire::frames`), which only the server knows then, so both
 /// are printed: `frames` for none waiting, `frames_unsettled` for one.
+/// `read` is how many rows the query read: only the re-checked ones when
+/// it re-checked written rows.
 fn answer(evaluation: &Evaluation, rows: Value) -> Result<Value, String> {
     let Value::Array(rows) = rows else {
         return Err("the live query's answer is not a list of rows".into());
     };
-    let next = rows
+    let read = rows.len();
+    let rows = rows
         .into_iter()
         .map(|row| LiveRow::from_json(row, &evaluation.keys).ok_or_else(|| "a row of the live query's answer has no key or revision".to_string()))
         .collect::<Result<Vec<_>, _>>()?;
+    let next = match (&evaluation.recheck, &evaluation.batch) {
+        (Some(recheck), Some(written)) => match merge_rechecked(&evaluation.previous, rows, written, &recheck.order) {
+            Some(next) => next,
+            None => return Ok(json!({ "whole": true })),
+        },
+        _ => rows,
+    };
     let unsendable = || "a row's revision cannot be sent".to_string();
     // Each frame as the text a subscriber receives after its id, in the
     // field order `corvid serve` writes.
@@ -142,6 +198,7 @@ fn answer(evaluation: &Evaluation, rows: Value) -> Result<Value, String> {
         "snapshot": snapshot,
         "frames": frames,
         "frames_unsettled": unsettled,
+        "read": read,
     }))
 }
 
@@ -219,6 +276,7 @@ mod tests {
             keys: vec!["card".into()],
             watched: Watched { database: "main".into(), table: "Card".into(), others: vec![("main".into(), "Board".into())] },
             reads_actor: false,
+            order: None,
         }
     }
 
@@ -292,6 +350,42 @@ mod tests {
         let answer = answer(&evaluation, json!([card(1, 1), card(3, 1)])).unwrap();
         assert_eq!(frame(&answer["frames"][0])["kind"], "removed");
         assert_eq!(frame(&answer["frames_unsettled"][0])["type"], "snapshot");
+    }
+
+    fn by_card() -> LiveEntry {
+        use crate::tables::{ColumnKind, OrderColumn, TableEngine};
+        let card = OrderColumn { name: "card", kind: ColumnKind::Integer, nullable: false };
+        LiveEntry { order: RowOrder::of_query(TableEngine::Sqlite, None, &[card]), ..entry() }
+    }
+
+    #[test]
+    fn a_commit_that_writes_few_rows_reads_only_those() {
+        let ask = Ask { previous: Some(vec![card(1, 1), card(3, 1)]), commits: vec![commit(&["Card"], &[("[2]", 2)])], ..Ask::default() };
+        let evaluation = evaluation(&by_card(), ask).unwrap().unwrap();
+        assert_eq!(evaluation.recheck.as_ref().unwrap().keys, vec!["[2]".to_string()]);
+        // The query read card 2 alone; it is placed between 1 and 3.
+        let answer = answer(&evaluation, json!([card(2, 2)])).unwrap();
+        assert_eq!(answer["read"], 1);
+        assert_eq!(answer["rows"], json!([card(1, 1), card(2, 2), card(3, 1)]));
+        assert_eq!(frame(&answer["frames"][0]), json!({ "type": "change", "kind": "added", "index": 1, "revision": "2", "row": card(2, 2) }));
+    }
+
+    #[test]
+    fn a_rechecked_row_the_commit_did_not_write_reads_the_query_whole() {
+        let ask = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Card"], &[("[2]", 2)])], ..Ask::default() };
+        let evaluation = evaluation(&by_card(), ask).unwrap().unwrap();
+        assert_eq!(answer(&evaluation, json!([card(5, 2)])).unwrap(), json!({ "whole": true }));
+    }
+
+    #[test]
+    fn an_ask_for_the_whole_query_or_a_query_without_an_order_rechecks_nothing() {
+        let ask = || Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Card"], &[("[2]", 2)])], ..Ask::default() };
+        assert!(evaluation(&by_card(), Ask { whole: true, ..ask() }).unwrap().unwrap().recheck.is_none());
+        assert!(evaluation(&entry(), ask()).unwrap().unwrap().recheck.is_none());
+        let many: Vec<(String, i64)> = (0..=MOST_ROWS_RECHECKED as i64).map(|n| (format!("[{n}]"), 2)).collect();
+        let many: Vec<(&str, i64)> = many.iter().map(|(key, revision)| (key.as_str(), *revision)).collect();
+        let crowded = Ask { previous: Some(vec![card(1, 1)]), commits: vec![commit(&["Card"], &many)], ..Ask::default() };
+        assert!(evaluation(&by_card(), crowded).unwrap().unwrap().recheck.is_none());
     }
 
     #[test]

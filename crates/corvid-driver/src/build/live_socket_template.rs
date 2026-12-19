@@ -686,6 +686,10 @@ mod live {
     struct Evaluated {
         #[serde(default)]
         unchanged: bool,
+        /// The rows the runner re-checked could not be placed: ask again
+        /// for the query read whole.
+        #[serde(default)]
+        whole: bool,
         #[serde(default)]
         rows: Option<serde_json::Value>,
         #[serde(default)]
@@ -757,8 +761,11 @@ mod live {
         let mut previous: Option<serde_json::Value> = None;
         let mut pending: Vec<serde_json::Value> = Vec::new();
         loop {
-            let ask = serde_json::json!({ "previous": previous, "commits": pending, "actor": actor }).to_string();
-            let evaluated: Result<Evaluated, Failure> = run_live(key.0, key.1.clone(), ask).await;
+            let ask = |whole: bool| serde_json::json!({ "previous": previous, "commits": pending, "actor": actor, "whole": whole }).to_string();
+            let mut evaluated: Result<Evaluated, Failure> = run_live(key.0, key.1.clone(), ask(false)).await;
+            if evaluated.as_ref().is_ok_and(|evaluated| evaluated.whole) {
+                evaluated = run_live(key.0, key.1.clone(), ask(true)).await;
+            }
             // Whether a newer commit waits, decided once the read is done.
             let settled = commits.is_empty();
             {

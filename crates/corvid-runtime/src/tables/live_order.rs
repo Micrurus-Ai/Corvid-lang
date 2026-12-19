@@ -26,7 +26,8 @@ use std::cmp::Ordering;
 /// rows; a larger commit re-runs the full query.
 pub const MOST_ROWS_RECHECKED: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum OrderedAs {
     WholeNumber,
     Boolean,
@@ -43,8 +44,9 @@ enum OrderedAs {
 }
 
 /// How a query orders its rows: each field, how it compares, and whether
-/// it is descending.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// it is descending. A built server's route table carries it as the code
+/// generator wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RowOrder {
     fields: Vec<(String, OrderedAs, bool)>,
 }
