@@ -325,14 +325,14 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             }
         }
         Input::Json(json) => {
-            let given = json.get(&param.name).unwrap_or(&Value::Null);
+            let given = json.get(&param.name);
             // A value left to a calc rule is listed under this parameter,
             // and placed after the refusals of the parameters before it,
             // as `corvid serve` lists it: if any parameter is refused, the
             // rules of every value passed over are run when the call begins.
             let before = REFUSED.lock().unwrap().len();
             let (decoded, mut passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
-                corvid_public_json::passing_over_under(&param.name, || unsafe { super::typed_json::native_value_from_json_every_refusal(given, plan, plan_len, typeinfos) })
+                corvid_public_json::passing_over_under(&param.name, || unsafe { super::typed_json::native_parameter_from_json_every_refusal(given, plan, plan_len, typeinfos) })
             });
             for one in &mut passed {
                 one.refused_before += before;
