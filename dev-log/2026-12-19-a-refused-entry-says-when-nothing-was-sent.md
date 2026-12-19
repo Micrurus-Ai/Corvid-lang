@@ -41,7 +41,14 @@ Existing tests changed, each only to add the new key to an expected value or to 
 - `corvid-cli/tests/serve_refusals_in_words.rs`: `a_refused_value_is_described_in_words` asserts `false` for a refused form field, and sends one more form, with the customer left out, to assert `true`.
 - `corvid-cli/tests/native_routes.rs` (shared with the built server's session): one assertion added, on the built server's answer to a form with one field left out and one refused. Nothing else in the file changed.
 
-What ran is in the pull request.
+Ran on the final tree, in WSL:
+
+- `cargo check --workspace --all-targets`: passed, no warning.
+- `cargo nextest run -p corvid-public-json -p corvid-vm -p corvid-abi -p corvid-runtime -p corvid-tour-catalog --lib`: 1367 passed, 2 skipped.
+- `corvid-cli`: `serve_calc_rules`, `serve_refusals_in_words`, `serve_public_json`, `serve_actions`, `serve_failure_pages`, `serve_smoke`, `act_command`, `act_remote`, `readme_example_runs`, `the_opening_example_runs_as_recorded`: 85 passed. `native_routes`, `native_route_calc_rules`: 30 passed.
+- `cargo nextest run -p corvid-abi --tests`, because the entry's schema changed: 202 passed.
+
+Not run here: `built_server_*`, the other `corvid-cli` test files and the unit tests inside `corvid-cli`. The pull request's full suite runs them. No browser was driven: no page changed.
 
 ## Found
 
