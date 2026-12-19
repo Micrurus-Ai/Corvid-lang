@@ -426,9 +426,9 @@ pub(super) fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::cont
         .as_ref()
         .and_then(|identity| identity.declaration.as_ref())
         .ok_or_else(|| "this program declares no `identity` block, so it signs no one in".to_string())?;
-    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty())
+    let data_dir = crate::data_dir::from_environment()?
         .ok_or_else(|| "signing in keeps sessions under CORVID_SERVE_DATA_DIR, which is not set".to_string())?;
-    crate::sign_in::context::AuthContext::from_identity(identity, Some(std::path::Path::new(data_dir.trim())), false)
+    crate::sign_in::context::AuthContext::from_identity(identity, Some(&data_dir), false)
 }
 
 /// Build the sign-in context and end the run: 0 when the deployment can sign
@@ -594,8 +594,10 @@ fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, cre
 
 /// The program's durable session store, under `CORVID_SERVE_DATA_DIR`.
 pub(super) fn session_store() -> crate::SessionAuthRuntime {
-    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty()).unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
-    crate::SessionAuthRuntime::open(crate::route_policy::auth_store_in(std::path::Path::new(data_dir.trim()))).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")))
+    let data_dir = crate::data_dir::from_environment()
+        .unwrap_or_else(|error| stop(error))
+        .unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
+    crate::SessionAuthRuntime::open(crate::route_policy::auth_store_in(&data_dir)).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")))
 }
 
 /// The name one authorization decision is audited under.

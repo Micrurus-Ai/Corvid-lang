@@ -1103,16 +1103,7 @@ pub(crate) fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBu
 /// Create and return the directory named by `CORVID_SERVE_DATA_DIR`.
 /// An unset or empty value keeps the server's data in memory.
 pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
-    match std::env::var("CORVID_SERVE_DATA_DIR") {
-        Ok(value) if !value.trim().is_empty() => {
-            let dir = std::path::PathBuf::from(value.trim());
-            std::fs::create_dir_all(&dir).map_err(|e| {
-                format!("could not create CORVID_SERVE_DATA_DIR `{}`: {e}", dir.display())
-            })?;
-            Ok(Some(dir))
-        }
-        _ => Ok(None),
-    }
+    corvid_runtime::data_dir::from_environment()
 }
 
 

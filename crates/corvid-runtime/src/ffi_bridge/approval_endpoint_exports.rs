@@ -157,10 +157,8 @@ struct Deciding<'a> {
 impl<'a> Deciding<'a> {
     /// The stores in the data directory, where `corvid serve` keeps them.
     fn open(table: &'a RouteTable) -> Self {
-        let dir = std::env::var("CORVID_SERVE_DATA_DIR")
-            .ok()
-            .filter(|dir| !dir.trim().is_empty())
-            .map(|dir| PathBuf::from(dir.trim()))
+        let dir = crate::data_dir::from_environment()
+            .unwrap_or_else(|error| stop(error))
             .unwrap_or_else(|| stop("approvals are kept under CORVID_SERVE_DATA_DIR, which is not set".into()));
         let queue = ApprovalQueueRuntime::open(approval_store_in(&dir)).unwrap_or_else(|error| stop(format!("the approval queue did not open: {error}")));
         let results = ApprovedResults::open(&dir).unwrap_or_else(|error| stop(format!("the approved results did not open: {error}")));

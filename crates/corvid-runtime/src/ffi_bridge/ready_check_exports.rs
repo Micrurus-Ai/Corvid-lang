@@ -25,10 +25,10 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
 }
 
 fn ready(table: &RouteTable) -> Result<(), String> {
-    let data_dir = std::env::var("CORVID_SERVE_DATA_DIR").ok().filter(|dir| !dir.trim().is_empty());
+    let data_dir = crate::data_dir::from_environment()?;
     let signs_in = table.identity.as_ref().is_some_and(|identity| identity.signs_in());
     match data_dir {
-        Some(dir) => crate::readiness::stores_in(std::path::Path::new(dir.trim()), signs_in).map_err(|error| error.to_string()),
+        Some(dir) => crate::readiness::stores_in(&dir, signs_in).map_err(|error| error.to_string()),
         // A server with no data directory keeps nothing on disk to check:
         // one whose routes read sessions does not start without it, and
         // one that holds requests for approval refuses each such request.
