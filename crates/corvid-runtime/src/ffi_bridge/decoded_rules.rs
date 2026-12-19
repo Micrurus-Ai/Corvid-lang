@@ -11,7 +11,8 @@
 
 use std::ffi::c_void;
 
-use corvid_public_json::calc_rule_answers::{rules_not_checked, rules_refused, AlsoRefused, RefusedByRule, RULE_NOT_CHECKED};
+use corvid_public_json::calc_rule_answers::{rules_not_checked, rules_refused_input, AlsoRefused, RefusedByRule, RULE_NOT_CHECKED};
+use corvid_public_json::refused_input::{error_code, RefusedInput, Sent, WhichRules};
 use corvid_public_json::{PassedOver, MOST_REFUSED};
 
 use super::route_runner_exports::{answer_envelope, answer_refused};
@@ -75,21 +76,22 @@ impl PassedOverIn {
     }
 }
 
-/// Answer `body`, the `400` for request values that did not decode, with
-/// each value a calc rule refuses among those the decode passed over added
-/// to its `refused` list, where the order what was sent is read puts it,
+/// Answer `refused`, the `400` for request values that did not decode, as
+/// they were `sent`, with each value a calc rule refuses among those the
+/// decode passed over added to its list, where the order what was sent is
+/// read puts it,
 /// as `corvid serve` answers (`corvid_public_json::calc_rule_answers::AlsoRefused`).
 /// A rule that could not be run is answered by `not_checked`.
 ///
 /// # Safety
 /// Each [`PassedOverIn`]'s plan is live, as for `corvid_json_decode_typed`.
-pub(super) unsafe fn answer_refused_with_rules(mut body: serde_json::Value, passed: &[PassedOverIn], not_checked: fn(&str) -> !) -> ! {
+pub(super) unsafe fn answer_refused_with_rules(mut refused: RefusedInput, sent: Sent, passed: &[PassedOverIn], not_checked: fn(&str) -> !) -> ! {
     let also = super::rule_budget::answering_when_spent(not_checked, || unsafe { refused_among(passed) });
     match also {
-        Ok(also) => also.add_to_answer(&mut body),
+        Ok(also) => also.add_to_input(sent, &mut refused),
         Err(sentence) => not_checked(&sentence),
     }
-    answer_refused(&body)
+    answer_refused(&refused.to_json())
 }
 
 /// Run the rule of each value a failed decode passed over, on the value
@@ -120,14 +122,15 @@ unsafe fn refused_among(passed: &[PassedOverIn]) -> Result<AlsoRefused, String> 
     Ok(also)
 }
 
-/// Hold a route's decoded `query`, form or `body` to its rules, answering
-/// as `corvid serve` does when one refuses: `400` under `error` naming
+/// Hold a route's decoded `query`, form or `body`, as it was `sent`, to its
+/// rules, answering as `corvid serve` does when one refuses: `400` under
+/// the code that part of a request has ([`error_code`]) naming
 /// every refused value, or `500` `rule_not_checked` when a rule could not
 /// be run, which is the server's failure and not the caller's.
 ///
 /// # Safety
 /// As for [`refused_within`].
-pub(super) unsafe fn hold_route_value(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, error: &str) {
+pub(super) unsafe fn hold_route_value(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, sent: Sent) {
     let mut refused = Vec::new();
     let checked = super::rule_budget::answering_when_spent(route_rule_not_checked, || unsafe {
         refused_within(value, plan, plan_len, typeinfos, "", &mut refused)
@@ -135,8 +138,8 @@ pub(super) unsafe fn hold_route_value(value: i64, plan: *const u8, plan_len: i64
     if let Err(sentence) = checked {
         route_rule_not_checked(&sentence);
     }
-    if let Some(body) = rules_refused(error, &refused) {
-        answer_refused(&body);
+    if let Some(input) = rules_refused_input(error_code(sent, WhichRules::OnlyOwn), sent, &refused) {
+        answer_refused(&input.to_json());
     }
 }
 
@@ -175,14 +178,12 @@ pub(super) unsafe fn keep_action_input(value: i64, plan: *const u8, plan_len: i6
 }
 
 /// Hold every input of an action's call to its rules, once all are
-/// decoded, answering as `corvid serve` answers an action's input: `400`
-/// under `error` (`invalid_input` for JSON, `invalid_form` for a form),
-/// naming every refused value, or the sentence of a rule that could not
-/// be run.
-pub(super) fn hold_action_inputs(form: bool) {
+/// decoded, answering as `corvid serve` answers an action's input sent as
+/// `sent`: `400` under its code ([`error_code`]), naming every refused
+/// value, or the sentence of a rule that could not be run.
+pub(super) fn hold_action_inputs(sent: Sent) {
     let held = std::mem::take(&mut *HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-    let (error, not_checked): (&str, fn(&str) -> !) =
-        if form { ("invalid_form", form_rule_not_checked) } else { ("invalid_input", input_rule_not_checked) };
+    let not_checked = rule_not_checked_for(sent);
     let mut refused = Vec::new();
     for input in &held {
         let checked = super::rule_budget::answering_when_spent(not_checked, || unsafe {
@@ -192,8 +193,18 @@ pub(super) fn hold_action_inputs(form: bool) {
             not_checked(&sentence);
         }
     }
-    if let Some(body) = rules_refused(error, &refused) {
-        answer_refused(&body);
+    if let Some(input) = rules_refused_input(error_code(sent, WhichRules::OnlyOwn), sent, &refused) {
+        answer_refused(&input.to_json());
+    }
+}
+
+/// How a rule that could not be run is answered for an action's input
+/// sent as `sent`.
+pub(super) fn rule_not_checked_for(sent: Sent) -> fn(&str) -> ! {
+    if sent == Sent::ActionForm {
+        form_rule_not_checked
+    } else {
+        input_rule_not_checked
     }
 }
 
