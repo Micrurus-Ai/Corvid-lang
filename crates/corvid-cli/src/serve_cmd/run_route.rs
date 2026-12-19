@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use corvid_driver::{run_ir_with_runtime, Runtime, Value};
 use corvid_ir::IrType;
+use corvid_public_json::refused_input::Sent;
 use corvid_resolve::DefId;
 use corvid_types::Type;
 use corvid_vm::UnknownFields;
@@ -94,9 +95,9 @@ pub(super) async fn run_route(
 
     // Query string → the declared query struct value.
     let query_value = match &meta.query_ty {
-        Some(ty) => match holding_rules(&state, "invalid_query", || urlencoded_record(&raw_query, ty, &types_by_id, "query")) {
+        Some(ty) => match holding_rules(&state, "invalid_query", || urlencoded_record(&raw_query, ty, &types_by_id, Sent::Query)) {
             Ok(Ok(v)) => Some(v),
-            Ok(Err(e)) => return refused_values(e.error.body("invalid_query"), &e.by_rules),
+            Ok(Err(e)) => return refused_values(e.error.to_json(), &e.by_rules),
             Err(refused) => return refused,
         },
         None => None,
@@ -129,9 +130,9 @@ pub(super) async fn run_route(
                 answer.extensions_mut().insert(browser_form::RefusedRouteForm { record: ty.clone(), posted: bytes.clone() });
                 answer
             };
-            match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, "form")) {
+            match holding_rules(&state, "invalid_form", || urlencoded_record(text, ty, &types_by_id, Sent::Form)) {
                 Ok(Ok(value)) => Some(value),
-                Ok(Err(err)) => return refused_form(refused_values(err.error.body("invalid_form"), &err.by_rules)),
+                Ok(Err(err)) => return refused_form(refused_values(err.error.to_json(), &err.by_rules)),
                 Err(refused) => return refused_form(refused),
             }
         }

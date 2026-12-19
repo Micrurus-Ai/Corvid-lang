@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use corvid_driver::Value;
 use corvid_ir::{IrRoutePolicy, IrType};
+use corvid_public_json::refused_input::{RefusedInput, Sent};
 use corvid_resolve::DefId;
 use corvid_types::action_input::{is_caller, whole_input_type, ACTIONS_PATH};
 use corvid_types::Type;
@@ -222,7 +223,7 @@ pub(crate) enum TextInputRefusal {
     Unsupported(String),
     /// Fields that do not read as their types: the first's sentence and
     /// every refused field.
-    RefusedFields(crate::request_text::TextRefused),
+    RefusedFields(RefusedInput),
     /// A value a rule of the program's own refuses: the refusal's body,
     /// with the field, the rule and the author's message, as JSON input
     /// gets it. A form's page shows the message alone.
@@ -231,21 +232,22 @@ pub(crate) enum TextInputRefusal {
 
 /// The action's inputs from text values collected by name (form fields or
 /// command-line flags), by the request-text rule: the record's fields
-/// when it takes one record, otherwise one value per parameter. `source`
-/// names where the values came from in messages (`form`, `flag`).
+/// when it takes one record, otherwise one value per parameter. `sent`
+/// says where the values came from ([`Sent::ActionForm`], [`Sent::Flag`]),
+/// and messages name it by its word (`form`, `flag`).
 pub(crate) fn decode_text_input(
     endpoint: &ActionEndpoint,
     given: &HashMap<String, Vec<String>>,
     types_by_id: &HashMap<DefId, &IrType>,
-    source: &str,
+    sent: Sent,
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, TextInputRefusal> {
-    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || text_input(endpoint, given, types_by_id, source)) {
+    match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || text_input(endpoint, given, types_by_id, sent)) {
         // Fields that did not read: each value a calc rule refuses is
-        // named among them.
+        // named among them, where the order the text is read puts it.
         Ok(decoded) => decoded.map_err(|undecoded| match undecoded.error {
             TextInputRefusal::RefusedFields(mut refused) => {
-                refused.also(&undecoded.by_rules);
+                undecoded.by_rules.add_to_input(sent, &mut refused);
                 TextInputRefusal::RefusedFields(refused)
             }
             other => other,
@@ -258,10 +260,11 @@ fn text_input(
     endpoint: &ActionEndpoint,
     given: &HashMap<String, Vec<String>>,
     types_by_id: &HashMap<DefId, &IrType>,
-    source: &str,
+    sent: Sent,
 ) -> Result<Vec<Value>, TextInputRefusal> {
+    let source = sent.word();
     if let Some(ty) = &endpoint.whole_input {
-        return record_from_values(given, ty, types_by_id, source)
+        return record_from_values(given, ty, types_by_id, sent)
             .map(|value| vec![value])
             .map_err(TextInputRefusal::RefusedFields);
     }
@@ -279,13 +282,10 @@ fn text_input(
     for (name, ty) in &endpoint.params {
         match urlencoded_value(given, name, ty, types_by_id, source) {
             Ok(value) => values.push(value),
-            Err(sentence) => {
-                let entry = crate::request_text::field_refused(given, source, name, ty, &sentence, None);
-                refusals.add(sentence, entry);
-            }
+            Err(sentence) => refusals.add(crate::request_text::field_refused(given, sent, name, ty, &sentence, None)),
         }
     }
-    match refusals.into_refusal() {
+    match refusals.into_refusal(sent) {
         None => Ok(values),
         Some(refused) => Err(TextInputRefusal::RefusedFields(refused)),
     }
