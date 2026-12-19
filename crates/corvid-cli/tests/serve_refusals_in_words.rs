@@ -85,11 +85,14 @@ fn a_refused_value_is_described_in_words() {
 
     let (_, _, refused) = form("customer=Ada&priority=9", &[]);
     assert_eq!(refused["detail"], "form param `priority`: `9` is not a number between 1 and 5", "{refused}");
+    // Each entry says which part of the request its value was sent in: a form is a body.
+    assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("priority"), Some("body")), "{refused}");
 
     let get = |path: &str| serve_support::request(app.port, "GET", path, "", &[]).expect("the server answers");
     let (status, _, refused) = get("/find?customer=Ada&tags=a&tags=b&tags=c");
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["detail"], "query param `tags`: a list of 3 items is not a list of at most 2 items", "{refused}");
+    assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("tags"), Some("query")), "{refused}");
 
     // A JSON body names the path, and says the same thing.
     let (status, _, refused) =
@@ -97,4 +100,5 @@ fn a_refused_value_is_described_in_words() {
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["expected"], "text of 1 to 80 characters", "{refused}");
     assert_eq!(refused["detail"], "at `customer`: expected text of 1 to 80 characters, found \"\"", "{refused}");
+    assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("customer"), Some("body")), "{refused}");
 }

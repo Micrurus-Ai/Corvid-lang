@@ -291,13 +291,13 @@ fn every_refused_field_is_reported_and_nothing_built_is_kept() {
         serde_json::Value::Array(entries.iter().map(|refused| refused.entry()).collect())
     };
     let refused = refused_list(&error);
-    assert_eq!(refused[1], json!({ "path": "sku", "message": "must be String", "found": "a number", "rule": "String" }));
+    assert_eq!(refused[1], json!({ "path": "sku", "in": "body", "message": "must be String", "found": "a number", "rule": "String" }));
     assert_eq!(refused[2]["rule"], "between(1, 99)", "{refused}");
     assert_eq!(refused[2]["found"], "500", "{refused}");
 
     // A field that is missing is required, and found as nothing.
     let (missing, _) = run_every(json!({ "sku": "A-1" }), &LINE);
-    assert_eq!(refused_list(&missing.unwrap_err())[0], json!({ "path": "quantity", "message": "is required", "found": "nothing", "rule": "Int" }));
+    assert_eq!(refused_list(&missing.unwrap_err())[0], json!({ "path": "quantity", "in": "body", "message": "is required", "found": "nothing", "rule": "Int" }));
 }
 
 /// Refusals inside a nested record join the outer record's, by path, and
