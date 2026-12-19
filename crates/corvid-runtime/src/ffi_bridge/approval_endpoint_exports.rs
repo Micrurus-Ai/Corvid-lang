@@ -78,8 +78,10 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     if request.form && request.credentials.csrf_header.is_none() {
         request.credentials.csrf_header = request.form_body.as_deref().and_then(super::action_endpoint_exports::form_csrf_token);
     }
-    // A program that signs no one in has no reviewer and no requester.
-    if table.identity.is_none() {
+    // A program that signs no one in has no reviewer and no requester: a
+    // read is refused as any signed-in route is, and a decision as
+    // `corvid serve` refuses one with no sign-in.
+    if table.identity.is_none() && matches!(request.action.as_str(), "list" | "read") {
         answer_policy_refusal(crate::route_policy::PolicyRefusal::UNAUTHENTICATED);
     }
     let server = Deciding::open(table);
@@ -148,22 +150,32 @@ fn page(status: u16, html: String) -> ! {
 /// This server, as the runtime's decisions need it.
 struct Deciding<'a> {
     table: &'a RouteTable,
-    dir: PathBuf,
+    /// The data directory, or none when the server keeps none.
+    dir: Option<PathBuf>,
     queue: Arc<ApprovalQueueRuntime>,
     results: ApprovedResults,
-    held: HeldRequestStore,
+    held: Option<HeldRequestStore>,
 }
 
 impl<'a> Deciding<'a> {
     /// The stores in the data directory, where `corvid serve` keeps them.
+    ///
+    /// A server with no data directory keeps its stores in memory, as
+    /// `corvid serve` does, so nothing waits in them: a program that holds
+    /// nothing for approval answers that nothing waits, and one that holds
+    /// requests for approval does not start without the directory.
     fn open(table: &'a RouteTable) -> Self {
-        let dir = crate::data_dir::from_environment()
-            .unwrap_or_else(|error| stop(error))
-            .unwrap_or_else(|| stop("approvals are kept under CORVID_SERVE_DATA_DIR, which is not set".into()));
+        let Some(dir) = crate::data_dir::from_environment().unwrap_or_else(|error| stop(error)) else {
+            if table.holds_for_approval() {
+                stop("approvals are kept under CORVID_SERVE_DATA_DIR, which is not set".into());
+            }
+            let queue = ApprovalQueueRuntime::open_in_memory().unwrap_or_else(|error| stop(format!("the approval queue did not open: {error}")));
+            return Self { table, dir: None, queue: Arc::new(queue), results: ApprovedResults::in_memory(), held: None };
+        };
         let queue = ApprovalQueueRuntime::open(approval_store_in(&dir)).unwrap_or_else(|error| stop(format!("the approval queue did not open: {error}")));
         let results = ApprovedResults::open(&dir).unwrap_or_else(|error| stop(format!("the approved results did not open: {error}")));
         let held = HeldRequestStore::open(&dir).unwrap_or_else(|error| stop(format!("the held requests did not open: {error}")));
-        Self { table, dir, queue: Arc::new(queue), results, held }
+        Self { table, dir: Some(dir), queue: Arc::new(queue), results, held: Some(held) }
     }
 
     /// The verified reviewer of approval `id` and its pending record, or the
@@ -171,22 +183,27 @@ impl<'a> Deciding<'a> {
     fn reviewer(&self, table: &RouteTable, id: &str, credentials: Credentials) -> Result<(crate::AuthActor, ApprovalQueueRecord), Answer> {
         use crate::approval_reviewer::{reviewer_of, SignIn};
         use crate::route_policy::{cookie_value, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
-        let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a decision checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
-        let auth = session_store();
-        let role_permissions = table.identity.as_ref().map(|identity| identity.role_permissions.clone()).unwrap_or_default();
-        let cookie = credentials.cookie.unwrap_or_default();
-        let session = cookie_value(&cookie, SESSION_COOKIE);
-        let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
-        let given = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
-        let sign_in = SignIn { auth: &auth, role_permissions: &role_permissions, csrf_secret: csrf_secret.as_bytes() };
         let trace = format!("approval-authz-{}", authorization_trace());
-        reviewer_of(&self.queue, Some(sign_in), id, "POST", given, &trace, now_ms()).map_err(|refusal| {
+        let refused = |refusal: crate::approval_reviewer::ReviewerRefusal| {
             if let Some(cause) = refusal.log_detail() {
                 let code = refusal.public_json()["error"].as_str().unwrap_or("approval_refused").to_string();
                 self.log_internal(&format!("POST /__approvals/{id}"), &code, cause);
             }
             Answer::refused(refusal)
-        })
+        };
+        let Some(identity) = table.identity.as_ref() else {
+            let none = SessionCredentials { session: None, csrf_cookie: None, csrf_header: None };
+            return reviewer_of(&self.queue, None, id, "POST", none, &trace, now_ms()).map_err(refused);
+        };
+        let csrf_secret = std::env::var("CORVID_CSRF_SECRET").ok().filter(|secret| !secret.is_empty()).unwrap_or_else(|| stop("a decision checks CSRF tokens with CORVID_CSRF_SECRET, which is not set".into()));
+        let auth = session_store();
+        let role_permissions = identity.role_permissions.clone();
+        let cookie = credentials.cookie.unwrap_or_default();
+        let session = cookie_value(&cookie, SESSION_COOKIE);
+        let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
+        let given = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
+        let sign_in = SignIn { auth: &auth, role_permissions: &role_permissions, csrf_secret: csrf_secret.as_bytes() };
+        reviewer_of(&self.queue, Some(sign_in), id, "POST", given, &trace, now_ms()).map_err(refused)
     }
 
     /// Start this runner again for the held request, and read what it said.
@@ -253,12 +270,15 @@ impl DecisionServer for Deciding<'_> {
     }
 
     fn begin(&self, id: &str, tenant_id: &str) -> Result<Decision, CannotBegin> {
-        let decider = ApprovalDecider::open(&self.dir).map_err(CannotBegin::Store)?;
-        crate::approval_decision::begin(&self.queue, &Arc::new(decider), Some(&self.dir), id, tenant_id).map(Decision)
+        // An empty queue in memory has no approval to decide, so a server
+        // with no data directory never gets here.
+        let dir = self.dir.as_ref().ok_or_else(|| CannotBegin::Store("no data directory keeps decisions".into()))?;
+        let decider = ApprovalDecider::open(dir).map_err(CannotBegin::Store)?;
+        crate::approval_decision::begin(&self.queue, &Arc::new(decider), Some(dir), id, tenant_id).map(Decision)
     }
 
     fn held(&self, id: &str) -> Option<Result<Held, CannotRestore>> {
-        let held = match self.held.get(id) {
+        let held = match self.held.as_ref()?.get(id) {
             Ok(held) => held?,
             Err(error) => return Some(Err(CannotRestore::Store(error))),
         };
@@ -270,15 +290,19 @@ impl DecisionServer for Deciding<'_> {
     }
 
     fn drop_held(&self, id: &str) {
-        self.held.remove(id);
+        if let Some(held) = &self.held {
+            held.remove(id);
+        }
     }
 
     fn held_failed(&self, id: &str, detail: &str) {
-        self.held.set_error(id, detail);
+        if let Some(held) = &self.held {
+            held.set_error(id, detail);
+        }
     }
 
     fn last_held_error(&self, id: &str) -> Option<String> {
-        self.held.last_error(id)
+        self.held.as_ref()?.last_error(id)
     }
 
     fn may_still_ask(&self, handler: &str, record: &ApprovalQueueRecord) -> bool {

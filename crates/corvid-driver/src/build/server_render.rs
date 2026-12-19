@@ -133,7 +133,6 @@ pub(super) fn render_axum_server_source(
     // The routes the handler, a route runner, serves, by the position it
     // reads. None: the handler is the
     // program's entry, run for every GET, as before routes ran natively.
-    let holds_approvals = routes.iter().any(|route| route.approval.is_some());
     let routes = routes
         .iter()
         .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.as_ref().is_some_and(|policy| policy.reads_a_session(signs_in))))
@@ -282,9 +281,6 @@ const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // answer envelope the runner printed: a sign-in answer, or a route's stop
 // on a limit the program declared, answered with that stop's own code.
 const SIGNS_IN: bool = {signs_in};
-// Whether a route or action of the program waits for approval: the server
-// then hands `/__approvals` to its runner, as `corvid serve` answers it.
-const HOLDS_APPROVALS: bool = {holds_approvals};
 /// Whether the runner checks the program's tables before this server
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
@@ -967,8 +963,10 @@ async fn handle_app(
         }}
     }}
     // The approvals a reviewer lists, reads and decides, answered by the
-    // runner from the code `corvid serve` answers them with.
-    if HOLDS_APPROVALS {{
+    // runner from the code `corvid serve` answers them with. `corvid serve`
+    // answers them for every program, one that holds nothing for approval
+    // included, so this server hands them over whenever it has a runner.
+    if !ROUTES.is_empty() {{
         if let Some((action, id, allowed)) = approvals_route(&path) {{
             if method != allowed {{
                 return method_not_allowed(state, &method_text, &path, &[allowed.as_str()], request_id, started);
