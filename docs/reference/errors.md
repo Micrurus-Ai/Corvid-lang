@@ -247,7 +247,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0713` | `TypeErrorKind::ActionCallerWithoutSignIn` | An action reads its caller (a `Caller` parameter) but requires no sign-in, so no caller is ever verified. | Yes |
 | `E0714` | `TypeErrorKind::InvalidForm` | A browser form that does not match what it submits to; `message` names the mismatch. | No |
 | `E0715` | `TypeErrorKind::InvalidLiveBinding` | A browser binding to a `live` route that does not match its declaration; `message` names the mismatch. | No |
-| `E0716` | `TypeErrorKind::ActionInputReservedName` | An action input named `corvid_csrf`, the hidden field that carries a form's CSRF token: the two would collide in a form. | Yes |
+| `E0716` | `TypeErrorKind::ActionInputReservedName` | An action input named `corvid_csrf` or `corvid_form`, the hidden fields that carry a form's CSRF token and its own number: the two would collide in a form. | Yes |
 | `E0717` | `TypeErrorKind::TokenNotKept` | `by.token("...")` names a provider the identity block does not declare with `keep_token: scopes(...)`, or does not name it with a string literal. | Yes |
 | `E0718` | `TypeErrorKind::WebhookVerificationInvalid` | A route's `verified <scheme>(...)` clause that cannot be served: an unknown scheme, a missing or misplaced replay window, a window outside 30 seconds to 1 hour, or a route shape a provider's signed call cannot take. | Yes |
 | `E0720` | `TypeErrorKind::DuplicateServerRoute` | A backend server declared the same method/path pair more than once. | Yes |

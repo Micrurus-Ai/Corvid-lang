@@ -51,11 +51,12 @@ impl<'a> Checker<'a> {
         });
     }
 
-    /// No action input may be named like the hidden CSRF field a form for
-    /// an action carries (B10-2b-5): neither a parameter nor, when the
-    /// input is one record, a field of that record.
+    /// No action input may be named like a hidden field a form for an
+    /// action carries for the server, its CSRF token or its own number
+    /// (B10-2b-5): neither a parameter nor, when the input is one record,
+    /// a field of that record.
     pub(super) fn check_action_reserved_names(&mut self, file: &File) {
-        use crate::action_input::{whole_input_type, CSRF_FORM_FIELD};
+        use crate::action_input::{form_own_field, whole_input_type};
         for decl in &file.decls {
             let Decl::Agent(agent) = decl else { continue };
             if agent.action.is_none() {
@@ -74,9 +75,9 @@ impl<'a> Checker<'a> {
                 }
             }
             for (name, span) in names {
-                if name == CSRF_FORM_FIELD {
+                if let Some(carries) = form_own_field(&name) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::ActionInputReservedName { action: agent.name.name.clone(), name },
+                        TypeErrorKind::ActionInputReservedName { action: agent.name.name.clone(), name, carries },
                         span,
                     ));
                 }

@@ -384,9 +384,10 @@ pub enum TypeErrorKind {
     /// An action reads its caller (a `Caller` parameter) but requires no
     /// sign-in, so no caller is ever verified.
     ActionCallerWithoutSignIn { action: String, param: String },
-    /// An action input named `corvid_csrf`, the hidden field that carries
-    /// a form's CSRF token: the two would collide in a form.
-    ActionInputReservedName { action: String, name: String },
+    /// An action input named `corvid_csrf` or `corvid_form`, the hidden
+    /// fields that carry a form's CSRF token and its own number: the two
+    /// would collide in a form.
+    ActionInputReservedName { action: String, name: String, carries: &'static str },
     /// `by.token("...")` names a provider the identity block does not
     /// declare with `keep_token: scopes(...)`, or does
     /// not name it with a string literal.
@@ -1408,8 +1409,8 @@ impl TypeErrorKind {
             Self::TokenNotKept { provider } => format!(
                 "`by.token({provider})` reads a token sign-in never keeps: no provider `{provider}` is declared with `keep_token:`"
             ),
-            Self::ActionInputReservedName { action, name } => format!(
-                "action `{action}` has an input named `{name}`, the field a form for an action carries its CSRF token in"
+            Self::ActionInputReservedName { action, name, carries } => format!(
+                "action `{action}` has an input named `{name}`, the field a form for an action carries {carries} in"
             ),
             Self::ActionCallerWithoutSignIn { action, param } => format!(
                 "action `{action}` reads its caller as `{param}`, but `requires anyone` verifies no caller"
@@ -2374,7 +2375,7 @@ impl TypeErrorKind {
             Self::ActionPolicyUndeclaredAuthority { kind, name, .. } => Some(format!(
                 "declare it in the identity block's `roles:`, e.g. a role granting `{name}`, or a role named `{name}` (for a `requires {kind}`)"
             )),
-            Self::ActionInputReservedName { .. } => Some("rename the input: `corvid_csrf` is reserved for every action's forms".into()),
+            Self::ActionInputReservedName { name, .. } => Some(format!("rename the input: `{name}` is reserved for every action's forms")),
             Self::KeptTokensNeedKey { .. } => Some(
                 "add `encryption: key(secret(\"IDENTITY_DATA_KEY\"))` to the identity block: kept tokens are stored sealed under it so they survive a restart, and where a person's credential is stored is written in the source; `corvid keys new` prints a key".into(),
             ),
