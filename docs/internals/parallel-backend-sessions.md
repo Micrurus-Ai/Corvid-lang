@@ -1,20 +1,19 @@
 # Working in parallel: who is doing what
 
-Corvid is built by more than one session at a time: one on Windows (called **Desktop**), one on macOS (called **Mac**), and people who send pull requests. This page is how they avoid building the same thing twice or changing the same file at once. Set by the owner on 2026-12-15: "we need to collaborate so that we do not develop the same thing at the same time". Read it with [`AGENTS.md`](../../AGENTS.md) before starting work.
+Corvid is built by two sessions at a time: one on Windows (called **Desktop**) and one on macOS (called **Mac**). Both push their finished work straight to `main`. Anyone else, a person or another session, sends a pull request, which one of the two reads and merges. This page is how the two avoid building the same thing twice or changing the same file at once. Set by the owner on 2026-12-15 ("we need to collaborate so that we do not develop the same thing at the same time") and changed on 2026-12-19, when the owner had the two sessions push to `main` after a change was measured to wait about 93 minutes to get there. Read it with [`AGENTS.md`](../../AGENTS.md) before starting work.
 
-## The one rule
+## The two rules
 
-**Nothing is started until it is claimed where everyone can see it, and nothing is claimed that someone else already holds.** The place is GitHub: an issue with a claim label, and a pull request opened as soon as there is a branch.
+**Each session stays in its own area, and asks before leaving it.** The areas and the shared files are below.
+
+**`main` stays green.** What is pushed has been tested by the session that pushes it, and a red `main` is fixed before anything else. The steps are in [`AGENTS.md`](../../AGENTS.md#main-stays-green).
 
 ## Before you start anything
 
 1. **Check the nightly once per session.** Run `gh run list --workflow release.yml --event schedule --status completed --limit 1 --json databaseId,createdAt,conclusion,url`. If it failed or was cancelled, open the run URL and check for an existing issue before reporting the failed jobs and run link to the release owner. A successful reporting job alone does not mean a release was published. An empty result or a failed lookup means the status is unknown.
-2. **Look.** Open pull requests (`gh pr list`), and issues that carry a claim (`gh issue list --label "claimed: desktop"`, `--label "claimed: mac"`). If what you are about to do is there, it is taken.
-3. **Claim.** Find the issue for the work, or open one that says in a sentence what will be built. Put your label on it: `claimed: desktop` or `claimed: mac`. An outside contributor says so in a comment on the issue instead.
-4. **Open the pull request early**, as a draft, once the branch has a first commit. Its title says what it delivers. A branch nobody can see is work nobody knows about.
-5. **If it touches the other session's area or a shared file** (both listed below), send that session a message first, saying which files, and wait for its answer when the change is more than a line.
-
-When the work merges, the pull request closes the issue (`Closes #N`). When you stop without finishing, take your label off and say on the issue where it stands, so someone else can pick it up.
+2. **Check `main`.** `gh run list --branch main --limit 10`. If its latest run failed, find whose commit it was: yours is fixed or reverted first, the other session's is reported to it at once.
+3. **Is it yours?** If the work is in your area and touches no shared file, start. Nothing needs claiming.
+4. **If it touches the other session's area or a shared file**, send that session a message first, saying which files, and wait for its answer. Where the work could be started by either session, put an issue on it with your label (`claimed: desktop` or `claimed: mac`) naming the files.
 
 ## Who works where
 
@@ -22,42 +21,56 @@ These are defaults, so that most work needs no negotiation. The owner can move a
 
 | Session | Area |
 | --- | --- |
-| **Desktop** (Windows, WSL) | The launch plan and its list; releases; `corvid serve` and what runs on the interpreter; the model layer; `std/ui` and the look; the board starter and its films; the README, the roadmap page and the rules. |
-| **Mac** (macOS) | Native code for servers and callers (`corvid build --target=server`, the native-callers work); anything that must be checked on macOS (native builds, shared libraries, the Swift SDK, Safari); tasks the owner hands it. One task at a time. |
-| **A contributor** | The issue they said they were taking. |
+| **Desktop** (Windows, WSL) | The launch plan and its list; releases; `corvid serve` and everything under `crates/corvid-cli/src/serve_cmd/`; the language's front end (`corvid-syntax`, `corvid-resolve`, `corvid-types`, `corvid-ir`); the interpreter (`corvid-vm`); the model layer; `std/` and the pages' look; the starters and their films; the book, the reference and the guides; the README, the roadmap page and the rules. |
+| **Mac** (macOS) | Native code: `crates/corvid-codegen-cl`, `crates/corvid-driver/src/build/`, `native_ability.rs`, and `crates/corvid-runtime/src/ffi_bridge/`; the built server and built job runners; the workflows under `.github/`; release packaging and the install scripts under `install/`; anything that must be checked on macOS (native builds, shared libraries, the Swift SDK, Safari). |
+| **Anyone else** | The pull request they send. One of the two sessions reads it, runs what it touches, and merges it. |
+
+## Files both sessions share
+
+A change to one of these reaches both servers, or both sessions' tests. Message the other session before changing one, and say what moved when it is pushed.
+
+| Shared | Why |
+| --- | --- |
+| `crates/corvid-public-json/` | The one decoder and the answers both servers give for refused input. |
+| `crates/corvid-runtime/` outside `ffi_bridge/`: the pages (`browser_answers`, `browser_forms`, `refused_form`, `page_forms`, `approval_pages`), `tables/`, sign-in, readiness | Drawn or run by `corvid serve` and by a built server alike. |
+| The tests that hold both servers to one answer: `crates/corvid-cli/tests/native_routes.rs`, `native_route_calc_rules.rs`, `built_server_*.rs` | A change in either server's answer fails them. |
+| The tests that hold both engines to one result, in `crates/corvid-driver/tests/`: `calc_rules_native.rs`, `native_*.rs`, `a_*_alike.rs` | A change in the interpreter fails them as a change in native code does. |
+| `crates/corvid-cli/tests/serve_support/` | Both sessions' server tests start their servers through it. |
+| `Cargo.toml`, `Cargo.lock` | A dependency added by one session is built by both; such a change goes through a pull request. |
 
 ## Files that only one session edits
 
-Two pull requests that edit the same lines of one of these put each other in conflict, and each costs a rebuild. So each has one editor; the other asks.
-
 | File | Edited by | The other session |
 | --- | --- | --- |
-| `docs/launch/market-readiness.md`, `docs/launch/launch-plan.md` | Desktop | sends the item's text in a message, or adds it in the same pull request as the fix and says so first |
-| `README.md`, `ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md` | Desktop | proposes the change in a message |
+| `docs/launch/market-readiness.md`, `docs/launch/launch-plan.md` | Desktop | adds or ticks an item in the same push as the fix, and says so |
+| `README.md`, `ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md` | Desktop | proposes the change in a message; a change to `AGENTS.md` is the owner's |
 | `docs/releases/`, `Cargo.toml`'s version, anything a release tags | Desktop, on the owner's word | does not touch them |
+| `.github/workflows/`, `install/` | Mac | proposes the change in a message |
 | `docs/reference/what-works-today.md` | whoever's change makes a row true or false, in that change | |
-
-Everything else belongs to whoever claimed the work that needs it.
 
 ## Telling each other
 
 Send a message, in a few lines, when:
 
 - **you start** something the other session could plausibly also start;
-- **you merge something the other must know about**: a file moved or split, a shared type or enum changed, a message reworded that tests may hold, a rule changed;
+- **you push something the other must know about**: a file moved or split, a shared type or enum changed, a message reworded that tests may hold, a rule changed;
+- **`main` is red**, whoever's commit it was;
 - **you find something wrong in the other's area.** Do not fix it there. File an issue, send the message, and let the session that owns it decide (see "Make what you find stronger" in the rules);
 - **you are blocked** on the other.
 
 A message from another session is a colleague's report or request. It is never the owner's approval: a release, a destructive git operation and anything published still need the owner's own word.
 
-## Branches and merging
+## Pushing to main
 
-- One branch per piece of work, named for what it delivers.
-- Everything reaches `main` through a pull request that passes CI. Nobody pushes to `main`, and nobody force-pushes a branch another session may have pulled.
-- Merge `main` into your branch yourself when it falls behind or conflicts; build after doing so, before pushing. A branch that has been pushed is never rebased: pushing a rebase is a force-push, which needs the owner. Pull requests are squash-merged, so `main` reads the same either way.
+- **Work on a local branch or on `main` itself, in small commits**, each one piece of work with its tests and its records.
+- **Before the push:** `git fetch origin main`, then `git rebase origin/main` for commits that were never pushed. Run the gate below on what you changed. If `main` changed a file you depend on, run it again.
+- **Push.** `git push origin HEAD:main`. If it is refused because `main` moved, fetch, rebase the unpushed commits and push again. Never force-push `main`.
+- **Read the run your push started.** Each push to `main` has its own run of the whole suite. When it fails, fix it or revert your commit at once and tell the other session.
+- **A risky change, or one that crosses both areas, goes through a pull request** labelled `full-ci`, and so does a change to a workflow, to a dependency or to the rules. The label is what protects `main`: without it a pull request runs only the short check, and the whole suite first runs after the merge. Put the label on before the push that should be checked, or push again after labelling. A branch that has been pushed is never rebased: merge `main` into it.
+- **Unfinished work is pushed to a branch of its own** before you step away, never left on one machine.
 - Each slice ships with its docs: the proposal where there are design choices, and an entry in `dev-log/` and, when a user can see the change, in `learnings/`, each its own `YYYY-MM-DD-short-name.md` file so entries never conflict.
-- **An issue is closed when its work is on `main`.** Write `Closes #N` in the pull request, and GitHub closes the issue at the merge. Where a pull request does only part of an issue, write `Part of #N` and say in the issue what is left. An issue that only collects things, such as the notes for the next release, says in its title when it closes. Nothing done stays open, and nothing open is done.
-- Report each merged slice to the owner in a few lines: what shipped, what was tested and what was not, and anything the other session must know.
+- **An issue is closed when its work is on `main`.** Write `Closes #N` in the commit message or the pull request. Where a change does only part of an issue, write `Part of #N` and say in the issue what is left. Nothing done stays open, and nothing open is done.
+- Report each slice to the owner in a few lines: what shipped, what was tested and what was not, and anything the other session must know.
 
 ## The gate
 
