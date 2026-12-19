@@ -71,7 +71,7 @@ edition = "2021"
 [dependencies]
 axum = {axum}
 tokio = {{ version = "1", features = ["full"] }}
-tower-http = {{ version = "0.6", features = ["compression-full", "cors", "trace"] }}
+tower-http = {{ version = "0.6", features = ["compression-full", "trace"] }}
 hmac = "0.12"
 sha2 = "0.10"
 subtle = "2.6"
@@ -218,12 +218,47 @@ use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 type HmacSha256 = Hmac<Sha256>;
 
-const HANDLER: &str = "{handler}";
+// The program's handlers, where `corvid build` put them: this path from
+// the folder this server's binary is in, so the server finds them from
+// whatever directory it is started in.
+const HANDLER_BESIDE: &str = "{handler}";
+
+/// The program's handlers, as `Command::new` takes a program.
+struct Handler;
+const HANDLER: Handler = Handler;
+
+/// Where the handlers are: beside this server's binary, its links followed.
+fn handler_path() -> &'static std::path::Path {{
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {{
+        let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
+        let beside = match exe.as_ref().ok().and_then(|exe| exe.parent()) {{
+            Some(dir) => dir.join(HANDLER_BESIDE),
+            None => std::path::PathBuf::from(HANDLER_BESIDE),
+        }};
+        // `server/../bin/x` reads as `bin/x` where a message names it.
+        let mut path = std::path::PathBuf::new();
+        for part in beside.components() {{
+            match part {{
+                std::path::Component::ParentDir if path.file_name().is_some() => {{
+                    path.pop();
+                }}
+                part => path.push(part),
+            }}
+        }}
+        path
+    }})
+}}
+
+impl AsRef<std::ffi::OsStr> for Handler {{
+    fn as_ref(&self) -> &std::ffi::OsStr {{
+        handler_path().as_os_str()
+    }}
+}}
 // The program's routes, in the order its route runner numbers them: method,
 // path pattern, whether the answer is a page, and how its body is read
 // (`json`, `form`, `action` for an action's input, or empty for none),
@@ -398,7 +433,6 @@ async fn serve() -> std::io::Result<()> {{
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
         .layer(CompressionLayer::new())
-        .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state);
     println!("listening: http://{{addr}}");
@@ -649,14 +683,10 @@ async fn backend_middleware(
             );
         }}
     }}
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
-    headers.insert(
-        "x-corvid-middleware",
-        HeaderValue::from_static("auth,csrf,rate_limit,tracing,cors,compression,request_logging,effect_policy"),
-    );
-    headers.insert("x-corvid-effect-policy", HeaderValue::from_static("enforced"));
-    response
+    // No cross-origin policy is sent: Corvid source declares none, and a
+    // cross-origin policy is declared in source or it is absent, as under
+    // `corvid serve` (`a_built_server_opens_no_cross_origin_access`).
+    next.run(request).await
 }}
 
 async fn healthz(State(state): State<AppState>, request: Request<axum::body::Body>) -> Response {{
@@ -2155,6 +2185,17 @@ fn runtime_config_problems() -> Vec<String> {{
 
 /// Refuse to start, naming every problem at once, in plain words.
 fn validate_runtime_config() -> std::io::Result<()> {{
+    // A missing file is not a setting: say where the handlers were looked
+    // for, before anything tries to start them.
+    if !handler_path().is_file() {{
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!(
+                "this server cannot start: its handlers are not at `{{}}`, where `corvid build` put them beside this server; keep the folders `corvid build` made together, or build again",
+                handler_path().display()
+            ),
+        ));
+    }}
     let problems = runtime_config_problems();
     if problems.is_empty() {{
         return Ok(());
