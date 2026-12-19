@@ -50,16 +50,10 @@ pub(super) enum Failure {
     Unavailable,
 }
 
-use super::own_origin::{own_origin, single_header};
+use super::own_origin::single_header;
 
 fn same_origin(headers: &HeaderMap, public_base: Option<&str>) -> bool {
-    let Some(origin) = single_header(headers, "origin") else {
-        return false;
-    };
-    let expected = own_origin(headers, public_base);
-    expected.is_some_and(|url| {
-        matches!(url.scheme(), "https" | "http") && origin == url.origin().ascii_serialization()
-    })
+    corvid_runtime::live_socket::same_origin(single_header(headers, "origin"), single_header(headers, "host"), public_base)
 }
 
 pub(super) async fn upgrade(

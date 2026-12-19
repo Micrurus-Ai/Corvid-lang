@@ -35,3 +35,31 @@ pub const CLOSE_SESSION_ENDED: u16 = 1008;
 
 /// The server could not go on serving the connection.
 pub const CLOSE_UNAVAILABLE: u16 = 1011;
+
+/// Whether a socket's opening comes from this server's own pages: its
+/// single `Origin` is the server's own origin (`browser_answers::own_origin`,
+/// from the public base URL or the `Host`), over HTTP or HTTPS.
+pub fn same_origin(origin: Option<&str>, host: Option<&str>, public_base: Option<&str>) -> bool {
+    let Some(origin) = origin else {
+        return false;
+    };
+    crate::browser_answers::own_origin(host, public_base)
+        .is_some_and(|url| matches!(url.scheme(), "https" | "http") && origin == url.origin().ascii_serialization())
+}
+
+/// The answer to an action call on the socket that the server refuses
+/// before any action runs: an `action_result` frame whose body is the
+/// refusal's public JSON.
+pub fn action_refusal(call: u64, status: u16, code: &str, detail: &str) -> String {
+    let body = serde_json::json!({ "error": code, "detail": detail }).to_string();
+    serde_json::json!({ "type": "action_result", "call": call, "status": status, "body": body, "run": null }).to_string()
+}
+
+/// A call to an action the program does not have.
+pub const UNKNOWN_ACTION: (u16, &str, &str) = (404, "unknown_action", "No such action.");
+
+/// A call while the page already waits on as many as it may.
+pub const TOO_MANY_CALLS: (u16, &str, &str) = (429, "too_many_calls", "Wait for an outstanding action to finish.");
+
+/// How many action calls one page may wait on at once.
+pub const MOST_CALLS_IN_FLIGHT: usize = 32;

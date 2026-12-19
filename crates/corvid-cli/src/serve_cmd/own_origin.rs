@@ -1,5 +1,6 @@
-//! This server's own origin, as browsers see it: the one rule every check
-//! that compares a request's origin uses.
+//! The one value of a request header, as every check that compares a
+//! request's origin reads it. The origin rule itself is the runtime's
+//! (`corvid_runtime::browser_answers::own_origin`).
 
 use axum::http::HeaderMap;
 
@@ -9,12 +10,4 @@ pub(super) fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'
     let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;
     values.next().is_none().then_some(value)
-}
-
-/// The server's own origin: the configured public base URL, or, without
-/// one, the request's `Host` (refused when it carries credentials). The
-/// rule is `corvid_runtime::browser_answers::own_origin`; this reads the
-/// header for it.
-pub(super) fn own_origin(headers: &HeaderMap, public_base: Option<&str>) -> Option<reqwest::Url> {
-    corvid_runtime::browser_answers::own_origin(single_header(headers, "host"), public_base)
 }

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-pub(super) const MAX_IN_FLIGHT: usize = 32;
+pub(super) const MAX_IN_FLIGHT: usize = live_socket::MOST_CALLS_IN_FLIGHT;
 const MAX_BODY: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
@@ -51,7 +51,8 @@ impl Dispatcher {
                 .iter()
                 .find(|action| action.name == name)
             else {
-                return Ok(refusal(call, 404, "unknown_action", "No such action."));
+                let (status, code, detail) = live_socket::UNKNOWN_ACTION;
+                return Ok(refusal(call, status, code, detail));
             };
             if matches!(
                 reply_encoding(&state, &endpoint.agent).ty,
@@ -111,15 +112,10 @@ impl Dispatcher {
 }
 
 pub(super) fn busy(call: u64) -> String {
-    refusal(
-        call,
-        429,
-        "too_many_calls",
-        "Wait for an outstanding action to finish.",
-    )
+    let (status, code, detail) = live_socket::TOO_MANY_CALLS;
+    refusal(call, status, code, detail)
 }
 
 fn refusal(call: u64, status: u16, code: &str, detail: &str) -> String {
-    let body = json!({"error":code,"detail":detail}).to_string();
-    json!({"type":"action_result","call":call,"status":status,"body":body,"run":null}).to_string()
+    live_socket::action_refusal(call, status, code, detail)
 }
