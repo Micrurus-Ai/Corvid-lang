@@ -141,7 +141,9 @@ After:
 - `corvid-driver`, `corvid-browser`, `corvid-resolve` and `corvid-types` with `--lib`: 963 passed. That includes `expected_type_names` and the error reference's drift test, which regenerated `docs/reference/errors.md` under `CORVID_UPDATE_SNAPSHOTS=1`.
 - `cargo check --workspace --all-targets`.
 
-One test was added after the before-run and was not seen failing: `a_filter_on_the_column_and_a_type_holding_the_unknown_one_add_no_error`, which holds `Option<Date>` and a `where` on the column. Its first draft was wrong and failed for a good reason: it compared an `Option` column with a `String`, which is a mistake whatever `Date` is, and the checker said so.
+One test was added after that before-run: `a_filter_on_the_column_and_a_type_holding_the_unknown_one_add_no_error`, which holds `Option<Date>` and a `where` on the column. It was run with the checker's four files put back as they were, and failed with a fourth error that follows, which the testers did not meet: "column `day` is stored as JSON, so the database cannot compare it". Its first draft was wrong and failed for a good reason: it compared an `Option` column with a `String`, which is a mistake whatever `Date` is, and the checker said so.
+
+`resolver.rs` carries three of the four fixes, so it was split across the first three commits by hand. The resolver, the driver and the playground's checker were built (`cargo check`) with the file as the first commit has it and as the second has it. The tests ran on the final state only.
 
 ## Not tested
 
