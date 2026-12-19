@@ -97,6 +97,12 @@ impl RouteTable {
         &self.checked_tables
     }
 
+    /// The decode plan text of the record the route at `index` reads from
+    /// a form, when it reads one.
+    pub(super) fn form_plan(&self, index: usize) -> Option<&str> {
+        self.routes.get(index)?.form_plan.as_deref()
+    }
+
     /// The action called `name`, when the program has one.
     pub(super) fn action(&self, name: &str) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.routes.iter().filter_map(|entry| entry.action.as_ref()).find(|action| action.name() == name)
@@ -138,6 +144,10 @@ pub(super) struct RouteEntry {
     query: Option<Vec<QueryField>>,
     /// A form body's fields; a route whose body is not a form reads JSON.
     form: Option<Vec<QueryField>>,
+    /// The decode plan text of a form body's record, from which a refused
+    /// form is drawn again for a browser.
+    #[serde(default)]
+    form_plan: Option<String>,
     /// Who may call it.
     #[serde(default)]
     policy: Option<PolicyEntry>,

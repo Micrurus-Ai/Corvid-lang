@@ -1527,6 +1527,66 @@ fn a_built_server_answers_a_std_ui_page_as_corvid_serve_does() {
     }
 }
 
+const BOOKS: &str = r#"import "std:ui" as ui
+
+type Book:
+    title: String where len_between(1, 80)
+    author: String where len_between(1, 80)
+
+traces: none
+
+server library:
+    route POST "/books" form Book -> html:
+        return ui.page("Added", [ui.text(body.title)])
+"#;
+
+/// A form a route reads, refused for a value, comes back to a person's
+/// browser as an action's form does: the route's form again, holding what
+/// was typed, the refused field marked with its sentence, the same page
+/// from `corvid serve` and a built server. A program asking for JSON is
+/// answered the refusal as before.
+#[test]
+fn a_refused_route_form_comes_back_alike_from_both_servers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), BOOKS);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+    const FORM: &str = "application/x-www-form-urlencoded";
+    let posted = "title=&author=Jane+%3CA%3E";
+    let browser = [("Accept".to_string(), "text/html,application/xhtml+xml".to_string())];
+    let served = send_typed_as(&served_addr, "POST", "/books", FORM, posted, &browser);
+    let built = send_typed_as(&built_addr, "POST", "/books", FORM, posted, &browser);
+    assert_eq!(served.status, 400, "{served:?}");
+    assert!(served.content_type.starts_with("text/html"), "{served:?}");
+    for words in [
+        "<h1>Book: one thing to fix</h1>",
+        r##"<a href="#corvid-field-title">"##,
+        r#"<form method="POST" action="/books""#,
+        r#"aria-invalid="true""#,
+        "autofocus",
+        // What was typed is held, escaped.
+        r#"name="author" value="Jane &lt;A&gt;""#,
+        r#"<a href="/">Back</a>"#,
+    ] {
+        assert!(served.body.contains(words), "`corvid serve` does not say `{words}`: {}", served.body);
+    }
+    assert!(!served.body.contains("form param"), "no internal wording: {}", served.body);
+    assert_eq!(
+        (built.status, &built.content_type, &built.body),
+        (served.status, &served.content_type, &served.body),
+        "the built server brings the form back as `corvid serve` does"
+    );
+
+    let program = [("Accept".to_string(), "application/json".to_string())];
+    let served = send_typed_as(&served_addr, "POST", "/books", FORM, posted, &program);
+    let built = send_typed_as(&built_addr, "POST", "/books", FORM, posted, &program);
+    assert_eq!((served.status, built.status), (400, 400), "{served:?} {built:?}");
+    let refusal: serde_json::Value = serde_json::from_str(&served.body).expect("JSON");
+    assert_eq!(refusal["refused"][0]["path"], "title", "{refusal}");
+    assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
+}
+
 /// What `corvid serve` does for an action and a built server does not yet
 /// is refused by name before the action runs, never answered as something
 /// else.

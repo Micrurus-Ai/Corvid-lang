@@ -130,7 +130,6 @@ pub(super) fn render_axum_server_source(
     let handler_not_started_detail = format!("{:?}", handler_not_started().detail);
     let (timeout_before, timeout_after) = (format!("{:?}", TIMEOUT_DETAIL[0]), format!("{:?}", TIMEOUT_DETAIL[1]));
     let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
-    let actions_path = format!("{:?}", corvid_types::action_input::ACTIONS_PATH);
     // What the route runner tells the server, from the runtime that says it.
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
     let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
@@ -275,8 +274,6 @@ const HANDLER_TIMEOUT_DETAIL: [&str; 2] = [{timeout_before}, {timeout_after}];
 // The largest body either Corvid server reads
 // (`corvid_driver::request_limits`).
 const MAX_REQUEST_BYTES: usize = {body_limit};
-// Where an action is served (`corvid_types::action_input::ACTIONS_PATH`).
-const ACTIONS_PATH: &str = {actions_path};
 // Mirrors `corvid-runtime::auth::csrf` (the canonical
 // implementation + adversarial tests live there). Inlined here
 // so the rendered server stays standalone; the `build_server`
@@ -397,6 +394,12 @@ async fn forms_script() -> Response {{
     ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FORMS_SCRIPT).into_response()
 }}
 
+/// The route that read a request's form, by its position in `ROUTES`,
+/// carried on the response for [`browser_pages`], so a refused form can be
+/// drawn again holding what was typed.
+#[derive(Clone)]
+struct AnsweredFormRoute(usize);
+
 /// The action a request called, and whether its answer is a declared error
 /// the action returned, carried on the response for [`browser_pages`].
 #[derive(Clone)]
@@ -473,10 +476,11 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         }};
         (request.method().as_str().to_string(), request.uri().path().to_string(), request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |p| p.as_str().to_string()), first("accept"), first("content-type"), only("referer"), only("host"))
     }};
-    // A browser's form posted to an action is kept, so a refused one can be
-    // drawn again holding what was typed, as `corvid serve` draws it.
+    // A browser's form posted to an action or a route is kept, so a refused
+    // one can be drawn again holding what was typed, as `corvid serve`
+    // draws it.
     let is_form = content_type.as_deref().is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
-    let (request, posted) = if method == "POST" && path.starts_with(ACTIONS_PATH) && is_form {{
+    let (request, posted) = if method == "POST" && is_form {{
         keep_body(request).await
     }} else {{
         (request, None)
@@ -484,6 +488,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     let response = next.run(request).await;
     let status = response.status().as_u16();
     let action = response.extensions().get::<AnsweredAction>().cloned();
+    let form_route = response.extensions().get::<AnsweredFormRoute>().map(|route| route.0);
     if action.is_none() && status < 400 {{
         return response;
     }}
@@ -507,6 +512,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         "action": action.as_ref().map(|action| action.name.as_str()),
         "returned_error": action.as_ref().is_some_and(|action| action.returned_error),
         "posted": posted,
+        "form_route": form_route,
     }});
     let payload = format!("{{asked}}\n").into_bytes();
     let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), Run::Browser(payload))).await {{
@@ -920,6 +926,8 @@ async fn handle_app(
     // The action the request calls, when its entry is one.
     let action = matched.as_ref().filter(|(index, _)| ROUTES[*index].3 == "action").and_then(|(index, _)| ROUTES[*index].1.strip_prefix("/actions/")).map(str::to_string);
     let body_kind = matched.as_ref().map_or("", |(index, _)| ROUTES[*index].3);
+    // The route that reads a form, marked on its answer for a browser.
+    let form_route = matched.as_ref().filter(|_| body_kind == "form").map(|(index, _)| *index);
     if body_kind == "form" {{
         let media_type = request
             .headers()
@@ -1068,6 +1076,9 @@ async fn handle_app(
     }}
     if let Some(name) = action {{
         response.extensions_mut().insert(AnsweredAction {{ name, returned_error: returned_error.is_some() }});
+    }}
+    if let Some(index) = form_route {{
+        response.extensions_mut().insert(AnsweredFormRoute(index));
     }}
     response
 }}

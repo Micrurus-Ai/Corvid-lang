@@ -123,8 +123,9 @@ pub enum RunnerBody {
     /// Public JSON, decoded by the body type's plan.
     Json,
     /// `application/x-www-form-urlencoded`, its fields read as a query's
-    /// are.
-    Form(Vec<(String, QueryFieldShape)>),
+    /// are, and the decode plan text of its record, from which the runner
+    /// draws the form again for a browser whose form was refused.
+    Form(Vec<(String, QueryFieldShape)>, String),
     /// An action's input: JSON or a form, as the call's media type says.
     Action,
 }
@@ -134,7 +135,7 @@ impl RunnerBody {
     pub fn kind(&self) -> &'static str {
         match self {
             RunnerBody::Json => "json",
-            RunnerBody::Form(_) => "form",
+            RunnerBody::Form(..) => "form",
             RunnerBody::Action => "action",
         }
     }
@@ -244,13 +245,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
 
 /// An action's form for the route table (see [`RunnerAction::form`]).
 fn action_form(ir: &IrFile, whole: Option<&Type>, inputs: &[&corvid_ir::IrParam]) -> Result<serde_json::Value, String> {
-    let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
-    let plan = |root: &Type| {
-        let types = corvid_public_json::reachable_types(root, &types_by_id).into_iter().cloned().collect();
-        corvid_public_json::DecodePlan { root: root.clone(), types, shapes: Default::default(), owning_maps: Vec::new() }
-            .to_text()
-            .map_err(|reason| format!("internal compiler error: the action's form has no plan: {reason}"))
-    };
+    let plan = |root: &Type| form_plan(ir, root);
     Ok(match whole {
         Some(record) => serde_json::json!({ "record": plan(record)? }),
         None => serde_json::json!({
@@ -260,6 +255,16 @@ fn action_form(ir: &IrFile, whole: Option<&Type>, inputs: &[&corvid_ir::IrParam]
                 .collect::<Result<Vec<_>, String>>()?,
         }),
     })
+}
+
+/// The decode plan text of a form's type `root`, from which the runner
+/// draws the form again: the one rule for an action's form and a route's.
+fn form_plan(ir: &IrFile, root: &Type) -> Result<String, String> {
+    let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let types = corvid_public_json::reachable_types(root, &types_by_id).into_iter().cloned().collect();
+    corvid_public_json::DecodePlan { root: root.clone(), types, shapes: Default::default(), owning_maps: Vec::new() }
+        .to_text()
+        .map_err(|reason| format!("internal compiler error: the form has no plan: {reason}"))
 }
 
 fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
@@ -313,7 +318,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     let body = match &route.body_ty {
         None => None,
         Some(Type::Bytes) => return Err("a `Bytes` body runs under `corvid serve` only for now".into()),
-        Some(body_ty) if route.form_encoded => Some(RunnerBody::Form(record_fields(ir, body_ty, plain, "form", "a form")?)),
+        Some(body_ty) if route.form_encoded => Some(RunnerBody::Form(record_fields(ir, body_ty, plain, "form", "a form")?, form_plan(ir, body_ty)?)),
         Some(body_ty) => {
             if !crate::native_json_encodable_type(body_ty, &ir.types) {
                 return Err(format!("its body, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, body_ty)));
@@ -366,7 +371,11 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 "query": route.query_fields.as_ref().map(|fields| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
                 "policy": route.policy.as_ref().map(|policy| serde_json::json!({ "authenticated": policy.authenticated, "roles": policy.roles, "permissions": policy.permissions })),
                 "form": match &route.body {
-                    Some(RunnerBody::Form(fields)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
+                    Some(RunnerBody::Form(fields, _)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
+                    _ => None,
+                },
+                "form_plan": match &route.body {
+                    Some(RunnerBody::Form(_, plan)) => Some(plan),
                     _ => None,
                 },
                 "action": route.action.as_ref().map(|action| {
