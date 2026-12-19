@@ -181,25 +181,6 @@ pub fn decoded_text_refused(raw: Option<&str>, error: &crate::JsonDecodeError) -
     }
 }
 
-/// The `refused` entry for field `name` of request text from `source`
-/// (`form`, `query`), refused with `sentence`, one of the sentences
-/// this module words ([`field_texts`], [`field_text_refused`]): the same
-/// `{path, message, found, rule}` a refused JSON value has, so a refusal
-/// reads alike however the value was sent. `raw` is the text sent, when
-/// one was; `rule` what refused it (the field's rule, or its type).
-pub fn refused_text_entry(source: &str, name: &str, sentence: &str, raw: Option<&str>, rule: &str) -> J {
-    crate::refused_input::entry_of(name, &crate::refused_input::text_refusal(source, name, sentence, raw, rule))
-}
-
-/// The `refused` entry for field `name` whose value a `where` rule refused,
-/// `error` being the rule's refusal and `raw` the one text sent (`None`
-/// for a list, which the rule measures as a whole). What was found is that
-/// text, or what the rule measured: "a list of 3 items", never one item.
-pub fn refused_rule_entry(source: &str, name: &str, sentence: &str, raw: Option<&str>, error: &crate::JsonDecodeError) -> J {
-    let rule = error.rule.as_deref().unwrap_or(&error.expected);
-    refused_text_entry(source, name, sentence, Some(raw.unwrap_or(&error.found)), rule)
-}
-
 /// The message a field whose type no request text can carry is refused
 /// with; the checker refuses such a declaration, so this is a backstop.
 pub fn field_cannot_be_text(source: &str, name: &str) -> String {
@@ -239,23 +220,5 @@ mod field_texts_tests {
             Err("query param `tag` is given 2 times, but holds one value".into())
         );
         assert_eq!(field_texts(&two, QueryFieldShape::Repeated(TextShape::String), "query", "tag"), Ok(FieldTexts::Many(&two)));
-    }
-}
-
-#[cfg(test)]
-mod refused_entry_tests {
-    use super::*;
-
-    /// A list refused as a whole is found as what the rule measured, never
-    /// as its first item; one text is found as it was sent.
-    #[test]
-    fn a_list_refused_as_a_whole_is_found_as_measured() {
-        let list = crate::JsonDecodeError::new("tags", "a list of 1 to 2 items", "a list of 3 items").by_rule("len_between(1, 2)");
-        let entry = refused_rule_entry("form", "tags", "form param `tags`: a list of 3 items is not a list of 1 to 2 items", None, &list);
-        assert_eq!(entry["found"], "a list of 3 items");
-        assert_eq!(entry["rule"], "len_between(1, 2)");
-        let one = crate::JsonDecodeError::new("quantity", "a number between 1 and 10", "12").by_rule("between(1, 10)");
-        let entry = refused_rule_entry("form", "quantity", "form param `quantity`: `12` is not a number between 1 and 10", Some("12"), &one);
-        assert_eq!((entry["found"].as_str(), entry["message"].as_str()), (Some("12"), Some("`12` is not a number between 1 and 10")));
     }
 }

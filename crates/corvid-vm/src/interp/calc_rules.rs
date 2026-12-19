@@ -110,17 +110,6 @@ pub struct RuleRefusal {
 }
 
 impl RuleRefusal {
-    /// This refusal as an entry of a refusal's `refused` list, in the one
-    /// shape every entry has: `path`, `message`, `found` and `rule`
-    /// (docs/proposals/one-answer-for-every-refused-value.md). `message`
-    /// is the author's own words when the rule has `else "..."`.
-    pub fn entry(&self) -> serde_json::Value {
-        match self.refused_by_rule() {
-            Some(refused) => refused.entry(),
-            None => serde_json::json!({ "path": self.path, "message": self.error.kind.to_string(), "found": "", "rule": "" }),
-        }
-    }
-
     /// This refusal in the shape every engine reports one in, when it is a
     /// rule's refusal.
     pub fn refused_by_rule(&self) -> Option<corvid_public_json::calc_rule_answers::RefusedByRule> {
@@ -354,11 +343,6 @@ impl RulesRefused {
             },
             Err(first) => Err(Self { first, every: Vec::new() }),
         }
-    }
-
-    /// The `refused` list these refusals are, one entry each.
-    pub fn refused_json(&self) -> serde_json::Value {
-        serde_json::Value::Array(self.every.iter().map(RuleRefusal::entry).collect())
     }
 }
 
