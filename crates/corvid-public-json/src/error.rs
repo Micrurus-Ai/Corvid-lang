@@ -52,18 +52,6 @@ impl JsonDecodeError {
         std::iter::once(self).chain(self.also.iter())
     }
 
-    /// The `refused` list a refusal of a request value carries: one entry
-    /// per refused field, each `{path, message, found, rule}`, whichever
-    /// rule refused it. `message` says what is wrong without the field's
-    /// name, for a page to put beside the field.
-    pub fn refused_json(&self) -> J {
-        J::Array(self.refusals().map(JsonDecodeError::entry).collect())
-    }
-
-    fn entry(&self) -> J {
-        crate::refused_input::entry_of(&self.path, &self.refused_by())
-    }
-
     /// This refusal, the first this error carries, as what refused a value.
     pub(crate) fn refused_by(&self) -> crate::refused_input::RefusedBy {
         crate::refused_input::RefusedBy::Decoder { expected: self.expected.clone(), found: self.found.clone(), rule: self.rule.clone() }
