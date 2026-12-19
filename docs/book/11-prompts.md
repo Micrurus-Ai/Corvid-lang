@@ -25,7 +25,9 @@ values render as their JSON form, so an `Int` parameter needs no
 conversion. A `String` is written as JSON text too, inside double
 quotes: `{title}` holding Dune reads `"Dune"` in what the model is
 asked. So put no quotes of your own round a placeholder: `"{title}"`
-would read `""Dune""`. When a recorded answer does not match, the
+would read `""Dune""`. A `Decimal` is in quotes as well, because its
+JSON form is text, so that no digit is lost: `{amount}` holding 12.50
+reads `"12.50"`. An `Int` and a `Float` are bare. When a recorded answer does not match, the
 message shows the exact text that was asked. A number in a template:
 
 ```corvid

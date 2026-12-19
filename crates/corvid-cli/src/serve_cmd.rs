@@ -958,9 +958,12 @@ pub(crate) fn cmd_serve(
         // an edit (first-hour audit, macOS stumble 13). Reloading on a source
         // change comes with `corvid dev` (52n).
         println!("  restart `corvid serve` to pick up edits to the source");
-        // A served app giving canned answers is never silent about it.
-        if let Some(dir) = &answers_dir {
-            println!("  model calls answered from recorded answers ({})", dir.display());
+        // Where model answers come from, for a program that asks a model:
+        // recorded answers, a model, or none set. A project that chose
+        // recorded answers is told so whatever it declares.
+        let asks_a_model = !state_for_banner.ir.prompts.is_empty() || answers_dir.is_some();
+        if let Some(line) = corvid_runtime::model_answers_line::model_answers_line(asks_a_model, answers_dir.as_deref(), state_for_banner.runtime.default_model()) {
+            println!("{line}");
         }
         println!("{}", corvid_runtime::kept_state_line::kept_state_line(data_dir.as_deref(), stores_rows));
         // An app whose requests can wait for approval loses them on restart

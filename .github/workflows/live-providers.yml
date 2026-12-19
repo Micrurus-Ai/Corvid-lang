@@ -27,7 +27,10 @@ permissions:
   contents: read
 
 # A newer push cancels a check still running, so only the latest code is
-# checked and runs never pile up.
+# checked and runs never pile up. Unlike `ci`, this keeps no run per commit
+# on main, on purpose: each run spends the owner's API credit, so only the
+# newest commit pays for one. `ci` is the run that names which commit broke
+# what (decided 2026-12-19, when both sessions began pushing to main).
 concurrency:
   group: live-providers
   cancel-in-progress: true
