@@ -6,15 +6,15 @@
 //! where a field is assigned. A built server's route runner decodes a
 //! route's `query`, form and `body`, and an action's input, with the rules
 //! left to it, and runs each rule through the program's compiled entries,
-//! as `corvid serve` does. `from_json` and a table's rows run no calc rule
-//! on either engine yet: both decoders refuse every value of such a field
-//! with the same sentence, so neither is counted here.
+//! as `corvid serve` does. `from_json`, a table's rows, a tool's answer and
+//! a model's answer run no calc rule on either engine yet: both decoders
+//! refuse every value of such a field with the same sentence, so none is
+//! counted here.
 //!
-//! What stays counted is what has not been compared on both engines: a
-//! tool's or a prompt's answer, and the parameters of every agent a route
-//! runner does not decode (any agent may be a job). A program that decodes
-//! a type holding a calc rule there is refused for native code by the
-//! rule's name; the interpreter runs it.
+//! What stays counted is what has not been compared on both engines: the
+//! parameters of every agent a route runner does not decode (any agent may
+//! be a job). A program that decodes a type holding a calc rule there is
+//! refused for native code by the rule's name; the interpreter runs it.
 
 use corvid_ir::{IrFile, IrType};
 use corvid_resolve::DefId;
@@ -35,8 +35,6 @@ pub(crate) fn decoded_calc_rule(ir: &IrFile) -> Option<(String, String)> {
             decoded.extend(agent.params.iter().map(|param| param.ty.clone()));
         }
     }
-    decoded.extend(ir.tools.iter().map(|tool| tool.return_ty.clone()));
-    decoded.extend(ir.prompts.iter().map(|prompt| prompt.return_ty.clone()));
     decoded.iter().find_map(|ty| {
         corvid_public_json::reachable_types(ty, &types_by_id).into_iter().find_map(|decl| {
             let fields = decl.fields.iter().map(|field| (decl.name.as_str(), field));

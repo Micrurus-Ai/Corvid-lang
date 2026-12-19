@@ -226,7 +226,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::CalcRefinement { slot, calc } => write!(
                 f,
-                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built and on a route's or an action's input, not yet where a value is decoded elsewhere (a tool's or a model's answer, a job's argument). It runs on the interpreter (`corvid run --target interp`)"
+                "`{slot}` is refined by the calc `{calc}`, and the program decodes it; native code runs a rule where a value is built and on a route's or an action's input, not yet where a job's argument is decoded. It runs on the interpreter (`corvid run --target interp`)"
             ),
             Self::FanOut => write!(
                 f,
@@ -1805,6 +1805,22 @@ agent main() -> String:
     return now().to_string()
 "#).expect("valid program with a clock tool");
         assert_eq!(native_ability_with_tools(&ir, true), Ok(()));
+    }
+
+    /// A tool's or a model's answer whose type carries a calc rule builds
+    /// for native code: the built binary refuses that answer at decode in
+    /// the interpreter's words, so nothing sends the program back to it.
+    #[test]
+    fn a_calc_checked_answer_from_a_tool_or_a_model_is_native() {
+        let rule = "calc short(text: String) -> Bool:\n    return text.length() < 40\n\ntype Ticket:\n    title: String where short\n\n";
+        for body in [
+            "tool assign() -> Ticket\nagent main() -> String:\n    return assign().title\n",
+            "prompt pick() -> Ticket:\n    \"Pick one\"\nagent main() -> String:\n    return pick().title\n",
+        ] {
+            let src = format!("{rule}{body}");
+            let ir = crate::compile_to_ir(&src).expect("valid calc-checked answer program");
+            assert_eq!(native_ability_with_tools(&ir, true), Ok(()), "{src}");
+        }
     }
 
     /// B1b: a prompt whose arguments and reply have a native JSON form
