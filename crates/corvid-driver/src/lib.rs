@@ -13,6 +13,7 @@ pub mod connector_startup;
 pub mod contract_closure;
 pub mod effect_diff;
 pub mod forms_script;
+pub mod live_script;
 pub mod meta_verify;
 mod dimension_artifact;
 mod dimension_registry;

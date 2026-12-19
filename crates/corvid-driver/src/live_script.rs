@@ -1,11 +1,15 @@
-//! Browser modules used by Corvid live views. The SDK modules are TypeScript
-//! compiler output, checked byte-for-byte by verify_generated_live_client.py.
-use axum::body::Bytes;
+//! Browser modules used by Corvid live views, written once from a program's
+//! `live` declarations for `corvid serve` and for a server `corvid build
+//! --target=server` makes. The SDK modules are TypeScript compiler output,
+//! checked byte-for-byte by verify_generated_live_client.py.
 use corvid_abi::app_contract::ContractLive;
+use std::borrow::Cow;
 
-pub(super) fn for_contract(
+/// Each module's name, media type and bytes; none for a program without a
+/// `live` declaration.
+pub fn for_contract(
     live: &[ContractLive],
-) -> serde_json::Result<Vec<(&'static str, &'static str, Bytes)>> {
+) -> serde_json::Result<Vec<(&'static str, &'static str, Cow<'static, [u8]>)>> {
     let mut assets = Vec::new();
     if live.is_empty() {
         return Ok(assets);
@@ -16,10 +20,10 @@ pub(super) fn for_contract(
             assets.push((
                 $name,
                 mime,
-                Bytes::from_static(include_bytes!(concat!(
-                    "../../../../sdk/typescript/client/browser/",
+                Cow::Borrowed(&include_bytes!(concat!(
+                    "../../../sdk/typescript/client/browser/",
                     $name
-                ))),
+                ))[..]),
             ))
         };
     }
@@ -28,13 +32,13 @@ pub(super) fn for_contract(
     sdk_module!("path.js");
     sdk_module!("live-connection.js");
     let mut module = String::from(include_str!(
-        "../../../corvid-codegen-wasm/src/row_order.js"
+        "../../corvid-codegen-wasm/src/row_order.js"
     ));
     module.push_str(include_str!("live-element.js"));
     module.push_str("\nconst liveDeclarations = new Map(");
     module.push_str(&serde_json::to_string(live)?);
     module.push_str(".map(route => [JSON.stringify([route.server, route.name]), route]));\n");
     module.push_str("customElements.define('corvid-live', CorvidLiveList);\n");
-    assets.push(("live-element.js", mime, Bytes::from(module)));
+    assets.push(("live-element.js", mime, Cow::Owned(module.into_bytes())));
     Ok(assets)
 }
