@@ -53,7 +53,7 @@ pub use declared::{column_kinds, DeclaredDatabase, DeclaredTable};
 pub use declared_aggregate::{AggregateAnswer, AggregateFailure, DeclaredAggregate};
 pub use declared_query::{compared_value, refuse_too_many_values, DeclaredFilter, DeclaredQuery, QueryOperands};
 pub use row_json::{column_from_json, json_from_column, json_from_row, key_columns, row_from_json, stored_row_breaks_its_rule};
-pub use live::{apply_live_changes, live_changes, live_key_of, live_key_text, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
+pub use live::{apply_live_changes, live_changes, live_key_of, live_key_text, report_commits_with, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
 pub use dialect::TableEngine;
 pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, unique_prefix, QueryShape, TableIndex};

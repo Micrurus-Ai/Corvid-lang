@@ -62,6 +62,20 @@ pub const ANSWER_EXIT: i32 = 6;
 /// id. The server takes it out of what it logs.
 pub const RUN_LINE: &str = "corvid-run: ";
 
+/// Before the line that reports a commit the run made, as
+/// [`crate::tables::TableCommit::to_json`], so the server can update the
+/// live subscriptions it holds. Written only when the server asks, with
+/// [`REPORT_COMMITS_ENV`].
+pub const COMMITTED_LINE: &str = "corvid-committed: ";
+
+/// Set to `1` by a server that serves live subscriptions, to have its
+/// runners report each commit on a [`COMMITTED_LINE`].
+pub const REPORT_COMMITS_ENV: &str = "CORVID_REPORT_COMMITS";
+
+fn report_commit_line(commit: &crate::tables::TableCommit) {
+    eprintln!("{COMMITTED_LINE}{}", commit.to_json());
+}
+
 /// The start of the line on standard error that tells the server the
 /// answer on standard output is complete, followed by its length in bytes
 ///. The server answers then, and the run's
@@ -614,6 +628,9 @@ pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, type
 /// so the server, which may wait for the announcement before it answers a
 /// stream, always hears one before the handler starts.
 fn announce_run(label: &str) {
+    if std::env::var(REPORT_COMMITS_ENV).as_deref() == Ok("1") {
+        crate::tables::report_commits_with(report_commit_line);
+    }
     let recording = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()).filter(|runtime| runtime.tracer().is_enabled());
     let Some(runtime) = recording else {
         eprintln!("{RUN_LINE}");

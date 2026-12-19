@@ -21,14 +21,15 @@ impl Runtime {
         self.table_commits.subscribe()
     }
 
-    pub(super) fn announce_commit(&self, database: &str, written: super::live::Written) {
+    /// `told_by_the_database` is whether the database's engine tells other
+    /// processes of the commit itself (Postgres), so it is not reported
+    /// again ([`super::live::report_commits_with`]).
+    pub(super) fn announce_commit(&self, database: &str, written: super::live::Written, told_by_the_database: bool) {
         if !written.tables.is_empty() {
+            let commit = super::TableCommit { database: database.to_string(), tables: written.tables, rows: written.rows };
+            super::live::report_commit(&commit, told_by_the_database);
             // No receiver is not an error: nobody is subscribed yet.
-            let _ = self.table_commits.send(super::TableCommit {
-                database: database.to_string(),
-                tables: written.tables,
-                rows: written.rows,
-            });
+            let _ = self.table_commits.send(commit);
         }
     }
 
@@ -42,7 +43,7 @@ impl Runtime {
             None => {
                 let mut written = super::live::Written::default();
                 written.note(table.name, row);
-                self.announce_commit(table.database, written);
+                self.announce_commit(table.database, written, table.engine.is_postgres());
             }
         }
     }
