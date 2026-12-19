@@ -142,15 +142,24 @@ fn a_built_server_holds_a_requests_values_to_their_rules_as_corvid_serve_does() 
 
     const JSON: &str = "application/json";
     const FORM: &str = "application/x-www-form-urlencoded";
-    let cases: [(&str, &str, &str, &str, u16); 22] = [
+    let cases: [(&str, &str, &str, &str, u16); 29] = [
         ("POST", "/order", JSON, r#"{"sku":"SKU-123456","pairs":2}"#, 200),
         // Refused with the author's message; then with the rule's name.
         ("POST", "/order", JSON, r#"{"sku":"sku 1","pairs":2}"#, 400),
         ("POST", "/order", JSON, r#"{"sku":"SKU-123456","pairs":3}"#, 400),
         // Every refused value, in the order it was sent.
         ("POST", "/order", JSON, r#"{"sku":"sku 1","pairs":3}"#, 400),
-        // A value not of its type is refused before any rule runs.
+        // A value not of its type beside a value a rule refuses: both are
+        // named, in the order they were sent, whichever kind of rule
+        // refused each.
         ("POST", "/order", JSON, r#"{"sku":"sku 1","pairs":"two"}"#, 400),
+        ("POST", "/order", JSON, r#"{"pairs":"two","sku":"sku 1"}"#, 400),
+        ("POST", "/basket", JSON, r#"{"orders":[{"sku":"nope","pairs":2},{"sku":"SKU-123456","pairs":"x"}]}"#, 400),
+        ("POST", "/order-form", FORM, "sku=nope&pairs=two", 400),
+        ("GET", "/find?sku=nope&pairs=two", JSON, "", 400),
+        ("POST", "/actions/place", JSON, r#"{"sku":"nope","pairs":"two"}"#, 400),
+        ("POST", "/actions/place", FORM, "sku=nope&pairs=two", 400),
+        ("POST", "/actions/label", JSON, r#"{"sku":5,"order":{"sku":"nope","pairs":2}}"#, 400),
         // Inside a list, each at its place.
         ("POST", "/basket", JSON, r#"{"orders":[{"sku":"SKU-123456","pairs":2},{"sku":"nope","pairs":2},{"sku":"SKU-000000","pairs":5}]}"#, 400),
         ("POST", "/basket", JSON, r#"{"orders":[{"sku":"SKU-123456","pairs":2}]}"#, 200),
@@ -181,6 +190,15 @@ fn a_built_server_holds_a_requests_values_to_their_rules_as_corvid_serve_does() 
         assert_eq!(built.status, served.status, "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
         assert_eq!(json_of(&built), json_of(&served), "{method} {path} {body}: corvid serve gave {served:?}, the built server {built:?}");
     }
+
+    // What both answered, read once on the built server: the value a rule
+    // refused is named beside the one not of its type.
+    let mixed = json_of(&send(&built_addr, "POST", "/order", JSON, r#"{"sku":"sku 1","pairs":"two"}"#));
+    let places: Vec<&str> = mixed["refused"].as_array().expect("every refusal").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+    assert_eq!(places, ["sku", "pairs"], "{mixed}");
+    let mixed = json_of(&send(&built_addr, "POST", "/actions/label", JSON, r#"{"sku":5,"order":{"sku":"nope","pairs":2}}"#));
+    let places: Vec<&str> = mixed["refused"].as_array().expect("every refusal").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
+    assert_eq!(places, ["sku", "order.sku"], "{mixed}");
 
     // What both answered, read once on the built server.
     let basket = json_of(&send(&built_addr, "POST", "/basket", JSON, r#"{"orders":[{"sku":"SKU-123456","pairs":2},{"sku":"nope","pairs":2},{"sku":"SKU-000000","pairs":5}]}"#));

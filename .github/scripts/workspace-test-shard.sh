@@ -10,10 +10,14 @@
 #   native          corvid-host-compliance-tests and corvid-codegen-cl
 #   rest            every other package, so a new crate is tested without
 #                   touching this list
+#   short           a pull request's short check: the library and binary
+#                   tests of the packages in TOUCHED_PACKAGES (their crate
+#                   directories), and the documentation drift gate. The
+#                   merge queue runs the four shards above in full.
 #
 # Usage: workspace-test-shard.sh <shard>
 set -u
-shard=${1:?a shard: cli, built-programs, native or rest}
+shard=${1:?a shard: cli, built-programs, native, rest or short}
 
 # Measured on main 2026-12-17: native_routes 13.5 minutes and build_server
 # 3, out of 35 for the whole cli shard before it was split. A new test
@@ -63,8 +67,31 @@ case "$shard" in
       --exclude corvid-host-compliance-tests --exclude corvid-codegen-cl \
       --lib --tests --no-fail-fast
     ;;
+  short)
+    # Each touched crate directory's package, by its manifest's name, with
+    # its library's and binaries' tests: whichever of the two it has, since
+    # asking for a library a package does not have is an error.
+    status=0
+    tested=0
+    for dir in ${TOUCHED_PACKAGES:-}; do
+      manifest="crates/$dir/Cargo.toml"
+      [ -f "$manifest" ] || continue
+      name=$(sed -nE 's/^name[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$manifest" | head -1)
+      [ -n "$name" ] || continue
+      targets=()
+      [ -f "crates/$dir/src/lib.rs" ] && targets+=(--lib)
+      { [ -f "crates/$dir/src/main.rs" ] || [ -d "crates/$dir/src/bin" ]; } && targets+=(--bins)
+      [ "${#targets[@]}" -gt 0 ] || continue
+      echo "the short check tests $name (${targets[*]})"
+      cargo test --locked -p "$name" "${targets[@]}" --no-fail-fast || status=$?
+      tested=$((tested + 1))
+    done
+    [ "$tested" -gt 0 ] || echo "no crate with a library or binary is touched; the short check runs the documentation drift gate alone"
+    cargo test --locked -p corvid-cli --test docs_drift_gate --no-fail-fast || status=$?
+    [ "$status" -eq 0 ]
+    ;;
   *)
-    echo "::error title=workspace-test-shard.sh::unknown shard '$shard'; one of cli, built-programs, native, rest"
+    echo "::error title=workspace-test-shard.sh::unknown shard '$shard'; one of cli, built-programs, native, rest, short"
     exit 2
     ;;
 esac

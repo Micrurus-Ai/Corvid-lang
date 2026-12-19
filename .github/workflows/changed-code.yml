@@ -30,6 +30,20 @@ name: changed code
 # as passed, and the merge queue runs them in full before anything reaches
 # main: a pull request whose long check fails is taken out of the queue.
 #
+# And it answers full_suite: 'false' for a pull request that changes code,
+# but not CI, the workspace's manifest or lockfile or the toolchain, and
+# does not carry the `full-ci` label; 'true' for everything else. A
+# pull request then runs a short check (ci.yml): `cargo check --workspace
+# --all-targets`, the documentation gates, and the library and binary
+# tests of the crates it touches, listed in `touched`, with the
+# documentation drift gate. The whole suite runs in the merge queue, which
+# tests each entry on top of the latest main before it lands, and on main.
+# Measured over 25 runs before 2026-12-19, a pull request's full run took
+# about 47 minutes and the queue ran it again, so each change waited about
+# 93. The label takes effect on the next push, and on a pull request
+# reopened. A label does not start a run of its own, so labelling a pull
+# request never cancels the run it has.
+#
 # Otherwise it can only ever answer "run everything" by mistake, never "skip":
 #   - a push to main, a manual run and any event that is not a pull
 #     request answer code=true;
@@ -50,6 +64,12 @@ on:
       long_checks:
         description: "'false' on a pull request, whose long checks run in the merge queue; otherwise 'true'"
         value: ${{ jobs.decide.outputs.long_checks }}
+      full_suite:
+        description: "'false' on a pull request that changes code without the full-ci label, which runs a short check; otherwise 'true'"
+        value: ${{ jobs.decide.outputs.full_suite }}
+      touched:
+        description: "The packages whose files a pull request changes, separated by spaces; empty when it is not a pull request"
+        value: ${{ jobs.decide.outputs.touched }}
 
 # No permissions block here: a called workflow may not ask for more than its
 # caller has, and listing a public pull request's files needs nothing more.
@@ -62,6 +82,8 @@ jobs:
       code: ${{ steps.decide.outputs.code }}
       dependencies: ${{ steps.decide.outputs.dependencies }}
       long_checks: ${{ steps.decide.outputs.long_checks }}
+      full_suite: ${{ steps.decide.outputs.full_suite }}
+      touched: ${{ steps.decide.outputs.touched }}
     steps:
       - id: decide
         env:
@@ -69,10 +91,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
           DRAFT: ${{ github.event.pull_request.draft }}
+          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           code=true
           dependencies=true
           long_checks=true
+          full_suite=true
+          touched=
           if [ "$EVENT" = "pull_request" ]; then
             long_checks=false
           fi
@@ -95,11 +120,27 @@ jobs:
               if [ "$count" -gt 0 ] && [ "$count" -lt 3000 ] && [ "$deps" -eq 0 ]; then
                 dependencies=false
               fi
+              # The packages touched: each crate directory a changed file
+              # sits in. A pull request runs the short check only when it
+              # changes code (documentation alone keeps the run above,
+              # which compiles every page's examples), and nothing that can
+              # break any crate: CI itself, the workspace's manifest or
+              # lockfile, or the toolchain. A list that could not be read
+              # runs everything.
+              wide=$(printf '%s\n' "$files" | grep -cE '^\.github/|^Cargo\.(toml|lock)$|^rust-toolchain|^\.cargo/' || true)
+              if [ "$count" -gt 0 ] && [ "$count" -lt 3000 ]; then
+                touched=$(printf '%s\n' "$files" | sed -nE 's#^crates/([^/]+)/.*#\1#p' | sort -u | tr '\n' ' ')
+                if [ "$FULL_CI_LABEL" != "true" ] && [ "$other" -gt 0 ] && [ "$wide" -eq 0 ]; then
+                  full_suite=false
+                fi
+              fi
             else
               echo "the pull request's files could not be listed; running everything"
             fi
           fi
-          echo "code=$code dependencies=$dependencies long_checks=$long_checks"
+          echo "code=$code dependencies=$dependencies long_checks=$long_checks full_suite=$full_suite touched=$touched"
+          echo "full_suite=$full_suite" >> "$GITHUB_OUTPUT"
+          echo "touched=$touched" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "dependencies=$dependencies" >> "$GITHUB_OUTPUT"
           echo "long_checks=$long_checks" >> "$GITHUB_OUTPUT"

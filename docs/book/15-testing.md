@@ -188,6 +188,12 @@ asked for the approval `<Label>`, was told no, and stopped there. It fails,
 and says which, when the call returned a value, stopped at another approval,
 or stopped for another reason.
 
+`<Label>` is the name written after `approve`. Any `approve` line in the
+program can be named, whether or not a dangerous tool follows it: with
+`approve CallContractor(id)` in an agent that calls no tool,
+`assert call_out("c1") stops at CallContractor` holds the refusal the same
+way. A name no `approve` line uses is refused when the file is checked.
+
 A test that reaches an `approve` with neither line fails straight away and
 names the approval and the line to add. An `eval` takes the same line.
 

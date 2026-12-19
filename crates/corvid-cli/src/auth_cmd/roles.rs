@@ -24,6 +24,20 @@ pub fn data_dir(explicit: Option<&Path>) -> Result<PathBuf> {
 fn open_store(data_dir: &Path) -> Result<SessionAuthRuntime> {
     let path = crate::serve_auth::context::auth_store_in(data_dir);
     if !path.exists() {
+        // Someone who signed in on the development sign-in page has signed
+        // in, and was told to "sign in once first". Their user is in a
+        // file of its own, which these commands never open: a role given
+        // there would be a role no real server reads.
+        let dev_store = corvid_runtime::route_policy::dev_sign_in_store_in(data_dir);
+        if dev_store.exists() {
+            bail!(
+                "no auth store at `{}`. This data directory holds only development sign-in users, kept apart in `{}`; \
+                 on the development sign-in page the roles ticked are the roles held. `corvid auth` lists and changes \
+                 the people who signed in through a provider: run `corvid serve` without `--dev-sign-in` and sign in once",
+                path.display(),
+                dev_store.display()
+            );
+        }
         bail!(
             "no auth store at `{}`: run `corvid serve` with this data directory and sign in once first",
             path.display()
@@ -169,6 +183,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let error = run_actors(dir.path()).err().unwrap().to_string();
         assert!(error.contains("no auth store"), "{error}");
+        assert!(!crate::serve_auth::context::auth_store_in(dir.path()).exists());
+    }
+
+    /// Someone who signed in on the development sign-in page was told to
+    /// "sign in once first". They are told where those users are kept and
+    /// whom the command lists, and neither store is touched.
+    #[test]
+    fn a_data_directory_with_only_development_users_says_where_they_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev_store = corvid_runtime::route_policy::dev_sign_in_store_in(dir.path());
+        drop(SessionAuthRuntime::open(&dev_store).unwrap());
+        let error = run_actors(dir.path()).err().unwrap().to_string();
+        assert!(error.contains("development sign-in users, kept apart in"), "{error}");
+        assert!(error.contains(&dev_store.display().to_string()), "{error}");
+        assert!(error.contains("signed in through a provider") && error.contains("without `--dev-sign-in`"), "{error}");
+        assert!(!error.contains("sign in once first"), "{error}");
         assert!(!crate::serve_auth::context::auth_store_in(dir.path()).exists());
     }
 }

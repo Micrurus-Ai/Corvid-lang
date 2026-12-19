@@ -57,6 +57,12 @@ impl Default for CookieSettings {
 #[derive(Debug, Clone, Default)]
 pub struct DevSignIn {
     pub providers: std::collections::HashSet<String>,
+    /// The file the users made on the page and their sessions are kept in
+    /// (`route_policy::dev_sign_in_store_in`), or `None` when the server
+    /// has no data directory and keeps them in memory. What the server
+    /// tells a developer about where they are kept is read from here, so
+    /// it cannot name a place the store was not opened at.
+    pub store: Option<std::path::PathBuf>,
 }
 
 /// Everything the auth routes read at request time.
@@ -134,17 +140,21 @@ impl AuthContext {
         let gateway: Arc<dyn ProviderGateway + Send + Sync> =
             Arc::new(HttpProviderGateway::new()?);
         let jwks_fetcher: Arc<dyn JwksFetcher> = Arc::new(ReqwestJwksFetcher::default());
-        let auth = Arc::new(match data_dir {
-            Some(dir) if dev_sign_in => SessionAuthRuntime::open(crate::route_policy::dev_sign_in_store_in(dir))
+        let dev_store = data_dir.filter(|_| dev_sign_in).map(crate::route_policy::dev_sign_in_store_in);
+        let auth = Arc::new(match (&dev_store, data_dir) {
+            (Some(store), _) => SessionAuthRuntime::open(store)
                 .map_err(|e| format!("failed to open the development sign-in store: {e}"))?,
-            Some(dir) => SessionAuthRuntime::open(auth_store_in(dir))
+            (None, Some(dir)) => SessionAuthRuntime::open(auth_store_in(dir))
                 .map_err(|e| format!("failed to open durable auth store: {e}"))?,
-            None => SessionAuthRuntime::open_in_memory()
+            (None, None) => SessionAuthRuntime::open_in_memory()
                 .map_err(|e| format!("failed to open auth store: {e}"))?,
         });
         let mut context = Self::build(identity, auth, gateway, jwks_fetcher, &|key| {
             std::env::var(key).ok()
         }, dev_sign_in)?;
+        if let Some(dev) = context.dev_sign_in.as_mut() {
+            dev.store = dev_store;
+        }
         // A server that keeps its sessions keeps the secret their CSRF
         // tokens are signed with, so a restart does not refuse every
         // signed-in person's next write (readiness 192). A secret set in

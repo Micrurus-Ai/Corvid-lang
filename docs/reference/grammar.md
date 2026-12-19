@@ -978,15 +978,21 @@ retry_expr        ::= 'try' expr ('timeout' INT)?
 ## Lexical tokens
 
 Keywords (reserved): `agent`, `tool`, `prompt`, `eval`, `test`,
-`fixture`, `mock`, `server`, `route`, `schedule`, `zone`, `type`,
-`identity`, `connector`, `session`, `memory`, `import`, `as`, `pub`, `extern`, `extend`,
-`public`, `package`, `try`, `on`, `error`, `retry`, `times`,
+`fixture`, `mock`, `server`, `schedule`, `zone`, `type`, `session`,
+`identity`, `connector`, `memory`, `import`, `as`, `pub`, `extern`,
+`extend`, `public`, `package`, `try`, `on`, `error`, `retry`, `times`,
 `backoff`, `linear`, `exponential`, `approve`, `dangerous`, `effect`,
-`uses`, `assert`, `assert_snapshot`, `model`, `requires`,
+`uses`, `assert`, `assert_snapshot`, `model`, `requires`, `route`,
 `progressive`, `below`, `rollout`, `ensemble`, `vote`, `adversarial`,
-`propose`, `challenge`, `adjudicate`, `if`, `else`, `for`, `in`,
-`return`, `yield`, `break`, `continue`, `pass`, `while`, `match`,
-`fn`, `replay`, `when`, `true`, `false`, `and`, `or`, `not`.
+`propose`, `challenge`, `adjudicate`, `if`, `else`, `elif`, `for`,
+`while`, `in`, `return`, `yield`, `break`, `continue`, `pass`,
+`replay`, `match`, `fn`, `when`, `true`, `false`, `nothing`, `and`,
+`or`, `not`.
+
+A reserved word cannot be a name. Written where a name goes (a field, a
+parameter, a local), it is one error that names the word and offers
+another name, such as `tool_name` for `tool`. A test holds this list to
+the lexer's keyword table.
 
 Contextual words (parsed positionally, NOT reserved — they are valid
 identifiers elsewhere): `use` (import lists), `Nothing` (the unit

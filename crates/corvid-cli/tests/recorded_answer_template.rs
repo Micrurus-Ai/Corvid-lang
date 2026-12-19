@@ -53,3 +53,44 @@ fn the_line_a_missing_answer_shows_answers_the_question_when_pasted() {
     assert!(ok, "{stderr}");
     assert_eq!(stdout.trim(), "low:a typo on the pricing page");
 }
+
+const COURSES: &str = "choice Course:\n    Starter\n    Main\n    Dessert\n\nprompt place(dish: String) -> Course:\n    \"\"\"Which course is this dish: {dish}\"\"\"\n\nagent main() -> String:\n    return match place(\"soup\"):\n        Starter -> \"starter\"\n        Main -> \"main\"\n        Dessert -> \"dessert\"\n";
+
+/// A choice whose options carry no data is suggested as an option's name,
+/// the form the documentation writes (market readiness, item 215: the line
+/// showed `{"fields":[],"tag":"variant","type":"Course","variant":"Starter"}`).
+/// The object an earlier release suggested is still read.
+#[test]
+fn the_line_for_a_choice_is_its_name_and_the_earlier_object_is_still_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cli = env!("CARGO_BIN_EXE_corvid");
+    let created = Command::new(cli).current_dir(tmp.path()).args(["new", "menu"]).output().unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let project = tmp.path().join("menu");
+    std::fs::write(project.join("src/main.cor"), COURSES).unwrap();
+    let run = || {
+        let out = Command::new(cli).current_dir(&project).args(["run", "--target", "interp"]).env_remove("CORVID_MODEL").output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+
+    let (ok, _, stderr) = run();
+    assert!(!ok, "no answer is recorded for this question yet");
+    let line = stderr.lines().map(str::trim).find(|line| line.starts_with("{\"asked\"")).unwrap_or_else(|| panic!("a line to paste in:\n{stderr}"));
+    assert_eq!(line, r#"{"asked":"Which course is this dish: \"soup\"","answer":"Starter"}"#, "{stderr}");
+    assert!(stderr.contains("the first of Starter, Main, Dessert"), "{stderr}");
+
+    // Pasted as it is, the name is read.
+    let answers = project.join("answers");
+    std::fs::create_dir_all(&answers).unwrap();
+    std::fs::write(answers.join("place.jsonl"), format!("{line}\n")).unwrap();
+    let (ok, stdout, stderr) = run();
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout.trim(), "starter");
+
+    // The object an earlier release suggested answers as it did.
+    let earlier = r#"{"asked":"Which course is this dish: \"soup\"","answer":{"fields":[],"tag":"variant","type":"Course","variant":"Dessert"}}"#;
+    std::fs::write(answers.join("place.jsonl"), format!("{earlier}\n")).unwrap();
+    let (ok, stdout, stderr) = run();
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout.trim(), "dessert");
+}

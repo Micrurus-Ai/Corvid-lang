@@ -31,6 +31,21 @@ pub const DEV_SIGN_IN_PATH: &str = "/auth/dev";
 /// invitation and the page was given none.
 const DEFAULT_DEV_TENANT: &str = "dev";
 
+/// Where the users made on the page and their sessions are kept, as the
+/// start-up warning and the page both say it. `store` is the file the
+/// server opened for them (`DevSignIn::store`), or `None` for a server
+/// with no data directory. It used to read "kept in memory only" and
+/// "nothing it creates is stored" in both cases, to a developer whose
+/// development users had survived a restart.
+pub fn kept_where(store: Option<&std::path::Path>) -> String {
+    match store {
+        Some(file) => format!(
+            "the users and sessions it makes are kept in {} and survive a restart; only a server started with --dev-sign-in reads that file",
+            file.display()
+        ),
+        None => "the users and sessions it makes are kept in memory only and end when this server stops (set CORVID_SERVE_DATA_DIR to keep them)".to_string(),
+    }
+}
 
 /// Why `--dev-sign-in` cannot be used with this listen address and
 /// public URL, or `None` when the server is reachable from this computer
@@ -102,9 +117,10 @@ pub(super) async fn page(
     Query(query): Query<super::routes::ReturnQuery>,
     headers: HeaderMap,
 ) -> Response {
-    if ctx.dev_sign_in.is_none() || !addressed_here(&headers) {
+    let Some(dev) = ctx.dev_sign_in.as_ref().filter(|_| addressed_here(&headers)) else {
         return not_served();
-    }
+    };
+    let kept = escaped(&kept_where(dev.store.as_deref()));
     let mut roles: Vec<&String> = ctx.role_permissions.keys().collect();
     roles.sort();
     let mut role_rows = String::new();
@@ -133,7 +149,7 @@ pub(super) async fn page(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Development sign-in</title>\
 </head><body><main>\
 <h1>Development sign-in</h1>\
-<p><strong>This page signs you in as anyone, with any role. It is served only by <code>corvid serve --dev-sign-in</code>, only on this computer, and nothing it creates is stored.</strong></p>\
+<p><strong>This page signs you in as anyone, with any role. It is served only by <code>corvid serve --dev-sign-in</code>, and only on this computer.</strong> Apart from real sign-ins, {kept}.</p>\
 <form method=\"post\" action=\"{DEV_SIGN_IN_PATH}\">\
 <label>Name <input name=\"name\" value=\"dev\" required maxlength=\"40\" pattern=\"[A-Za-z0-9_.\\-]+\" autofocus></label>\
 <fieldset><legend>Roles</legend>{role_rows}</fieldset>{tenant}\
@@ -234,6 +250,18 @@ mod tests {
         assert!(refusal("0.0.0.0:8080", None).unwrap().contains("other machines"));
         assert!(refusal("192.168.1.20:8080", None).is_some());
         assert!(refusal("127.0.0.1:8080", Some("https://app.example.com")).unwrap().contains("CORVID_PUBLIC_URL"));
+    }
+
+    /// With a data directory the users are in a file and survive a
+    /// restart; the sentence said "memory only" in both cases.
+    #[test]
+    fn where_users_are_kept_is_said_for_a_file_and_for_memory() {
+        let in_file = kept_where(Some(std::path::Path::new("/var/app/dev-sign-in.sqlite")));
+        assert!(in_file.contains("kept in /var/app/dev-sign-in.sqlite and survive a restart"), "{in_file}");
+        assert!(!in_file.contains("memory"), "{in_file}");
+        let in_memory = kept_where(None);
+        assert!(in_memory.contains("kept in memory only") && in_memory.contains("CORVID_SERVE_DATA_DIR"), "{in_memory}");
+        assert!(!in_memory.contains("survive"), "{in_memory}");
     }
 
     #[test]

@@ -64,16 +64,27 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: ${{ !cancelled() }}
+    # On a pull request that runs the short check (changed-code.yml,
+    # full_suite), the `rest` leg runs the library and binary tests of the
+    # crates the change touches and the documentation drift gate, and the
+    # other legs pass at once; the merge queue runs every leg in full.
     env:
-      SKIPPED_FOR_DOCUMENTATION: ${{ matrix.shard == 'native' && needs.changes.outputs.code == 'false' }}
+      SHORT_CHECK: ${{ needs.changes.outputs.full_suite == 'false' }}
+      SKIPPED_FOR_DOCUMENTATION: ${{ (matrix.shard == 'native' && needs.changes.outputs.code == 'false') || (needs.changes.outputs.full_suite == 'false' && matrix.shard != 'rest') }}
+      TOUCHED_PACKAGES: ${{ needs.changes.outputs.touched }}
     strategy:
       fail-fast: false
       matrix:
         shard: [cli, built-programs, native, rest]
     steps:
-      - name: Nothing to test for a change to documentation alone
+      - name: Nothing to test for a change to documentation alone, or in a pull request's short check
         if: env.SKIPPED_FOR_DOCUMENTATION == 'true'
-        run: echo "The native shard reads no documentation, and this change is to documentation alone, so its tests are skipped."
+        run: |
+          if [ "$SHORT_CHECK" = "true" ]; then
+            echo "A pull request runs the short check: this leg runs in full in the merge queue. Label the pull request full-ci and push to run it here."
+          else
+            echo "The native shard reads no documentation, and this change is to documentation alone, so its tests are skipped."
+          fi
 
       - uses: actions/checkout@v7
         if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
@@ -158,7 +169,7 @@ jobs:
         run: |
           ulimit -c unlimited
           set +e
-          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" bash .github/scripts/workspace-test-shard.sh ${{ matrix.shard }}
+          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" bash .github/scripts/workspace-test-shard.sh ${{ env.SHORT_CHECK == 'true' && 'short' || matrix.shard }}
           EXIT=$?
           if [ $EXIT -ne 0 ]; then
             echo ""

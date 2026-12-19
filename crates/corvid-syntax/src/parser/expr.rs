@@ -653,13 +653,20 @@ impl<'a> Parser<'a> {
                     span: start_span,
                 })
             }
-            other => Err(ParseError {
-                kind: ParseErrorKind::UnexpectedToken {
-                    got: describe_token(&other),
-                    expected: "an expression".into(),
-                },
-                span: start_span,
-            }),
+            other => {
+                // A reserved word where a value is read (`return tool`):
+                // it was reported, and is read as the name it was meant as.
+                if let Some((name, span)) = self.reserved_word_as_name() {
+                    return Ok(Expr::Ident { name: Ident::new(name, span), span });
+                }
+                Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: describe_token(&other),
+                        expected: "an expression".into(),
+                    },
+                    span: start_span,
+                })
+            }
         }
     }
 

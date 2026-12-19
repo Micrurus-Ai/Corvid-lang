@@ -732,6 +732,25 @@ agent refund(id: String, amount: Float) -> Receipt:
         );
     }
 
+    /// An `approve` inside a loop is one the file asks for, as one inside
+    /// an `if` is: a `while` was not read, so its label was unknown.
+    #[test]
+    fn an_approve_inside_a_while_is_a_label_the_file_asks_for() {
+        let src = r#"
+agent call_out(id: String) -> String:
+    tries = 0
+    while tries < 1:
+        approve CallContractor(id)
+        tries = tries + 1
+    return replay "t.jsonl":
+        when approve("CallContractor") -> "called"
+        else "not called"
+"#;
+        let r = resolve_src(src);
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert!(r.approval_labels.contains("CallContractor"), "{:?}", r.approval_labels);
+    }
+
     /// `actor` where nobody is signed in is not called a misspelled name:
     /// the message says what to write.
     #[test]

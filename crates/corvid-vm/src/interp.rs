@@ -67,7 +67,7 @@ pub use run_validate::{
 pub use tables::WrittenKeys;
 pub use form::{refused_action_form, FormField};
 pub use constant_eval::evaluate_constant;
-pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded, hold_decoded_every, RuleRefusal, RulesRefused};
+pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded, hold_decoded_every, AlsoRefused, RuleRefusal, RulesRefused, Undecoded};
 pub use rekey::{rekey_table, RekeyOutcome};
 pub use table_presence::{table_presence, TablePresence};
 pub use undo::{undo_changes, UndoOutcome};

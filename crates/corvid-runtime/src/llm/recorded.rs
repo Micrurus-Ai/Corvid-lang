@@ -282,6 +282,12 @@ fn answer_template(schema: &serde_json::Value, root: &serde_json::Value, depth: 
     if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
         return reference.strip_prefix("#/").and_then(|path| root.pointer(&format!("/{path}"))).map_or(Value::Null, again);
     }
+    // A choice whose options carry no data is written as an option's name,
+    // as the documentation writes it; the object is still read. Which
+    // schemas are such a choice is the public mapping's to say.
+    if let Some(first) = corvid_public_json::schema::plain_choice_names(schema).and_then(|names| names.first().copied()) {
+        return json!(first);
+    }
     for alternatives in ["oneOf", "anyOf"] {
         if let Some(first) = schema.get(alternatives).and_then(Value::as_array).and_then(|choices| choices.first()) {
             return again(first);
@@ -506,6 +512,40 @@ mod tests {
         // With no return shape to go by, the answer is left as empty text.
         let plain = answers.call(&request("translate", "Bonjour")).await.unwrap_err().to_string();
         assert!(plain.contains("{\"answer\":\"\",\"asked\":\"Bonjour\"}") || plain.contains("{\"asked\":\"Bonjour\",\"answer\":\"\"}"), "{plain}");
+    }
+
+    /// A choice whose options carry no data is suggested as an option's
+    /// name, the form the documentation writes (readiness item 215: the
+    /// line showed the four-field object). A choice with data keeps the
+    /// object, the one form it is read in.
+    #[test]
+    fn the_line_to_paste_writes_a_choice_with_no_data_as_its_name() {
+        use corvid_public_json::schema;
+        let course = schema::sum(vec![schema::variant("Course", "Starter", vec![]), schema::variant("Course", "Dessert", vec![])]);
+        let step = schema::sum(vec![
+            schema::variant("Step", "Wait", vec![]),
+            schema::variant("Step", "Move", vec![schema::int()]),
+        ]);
+        let mut asking = request("pick", "Pick a course");
+        asking.output_schema = Some(&course);
+        let said = missing_answer(&asking, "Pick a course", Path::new("answers/pick.jsonl"));
+        assert!(said.contains(r#"{"asked":"Pick a course","answer":"Starter"}"#), "{said}");
+        assert!(said.contains("the first of Starter, Dessert:"), "{said}");
+
+        // Inside a record, a list and an optional value too.
+        let dish = schema::record(vec![
+            schema::RecordField { name: "course".into(), schema: course.clone(), optional: false },
+            schema::RecordField { name: "later".into(), schema: schema::nullable(course.clone()), optional: true },
+            schema::RecordField { name: "next".into(), schema: step.clone(), optional: false },
+        ]);
+        assert_eq!(
+            answer_template(&dish, &dish, 0),
+            serde_json::json!({
+                "course": "Starter",
+                "later": "Starter",
+                "next": { "tag": "variant", "type": "Step", "variant": "Wait", "fields": [] }
+            })
+        );
     }
 
     #[tokio::test]

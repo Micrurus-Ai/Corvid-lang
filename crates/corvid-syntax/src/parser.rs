@@ -226,19 +226,55 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok((name, span))
             }
-            other => Err(ParseError {
-                kind: ParseErrorKind::UnexpectedToken {
-                    got: describe_token(&other),
-                    // A keyword where a name goes is the usual cause, and
-                    // the fix is another name, so say so.
-                    expected: match other.keyword_text() {
-                        Some(keyword) => format!("a name; `{keyword}` is a word of the language, so choose another"),
-                        None => "a name".into(),
+            other => {
+                // A keyword where a name goes is the usual cause: say the
+                // word is reserved, and read on with it as the name where
+                // the line reads as one.
+                if let Some(named) = self.reserved_word_as_name() {
+                    return Ok(named);
+                }
+                Err(ParseError {
+                    kind: match other.keyword_text() {
+                        Some(word) => ParseErrorKind::ReservedWordAsName { word },
+                        None => ParseErrorKind::UnexpectedToken { got: describe_token(&other), expected: "a name".into() },
                     },
-                },
-                span,
-            }),
+                    span,
+                })
+            }
         }
+    }
+
+    /// Whether the next token is a reserved word written as a name: a
+    /// keyword, with what follows a name after it (`tool: String`,
+    /// `tool,`, `tool = 1`, `tool.len()`). A keyword followed by another
+    /// word or a literal (`if ready`, `return 1`) is not read as a name.
+    fn at_reserved_word_as_name(&self) -> bool {
+        if self.peek().keyword_text().is_none() {
+            return false;
+        }
+        let next = self.peek_ahead(1);
+        match next {
+            TokKind::Ident(_) | TokKind::Int(_) | TokKind::Float { .. } | TokKind::StringLit(_) => false,
+            // `for tool in tools`: the one keyword that follows a name.
+            TokKind::KwIn => true,
+            _ => next.keyword_text().is_none(),
+        }
+    }
+
+    /// A reserved word written where a name goes: report it once, here,
+    /// and read it as the name, so the declaration around it is read whole
+    /// and nothing else is reported for this one mistake. `None`, with
+    /// nothing consumed or reported, when the next token is not one (see
+    /// [`Self::at_reserved_word_as_name`]).
+    fn reserved_word_as_name(&mut self) -> Option<(String, Span)> {
+        if !self.at_reserved_word_as_name() {
+            return None;
+        }
+        let span = self.peek_span();
+        let word = self.peek().keyword_text()?;
+        self.errors.push(ParseError { kind: ParseErrorKind::ReservedWordAsName { word }, span });
+        self.bump();
+        Some((word.to_string(), span))
     }
 
     fn expect(&mut self, kind: TokKind, description: &str) -> Result<Span, ParseError> {

@@ -51,6 +51,24 @@ pub enum ParseErrorKind {
     /// with `use` and the mock names it. `module` and `member` are the
     /// two halves written.
     MockOfModuleMember { module: String, member: String },
+    /// A word the language keeps for itself, written where a name goes:
+    /// a field, a parameter or a local named `tool`. It is
+    /// `UnexpectedToken` for this one case and carries its code, said in
+    /// words that name the word and offer another. `word` is the
+    /// reserved word as written.
+    ReservedWordAsName { word: &'static str },
+}
+
+/// The name offered in place of a reserved word: the word with `_name`
+/// after it (`tool_name`), which says what most such fields hold. No
+/// keyword is spelled that way today; if one ever is, `the_` goes in
+/// front instead. A test holds that the name offered is never reserved.
+pub fn name_in_place_of(word: &str) -> String {
+    let offered = format!("{word}_name");
+    if crate::token::TokKind::keyword_from(&offered).is_none() {
+        return offered;
+    }
+    format!("the_{word}")
 }
 
 impl ParseErrorKind {
@@ -61,6 +79,10 @@ impl ParseErrorKind {
             Self::ExpectedBlock => Some("indent the next line under the line ending in `:`".into()),
             Self::EmptyBlock => Some("write `pass` on an indented line if this block should do nothing".into()),
             Self::UnexpectedToken { expected, .. } if expected.starts_with("a name") => Some("write a name such as `reviewer` here".into()),
+            Self::ReservedWordAsName { word } => {
+                let offered = name_in_place_of(word);
+                Some(format!("use another name, such as `{offered}`: write `{offered}` here and wherever this name is used"))
+            }
             _ => None,
         }
     }
@@ -71,7 +93,7 @@ impl ParseErrorKind {
     pub fn code(&self) -> &'static str {
         match self {
             Self::UnexpectedEof { .. } => "E0055",
-            Self::UnexpectedToken { .. } => "E0056",
+            Self::UnexpectedToken { .. } | Self::ReservedWordAsName { .. } => "E0056",
             Self::ChainedComparison { .. } => "E0051",
             Self::UnclosedParen { .. } => "E0052",
             Self::UnclosedBracket { .. } => "E0057",
@@ -100,6 +122,10 @@ impl fmt::Display for ParseErrorKind {
             Self::ChainedComparison => write!(
                 f,
                 "chained comparisons are not allowed (use `and` to combine)"
+            ),
+            Self::ReservedWordAsName { word } => write!(
+                f,
+                "`{word}` is a word the language keeps for itself, so it cannot be a name here"
             ),
             Self::UnclosedParen => write!(f, "unclosed `(`"),
             Self::UnclosedBracket => write!(f, "unclosed `[`"),
