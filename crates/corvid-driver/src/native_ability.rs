@@ -1904,6 +1904,7 @@ agent main() -> Int:
             connectors: vec![],
             actions: vec![],
             traces: None,
+            forms: vec![],
         };
 
         assert!(matches!(

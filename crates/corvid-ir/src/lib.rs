@@ -12,6 +12,8 @@ pub use imports::imported_source_modules;
 pub mod lower;
 pub mod parallel_profile;
 mod expr_visit;
+mod form_numbers;
+pub use form_numbers::{form_number, IrForm, IrFormTarget};
 mod secret_types;
 mod native_table;
 pub use native_table::table_not_native;
@@ -67,6 +69,9 @@ mod tests {
 
     #[path = "lower_connector.rs"]
     mod lower_connector;
+
+    #[path = "form_numbers.rs"]
+    mod form_numbers;
 
     #[path = "types.rs"]
     mod types;

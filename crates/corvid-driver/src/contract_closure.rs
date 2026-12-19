@@ -328,6 +328,7 @@ mod tests {
             connectors: vec![],
             actions: vec![],
             traces: None,
+            forms: vec![],
         }
     }
 

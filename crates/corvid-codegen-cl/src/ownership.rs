@@ -132,6 +132,7 @@ pub fn analyze(ir: IrFile) -> (IrFile, HashMap<DefId, AgentSummary>) {
         connectors: ir.connectors,
         actions: ir.actions,
         traces: ir.traces,
+        forms: ir.forms,
     };
     (out, summaries)
 }
