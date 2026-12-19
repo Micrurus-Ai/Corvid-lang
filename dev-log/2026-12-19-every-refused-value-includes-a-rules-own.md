@@ -33,7 +33,10 @@ through these two functions, so all had the gap.
   walk of a decoded value uses. What the rules refuse comes back beside
   the decoder's error (`Undecoded`), and one function, `AlsoRefused::add_to`,
   puts an entry for each into the answer's `refused` list where the order
-  of reading puts it. A decode that succeeds runs exactly as before.
+  of reading puts it. That merge lives in `corvid-public-json`
+  (`calc_rule_answers`), keyed on JSON entries alone, so a built server,
+  which cannot call the interpreter, calls the same one. A decode that
+  succeeds runs exactly as before.
 - `corvid-cli`: the route answers (`invalid_body`, `invalid_form`,
   `invalid_query`) and the action answers (JSON and text) add those
   entries. A record that is one parameter of several has its values

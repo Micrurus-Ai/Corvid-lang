@@ -54,6 +54,63 @@ pub fn rules_refused(error: &str, every: &[RefusedByRule]) -> Option<Value> {
     Some(body)
 }
 
+/// The values calc rules refused in something that did not decode, each
+/// as its entry of the `refused` list and with its place among the
+/// decoder's own refusals. The decoder's error names the values it
+/// refused; these are the others, so one answer names every refused
+/// value, whichever kind of rule refused it. Each engine runs the rules
+/// its own way and puts what they refuse here; the merge is this one.
+#[derive(Debug, Clone, Default)]
+pub struct AlsoRefused(Vec<(usize, Value)>);
+
+impl AlsoRefused {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Add `entry`, the [`RefusedByRule::entry`] of a value read when the
+    /// decoder had refused `after` values
+    /// ([`crate::PassedOver::refused_before`]). Entries are added in the
+    /// order what was sent is read.
+    pub fn push(&mut self, after: usize, entry: Value) {
+        self.0.push((after, entry));
+    }
+
+    /// Put each entry into `refused`, the decoder's own list of the
+    /// values it refused, where the order what was sent is read puts it.
+    /// The list keeps at most [`crate::MOST_REFUSED`] entries.
+    pub fn add_to(&self, refused: &mut Vec<Value>) {
+        if self.0.is_empty() {
+            return;
+        }
+        let decoders = std::mem::take(refused);
+        let mut ours = self.0.iter().peekable();
+        for (index, entry) in decoders.into_iter().enumerate() {
+            while let Some((_, ours)) = ours.next_if(|(after, _)| *after <= index) {
+                refused.push(ours.clone());
+            }
+            refused.push(entry);
+        }
+        refused.extend(ours.map(|(_, entry)| entry.clone()));
+        refused.truncate(crate::MOST_REFUSED);
+    }
+
+    /// [`AlsoRefused::add_to`] the `refused` list of `answer`, the body
+    /// that answers a refused request; the list is made when the answer
+    /// has none.
+    pub fn add_to_answer(&self, answer: &mut Value) {
+        if self.0.is_empty() || !answer.is_object() {
+            return;
+        }
+        let mut refused = match answer["refused"].take() {
+            Value::Array(entries) => entries,
+            _ => Vec::new(),
+        };
+        self.add_to(&mut refused);
+        answer["refused"] = Value::Array(refused);
+    }
+}
+
 /// The body that answers a value whose rules could not be run, under
 /// `error`: what stopped the check, as `detail`. A route answers it as
 /// the server's failure, `rule_not_checked`.
@@ -102,5 +159,36 @@ mod tests {
         assert!(body.get("message").is_none());
         assert_eq!(body["refused"][0]["message"], json!("must satisfy `valid_sku`"));
         assert!(rules_refused("invalid_query", &[]).is_none());
+    }
+
+    #[test]
+    fn what_rules_refuse_is_put_among_the_decoders_refusals_in_reading_order() {
+        let named = |list: &[Value]| list.iter().map(|entry| entry["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let entry = |path: &str| json!({ "path": path });
+        let mut also = AlsoRefused::default();
+        assert!(also.is_empty());
+        // Read before any decoder refusal, after the first, and after both.
+        also.push(0, entry("day"));
+        also.push(1, entry("code"));
+        also.push(2, entry("note"));
+        let mut refused = vec![entry("title"), entry("places")];
+        also.add_to(&mut refused);
+        assert_eq!(named(&refused), ["day", "title", "code", "places", "note"]);
+
+        // An answer with no list gets one; an answer that is no object is left.
+        let mut answer = json!({ "error": "invalid_body" });
+        also.add_to_answer(&mut answer);
+        assert_eq!(named(answer["refused"].as_array().unwrap()), ["day", "code", "note"]);
+        let mut text = json!("refused");
+        also.add_to_answer(&mut text);
+        assert_eq!(text, json!("refused"));
+
+        // Nothing added leaves the list as it was, and the list is capped.
+        let mut untouched = vec![entry("title")];
+        AlsoRefused::default().add_to(&mut untouched);
+        assert_eq!(named(&untouched), ["title"]);
+        let mut full: Vec<Value> = (0..crate::MOST_REFUSED).map(|_| entry("x")).collect();
+        also.add_to(&mut full);
+        assert_eq!(full.len(), crate::MOST_REFUSED);
     }
 }

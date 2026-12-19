@@ -181,68 +181,9 @@ fn on_a_thread_for_rules<T: Send>(check: impl FnOnce(&tokio::runtime::Runtime) -
     })
 }
 
-/// A value a calc rule refused in something the decoder refused too, and
-/// its place among the decoder's refusals.
-#[derive(Debug, Clone)]
-struct Placed {
-    /// How many of the decoder's refusals come before it, in the order
-    /// what was sent is read.
-    after: usize,
-    refusal: RuleRefusal,
-}
-
-/// The values calc rules refused in something that did not decode. The
-/// decoder's error names the values it refused; these are the others, so
-/// one answer names every refused value, whichever kind of rule refused
-/// it.
-#[derive(Debug, Clone, Default)]
-pub struct AlsoRefused(Vec<Placed>);
-
-impl AlsoRefused {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The refusals, in the order what was sent is read.
-    pub fn refusals(&self) -> impl Iterator<Item = &RuleRefusal> {
-        self.0.iter().map(|placed| &placed.refusal)
-    }
-
-    /// Put an entry for each into `refused`, the decoder's own list of the
-    /// values it refused, each where the order what was sent is read
-    /// puts it. The list keeps at most
-    /// [`corvid_public_json::MOST_REFUSED`] entries.
-    pub fn add_to(&self, refused: &mut Vec<serde_json::Value>) {
-        if self.0.is_empty() {
-            return;
-        }
-        let decoders = std::mem::take(refused);
-        let mut ours = self.0.iter().peekable();
-        for (index, entry) in decoders.into_iter().enumerate() {
-            while let Some(placed) = ours.next_if(|placed| placed.after <= index) {
-                refused.push(placed.refusal.entry());
-            }
-            refused.push(entry);
-        }
-        refused.extend(ours.map(|placed| placed.refusal.entry()));
-        refused.truncate(corvid_public_json::MOST_REFUSED);
-    }
-
-    /// [`AlsoRefused::add_to`] the `refused` list of `answer`, the body
-    /// that answers a refused request; the list is made when the answer
-    /// has none.
-    pub fn add_to_answer(&self, answer: &mut serde_json::Value) {
-        if self.0.is_empty() || !answer.is_object() {
-            return;
-        }
-        let mut refused = match answer["refused"].take() {
-            serde_json::Value::Array(entries) => entries,
-            _ => Vec::new(),
-        };
-        self.add_to(&mut refused);
-        answer["refused"] = serde_json::Value::Array(refused);
-    }
-}
+/// What the rules refused beside a failed decode, and its merge into the
+/// answer's `refused` list: the one a built server uses too.
+pub use corvid_public_json::calc_rule_answers::AlsoRefused;
 
 /// Something that did not decode: the decoder's error, as it has always
 /// been, and the values in what was sent that calc rules refuse.
@@ -263,7 +204,7 @@ fn hold_passed_over(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, p
         executor.block_on(async {
             let types: std::collections::HashMap<DefId, &corvid_ir::IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
             let mut interp = Interpreter::new(ir, runtime);
-            let mut also = Vec::new();
+            let mut also = AlsoRefused::default();
             for one in passed {
                 // The decoder read this JSON as the field's type a moment
                 // ago, so it reads again; if it does not, the rule cannot
@@ -274,9 +215,11 @@ fn hold_passed_over(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, p
                 .map_err(|error| could_not_check(format!("`{}` did not read again as its type: {}", one.path, error.message())))?;
                 let mut refused = Vec::new();
                 hold_one(interp.hold_field(&one.owner, &one.field, &value, Span::new(0, 0)).await, &one.path, &mut refused)?;
-                also.extend(refused.into_iter().map(|refusal| Placed { after: one.refused_before, refusal }));
+                for refusal in &refused {
+                    also.push(one.refused_before, refusal.entry());
+                }
             }
-            Ok(AlsoRefused(also))
+            Ok(also)
         })
     })
 }

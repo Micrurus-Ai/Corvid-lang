@@ -142,7 +142,7 @@ fn a_built_server_holds_a_requests_values_to_their_rules_as_corvid_serve_does() 
 
     const JSON: &str = "application/json";
     const FORM: &str = "application/x-www-form-urlencoded";
-    let cases: [(&str, &str, &str, &str, u16); 22] = [
+    let cases: [(&str, &str, &str, &str, u16); 21] = [
         ("POST", "/order", JSON, r#"{"sku":"SKU-123456","pairs":2}"#, 200),
         // Refused with the author's message; then with the rule's name.
         ("POST", "/order", JSON, r#"{"sku":"sku 1","pairs":2}"#, 400),
