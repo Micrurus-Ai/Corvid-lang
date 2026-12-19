@@ -231,6 +231,9 @@ struct Resolver {
     /// Whether the body being resolved is a route's. Only read to word
     /// the error for `actor` where nobody is signed in.
     in_route: bool,
+    /// The names the route being resolved binds for what it reads from a
+    /// request, each with what it is. Empty outside a route's body.
+    route_values: Vec<(&'static str, String)>,
 }
 
 impl Resolver {
@@ -248,6 +251,7 @@ impl Resolver {
             imported_variants: HashMap::new(),
             route_locals: HashMap::new(),
             in_route: false,
+            route_values: Vec::new(),
         }
     }
 
@@ -885,8 +889,12 @@ impl Resolver {
         self.resolve_effect_row(&route.effect_row);
 
         self.push_scope();
+        self.route_values.clear();
         let path_id = self.fresh_local();
         self.current_scope_mut().insert("path", path_id);
+        if !route.path_params.is_empty() {
+            self.route_values.push(("path", "holds the values named in the address".to_string()));
+        }
         let mut route_locals = RouteLocals {
             path: path_id,
             query: None,
@@ -894,14 +902,12 @@ impl Resolver {
             actor: None,
         };
         if route.query_ty.is_some() {
-            let query_id = self.fresh_local();
-            self.current_scope_mut().insert("query", query_id);
-            route_locals.query = Some(query_id);
+            route_locals.query = Some(self.bind_route_value("query", "query"));
         }
         if route.body_ty.is_some() {
-            let body_id = self.fresh_local();
-            self.current_scope_mut().insert("body", body_id);
-            route_locals.body = Some(body_id);
+            // `form T` and `body T` both name the value `body`.
+            let written = if route.form_encoded { "form" } else { "body" };
+            route_locals.body = Some(self.bind_route_value("body", written));
         }
         // A route with a `requires` line binds `actor` in its body: the
         // signed-in person a policy requires (slice 51h), or, under
@@ -918,6 +924,7 @@ impl Resolver {
         self.in_route = true;
         self.resolve_block(&route.body);
         self.in_route = false;
+        self.route_values.clear();
         self.pop_scope();
         // A route that lets anyone in and never reads `actor` takes no
         // `actor`: its handler stays as it was, on both servers.
@@ -929,6 +936,31 @@ impl Resolver {
                 }
             }
         }
+    }
+
+    /// Binds `name` in a route's body to the value the route declares
+    /// with the word `written` (`query T`, `body T`, `form T`), and keeps
+    /// the pair so a body that reaches for the value under another name
+    /// is told this one ([`Self::route_value_hint`]).
+    fn bind_route_value(&mut self, name: &'static str, written: &str) -> LocalId {
+        let id = self.fresh_local();
+        self.current_scope_mut().insert(name, id);
+        self.route_values.push((name, format!("is the value this route declares with `{written}`")));
+        id
+    }
+
+    /// What to write for an undefined `name` in a route's body, when it is
+    /// a word people reach for to mean the request's values: the names
+    /// this route binds, said from the bindings themselves.
+    fn route_value_hint(&self, name: &str) -> Option<String> {
+        const WORDS_FOR_A_REQUEST: [&str; 6] = ["form", "body", "query", "request", "input", "params"];
+        if !WORDS_FOR_A_REQUEST.contains(&name) || self.route_values.is_empty() {
+            return None;
+        }
+        let values: Vec<String> = self.route_values.iter().map(|(bound, what)| format!("`{bound}` {what}")).collect();
+        let (last, earlier) = values.split_last()?;
+        let listed = if earlier.is_empty() { last.clone() } else { format!("{} and {last}", earlier.join(", ")) };
+        Some(format!("in this route's body, {listed}"))
     }
 
     fn resolve_eval_decl(&mut self, e: &EvalDecl) {
@@ -1547,18 +1579,31 @@ impl Resolver {
     }
 
     fn resolve_ident(&mut self, id: &Ident) {
+        if !self.bind_name(id) {
+            let hint = self.route_value_hint(&id.name);
+            self.undefined(id, hint);
+        }
+    }
+
+    /// Binds a use of `id` to what it names; `false` when nothing has
+    /// the name.
+    fn bind_name(&mut self, id: &Ident) -> bool {
         // Walk the scope stack from innermost to outermost looking for a local.
         for scope in self.scopes.iter().rev() {
             if let Some(local) = scope.lookup(&id.name) {
                 self.bindings.insert(id.span, Binding::Local(local));
-                return;
+                return true;
             }
         }
         // Fall back to the file-level symbol table (includes built-ins).
         if let Some(b) = self.symbols.lookup(&id.name) {
             self.bindings.insert(id.span, b);
-            return;
+            return true;
         }
+        false
+    }
+
+    fn undefined(&mut self, id: &Ident, hint: Option<String>) {
         // `actor` is a name Corvid gives a route that `requires` a
         // signed-in person. Used anywhere else it is not a misspelling,
         // and the message says where the person is.
@@ -1567,7 +1612,7 @@ impl Resolver {
         } else {
             ResolveErrorKind::UndefinedName(id.name.clone())
         };
-        self.errors.push(ResolveError::new(kind, id.span));
+        self.errors.push(ResolveError { kind, span: id.span, hint });
     }
 
     // ---------------- scope helpers ----------------
