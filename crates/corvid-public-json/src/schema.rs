@@ -80,6 +80,28 @@ pub fn sum(variants: Vec<Value>) -> Value {
     json!({ "oneOf": variants })
 }
 
+/// The option names of a plain choice, in order, when `schema` is a
+/// [`sum`] whose every [`variant`] carries no data; `None` for any other
+/// schema. Such a choice is the one the decoder (`is_plain_choice`)
+/// reads from an option's name alone, so whoever writes an example from a
+/// schema can write the name. It reads back what `variant` writes, and a
+/// test holds that the two agree with the reader.
+pub fn plain_choice_names(schema: &Value) -> Option<Vec<&str>> {
+    let variants = schema.get("oneOf")?.as_array()?;
+    if variants.is_empty() {
+        return None;
+    }
+    variants
+        .iter()
+        .map(|one| {
+            let properties = one.get("properties")?;
+            let is_variant = properties.pointer("/tag/const")?.as_str()? == "variant";
+            let no_data = properties.pointer("/fields/maxItems")?.as_u64()? == 0;
+            properties.pointer("/variant/const")?.as_str().filter(|_| is_variant && no_data)
+        })
+        .collect()
+}
+
 /// One field of a record: its name, its schema, and whether it may be
 /// left out (an `Option` field).
 pub struct RecordField {
@@ -151,6 +173,37 @@ mod tests {
         let some = variant("Status", "Closed", vec![json!({"type": "string"})]);
         assert_eq!(some["required"], json!(["variant", "fields"]));
         assert_eq!(some["properties"]["fields"]["prefixItems"], json!([{"type": "string"}]));
+    }
+
+    /// A schema is a plain choice exactly when the reader takes the type
+    /// from a name alone: the two are asked about the same types.
+    #[test]
+    fn a_schema_is_a_plain_choice_exactly_when_the_reader_takes_a_name() {
+        use corvid_ast::Span;
+        use corvid_ir::{IrEnumVariant, IrField, IrType};
+        use corvid_resolve::DefId;
+        use corvid_types::Type;
+        let span = Span::new(0, 0);
+        let option = |name: &str, data: bool| IrEnumVariant {
+            name: name.into(),
+            fields: if data { vec![IrField { name: "to".into(), ty: Type::Int, refinement: None, json_key: None, label: None, span }] } else { vec![] },
+            span,
+        };
+        let choice = |variants: Vec<IrEnumVariant>| IrType { id: DefId(1), name: "Course".into(), fields: vec![], variants, span };
+        let schema_of = |ty: &IrType| {
+            sum(ty.variants.iter().map(|v| variant(&ty.name, &v.name, v.fields.iter().map(|_| int()).collect())).collect())
+        };
+        let plain = choice(vec![option("Starter", false), option("Main", false)]);
+        let mixed = choice(vec![option("Starter", false), option("Main", true)]);
+        for ty in [&plain, &mixed] {
+            let schema = schema_of(ty);
+            assert_eq!(plain_choice_names(&schema).is_some(), crate::decode::is_plain_choice(ty), "{schema}");
+        }
+        assert_eq!(plain_choice_names(&schema_of(&plain)), Some(vec!["Starter", "Main"]));
+        // No other shape is one: a `Result`, a record, text.
+        for other in [result(int(), int()), record(vec![]), json!({"type": "string"}), json!({"oneOf": []})] {
+            assert_eq!(plain_choice_names(&other), None, "{other}");
+        }
     }
 
     #[test]
