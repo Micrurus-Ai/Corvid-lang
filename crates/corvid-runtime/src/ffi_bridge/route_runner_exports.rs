@@ -910,12 +910,10 @@ pub(super) unsafe fn text_record(
         // calc rule is listed, in its public JSON form, for when another
         // field is refused.
         if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation_in(&record_name, &field.name, declared, &value)) {
+            // The one text sent, or none for a list, which the rule
+            // measures as a whole.
             let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
-            // What was found is the one text sent, or what the rule
-            // measured for a list: "a list of 3 items", never one item.
-            let found = raw.unwrap_or(&error.found);
-            let rule = error.rule.as_deref().unwrap_or(&error.expected);
-            refused.push(Refused::text(sent, &field.name, decoded_text_refused(raw, &error), Some(found), rule));
+            refused.push(Refused::text_by_rule(sent, &field.name, raw, &error));
             corvid_public_json::note_refused_so_far(refused.len());
             continue;
         }
