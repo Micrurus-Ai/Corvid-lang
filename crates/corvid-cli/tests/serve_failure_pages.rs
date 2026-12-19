@@ -79,11 +79,12 @@ fn a_form_whose_route_fails_gets_a_page_with_a_way_back() {
     assert!(page.contains("<a href=\"/?from=form\">Back</a>"), "back to the page the form was on: {page}");
     assert!(!page.contains('{'), "no JSON on the page: {page}");
 
-    // Input the route's record refuses is a page too.
+    // Input the route's record refuses is a page too: the form again,
+    // with what to fix.
     let (status, headers, body) = post("people=many", &asked);
     assert_eq!(status, 400, "{body}");
     assert!(content_type(&headers).starts_with("text/html"), "{headers:?}");
-    assert!(body.as_str().is_some_and(|page| page.contains("<h1>Bad Request</h1>")), "{body}");
+    assert!(body.as_str().is_some_and(|page| page.contains("<h1>Split: one thing to fix</h1>")), "{body}");
 
     // A script's `fetch`, which does not list `text/html`, gets the JSON.
     let (status, headers, body) = post("people=0", &[header("Accept", "*/*")]);
@@ -119,10 +120,12 @@ fn a_followed_link_that_fails_gets_a_page_saying_what_the_json_says() {
 }
 
 /// A form whose value the route's types refuse, before the route runs: a
-/// browser gets a page naming the field, and a caller that did not ask for
-/// a page, such as `curl`, gets the same words as JSON. The second AI
-/// tester read the JSON as the browser's answer (market readiness, item
-/// 126); the browser chapter now says which caller gets which.
+/// browser gets the form back with the field marked and a sentence for a
+/// person, and a caller that did not ask for a page, such as `curl`, gets
+/// the refusal as JSON. The second AI tester read the JSON as the
+/// browser's answer (market readiness, item 126); the browser chapter says
+/// which caller gets which. The page used to be a bare "Bad Request"
+/// carrying the JSON's own words, "form param `people`" (item 209).
 #[test]
 fn a_form_the_route_refuses_names_the_field_on_a_page_or_in_json() {
     let app = serve();
@@ -141,7 +144,10 @@ fn a_form_the_route_refuses_names_the_field_on_a_page_or_in_json() {
         assert_eq!(status, 400, "{sent}: {body}");
         assert!(content_type(&headers).starts_with("text/html"), "{sent}: {headers:?}");
         let page = body.as_str().unwrap_or_else(|| panic!("{sent}: a page, not {body}"));
-        assert!(page.contains(said), "{sent}: the page says `{said}`: {page}");
+        assert!(page.contains("<h1>Split: one thing to fix</h1>"), "{sent}: {page}");
+        assert!(page.contains("href=\"#corvid-field-people\""), "{sent}: the page points at the field: {page}");
+        assert!(page.contains("<form method=\"POST\" action=\"/split\""), "{sent}: the form again: {page}");
+        assert!(!page.contains("form param"), "{sent}: no wording of the server's own: {page}");
         assert!(page.contains("Back</a>"), "{sent}: {page}");
     }
 }

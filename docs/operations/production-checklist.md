@@ -31,7 +31,8 @@
 - [ ] Approval policy in `corvid.toml` matches the operator's
       expectations.
 - [ ] OTel exporter pointed at your collector.
-- [ ] CORS / rate-limit / body-limit configured for the server target.
+- [ ] Rate limit and body limit configured for the server target.
+- [ ] The app's pages served from the app's own origin. Neither server lets another origin read its answers, and Corvid source cannot declare a cross-origin policy yet.
 
 ### Persistence
 

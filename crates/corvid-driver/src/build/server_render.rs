@@ -67,7 +67,7 @@ edition = "2021"
 [dependencies]
 axum = "0.7"
 tokio = {{ version = "1", features = ["full"] }}
-tower-http = {{ version = "0.6", features = ["compression-full", "cors", "trace"] }}
+tower-http = {{ version = "0.6", features = ["compression-full", "trace"] }}
 hmac = "0.12"
 sha2 = "0.10"
 subtle = "2.6"
@@ -131,7 +131,6 @@ pub(super) fn render_axum_server_source(
     let handler_not_started_detail = format!("{:?}", handler_not_started().detail);
     let (timeout_before, timeout_after) = (format!("{:?}", TIMEOUT_DETAIL[0]), format!("{:?}", TIMEOUT_DETAIL[1]));
     let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
-    let actions_path = format!("{:?}", corvid_types::action_input::ACTIONS_PATH);
     // What the route runner tells the server, from the runtime that says it.
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
     let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
@@ -203,12 +202,47 @@ use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 type HmacSha256 = Hmac<Sha256>;
 
-const HANDLER: &str = "{handler}";
+// The program's handlers, where `corvid build` put them: this path from
+// the folder this server's binary is in, so the server finds them from
+// whatever directory it is started in.
+const HANDLER_BESIDE: &str = "{handler}";
+
+/// The program's handlers, as `Command::new` takes a program.
+struct Handler;
+const HANDLER: Handler = Handler;
+
+/// Where the handlers are: beside this server's binary, its links followed.
+fn handler_path() -> &'static std::path::Path {{
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {{
+        let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
+        let beside = match exe.as_ref().ok().and_then(|exe| exe.parent()) {{
+            Some(dir) => dir.join(HANDLER_BESIDE),
+            None => std::path::PathBuf::from(HANDLER_BESIDE),
+        }};
+        // `server/../bin/x` reads as `bin/x` where a message names it.
+        let mut path = std::path::PathBuf::new();
+        for part in beside.components() {{
+            match part {{
+                std::path::Component::ParentDir if path.file_name().is_some() => {{
+                    path.pop();
+                }}
+                part => path.push(part),
+            }}
+        }}
+        path
+    }})
+}}
+
+impl AsRef<std::ffi::OsStr> for Handler {{
+    fn as_ref(&self) -> &std::ffi::OsStr {{
+        handler_path().as_os_str()
+    }}
+}}
 // The program's routes, in the order its route runner numbers them: method,
 // path pattern, whether the answer is a page, and how its body is read
 // (`json`, `form`, `action` for an action's input, or empty for none),
@@ -282,8 +316,6 @@ const HANDLER_TIMEOUT_DETAIL: [&str; 2] = [{timeout_before}, {timeout_after}];
 // The largest body either Corvid server reads
 // (`corvid_driver::request_limits`).
 const MAX_REQUEST_BYTES: usize = {body_limit};
-// Where an action is served (`corvid_types::action_input::ACTIONS_PATH`).
-const ACTIONS_PATH: &str = {actions_path};
 // Mirrors `corvid-runtime::auth::csrf` (the canonical
 // implementation + adversarial tests live there). Inlined here
 // so the rendered server stays standalone; the `build_server`
@@ -383,7 +415,6 @@ async fn serve() -> std::io::Result<()> {{
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
         .layer(CompressionLayer::new())
-        .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state);
     println!("listening: http://{{addr}}");
@@ -410,6 +441,12 @@ async fn page_icon() -> Response {{
 async fn forms_script() -> Response {{
     ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FORMS_SCRIPT).into_response()
 }}
+
+/// The route that read a request's form, by its position in `ROUTES`,
+/// carried on the response for [`browser_pages`], so a refused form can be
+/// drawn again holding what was typed.
+#[derive(Clone)]
+struct AnsweredFormRoute(usize);
 
 /// The action a request called, and whether its answer is a declared error
 /// the action returned, carried on the response for [`browser_pages`].
@@ -487,10 +524,11 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         }};
         (request.method().as_str().to_string(), request.uri().path().to_string(), request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |p| p.as_str().to_string()), first("accept"), first("content-type"), only("referer"), only("host"))
     }};
-    // A browser's form posted to an action is kept, so a refused one can be
-    // drawn again holding what was typed, as `corvid serve` draws it.
+    // A browser's form posted to an action or a route is kept, so a refused
+    // one can be drawn again holding what was typed, as `corvid serve`
+    // draws it.
     let is_form = content_type.as_deref().is_some_and(|value| value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
-    let (request, posted) = if method == "POST" && path.starts_with(ACTIONS_PATH) && is_form {{
+    let (request, posted) = if method == "POST" && is_form {{
         keep_body(request).await
     }} else {{
         (request, None)
@@ -498,6 +536,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     let response = next.run(request).await;
     let status = response.status().as_u16();
     let action = response.extensions().get::<AnsweredAction>().cloned();
+    let form_route = response.extensions().get::<AnsweredFormRoute>().map(|route| route.0);
     if action.is_none() && status < 400 {{
         return response;
     }}
@@ -521,6 +560,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         "action": action.as_ref().map(|action| action.name.as_str()),
         "returned_error": action.as_ref().is_some_and(|action| action.returned_error),
         "posted": posted,
+        "form_route": form_route,
     }});
     let payload = format!("{{asked}}\n").into_bytes();
     let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), Run::Browser(payload))).await {{
@@ -628,14 +668,10 @@ async fn backend_middleware(
             );
         }}
     }}
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
-    headers.insert(
-        "x-corvid-middleware",
-        HeaderValue::from_static("auth,csrf,rate_limit,tracing,cors,compression,request_logging,effect_policy"),
-    );
-    headers.insert("x-corvid-effect-policy", HeaderValue::from_static("enforced"));
-    response
+    // No cross-origin policy is sent: Corvid source declares none, and a
+    // cross-origin policy is declared in source or it is absent, as under
+    // `corvid serve` (`a_built_server_opens_no_cross_origin_access`).
+    next.run(request).await
 }}
 
 async fn healthz(State(state): State<AppState>, request: Request<axum::body::Body>) -> Response {{
@@ -957,6 +993,8 @@ async fn handle_app(
     // The action the request calls, when its entry is one.
     let action = matched.as_ref().filter(|(index, _)| ROUTES[*index].3 == "action").and_then(|(index, _)| ROUTES[*index].1.strip_prefix("/actions/")).map(str::to_string);
     let body_kind = matched.as_ref().map_or("", |(index, _)| ROUTES[*index].3);
+    // The route that reads a form, marked on its answer for a browser.
+    let form_route = matched.as_ref().filter(|_| body_kind == "form").map(|(index, _)| *index);
     if body_kind == "form" {{
         let media_type = request
             .headers()
@@ -1105,6 +1143,9 @@ async fn handle_app(
     }}
     if let Some(name) = action {{
         response.extensions_mut().insert(AnsweredAction {{ name, returned_error: returned_error.is_some() }});
+    }}
+    if let Some(index) = form_route {{
+        response.extensions_mut().insert(AnsweredFormRoute(index));
     }}
     response
 }}
@@ -2131,6 +2172,17 @@ fn runtime_config_problems() -> Vec<String> {{
 
 /// Refuse to start, naming every problem at once, in plain words.
 fn validate_runtime_config() -> std::io::Result<()> {{
+    // A missing file is not a setting: say where the handlers were looked
+    // for, before anything tries to start them.
+    if !handler_path().is_file() {{
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!(
+                "this server cannot start: its handlers are not at `{{}}`, where `corvid build` put them beside this server; keep the folders `corvid build` made together, or build again",
+                handler_path().display()
+            ),
+        ));
+    }}
     let problems = runtime_config_problems();
     if problems.is_empty() {{
         return Ok(());

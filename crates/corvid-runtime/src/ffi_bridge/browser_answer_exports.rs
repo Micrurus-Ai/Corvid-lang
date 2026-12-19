@@ -52,6 +52,10 @@ struct BrowserRequest {
     /// The form the request posted, as it was sent, when it posted one.
     #[serde(default)]
     posted: Option<String>,
+    /// The position of the route that read the form, when a route and not
+    /// an action answered it.
+    #[serde(default)]
+    form_route: Option<usize>,
 }
 
 /// Answer the server's question when this run was started for one, and end
@@ -117,8 +121,19 @@ fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Aske
     if request.status != 400 || !browser_answers::accepts_page(asked.accept) || !browser_answers::is_form(asked.content_type) {
         return None;
     }
+    let read = |text: &str| DecodePlan::from_text(text).unwrap_or_else(|reason| stop(format!("internal compiler error: a form does not read: {reason}")));
+    let refusal = serde_json::from_str(&request.body).unwrap_or(serde_json::Value::Null);
+    let back = browser_answers::back_path(asked.referer, asked.host, public_base);
+    // A route's form: drawn again at the address it was posted to.
+    if let (None, Some(index)) = (request.action.as_deref(), request.form_route) {
+        let plan = read(table.form_plan(index)?);
+        let types = plan.types.iter().map(|ty| (ty.id, ty)).collect();
+        let path = request.path.as_deref()?.split('?').next()?;
+        let target = format!("{} {path}", request.method);
+        let page = crate::refused_form::refused_route_form_page(&target, &plan.root, request.posted.as_deref()?, &refusal, &back, &types)?;
+        return Some(browser_answers::BrowserAnswer { status: 400, location: None, page: Some(page) });
+    }
     let name = request.action.as_deref()?;
-    let read = |text: &str| DecodePlan::from_text(text).unwrap_or_else(|reason| stop(format!("internal compiler error: an action's form does not read: {reason}")));
     let (plans, input): (Vec<DecodePlan>, Option<Vec<String>>) = match table.action(name)?.form()? {
         ActionForm::Record(plan) => (vec![read(plan)], None),
         ActionForm::Parameters(params) => (params.iter().map(|param| read(&param.plan)).collect(), Some(params.iter().map(|param| param.name.clone()).collect())),
@@ -129,8 +144,6 @@ fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Aske
         None => FormInput::Record(&plans[0].root),
         Some(_) => FormInput::Parameters(&parameters),
     };
-    let refusal = serde_json::from_str(&request.body).unwrap_or(serde_json::Value::Null);
-    let back = browser_answers::back_path(asked.referer, asked.host, public_base);
     let path = format!("{}{name}", corvid_types::action_input::ACTIONS_PATH);
     let page = refused_form_page(name, &path, input, request.posted.as_deref()?, &refusal, &back, &types)?;
     Some(browser_answers::BrowserAnswer { status: 400, location: None, page: Some(page) })

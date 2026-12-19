@@ -53,6 +53,15 @@ pub(super) fn accepts_page(headers: &HeaderMap) -> bool {
     browser_answers::accepts_page(text(headers, header::ACCEPT))
 }
 
+/// The mark on a route's refusal of a form it reads: the route's record
+/// and the form as it was posted, so [`failures_as_pages`] can bring the
+/// form back holding what was typed, as an action's form comes back.
+#[derive(Clone)]
+pub(super) struct RefusedRouteForm {
+    pub(super) record: corvid_types::Type,
+    pub(super) posted: Bytes,
+}
+
 /// A browser's answer as a response.
 fn response(answer: BrowserAnswer) -> Response {
     let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -79,6 +88,8 @@ pub(super) async fn failures_as_pages(
     let asked = request.headers().clone();
     let loading_a_page = request.method() == axum::http::Method::GET;
     let path = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |p| p.as_str().to_string());
+    // The address a form was posted to, which a form drawn again posts to.
+    let target = format!("{} {}", request.method(), request.uri().path());
     let answer = next.run(request).await;
     let status = answer.status();
     let is_json = browser_answers::is_json(text(answer.headers(), header::CONTENT_TYPE));
@@ -90,6 +101,24 @@ pub(super) async fn failures_as_pages(
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     let base = state.auth_context.as_ref().and_then(|ctx| ctx.public_base_url.as_deref());
     let single = |name: &str| super::own_origin::single_header(&asked, name);
+    // A browser's form a route refused comes back holding what was typed,
+    // drawn by the one answer a built server draws too.
+    if let (Some(refused), true) = (parts.extensions.get::<RefusedRouteForm>(), is_form(&asked) && status == StatusCode::BAD_REQUEST) {
+        let types: std::collections::HashMap<_, _> = state.ir.types.iter().map(|declared| (declared.id, declared)).collect();
+        let back = browser_answers::back_path(single("referer"), single("host"), base);
+        let drawn = std::str::from_utf8(&refused.posted)
+            .ok()
+            .and_then(|posted| corvid_runtime::refused_form::refused_route_form_page(&target, &refused.record, posted, &json, &back, &types));
+        if let Some(form) = drawn {
+            let mut page = (status, Html(form)).into_response();
+            for (name, value) in &parts.headers {
+                if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
+                    page.headers_mut().append(name.clone(), value.clone());
+                }
+            }
+            return page;
+        }
+    }
     let request = browser_answers::Asked { loading_a_page, referer: single("referer"), host: single("host"), path: Some(&path), ..Default::default() };
     let next = browser_answers::return_after_sign_in(&request, base);
     // Nobody is signed in: the answer is where to sign in, not a dead end.
