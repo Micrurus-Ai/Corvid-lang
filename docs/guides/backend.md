@@ -222,17 +222,24 @@ defines the complete mapping.
 
 ```sh
 corvid build src/main.cor --target=server
-cd target/server
-cargo run --release
+./target/server/main_server
 ```
 
-The rendered server listens on `0.0.0.0:8080` by default;
-override with `PORT=9090 cargo run`.
+The build prints `built: src/main.cor -> target/server/main_server`
+(`main_server.exe` on Windows) and that file is the server: run it,
+there is no second build step. Building it needs Rust, and
+`corvid build --target=server` says so, with the line that installs
+it, when Rust is missing; running the built server does not.
 
-The output tree (cargo-rendered axum project) lives under
-`target/server/`. Each reference app under `examples/backend/`
-ships its own pre-rendered server tree so operators can inspect
-the shape before running `corvid build` themselves.
+The server listens on `127.0.0.1:8080` by default. Set `CORVID_HOST`
+and `CORVID_PORT` to change that: `CORVID_HOST=0.0.0.0 CORVID_PORT=9090
+./target/server/main_server` listens on every interface, port 9090.
+The [CLI reference](../reference/cli.md#built-servers) lists what a
+built server answers and the settings it needs at start.
+
+The Rust project the build writes and compiles also lives under
+`target/server/` (`Cargo.toml` and `src/main.rs`), so you can read
+what the server is made of.
 
 ## Operational concerns
 
