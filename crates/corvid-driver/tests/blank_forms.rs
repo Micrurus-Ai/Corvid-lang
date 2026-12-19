@@ -83,13 +83,14 @@ agent page() -> String:
 "#,
     )
     .await;
-    // It opens as the form with values does: the action's path, and the
-    // CSRF field the page script fills.
-    let opening = r#"<form method="POST" action="/actions/add_card" data-corvid-action="add_card"><input type="hidden" name="corvid_csrf" value="">"#;
+    // It opens as the form with values does: the action's path, the
+    // CSRF field the page script fills, and the form's own number.
+    let opening = r#"<form method="POST" action="/actions/add_card" data-corvid-action="add_card"><input type="hidden" name="corvid_csrf" value=""><input type="hidden" name="corvid_form" value="1">"#;
     assert_eq!(html, format!(r#"{opening}{BLANK_CONTROLS}<button type="submit">Add card</button></form>"#));
-    // Nothing is filled in or chosen for the person: the only `value` is
-    // the empty CSRF field and the empty first option of each choice.
-    assert_eq!(html.matches("value=").count(), 3, "{html}");
+    // Nothing is filled in or chosen for the person: the only `value`s are
+    // the empty CSRF field, the form's number and the empty first option
+    // of each choice.
+    assert_eq!(html.matches("value=").count(), 4, "{html}");
     assert_eq!(html.matches(" selected").count(), 2, "only the empty option of each choice: {html}");
     assert!(!html.contains("by"), "the caller is never part of the form: {html}");
 }
@@ -99,7 +100,7 @@ async fn a_blank_form_for_a_route_holds_no_values() {
     let get = rendered("\nagent page() -> String:\n    return form_for(\"GET /search\", \"Search\")\n").await;
     assert_eq!(get, format!(r#"<form method="GET" action="/search">{BLANK_CONTROLS}<button type="submit">Search</button></form>"#));
     let post = rendered("\nagent page() -> String:\n    return form_for(\"POST /save\", \"Save\")\n").await;
-    assert_eq!(post, format!(r#"<form method="POST" action="/save" data-corvid-route-form><input type="hidden" name="corvid_csrf" value="">{BLANK_CONTROLS}<button type="submit">Save</button></form>"#));
+    assert_eq!(post, format!(r#"<form method="POST" action="/save" data-corvid-route-form><input type="hidden" name="corvid_csrf" value=""><input type="hidden" name="corvid_form" value="1">{BLANK_CONTROLS}<button type="submit">Save</button></form>"#));
 }
 
 /// A label is the field's name as a person reads it, and a rule declared

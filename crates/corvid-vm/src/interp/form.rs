@@ -53,9 +53,9 @@ fn text_type(value: &Value) -> Option<Type> {
 }
 
 /// `form_for("POST /save", initial, label)`: a form for a declared route.
-pub(super) fn render(target: &str, initial: &Value, label: &str, types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
+pub(super) fn render(target: &str, initial: &Value, label: &str, number: Option<u32>, types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
     let record = record_of(initial, span)?;
-    html(browser_forms::route_form(target, record, &value_to_json(initial), label, types), span)
+    html(browser_forms::route_form(target, record, &value_to_json(initial), label, number, types), span)
 }
 
 /// `address_for("GET /notes/{id}", id, values)`: the route's path with
@@ -70,9 +70,9 @@ pub(super) fn address(target: &str, given: &[Value], types: &HashMap<DefId, &IrT
 }
 
 /// `form_for(action, initial, label)`: a form editing the action's input.
-pub(super) fn render_action(path: &str, initial: &Value, label: &str, types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
+pub(super) fn render_action(path: &str, initial: &Value, label: &str, number: Option<u32>, types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
     let record = record_of(initial, span)?;
-    html(browser_forms::action_form(path, record, &value_to_json(initial), label, types), span)
+    html(browser_forms::action_form(path, record, &value_to_json(initial), label, number, types), span)
 }
 
 /// `button_for(action, value, label)`: one button that posts `value` as
@@ -95,10 +95,11 @@ pub(super) fn render_blank(
     record: DefId,
     label: &str,
     for_action: bool,
+    number: Option<u32>,
     types: &HashMap<DefId, &IrType>,
     span: Span,
 ) -> Result<Value, InterpError> {
-    html(browser_forms::blank_form(target, record, label, for_action, types), span)
+    html(browser_forms::blank_form(target, record, label, for_action, number, types), span)
 }
 
 /// The fields a page script reads, as a map from each field's path to its

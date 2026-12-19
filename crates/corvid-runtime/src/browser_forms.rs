@@ -38,17 +38,18 @@ fn escape(s: &str) -> String {
 
 /// `form_for("POST /save", initial, label)`: a form for a declared route,
 /// one labelled control per field of the record `record`, holding the
-/// field's value in `initial`.
-pub fn route_form(target: &str, record: DefId, initial: &J, label: &str, types: &Types<'_>) -> Result<String, String> {
-    let mut html = route_form_open(target)?;
+/// field's value in `initial`. `number` is the number the compiler gave
+/// this `form_for` call ([`numbered`]).
+pub fn route_form(target: &str, record: DefId, initial: &J, label: &str, number: Option<u32>, types: &Types<'_>) -> Result<String, String> {
+    let mut html = numbered(route_form_open(target)?, target, number);
     edit_fields(&mut html, record, initial, types)?;
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(html)
 }
 
 /// `form_for(action, initial, label)`: a form editing the action's input.
-pub fn action_form(path: &str, record: DefId, initial: &J, label: &str, types: &Types<'_>) -> Result<String, String> {
-    let mut html = action_form_open(path);
+pub fn action_form(path: &str, record: DefId, initial: &J, label: &str, number: Option<u32>, types: &Types<'_>) -> Result<String, String> {
+    let mut html = numbered(action_form_open(path), "POST", number);
     edit_fields(&mut html, record, initial, types)?;
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(html)
@@ -256,6 +257,18 @@ fn form_number_field(number: u32) -> String {
     format!("<input type=\"hidden\" name=\"{}\" value=\"{number}\">", corvid_types::action_input::FORM_NUMBER_FIELD)
 }
 
+/// `opened`, a form's opening, carrying its `number` when it has one and
+/// posts: the server reads it back to give a refused form its own button.
+/// A `GET` form (`target` is `GET ...`) sends its fields in the address,
+/// and a refused query is answered in JSON, so it carries none.
+fn numbered(mut opened: String, target: &str, number: Option<u32>) -> String {
+    let gets = target.split_once(' ').map_or(target, |(method, _)| method).eq_ignore_ascii_case("GET");
+    if let (Some(number), false) = (number, gets) {
+        opened.push_str(&form_number_field(number));
+    }
+    opened
+}
+
 /// [`refused_action_form`] for either target: an action's form or a
 /// route's, drawn again by the one loop that marks refused fields.
 /// `number` is the form's own, when the post named a form of the program
@@ -294,8 +307,8 @@ pub fn refused_form(
 /// [`action_form`] does; the controls come from the record's declared
 /// fields, so no value of the record is needed. A record with a refined
 /// field has no valid empty value, and still has a blank form.
-pub fn blank_form(target: &str, record: DefId, label: &str, for_action: bool, types: &Types<'_>) -> Result<String, String> {
-    let mut html = if for_action { action_form_open(target) } else { route_form_open(target)? };
+pub fn blank_form(target: &str, record: DefId, label: &str, for_action: bool, number: Option<u32>, types: &Types<'_>) -> Result<String, String> {
+    let mut html = if for_action { numbered(action_form_open(target), "POST", number) } else { numbered(route_form_open(target)?, target, number) };
     let record = types.get(&record).ok_or_else(invalid)?;
     for field in &record.fields {
         control(&mut html, &FormField::from(field), None, None, types)?;
