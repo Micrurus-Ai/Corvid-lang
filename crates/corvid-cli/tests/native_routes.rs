@@ -642,7 +642,7 @@ server board:
 }
 
 #[test]
-fn a_built_servers_start_up_checks_and_readiness_probes_send_no_run_to_its_collector() {
+fn a_built_servers_start_up_checks_and_readiness_probes_are_not_runs() {
     let dir = tempfile::tempdir().expect("tempdir");
     let traces = tempfile::tempdir().expect("traces");
     let source = write_program(
@@ -670,8 +670,10 @@ server board:
 
     // A probe answers from the runner, as a check at start does; neither is
     // a run of the program.
-    let probe = send(&addr, "GET", "/readyz", None, "");
-    assert_eq!(probe.status, 200, "{probe:?}");
+    for _ in 0..3 {
+        let probe = send(&addr, "GET", "/readyz", None, "");
+        assert_eq!(probe.status, 200, "{probe:?}");
+    }
     let answer = send(&addr, "POST", "/cards", Some("application/json"), r#"{"title":"Ship it"}"#);
     assert_eq!(answer.status, 200, "{answer:?}");
 
@@ -682,6 +684,17 @@ server board:
     while let Ok((line, body)) = received.recv_timeout(Duration::from_secs(3)) {
         assert!(body.contains("/cards"), "the collector heard what was not the request's run: {line} {}", &body[..body.len().min(1500)]);
     }
+    // The traces directory holds the request's run alone: the checks at
+    // start and the probes left none.
+    let kept: Vec<_> = std::fs::read_dir(&runs)
+        .expect("the traces directory")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .collect();
+    assert_eq!(kept.len(), 1, "one run, the request's: {kept:?}");
+    let trace = std::fs::read_to_string(&kept[0]).expect("the run's trace");
+    assert!(trace.contains("/cards"), "the run kept is the request's: {trace}");
 }
 
 const DESK: &str = r#"identity users:

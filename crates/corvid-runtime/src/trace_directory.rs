@@ -85,12 +85,8 @@ fn sweep_older_than(dir: &Path, keep: Duration, now: SystemTime) -> usize {
         let path = entry.path();
         match path.extension().and_then(|ext| ext.to_str()) {
             Some("jsonl") if old(&path) => {
-                if std::fs::remove_file(&path).is_ok() {
+                if remove_run(&path) {
                     swept += 1;
-                    let values = corvid_trace_schema::large_values::values_dir(&path);
-                    if values.is_dir() {
-                        let _ = std::fs::remove_dir_all(values);
-                    }
                 }
             }
             Some("values") if path.is_dir() && !path.with_extension("jsonl").exists() && old(&path) => {
@@ -100,6 +96,20 @@ fn sweep_older_than(dir: &Path, keep: Duration, now: SystemTime) -> usize {
         }
     }
     swept
+}
+
+/// Remove one run from its directory: its `.jsonl` trace and the
+/// `.values` directory of large values kept beside it, which belongs to
+/// that run alone. True when the trace was removed.
+pub fn remove_run(trace: &Path) -> bool {
+    if std::fs::remove_file(trace).is_err() {
+        return false;
+    }
+    let values = corvid_trace_schema::large_values::values_dir(trace);
+    if values.is_dir() {
+        let _ = std::fs::remove_dir_all(values);
+    }
+    true
 }
 
 #[cfg(unix)]

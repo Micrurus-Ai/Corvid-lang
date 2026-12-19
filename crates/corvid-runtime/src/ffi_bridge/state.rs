@@ -282,7 +282,8 @@ fn install_library_declarations() {
 
 /// Set when this process answers a question its server asks of it (a
 /// check at start, a readiness probe) and runs no program code: such a
-/// process is not a run, and sends nothing to the declared collector.
+/// process is not a run. It sends nothing to the declared collector and
+/// leaves no trace in the traces directory, which holds runs alone.
 static NOT_A_RUN: AtomicBool = AtomicBool::new(false);
 
 /// Mark this process as one that answers its server's question and is not
@@ -307,8 +308,12 @@ pub extern "C" fn corvid_runtime_shutdown() {
     // A tool call a `try ... timeout` gave up on may still be running on
     // the runtime; let it finish before the runtime goes away.
     crate::tools::wait_for_host_tools();
+    let not_a_run = NOT_A_RUN.load(Ordering::Acquire);
+    // A process that was not a run leaves no trace of one: its trace is
+    // removed once the runtime that writes it is gone.
+    let trace_to_remove = (not_a_run && bridge.corvid.tracer().is_enabled()).then(|| bridge.corvid.tracer().path().to_path_buf());
     // The run is finished: send it to the declared collector (lineage L4).
-    if let Some(exporter) = super::tokio_handle::run_exporter().filter(|_| !NOT_A_RUN.load(Ordering::Acquire)) {
+    if let Some(exporter) = super::tokio_handle::run_exporter().filter(|_| !not_a_run) {
         let tracer = bridge.corvid.tracer().clone();
         if tracer.is_enabled() {
             if let Err(reason) = exporter.export_run_from_exit(tracer.path()) {
@@ -333,6 +338,9 @@ pub extern "C" fn corvid_runtime_shutdown() {
         }
     }
     drop(bridge);
+    if let Some(trace) = trace_to_remove {
+        crate::trace_directory::remove_run(&trace);
+    }
     crate::grounded_handles::emit_debug_leak_warning();
     crate::observation_handles::emit_debug_leak_warning();
 }
