@@ -6,15 +6,14 @@ Found by the session that owns native code: `counts[at] = 9`, with `at: Grounded
 
 **The interpreter.** With the checker passing the program, the interpreter stopped on it: its store path looked for an `Int` index and was handed the grounded value, "type mismatch: expected Int, got Grounded<Int>". So `counts[at] = at`, which the checker already accepted, could never have run either. The store path now finds the slot by the value inside a grounded index or key, as the read path (`IrExprKind::Index`) already did. For a map this matters more: a grounded key was used as the key itself. What is stored is what the program wrote; the index does not ground it.
 
-**Native code.** `corvid build` refused the program by name ("a slot chosen by a grounded index assigned to", `grounded_number.rs`), a refusal written when the slot was thought to be grounded. With the slot plain, the indexed store (`lowering/stmt.rs`) reads the number out of a grounded index and lets the index go, as any read of a grounded number does, then stores as at a plain index. The refusal now covers only a path native code does not store through at all. A grounded text key needed nothing: native code holds a grounded text as the text, with its sources beside it by address. The both-engine test compares a built binary with the interpreter and counts allocations against releases; the interpreter-only test and the refusal test are removed.
+**Native code.** `corvid build` refused the program by name ("a slot chosen by a grounded index assigned to", `grounded_number.rs`), a refusal written when the slot was thought to be grounded. With the slot plain, the indexed store (`lowering/stmt.rs`) reads the number out of a grounded index and lets the index go, as any read of a grounded number does, then stores as at a plain index. The refusal now covers only a path native code does not store through at all. A grounded text key needed nothing: native code holds a grounded text as the text, with its sources beside it by address. The both-engine test compares a built binary with the interpreter and counts allocations against releases.
 
 ## Tested
 
-- Seen failing first: `a_grounded_index_does_not_change_what_the_slot_takes` (the slot was typed `Grounded<Int>`), then, after the checker fix, `a_plain_value_is_stored_at_a_grounded_index_on_both_engines` on the interpreter (the store's type mismatch).
-- After both fixes, and native code's half: `a_plain_value_is_stored_at_a_grounded_index_on_both_engines` passes on both engines with no leak (5100).
-- After both fixes: `corvid-types` lib (625), `corvid-vm` lib (332), and `corvid-driver`'s `a_plain_value_at_a_grounded_index` (three run and pass; the ignored both-engines test fails on native code's refusal, as it should until that half).
+- Seen failing first: `a_grounded_index_does_not_change_what_the_slot_takes` (the slot was typed `Grounded<Int>`); then `a_plain_value_is_stored_at_a_grounded_index_on_both_engines` on the interpreter (the store's type mismatch); then its native half on native code's refusal by name.
+- Checker and interpreter: `corvid-types` lib (625), `corvid-vm` lib (332).
+- With native code's half (run by the native session): `a_plain_value_at_a_grounded_index` (5100 on both engines, no leak), `place_assignment_e2e`, `grounded_local_constants`, `a_missing_key_in_a_map_compound`, `corvid-codegen-cl` lib (72), `corvid-driver` lib (293), the parity suite (411), `cargo check --workspace --all-targets`.
 
 ## Not tested
 
-- `place_assignment_e2e`, `grounded_local_constants` and `a_missing_key_in_a_map_compound` after the interpreter change: the run was stopped by a stale native test library, so they were not seen passing. CI runs them.
-- The full suite; CI runs it.
+The rest of the suite locally; CI runs it.
