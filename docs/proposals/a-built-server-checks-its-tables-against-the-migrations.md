@@ -65,7 +65,12 @@ A built server that starts today can be refused after this change. That happens 
 ## Slices
 
 1. Move the comparison into `corvid_runtime::tables`, with the history trait, in commits that only move code. The folder rule moves in slice 2, where a built server first needs it. `corvid serve`, `corvid migrate plan` and `corvid migrate up` call the moved functions. Their tests are unchanged and must pass unchanged.
-2. A built server calls the moved check at start. One test holds both servers: the same program and the same migrations folder, refused by `corvid serve` and by the built server with the same sentence, and both started once the migration is written.
+2. A built server calls the moved check at start, in three steps:
+   1. **The declared tables become plain runtime data.** A `TableSchema` column holds the checker's `Type` today, and every reader takes only its storage kind and whether it can be empty (`column_kind`). The column becomes a name, a `ColumnKind` and a `bool`. The driver computes those when it builds the schema. This is a refactor with no change in behaviour, and the runtime reads one compiler type fewer.
+   2. **The build embeds the declared tables.** `TableSchema`, now plain data, is written beside the presence check's tables in the facts a built server's runner reads (`RunnerFacts`). It holds the program's declarations, fixed at build time. The migrations are still read at every start.
+   3. **The check returns a typed refusal.** It names the database and each table with what differs, not a ready-made string. One runtime function words it, and both servers call that function, so they say the same sentence. `corvid-cli` keeps `anyhow` for its own context around it. `anyhow` goes no further into the runtime than the moved comparison.
+
+   One test holds both servers: the same program and the same migrations folder, refused by `corvid serve` and by the built server with the same sentence, and both started once the migration is written.
 
 ## Out of scope
 
