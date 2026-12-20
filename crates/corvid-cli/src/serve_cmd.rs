@@ -511,11 +511,11 @@ pub(crate) fn cmd_serve(
     let openapi_json = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))
         .context("serialize live Corvid OpenAPI contract")?;
 
-    let asset_dir = corvid_driver::wasm_output_dir_for(file);
-    let quantity_page = asset_dir.join("events.js").is_file()
-        && asset_dir.join("events.quantity.js").is_file()
-        && !ir.servers.iter().flat_map(http_routes).any(|route|
-            route.path == "/target/wasm/events.quantity.js" && route.method == HttpMethod::Get);
+    // The project's own compiled event scripts, chosen by the rule a
+    // built server follows too (`corvid_driver::project_event_scripts`).
+    let project_events = corvid_driver::project_event_scripts::project_event_scripts(file, |path| {
+        ir.servers.iter().flat_map(http_routes).any(|route| route.path == path && route.method == HttpMethod::Get)
+    })?;
     let mut page_scripts = browser_asset::PageScripts::default();
     let mut compiled_assets: Vec<_> = corvid_driver::live_script::for_contract(&contract.live)?
         .into_iter()
@@ -557,24 +557,15 @@ pub(crate) fn cmd_serve(
             compiled_assets.push((name, mime, Bytes::from_static(module.as_bytes())));
         }
     }
-    if asset_dir.join("events.js").try_exists()? || asset_dir.join("events.wasm").try_exists()? {
-        for (name, mime) in [
-            ("events.js", "text/javascript; charset=utf-8"),
-            ("events.wasm", "application/wasm"),
-            ("events.quantity.js", "text/javascript; charset=utf-8"),
-        ] {
-            if name == "events.quantity.js" && !quantity_page {
-                continue;
-            }
-            let path = asset_dir.join(name);
-            let bytes = Bytes::from(std::fs::read(&path)
-                .with_context(|| format!("read browser asset {}; rebuild src/events.cor", path.display()))?);
-            match name {
-                "events.js" => page_scripts.events = Some(browser_asset::PageScripts::tag(name, &bytes)),
-                "events.quantity.js" => page_scripts.quantity = Some(browser_asset::PageScripts::tag(name, &bytes)),
+    if let Some(events) = project_events {
+        for script in events.scripts {
+            let bytes = Bytes::from(script.bytes);
+            match script.name {
+                "events.js" => page_scripts.events = Some(browser_asset::PageScripts::tag(script.name, &bytes)),
+                "events.quantity.js" => page_scripts.quantity = Some(browser_asset::PageScripts::tag(script.name, &bytes)),
                 _ => {}
             }
-            compiled_assets.push((name, mime, bytes));
+            compiled_assets.push((script.name, script.mime, bytes));
         }
     } else if !ir.servers.iter().flat_map(http_routes)
         .any(|r| r.path == "/target/wasm/events.js" && r.method == HttpMethod::Get) {
