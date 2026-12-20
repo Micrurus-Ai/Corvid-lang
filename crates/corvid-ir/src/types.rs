@@ -1118,6 +1118,31 @@ pub enum IrStmt {
     },
 }
 
+impl IrStmt {
+    /// Where the statement is written.
+    pub fn span(&self) -> Span {
+        match self {
+            IrStmt::Let { span, .. }
+            | IrStmt::Return { span, .. }
+            | IrStmt::Yield { span, .. }
+            | IrStmt::If { span, .. }
+            | IrStmt::For { span, .. }
+            | IrStmt::Parallel { span, .. }
+            | IrStmt::Destructure { span, .. }
+            | IrStmt::While { span, .. }
+            | IrStmt::Atomic { span, .. }
+            | IrStmt::Approve { span, .. }
+            | IrStmt::Expr { span, .. }
+            | IrStmt::Assign { span, .. }
+            | IrStmt::Break { span, .. }
+            | IrStmt::Continue { span, .. }
+            | IrStmt::Pass { span, .. }
+            | IrStmt::Dup { span, .. }
+            | IrStmt::Drop { span, .. } => *span,
+        }
+    }
+}
+
 /// One lambda parameter (slice 45j): the resolver-assigned local
 /// slot the argument binds to when the closure is applied.
 #[derive(Debug, Clone)]

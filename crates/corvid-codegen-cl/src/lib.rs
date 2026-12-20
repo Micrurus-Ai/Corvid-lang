@@ -180,18 +180,18 @@ fn compile_object(
     }
     // A grounded number is a heap value, and only the uses listed in
     // `grounded_number` are lowered as one (grounded methods GM-4a).
-    if let Some(found) = unsupported_grounded_number_use(ir) {
+    if let Some((found, span)) = unsupported_grounded_number_use(ir) {
         return Err(CodegenError::not_supported(
             format!("{found}: native code does not carry a grounded number's sources there yet"),
-            span_zero(),
+            span,
         ));
     }
     // A grounded `Option` is a heap value holding the option, and only
     // the uses listed in `grounded_option` are lowered as one (GO-1).
-    if let Some(found) = unsupported_grounded_option_use(ir) {
+    if let Some((found, span)) = unsupported_grounded_option_use(ir) {
         return Err(CodegenError::not_supported(
             format!("{found}: native code does not carry a grounded `Option`'s sources there yet"),
-            span_zero(),
+            span,
         ));
     }
     // Run the ownership analysis pass before codegen.

@@ -528,10 +528,19 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // A grounded number is a heap value natively, and the code generator
     // lists the uses of one it compiles (grounded methods GM-4a). Its list
     // is asked, so the scan and the lowering cannot disagree.
-    if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
+    // Each answer says where the use is written, so the refusal names
+    // the agent and the line.
+    let found_at = |span: corvid_ast::Span| {
+        place.span.set(Some(span));
+        let holder = ir.agents.iter().find(|agent| agent.span.start <= span.start && span.end <= agent.span.end);
+        *place.agent.borrow_mut() = holder.map(|agent| agent.name.clone());
+    };
+    if let Some((found, span)) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
+        found_at(span);
         return Err(NotNativeReason::GroundedNumber { found });
     }
-    if let Some(found) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
+    if let Some((found, span)) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
+        found_at(span);
         return Err(NotNativeReason::GroundedOption { found });
     }
     for import in &ir.imports {
