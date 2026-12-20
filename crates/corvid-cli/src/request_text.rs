@@ -66,6 +66,34 @@ pub(crate) fn field_refused(given: &HashMap<String, Vec<String>>, sent: Sent, na
     Refused::text_as_said(sent, name, sentence, raw, &rule, label)
 }
 
+/// The refusal of `value`, read from the text `given` under `name` as a
+/// `ty`, when the `where` rule of its field or parameter refuses it.
+/// `check` is that rule's check (`corvid_public_json::refinement_violation_in`
+/// for a record's field, `parameter_refinement_violation` for an action's
+/// parameter), asked of the value in its public JSON form, as a JSON
+/// body's is: a value left to a calc rule is read back from it when
+/// another field is refused. What was found is the one text that was
+/// sent, or for a list what the rule measured. The refusal is named as
+/// the check names it: a field by its `shown as` or the label made from
+/// its name, a parameter by the label made from its name.
+pub(crate) fn refused_by_rule(
+    given: &HashMap<String, Vec<String>>,
+    sent: Sent,
+    name: &str,
+    ty: &Type,
+    value: &Value,
+    types_by_id: &HashMap<DefId, &IrType>,
+    check: impl FnOnce(&serde_json::Value) -> Option<corvid_public_json::JsonDecodeError>,
+) -> Option<Refused> {
+    let as_json = corvid_vm::encode_public_json(value, ty, types_by_id).unwrap_or_else(|_| corvid_vm::value_to_json(value));
+    let error = check(&as_json)?;
+    let raw = match value {
+        Value::List(_) => None,
+        _ => given.get(name).and_then(|texts| texts.first()).map(String::as_str),
+    };
+    Some(Refused::text_by_rule(sent, name, raw, &error, None))
+}
+
 /// The declared record `ty` from text values already collected by name,
 /// such as a form body's pairs or command-line flags.
 pub(crate) fn record_from_values(
@@ -99,16 +127,12 @@ pub(crate) fn record_from_values(
             }
         };
         // The field's `where` refinement, by the rule and in the words the
-        // JSON decoder and a built server's route runner use. The value is
-        // given in its public JSON form, as a JSON body's is: a value left
-        // to a calc rule is read back from it when another field is refused.
-        let as_json = corvid_vm::encode_public_json(&value, &field.ty, types_by_id).unwrap_or_else(|_| corvid_vm::value_to_json(&value));
-        if let Some(error) = corvid_public_json::refinement_violation_in(&ir_type.name, &field.name, field, &as_json) {
-            let raw = match &value {
-                Value::List(_) => None,
-                _ => given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str),
-            };
-            refusals.add(Refused::text_by_rule(sent, &field.name, raw, &error, field.label.as_deref()));
+        // JSON decoder and a built server's route runner use.
+        let by_rule = refused_by_rule(given, sent, &field.name, &field.ty, &value, types_by_id, |as_json| {
+            corvid_public_json::refinement_violation_in(&ir_type.name, &field.name, field, as_json)
+        });
+        if let Some(refused) = by_rule {
+            refusals.add(refused);
             continue;
         }
         fields.push((field.name.clone(), value));

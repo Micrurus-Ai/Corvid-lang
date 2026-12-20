@@ -333,7 +333,7 @@ pub(crate) unsafe fn native_parameter_from_json_every_refusal(
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
-    corvid_public_json::decode_parameter_every_refusal(given, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+    corvid_public_json::decode_parameter_every_refusal(given, &plan.root, None, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
 /// The declared fields of the record the plan reads, with their rules, and

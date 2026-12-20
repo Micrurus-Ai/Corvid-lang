@@ -99,16 +99,32 @@ pub fn decode_every_refusal<B: ValueBuilder>(
 /// `Option` is none, and any other is refused as missing, never read as
 /// `null`. Both servers read a parameter through here, so a parameter
 /// left out is told it is required whichever server ran the program.
+///
+/// `rule` is the parameter's own `where` rule, when it has one. A value
+/// that read as its type is held to it as a record's field is
+/// ([`parameter_refinement_violation`]), so a caller is told its value was
+/// refused, with the rule and its sentence, and the action is not called
+/// with it.
 pub fn decode_parameter_every_refusal<B: ValueBuilder>(
     given: Option<&J>,
     expected: &Type,
+    rule: Option<&corvid_ast::Refinement>,
     types_by_id: &HashMap<DefId, &IrType>,
     unknown_fields: UnknownFields,
     builder: &mut B,
 ) -> Result<B::Value, JsonDecodeError> {
     let mut decoder = Decoder { types_by_id, unknown_fields, builder, every: true, entries_in_order: false };
     match given {
-        Some(json) => decoder.decode(json, expected, &mut String::new()),
+        Some(json) => {
+            let value = decoder.decode(json, expected, &mut String::new())?;
+            match parameter_refinement_violation(expected, rule, json) {
+                Some(error) => {
+                    decoder.builder.discard(value);
+                    Err(decoder.sent_there(error, json, expected))
+                }
+                None => Ok(value),
+            }
+        }
         None if matches!(untainted(expected), Type::Option(_)) => Ok(decoder.builder.none(untainted(expected))),
         None => Err(JsonDecodeError::new("", decoder.type_name(expected), PARAMETER_MISSING)),
     }
@@ -752,27 +768,53 @@ pub fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<Json
 /// fails the decode. `raw` is then the value in its public JSON form.
 pub fn refinement_violation_in(owner: &str, path: &str, field: &IrField, raw: &J) -> Option<JsonDecodeError> {
     let refinement = field.refinement.as_ref()?;
+    // A calc rule has to be run, and nothing here can run one
+    // ([`rule_refuses`] refuses the value whatever it is), unless the
+    // caller runs the rule on the decoded value, and said so (calc
+    // refinements, slice 1; the interpreter checks decoded values in
+    // slice 2).
+    if refinement.calc().is_some() && crate::caller_checks_calc_rules() {
+        crate::calc_rules::pass_over(owner, path, field, raw);
+        return None;
+    }
+    // The refusal is named as a page names `field`, which is in hand here:
+    // so a field's rule refusing a query's or a form's text names the field
+    // with no word from the server that read the text.
+    let refused = rule_refuses(path, &field.ty, refinement, raw)?;
+    Some(carrying_what_was_sent(refused, &field.ty, raw).in_field(&field.shown_label()))
+}
+
+/// [`refinement_violation`] for one of an action's own parameters, of
+/// type `ty` and held to `rule`: the refusal of `raw`, the parameter's
+/// value in its public JSON form, when the rule refuses it. The one check
+/// a record's field is held by, so a parameter's refusal has the rule and
+/// the sentence a field's has. Its path is empty, the value being the
+/// parameter itself, and it carries no label: a parameter has no `shown
+/// as`, so its entry's label is made from its name.
+///
+/// The JSON reader of a parameter calls this itself
+/// ([`decode_parameter_every_refusal`]); a reader of request text calls it
+/// with the value it read, as it holds a record's field.
+pub fn parameter_refinement_violation(ty: &Type, rule: Option<&corvid_ast::Refinement>, raw: &J) -> Option<JsonDecodeError> {
+    let refused = rule_refuses("", ty, rule?, raw)?;
+    Some(carrying_what_was_sent(refused, ty, raw))
+}
+
+/// The refusal of `raw`, a value of type `ty` at `path` that already read
+/// as that type, when `refinement` refuses it: the one check of a
+/// built-in rule, for a record's field and an action's parameter alike.
+fn rule_refuses(path: &str, ty: &Type, refinement: &corvid_ast::Refinement, raw: &J) -> Option<JsonDecodeError> {
     // A calc rule has to be run, and nothing here can run one. The value
-    // is refused whatever it is, saying so: never decoded unchecked
-    // (calc refinements, slice 1; the interpreter checks decoded values
-    // in slice 2).
+    // is refused whatever it is, saying so: never decoded unchecked.
     if let Some(rule) = refinement.calc() {
-        // The caller runs the rule on the decoded value, and said so.
-        if crate::caller_checks_calc_rules() {
-            crate::calc_rules::pass_over(owner, path, field, raw);
-            return None;
-        }
-        let refused = JsonDecodeError::new(path, crate::calc_rule_expected(&rule.name), raw.to_string()).by_rule(rule.name.clone());
-        return Some(carrying_what_was_sent(refused, field, raw));
+        return Some(JsonDecodeError::new(path, crate::calc_rule_expected(&rule.name), raw.to_string()).by_rule(rule.name.clone()));
     }
     // In words, because the caller of a route, a person at a form and a
     // model repairing its reply all read this, and none of them reads the
     // program's source.
     let expected = |measured| refinement.in_words(measured).unwrap_or_else(|| format!("a value {}", refinement.describe()));
-    let refused = |expected: String, found: String| {
-        carrying_what_was_sent(JsonDecodeError::new(path, expected, found).by_rule(refinement.describe()), field, raw)
-    };
-    match (untainted(&field.ty), raw) {
+    let refused = |expected: String, found: String| JsonDecodeError::new(path, expected, found).by_rule(refinement.describe());
+    match (untainted(ty), raw) {
         (Type::Int, J::Number(n)) => {
             n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| refused(expected(Measured::Number), raw.to_string()))
         }
@@ -797,27 +839,23 @@ pub fn refinement_violation_in(owner: &str, path: &str, field: &IrField, raw: &J
 /// says so carries no value, and its entry says `missing`.
 pub(crate) const NOTHING_SENT: &str = "no value";
 
-/// `refused`, the refusal of `raw` by the rule of `field`, carrying `raw`
-/// as the value that was sent when that can be known here to be safe to
-/// show back. This function sees no declarations, so it carries a value
-/// only when the field's type names no `Secret` and the value holds no
-/// object or list inside it: a record's fields, one of which may be a
-/// `Secret`, live in its declaration. The decoder, which sees
-/// declarations, carries the rest ([`corvid_ir::holds_secret`]). A query's or
-/// a form's field is text or a list of texts, so it is always carried.
-///
-/// The refusal is named as a page names `field`, which is in hand here:
-/// so a field's rule refusing a query's or a form's text names the field
-/// with no word from the server that read the text.
-fn carrying_what_was_sent(refused: JsonDecodeError, field: &IrField, raw: &J) -> JsonDecodeError {
-    let refused = refused.in_field(&field.shown_label());
+/// `refused`, the refusal of `raw` by the rule of a field or a parameter
+/// of type `ty`, carrying `raw` as the value that was sent when that can
+/// be known here to be safe to show back. This function sees no
+/// declarations, so it carries a value only when the type names no
+/// `Secret` and the value holds no object or list inside it: a record's
+/// fields, one of which may be a `Secret`, live in its declaration. The
+/// decoder, which sees declarations, carries the rest
+/// ([`corvid_ir::holds_secret`]). A query's or a form's field is text or a
+/// list of texts, so it is always carried.
+fn carrying_what_was_sent(refused: JsonDecodeError, ty: &Type, raw: &J) -> JsonDecodeError {
     let holds_more = |json: &J| json.is_object() || json.is_array();
     let may_hold_a_record = match raw {
         J::Object(_) => true,
         J::Array(items) => items.iter().any(holds_more),
         _ => false,
     };
-    if field.ty.mentions_secret() || may_hold_a_record {
+    if ty.mentions_secret() || may_hold_a_record {
         return refused;
     }
     refused.of_value(raw)

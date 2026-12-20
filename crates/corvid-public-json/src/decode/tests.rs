@@ -231,6 +231,54 @@ fn a_decimal_fields_range_is_checked_exactly() {
     assert!(super::refinement_violation("amount", &whole, &json!("5.00")).is_none());
 }
 
+/// One of an action's own parameters is read holding its rule: a value
+/// that reads as its type and breaks the rule is refused with the
+/// expected words, the rule as written and the value a record's field of
+/// that type and rule is refused with, and what was built for it is
+/// handed back. Without a rule the same value is read.
+#[test]
+fn a_parameter_is_read_holding_its_rule_as_a_records_field_is() {
+    let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+    let by_id: HashMap<DefId, &IrType> = HashMap::new();
+    let read = |given: Option<J>, ty: &Type, rule: Option<&Refinement>| {
+        let mut builder = Counting::default();
+        let result = decode_parameter_every_refusal(given.as_ref(), ty, rule, &by_id, UnknownFields::Reject, &mut builder);
+        (result, builder)
+    };
+    let list = Type::List(Box::new(Type::String));
+    for (ty, rule, outside, inside) in [
+        (Type::Int, Refinement::Between { min: 1, max: 9 }, json!(30), json!(9)),
+        (Type::String, Refinement::LenBetween { min: 2, max: 8 }, json!("x"), json!("xy")),
+        (Type::String, Refinement::NotBlank { length: None }, json!("  "), json!("a")),
+        (Type::Decimal, Refinement::DecimalBetween { min: decimal("0.50"), max: decimal("20.00") }, json!("20.01"), json!("20.00")),
+        (list, Refinement::LenBetween { min: 1, max: 2 }, json!(["a", "b", "c"]), json!(["a"])),
+    ] {
+        let (result, builder) = read(Some(outside.clone()), &ty, Some(&rule));
+        let refused = result.expect_err("a value its rule refuses is not read");
+        assert!(builder.live.is_empty(), "{outside} leaked {:?}", builder.live);
+        // What a field of that type and rule is refused with, but for the
+        // place and the label, which are the field's.
+        let mut as_field = field("slot", ty.clone());
+        as_field.refinement = Some(rule.clone());
+        let of_field = super::refinement_violation("", &as_field, &outside).expect("the field's rule refuses it too");
+        assert_eq!((&refused.expected, &refused.found, &refused.rule, &refused.value), (&of_field.expected, &of_field.found, &of_field.rule, &of_field.value), "{outside}");
+        assert_eq!((refused.path.as_str(), &refused.label, refused.rule.is_some(), refused.value.as_ref()), ("", &None, true, Some(&outside)), "{outside}");
+
+        let (result, builder) = read(Some(inside.clone()), &ty, Some(&rule));
+        assert!(result.is_ok(), "{inside} is inside the rule");
+        assert_eq!(builder.live.len(), 1, "{inside}");
+        let (result, _) = read(Some(outside.clone()), &ty, None);
+        assert!(result.is_ok(), "a parameter with no rule reads {outside}");
+    }
+    // A value not of its type is refused by its type, and one left out as
+    // missing: the rule is asked only of a value that read.
+    let rule = Refinement::Between { min: 1, max: 9 };
+    let (result, _) = read(Some(json!("many")), &Type::Int, Some(&rule));
+    assert_eq!(result.unwrap_err().rule, None);
+    let (result, _) = read(None, &Type::Int, Some(&rule));
+    assert_eq!(result.unwrap_err().found, PARAMETER_MISSING);
+}
+
 /// A field refined by a calc cannot be checked here, where nothing can
 /// run the calc. Its value is refused whatever it is, saying so, and is
 /// never decoded unchecked (calc refinements, slice 1).
