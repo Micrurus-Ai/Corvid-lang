@@ -204,7 +204,7 @@ fn an_input_the_types_refuse_is_a_400_naming_the_field() {
     let (status, reply) = post_json(&app, "/actions/rename", &json!({"card": 3}), &[]);
     assert_eq!((status, reply["parameter"].as_str()), (400, Some("title")), "{reply}");
     let entry = &reply["refused"][0];
-    assert_eq!((entry["path"].as_str(), entry["message"].as_str(), entry["found"].as_str(), entry["missing"].as_bool()), (Some("title"), Some("is required"), Some("nothing"), Some(true)), "{reply}");
+    assert_eq!((entry["path"].as_str(), entry["message"].as_str(), entry["found"].as_str(), entry["missing"].as_bool()), (Some("title"), Some("Fill this in."), Some("nothing"), Some(true)), "{reply}");
     assert!(!reply["detail"].as_str().unwrap().contains("null"), "{reply}");
 
     let (status, reply) = post_json(&app, "/actions/rename", &json!({"card": 3, "title": "Ship", "owner": "x"}), &[]);
@@ -282,12 +282,12 @@ fn a_ruled_parameter_refuses_json_with_the_entry_a_records_field_gets() {
         reply,
         json!({
             "error": "invalid_input",
-            "detail": "parameter `copies`: expected a number between 1 and 9, found 30",
+            "detail": "`copies`: Write a number between 1 and 9.",
             "parameter": "copies",
             "path": "",
             "expected": "a number between 1 and 9",
             "found": "30",
-            "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "must be a number between 1 and 9", "found": "30", "value": 30, "missing": false}],
+            "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": 30, "missing": false}],
         })
     );
     assert_eq!(reply["refused"][0], of_record("copies"), "{reply}");
@@ -310,7 +310,7 @@ fn a_ruled_parameter_refuses_json_with_the_entry_a_records_field_gets() {
         assert_eq!((status, reply["parameter"].as_str(), reply["expected"].as_str()), (400, Some("amount"), Some("a number between 0.50 and 20.00")), "{reply}");
         assert_eq!(
             reply["refused"],
-            json!([{"path": "amount", "in": "body", "label": "Amount", "rule": "between(0.50, 20.00)", "message": "must be a number between 0.50 and 20.00", "found": format!("\"{outside}\""), "value": outside, "missing": false}]),
+            json!([{"path": "amount", "in": "body", "label": "Amount", "rule": "between(0.50, 20.00)", "message": "Write a number between 0.50 and 20.00.", "found": format!("\"{outside}\""), "value": outside, "missing": false}]),
             "{reply}"
         );
     }
@@ -321,7 +321,7 @@ fn a_ruled_parameter_refuses_json_with_the_entry_a_records_field_gets() {
     assert_eq!((status, reply["error"].as_str(), reply["parameter"].as_str()), (400, Some("invalid_input"), Some("card")), "{reply}");
     assert_eq!(
         reply["refused"],
-        json!([{"path": "card", "in": "body", "label": "Card", "rule": "between(1, 9)", "message": "must be a number between 1 and 9", "found": "0", "value": 0, "missing": false}]),
+        json!([{"path": "card", "in": "body", "label": "Card", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "0", "value": 0, "missing": false}]),
         "{reply}"
     );
     let (status, reply) = call("archive", json!({"card": 1}));
@@ -361,8 +361,8 @@ fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
         reply,
         json!({
             "error": "invalid_form",
-            "detail": "form param `copies`: `30` is not a number between 1 and 9",
-            "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "`30` is not a number between 1 and 9", "found": "30", "value": "30", "missing": false}],
+            "detail": "`copies`: Write a number between 1 and 9.",
+            "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": "30", "missing": false}],
         })
     );
     assert_eq!(reply["refused"][0], of_record("copies"), "{reply}");
@@ -375,10 +375,10 @@ fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
     for outside in ["0.49", "20.01"] {
         let (status, reply) = form("charge", &format!("amount={outside}&note=x"));
         assert_eq!(status, 400, "{reply}");
-        assert_eq!(reply["detail"], format!("form param `amount`: `{outside}` is not a number between 0.50 and 20.00"), "{reply}");
+        assert_eq!(reply["detail"], "`amount`: Write a number between 0.50 and 20.00.", "{reply}");
         assert_eq!(
             reply["refused"],
-            json!([{"path": "amount", "in": "body", "label": "Amount", "rule": "between(0.50, 20.00)", "message": format!("`{outside}` is not a number between 0.50 and 20.00"), "found": outside, "value": outside, "missing": false}]),
+            json!([{"path": "amount", "in": "body", "label": "Amount", "rule": "between(0.50, 20.00)", "message": "Write a number between 0.50 and 20.00.", "found": outside, "value": outside, "missing": false}]),
             "{reply}"
         );
     }
@@ -390,7 +390,7 @@ fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
     assert_eq!(status, 400, "{reply}");
     assert_eq!(
         reply["refused"],
-        json!([{"path": "card", "in": "body", "label": "Card", "rule": "between(1, 9)", "message": "`0` is not a number between 1 and 9", "found": "0", "value": "0", "missing": false}]),
+        json!([{"path": "card", "in": "body", "label": "Card", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "0", "value": "0", "missing": false}]),
         "{reply}"
     );
 
@@ -406,7 +406,7 @@ fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
     let page = raw_request(app.port, "/actions/tip", "copies=30&note=x", &browser);
     assert!(page.starts_with("HTTP/1.1 400"), "{page}");
     assert!(page.contains("name=\"copies\" value=\"30\""), "{page}");
-    assert!(page.contains("is not a number between 1 and 9"), "{page}");
+    assert!(page.contains(">Write a number between 1 and 9.</p>") && page.contains(">Copies: Write a number between 1 and 9.</a>"), "{page}");
     assert!(!page.contains("handler_failed") && !page.contains("between(1, 9)"), "{page}");
 }
 

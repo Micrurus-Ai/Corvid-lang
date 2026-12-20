@@ -100,7 +100,7 @@ fn a_form_refuses_an_amount_outside_the_range_in_words() {
         for outside in ["0.009", "100000.01"] {
             let (status, _, refused) = form(&format!("customer=Ada&amount={outside}"), &[]);
             assert_eq!(status, 400, "{server}: {refused}");
-            assert_eq!(refused["detail"], format!("form param `amount`: `{outside}` is not a number between 0.01 and 100000"), "{server}: {refused}");
+            assert_eq!(refused["detail"], "`amount`: Write a number between 0.01 and 100000.", "{server}: {refused}");
             assert_entry(&refused, "amount", "Amount", "body", outside);
         }
         // A browser is shown the sentence beside the field, on the form
@@ -109,7 +109,7 @@ fn a_form_refuses_an_amount_outside_the_range_in_words() {
         let (status, _, page) = form("customer=Ada&amount=0.009", &browser);
         assert_eq!(status, 400, "{server}: {page}");
         let page = page.as_str().expect("a page");
-        assert!(page.contains("is not a number between 0.01 and 100000."), "{server}: {page}");
+        assert!(page.contains(">Write a number between 0.01 and 100000.</p>"), "{server}: {page}");
         assert!(page.contains(r#"name="amount" value="0.009""#), "{server}: {page}");
     }
 }
@@ -138,7 +138,7 @@ fn a_json_body_and_a_query_refuse_it_with_the_same_entry() {
             let (status, _, refused) = post(json!({"customer": "Ada", "amount": outside}));
             assert_eq!(status, 400, "{server}: {refused}");
             assert_eq!(refused["expected"], "a number between 0.01 and 100000", "{server}: {refused}");
-            assert_eq!(refused["detail"], format!("at `amount`: expected a number between 0.01 and 100000, found \"{outside}\""), "{server}: {refused}");
+            assert_eq!(refused["detail"], "`amount`: Write a number between 0.01 and 100000.", "{server}: {refused}");
             assert_entry(&refused, "amount", "Amount", "body", outside);
         }
         // Every refused field is named at once.
@@ -151,7 +151,7 @@ fn a_json_body_and_a_query_refuse_it_with_the_same_entry() {
         assert_eq!((status, found.as_str()), (200, Some("from 100000.00")), "{server}: {found}");
         let (status, _, refused) = get("/find?at_least=100000.01");
         assert_eq!(status, 400, "{server}: {refused}");
-        assert_eq!(refused["detail"], "query param `at_least`: `100000.01` is not a number between 0 and 100000", "{server}: {refused}");
+        assert_eq!(refused["detail"], "`at_least`: Write a number between 0 and 100000.", "{server}: {refused}");
         assert_entry(&refused, "at_least", "At least", "query", "100000.01");
         let (status, _, refused) = get("/find?at_least=-0.01");
         assert_eq!(status, 400, "{server}: {refused}");

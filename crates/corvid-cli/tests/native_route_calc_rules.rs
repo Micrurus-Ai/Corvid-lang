@@ -217,7 +217,7 @@ fn a_built_server_holds_a_requests_values_to_their_rules_as_corvid_serve_does() 
             (Some("Order.sku"), Some("valid_sku"), Some("Use the format SKU-123456")),
             "{method} {path} {body}: {refused}"
         );
-        assert_eq!(refused["detail"], "`Order.sku`: Use the format SKU-123456 (this value is \"nope\", which `valid_sku` refuses)", "{method} {path} {body}: {refused}");
+        assert_eq!(refused["detail"], format!("`{first_path}`: Use the format SKU-123456 (1 more value was refused.)"), "{method} {path} {body}: {refused}");
         for key in ["path", "expected", "found", "parameter"] {
             assert!(refused.get(key).is_none(), "{method} {path} {body}: `{key}` would describe the second entry: {refused}");
         }

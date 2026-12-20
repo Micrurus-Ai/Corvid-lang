@@ -2080,7 +2080,10 @@ server boards_api:
 
     let (status, body) = http_get(port, "/boards/seven/summary").expect("GET a non-number");
     assert_eq!(status, 400, "a segment that is not an Int is refused: {body}");
-    assert!(body.contains("board") && body.contains("seven"), "the refusal names the parameter and value: {body}");
+    // It names the path value as a program does and says what to write,
+    // in the sentence an `Int` is told wherever it is sent.
+    let refused: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+    assert_eq!((refused["error"].as_str(), refused["detail"].as_str()), (Some("invalid_path_param"), Some("`board`: Write a whole number.")), "{body}");
 
     let (status, contract) = http_get(port, "/.well-known/corvid").expect("GET the contract");
     assert_eq!(status, 200);
@@ -2153,18 +2156,20 @@ server search_api:
     assert_eq!(status, 200, "{body}");
     assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["limited"], true, "{body}");
 
-    for (path, names) in [
-        (format!("/accounts/19.9.0/Open?{since}"), ["amount", "19.9.0"]),
-        (format!("/accounts/1/Archived?{since}"), ["status", "Archived"]),
-        (format!("/accounts/1/Open?limit=five&{since}"), ["limit", "five"]),
-        ("/accounts/1/Open?since=yesterday".to_string(), ["since", "yesterday"]),
-        (format!("/accounts/1/Open?limit=1&limit=2&{since}"), ["limit", "2 times"]),
+    // Each is refused in one line that names the value as a program does
+    // and says what to write there, in the sentence its type is told
+    // wherever a value of it is sent.
+    for (path, detail) in [
+        (format!("/accounts/19.9.0/Open?{since}"), "`amount`: Write an amount such as 12.50."),
+        (format!("/accounts/1/Archived?{since}"), "`status`: Choose one of Open, Closed."),
+        (format!("/accounts/1/Open?limit=five&{since}"), "`limit`: Write a whole number."),
+        ("/accounts/1/Open?since=yesterday".to_string(), "`since`: Write a date and time such as 2026-07-11T08:30:00Z."),
+        (format!("/accounts/1/Open?limit=1&limit=2&{since}"), "`limit`: Give one value here."),
     ] {
         let (status, body) = http_get(port, &path).expect("GET");
         assert_eq!(status, 400, "{path} must be refused: {body}");
-        for name in names {
-            assert!(body.contains(name), "{path}: the refusal names `{name}`: {body}");
-        }
+        let refused: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(refused["detail"], detail, "{path}: {body}");
     }
 }
 

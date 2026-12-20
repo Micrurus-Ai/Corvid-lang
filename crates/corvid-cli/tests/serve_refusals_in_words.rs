@@ -1,8 +1,8 @@
-//! A value a range refinement refuses is described in words to whoever
-//! sent it: "an empty value is not text of 1 to 80 characters", where it
-//! used to quote the source's spelling ("`` is not a value
-//! len_between(1, 80)"). A form, a query and a JSON body all say it.
-//! Each test starts a real server.
+//! A refused value is told what to write, in one sentence that is the
+//! same for a form, a query and a JSON body: "Write text of 1 to 80
+//! characters." It used to depend on how the value arrived ("an empty
+//! value is not text of 1 to 80 characters" to a form, "must be text of 1
+//! to 80 characters" to a JSON body). Each test starts a real server.
 
 mod serve_support;
 
@@ -68,7 +68,8 @@ fn a_refused_value_is_described_in_words() {
     // The field a person left empty.
     let (status, _, refused) = form("customer=&priority=2", &[]);
     assert_eq!(status, 400, "{refused}");
-    assert_eq!(refused["detail"], "form param `customer`: an empty value is not text of 1 to 80 characters", "{refused}");
+    assert_eq!(refused["detail"], "`customer`: Write text of 1 to 80 characters.", "{refused}");
+    assert_eq!(refused["refused"][0]["message"], "Write text of 1 to 80 characters.", "{refused}");
 
     // A browser is shown the same words, as a sentence beside the field,
     // on the form brought back holding what was typed.
@@ -76,9 +77,11 @@ fn a_refused_value_is_described_in_words() {
     let (status, _, page) = form("customer=&priority=2", &browser);
     assert_eq!(status, 400, "{page}");
     let page = page.as_str().expect("a page");
-    assert!(page.contains("Customer: An empty value is not text of 1 to 80 characters."), "{page}");
+    // In the list at the top, the label and the sentence; under the field, the sentence alone.
+    assert!(page.contains(">Customer: Write text of 1 to 80 characters.</a>"), "{page}");
+    assert!(page.contains(">Write text of 1 to 80 characters.</p>"), "{page}");
     assert!(page.contains(r#"name="priority" value="2""#), "{page}");
-    assert!(!page.contains("form param"), "{page}");
+    assert!(!page.contains("form param") && !page.contains("is not text"), "{page}");
 
     // Every field that is wrong is named at once, not one per try.
     let (status, _, page) = form("customer=&priority=9", &browser);
@@ -88,7 +91,7 @@ fn a_refused_value_is_described_in_words() {
     assert!(page.contains(r##"href="#corvid-field-priority""##), "{page}");
 
     let (_, _, refused) = form("customer=Ada&priority=9", &[]);
-    assert_eq!(refused["detail"], "form param `priority`: `9` is not a number between 1 and 5", "{refused}");
+    assert_eq!(refused["detail"], "`priority`: Write a number between 1 and 5.", "{refused}");
     // Each entry says which part of the request its value was sent in: a form is a body.
     assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("priority"), Some("body")), "{refused}");
     // It was sent and refused, so it is not missing; a field left out is.
@@ -102,7 +105,7 @@ fn a_refused_value_is_described_in_words() {
     let get = |path: &str| serve_support::request(app.port, "GET", path, "", &[]).expect("the server answers");
     let (status, _, refused) = get("/find?customer=Ada&tags=a&tags=b&tags=c");
     assert_eq!(status, 400, "{refused}");
-    assert_eq!(refused["detail"], "query param `tags`: a list of 3 items is not a list of at most 2 items", "{refused}");
+    assert_eq!(refused["detail"], "`tags`: Send a list of at most 2 items.", "{refused}");
     assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("tags"), Some("query")), "{refused}");
     // A list refused as a whole carries its items.
     assert_eq!(refused["refused"][0]["value"], json!(["a", "b", "c"]), "{refused}");
@@ -112,7 +115,8 @@ fn a_refused_value_is_described_in_words() {
         serve_support::request(app.port, "POST", "/tickets.json", &json!({"customer": "", "priority": 2}).to_string(), &[]).expect("the server answers");
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["expected"], "text of 1 to 80 characters", "{refused}");
-    assert_eq!(refused["detail"], "at `customer`: expected text of 1 to 80 characters, found \"\"", "{refused}");
+    assert_eq!(refused["detail"], "`customer`: Write text of 1 to 80 characters.", "{refused}");
+    assert_eq!(refused["refused"][0]["message"], "Write text of 1 to 80 characters.", "{refused}");
     assert_eq!((refused["refused"][0]["path"].as_str(), refused["refused"][0]["in"].as_str()), (Some("customer"), Some("body")), "{refused}");
     // A JSON body's value is the JSON itself: text is text, a number a number.
     assert_eq!(refused["refused"][0]["value"], "", "{refused}");
@@ -175,4 +179,106 @@ fn a_refused_entry_names_its_field_as_the_form_does() {
         assert!(mixed.contains(&expected), "{expected:?} is not among {mixed:?}");
     }
     assert_eq!(labels(&body(json!({"seats": 2, "day": "tomorrow", "due_date": "x"}))), [named("day", "Which Saturday")]);
+}
+
+const BOOKING: &str = r#"calc is_saturday(day: String) -> Bool:
+    return day == "2027-03-13"
+
+type Booking:
+    seats: Int shown as "How many seats" where between(1, 6)
+    day: String shown as "Which Saturday" where is_saturday else "Write the date as 2027-03-13."
+    price: Decimal
+    portions: Int
+    code: String where is_saturday
+
+traces: none
+
+server booking:
+    route POST "/booking" form Booking -> html:
+        return body.day
+
+    route POST "/booking.json" body Booking -> json String:
+        return body.day
+
+    route GET "/booking" query Booking -> json String:
+        return query.day
+"#;
+
+/// One sentence for each refusal, the same for a form, a query and a JSON
+/// body, whichever kind of rule refused the value
+/// (docs/proposals/one-shape-for-a-refused-input.md, slice 3): what to
+/// write, with no field name, no value, no code marks, no type's name and
+/// no calc's name. `detail` is the first entry as a program names it, with
+/// the count of the rest.
+///
+/// Two things the first testers met are held here. An amount typed
+/// `12,50` was answered "is not Decimal", a type's name (readiness item
+/// 233). A whole number sent as `8.0` was "the out-of-range integer 8.0"
+/// (item 234).
+#[test]
+fn every_refusal_says_one_sentence_however_the_value_arrived() {
+    let app = serve_program(BOOKING);
+    let said = |refused: &serde_json::Value| -> Vec<(String, String)> {
+        let entries = refused["refused"].as_array().unwrap_or_else(|| panic!("a refused list: {refused}"));
+        let mut said: Vec<(String, String)> = entries.iter().map(|entry| (entry["path"].as_str().unwrap().to_string(), entry["message"].as_str().unwrap().to_string())).collect();
+        said.sort();
+        said
+    };
+    let every = [
+        ("code", "This value is not accepted."),
+        ("day", "Write the date as 2027-03-13."),
+        ("portions", "Write a whole number, with no decimal point."),
+        ("price", "Write an amount such as 12.50."),
+        ("seats", "Write a number between 1 and 6."),
+    ]
+    .map(|(path, message)| (path.to_string(), message.to_string()));
+    let text = "seats=0&day=tomorrow&price=12%2C50&portions=8.0&code=x";
+    let form = serve_support::request_as(app.port, "POST", "/booking", "application/x-www-form-urlencoded", text, &[]).expect("the server answers");
+    let query = serve_support::request(app.port, "GET", &format!("/booking?{text}"), "", &[]).expect("the server answers");
+    let sent = json!({"seats": 0, "day": "tomorrow", "price": "12,50", "portions": 8.0, "code": "x"});
+    let body = serve_support::request(app.port, "POST", "/booking.json", &sent.to_string(), &[]).expect("the server answers");
+    for (way, (status, _, refused)) in [("a form", &form), ("a query", &query), ("a JSON body", &body)] {
+        assert_eq!(*status, 400, "{way}: {refused}");
+        assert_eq!(said(refused), every, "{way}: {refused}");
+        assert_eq!(refused["detail"], "`seats`: Write a number between 1 and 6. (4 more values were refused.)", "{way}: {refused}");
+        // Nothing a person reads names the type, the calc, the field or the value.
+        let words = format!("{} {}", refused["detail"], every.iter().map(|(_, message)| message.as_str()).collect::<Vec<_>>().join(" "));
+        for hidden in ["Booking", "is_saturday", "Decimal", "Int", "12,50", "tomorrow"] {
+            assert!(!words.contains(hidden), "{way}: a person is shown `{hidden}`: {words}");
+        }
+        // What a program reads is where it was: the rule, the path, the part of the request.
+        let seats = refused["refused"].as_array().unwrap().iter().find(|entry| entry["path"] == "seats").unwrap();
+        assert_eq!((seats["rule"].as_str(), seats["label"].as_str(), seats["missing"].as_bool()), (Some("between(1, 6)"), Some("How many seats"), Some(false)), "{way}: {refused}");
+    }
+
+    // One value refused: `detail` counts nothing more. A field left empty
+    // and a field left out are told the same thing.
+    let (_, _, one) = serve_support::request_as(app.port, "POST", "/booking", "application/x-www-form-urlencoded", "seats=2&day=2027-03-13&price=&portions=1&code=2027-03-13", &[]).unwrap();
+    assert_eq!((one["detail"].as_str(), one["refused"][0]["message"].as_str()), (Some("`price`: Write an amount such as 12.50."), Some("Write an amount such as 12.50.")), "{one}");
+    let (_, _, left_out) = serve_support::request_as(app.port, "POST", "/booking", "application/x-www-form-urlencoded", "seats=2&day=2027-03-13&price=1.50&code=2027-03-13", &[]).unwrap();
+    assert_eq!((left_out["detail"].as_str(), left_out["refused"][0]["message"].as_str()), (Some("`portions`: Fill this in."), Some("Fill this in.")), "{left_out}");
+    let (_, _, json_left_out) = serve_support::request(app.port, "POST", "/booking.json", &json!({"seats": 2, "day": "2027-03-13", "price": "1.50", "code": "2027-03-13"}).to_string(), &[]).unwrap();
+    assert_eq!((json_left_out["detail"].as_str(), json_left_out["refused"][0]["message"].as_str()), (Some("`portions`: Fill this in."), Some("Fill this in.")), "{json_left_out}");
+
+    // The page a browser's form gets back: the sentence alone under each
+    // field, whose label is drawn above it, and the label with the
+    // sentence in the list at the top. One style for both kinds of rule.
+    let browser = [("Accept".to_string(), "text/html".to_string())];
+    let (status, _, page) = serve_support::request_as(app.port, "POST", "/booking", "application/x-www-form-urlencoded", text, &browser).unwrap();
+    assert_eq!(status, 400, "{page}");
+    let page = page.as_str().expect("a page");
+    assert!(page.contains("five things to fix</h1>"), "{page}");
+    for (field, label, sentence) in [
+        ("seats", "How many seats", "Write a number between 1 and 6."),
+        ("day", "Which Saturday", "Write the date as 2027-03-13."),
+        ("price", "Price", "Write an amount such as 12.50."),
+        ("portions", "Portions", "Write a whole number, with no decimal point."),
+        ("code", "Code", "This value is not accepted."),
+    ] {
+        assert!(page.contains(&format!("<p id=\"corvid-refused-{field}\" class=\"corvid-refused\">{sentence}</p>")), "under `{field}`: {page}");
+        assert!(page.contains(&format!("<li><a href=\"#corvid-field-{field}\">{label}: {sentence}</a></li>")), "in the list, `{field}`: {page}");
+    }
+    for old in ["is not Decimal", "Which Saturday: Write the date as 2027-03-13.</p>", "is not a number", "must be", "must satisfy", "is_saturday"] {
+        assert!(!page.contains(old), "the page still says `{old}`: {page}");
+    }
 }
