@@ -132,6 +132,7 @@ fn fails_every_time(kind: &InterpErrorKind) -> bool {
             | InterpErrorKind::RuleRefused { .. }
             | InterpErrorKind::ArgumentOutOfRange { .. }
             | InterpErrorKind::IndexOutOfBounds { .. }
+            | InterpErrorKind::MissingMapKey { .. }
     )
 }
 

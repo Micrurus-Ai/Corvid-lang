@@ -3,9 +3,8 @@
 //!
 //! `Display` for `Value` is the user-facing rendering — what
 //! `print` shows, what test snapshots compare against, what
-//! diagnostics quote. `escape_display` is the JSON-style
-//! string-literal escape used by the `Display` arm for
-//! `Value::String`. `Debug` for `WeakValue` and `StreamValue`
+//! diagnostics quote; a `Value::String` is shown by the runtime's
+//! `shown_text`, which a built program uses too. `Debug` for `WeakValue` and `StreamValue`
 //! is the developer-facing rendering used in panics and
 //! `println!("{:?}", ...)` debug prints. `value_confidence`
 //! pulls the calibration confidence out of `Value::Grounded`
@@ -31,7 +30,7 @@ impl fmt::Display for Value {
             Value::Tensor(t) => write!(f, "{t}"),
             // `<secret>`: the text never formats.
             Value::Secret(s) => write!(f, "{s}"),
-            Value::String(s) => write!(f, "\"{}\"", escape_display(s)),
+            Value::String(s) => f.write_str(&corvid_runtime::shown_text::shown_text(s)),
             Value::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }),
             Value::Nothing => write!(f, "nothing"),
             Value::Struct(s) => {
@@ -143,19 +142,6 @@ impl fmt::Display for Value {
     }
 }
 
-fn escape_display(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\\' => out.push_str("\\\\"),
-            other => out.push(other),
-        }
-    }
-    out
-}
 
 impl fmt::Debug for WeakValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -156,28 +156,19 @@ void* corvid_ordered_map_find(ordered_map* map, void* key) {
     return NULL;
 }
 
-/* Inside a library call whose code tests the slot next, the runtime holds
- * a missing key for the host and this returns 0 (library failures LF-3c). */
-extern unsigned char corvid_library_hold_missing_key(void* key);
-extern unsigned char corvid_library_hold_missing_value_key(int64_t key_kind, int64_t key);
+/* A missing key stops the program with the interpreter's sentence, said
+ * once in the runtime (missing_map_key.rs). Inside a library call whose
+ * code tests the slot next, the stop is held for the host and the call
+ * returns 1, so this returns 0 (library failures LF-3c). */
+extern unsigned char corvid_missing_map_key_stop(void* key);
+extern unsigned char corvid_missing_map_value_key_stop(int64_t key_kind, int64_t key);
 
 int64_t corvid_ordered_map_require_int(ordered_map* map, void* key) {
     void** slot = corvid_ordered_map_find(map, key);
     if (slot) return (intptr_t)*slot;
-    if (unboxed_keys(map->key_kind)) {
-        if (corvid_library_hold_missing_value_key(map->key_kind, (int64_t)(intptr_t)key)) return 0;
-        fputs("corvid: compound assignment requires an existing map key: missing key `", stderr);
-        if (map->key_kind == CORVID_KEY_BOOL) fputs(key ? "true" : "false", stderr);
-        else fprintf(stderr, "%lld", (long long)(intptr_t)key);
-        fputs("`\n", stderr);
-        exit(1);
-    }
-    if (corvid_library_hold_missing_key(key)) return 0;
-    const intptr_t* text = key;
-    fputs("corvid: compound assignment requires an existing map key: missing key `", stderr);
-    if (text[1] > 0) fwrite((const void*)text[0], 1, (size_t)text[1], stderr);
-    fputs("`\n", stderr);
-    exit(1);
+    if (unboxed_keys(map->key_kind)) corvid_missing_map_value_key_stop(map->key_kind, (int64_t)(intptr_t)key);
+    else corvid_missing_map_key_stop(key);
+    return 0;
 }
 
 /* Keys and heap values transfer an owned reference. Integer slots are unboxed. */

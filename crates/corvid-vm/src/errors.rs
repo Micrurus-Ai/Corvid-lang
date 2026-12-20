@@ -70,6 +70,7 @@ impl InterpErrorKind {
             | Self::UnknownField { .. }
             | Self::Arithmetic(_)
             | Self::IndexOutOfBounds { .. }
+            | Self::MissingMapKey { .. }
             | Self::RefinementViolated { .. }
             | Self::RuleRefused { .. }
             | Self::ArgumentOutOfRange { .. }
@@ -114,6 +115,10 @@ pub enum InterpErrorKind {
 
     /// Indexing a list with an out-of-range index.
     IndexOutOfBounds { len: usize, index: i64 },
+
+    /// Changing a map's value in place, or assigning through it, under a
+    /// key the map does not hold. `key` is the key as the program shows it.
+    MissingMapKey { key: String },
 
     /// A value built or assigned in code breaks its field's refinement
     /// (B09): `Search(q, n)` with `n` outside `between(1, 50)`.
@@ -198,6 +203,7 @@ impl fmt::Display for InterpErrorKind {
                 write!(f, "no field `{field}` on type `{struct_name}`")
             }
             Self::Arithmetic(msg) => write!(f, "arithmetic error: {msg}"),
+            Self::MissingMapKey { key } => f.write_str(&corvid_runtime::missing_map_key::sentence(key)),
             Self::IndexOutOfBounds { len, index } => {
                 write!(f, "index {index} out of bounds for list of length {len}")
             }

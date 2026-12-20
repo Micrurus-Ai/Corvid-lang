@@ -33,7 +33,7 @@ fn render_value_inner(
         Value::Bytes(b) => format!("{b:?}"),
         Value::Tensor(t) => t.to_string(),
         Value::Secret(s) => s.to_string(),
-        Value::String(s) => format!("\"{}\"", escape_display(s)),
+        Value::String(s) => corvid_runtime::shown_text::shown_text(s),
         Value::Bool(b) => {
             if *b {
                 "true".to_string()
@@ -211,19 +211,6 @@ fn render_value_inner(
     }
 }
 
-fn escape_display(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\\' => out.push_str("\\\\"),
-            other => out.push(other),
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {

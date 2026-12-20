@@ -1737,7 +1737,7 @@ agent resize(n: Int) -> Int:
         ok("fill", "[2]", "14");
         failed("rename_second", "[2]", "out of bounds");
         ok("rename_second", "[1]", "\"adalinus\"");
-        failed("tally", r#"["c"]"#, "missing key `c`");
+        failed("tally", r#"["c"]"#, r#"the map has no key \"c\" to change"#);
         ok("tally", r#"["b"]"#, "2");
         failed("resize", "[500]", "`Page.limit` must be between(1, 50), but this value is 500");
         ok("resize", "[50]", "50");

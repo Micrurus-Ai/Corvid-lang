@@ -830,14 +830,7 @@ impl<'ir> Interpreter<'ir> {
                         let new_v = match op {
                             Some(op) => {
                                 let current = mv.get_by_key(&key).ok_or_else(|| {
-                                    InterpError::new(
-                                        InterpErrorKind::TypeMismatch {
-                                            expected: "an existing key for compound assignment"
-                                                .into(),
-                                            got: format!("missing key `{key}`"),
-                                        },
-                                        *span,
-                                    )
+                                    InterpError::new(InterpErrorKind::MissingMapKey { key: key.to_string() }, *span)
                                 })?;
                                 eval_binop(*op, current, rhs, *span, false)?
                             }
@@ -929,13 +922,7 @@ fn assign_path_read(
         (IrPathSeg::Index(_), Value::Map(mv)) => {
             let key = idx_v.as_ref().expect("index segment has a value");
             mv.get_by_key(key).ok_or_else(|| {
-                InterpError::new(
-                    InterpErrorKind::TypeMismatch {
-                        expected: "an existing key on the assignment path".into(),
-                        got: format!("missing key `{key}`"),
-                    },
-                    span,
-                )
+                InterpError::new(InterpErrorKind::MissingMapKey { key: key.to_string() }, span)
             })
         }
         (IrPathSeg::Index(_), Value::List(lv)) => {
