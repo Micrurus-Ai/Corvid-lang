@@ -1,6 +1,6 @@
 # A rule on an action's own parameter is refused with `400`
 
-Readiness item 236. This entry is `corvid serve`'s half and the shared code both servers read a parameter with. The built server's half is added by the session that owns native code, in the same pull request, before it leaves draft. Until then the item is not ticked.
+Readiness item 236. This entry is `corvid serve`'s half and the shared code both servers read a parameter with. The built server's half is in the same pull request, written by the session that owns native code, with its own entry (`2026-12-20-a-built-server-refuses-a-ruled-parameter-with-400.md`) and one test that sends every case to both servers and compares the answers whole.
 
 **What was wrong.** `action tip(copies: Int where between(1, 9), note: String)` sent `{"copies": 30, "note": "x"}` answered `500` with `{"error": "handler_failed", "detail": "the request handler failed; the server log has the details"}`, as JSON and as a form. An assistant's `tools/call` was a tool error with that same body, and `corvid act` printed ``error: [0..129] `copies` is 30, outside `between(1, 9)`, in this call to `tip` ``. An action's parameters were decoded by their types alone, and the check where a call starts stopped the value. Nothing wrong ran, but a caller was told the server failed and was given no entry to correct. A rule on a field of a record the action takes answered `400`.
 
@@ -29,7 +29,7 @@ The check where a call starts is unchanged: a Corvid caller still meets it.
 
 - OpenAPI and the contract already publish a parameter's rule (`minimum`, `maximum`, lengths) and a `400` for every action.
 - No script in `scripts/` and no page script expects `500` or `handler_failed` from an action's input. `page_forms/action-forms.js` shows a refused call's `detail`, which this answer has.
-- No both-servers test calls an action with a ruled parameter, so none differs until the native half.
+- When this half was written no both-servers test called an action with a ruled parameter, so none went red. The native half adds `a_ruled_parameter_is_refused_alike_on_both_servers.rs`: 21 calls, JSON and form, compared whole.
 
 **Release notes.** For 0.2.7, under what was fixed: a value outside the rule on an action's own parameter is answered `400` with the `refused` list, where it was `500 handler_failed`.
 
