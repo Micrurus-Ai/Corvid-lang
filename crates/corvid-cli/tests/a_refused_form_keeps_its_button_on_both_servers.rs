@@ -46,7 +46,9 @@ server library:
 
 const BROWSER: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
-struct Running(Child, u16, tempfile::TempDir);
+/// A server, its port, and the folder it runs in, removed only once the
+/// server is stopped.
+struct Running(Child, u16, #[allow(dead_code)] tempfile::TempDir);
 
 impl Drop for Running {
     fn drop(&mut self) {

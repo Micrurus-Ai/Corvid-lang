@@ -543,76 +543,30 @@ pub fn native_function_type(ty: &corvid_types::Type, question: NativeTypeQuestio
 /// Each local a lambda's body reads, with its type, when native code can
 /// lower the body in the lambda's own function; `None` when it cannot.
 ///
-/// Two bodies can be lowered there. One is a single call of an agent with
-/// names for arguments, of any types: what lifting leaves of a body
-/// (`outage_lift`), whose work is in that agent. The other is integer
-/// arithmetic over numbers and lists of numbers, lowered in place.
+/// The one body lowered there is what lifting leaves of every lambda
+/// (`outage_lift`): a single call of an agent with names for arguments,
+/// or that call checked. The body's work is in the agent, lowered as any
+/// function's is, so there is no separate list of what a lambda may hold.
+/// A lambda a list method writes into its loop is not lowered here at
+/// all: its body becomes the loop's own (`list_transform_loop`).
 pub fn native_lambda_locals(body: &corvid_ir::IrExpr) -> Option<Vec<(corvid_resolve::LocalId, corvid_types::Type)>> {
-    use corvid_ir::{IrExpr, IrExprKind};
+    use corvid_ir::IrExprKind;
     use corvid_resolve::LocalId;
-    use corvid_types::{BuiltinMethodKind, Type};
+    use corvid_types::Type;
 
     let call = match &body.kind {
         IrExprKind::Outage(corvid_ir::IrOutage::Checked(inner)) => inner,
         _ => body,
     };
-    if outage_lift::lifted_call(call).is_some() {
-        let IrExprKind::Call { args, .. } = &call.kind else { return None };
-        let mut locals: Vec<(LocalId, Type)> = Vec::new();
-        for arg in args {
-            let IrExprKind::Local { local_id, .. } = &arg.kind else { return None };
-            if !locals.iter().any(|(id, _)| id == local_id) {
-                locals.push((*local_id, arg.ty.clone()));
-            }
-        }
-        return Some(locals);
-    }
-
-    fn local(expr: &IrExpr, locals: &mut Vec<(LocalId, Type)>) -> Option<()> {
-        let IrExprKind::Local { local_id, .. } = &expr.kind else { return None };
+    outage_lift::lifted_call(call)?;
+    let IrExprKind::Call { args, .. } = &call.kind else { return None };
+    let mut locals: Vec<(LocalId, Type)> = Vec::new();
+    for arg in args {
+        let IrExprKind::Local { local_id, .. } = &arg.kind else { return None };
         if !locals.iter().any(|(id, _)| id == local_id) {
-            locals.push((*local_id, expr.ty.clone()));
+            locals.push((*local_id, arg.ty.clone()));
         }
-        Some(())
     }
-
-    fn list(expr: &IrExpr, locals: &mut Vec<(LocalId, Type)>) -> Option<()> {
-        if !matches!(&expr.ty, Type::List(element) if **element == Type::Int) { return None; }
-        local(expr, locals)
-    }
-
-    fn collect(expr: &IrExpr, locals: &mut Vec<(LocalId, Type)>) -> Option<()> {
-        if !matches!(expr.ty, Type::Int | Type::Bool) { return None; }
-        match &expr.kind {
-            IrExprKind::Literal(corvid_ir::IrLiteral::Int(_) | corvid_ir::IrLiteral::Bool(_)) => {}
-            IrExprKind::Local { .. } => local(expr, locals)?,
-            IrExprKind::Index { target, index } => {
-                list(target, locals)?;
-                collect(index, locals)?;
-            }
-            IrExprKind::BuiltinMethod { kind: BuiltinMethodKind::ListLength, receiver, .. } => {
-                list(receiver, locals)?;
-            }
-            IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } => {
-                collect(left, locals)?;
-                collect(right, locals)?;
-            }
-            IrExprKind::Call { kind: corvid_ir::IrCallKind::Agent { .. }, args, .. } => {
-                // A lifted lambda body passes the integer lists it reads
-                // through to its agent (LF-4b).
-                for arg in args {
-                    if matches!(&arg.ty, Type::List(_)) { list(arg, locals)?; } else { collect(arg, locals)?; }
-                }
-            }
-            // A library's lifted lambda body is a checked call (LF-4b).
-            IrExprKind::Outage(corvid_ir::IrOutage::Checked(inner)) => collect(inner, locals)?,
-            IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => collect(operand, locals)?,
-            _ => return None,
-        }
-        Some(())
-    }
-    let mut locals = Vec::new();
-    collect(body, &mut locals)?;
     Some(locals)
 }
 

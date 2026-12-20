@@ -266,7 +266,21 @@ impl Lifter<'_> {
             }
             BuiltinMethod { receiver, args, kind } => {
                 self.expr(receiver, owner);
-                args.iter_mut().for_each(|a| self.expr(a, owner));
+                // A lambda this method writes into its loop is not lifted
+                // on its own, or the loop would call the lifted agent for
+                // each item: its body is visited where it lands, in the
+                // loop, as any agent's is. One whose failure must be
+                // checked is still lifted first, below.
+                let written_in = list_transform(*kind)
+                    && args.last().is_some_and(|function| matches!((&function.kind, &function.ty),
+                        (Lambda { params, body }, corvid_types::Type::Function { params: takes, .. })
+                            if params.len() == takes.len() && !self.checked_lift(body)));
+                let last = args.len().saturating_sub(1);
+                for (index, arg) in args.iter_mut().enumerate() {
+                    if !(written_in && index == last) {
+                        self.expr(arg, owner);
+                    }
+                }
                 // `map`, `filter`, `any`, `all` and `fold` with a function
                 // become a call of the loop each one is.
                 let (start, function) = match args.as_slice() {
@@ -296,7 +310,16 @@ impl Lifter<'_> {
                     }
                     _ => None,
                 };
-                if let Some((params, body)) = crate::list_transform_loop::written_out(*kind, &receiver.ty, start, &function.ty, &expr.ty, inline, span) {
+                let written = crate::list_transform_loop::written_out(*kind, &receiver.ty, start, &function.ty, &expr.ty, inline, span);
+                if written.is_none() && written_in {
+                    if let Some(function) = args.last_mut() {
+                        self.expr(function, owner);
+                    }
+                }
+                if let Some((params, mut body)) = written {
+                    if written_in {
+                        self.block(&mut body, owner);
+                    }
                     let mut given = vec![std::mem::replace(receiver.as_mut(), nothing(span))];
                     given.append(args);
                     given.extend(captured.iter().map(|(local_id, name, ty)| IrExpr {
@@ -321,10 +344,7 @@ impl Lifter<'_> {
             // the slot after it. In a library any failure unwinds to the
             // host (LF-4b); in a program with a `try` that catches natively,
             // an outage reaches the `try` (TE-3f).
-            Lambda { body, .. }
-                if !matches!(body.kind, Outage(corvid_ir::IrOutage::Checked(_)))
-                    && ((self.plan.library && self.plan.can_fail_or_trap(body)) || (self.has_try && self.plan.can_fail(body))) =>
-            {
+            Lambda { body, .. } if self.checked_lift(body) => {
                 self.lift(body, owner);
                 let span = body.span;
                 let ty = body.ty.clone();
@@ -363,6 +383,14 @@ impl Lifter<'_> {
     fn is_checkable_call(&self, body: &IrExpr) -> bool {
         matches!(&body.kind, IrExprKind::Call { kind, args, .. }
             if self.plan.call_can_fail(kind) && args.iter().all(|a| !self.plan.can_fail_or_trap(a)))
+    }
+
+    /// Whether a lambda's `body` is lifted into a checked call: it can
+    /// fail where its caller must test for the failure, in a library any
+    /// failure (LF-4b), and in a program with a `try` an outage (TE-3f).
+    fn checked_lift(&self, body: &IrExpr) -> bool {
+        !matches!(body.kind, IrExprKind::Outage(corvid_ir::IrOutage::Checked(_)))
+            && ((self.plan.library && self.plan.can_fail_or_trap(body)) || (self.has_try && self.plan.can_fail(body)))
     }
 
     fn lift(&mut self, body: &mut IrExpr, owner: &Owner) {
@@ -468,4 +496,11 @@ fn lifted_arm_name(owner: &str, id: u32) -> String {
 /// interpreter, which lifts nothing, records none (native agent nesting).
 pub(crate) fn is_lifted_arm(agent: &str) -> bool {
     agent.starts_with("__corvid_") && agent.rsplit_once("_arm_").is_some_and(|(_, id)| id.parse::<u32>().is_ok())
+}
+
+/// Whether `kind` is one of the list methods native code writes out as a
+/// loop when given a function (`list_transform_loop`).
+fn list_transform(kind: corvid_types::BuiltinMethodKind) -> bool {
+    use corvid_types::BuiltinMethodKind::*;
+    matches!(kind, ListMap | ListFilter | ListAny | ListAll | ListFold)
 }

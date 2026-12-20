@@ -119,10 +119,11 @@ pub(super) fn create(
                 locals.insert(*id, (var, layout));
             }
             // A lifted lambda (LF-4b, TE-3f) runs nothing while a failure is
-            // held: a native list method calls it for every item, where the
-            // interpreter stops at the first failure, so a later item's tool
-            // or prompt must never run. Its zero answer is never read; the
-            // slot is tested after the list method or the closure call.
+            // held. In a library a failure in an expression is held until
+            // the statement's test, and the expression goes on to it, so a
+            // call of this lambda later in the same expression must not run
+            // its tool or prompt. Its zero answer is never read; the slot is
+            // tested after the call.
             if matches!(body.kind, IrExprKind::Outage(corvid_ir::IrOutage::Checked(_))) {
                 let flag = module.declare_data_in_func(runtime.outage_flag, inner.func);
                 let address = inner.ins().symbol_value(I64, flag);
