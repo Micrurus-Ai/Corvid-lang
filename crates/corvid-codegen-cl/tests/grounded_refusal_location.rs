@@ -24,16 +24,16 @@ tool grounded_echo(s: String) -> Grounded<Int>
 
 agent main() -> Int:
     g = grounded_echo("4")
-    items = [1, 2, 3, 4, 5]
+    items = [g, g]
     if true:
-        items[g] = g
-    return items[0]
+        items.reverse()
+    return 0
 "#;
 
 #[test]
-fn a_refused_grounded_number_points_at_the_statement_inside_the_if() {
-    let (why, span) = unsupported_grounded_number_use(&ir_of(SRC)).expect("the grounded index is refused");
-    assert!(why.contains("grounded index"), "{why}");
-    let at = SRC.find("items[g] = g").expect("the statement is in the source");
+fn a_refused_grounded_number_points_at_the_use_inside_the_if() {
+    let (why, span) = unsupported_grounded_number_use(&ir_of(SRC)).expect("reversing the list is refused");
+    assert!(why.contains("a list method other than"), "{why}");
+    let at = SRC.find("items.reverse()").expect("the statement is in the source");
     assert_eq!(span.start, at, "the refusal points at `{}`", &SRC[span.start..span.end]);
 }

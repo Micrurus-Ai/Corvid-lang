@@ -14,10 +14,10 @@ Readiness item 12, in part: a native refusal names the agent and the line. Every
 
 **Tested.**
 
-- `corvid-cli/tests/build_names_the_line_of_a_grounded_use.rs` builds a program that assigns through a grounded index inside an `if`, and asserts the refusal names `main` and line 7. It failed before the change ("cannot be built as native code yet" with no line) and passes after.
-- `corvid-codegen-cl/tests/grounded_refusal_location.rs` asserts the code generator's answer points at the statement inside the `if`.
+- `corvid-cli/tests/build_names_the_line_of_a_grounded_use.rs` builds a program that reverses a list of grounded numbers inside an `if`, and asserts the refusal names `main` and line 7. It failed before the change ("cannot be built as native code yet" with no line) and passes after.
+- `corvid-codegen-cl/tests/grounded_refusal_location.rs` asserts the code generator's answer points at the use inside the `if`.
 - Run and passed: `cargo check --workspace --all-targets`, `corvid-codegen-cl --lib` (72), `corvid-ir --lib` (50), `corvid-driver` `native_ability` (28), `tables_grounded` and `native_prompt_json` (9), and the parity suite.
 
 **Not tested.** A program with imports: its refusal names the agent but not the line, as every refusal does until the IR records which file an imported agent came from (the open half of item 12).
 
-**Found.** The checker types the slot `items[g]` as `Grounded<Int>` when `g` is grounded, so `items[g] = 9`, a plain value stored through a grounded index, is a type error and not a native refusal. The slot holds a plain `Int`; only the choice of slot is grounded. Told to the session that owns the checker.
+**Found.** The checker types the slot `items[g]` as `Grounded<Int>` when `g` is grounded, so `items[g] = 9`, a plain value stored through a grounded index, is a type error and not a native refusal. The slot holds a plain `Int`; only the choice of slot is grounded. Told to the session that owns the checker, which fixed it in #1080; this slice's tests use a refusal that stays.
