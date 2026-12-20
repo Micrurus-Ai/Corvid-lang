@@ -543,29 +543,20 @@ pub(super) fn eval_builtin_method(
         },
         IntToFloat => Ok(Value::Float(want_int(&recv, span)? as f64)),
         FloatToIntTruncated => float_to_int_checked(want_float(&recv, span)?.trunc(), "to_int_truncated", span),
-        StringParseInt => {
+        // One reading of a number for both engines
+        // (`corvid_runtime::string`), so a built program reads the same
+        // texts as numbers and says the same error.
+        StringParseInt | StringParseFloat => {
             let s = want_string_recv(&recv, span)?;
-            match s.trim().parse::<i64>() {
-                Ok(n) => Ok(Value::ResultOk(crate::value::BoxedValue::new(Value::Int(n)))),
-                Err(_) => Ok(Value::ResultErr(crate::value::BoxedValue::new(
-                    Value::String(std::sync::Arc::from(format!(
-                        "not an integer: `{s}`"
-                    ))),
-                ))),
-            }
-        }
-        StringParseFloat => {
-            let s = want_string_recv(&recv, span)?;
-            match s.trim().parse::<f64>() {
-                Ok(f) => Ok(Value::ResultOk(crate::value::BoxedValue::new(
-                    Value::Float(f),
-                ))),
-                Err(_) => Ok(Value::ResultErr(crate::value::BoxedValue::new(
-                    Value::String(std::sync::Arc::from(format!(
-                        "not a number: `{s}`"
-                    ))),
-                ))),
-            }
+            let read = if kind == StringParseInt {
+                corvid_runtime::string::parse_int(&s).map(Value::Int)
+            } else {
+                corvid_runtime::string::parse_float(&s).map(Value::Float)
+            };
+            Ok(match read {
+                Ok(number) => Value::ResultOk(crate::value::BoxedValue::new(number)),
+                Err(message) => Value::ResultErr(crate::value::BoxedValue::new(Value::String(std::sync::Arc::from(message)))),
+            })
         }
         ListLength
         | ListAppend

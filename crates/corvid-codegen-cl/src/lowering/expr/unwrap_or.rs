@@ -1,5 +1,7 @@
 //! `unwrap_or` on an `Option` and on a `Result`: the payload when there is
-//! one, the fallback when there is not.
+//! one, the fallback when there is not. `ok_or` on an `Option` is the same
+//! choice with the answer wrapped: the payload in an `Ok`, the fallback in
+//! an `Err`.
 //!
 //! The fallback is evaluated first, whatever the receiver holds, as the
 //! interpreter evaluates a method's arguments before the method runs. The
@@ -52,14 +54,21 @@ pub(super) fn lower_unwrap_or(
     let held = Operand { value, borrowed, counted: true };
     let (value, borrowed) =
         lower_container_maybe_borrowed(builder, fallback, current_return_ty, env, func_ids_by_def, module, runtime)?;
-    let payload_ty = &expr.ty;
-    let other = Operand { value, borrowed, counted: is_refcounted_type(payload_ty) };
+    // `ok_or` answers a `Result` that wraps the payload or the fallback;
+    // `unwrap_or` answers the payload's type.
+    let wrapped = matches!(expr.ty, Type::Result(_, _)) && matches!(receiver.ty, Type::Option(_));
+    let (payload_ty, fallback_ty) = match (&expr.ty, &receiver.ty) {
+        (Type::Result(_, err), Type::Option(inner)) => (&**inner, &**err),
+        _ => (&expr.ty, &expr.ty),
+    };
+    let other = Operand { value, borrowed, counted: is_refcounted_type(fallback_ty) };
     let layout = cl_type_for(payload_ty, expr.span)?;
+    let answer_layout = if wrapped { I64 } else { layout };
 
     let present = builder.create_block();
     let absent = builder.create_block();
     let merge = builder.create_block();
-    let answer = builder.append_block_param(merge, layout);
+    let answer = builder.append_block_param(merge, answer_layout);
 
     // Where the payload is read from, when it is not the receiver itself.
     let payload_at = match &receiver.ty {
@@ -99,6 +108,11 @@ pub(super) fn lower_unwrap_or(
         }
     };
     other.discard(builder, module, runtime);
+    let payload = if wrapped {
+        emit_result_wrapper_value(builder, module, runtime, &expr.ty, payload, payload_ty, RESULT_TAG_OK, expr.span)?
+    } else {
+        payload
+    };
     builder.ins().jump(merge, &[payload.into()]);
 
     builder.switch_to_block(absent);
@@ -109,7 +123,12 @@ pub(super) fn lower_unwrap_or(
         held.discard(builder, module, runtime);
     }
     other.keep(builder, module, runtime);
-    builder.ins().jump(merge, &[other.value.into()]);
+    let fallback = if wrapped {
+        emit_result_wrapper_value(builder, module, runtime, &expr.ty, other.value, fallback_ty, RESULT_TAG_ERR, expr.span)?
+    } else {
+        other.value
+    };
+    builder.ins().jump(merge, &[fallback.into()]);
 
     builder.switch_to_block(merge);
     builder.seal_block(merge);

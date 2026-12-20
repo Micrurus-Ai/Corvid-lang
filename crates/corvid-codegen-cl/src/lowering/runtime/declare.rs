@@ -49,6 +49,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let list_snapshot = declare("corvid_list_snapshot", 2, true)?;
     let list_concat = declare("corvid_list_concat", 3, true)?;
     let list_slice = declare("corvid_list_slice", 4, true)?;
+    let list_range = declare("corvid_list_range", 3, true)?;
     // `abs` and `pow` on an Int, which can stop: the operands, then the line.
     let int_abs = declare("corvid_int_abs", 2, true)?;
     let int_pow = declare("corvid_int_pow", 3, true)?;
@@ -129,6 +130,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let string_parse_int_id = module
         .declare_function("corvid_string_parse_int", Linkage::Import, &char_at_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare string_parse_int: {e}"), Span::new(0, 0)))?;
+    let string_parse_float_id = module
+        .declare_function("corvid_string_parse_float", Linkage::Import, &char_at_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare string_parse_float: {e}"), Span::new(0, 0)))?;
     // B03 text methods: encoders take the text and return a String;
     // decoders also take a Result payload slot and return its tag,
     // the `corvid_string_parse_int` shape.
@@ -1197,7 +1201,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         retain: retain_id,
         release: release_id,
         structural_eq, list_contains, equality_layouts: Default::default(), json_decode_plans: Default::default(),
-        list_snapshot, list_concat, list_slice, list_truncate, list_reverse, list_sort, list_new, list_append, list_bounds_error, return_temporaries: Default::default(),
+        list_snapshot, list_concat, list_slice, list_range, list_truncate, list_reverse, list_sort, list_new, list_append, list_bounds_error, return_temporaries: Default::default(),
         map_new, map_set, map_find, map_remove_at, map_require_int, map_snapshot,
         string_concat: concat_id,
         grounded_string_concat,
@@ -1220,6 +1224,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         string_split,
         list_join_strings,
         string_parse_int: string_parse_int_id,
+        string_parse_float: string_parse_float_id,
         text_methods,
         decimal_operations,
         time_operations,
