@@ -495,6 +495,26 @@ pub fn requires_grounded_string_concat(
         && [left, right].iter().any(|ty| matches!(ty, Type::Grounded(inner) if **inner == Type::String))
 }
 
+/// Whether native code runs `ok_or` on this receiver, answering `answer`:
+/// a plain `Option` native code holds, and a `Result` whose payload and
+/// error are values native code holds. It is `unwrap_or`'s choice with the
+/// answer wrapped, so it is lowered there.
+pub fn native_ok_or(receiver: &corvid_types::Type, answer: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::Type;
+    is_native_option_type_for(receiver, question)
+        && matches!(answer, Type::Result(ok, err) if is_native_value_type_for(ok, question) && is_native_value_type_for(err, question))
+}
+
+/// Whether native code runs `is_some` or `is_none` on this receiver: a
+/// plain `Option` native code holds. Null is `None` in every native
+/// layout of an `Option`, so each is a test of the pointer.
+pub fn native_option_question(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::{BuiltinMethodKind, Type};
+    matches!(kind, BuiltinMethodKind::OptionIsSome | BuiltinMethodKind::OptionIsNone)
+        && matches!(receiver, Type::Option(_))
+        && is_native_option_type_for(receiver, question)
+}
+
 /// The item type of a stream native code runs: a prompt's answer as it
 /// arrives, as text (`Stream<String>`, native streamed prompts NS-2) or
 /// as typed items (`Stream<Review>`, NS-4). A stream of partial

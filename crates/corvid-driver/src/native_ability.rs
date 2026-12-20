@@ -872,9 +872,16 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
-            if corvid_codegen_cl::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Program) && args.len() == 1 => {
+            if args.len() == 1
+                && (corvid_codegen_cl::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Program)
+                    || (*kind == corvid_types::BuiltinMethodKind::OptionOkOr
+                        && corvid_codegen_cl::native_ok_or(&receiver.ty, &expr.ty, NativeTypeQuestion::Program))) => {
             scan_expr(receiver, current_return_ty, context)?;
             scan_expr(&args[0], current_return_ty, context)
+        }
+        IrExprKind::BuiltinMethod { kind, receiver, .. }
+            if corvid_codegen_cl::native_option_question(*kind, &receiver.ty, NativeTypeQuestion::Program) => {
+            scan_expr(receiver, current_return_ty, context)
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListContains, receiver, args }
             if args.len() == 1 && corvid_codegen_cl::lowering::supports_list_contains(&receiver.ty, &args[0].ty, context.types) => {
@@ -1259,14 +1266,14 @@ mod tests {
 
 agent main() -> Int:
     seen = {\"b\": 1, \"a\": 2}
-    empty = seen.get(\"c\").is_none()
+    found = seen.get(\"c\").ok_or(\"missing\").map_err(e -> e.length())
     return count(seen)
 ";
-        let ir = crate::compile_to_ir(source).expect("a program that asks an option `is_none`");
-        let refusal = native_refusal(&ir, false).expect_err("`is_none` is not native yet");
+        let ir = crate::compile_to_ir(source).expect("a program that calls `map_err`");
+        let refusal = native_refusal(&ir, false).expect_err("`map_err` is not native yet");
         assert_eq!(refusal.agent.as_deref(), Some("main"));
         let described = refusal.describe(&ir, source);
-        assert!(described.contains("`is_none` on `Option<Int>`"), "{described}");
+        assert!(described.contains("`map_err` on `Result<Int, String>`"), "{described}");
         assert!(described.ends_with("(in `main`, line 6)"), "{described}");
         // The reason alone is unchanged for callers that match on it.
         assert_eq!(native_ability(&ir).expect_err("not native"), refusal.reason);
@@ -1485,11 +1492,11 @@ agent listed(result: Result<List<String>, String>) -> List<String>:
 type Note:
     text: String
 
-agent kept(note: Note) -> Bool:
-    return Some(note).is_some()
+agent kept(found: Result<Note, String>) -> Bool:
+    return found.map_err(e -> e.length()).is_ok()
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("asking an option of a record `is_some`").to_string();
-        assert_eq!(refused, "program calls `is_some` on `Option<Note>`, which native code does not run yet");
+        let refused = native_ability(&ir).expect_err("`map_err` on a result of a record").to_string();
+        assert_eq!(refused, "program calls `map_err` on `Result<Note, String>`, which native code does not run yet");
     }
 
     #[test]
@@ -1499,10 +1506,10 @@ tool fetch() -> String
 agent main() -> Int:
     value = fetch()
     seen = {value: 1, "other": 2}
-    if seen.get("other").is_none():
+    if seen.get("other").ok_or("missing").map_err(e -> e.length()).is_err():
         return 0
     return seen.length()
-"#).expect("valid program using a tool and an option's is_none");
+"#).expect("valid program using a tool and `map_err`");
         assert!(matches!(native_ability(&ir), Err(NotNativeReason::ToolCall { .. })));
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
     }

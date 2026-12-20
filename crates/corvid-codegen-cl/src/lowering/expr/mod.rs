@@ -437,8 +437,25 @@ pub(super) fn lower_expr(
             }
             Ok(map)
         }
-        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Lowering) && args.len() == 1 => {
+        IrExprKind::BuiltinMethod { kind, receiver, args }
+            if args.len() == 1
+                && (crate::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Lowering)
+                    || (*kind == corvid_types::BuiltinMethodKind::OptionOkOr
+                        && crate::native_ok_or(&receiver.ty, &expr.ty, NativeTypeQuestion::Lowering))) =>
+        {
             unwrap_or::lower_unwrap_or(builder, expr, receiver, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)
+        }
+        // `is_some` and `is_none`: null is `None` in every native layout.
+        IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_option_question(*kind, &receiver.ty, NativeTypeQuestion::Lowering) => {
+            let (option, borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            let cond = if *kind == corvid_types::BuiltinMethodKind::OptionIsSome { IntCC::NotEqual } else { IntCC::Equal };
+            let answer = builder.ins().icmp_imm(cond, option, 0);
+            if !borrowed {
+                emit_release(builder, module, runtime, option);
+            }
+            Ok(answer)
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_scalar_to_string(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
