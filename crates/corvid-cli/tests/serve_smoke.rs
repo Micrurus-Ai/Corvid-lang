@@ -3537,6 +3537,34 @@ fn sigterm_drains_an_inflight_route_before_exiting() {
     }
 }
 
+/// A stop sent the moment the server says it is listening is heard: the
+/// server drains and exits cleanly, and is not ended by the signal. The
+/// handlers are registered before that line is printed. Several starts,
+/// because a handler registered too late is a race, not a certainty.
+#[cfg(unix)]
+#[test]
+fn a_stop_sent_as_soon_as_serve_listens_is_heard() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("main.cor");
+    std::fs::write(&src, "traces: none\n\nserver quiet:\n    route GET \"/ping\" -> json String:\n        return \"pong\"\n").unwrap();
+    for attempt in 0..8 {
+        let (mut guard, _port) = serve(
+            Command::new(corvid_bin()).arg("serve").arg(&src).arg("--listen")
+                .arg("127.0.0.1:0").current_dir(dir.path()),
+        );
+        assert!(Command::new("kill").args(["-TERM", &guard.0.id().to_string()]).status().unwrap().success());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let exit = loop {
+            if let Some(exit) = guard.0.try_wait().unwrap() {
+                break exit;
+            }
+            assert!(Instant::now() < deadline, "server failed to exit after a stop (start {attempt})");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(exit.success(), "start {attempt}: the stop ended the server instead of being heard: {exit}");
+    }
+}
+
 #[test]
 fn access_log_reports_templates_and_status_while_a_route_uses_a_secret() {
     let dir = tempfile::tempdir().unwrap();
