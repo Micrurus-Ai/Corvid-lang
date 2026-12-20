@@ -74,7 +74,7 @@ mod regex_match_record;
 mod model_outputs_record;
 mod text_chunk_record;
 mod scalar_compound;
-pub use scalar_compound::native_scalar_compound;
+pub use scalar_compound::{native_field_compound, native_scalar_compound};
 mod map_support;
 mod native_tables;
 pub use map_support::{grounded_map_read, native_map_refusal, native_string_map, native_string_map_lookup};
@@ -243,7 +243,9 @@ fn compile_object(
     conflict_record::represent_conflicts_as_sum_types(&mut ir);
     route_parameter_record::represent_route_parameters_as_records(&mut ir);
     // `total += price` on a `Decimal` or time local becomes the rebinding
-    // `total = total + price`, which ownership and lowering already handle.
+    // `total = total + price`, and `bill.amount += price` on such a field
+    // becomes `bill.amount = bill.amount + price`; ownership and lowering
+    // already handle both.
     scalar_compound::rewrite_scalar_compound_assignments(&mut ir);
     let (ir_analyzed, _summaries) = ownership::analyze(ir);
 

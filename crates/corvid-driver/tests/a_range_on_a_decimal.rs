@@ -93,12 +93,6 @@ async fn run(body: &str, text: &str) -> Result<String, String> {
     both_engines(&program(body, text)).await
 }
 
-/// Runs `body` on the interpreter alone, for what native code refuses by
-/// name for every type.
-async fn run_interpreted(body: &str, text: &str) -> Result<String, String> {
-    interpreted(&program(body, text)).await
-}
-
 /// `sentence` is in both engines' words for a stop.
 #[track_caller]
 fn stopped_with(stop: &str, sentence: &str) {
@@ -136,11 +130,7 @@ async fn whole_bounds_on_a_decimal_are_compared_exactly_too() {
 }
 
 /// A record update, a field assignment and arithmetic that carries a
-/// field out of its range are refused as a new record is. The update and
-/// the assignment run on both engines. Native code does not run a
-/// compound assignment to a field (`invoice.amount += x`) yet, for any
-/// type, and refuses such a program by name; that one runs on the
-/// interpreter until it does.
+/// field out of its range are refused as a new record is, on both engines.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_record_update_and_a_field_assignment_are_checked_too() {
     let update = "agent main(text: String) -> String:\n    base = Invoice(\"ana\", 10, 0)\n    changed = Invoice { amount: amount_of(text), ..base }\n    return changed.amount.to_string()\n";
@@ -154,13 +144,9 @@ async fn a_record_update_and_a_field_assignment_are_checked_too() {
     stopped_with(&stopped, "`Invoice.amount` must be between(0.01, 100000), but this value is 0.009");
 
     let grown = "agent main(text: String) -> String:\n    invoice = Invoice(\"ana\", 99999.99, 0)\n    invoice.amount += amount_of(text)\n    return invoice.amount.to_string()\n";
-    assert_eq!(run_interpreted(grown, "0.01").await, Ok("100000.00".into()));
-    let stopped = run_interpreted(grown, "0.02").await.unwrap_err();
-    assert!(stopped.contains("`Invoice.amount` must be between(0.01, 100000), but this value is 100000.01"), "{stopped}");
-
-    let ir = compile_to_ir(&program(grown, "0.01")).expect("compiles");
-    let refused = native_ability(&ir).expect_err("native code refuses a compound assignment to a field by name");
-    assert!(refused.to_string().contains("place assignment"), "{refused}");
+    assert_eq!(run(grown, "0.01").await, Ok("100000.00".into()));
+    let stopped = run(grown, "0.02").await.unwrap_err();
+    stopped_with(&stopped, "`Invoice.amount` must be between(0.01, 100000), but this value is 100000.01");
 }
 
 /// A call with a ruled parameter is stopped before the callee runs.

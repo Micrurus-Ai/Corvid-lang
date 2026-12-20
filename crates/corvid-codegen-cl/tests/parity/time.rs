@@ -379,6 +379,30 @@ agent main() -> String:
     assert_eq!(out, "PT2S 2026-07-11T08:30:01.500Z");
 }
 
+/// Compound assignment to a record's `Instant` and `Duration` fields
+/// compiles natively as the field assignment it means.
+#[test]
+fn compound_assignment_on_time_fields_matches_the_interpreter() {
+    let out = assert_parity_text(
+        r#"
+type Shift:
+    start: Instant
+    worked: Duration
+
+agent main() -> String:
+    start = Instant.from_epoch_milliseconds(1783758600000)
+    step: Duration = Instant.from_epoch_milliseconds(1783758600500) - start
+    shift = Shift(start, step)
+    for n in [1, 2]:
+        shift.worked += step
+    shift.start += shift.worked
+    shift.start -= step
+    return shift.worked.to_string() + " " + shift.start.to_string()
+"#,
+    );
+    assert_eq!(out, "PT1.5S 2026-07-11T08:30:01Z");
+}
+
 /// B06: the duration literal is exact on both tiers, combines with the
 /// duration arithmetic, and a computed duration multiplies one.
 #[test]

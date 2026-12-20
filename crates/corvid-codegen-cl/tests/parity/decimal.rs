@@ -303,3 +303,23 @@ fn decimal_literals_beyond_int_keep_every_digit() {
         "-123456789012345678901234567889"
     );
 }
+
+/// Compound assignment to a record's `Decimal` field, with a `Decimal` or
+/// an `Int` on the right, gives the interpreter's digits and holds the
+/// field's rule on the new value.
+#[test]
+fn compound_assignment_on_a_decimal_field_matches_the_interpreter() {
+    let out = assert_parity_text(
+        "type Bill:\n    amount: Decimal\n\nagent main() -> Decimal:\n    bill = Bill(10)\n    prices: List<Decimal> = [1.50, 2.25]\n    for price in prices:\n        bill.amount += price\n    bill.amount *= 2\n    bill.amount -= 0.05\n    return bill.amount\n",
+    );
+    assert_eq!(out, "27.45");
+}
+
+/// A field of a field is rewritten the same way.
+#[test]
+fn compound_assignment_on_a_nested_decimal_field_matches_the_interpreter() {
+    let out = assert_parity_text(
+        "type Bill:\n    amount: Decimal\n\ntype Order:\n    bill: Bill\n    note: String\n\nagent main() -> String:\n    order = Order(Bill(1.10), \"ana\")\n    order.bill.amount += 2.20\n    order.bill.amount *= 3\n    return order.note + \" \" + order.bill.amount.to_string()\n",
+    );
+    assert_eq!(out, "ana 9.90");
+}
