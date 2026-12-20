@@ -123,11 +123,13 @@ agent main() -> String:
     differ = counts != [b, a]
     tallies = Tally("x", a) == Tally("x", c)
     kept = Some(a) == Some(b)
+    middle = [a, b, c].slice(1, 3)
+    sliced = middle == [b, c]
     names = [grounded_echo("red"), grounded_echo("blue")]
     named = names.contains(grounded_echo("blue"))
-    return "named " + named.to_string() + " has " + has.to_string() + " missing " + missing.to_string() + " same " + same.to_string() + " differ " + differ.to_string() + " tallies " + tallies.to_string() + " kept " + kept.to_string()
+    return "sliced " + sliced.to_string() + " " + middle.length().to_string() + " named " + named.to_string() + " has " + has.to_string() + " missing " + missing.to_string() + " same " + same.to_string() + " differ " + differ.to_string() + " tallies " + tallies.to_string() + " kept " + kept.to_string()
 "#,
     );
-    assert_eq!(interpreted, "named true has true missing false same true differ true tallies true kept false");
+    assert_eq!(interpreted, "sliced true 2 named true has true missing false same true differ true tallies true kept false");
     assert_eq!(compiled, interpreted);
 }
