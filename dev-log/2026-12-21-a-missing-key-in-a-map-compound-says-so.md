@@ -16,7 +16,7 @@ It is not an outage (`try` does not catch it), and a call folded at compile time
 
 ## Runs where
 
-The interpreter. **Native code still says its own sentence.** Its half, in `ordered_map.c` and `outage.rs`, is added to this pull request by the session that owns native code, and the both-engines test that today holds only "both stop and both name the key" is tightened to the same words.
+The interpreter and native code, in one sentence written once: `corvid_runtime::missing_map_key::sentence`, which the interpreter's error and native code's stop both call. The native half is in the same pull request (`2026-12-21-a-missing-key-stops-native-code-in-the-interpreters-words.md`), with a test that holds both engines to the whole sentence for an `Int` key and a text key that contains a quote. On the way, the two identical copies in the interpreter of how text is shown in quotes became one function in the runtime, which a built program uses too.
 
 ## Tested
 
@@ -27,4 +27,4 @@ The interpreter. **Native code still says its own sentence.** Its half, in `orde
 
 - The test was written before the change but first run after it, so it was not seen failing. The old sentence is the one in the code that was replaced.
 - A second test, for assigning through a missing key, was written and removed: the checker refuses that program, so it could not reach the interpreter.
-- Native code.
+- The native half was run by its own session, not here. It reports that ten tests of the library catalog fail when run in parallel on its machine and pass one at a time, and did not check whether that is so without this change; the pull request's run is what says.
