@@ -199,6 +199,14 @@ fn an_input_the_types_refuse_is_a_400_naming_the_field() {
     let (status, reply) = post_json(&app, "/actions/rename", &json!({"card": "three", "title": "Ship"}), &[]);
     assert_eq!((status, reply["parameter"].as_str()), (400, Some("card")), "{reply}");
 
+    // A parameter left out is told it is required, as a record's field
+    // left out is: it is not read as `null` and called the wrong type.
+    let (status, reply) = post_json(&app, "/actions/rename", &json!({"card": 3}), &[]);
+    assert_eq!((status, reply["parameter"].as_str()), (400, Some("title")), "{reply}");
+    let entry = &reply["refused"][0];
+    assert_eq!((entry["path"].as_str(), entry["message"].as_str(), entry["found"].as_str(), entry["missing"].as_bool()), (Some("title"), Some("is required"), Some("nothing"), Some(true)), "{reply}");
+    assert!(!reply["detail"].as_str().unwrap().contains("null"), "{reply}");
+
     let (status, reply) = post_json(&app, "/actions/rename", &json!({"card": 3, "title": "Ship", "owner": "x"}), &[]);
     assert_eq!(status, 400, "an undeclared field is refused: {reply}");
 

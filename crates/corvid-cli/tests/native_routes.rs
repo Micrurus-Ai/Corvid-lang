@@ -1210,6 +1210,13 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
     let paths: Vec<&str> = every["refused"].as_array().expect("every refused parameter").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
     assert_eq!(paths, ["card", "title"], "{every}");
     assert_eq!((every["refused"][0]["in"].as_str(), every["refused"][1]["in"].as_str()), (Some("body"), Some("body")), "{every}");
+    // A parameter left out is told it is required, by the reader `corvid
+    // serve` reads it with, never read as `null` and called the wrong type.
+    let left_out = send_typed_as(&built_addr, "POST", "/actions/rename", JSON, r#"{"card":3}"#, &ana);
+    let left_out: serde_json::Value = serde_json::from_str(&left_out.body).expect("a JSON refusal");
+    let entry = &left_out["refused"][0];
+    assert_eq!(left_out["parameter"].as_str(), Some("title"), "{left_out}");
+    assert_eq!((entry["path"].as_str(), entry["message"].as_str(), entry["found"].as_str(), entry["missing"].as_bool()), (Some("title"), Some("is required"), Some("nothing"), Some(true)), "{left_out}");
 
     // The person's record: both servers answer the same feed, and each
     // call the built server ran reads as the one `corvid serve` ran.

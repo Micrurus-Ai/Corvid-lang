@@ -316,6 +316,26 @@ pub(crate) unsafe fn native_value_from_json_every_refusal(
     corvid_public_json::decode_every_refusal(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
+/// [`native_value_from_json_every_refusal`] of one of an action's several
+/// parameters, `given` being what the input's object holds under its
+/// name: a parameter left out is read by the reader `corvid serve` reads
+/// it with, so it is none for an `Option` and refused as required
+/// otherwise, never read as `null`.
+///
+/// # Safety
+/// As for [`native_value_from_json_every_refusal`].
+pub(crate) unsafe fn native_parameter_from_json_every_refusal(
+    given: Option<&J>,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> Result<i64, JsonDecodeError> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::decode_parameter_every_refusal(given, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+}
+
 /// The declared fields of the record the plan reads, with their rules, and
 /// the display name of the plan's type: what a refused request text names
 /// as the rule it broke, as `corvid serve` names it.
