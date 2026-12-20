@@ -8,9 +8,9 @@
 //! assigned, a call with a ruled parameter, a table row written or read
 //! back, and text read with `from_json`. A built run frees what it made.
 
-use corvid_driver::{compile_to_ir, compile_to_ir_with_config_at_path, native_ability, run_ir_with_runtime};
-use corvid_runtime::Runtime;
-use corvid_vm::Value;
+#[path = "support/both_engines.rs"]
+mod engines;
+use engines::{both_engines, built, interpreted, stopped_with};
 
 #[path = "support/table_engines.rs"]
 mod table_engines;
@@ -34,53 +34,6 @@ fn amount_of(text: String) -> Decimal:
         Err(why) -> -1
 ";
 
-/// `source` built as native code and run: its output, or what it stopped
-/// with. A run that finishes frees what it made.
-fn built(source: &str) -> Result<String, String> {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("main.cor");
-    std::fs::write(&path, source).expect("write the program");
-    let ir = compile_to_ir_with_config_at_path(source, &path, None).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
-    native_ability(&ir).unwrap_or_else(|refused| panic!("must be native: {refused}"));
-    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
-    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
-    let output = std::process::Command::new(built.output_path.expect("a binary")).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    if !output.status.success() {
-        return Err(stderr);
-    }
-    let count = |name: &str| -> i64 {
-        stderr.lines().find_map(|line| line.strip_prefix(&format!("{name}="))).unwrap_or_else(|| panic!("no {name} in {stderr}")).trim().parse().unwrap()
-    };
-    assert_eq!(count("ALLOCS"), count("RELEASES"), "a built run frees what it made: {stderr}");
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-/// What `main` of `source` answers on the interpreter, or the error it
-/// stopped with.
-async fn interpreted(source: &str) -> Result<String, String> {
-    let ir = compile_to_ir(source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
-    match run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await {
-        Ok(Value::String(answer)) => Ok(answer.to_string()),
-        Ok(other) => panic!("expected text, got {other:?}"),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// `source` on both engines: the same answer from each, or a stop on each.
-/// A stop answers the interpreter's error and the binary's error stream
-/// together, so a sentence a test looks for must be in both.
-async fn both_engines(source: &str) -> Result<String, String> {
-    match (interpreted(source).await, built(source)) {
-        (Ok(interpreted), Ok(built)) => {
-            assert_eq!(built, interpreted, "the built binary answers as the interpreter does");
-            Ok(interpreted)
-        }
-        (Err(interpreted), Err(built)) => Err(format!("{interpreted}\n--- built ---\n{built}")),
-        (interpreted, built) => panic!("the engines disagree: interpreter {interpreted:?}, built {built:?}"),
-    }
-}
-
 /// `body`, whose `main` takes the amount as text, as a whole program whose
 /// `main` hands it `text`.
 fn program(body: &str, text: &str) -> String {
@@ -91,14 +44,6 @@ fn program(body: &str, text: &str) -> String {
 /// Runs `body`, whose `main` takes the amount as text, on both engines.
 async fn run(body: &str, text: &str) -> Result<String, String> {
     both_engines(&program(body, text)).await
-}
-
-/// `sentence` is in both engines' words for a stop.
-#[track_caller]
-fn stopped_with(stop: &str, sentence: &str) {
-    let (interpreted, built) = stop.split_once("\n--- built ---\n").expect("a stop from both engines");
-    assert!(interpreted.contains(sentence), "the interpreter: {interpreted}\nexpected: {sentence}");
-    assert!(built.contains(&format!("corvid: runtime error: {sentence}")) || built.contains(sentence), "the built binary: {built}\nexpected: {sentence}");
 }
 
 /// Each bound passes with its scale kept, and one step past each is
