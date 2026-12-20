@@ -1,0 +1,78 @@
+# An amount the page cannot show
+
+Readiness item 227, from a tester of 0.2.6, with item 220's "no built-in rule holds a `Decimal` to a range".
+
+## What happened
+
+An invoice tracker took an amount of `1.005` through its form and stored it. From then on the page that lists invoices answered `500` to everyone, because it calls `amount.format_currency("USD", "en-US")`, and formatting never rounds: an amount with more digits than the currency shows traps. That is documented. Nothing warned before it happened, and one person's value took the page down for all of them.
+
+Two things were missing. The program had no way to say "an amount has at most two places" at the door, short of a calc of its own. And the compiler, which can see a `Decimal` of unknown precision reach `format_currency`, said nothing.
+
+## The design
+
+### 1. Two built-in rules for a `Decimal`
+
+```corvid
+type NewInvoice:
+    customer: String where len_between(1, 80)
+    amount: Decimal where between(0.01, 100000) and at_most_places(2)
+```
+
+- `between(low, high)` holds a `Decimal` to a range, as it holds an `Int`. The bounds are decimal literals, compared exactly.
+- `at_most_places(n)` refuses a value with more than `n` digits after the point. `12.5` passes `at_most_places(2)`; `1.005` does not. Trailing zeros count as written: `1.500` has three places, because a `Decimal` keeps its scale and prints it.
+
+They join with `and`, in either order, as a length and `not_blank` do.
+
+A built-in rule, so it is checked everywhere a rule is, from the one declaration:
+
+- **Interface.** The form's field carries a `pattern` that allows at most `n` digits after the point, so the browser stops `1.005` before it is sent, and the refused form says "Amount must have at most 2 decimal places."
+- **Backend.** A JSON body, a query value, a form and a table column are all refused the same value in the same words. A table column with the rule cannot hold `1.005`, whoever writes it.
+- **AI.** An assistant's tool schema carries the same pattern and bounds, so a model's call with `1.005` is refused with the rule's sentence, which it can read and correct.
+
+### 2. The compiler follows how many places an amount can have
+
+For every `Decimal` expression the checker keeps one fact: the most places it can have, or "not known".
+
+| Expression | Places |
+| --- | --- |
+| A literal `19.90` | as written: 2 |
+| A field or parameter with `at_most_places(n)` | `n` |
+| `x.round_half_even(n)` and the other rounding methods | `n` |
+| `a + b`, `a - b` | the larger of the two |
+| `a * b` | the two added |
+| Anything else: a field with no rule, a column with no rule, text parsed at run time | not known |
+
+Where a `Decimal` reaches `format_currency` with a currency the compiler can read:
+
+- **Known to fit** (at most the currency's minor digits): nothing is said.
+- **Known not to fit** (`price * 1.0825` with two and four places into `"USD"`): a compile error. It would trap on every call. The message shows the fix: `.round_half_even(2)`, or `currency.minor_digits()` for a currency chosen at run time.
+- **Not known**: a warning at the call, naming the value that is not bounded and both fixes: round here, or put `at_most_places` on the field it came from. A warning and not an error, because a program that stores only what it rounded is correct and the compiler cannot always see that.
+
+A currency chosen at run time has minor digits the compiler cannot read. There the warning is given unless the amount was rounded to `currency.minor_digits()` of that same value.
+
+### What does not change
+
+`format_currency` still never rounds and still traps on an amount it cannot show. Rounding money is a decision with a direction, and it belongs in the source.
+
+## Alternatives
+
+- **Show the extra digits** (`$1.005`). No trap and nothing rounded, so the page stays up. But a receipt that shows a tenth of a cent is a wrong document that looks right, and the stored value is still wrong for every sum and export after it. The value should not have been accepted; this would hide that it was.
+- **`format_currency` returns a `Result`.** Every caller then handles a failure that correct programs never have, and every existing program stops compiling.
+- **Round on the way in, silently.** A form that turns `1.005` into `1.01` has changed what the person typed without telling them. Refused.
+- **A rule named `places(2)`.** Reads as "exactly two", and `12.5` typed into a form is a fine amount. `at_most_places` says what it checks.
+- **A money type** (`Money("USD")`) that carries its currency and places. It may be right later, for sums across currencies. It is a type with arithmetic and storage of its own; the two rules close this hole with what exists.
+
+## Stability
+
+Two new built-in rule forms; no existing program changes meaning. A program that formats an amount known not to fit stops compiling, and it trapped on every such call before. A new warning appears on programs that format an unbounded amount: listed in the release notes under what a correct program now hears.
+
+## Slices
+
+1. `between` on a `Decimal`: the rule, the checker, both engines, the form field's range, the schema, and the both-servers test. A value at each bound and one past each.
+2. `at_most_places(n)`, joined with `between` by `and`: the same places, with the pattern on the form field and in the schema. The both-engines test stores through a table column with the rule.
+3. The places fact in the checker; the compile error for an amount known not to fit; the warning for one not known. Tests for each row of the table above, and for a currency chosen at run time.
+4. The reference page on `Decimal`, the field-rules page and the forms chapter; the invoice example in `examples/` gains the rule, so the gallery shows it.
+
+## Out of scope
+
+Stopping one row's failure from failing a whole page. A page that formats a list fails as a whole today when one item traps; whether a list view should isolate an item's failure is a separate question about pages, filed as item 235 of the readiness list.
