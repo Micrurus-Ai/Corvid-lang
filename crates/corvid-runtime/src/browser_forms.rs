@@ -383,8 +383,11 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
 /// "Due date"). A rule declared on the field reaches the control where
 /// the browser's check is exactly the server's: text that must not be
 /// empty is `required` with its least length, a rule of the program's
-/// own that refuses empty text is `required`, and a number's range is
-/// its `min` and `max`. The server checks every value again.
+/// own that refuses empty text is `required`, and an `Int`'s range is
+/// its `min` and `max`. A `Decimal`'s range is not drawn: its control is
+/// exact text, which HTML's `min` and `max` do not apply to, so the
+/// browser checks the shape of what is typed and the server the range.
+/// The server checks every value again.
 fn control(
     html: &mut String,
     declared: &FormField<'_>,
@@ -415,6 +418,8 @@ fn control(
         Some(rule) if rule.refuses_empty_text() => (" required".to_string(), String::new()),
         _ => (String::new(), String::new()),
     };
+    // An `Int`'s range, for the number control an `Int` is drawn as. A
+    // range of decimals is another form of rule and is never read here.
     let number_rule = match rule {
         Some(corvid_ast::Refinement::Between { min, max }) => format!(" min=\"{min}\" max=\"{max}\""),
         _ => String::new(),

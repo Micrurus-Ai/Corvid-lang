@@ -342,6 +342,11 @@ type Ticket:
     subject: String where len_between(1, 80) and not_blank
     note: String where not_blank
     reason: String where not_blank and len_between(1, 200)
+
+type Invoice:
+    amount: Decimal where between(0.01, 100000)
+    change: Decimal where between(-0.50, 0.50)
+    offset: Int where between(-5, 5)
 "#,
     ),
     (
@@ -845,6 +850,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("type_field", "record_types_and_stores"),
     ("refinement", "refinements"),
     ("length", "refinements"),
+    ("range_bound", "refinements"),
     ("duration_literal", "duration_literals"),
     ("duration_unit", "duration_literals"),
     ("json_case_attr", "json_keys"),

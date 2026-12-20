@@ -88,6 +88,18 @@ pub unsafe extern "C" fn corvid_decimal_compare(left: CorvidString, right: Corvi
     a.cmp(&b) as i64
 }
 
+/// 1 when `value` is outside `between(min, max)`, by the rule the
+/// interpreter asks (`Refinement::admits_decimal`): compared exactly, the
+/// bounds as the program wrote them.
+///
+/// # Safety
+/// All three must be live native Decimal strings.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_decimal_outside(value: CorvidString, min: CorvidString, max: CorvidString) -> i64 {
+    let (value, min, max) = unsafe { (decimal_of(&value), decimal_of(&min), decimal_of(&max)) };
+    i64::from(!corvid_ast::Refinement::DecimalBetween { min, max }.admits_decimal(&value))
+}
+
 /// `n.to_decimal()`, and the exact widening of an `Int` operand.
 #[no_mangle]
 pub extern "C" fn corvid_decimal_from_int(value: i64) -> CorvidString {

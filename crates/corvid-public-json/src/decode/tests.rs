@@ -202,6 +202,35 @@ fn a_list_fields_length_refinement_is_checked() {
     assert!(result.is_ok(), "a list within its refinement decodes");
 }
 
+/// A `Decimal` arrives as text and is held to its range by its digits:
+/// each bound passes, one step past each is refused in words, with the
+/// rule as written and the value that was sent.
+#[test]
+fn a_decimal_fields_range_is_checked_exactly() {
+    let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+    let mut amount = field("amount", Type::Decimal);
+    amount.refinement = Some(Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000") });
+    for inside in ["0.01", "0.010", "19.90", "100000", "100000.00"] {
+        assert!(super::refinement_violation("amount", &amount, &json!(inside)).is_none(), "{inside} is inside the range");
+    }
+    for outside in ["0.009", "0", "-5", "100000.01"] {
+        let refused = super::refinement_violation("amount", &amount, &json!(outside)).unwrap_or_else(|| panic!("{outside} was decoded unchecked"));
+        assert_eq!(refused.expected, "a number between 0.01 and 100000");
+        assert_eq!(refused.found, format!("\"{outside}\""));
+        assert_eq!(refused.rule.as_deref(), Some("between(0.01, 100000)"));
+        assert_eq!(refused.value, Some(json!(outside)));
+    }
+    // Under `Tainted`, as an `Int`'s range is.
+    let mut tainted = amount.clone();
+    tainted.ty = Type::Tainted(Box::new(Type::Decimal));
+    assert!(super::refinement_violation("amount", &tainted, &json!("0.009")).is_some());
+    // A range held with whole bounds is the same range: never passed over.
+    let mut whole = field("amount", Type::Decimal);
+    whole.refinement = Some(Refinement::Between { min: 1, max: 5 });
+    assert!(super::refinement_violation("amount", &whole, &json!("5.01")).is_some());
+    assert!(super::refinement_violation("amount", &whole, &json!("5.00")).is_none());
+}
+
 /// A field refined by a calc cannot be checked here, where nothing can
 /// run the calc. Its value is refused whatever it is, saying so, and is
 /// never decoded unchecked (calc refinements, slice 1).

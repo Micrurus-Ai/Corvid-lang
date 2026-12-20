@@ -818,6 +818,12 @@ pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) 
         let length = list.len() as u64;
         return (!refinement.admits_length(length)).then(|| format!("a list of {length} items"));
     }
+    // A `Decimal` is compared exactly, and shown as the number it is in
+    // the program, `0.009`, as an `Int` is: the compiler's own message for
+    // a constant outside the range shows it so.
+    if let Value::Decimal(amount) = value {
+        return (!refinement.admits_decimal(amount)).then(|| amount.to_string());
+    }
     let admitted = match value {
         Value::Int(n) => refinement.admits_int(*n),
         Value::String(s) => refinement.admits_text(s),
@@ -952,6 +958,41 @@ mod tests {
             message == "field `age` on `Person` must be a number between 0 and 150, and 200 is not",
             "the violation must name field, refinement, and value (it feeds the repair loop): {message}"
         );
+    }
+
+    /// A `Decimal` field's range is held by the same one check, compared
+    /// by digits: each bound decodes, one step past each is refused in
+    /// the words a model can correct from.
+    #[test]
+    fn a_decimal_outside_its_range_is_refused_with_the_range_in_words() {
+        use corvid_ir::{IrField, IrType};
+        let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+        let ir_type = IrType {
+            id: corvid_resolve::DefId(1),
+            name: "Invoice".into(),
+            fields: vec![IrField {
+                name: "amount".into(),
+                ty: Type::Decimal,
+                refinement: Some(corvid_ast::Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000") }),
+                label: None,
+                json_key: None,
+                span: corvid_ast::Span::new(0, 0),
+            }],
+            variants: Vec::new(),
+            span: corvid_ast::Span::new(0, 0),
+        };
+        let mut types_by_id = std::collections::HashMap::new();
+        types_by_id.insert(ir_type.id, &ir_type);
+        let read = |amount: &str| json_to_value(serde_json::json!({ "amount": amount }), &Type::Struct(ir_type.id), &types_by_id).map(|_| ()).map_err(|e| e.to_string());
+        for inside in ["0.01", "100000", "100000.00"] {
+            assert_eq!(read(inside), Ok(()), "{inside}");
+        }
+        assert_eq!(read("0.009"), Err("field `amount` on `Invoice` must be a number between 0.01 and 100000, and 0.009 is not".into()));
+        assert_eq!(read("100000.01"), Err("field `amount` on `Invoice` must be a number between 0.01 and 100000, and 100000.01 is not".into()));
+        // In code, the value is shown as the number it is.
+        let rule = ir_type.fields[0].refinement.as_ref().unwrap();
+        assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("0.009"))).as_deref(), Some("0.009"));
+        assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("0.01"))), None);
     }
 
 

@@ -608,15 +608,23 @@ impl<'a> Parser<'a> {
             return Ok(Some(corvid_ast::Refinement::NotBlank { length: Some((min, max)) }));
         }
         self.expect(TokKind::LParen, "`(` after the refinement form")?;
-        let min = self.expect_refinement_int()?;
+        // `between` takes a whole number or a decimal at each bound; any
+        // other form here is not a rule, and is named below.
+        let between = form == "between";
+        let min = if between { self.expect_range_bound()? } else { RangeBound::Whole(self.expect_refinement_int()?) };
         self.expect(TokKind::Comma, "`,` between refinement bounds")?;
-        let max = self.expect_refinement_int()?;
+        let max = if between { self.expect_range_bound()? } else { RangeBound::Whole(self.expect_refinement_int()?) };
         self.expect(TokKind::RParen, "`)` after refinement bounds")?;
         if matches!(self.peek(), TokKind::KwAnd) {
             return Err(self.rules_that_cannot_be_joined(&format!("{form} and ..."), self.peek_span()));
         }
         match form.as_str() {
-            "between" => Ok(Some(corvid_ast::Refinement::Between { min, max })),
+            "between" => Ok(Some(match (min, max) {
+                (RangeBound::Whole(min), RangeBound::Whole(max)) => corvid_ast::Refinement::Between { min, max },
+                // A bound with a point makes it a range of decimals, and
+                // a whole bound beside it is a decimal too.
+                (min, max) => corvid_ast::Refinement::DecimalBetween { min: min.as_decimal(), max: max.as_decimal() },
+            })),
             other => Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
                     got: format!("refinement form `{other}`"),
@@ -659,6 +667,35 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A bound of `between`, with optional leading `-`: a whole number,
+    /// or a decimal read from its digits exactly, never through a float.
+    /// A number a `Decimal` cannot hold exactly (an exponent, too many
+    /// digits) is refused here with the reason.
+    fn expect_range_bound(&mut self) -> Result<RangeBound, ParseError> {
+        let TokKind::Float { text, .. } = self.peek_ahead(usize::from(matches!(self.peek(), TokKind::Minus))).clone() else {
+            return self.expect_refinement_int().map(RangeBound::Whole);
+        };
+        let negative = matches!(self.peek(), TokKind::Minus);
+        if negative {
+            self.bump();
+        }
+        let span = self.peek_span();
+        let written = if negative { format!("-{text}") } else { text };
+        match corvid_decimal::Decimal::parse(&written) {
+            Ok(bound) => {
+                self.bump();
+                Ok(RangeBound::Decimal(bound))
+            }
+            Err(problem) => Err(ParseError {
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: format!("the bound `{written}`, which is not an exact decimal: {problem}"),
+                    expected: "a bound written in digits, such as `0.01` or `100000`".into(),
+                },
+                span,
+            }),
+        }
+    }
+
     /// An integer bound, with optional leading `-`.
     fn expect_refinement_int(&mut self) -> Result<i64, ParseError> {
         let negative = if matches!(self.peek(), TokKind::Minus) {
@@ -679,6 +716,24 @@ impl<'a> Parser<'a> {
                 },
                 span: self.peek_span(),
             }),
+        }
+    }
+}
+
+/// One bound of `between(min, max)` as it is written.
+enum RangeBound {
+    /// `100`: a whole number.
+    Whole(i64),
+    /// `0.01`: a decimal, with its digits and scale as written.
+    Decimal(corvid_decimal::Decimal),
+}
+
+impl RangeBound {
+    /// The bound as a decimal: a whole number is one, exactly.
+    fn as_decimal(&self) -> corvid_decimal::Decimal {
+        match self {
+            Self::Whole(n) => corvid_decimal::Decimal::from_int(*n),
+            Self::Decimal(bound) => *bound,
         }
     }
 }

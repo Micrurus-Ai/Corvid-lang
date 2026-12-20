@@ -18,18 +18,33 @@ use corvid_resolve::{Binding, DeclKind};
 enum Constant<'e> {
     Int(i64),
     Text(&'e str),
+    /// A number written with a decimal point, read from its digits.
+    Decimal(corvid_decimal::Decimal),
 }
 
 /// The constant an expression is, when it is written in the program:
-/// `500`, `-3`, `20 + 40`, `"dune"`. An `Int` is evaluated by the one
-/// constant evaluator (`constant_int`).
+/// `500`, `-3`, `20 + 40`, `"dune"`, `0.009`, `-2.50`. An `Int` is
+/// evaluated by the one constant evaluator (`constant_int`).
 fn constant_value(expr: &Expr) -> Option<Constant<'_>> {
     match expr {
         Expr::Literal { value: corvid_ast::Literal::String(text), .. } => Some(Constant::Text(text)),
         _ => match super::constant_int::constant_int(expr) {
             super::constant_int::ConstantInt::Value(n) => Some(Constant::Int(n)),
-            _ => None,
+            _ => constant_decimal(expr).map(Constant::Decimal),
         },
+    }
+}
+
+/// The decimal a signed number literal with a point is, by its digits:
+/// `0.009`, `-2.50`. Arithmetic on decimals is checked when it runs.
+fn constant_decimal(expr: &Expr) -> Option<corvid_decimal::Decimal> {
+    match expr {
+        Expr::Literal { value: value @ corvid_ast::Literal::Float { .. }, .. } => {
+            corvid_decimal::Decimal::parse(&crate::builtin_methods::number_literal_text(value)?).ok()
+        }
+        Expr::UnOp { op: corvid_ast::UnaryOp::Pos, operand, .. } => constant_decimal(operand),
+        Expr::UnOp { op: corvid_ast::UnaryOp::Neg, operand, .. } => constant_decimal(operand).map(|value| value.negate()),
+        _ => None,
     }
 }
 
@@ -270,6 +285,7 @@ fn constant_outside(refinement: &corvid_ast::Refinement, value: &Expr) -> Option
     let (admitted, shown) = match constant_value(value)? {
         Constant::Int(n) => (refinement.admits_int(n), n.to_string()),
         Constant::Text(text) => (refinement.admits_text(text), format!("{text:?}")),
+        Constant::Decimal(value) => (refinement.admits_decimal(&value), value.to_string()),
     };
     (!admitted).then_some(shown)
 }

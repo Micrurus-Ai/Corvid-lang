@@ -3880,6 +3880,64 @@ type Person:
     assert_eq!(t.fields[2].refinement, None);
 }
 
+/// `between` with a decimal bound is a range of decimals, its bounds read
+/// from their digits; a whole bound beside a decimal one is a decimal
+/// too. Whole bounds alone stay the `Int` form, and the checker reads
+/// them as decimals where the field is a `Decimal`.
+#[test]
+fn parses_a_range_with_decimal_bounds_exactly() {
+    let src = "\
+type Invoice:
+    amount: Decimal where between(0.01, 100000)
+    change: Decimal where between(-0.50, 0.50)
+    whole: Decimal where between(0, 100)
+
+agent pay(amount: Decimal where between(0.30, 999.99)) -> Decimal:
+    return amount
+";
+    let file = parse_file_src(src);
+    let rules: Vec<String> = file
+        .decls
+        .iter()
+        .flat_map(|d| match d {
+            Decl::Type(t) => t.fields.iter().map(|f| f.refinement.clone()).collect::<Vec<_>>(),
+            Decl::Agent(a) => a.params.iter().map(|p| p.refinement.clone()).collect(),
+            _ => Vec::new(),
+        })
+        .map(|rule| format!("{:?}", rule.map(|rule| (matches!(rule, corvid_ast::Refinement::DecimalBetween { .. }), rule.describe()))))
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            "Some((true, \"between(0.01, 100000)\"))",
+            "Some((true, \"between(-0.50, 0.50)\"))",
+            "Some((false, \"between(0, 100)\"))",
+            "Some((true, \"between(0.30, 999.99)\"))",
+        ]
+    );
+    // 0.1 + 0.2 is not 0.3 in a float; the bound is the digits written.
+    let exact = parse_file_src("type T:\n    x: Decimal where between(0.1, 0.3)\n");
+    let Decl::Type(t) = &exact.decls[0] else { panic!("a type") };
+    let rule = t.fields[0].refinement.clone().unwrap();
+    assert!(rule.admits_decimal(&corvid_decimal::Decimal::parse("0.3").unwrap()));
+    assert!(!rule.admits_decimal(&corvid_decimal::Decimal::parse("0.30000000000000004").unwrap()));
+}
+
+/// A bound a `Decimal` cannot hold exactly is refused where it is
+/// written, and a length takes whole numbers only.
+#[test]
+fn a_bound_that_is_not_an_exact_decimal_is_refused() {
+    let refused = |src: &str| {
+        let tokens = lex(src).expect("lex");
+        let (_, errors) = parse_file(&tokens);
+        format!("{errors:?}")
+    };
+    let exponent = refused("type T:\n    x: Decimal where between(1e3, 2000.5)\n");
+    assert!(exponent.contains("the bound `1e3`, which is not an exact decimal") && exponent.contains("exponents are not accepted"), "{exponent}");
+    let length = refused("type T:\n    x: String where len_between(1.5, 80)\n");
+    assert!(length.contains("an integer refinement bound"), "{length}");
+}
+
 #[test]
 fn parses_timeout_only_and_combined_try_forms() {
     // Timeout-only: `try slow() timeout 2000`.

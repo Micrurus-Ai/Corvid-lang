@@ -735,8 +735,8 @@ impl<B: ValueBuilder> Decoder<'_, B> {
 }
 
 /// A refinement failure for a field whose JSON `raw` already decoded.
-/// Refinements constrain `Int` and `String` fields and the length of a
-/// `List` field (through `Tainted`), as the interpreter's own check does
+/// Refinements constrain `Int`, `Decimal` and `String` fields and the length
+/// of a `List` field (through `Tainted`), as the interpreter's own check does
 /// (`corvid_vm::conv::refinement_breach_of`). The finding is the value as
 /// JSON, so `"ab"` keeps its quotes, or a list by its length, which is what
 /// the refinement measures and which stays short however large the list.
@@ -777,6 +777,12 @@ pub fn refinement_violation_in(owner: &str, path: &str, field: &IrField, raw: &J
             n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| refused(expected(Measured::Number), raw.to_string()))
         }
         (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| refused(expected(Measured::Characters), raw.to_string())),
+        // A `Decimal` arrives as its text, and is compared by the digits
+        // of that text, never through a float. Text that is no decimal
+        // was refused before this, by the type.
+        (Type::Decimal, J::String(s)) => corvid_decimal::Decimal::parse(s)
+            .is_ok_and(|amount| !refinement.admits_decimal(&amount))
+            .then(|| refused(expected(Measured::Number), raw.to_string())),
         (Type::List(_), J::Array(items)) => {
             let length = items.len();
             let found = if length == 1 { "a list of 1 item".to_string() } else { format!("a list of {length} items") };

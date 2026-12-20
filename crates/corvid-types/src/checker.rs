@@ -1654,10 +1654,25 @@ fn is_weakable_type(ty: &Type) -> bool {
 /// one rule fields and parameters share. `what` names the slot.
 fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what: &str) -> Option<String> {
     match *refinement {
-        corvid_ast::Refinement::Between { .. } if type_name != "Int" => Some(format!(
-            "refinement `{}` requires an Int {what}, but the {what} is `{type_name}`",
+        // A range holds a number: an `Int`, or a `Decimal`, where whole
+        // bounds are decimals too (`Refinement::on_a_decimal`).
+        corvid_ast::Refinement::Between { .. } if type_name != "Int" && type_name != "Decimal" => Some(format!(
+            "refinement `{}` requires an Int {what} or a Decimal one, but the {what} is `{type_name}`",
             refinement.describe()
         )),
+        // A bound with a decimal point is no bound for an `Int`: say so,
+        // and never round it to one.
+        corvid_ast::Refinement::DecimalBetween { .. } if type_name == "Int" => Some(format!(
+            "refinement `{}` has a decimal bound, and the {what} is an `Int`: write whole bounds, or make the {what} a `Decimal`",
+            refinement.describe()
+        )),
+        corvid_ast::Refinement::DecimalBetween { .. } if type_name != "Decimal" => Some(format!(
+            "refinement `{}` requires a Decimal {what}, but the {what} is `{type_name}`",
+            refinement.describe()
+        )),
+        corvid_ast::Refinement::DecimalBetween { min, max } if min > max => {
+            Some(format!("refinement `{}` has min > max", refinement.describe()))
+        }
         corvid_ast::Refinement::LenBetween { .. } if type_name != "String" && type_name != "List" => Some(format!(
             "refinement `{}` requires a String or List {what}, but the {what} is `{type_name}`",
             refinement.describe()

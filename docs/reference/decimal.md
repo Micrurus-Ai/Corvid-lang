@@ -86,6 +86,24 @@ Rounding to more places pads with zeros, so `2.5` rounded with `round_half_even(
 
 All of these are pure. They run in `@deterministic` code and calcs, and replay never needs to record them.
 
+## Holding an amount to a range
+
+A field, a parameter or a table's column that is a `Decimal` can say which amounts it accepts, with `between`:
+
+```corvid
+type NewInvoice:
+    customer: String
+    amount: Decimal where between(0.01, 100000)
+```
+
+Both bounds are included, and each is written in digits, with or without a point. They are read exactly and the amount is compared with them exactly: `0.01` is accepted and `0.009` is refused, `100000.00` is accepted and `100000.01` is refused. The rule holds wherever the amount comes from: built in your code, a form, a query, a JSON body, an action's input, a model's answer, `from_json` and a row read from a table. A number written in the source that is outside the range is a compile error. A refused amount is answered in words, "a number between 0.01 and 100000", with each bound as you wrote it.
+
+A form's field for a `Decimal` is a text field, so the browser checks only that what is typed has the shape of a decimal number; the server checks the range.
+
+A range says nothing about how many digits follow the point: `0.015` is inside `between(0.01, 100000)`, and `format_currency` still traps on it for a currency with two places. Round an amount before formatting it, as described below.
+
+**Where it runs.** On the interpreter (`corvid run`, `corvid serve`, `corvid test`) and in a native build (`corvid build`, and a built server), with the same answers and the same sentences. [Rules a field can carry](field-rules.md) lists every rule.
+
 ## Formatting money
 
 `amount.format_currency(currency, locale)` writes an amount the way a locale writes money, from Unicode CLDR data compiled into Corvid:

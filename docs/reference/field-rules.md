@@ -29,12 +29,13 @@ calc web_address(s: String) -> Bool:
 type NewItem:
     name: String where len_between(1, 80) and not_blank
     copies: Int where between(1, 99)
+    price: Decimal where between(0.01, 100000)
     tags: List<String> where len_between(0, 5)
     note: String where not_blank
     link: String where web_address else "Start the link with https://"
 
-agent item(name: String, copies: Int, tags: List<String>, note: String, link: String) -> NewItem:
-    return NewItem(name, copies, tags, note, link)
+agent item(name: String, copies: Int, price: Decimal, tags: List<String>, note: String, link: String) -> NewItem:
+    return NewItem(name, copies, price, tags, note, link)
 ```
 
 ## The rules
@@ -42,6 +43,7 @@ agent item(name: String, copies: Int, tags: List<String>, note: String, link: St
 | Rule | Goes on | Accepts |
 | --- | --- | --- |
 | `between(min, max)` | `Int` | a number from `min` to `max`, both included |
+| `between(min, max)` | `Decimal` | an amount from `min` to `max`, both included, compared exactly; each bound is written in digits, with or without a point |
 | `len_between(min, max)` | `String` | text of `min` to `max` characters, both included; a space is a character |
 | `len_between(min, max)` | `List` | a list of `min` to `max` items, both included |
 | `not_blank` | `String` | text with at least one character that is not white space |
@@ -51,6 +53,23 @@ agent item(name: String, copies: Int, tags: List<String>, note: String, link: St
 A rule on a field of the wrong type is a compile error: `between` on a
 `Float`, for example, is refused and the message names the types each
 rule goes on.
+
+### A range on a `Decimal`
+
+```corvid-fragment
+    price: Decimal where between(0.01, 100000)
+```
+
+The bounds are read from their digits and the value is compared with
+them exactly, never through a `Float`: `0.01` is accepted and `0.009` is
+not; `100000.00` is the number `100000` and is accepted, and `100000.01`
+is not. A whole bound is a decimal too, so `between(0, 50)` on a
+`Decimal` accepts `50.00` and refuses `50.01`. A refusal shows each
+bound as you wrote it: "must be a number between 0.01 and 100000". A
+bound with a decimal point on an `Int` is a compile error, and so is a
+bound a `Decimal` cannot hold exactly, such as `1e3`. A range does not
+limit how many digits follow the point: `0.015` is inside
+`between(0.01, 100000)`.
 
 ## A rule of your own
 
@@ -96,10 +115,12 @@ A rule holds for every value of the field, wherever the value comes
 from: built in your code, a JSON body, a form, a query string, an
 action's input, a model's answer and an assistant's call. A constant in
 the source that breaks a rule is a compile error. A form generated for
-the type carries a number's range, a text's smallest length and
+the type carries an `Int`'s range, a text's smallest length and
 `not_blank` to the browser, which checks before sending; the server
-checks either way. A text's greatest length is checked by the server
-only. In a box of several lines, which a text that allows more than 100
+checks either way. A `Decimal` is typed into a text field, so that what
+is typed is never rewritten; the browser checks that it has the shape of
+a decimal number, and the server checks its range. A text's greatest
+length is checked by the server only. In a box of several lines, which a text that allows more than 100
 characters gets, the browser refuses empty text for `not_blank` and the
 server refuses text that is only white space. A rule of your own that
 refuses empty text makes its field required in the browser; the rest of
@@ -116,10 +137,24 @@ field's `shown as`, or the label made from its name. A form a person
 posted comes back with each of those messages beside its field. The
 [backend guide](../guides/backend.md) shows the whole answer.
 
+A published schema (OpenAPI, and the input schema an assistant reads)
+carries an `Int`'s range as `minimum` and `maximum`. A `Decimal` travels
+as a string, which those two do not apply to, so its range is published
+as each bound's exact text, under `x-corvid-minimum` and
+`x-corvid-maximum`, and in the field's description in words ("a number
+between 0.01 and 100000"). The server checks the range.
+
 ## What is not built yet
 
-- A native build (`corvid build`) checks `between`, `len_between` and
-  `not_blank`, with the same sentence as `corvid run`. It runs a calc
+- A rule written on an action's own parameter
+  (`action tip(amount: Int where between(1, 20))`) stops a request that
+  breaks it before the action runs, but `corvid serve` answers that
+  request `500` today, and not `400` with the `refused` list. A rule on
+  a field of the record an action takes is answered `400`, as described
+  above, so put the rule there for now.
+
+- A native build (`corvid build`) checks `between` (on an `Int` and a
+  `Decimal`), `len_between` and `not_blank`, with the same sentence as `corvid run`. It runs a calc
   of your own where a value is built or a field assigned, and a built
   server (`corvid build --target=server`) runs it on a route's query,
   form and body and on an action's input, with the same sentence and

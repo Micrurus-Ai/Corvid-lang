@@ -9002,6 +9002,93 @@ fn variant_payload_fields_take_refinements() {
     assert!(wrong.iter().any(|m| m.contains("requires an Int field")), "{wrong:?}");
 }
 
+/// `between` holds a `Decimal` to a range as it holds an `Int`: on a
+/// record's field, a parameter and a table's column, with decimal bounds
+/// or whole ones, and through an alias.
+#[test]
+fn a_range_is_accepted_on_a_decimal_field_parameter_and_column() {
+    let errors = |src: &str| -> Vec<String> { check(src).errors.iter().map(|e| e.kind.message()).collect() };
+    let accepted = "\
+type Money = Decimal
+
+type Invoice:
+    amount: Decimal where between(0.01, 100000)
+    tip: Decimal where between(0, 50)
+    change: Money where between(-0.50, 0.50)
+
+database books:
+    engine: sqlite
+    location: \"x\"
+
+table Payment:
+    key id: Int
+    amount: Decimal where between(0.01, 100000)
+
+agent charge(amount: Decimal where between(0.30, 999.99)) -> Decimal:
+    return amount
+
+agent main() -> Decimal:
+    return charge(Invoice(0.01, 50, 0.50).amount)
+";
+    assert_eq!(errors(accepted), Vec::<String>::new());
+}
+
+/// A range whose low bound is above its high one, a decimal bound on an
+/// `Int`, and a range on a type that is no number each say what is wrong.
+#[test]
+fn a_decimal_range_that_cannot_hold_says_what_is_wrong() {
+    let errors = |src: &str| -> Vec<String> { check(src).errors.iter().map(|e| e.kind.message()).collect() };
+    let backwards = errors("type T:\n    amount: Decimal where between(5.00, 1)\n");
+    assert!(backwards.iter().any(|m| m.contains("refinement `between(5.00, 1)` has min > max")), "{backwards:?}");
+    let whole_backwards = errors("type T:\n    amount: Decimal where between(5, 1)\n");
+    assert!(whole_backwards.iter().any(|m| m.contains("refinement `between(5, 1)` has min > max")), "{whole_backwards:?}");
+    let param = errors("agent pay(amount: Decimal where between(5.5, 1.5)) -> Decimal:\n    return amount\n");
+    assert!(param.iter().any(|m| m.contains("refinement `between(5.5, 1.5)` has min > max")), "{param:?}");
+
+    let on_int = errors("type T:\n    copies: Int where between(0.5, 2)\n");
+    assert!(
+        on_int.iter().any(|m| m.contains("refinement `between(0.5, 2)` has a decimal bound, and the field is an `Int`: write whole bounds, or make the field a `Decimal`")),
+        "{on_int:?}"
+    );
+    let on_text = errors("type T:\n    name: String where between(0.5, 2)\n");
+    assert!(on_text.iter().any(|m| m.contains("refinement `between(0.5, 2)` requires a Decimal field, but the field is `String`")), "{on_text:?}");
+    let on_float = errors("type T:\n    ratio: Float where between(0, 1)\n");
+    assert!(
+        on_float.iter().any(|m| m.contains("refinement `between(0, 1)` requires an Int field or a Decimal one, but the field is `Float`")),
+        "{on_float:?}"
+    );
+    let length = errors("type T:\n    amount: Decimal where len_between(1, 5)\n");
+    assert!(length.iter().any(|m| m.contains("requires a String or List field, but the field is `Decimal`")), "{length:?}");
+}
+
+/// A number written in the program that is outside a `Decimal`'s range is
+/// a compile error where it is given: to a record, by position or by
+/// name, and to a parameter. It is compared by its digits, so the bound
+/// itself is inside and one step past it is not.
+#[test]
+fn a_decimal_constant_outside_its_range_is_a_compile_error() {
+    let errors = |body: &str| -> Vec<String> {
+        let src = format!(
+            "type Invoice:\n    amount: Decimal where between(0.01, 100000)\n    tip: Decimal where between(0, 50)\n\nagent charge(amount: Decimal where between(0.30, 999.99)) -> Decimal:\n    return amount\n\n{body}"
+        );
+        check(&src).errors.iter().map(|e| e.kind.message()).collect()
+    };
+    let inside = errors("agent main() -> Decimal:\n    a = Invoice(0.01, 0)\n    b = Invoice(100000.00, 50)\n    c = Invoice { amount: 100000, tip: 50.0 }\n    return charge(0.30) + charge(999.99) + a.amount + b.amount + c.amount\n");
+    assert_eq!(inside, Vec::<String>::new());
+    for (body, said) in [
+        ("agent main() -> Decimal:\n    return Invoice(0.009, 1).amount\n", "`Invoice.amount` must be between(0.01, 100000), but this value is 0.009"),
+        ("agent main() -> Decimal:\n    return Invoice(100000.01, 1).amount\n", "`Invoice.amount` must be between(0.01, 100000), but this value is 100000.01"),
+        ("agent main() -> Decimal:\n    return Invoice(100001, 1).amount\n", "`Invoice.amount` must be between(0.01, 100000), but this value is 100001"),
+        ("agent main() -> Decimal:\n    return Invoice { amount: 5, tip: -0.01 }.tip\n", "`Invoice.tip` must be between(0, 50), but this value is -0.01"),
+        ("agent main() -> Decimal:\n    return Invoice { amount: 5, tip: 51 }.tip\n", "`Invoice.tip` must be between(0, 50), but this value is 51"),
+    ] {
+        let found = errors(body);
+        assert!(found.iter().any(|m| m == said), "{body}: {found:?}");
+    }
+    let argument = errors("agent main() -> Decimal:\n    return charge(0.29)\n");
+    assert!(argument.iter().any(|m| m.contains("0.29") && m.contains("between(0.30, 999.99)")), "{argument:?}");
+}
+
 /// B06: a duration literal is a `Duration`; a calendar unit and a
 /// fraction of a nanosecond are compile errors with the reason.
 #[test]

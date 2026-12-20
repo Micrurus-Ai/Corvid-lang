@@ -371,6 +371,65 @@ mod refinement_words_tests {
         assert_eq!(words(Refinement::Between { min: 1, max: 2 }, Measured::Items), None);
         assert_eq!(words(Refinement::LenBetween { min: 1, max: 2 }, Measured::Number), None);
     }
+
+    fn decimal(text: &str) -> corvid_decimal::Decimal {
+        corvid_decimal::Decimal::parse(text).unwrap()
+    }
+
+    fn amount_range() -> Refinement {
+        Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00") }
+    }
+
+    /// A range on a `Decimal` is said as an `Int`'s is, with each bound
+    /// as it was written.
+    #[test]
+    fn a_decimal_range_is_worded_and_spelled_with_its_bounds_as_written() {
+        assert_eq!(amount_range().in_words(Measured::Number).as_deref(), Some("a number between 0.01 and 100000.00"));
+        assert_eq!(amount_range().describe(), "between(0.01, 100000.00)");
+        let one = Refinement::DecimalBetween { min: decimal("2.50"), max: decimal("2.5") };
+        assert_eq!(one.in_words(Measured::Number).as_deref(), Some("the number 2.50"));
+        assert_eq!(amount_range().in_words(Measured::Characters), None);
+        assert_eq!(amount_range().in_words(Measured::Items), None);
+    }
+
+    /// Compared exactly, at each bound and one step past it.
+    #[test]
+    fn a_decimal_range_admits_its_bounds_and_nothing_past_them() {
+        let range = amount_range();
+        for inside in ["0.01", "0.010", "1", "99999.99", "100000", "100000.00"] {
+            assert!(range.admits_decimal(&decimal(inside)), "{inside}");
+        }
+        for outside in ["0.009", "0", "-0.01", "100000.01", "100000.000000001"] {
+            assert!(!range.admits_decimal(&decimal(outside)), "{outside}");
+        }
+        // A step no float can tell from the bound.
+        let fine = Refinement::DecimalBetween { min: decimal("0.1"), max: decimal("0.3") };
+        assert!(fine.admits_decimal(&decimal("0.3")) && !fine.admits_decimal(&decimal("0.30000000000000004")));
+    }
+
+    /// Whole bounds on a `Decimal` are the same range of decimals, and
+    /// neither form passes a number of the other kind unchecked.
+    #[test]
+    fn a_range_is_never_passed_for_being_held_in_the_other_form() {
+        let whole = Refinement::Between { min: 0, max: 100 };
+        assert_eq!(whole.on_a_decimal(), Refinement::DecimalBetween { min: decimal("0"), max: decimal("100") });
+        assert_eq!(whole.on_a_decimal().describe(), "between(0, 100)");
+        assert!(whole.admits_decimal(&decimal("100.00")) && !whole.admits_decimal(&decimal("100.01")));
+        assert!(amount_range().admits_int(1) && !amount_range().admits_int(0) && !amount_range().admits_int(100001));
+        // Only an `Int`'s range is a range of `Int`s.
+        assert_eq!(amount_range().int_bounds(), None);
+        assert_eq!(whole.decimal_bounds(), None);
+        assert_eq!(amount_range().on_a_decimal(), amount_range());
+    }
+
+    /// The bounds keep their scale where the rule is written out.
+    #[test]
+    fn a_decimal_range_keeps_its_scale_through_json() {
+        let json = serde_json::to_string(&amount_range()).unwrap();
+        assert!(json.contains(r#""min":"0.01""#) && json.contains(r#""max":"100000.00""#), "{json}");
+        let back: Refinement = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.describe(), "between(0.01, 100000.00)");
+    }
 }
 
 #[cfg(test)]
@@ -446,6 +505,24 @@ pub struct ApprovalSpec {
 pub enum Refinement {
     /// `where between(min, max)` — inclusive Int range.
     Between { min: i64, max: i64 },
+    /// `where between(0.01, 100000)`: an inclusive `Decimal` range, its
+    /// bounds exact and kept as written, scale included
+    /// (`docs/proposals/an-amount-the-page-cannot-show.md`).
+    ///
+    /// Its own form, and not `Between` with wider bounds, so that code
+    /// which reads an `Int`'s range (a number control's `min` and `max`,
+    /// a schema's `minimum`, native code's integer compare) cannot match
+    /// a `Decimal`'s by accident: it has to name this form to see it.
+    /// The parser writes this form when a bound has a decimal point;
+    /// `between(0, 100)` on a `Decimal` is written `Between` and becomes
+    /// this form where the slot's type is known
+    /// ([`Refinement::on_a_decimal`]).
+    DecimalBetween {
+        #[serde(with = "corvid_decimal::json_text")]
+        min: corvid_decimal::Decimal,
+        #[serde(with = "corvid_decimal::json_text")]
+        max: corvid_decimal::Decimal,
+    },
     /// `where len_between(min, max)` — inclusive String char-count range.
     LenBetween { min: u64, max: u64 },
     /// `where not_blank`: text with at least one character that is not
@@ -476,8 +553,8 @@ pub enum Refinement {
 /// the server decides by.
 pub const NOT_BLANK_PATTERN: &str = r"\S";
 
-/// What a refinement measures on the value it refines: an `Int` itself,
-/// a `String`'s characters or a `List`'s items.
+/// What a refinement measures on the value it refines: an `Int` or a
+/// `Decimal` itself, a `String`'s characters or a `List`'s items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Measured {
     Number,
@@ -556,6 +633,8 @@ impl Refinement {
     pub fn describe(&self) -> String {
         match self {
             Self::Between { min, max } => format!("between({min}, {max})"),
+            // As written: a `Decimal` prints its scale.
+            Self::DecimalBetween { min, max } => format!("between({min}, {max})"),
             Self::LenBetween { min, max } => format!("len_between({min}, {max})"),
             Self::NotBlank { length: None } => "not_blank".into(),
             Self::NotBlank { length: Some((min, max)) } => format!("len_between({min}, {max}) and not_blank"),
@@ -579,25 +658,62 @@ impl Refinement {
                 (min, max) => format!("{min} to {max} {}", unit(max)),
             }
         };
+        // One sentence for a range of numbers, whole or decimal.
+        fn number_range<N: PartialEq + std::fmt::Display>(min: &N, max: &N) -> String {
+            if min == max {
+                format!("the number {min}")
+            } else {
+                format!("a number between {min} and {max}")
+            }
+        }
         match (self, measured) {
-            (Self::Between { min, max }, Measured::Number) if min == max => Some(format!("the number {min}")),
-            (Self::Between { min, max }, Measured::Number) => Some(format!("a number between {min} and {max}")),
+            (Self::Between { min, max }, Measured::Number) => Some(number_range(min, max)),
+            (Self::DecimalBetween { min, max }, Measured::Number) => Some(number_range(min, max)),
             (Self::LenBetween { min, max }, Measured::Items) => Some(format!("a list of {}", range(*min, *max, "item", "items"))),
             (Self::LenBetween { min, max }, Measured::Characters) => Some(format!("text of {}", range(*min, *max, "character", "characters"))),
             (Self::NotBlank { length: None }, Measured::Characters) => Some("text that is not blank".into()),
             (Self::NotBlank { length: Some((min, max)) }, Measured::Characters) => {
                 Some(format!("text of {} that is not blank", range(*min, *max, "character", "characters")))
             }
-            (Self::Between { .. }, _) | (Self::LenBetween { .. }, Measured::Number) | (Self::NotBlank { .. }, _) | (Self::Calc(_), _) => None,
+            (Self::Between { .. } | Self::DecimalBetween { .. }, _)
+            | (Self::LenBetween { .. }, Measured::Number)
+            | (Self::NotBlank { .. }, _)
+            | (Self::Calc(_), _) => None,
+        }
+    }
+
+    /// This refinement as it is on a `Decimal` slot: `between(0, 100)`,
+    /// written with whole bounds, is the `Decimal` range with those
+    /// bounds. Every other form is itself. The one place the two spellings
+    /// of a `Decimal` range become one; the checker, the lowering to the
+    /// program that runs and the published contract each call it once they
+    /// know the slot is a `Decimal`.
+    pub fn on_a_decimal(&self) -> Self {
+        match self {
+            Self::Between { min, max } => Self::DecimalBetween {
+                min: corvid_decimal::Decimal::from_int(*min),
+                max: corvid_decimal::Decimal::from_int(*max),
+            },
+            other => other.clone(),
         }
     }
 
     /// The inclusive `Int` range this refinement gives, when it is one.
-    /// What bounds a loop or a number control; a calc bounds neither.
+    /// What bounds a loop or a number control; a calc bounds neither, and
+    /// a `Decimal`'s range is not a range of `Int`s.
     pub fn int_bounds(&self) -> Option<(i64, i64)> {
         match self {
             Self::Between { min, max } => Some((*min, *max)),
-            Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
+            Self::DecimalBetween { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
+        }
+    }
+
+    /// The inclusive `Decimal` range this refinement gives, when it is
+    /// one, with its bounds as written.
+    pub fn decimal_bounds(&self) -> Option<(corvid_decimal::Decimal, corvid_decimal::Decimal)> {
+        match self {
+            Self::DecimalBetween { min, max } => Some((*min, *max)),
+            Self::Between { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
         }
     }
 
@@ -606,7 +722,7 @@ impl Refinement {
         match self {
             Self::LenBetween { min, max } => Some((*min, *max)),
             Self::NotBlank { length } => *length,
-            Self::Between { .. } | Self::Calc(_) => None,
+            Self::Between { .. } | Self::DecimalBetween { .. } | Self::Calc(_) => None,
         }
     }
 
@@ -614,16 +730,32 @@ impl Refinement {
     pub fn calc(&self) -> Option<&CalcRule> {
         match self {
             Self::Calc(rule) => Some(rule),
-            Self::Between { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } => None,
+            Self::Between { .. } | Self::DecimalBetween { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } => None,
         }
     }
 
-    /// Whether an `Int` satisfies this refinement. A refinement of
-    /// another form says nothing about an `Int`; the checker rejects
-    /// that pairing.
+    /// Whether an `Int` satisfies this refinement. A length or a blank
+    /// rule says nothing about an `Int`; the checker rejects that pairing.
+    /// A `Decimal` range is compared exactly, so it never passes a number
+    /// outside it, though the checker rejects that pairing too.
     pub fn admits_int(&self, value: i64) -> bool {
         match self {
             Self::Between { min, max } => (*min..=*max).contains(&value),
+            Self::DecimalBetween { .. } => self.admits_decimal(&corvid_decimal::Decimal::from_int(value)),
+            Self::LenBetween { .. } | Self::NotBlank { .. } => true,
+            Self::Calc(_) => false,
+        }
+    }
+
+    /// Whether a `Decimal` satisfies this refinement, compared exactly:
+    /// `0.01` is inside `between(0.01, 100000)` and `0.009` is not, and
+    /// `100000.00` is the number `100000`. A range written with whole
+    /// bounds is the same range of decimals, so a value is never passed
+    /// unchecked for being held in the other form.
+    pub fn admits_decimal(&self, value: &corvid_decimal::Decimal) -> bool {
+        match self {
+            Self::DecimalBetween { min, max } => min <= value && value <= max,
+            Self::Between { .. } => self.on_a_decimal().admits_decimal(value),
             Self::LenBetween { .. } | Self::NotBlank { .. } => true,
             Self::Calc(_) => false,
         }
@@ -649,7 +781,7 @@ impl Refinement {
             Self::NotBlank { .. } => true,
             Self::LenBetween { min, .. } => *min >= 1,
             Self::Calc(rule) => rule.refuses_empty_text,
-            Self::Between { .. } => false,
+            Self::Between { .. } | Self::DecimalBetween { .. } => false,
         }
     }
 
@@ -660,7 +792,7 @@ impl Refinement {
             Self::LenBetween { min, max } | Self::NotBlank { length: Some((min, max)) } => (*min..=*max).contains(&length),
             // Text that is not blank holds a character at least.
             Self::NotBlank { length: None } => length >= 1,
-            Self::Between { .. } => true,
+            Self::Between { .. } | Self::DecimalBetween { .. } => true,
             Self::Calc(_) => false,
         }
     }

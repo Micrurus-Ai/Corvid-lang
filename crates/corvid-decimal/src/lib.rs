@@ -17,6 +17,7 @@ mod arithmetic;
 mod conversion;
 mod error;
 pub mod json_number;
+pub mod json_text;
 mod rounding;
 mod text;
 mod value;

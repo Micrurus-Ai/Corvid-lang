@@ -457,6 +457,28 @@ fn write_bounds(schema: &mut Value, bounds: &crate::app_contract::ContractBounds
         if let Some(pattern) = bounds.pattern.as_ref().filter(|_| !array) {
             map.insert("pattern".into(), json!(pattern));
         }
+        // A `Decimal` travels as a string, and JSON Schema's `minimum` and
+        // `maximum` hold a number only: on a string they would check
+        // nothing, and as JSON numbers they would not be the exact bounds.
+        // So the range is published as each bound's exact text under
+        // Corvid's own keys, for a client that reads them, and in the
+        // description, in the words the server refuses with, for a person
+        // or a model. The server checks the range.
+        if let (Some(min), Some(max)) = (&bounds.decimal_minimum, &bounds.decimal_maximum) {
+            map.insert("x-corvid-minimum".into(), json!(min));
+            map.insert("x-corvid-maximum".into(), json!(max));
+            let range = corvid_decimal::Decimal::parse(min)
+                .ok()
+                .zip(corvid_decimal::Decimal::parse(max).ok())
+                .and_then(|(min, max)| corvid_ast::Refinement::DecimalBetween { min, max }.in_words(corvid_ast::Measured::Number));
+            if let Some(range) = range {
+                let described = match map.get("description").and_then(Value::as_str) {
+                    Some(said) => format!("{said}; {range}"),
+                    None => range,
+                };
+                map.insert("description".into(), json!(described));
+            }
+        }
     }
 }
 

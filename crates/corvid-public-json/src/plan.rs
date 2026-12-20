@@ -325,6 +325,9 @@ fn write_fields(fields: &[IrField]) -> Result<J, String> {
             let refinement = match &field.refinement {
                 None => J::Null,
                 Some(Refinement::Between { min, max }) => json!({ "between": [min, max] }),
+                // Each bound as its exact text, scale included: a JSON
+                // number would pass through a float.
+                Some(Refinement::DecimalBetween { min, max }) => json!({ "decimal_between": [min.to_string(), max.to_string()] }),
                 Some(Refinement::LenBetween { min, max }) => json!({ "len_between": [min, max] }),
                 Some(Refinement::NotBlank { length: None }) => json!({ "not_blank": true }),
                 Some(Refinement::NotBlank { length: Some((min, max)) }) => json!({ "not_blank": true, "len_between": [min, max] }),
@@ -367,7 +370,21 @@ fn read_fields(json: &J) -> Result<Vec<IrField>, String> {
             let length = range("len_between").map(|(min, max)| (min as u64, max as u64));
             let not_blank = field.get("refinement").and_then(|rule| rule.get("not_blank")).and_then(J::as_bool) == Some(true);
             let calc = field.get("refinement").and_then(|rule| Some((rule, rule.get("calc")?.as_str()?)));
-            let refinement = if let Some((rule, name)) = calc {
+            // A range of decimals that does not read is an error, never
+            // a field with no rule.
+            let decimal_range = match field.get("refinement").and_then(|rule| rule.get("decimal_between")) {
+                None => None,
+                Some(bounds) => {
+                    let bound = |at: usize| bounds.get(at).and_then(J::as_str).and_then(|text| corvid_decimal::Decimal::parse(text).ok());
+                    match (bounds.as_array().map(Vec::len), bound(0), bound(1)) {
+                        (Some(2), Some(min), Some(max)) => Some(Refinement::DecimalBetween { min, max }),
+                        _ => return Err(format!("decode plan range `{bounds}` is not two decimals")),
+                    }
+                }
+            };
+            let refinement = if decimal_range.is_some() {
+                decimal_range
+            } else if let Some((rule, name)) = calc {
                 Some(Refinement::Calc(corvid_ast::CalcRule {
                     name: name.to_string(),
                     span,

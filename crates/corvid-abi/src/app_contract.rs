@@ -460,13 +460,30 @@ pub struct ContractBounds {
     /// A pattern the text must contain, for `not_blank`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
+    /// The range of a `Decimal`, each bound as its exact text, as the
+    /// value itself travels. Never `minimum` and `maximum`: those are
+    /// JSON numbers, which a reader takes through a float, and JSON
+    /// Schema applies them to a number, which a `Decimal` on the wire is
+    /// not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimal_minimum: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimal_maximum: Option<String>,
 }
 
 impl ContractBounds {
-    /// The bounds `refinement` states, or none.
-    pub fn of(refinement: Option<&Refinement>) -> Self {
-        match refinement {
+    /// The bounds `refinement` states on a slot whose type is named
+    /// `type_name` with every alias expanded, or none.
+    pub fn of(refinement: Option<&Refinement>, type_name: &str) -> Self {
+        // A range on a `Decimal` is a range of decimals however its
+        // bounds were written, so whole bounds are never published as an
+        // integer's `minimum` on a value that travels as text.
+        let on_a_decimal = refinement.filter(|_| type_name == "Decimal").map(Refinement::on_a_decimal);
+        match on_a_decimal.as_ref().or(refinement) {
             Some(Refinement::Between { min, max }) => Self { minimum: Some(*min), maximum: Some(*max), ..Self::default() },
+            Some(Refinement::DecimalBetween { min, max }) => {
+                Self { decimal_minimum: Some(min.to_string()), decimal_maximum: Some(max.to_string()), ..Self::default() }
+            }
             Some(Refinement::LenBetween { min, max }) => {
                 Self { min_length: Some(*min), max_length: Some(*max), ..Self::default() }
             }
@@ -1580,12 +1597,13 @@ fn ui_hints_map(hints: &[corvid_ast::UiHint]) -> std::collections::BTreeMap<Stri
 
 fn contract_field(f: &corvid_ast::Field, case: Option<corvid_ast::JsonCase>, names: &ContractTypes<'_>) -> ContractField {
     let key = corvid_ast::json_key(&f.name.name, f.json_key.as_deref(), case);
+    let type_name = names.name(&f.ty);
     let field = ContractField {
         label: f.label.clone(),
         json_key: (key != f.name.name).then_some(key),
         name: f.name.name.clone(),
-        type_name: names.name(&f.ty),
-        bounds: ContractBounds::of(f.refinement.as_ref()),
+        bounds: ContractBounds::of(f.refinement.as_ref(), &type_name),
+        type_name,
         ui: ui_hints_map(&f.ui),
         upload: names.upload(&f.ty, f.upload.as_ref()),
     };
@@ -1755,10 +1773,11 @@ fn contract_callable(
 ) -> ContractCallable {
     let inputs = params
         .iter()
-        .map(|p| ContractParam {
+        .map(|p| (p, names.name(&p.ty)))
+        .map(|(p, type_name)| ContractParam {
             name: p.name.name.clone(),
-            type_name: names.name(&p.ty),
-            bounds: ContractBounds::of(p.refinement.as_ref()),
+            bounds: ContractBounds::of(p.refinement.as_ref(), &type_name),
+            type_name,
         })
         .collect::<Vec<_>>();
 
@@ -2210,6 +2229,53 @@ action search(query: String where len_between(1, 200), limit: Int where between(
         let schema = crate::openapi::action_input_schema(action);
         assert_eq!(schema["properties"]["limit"]["maximum"], 50);
         assert_eq!(schema["properties"]["query"]["minLength"], 1);
+    }
+
+    /// A range on a `Decimal` is published with each bound as its exact
+    /// text and in words, and never as `minimum`/`maximum`: a `Decimal`
+    /// travels as a string, which those do not apply to, and a JSON
+    /// number would not be the exact bound. Whole bounds on a `Decimal`,
+    /// through an alias too, are published the same way.
+    #[test]
+    fn a_decimal_range_is_published_as_exact_text_and_never_as_a_numeric_bound() {
+        let contract = contract_for(
+            "\
+type Money = Decimal
+
+public type Invoice:
+    amount: Decimal where between(0.01, 100000.00)
+    tip: Money where between(0, 50)
+
+action pay(amount: Decimal where between(0.30, 999.99), copies: Int where between(1, 9)) -> Decimal requires anyone:
+    return amount
+",
+        );
+        let invoice = contract.types.iter().find(|t| t.name == "Invoice").expect("type");
+        let amount = &invoice.fields[0];
+        assert_eq!(
+            amount.bounds,
+            ContractBounds { decimal_minimum: Some("0.01".into()), decimal_maximum: Some("100000.00".into()), ..ContractBounds::default() }
+        );
+        assert_eq!(
+            serde_json::to_value(amount).expect("json"),
+            serde_json::json!({"name": "amount", "type": "Decimal", "decimal_minimum": "0.01", "decimal_maximum": "100000.00"})
+        );
+        let tip = &invoice.fields[1];
+        assert_eq!(tip.type_name, "Decimal");
+        assert_eq!(tip.bounds, ContractBounds { decimal_minimum: Some("0".into()), decimal_maximum: Some("50".into()), ..ContractBounds::default() });
+
+        let action = contract.actions.iter().find(|a| a.callable.name == "pay").expect("action");
+        let schema = crate::openapi::action_input_schema(action);
+        let amount = &schema["properties"]["amount"];
+        assert_eq!(amount["type"], "string");
+        assert_eq!(amount["x-corvid-minimum"], "0.30");
+        assert_eq!(amount["x-corvid-maximum"], "999.99");
+        assert_eq!(amount["description"], "an exact decimal number written as a string, such as \"19.99\"; a number between 0.30 and 999.99");
+        assert!(amount.get("minimum").is_none() && amount.get("maximum").is_none(), "{amount}");
+        assert!(amount["pattern"].is_string(), "the shape of a decimal is still published: {amount}");
+        // The `Int` beside it keeps its numeric bounds.
+        assert_eq!(schema["properties"]["copies"]["minimum"], 1);
+        assert!(schema["properties"]["copies"].get("x-corvid-minimum").is_none());
     }
 
     #[test]
