@@ -145,6 +145,9 @@ fn emit_citation_text(
     }
 }
 
+/// Whether the answer quotes its cited context: 1 if it does. When it does
+/// not, the runtime holds the failure as an outage of kind `Model` where a
+/// `try ... else` can take it, and stops the program otherwise.
 fn emit_citation_check(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -152,11 +155,10 @@ fn emit_citation_check(
     prompt_name: ClValue,
     context: ClValue,
     response: ClValue,
-) {
-    let verify_ref = module.declare_func_in_func(runtime.citation_verify_or_panic, builder.func);
-    builder
-        .ins()
-        .call(verify_ref, &[prompt_name, context, response]);
+) -> ClValue {
+    let verify_ref = module.declare_func_in_func(runtime.citation_check, builder.func);
+    let call = builder.ins().call(verify_ref, &[prompt_name, context, response]);
+    builder.inst_results(call)[0]
 }
 
 fn emit_concat_chain(
@@ -884,14 +886,20 @@ pub(super) fn lower_prompt_call(
         let pending = builder.ins().call(pending, &[]);
         builder.inst_results(pending)[0]
     };
+    // The answer leaves the check through `join`'s parameter: an answer
+    // that cites nothing is released there and leaves as zero bits, as an
+    // outage the bridge held leaves it, so unwinding reads no live value.
+    let mut result_vals = result_vals;
     let citation_join = if checked && prompt.cites_strictly_param.is_some() {
         let pending = skip_on_outage(builder, module);
         let check = builder.create_block();
         let join = builder.create_block();
-        builder.ins().brif(pending, join, &[], check, &[]);
+        let answer_ty = builder.func.dfg.value_type(result_vals[0]);
+        let kept = builder.append_block_param(join, answer_ty);
+        builder.ins().brif(pending, join, &[result_vals[0].into()], check, &[]);
         builder.switch_to_block(check);
         builder.seal_block(check);
-        Some(join)
+        Some((join, kept))
     } else {
         None
     };
@@ -912,7 +920,7 @@ pub(super) fn lower_prompt_call(
             bridge_return_ty,
             span,
         )?;
-        emit_citation_check(
+        let cited = emit_citation_check(
             builder,
             module,
             runtime,
@@ -926,11 +934,23 @@ pub(super) fn lower_prompt_call(
         if !response_borrowed {
             emit_release(builder, module, runtime, response_text);
         }
+        if let Some((join, _)) = citation_join {
+            let uncited = builder.create_block();
+            builder.ins().brif(cited, join, &[result_vals[0].into()], uncited, &[]);
+            builder.switch_to_block(uncited);
+            builder.seal_block(uncited);
+            if is_refcounted_type(bridge_return_ty) {
+                emit_release(builder, module, runtime, result_vals[0]);
+            }
+            let answer_ty = builder.func.dfg.value_type(result_vals[0]);
+            let nothing = if answer_ty == F64 { builder.ins().f64const(0.0) } else { builder.ins().iconst(answer_ty, 0) };
+            builder.ins().jump(join, &[nothing.into()]);
+        }
     }
-    if let Some(join) = citation_join {
-        builder.ins().jump(join, &[]);
+    if let Some((join, kept)) = citation_join {
         builder.switch_to_block(join);
         builder.seal_block(join);
+        result_vals = [kept];
     }
 
     emit_release(builder, module, runtime, prompt_name_val);

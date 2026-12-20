@@ -1,7 +1,7 @@
 ﻿use super::*;
 
 #[no_mangle]
-pub unsafe extern "C" fn corvid_citation_verify_or_panic(
+pub unsafe extern "C" fn corvid_citation_check(
     prompt_name: CorvidString,
     context: CorvidString,
     response: CorvidString,
@@ -13,9 +13,13 @@ pub unsafe extern "C" fn corvid_citation_verify_or_panic(
         return true;
     }
 
-    // The one wording, shared with the interpreter. Compiled code still
-    // stops here: holding this outage for `try ... else` is planned.
-    panic!("{}", crate::RuntimeError::AnswerNotCited { prompt: prompt_name_ref.to_string() });
+    // The one wording, shared with the interpreter. An outage of kind
+    // `Model`, as on the interpreter: held where a `try ... else` can take
+    // it (compiled code then drops the answer and unwinds), and otherwise
+    // the program stops here with the prompt's failure line.
+    let error = crate::RuntimeError::AnswerNotCited { prompt: prompt_name_ref.to_string() };
+    super::outage::fail_error(super::prompt_exports::prompt_failure(prompt_name_ref, &error), &error, prompt_name_ref);
+    false
 }
 
 #[no_mangle]

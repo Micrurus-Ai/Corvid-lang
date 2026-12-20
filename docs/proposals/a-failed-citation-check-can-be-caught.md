@@ -1,6 +1,6 @@
 # A failed citation check can be caught
 
-Status: interpreter built 2026-12-11; compiled code planned. [Breadth test](../launch/breadth-test.md) finding 22.
+Status: interpreter built 2026-12-11; compiled code built 2026-12-20. [Breadth test](../launch/breadth-test.md) finding 22.
 
 ## What was wrong
 
@@ -36,9 +36,9 @@ The uncited answer never reaches the program either way. Nothing new is written 
 - **A separate failure kind, `Uncited`.** A fallback rarely needs to tell a model that declined from a model that was down, and a new kind is a new thing to learn. The message says which it was. A kind can be added later without breaking a program that matches `Model`.
 - **Leave it a stop, because an uncited answer is a safety matter.** The check still refuses the answer; what changes is only that the program may say what happens next. Stopping the whole request added no protection.
 
-## Narrowing
+## Compiled code
 
-Compiled code (`corvid build`) still stops the program at a failed check, with the same message, rather than holding the outage for `try ... else`. It refuses loudly; it does not let the answer through. Holding it is filed as planned work.
+Built 2026-12-20. A program built with `corvid build` holds a failed check as it holds a model that is down: where a `try ... else` can take it, the uncited answer is released and the call unwinds to the fallback; otherwise the program stops with the same words (until then it stopped there whatever the program wrote around the call). One test runs each case on both engines: `crates/corvid-codegen-cl/tests/parity/citations.rs`.
 
 ## Replay
 

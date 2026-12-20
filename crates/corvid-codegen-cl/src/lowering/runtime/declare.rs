@@ -1073,15 +1073,15 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     citation_verify_sig.params.push(AbiParam::new(I64));
     citation_verify_sig.params.push(AbiParam::new(I64));
     citation_verify_sig.returns.push(AbiParam::new(I8));
-    let citation_verify_or_panic_id = module
+    let citation_check_id = module
         .declare_function(
-            CITATION_VERIFY_OR_PANIC_SYMBOL,
+            CITATION_CHECK_SYMBOL,
             Linkage::Import,
             &citation_verify_sig,
         )
         .map_err(|e| {
             CodegenError::cranelift(
-                format!("declare citation_verify_or_panic: {e}"),
+                format!("declare citation_check: {e}"),
                 Span::new(0, 0),
             )
         })?;
@@ -1319,7 +1319,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         prompt_call_typed: prompt_call_typed_id,
         prompt_rollout_variant: prompt_rollout_variant_id,
         prompt_select_by_requirements: prompt_select_by_requirements_id,
-        citation_verify_or_panic: citation_verify_or_panic_id,
+        citation_check: citation_check_id,
         trace_run_started: trace_run_started_id,
         trace_run_completed: trace_run_completed_id,
         outage_pending: outage_pending_id,

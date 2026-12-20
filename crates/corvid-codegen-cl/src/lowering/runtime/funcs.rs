@@ -300,7 +300,7 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_prompt_select_by_requirements`: the model for a prompt with
     /// a `requires:` or an `output_format:`.
     pub prompt_select_by_requirements: FuncId,
-    pub citation_verify_or_panic: FuncId,
+    pub citation_check: FuncId,
     pub trace_run_started: FuncId,
     /// `corvid_trace_run_completed_json`: a run's result as public JSON text.
     pub trace_run_completed: FuncId,

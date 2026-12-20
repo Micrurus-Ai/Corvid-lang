@@ -131,8 +131,8 @@ pub(in crate::lowering) const PROMPT_ROLLOUT_VARIANT_SYMBOL: &str = "corvid_prom
 /// that meets a prompt's requirements; the runtime records the selection.
 pub(in crate::lowering) const PROMPT_SELECT_BY_REQUIREMENTS_SYMBOL: &str = "corvid_prompt_select_by_requirements";
 
-pub(in crate::lowering) const CITATION_VERIFY_OR_PANIC_SYMBOL: &str =
-    "corvid_citation_verify_or_panic";
+pub(in crate::lowering) const CITATION_CHECK_SYMBOL: &str =
+    "corvid_citation_check";
 pub(in crate::lowering) const APPROVE_SYNC_SYMBOL: &str = "corvid_approve_sync";
 pub(in crate::lowering) const TRACE_RUN_STARTED_SYMBOL: &str = "corvid_trace_run_started";
 pub(in crate::lowering) const TRACE_RUN_COMPLETED_JSON_SYMBOL: &str = "corvid_trace_run_completed_json";
