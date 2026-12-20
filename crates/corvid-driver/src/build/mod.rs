@@ -642,24 +642,40 @@ pub fn build_server_to_disk(
     // The live socket, for a program with a `live` route, with the live
     // client's modules written from the same contract.
     let live = live_socket_render::LiveSocket::of(&native.server_routes, &contract.live)?;
-    // The form-controls script, as `corvid serve` chooses it: the default
-    // one, unless the program answers its address itself. A project's own
-    // compiled event scripts are not embedded yet, so such a project is
-    // refused by name, never sent the default script in their place.
-    let asset_dir = crate::wasm_output_dir_for(source_path);
-    let compiled_events: Vec<PathBuf> = ["events.js", "events.wasm"].iter().map(|name| asset_dir.join(name)).filter(|path| path.exists()).collect();
-    if !compiled_events.is_empty() {
-        let files = compiled_events.iter().map(|path| format!("`{}`", path.display())).collect::<Vec<_>>().join(" and ");
-        anyhow::bail!(
-            "this project has its own compiled event scripts ({files}), and a built server cannot send them yet; serve it with `corvid serve`, which sends them"
-        );
-    }
-    let answers_events = native.server_routes.iter().any(|route| route.method.eq_ignore_ascii_case("GET") && route.path == "/target/wasm/events.js");
-    let events_script = (!answers_events).then_some(crate::FORM_CONTROLS_JS);
+    // The form-controls scripts, as `corvid serve` chooses them: the
+    // project's own compiled event scripts, by the one rule both servers
+    // follow (`project_event_scripts`), embedded in the server from a copy
+    // beside its source; or else the default one, unless the program
+    // answers its address itself.
+    let answers = |path: &str| native.server_routes.iter().any(|route| route.method.eq_ignore_ascii_case("GET") && route.path == path);
+    let events = match crate::project_event_scripts::project_event_scripts(source_path, answers)? {
+        Some(project) => {
+            let assets = server_dir.join("assets");
+            std::fs::create_dir_all(&assets)?;
+            let mut scripts = Vec::new();
+            for script in &project.scripts {
+                let route = format!("/target/wasm/{}", script.name);
+                if answers(&route) {
+                    anyhow::bail!("{}", crate::project_event_scripts::asset_route_taken(&route));
+                }
+                let copy = assets.join(script.name);
+                std::fs::write(&copy, &script.bytes)?;
+                scripts.push((script.name, script.mime, server_render::ServedBytes::File(copy.canonicalize()?)));
+            }
+            let tag = |name: &str| project.bytes(name).map_or(String::new(), |bytes| corvid_runtime::page_forms::script_tag(name, bytes));
+            server_render::ServedEventScripts { scripts, events_tag: tag("events.js"), quantity_tag: tag("events.quantity.js") }
+        }
+        None if answers("/target/wasm/events.js") => server_render::ServedEventScripts { scripts: Vec::new(), events_tag: String::new(), quantity_tag: String::new() },
+        None => server_render::ServedEventScripts {
+            scripts: vec![("events.js", "text/javascript; charset=utf-8", server_render::ServedBytes::Text(crate::FORM_CONTROLS_JS))],
+            events_tag: corvid_runtime::page_forms::script_tag("events.js", crate::FORM_CONTROLS_JS.as_bytes()),
+            quantity_tag: String::new(),
+        },
+    };
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, native.checks_tables, &forms_script, events_script, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, native.checks_tables, &forms_script, &events, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
