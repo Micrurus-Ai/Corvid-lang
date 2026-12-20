@@ -473,9 +473,6 @@ type NewInvoice:
 
 `0.01` is accepted and `0.009` is refused; `100000.00` is accepted and
 `100000.01` is refused. Nothing passes through a `Float` on the way.
-This runs on the interpreter today (`corvid run`, `corvid serve`,
-`corvid test`); `corvid build` refuses the rule by name until native
-code checks it, and never builds it unchecked.
 
 Refinements are enforced where structured data enters the program —
 typed prompt-output decode, `T.from_json(text)` and HTTP request
@@ -521,8 +518,7 @@ agent aged(years: Int) -> Person:
 A table row read from the database is checked too, so a row written
 outside the program cannot hand on a value its column forbids. Native
 code checks refinements the same way and stops with the same message,
-so a refined program compiles with `corvid build`. The one exception
-today is a range on a `Decimal`, described above.
+so a refined program compiles with `corvid build`.
 
 ### A calc as the rule
 

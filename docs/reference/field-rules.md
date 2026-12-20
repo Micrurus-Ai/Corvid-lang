@@ -146,14 +146,6 @@ between 0.01 and 100000"). The server checks the range.
 
 ## What is not built yet
 
-- `between` on a `Decimal` runs on the interpreter: `corvid run`,
-  `corvid serve` and `corvid test` hold every value to it. A native
-  build does not check it yet. `corvid build` refuses a program whose
-  code makes a value of such a field or takes such a parameter, and
-  names the rule: "native codegen does not yet support: checking the
-  rule `between(0.01, 100000)` on a `Decimal`; run it with `corvid
-  run`". It never builds a program that keeps the value unchecked.
-  `corvid run` runs such a program on the interpreter and says so.
 - A rule written on an action's own parameter
   (`action tip(amount: Int where between(1, 20))`) stops a request that
   breaks it before the action runs, but `corvid serve` answers that
@@ -161,8 +153,8 @@ between 0.01 and 100000"). The server checks the range.
   a field of the record an action takes is answered `400`, as described
   above, so put the rule there for now.
 
-- A native build (`corvid build`) checks `between`, `len_between` and
-  `not_blank`, with the same sentence as `corvid run`. It runs a calc
+- A native build (`corvid build`) checks `between` (on an `Int` and a
+  `Decimal`), `len_between` and `not_blank`, with the same sentence as `corvid run`. It runs a calc
   of your own where a value is built or a field assigned, and a built
   server (`corvid build --target=server`) runs it on a route's query,
   form and body and on an action's input, with the same sentence and

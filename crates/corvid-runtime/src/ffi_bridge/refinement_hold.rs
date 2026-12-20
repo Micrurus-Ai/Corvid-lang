@@ -50,3 +50,32 @@ pub unsafe extern "C" fn corvid_refinement_hold_text(message: CorvidString, valu
         unsafe { corvid_refinement_violated_text(message, value, suffix) }
     }
 }
+
+/// A `Decimal` outside its `between` bounds, shown as its exact text and
+/// unquoted, as the interpreter shows a number. Stops the program.
+///
+/// # Safety
+/// `message`, `value` and `suffix` must be live Corvid strings.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_refinement_violated_decimal(message: CorvidString, value: CorvidString, suffix: CorvidString) {
+    let (before, text, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
+    eprintln!("corvid: runtime error: {before}{text}{after}");
+    std::process::exit(1);
+}
+
+/// [`corvid_refinement_violated_decimal`], held for the host when the code
+/// tests the slot after the construction (LF-3c).
+///
+/// # Safety
+/// As for [`corvid_refinement_violated_decimal`].
+#[no_mangle]
+pub unsafe extern "C" fn corvid_refinement_hold_decimal(message: CorvidString, value: CorvidString, suffix: CorvidString) {
+    let held = {
+        let (before, text, after) =
+            unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
+        super::outage::hold_runtime_error(&format_args!("{before}{text}{after}"))
+    };
+    if !held {
+        unsafe { corvid_refinement_violated_decimal(message, value, suffix) }
+    }
+}

@@ -12,6 +12,6 @@ It goes on a record's field, a parameter and a table's column. Each bound is wri
 
 A form's field for a `Decimal` is a text field, so the browser checks the shape of what is typed and the server checks the range. A published schema carries the range as each bound's exact text (`x-corvid-minimum`, `x-corvid-maximum`) and in the field's description, never as a numeric `minimum`, because a `Decimal` travels as a string.
 
-**Where it runs today.** On the interpreter: `corvid run`, `corvid serve` and `corvid test`. A native build does not check the rule yet: `corvid build` refuses a program whose code makes such a value, naming the rule, and never builds one that keeps it unchecked. `corvid run` runs such a program on the interpreter and says so.
+**Where it runs.** On the interpreter (`corvid run`, `corvid serve`, `corvid test`) and in a native build (`corvid build`, and a built server): the same program gives the same answer, and a value outside the range stops both with the same sentence, whether it was built in code, assigned to a field, passed to a ruled parameter, written to a table, read back from one, or read with `from_json`.
 
 A range does not limit the digits after the point: `0.015` is inside `between(0.01, 100000)`. The rule for that, `at_most_places`, is not built yet.

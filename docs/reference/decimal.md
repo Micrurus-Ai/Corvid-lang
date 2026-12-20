@@ -102,7 +102,7 @@ A form's field for a `Decimal` is a text field, so the browser checks only that 
 
 A range says nothing about how many digits follow the point: `0.015` is inside `between(0.01, 100000)`, and `format_currency` still traps on it for a currency with two places. Round an amount before formatting it, as described below.
 
-**Where it runs.** On the interpreter: `corvid run`, `corvid serve` and `corvid test`. A native build does not check this rule yet, and `corvid build` refuses a program whose code makes such a value, naming the rule, so a built program never keeps one unchecked. [Rules a field can carry](field-rules.md) lists every rule.
+**Where it runs.** On the interpreter (`corvid run`, `corvid serve`, `corvid test`) and in a native build (`corvid build`, and a built server), with the same answers and the same sentences. [Rules a field can carry](field-rules.md) lists every rule.
 
 ## Formatting money
 

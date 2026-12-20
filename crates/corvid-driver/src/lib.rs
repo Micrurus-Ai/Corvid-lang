@@ -131,7 +131,6 @@ mod law;
 mod pipeline;
 mod replay;
 mod replay_job;
-mod rules_awaiting_native;
 mod run;
 mod scaffold;
 pub mod eval_baseline;
