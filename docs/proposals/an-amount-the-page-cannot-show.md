@@ -50,6 +50,15 @@ Where a `Decimal` reaches `format_currency` with a currency the compiler can rea
 
 A currency chosen at run time has minor digits the compiler cannot read. There the warning is given unless the amount was rounded to `currency.minor_digits()` of that same value.
 
+### How native code holds the same rules
+
+Agreed with the session that owns native code, before anything is built:
+
+- Native code checks a built-in rule wherever it builds a record, assigns a field, starts a call with a ruled parameter or writes a table row. Today that check knows `between` on an `Int`, a length and `not_blank`, and passes over any other pair of rule and type without a word. A `Decimal` rule added only to the checker and the interpreter would compile natively and never be checked there: a built program would store `1.005` where `corvid run` refuses it. So the native check gains its `Decimal` arm in the same pull request as each rule, and the pass-over becomes a refusal to build that names the rule and the type, so no later rule can slip through the same way.
+- A range on a `Decimal` has decimal bounds. They are their own form in the compiled program, not the integer bounds an `Int`'s range carries, so neither can be taken for the other.
+- Places are counted as written, so native code must keep an amount's scale in the text it holds. A test builds a program in which `1.500` is refused by `at_most_places(2)`.
+- What arrives from outside (a JSON body, a form, a query, `from_json`) is checked by the one function both engines already share, on the amount's exact text.
+
 ### What does not change
 
 `format_currency` still never rounds and still traps on an amount it cannot show. Rounding money is a decision with a direction, and it belongs in the source.
