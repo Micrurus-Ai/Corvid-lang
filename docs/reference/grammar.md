@@ -720,7 +720,11 @@ an explicit policy for protocol changes. A cancel request is optional.
 
 Fixtures and mocks are typed: both take a parameter list and a
 return type; mocks name the tool/prompt they replace and may carry
-an effect row. Tests may bind a recorded trace with `from_trace`.
+an effect row. A mock names its target the way a call does: `mock lookup(...)`
+for a name of the file or one imported with `use`, `mock ai.lookup(...)` for a
+member of a module imported whole as `ai`. Tests may bind a recorded trace
+with `from_trace`. Tests and mocks run on the interpreter, through
+`corvid test`; a built program carries neither.
 
 ```ebnf
 eval_decl         ::= 'eval' IDENT ':' INDENT eval_body DEDENT
@@ -729,7 +733,7 @@ test_decl         ::= 'test' IDENT ('from_trace' STRING_LITERAL)? ':' INDENT eva
 
 fixture_decl      ::= 'fixture' IDENT params '->' type_ref ':' INDENT block DEDENT
 
-mock_decl         ::= 'mock' IDENT params '->' type_ref uses_clause? ':' INDENT block DEDENT
+mock_decl         ::= 'mock' (IDENT '.')? IDENT params '->' type_ref uses_clause? ':' INDENT block DEDENT
 
 eval_body         ::= check_approvals? (assertion | stmt)+
 

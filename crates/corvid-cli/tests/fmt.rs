@@ -89,3 +89,23 @@ fn record_braces_are_spaced_inside_and_map_braces_are_not() {
     assert!(run.status.success(), "{run:?}");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "a");
 }
+
+/// `mock ai.lookup(...)` stays as written: the formatter spaces the
+/// signature and leaves the dot joining the module and its member, as in
+/// a call, and the file still runs its tests.
+#[test]
+fn a_mock_through_a_module_stays_as_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("ai.cor"), "public tool lookup(id: String) -> String\n\npublic agent describe(id: String) -> String:\n    return lookup(id)\n").unwrap();
+    let path = tmp.path().join("main.cor");
+    fs::write(&path, "import \"./ai\" as ai\n\nmock ai.lookup(id:String)->String:\n    return \"doc \"+id\n\ntest t:\n    assert ai.describe(\"7\") == \"doc 7\"\n").unwrap();
+    let corvid = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(args).output().unwrap();
+    let out = corvid(&["fmt", "main.cor"]);
+    assert!(out.status.success(), "{out:?}");
+    let formatted = fs::read_to_string(&path).unwrap();
+    assert!(formatted.contains("mock ai.lookup(id: String) -> String:\n    return \"doc \" + id\n"), "{formatted}");
+    let check = corvid(&["fmt", "--check", "main.cor"]);
+    assert!(check.status.success(), "{check:?}");
+    let test = corvid(&["test", "main.cor"]);
+    assert!(test.status.success(), "{test:?}");
+}

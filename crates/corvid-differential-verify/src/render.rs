@@ -410,7 +410,7 @@ fn render_fixture(fixture: &FixtureDecl, indent: usize, out: &mut String) {
 fn render_mock(mock: &MockDecl, indent: usize, out: &mut String) {
     push_indent(indent, out);
     out.push_str("mock ");
-    out.push_str(&mock.target.name);
+    out.push_str(&mock.written_target());
     out.push_str(&render_params(&mock.params));
     out.push_str(" -> ");
     out.push_str(&render_type_ref(&mock.return_ty));

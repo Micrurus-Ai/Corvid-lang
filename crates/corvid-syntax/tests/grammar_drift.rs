@@ -615,6 +615,9 @@ fixture seed_count() -> Int:
 
 mock summarize(text: String) -> String:
     return "mocked summary"
+
+mock ai.lookup(id: String) -> String:
+    return "doc " + id
 "#,
     ),
     (
