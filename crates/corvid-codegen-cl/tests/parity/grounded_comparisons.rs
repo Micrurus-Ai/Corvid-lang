@@ -19,6 +19,10 @@ type Shade:
     name: String
     warm: Bool
 
+type Tally:
+    label: String
+    seen: Grounded<Int>
+
 tool grounded_echo(s: String) -> Grounded<String> uses retrieval
 
 prompt describe(ctx: Grounded<String>) -> Grounded<Shade>:
@@ -98,5 +102,32 @@ agent main() -> String:
 "#,
     );
     assert_eq!(interpreted, "same true differ false red");
+    assert_eq!(compiled, interpreted);
+}
+
+/// A list, a record and an `Option` that hold grounded numbers compare as
+/// their numbers do, whatever the sources: `"red"` and `"tan"` were
+/// retrieved apart, and their lengths are equal on both engines.
+#[test]
+fn values_holding_grounded_numbers_compare_by_their_numbers_on_both_engines() {
+    let (interpreted, compiled) = run_both(
+        r#"
+agent main() -> String:
+    a = grounded_echo("red").length()
+    b = grounded_echo("blue").length()
+    c = grounded_echo("tan").length()
+    counts = [a, b]
+    has = counts.contains(c)
+    missing = [b, b].contains(a)
+    same = counts == [c, b]
+    differ = counts != [b, a]
+    tallies = Tally("x", a) == Tally("x", c)
+    kept = Some(a) == Some(b)
+    names = [grounded_echo("red"), grounded_echo("blue")]
+    named = names.contains(grounded_echo("blue"))
+    return "named " + named.to_string() + " has " + has.to_string() + " missing " + missing.to_string() + " same " + same.to_string() + " differ " + differ.to_string() + " tallies " + tallies.to_string() + " kept " + kept.to_string()
+"#,
+    );
+    assert_eq!(interpreted, "named true has true missing false same true differ true tallies true kept false");
     assert_eq!(compiled, interpreted);
 }

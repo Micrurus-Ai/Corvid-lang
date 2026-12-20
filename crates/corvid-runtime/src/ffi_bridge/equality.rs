@@ -101,7 +101,10 @@ pub unsafe extern "C" fn corvid_structural_eq(layout: *const u32, left: u64, rig
             let lhs = a as *const u64;
             let rhs = b as *const u64;
             let mut enqueue = |ty, x, y| pending.push((ty, read_slot(ty, x), read_slot(ty, y)));
-            if kind == Layout::Option as u32 || kind == Layout::BoxedOption as u32 {
+            if kind == Layout::GroundedNumber as u32 {
+                // The number is the payload's first word.
+                enqueue(child(1), lhs, rhs);
+            } else if kind == Layout::Option as u32 || kind == Layout::BoxedOption as u32 {
                 if a == 0 || b == 0 {
                     if a != b {
                         return 0;

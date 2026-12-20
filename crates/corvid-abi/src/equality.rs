@@ -37,6 +37,11 @@ pub enum EqualityLayout {
     /// Native local models NL-1 — a `Tensor` object, compared by element
     /// type, shape and elements by the runtime, which alone can read it.
     Tensor,
+    /// A grounded `Int`, `Float` or `Bool`: a counted heap value whose
+    /// first word holds the number. Its one child is the number's layout;
+    /// two compare as their numbers do, whatever their sources, as the
+    /// interpreter compares two grounded values.
+    GroundedNumber,
 }
 
 impl EqualityLayout {
