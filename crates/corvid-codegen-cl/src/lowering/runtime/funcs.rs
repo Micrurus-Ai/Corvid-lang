@@ -46,6 +46,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_list_truncate(list, length, typeinfo)`: cuts a list in
     /// place, releasing what is past the cut (`ListTruncate`).
     pub list_truncate: FuncId,
+    /// `corvid_list_reverse(list)`: `list.reverse()`, in place.
+    pub list_reverse: FuncId,
     /// `corvid_list_slice(list, start, end, typeinfo)`: `list.slice(start, end)`,
     /// with the interpreter's clamped bounds.
     pub list_slice: FuncId,

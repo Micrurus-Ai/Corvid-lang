@@ -490,6 +490,20 @@ pub(super) fn lower_expr(
             }
             Ok(result)
         }
+        // `list.reverse()`: the list's slots change places where it is.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListReverse, receiver, args }
+            if args.is_empty() && crate::native_list_slice(&receiver.ty) =>
+        {
+            let (list, borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            let reverse = module.declare_func_in_func(runtime.list_reverse, builder.func);
+            builder.ins().call(reverse, &[list]);
+            if !borrowed {
+                emit_release(builder, module, runtime, list);
+            }
+            Ok(builder.ins().iconst(I64, 0))
+        }
         // The end of `filter`'s loop: its copy cut to what it kept
         // (`list_transform_loop`). No program names it.
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListTruncate, receiver, args }

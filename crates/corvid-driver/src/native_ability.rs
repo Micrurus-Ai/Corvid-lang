@@ -877,6 +877,8 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
         }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListReverse, receiver, args }
+            if args.is_empty() && corvid_codegen_cl::native_list_slice(&receiver.ty) => scan_expr(receiver, current_return_ty, context),
         // The end of the loop native code writes for `filter`; no program
         // names it.
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListTruncate, receiver, args }
@@ -1466,12 +1468,12 @@ agent listed(result: Result<List<String>, String>) -> List<String>:
 type Note:
     text: String
 
-agent newest_first(notes: List<Note>) -> List<Note>:
-    notes.reverse()
-    return notes
+agent drop(notes: Map<String, Note>) -> Int:
+    notes.remove("old")
+    return notes.length()
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("reversing a list of records").to_string();
-        assert_eq!(refused, "program calls `reverse` on `List<Note>`, which native code does not run yet");
+        let refused = native_ability(&ir).expect_err("removing from a map of records").to_string();
+        assert_eq!(refused, "program calls `remove` on `Map<String, Note>`, which native code does not run yet");
     }
 
     #[test]

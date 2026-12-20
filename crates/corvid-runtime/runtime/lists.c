@@ -106,6 +106,17 @@ corvid_list* corvid_list_slice(corvid_list* source, int64_t start, int64_t end, 
     return result;
 }
 
+/* `list.reverse()`: the slots change places, so no item is counted again
+   or let go. */
+void corvid_list_reverse(corvid_list* list) {
+    int64_t* slots = corvid_list_slots(list);
+    for (int64_t low = 0, high = list->length - 1; low < high; low++, high--) {
+        const int64_t slot = slots[low];
+        slots[low] = slots[high];
+        slots[high] = slot;
+    }
+}
+
 /* Called for both reference-count destruction and cycle collection. */
 void corvid_list_free_storage(void* payload) {
     corvid_list* list = payload;

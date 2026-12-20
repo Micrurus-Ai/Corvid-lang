@@ -100,6 +100,8 @@ mod unwrap_or;
 mod list_contains;
 #[path = "parity/list_slice.rs"]
 mod list_slice;
+#[path = "parity/list_reverse.rs"]
+mod list_reverse;
 #[path = "parity/conflicts.rs"]
 mod conflicts;
 #[path = "parity/function_values.rs"]
