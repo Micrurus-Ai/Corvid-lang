@@ -12,7 +12,7 @@
 use super::*;
 use crate::decimal_methods::{DecimalOperation, NativeDecimalMethod};
 
-fn call(
+pub(super) fn call(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,

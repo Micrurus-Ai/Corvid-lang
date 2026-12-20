@@ -1377,11 +1377,11 @@ agent shout(i: Int) -> String:
         };
         let (status, text) = call("pick", "[5]");
         assert_eq!(status, CorvidCallStatus::RuntimeError);
-        assert!(text.as_deref().unwrap_or("").contains("list index 5 out of bounds for length 3"), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("index 5 out of bounds for list of length 3"), "{text:?}");
         assert_eq!(call("pick", "[1]"), (CorvidCallStatus::Ok, Some("21".to_string())));
         let (status, text) = call("shout", "[-1]");
         assert_eq!(status, CorvidCallStatus::RuntimeError);
-        assert!(text.as_deref().unwrap_or("").contains("out of bounds for length 2"), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("index -1 out of bounds for list of length 2"), "{text:?}");
         assert_eq!(call("shout", "[0]"), (CorvidCallStatus::Ok, Some("\"ada!\"".to_string())));
         std::mem::forget(lib);
     }

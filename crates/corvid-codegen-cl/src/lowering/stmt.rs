@@ -124,7 +124,36 @@ fn lower_stmt(
             hold_next(true);
             let slot = super::expr::checked_list_slot(builder, module, runtime, container, index);
             hold_next(false);
-            if let Some(op) = op {
+            if let Some(op) = op.filter(|_| crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element))) {
+                // The slot's text is borrowed for the call; storing the
+                // result below releases it. A held index past the end
+                // gives a zeroed stand-in slot, which holds no text to
+                // call with: no call is made there, and the release of
+                // what the stand-in was given lets the right side go.
+                match in_bounds {
+                    Some(in_bounds) => {
+                        let combine = builder.create_block();
+                        let after = builder.create_block();
+                        builder.append_block_param(after, I64);
+                        // An `Int` right side is no text to release:
+                        // the stand-in keeps nothing then.
+                        let kept = if is_refcounted_type(&value.ty) { item } else { builder.ins().iconst(I64, 0) };
+                        builder.ins().brif(in_bounds, combine, &[], after, &[kept.into()]);
+                        builder.switch_to_block(combine);
+                        builder.seal_block(combine);
+                        let old = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
+                        let combined = super::expr::combine_text_scalar_values(builder, module, runtime, op, element, &value.ty, old, item, *span)?;
+                        builder.ins().jump(after, &[combined.into()]);
+                        builder.switch_to_block(after);
+                        builder.seal_block(after);
+                        item = builder.block_params(after)[0];
+                    }
+                    None => {
+                        let old = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
+                        item = super::expr::combine_text_scalar_values(builder, module, runtime, op, element, &value.ty, old, item, *span)?;
+                    }
+                }
+            } else if let Some(op) = op {
                 let layout = cl_type_for(element, *span)?;
                 let old = builder.ins().load(layout, MemFlags::trusted(), slot, 0);
                 hold_next(true);

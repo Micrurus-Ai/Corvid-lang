@@ -403,6 +403,26 @@ agent main() -> String:
     assert_eq!(out, "PT1.5S 2026-07-11T08:30:01Z");
 }
 
+/// Compound assignment to a list's `Duration` and `Instant` items, with an
+/// `Int` on the right of `*=`, gives the interpreter's values.
+#[test]
+fn compound_assignment_on_time_items_matches_the_interpreter() {
+    let out = assert_parity_text(
+        r#"
+agent main() -> String:
+    start = Instant.from_epoch_milliseconds(1783758600000)
+    step: Duration = Instant.from_epoch_milliseconds(1783758600500) - start
+    laps: List<Duration> = [step, step]
+    laps[0] *= 3
+    laps[1] += laps[0]
+    marks: List<Instant> = [start]
+    marks[0] += laps[1]
+    return laps[0].to_string() + " " + laps[1].to_string() + " " + marks[0].to_string()
+"#,
+    );
+    assert_eq!(out, "PT1.5S PT2S 2026-07-11T08:30:02Z");
+}
+
 /// B06: the duration literal is exact on both tiers, combines with the
 /// duration arithmetic, and a computed duration multiplies one.
 #[test]
