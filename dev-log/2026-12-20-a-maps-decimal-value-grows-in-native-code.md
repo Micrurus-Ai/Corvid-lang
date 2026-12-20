@@ -1,6 +1,6 @@
 # A map's `Decimal` value grows with `+=` in native code
 
-The native half of [a map's `Decimal` value grows with `+=`](2026-12-21-a-maps-decimal-value-grows-with-plus-equals.md), in the same pull request.
+The native half of [a map's `Decimal` value grows with `+=`](2026-12-21-a-maps-decimal-value-grows-in-place.md), in the same pull request.
 
 **What.** `totals["ana"] += 2.20`, and `-=` and `*=`, on a `Map<String, Decimal>` or a map of a time value, now run natively with the interpreter's digits. The map path reads the value from its slot as it does for an `Int` (`corvid_ordered_map_require_int`, which stops on a missing key), then calls the operator's runtime entry point on it through `combine_text_scalar_values`, the call a list's item takes since #1069, and stores the result with `map_set`, which releases the old value. Inside a library, a held missing key reads 0, which is no text to call with, so no call is made. The held path that leaves the map as it was now also releases the right side or the result it did not store.
 
