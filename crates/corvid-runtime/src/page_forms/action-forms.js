@@ -80,10 +80,18 @@ async function showLiveReceipt(form, reply) {
         const response = await reply;
         const value = await response.json();
         status.textContent = response.corvidFormError ?? (response.status === 202 ? "Waiting for approval: " + value.approval_id :
-            response.ok ? "Action completed." : value?.detail || "Action refused.");
+            response.ok ? "Action completed." : refusedSaid(value) || value?.detail || "Action refused.");
     } catch (error) {
         status.textContent = error?.name === "ActionOutcomeUnknown" ? error.message : "Could not read the action reply.";
     }
+}
+
+// What a refused input says to a person: each refused field by the label the
+// form gives it, then what to write. `detail` names a field as a program
+// does, in code marks, so it is used only when the answer lists no field.
+function refusedSaid(value) {
+    const refused = Array.isArray(value?.refused) ? value.refused : [];
+    return refused.map(entry => (entry.label ? entry.label + ": " : "") + entry.message).join(" ");
 }
 
 async function submit(form, button, destination, region, status, output, agentInvoked) {
