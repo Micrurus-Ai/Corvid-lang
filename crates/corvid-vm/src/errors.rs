@@ -203,9 +203,7 @@ impl fmt::Display for InterpErrorKind {
                 write!(f, "no field `{field}` on type `{struct_name}`")
             }
             Self::Arithmetic(msg) => write!(f, "arithmetic error: {msg}"),
-            Self::MissingMapKey { key } => {
-                write!(f, "the map has no key {key} to change: set it first, with `map[key] = value`")
-            }
+            Self::MissingMapKey { key } => f.write_str(&corvid_runtime::missing_map_key::sentence(key)),
             Self::IndexOutOfBounds { len, index } => {
                 write!(f, "index {index} out of bounds for list of length {len}")
             }

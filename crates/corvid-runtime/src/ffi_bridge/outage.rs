@@ -168,25 +168,34 @@ pub(crate) fn library_stop_held() -> bool {
 }
 
 /// A compound assignment to a map key the map lacks (`counts[k] += 1`),
-/// inside a library call whose code tests the slot next: held with the
-/// message a binary prints, returning 1 (LF-3c). Otherwise 0, and the
-/// caller stops the program as before.
+/// for a map keyed by text. Inside a library call whose code tests the
+/// slot next, the stop is held for the host and this returns 1 (LF-3c);
+/// otherwise the program stops with the interpreter's sentence
+/// ([`crate::missing_map_key::sentence`]) and this does not return.
 ///
 /// # Safety
 /// `key` must be a live Corvid String.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_library_hold_missing_key(key: crate::abi::CorvidString) -> u8 {
+pub unsafe extern "C" fn corvid_missing_map_key_stop(key: crate::abi::CorvidString) -> u8 {
     let key = unsafe { super::strings::borrow_corvid_string(&key) };
-    u8::from(hold_runtime_error(&format_args!("compound assignment requires an existing map key: missing key `{key}`")))
+    missing_map_key_stop(&crate::shown_text::shown_text(&key))
 }
 
-/// [`corvid_library_hold_missing_key`] for a map whose keys are held as
-/// their value: an `Int` (`key_kind` 0) or a `Bool` (1), named as the
-/// interpreter names it.
+/// [`corvid_missing_map_key_stop`] for a map whose keys are held as their
+/// value: an `Int` (`key_kind` 0) or a `Bool` (1), shown bare as the
+/// interpreter shows it.
 #[no_mangle]
-pub extern "C" fn corvid_library_hold_missing_value_key(key_kind: i64, key: i64) -> u8 {
+pub extern "C" fn corvid_missing_map_value_key_stop(key_kind: i64, key: i64) -> u8 {
     let shown = if key_kind == corvid_abi::equality::EqualityLayout::Bool as i64 { (key != 0).to_string() } else { key.to_string() };
-    u8::from(hold_runtime_error(&format_args!("compound assignment requires an existing map key: missing key `{shown}`")))
+    missing_map_key_stop(&shown)
+}
+
+fn missing_map_key_stop(shown: &str) -> u8 {
+    let sentence = crate::missing_map_key::sentence(shown);
+    if hold_runtime_error(&sentence) {
+        return 1;
+    }
+    super::native_scalar::runtime_trap(&sentence)
 }
 
 /// The slot, locked; the flag follows it when the guard is released.

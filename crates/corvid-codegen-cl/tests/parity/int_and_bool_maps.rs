@@ -3,7 +3,7 @@
 //! interpreter's map finds it. Every program runs on both tiers and must
 //! answer the same, with each allocation released.
 
-use super::scalar_harness::assert_parity_text;
+use super::scalar_harness::{assert_parity_stop, assert_parity_text};
 
 #[test]
 fn an_int_keyed_map_is_built_read_and_changed() {
@@ -115,4 +115,19 @@ agent main() -> Map<Bool, Int>:
 "#,
     );
     assert_eq!(out, "[[false,2],[true,5]]");
+}
+
+/// Growing a value under a key the map lacks stops both engines with one
+/// sentence, the key shown as the program shows a value: an `Int` bare,
+/// text in double quotes.
+#[test]
+fn a_missing_key_in_a_compound_assignment_stops_both_engines_with_one_sentence() {
+    assert_parity_stop(
+        "agent main() -> Int:\n    by_hour: Map<Int, Int> = {9: 3}\n    by_hour[7] += 1\n    return 0\n",
+        "the map has no key 7 to change: set it first, with `map[key] = value`",
+    );
+    assert_parity_stop(
+        "agent main() -> Int:\n    counts = {\"ana\": 1}\n    counts[\"c\\\"y\"] += 1\n    return 0\n",
+        "the map has no key \"c\\\"y\" to change: set it first, with `map[key] = value`",
+    );
 }
