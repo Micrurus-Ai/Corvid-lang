@@ -117,9 +117,10 @@ pub fn needs_a_string(ty: &Type, found: &J) -> String {
 /// days, weeks, months and years, which a Duration refuses, so the schema
 /// states the narrower rule; a reader that checks it never sends what
 /// Corvid refuses. Written without lookahead, which not every pattern
-/// engine has.
+/// engine has, and with the sign's `-` escaped, as [`DECIMAL_PATTERN`]'s
+/// is, so a client that compiles it with the `v` flag can.
 pub const DURATION_PATTERN: &str =
-    "^[+-]?PT([0-9]+H([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+M([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+(\\.[0-9]{1,9})?S)$";
+    "^[+\\-]?PT([0-9]+H([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+M([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+(\\.[0-9]{1,9})?S)$";
 
 /// The shape of the text `corvid_decimal::Decimal::parse` reads: an
 /// optional sign, digits, and optionally a point and digits. Not anchored:
@@ -188,7 +189,8 @@ pub fn json_schema_by_name(name: &str) -> Option<J> {
         "Bytes" => json!({
             "type": "string",
             "contentEncoding": "base64url",
-            "pattern": "^[A-Za-z0-9_-]*={0,2}$",
+            // `-` escaped, as in `DECIMAL_PATTERN`, for a `v`-flag client.
+            "pattern": "^[A-Za-z0-9_\\-]*={0,2}$",
             "description": "bytes written as URL-safe base64 (RFC 4648 section 5) without padding, such as 3q2-7w",
         }),
         _ => return None,
@@ -306,6 +308,23 @@ mod decimal_pattern_tests {
             let pattern = super::decimal_pattern(places);
             assert!(!has_a_bare_hyphen_in_a_class(&pattern), "{pattern}");
         }
+    }
+
+    /// Every pattern a published schema carries compiles in a client that
+    /// compiles it as a browser does, with the `v` flag: a page's own
+    /// script, or an assistant's tool that checks an answer before sending
+    /// it. `Duration` and `Bytes` carried a bare `-` until 2026-12-21.
+    #[test]
+    fn no_pattern_a_schema_publishes_has_a_bare_hyphen_in_a_class() {
+        let mut checked = 0;
+        for name in ["Decimal", "Duration", "Instant", "TimeZone", "ZonedTime", "Currency", "Locale", "Bytes"] {
+            let schema = crate::text_scalar::json_schema_by_name(name).expect(name);
+            if let Some(pattern) = schema["pattern"].as_str() {
+                assert!(!has_a_bare_hyphen_in_a_class(pattern), "{name}: {pattern}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 4, "Decimal, Duration, Currency and Bytes carry a pattern");
     }
 
     /// With a bound on its places the pattern takes exactly the text the
