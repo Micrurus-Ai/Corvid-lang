@@ -74,7 +74,7 @@ All of it is pure, so it runs in a `calc` and replays without being recorded.
 
 ## Both engines
 
-Agreed with the session that owns native code before slice 1 is built: how a built program holds a `Date` (the choice is between its exact text, as a `Decimal` is held, and a count of days), with every calendar calculation in `corvid-time`, called by the interpreter and by native code, so the two cannot disagree about a leap year. Each slice below lands with its native half in the same pull request and one test that runs both.
+Agreed with the session that owns native code: a built program holds a `Date` as its exact ISO text (`2027-03-13`), as it holds a `Decimal` and the time types. That puts it in the family of values written as text that native code already has, defined once, so reference counting, list and record slots, printing, equality, JSON in and out, table reads and writes and field assignment come with it; a count of days would need its own path through each. Every calendar calculation stays in `corvid-time`, called by the interpreter and by native code on that text, so the two cannot disagree about a leap year. ISO dates order correctly as text, so comparison is a text comparison and SQLite keeps them in order. The cost is that each operation reads its operands again; that is already on the backend list for `Decimal` (measure, and if reading dominates, change how the whole family is held at once). Each slice below lands with its native half in the same pull request and one test that runs both.
 
 ## Slices
 
