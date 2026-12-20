@@ -133,3 +133,22 @@ agent main() -> String:
     assert_eq!(interpreted, "sliced true 2 named true has true missing false same true differ true tallies true kept false");
     assert_eq!(compiled, interpreted);
 }
+
+/// A list of grounded numbers reversed in place: the items change places,
+/// and each keeps its number, as the interpreter's does.
+#[test]
+fn a_list_of_grounded_numbers_reverses_as_the_interpreter() {
+    let (interpreted, compiled) = run_both(
+        r#"
+agent main() -> String:
+    a = grounded_echo("red").length()
+    b = grounded_echo("blue").length()
+    c = grounded_echo("green").length()
+    counts = [a, b, c]
+    counts.reverse()
+    return "first " + counts[0].to_string() + " last " + counts[2].to_string() + " same " + (counts == [c, b, a]).to_string() + " has " + counts.contains(b).to_string()
+"#,
+    );
+    assert_eq!(interpreted, "first 5 last 3 same true has true");
+    assert_eq!(compiled, interpreted);
+}
