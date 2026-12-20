@@ -268,6 +268,7 @@ class PreviewForm(HTMLParser):
     def __init__(self, html):
         super().__init__()
         self.fields = {}
+        self.number = None
         self.action = None
         self.feed(html)
 
@@ -278,6 +279,12 @@ class PreviewForm(HTMLParser):
             self.action = attrs["action"]
             self.tool = attrs.get("toolname")
         elif tag == "input":
+            # A form that posts carries its own number, which says which form
+            # of the program it is. It is the server's, not one of the fields
+            # a person fills or a caller sends.
+            if attrs["name"] == "corvid_form":
+                self.number = attrs["value"]
+                return
             self.fields[attrs["name"]] = attrs["value"]
 
 
@@ -314,6 +321,7 @@ def check_suggestions(url, provider, original, channel, http_only, regression_di
     # A form that changes something carries the reserved token field, which
     # the page script fills; the form's own fields are the proposal's.
     assert form.fields.pop("corvid_csrf", None) == "", form.fields
+    assert form.number and form.number.isdigit(), form.number
     assert form.action == "/save" and form.fields == {"shelf": "2", "title": title}
     first = provider.requests.get(timeout=2)
     second = provider.requests.get(timeout=2)
