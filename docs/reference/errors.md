@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**212 of 246** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**218 of 253** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -32,6 +32,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. | No |
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. | Yes |
 | `E0062` | `ParseErrorKind::MockOfModuleMember` | A `mock` that names a tool or prompt through a module imported whole, `mock ai.lookup(...)`. Not built yet: the name is imported with `use` and the mock names it. `module` and `member` are the two halves written. | No |
+| `E0063` | `ParseErrorKind::TestCallerLine` | A test's `caller:` line written in a way it cannot be read: a field written twice, one a caller does not have, a field a signed-in person needs missing, a value that is not a string or a list of strings, a second `caller:` line, the line below setup or an assertion, or the line in an `eval`. `problem` says which, and what to write. | No |
 
 ## E01xx: Effects, approval and secrets
 
@@ -260,6 +261,12 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0731` | `TypeErrorKind::RunsAtOnceInvalid` | A server's `runs at once:` is not a whole number from 1 to 256. `owner` is "server `api`" or "action `summarize_archive`". | Yes |
 | `E0732` | `TypeErrorKind::KeptTokensNeedKey` | A provider declares `keep_token:` and the identity block declares no `encryption:` key to seal the kept tokens under. | Yes |
 | `E0733` | `TypeErrorKind::RetriesAnsweredInvalid` | `retries answered for:` outside 1 minute to 720 hours. | Yes |
+| `E0734` | `TypeErrorKind::TestCallerNeeded` | A test calls an action that takes a `Caller`, and the test has no `caller:` line to say who is calling. `permissions` are what the action's `requires` names, for the line the hint offers. | Yes |
+| `E0735` | `TypeErrorKind::TestCallerPassed` | A test with a `caller:` line passes a `Caller` to an action itself: the line supplies it, as a server does. | Yes |
+| `E0736` | `TypeErrorKind::TestCallerUnknownRole` | A test's `caller:` line names a role the program's `identity` block does not declare. | Yes |
+| `E0737` | `TypeErrorKind::TestCallerWithoutSignIn` | A test has a `caller:` line, and the program has no sign-in: it declares no `identity` block. | Yes |
+| `E0738` | `TypeErrorKind::RefusedNotAnActionCall` | `assert refused` holds something other than a direct call to an action of this program. | Yes |
+| `E0739` | `TypeErrorKind::RefusedWithoutCaller` | `assert refused` in a test, or an `eval`, that does not say who is calling. | Yes |
 
 ## E08xx: Connectors
 

@@ -384,6 +384,25 @@ pub enum TypeErrorKind {
     /// An action reads its caller (a `Caller` parameter) but requires no
     /// sign-in, so no caller is ever verified.
     ActionCallerWithoutSignIn { action: String, param: String },
+    /// A test calls an action that takes a `Caller`, and the test has no
+    /// `caller:` line to say who is calling. `permissions` are what the
+    /// action's `requires` names, for the line the hint offers.
+    TestCallerNeeded { action: String, permissions: Vec<String> },
+    /// A test with a `caller:` line passes a `Caller` to an action itself:
+    /// the line supplies it, as a server does.
+    TestCallerPassed { action: String },
+    /// A test's `caller:` line names a role the program's `identity`
+    /// block does not declare.
+    TestCallerUnknownRole { role: String, declared: Vec<String> },
+    /// A test has a `caller:` line, and the program has no sign-in: it
+    /// declares no `identity` block.
+    TestCallerWithoutSignIn,
+    /// `assert refused` holds something other than a direct call to an
+    /// action of this program.
+    RefusedNotAnActionCall,
+    /// `assert refused` in a test, or an `eval`, that does not say who is
+    /// calling.
+    RefusedWithoutCaller,
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -989,6 +1008,12 @@ impl TypeErrorKind {
             Self::ActionPathTaken { .. } => "E0711",
             Self::AssistantsWithoutIdentity { .. } => "E0712",
             Self::ActionCallerWithoutSignIn { .. } => "E0713",
+            Self::TestCallerNeeded { .. } => "E0734",
+            Self::TestCallerPassed { .. } => "E0735",
+            Self::TestCallerUnknownRole { .. } => "E0736",
+            Self::TestCallerWithoutSignIn => "E0737",
+            Self::RefusedNotAnActionCall => "E0738",
+            Self::RefusedWithoutCaller => "E0739",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1415,6 +1440,24 @@ impl TypeErrorKind {
             Self::ActionCallerWithoutSignIn { action, param } => format!(
                 "action `{action}` reads its caller as `{param}`, but `requires anyone` verifies no caller"
             ),
+            Self::TestCallerNeeded { action, .. } => format!(
+                "`{action}` takes a `Caller`, which a server fills in from the signed-in person, and this test does not say who is calling"
+            ),
+            Self::TestCallerPassed { action } => format!(
+                "`{action}` is given its `Caller` by the test's `caller:` line, as a server gives it the signed-in person; leave the `Caller` argument out"
+            ),
+            Self::TestCallerUnknownRole { role, .. } => {
+                format!("the role `{role}` is not one the program's `identity` block declares")
+            }
+            Self::TestCallerWithoutSignIn => {
+                "this test says who is calling, but the program has no sign-in: it declares no `identity` block".to_string()
+            }
+            Self::RefusedNotAnActionCall => {
+                "`assert refused` holds a call to an action, written directly, such as `assert refused archive(3) because forbidden`; this is not one".to_string()
+            }
+            Self::RefusedWithoutCaller => {
+                "`assert refused` needs the test to say who is calling, and this one has no `caller:` line".to_string()
+            }
             Self::ActorFromInput { place, at } => {
                 format!("a `Caller` cannot be part of {place}{at}: the sender could name any caller")
             }
@@ -2384,6 +2427,27 @@ impl TypeErrorKind {
             ),
             Self::ActionCallerWithoutSignIn { .. } => Some(
                 "require a signed-in caller, such as `requires authenticated`, or remove the `Caller` parameter".into(),
+            ),
+            Self::TestCallerNeeded { permissions, .. } => {
+                let held = permissions.iter().map(|permission| format!("{permission:?}")).collect::<Vec<_>>().join(", ");
+                Some(format!(
+                    "add a `caller:` line at the top of the test, and call the action without the `Caller`:\n    caller:\n        id: \"ana\"\n        display_name: \"Ana\"\n        permissions: [{held}]\nor `caller: signed_out` to test that nobody signed in is refused"
+                ))
+            }
+            Self::TestCallerPassed { .. } => Some("call the action with its other arguments only".into()),
+            Self::TestCallerUnknownRole { declared, .. } => Some(if declared.is_empty() {
+                "the `identity` block declares no roles; give the caller `permissions` instead, or declare the role under `roles:`".into()
+            } else {
+                format!("use one of the declared roles: {}", declared.iter().map(|role| format!("`{role}`")).collect::<Vec<_>>().join(", "))
+            }),
+            Self::TestCallerWithoutSignIn => Some(
+                "remove the `caller:` line, or declare an `identity` block so people can sign in".into(),
+            ),
+            Self::RefusedNotAnActionCall => Some(
+                "write the call to the action by its name after `refused`: only a call the test makes to an action directly is checked as a server checks it".into(),
+            ),
+            Self::RefusedWithoutCaller => Some(
+                "add `caller: signed_out` or a `caller:` block with the person's `id`, `display_name` and `permissions` at the top of the test".into(),
             ),
             Self::ActorFromInput { .. } => Some(
                 "a `Caller` comes only from the verified session: give an action a `Caller` parameter of its own, or read `actor` in a route that requires a sign-in".into(),

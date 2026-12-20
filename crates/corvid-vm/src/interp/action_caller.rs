@@ -7,13 +7,19 @@
 //! that requires less from lending its caller to an action that requires
 //! more: `requires authenticated` cannot call through to `requires
 //! permission("board.edit")` for a caller without that permission.
+//!
+//! The decision is `corvid_runtime::route_policy::decide_access`, the one
+//! a server makes for a verified person and a test makes for its
+//! `caller:` line.
 
 use super::Interpreter;
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::Value;
 use corvid_ast::Span;
 use corvid_ir::IrAgent;
+use corvid_runtime::route_policy::{decide_access, AccessRefusal, CallerFacts};
 use corvid_types::action_input::is_caller;
+use std::collections::HashMap;
 
 impl<'ir> Interpreter<'ir> {
     pub(super) fn check_action_caller(&self, agent: &IrAgent, args: &[Value], span: Span) -> Result<(), InterpError> {
@@ -25,6 +31,10 @@ impl<'ir> Interpreter<'ir> {
                 continue;
             }
             let Value::Struct(caller) = arg else { continue };
+            let text = |field: &str| match caller.get_field(field) {
+                Some(Value::String(text)) => text.to_string(),
+                _ => String::new(),
+            };
             let held = |field: &str| -> Vec<String> {
                 match caller.get_field(field) {
                     Some(Value::List(items)) => items
@@ -38,16 +48,18 @@ impl<'ir> Interpreter<'ir> {
                     _ => Vec::new(),
                 }
             };
-            let roles = held("roles");
-            let permissions = held("permissions");
-            let missing = corvid_runtime::route_policy::missing_authority(&action.policy, &roles, &permissions);
-            if let Some(missing) = missing {
-                let caller = match caller.get_field("id") {
-                    Some(Value::String(id)) => id.to_string(),
-                    _ => String::new(),
-                };
+            // The value already holds every permission its roles grant, so
+            // no role map is read again.
+            let facts = CallerFacts {
+                id: text("id"),
+                tenant: text("tenant"),
+                display_name: text("display_name"),
+                roles: held("roles"),
+                permissions: held("permissions"),
+            };
+            if let Err(AccessRefusal::Lacks { missing }) = decide_access(&action.policy, Some(&facts), &HashMap::new(), true) {
                 return Err(InterpError::new(
-                    InterpErrorKind::CallerLacksAuthority { action: action.name.clone(), caller, missing },
+                    InterpErrorKind::CallerLacksAuthority { action: action.name.clone(), caller: facts.id, missing },
                     span,
                 ));
             }

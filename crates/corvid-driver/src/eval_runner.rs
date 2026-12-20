@@ -125,6 +125,8 @@ pub(crate) fn evals_as_tests(ir: &IrFile) -> IrFile {
             name: eval.name.clone(),
             trace_fixture: None,
             approvals: eval.approvals,
+            // An eval cannot say who is calling yet.
+            caller: None,
             body: eval.body.clone(),
             assertions: eval.assertions.clone(),
             span: eval.span,
