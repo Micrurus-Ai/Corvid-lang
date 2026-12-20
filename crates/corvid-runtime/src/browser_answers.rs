@@ -82,7 +82,14 @@ pub fn failure_page(status: u16, json: &serde_json::Value, loading_a_page: bool,
     if refused_as(PolicyRefusal::CSRF_FAILED) {
         return page_with_a_note(NOT_SENT, PAGE_TOO_OLD, &[], back, Some(crate::route_policy::CSRF_HOW_TO_SEND));
     }
-    page_with_steps(reason(status).unwrap_or("The request failed"), &refusal_detail(json, status), &[], back)
+    // A refused input is said from its entries, each field by its label:
+    // `detail` names a field as a program does, in marks for code.
+    let detail = if json.get("refused").is_some_and(|refused| refused.as_array().is_some_and(|entries| !entries.is_empty())) {
+        refused_values_said(json).1
+    } else {
+        refusal_detail(json, status)
+    };
+    page_with_steps(reason(status).unwrap_or("The request failed"), &detail, &[], back)
 }
 
 /// Where a failure page's "Back" leads: the page the request came from
@@ -181,49 +188,27 @@ pub const REFUSED_FIELD_ID: &str = "corvid-field-";
 /// field is described by.
 pub const REFUSED_SENTENCE_ID: &str = "corvid-refused-";
 
-/// What a refused field's `message` says to a person, as a sentence: the
-/// message a refusal carries for a program ("`12` is not a number between
-/// 1 and 10") with its marks for code taken out.
-///
-/// A message that already begins as a sentence, with a capital letter, is
-/// the author's own (`else "Use the format SKU-123456"`) and is shown as
-/// they wrote it.
-pub fn refused_field_sentence(message: &str) -> String {
-    if message == "is required" || message.is_empty() {
-        return "Fill this in.".to_string();
-    }
-    if message.starts_with(char::is_uppercase) {
-        return message.to_string();
-    }
-    let plain = message.replace('`', "\"");
-    let mut letters = plain.chars();
-    let mut sentence: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
-    if !sentence.ends_with(['.', '!', '?']) {
-        sentence.push('.');
-    }
-    sentence
+/// How many things there are to fix, in words up to ten: "one thing",
+/// "two things", "12 things".
+fn things(count: usize) -> String {
+    const COUNTED: [&str; 10] = ["one thing", "two things", "three things", "four things", "five things", "six things", "seven things", "eight things", "nine things", "ten things"];
+    COUNTED.get(count.wrapping_sub(1)).map_or_else(|| format!("{count} things"), |words| words.to_string())
 }
 
 /// The page a refused form comes back on
 /// (docs/proposals/a-refused-form-comes-back.md, slice 2): a heading that
 /// says how many things to fix, a list that names each one and links to
 /// its field, the form `form` again holding what was sent, and Back.
-/// `refused` is `(field, sentence)`; the form marks each field itself.
-pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)], back: &str, fields: &[crate::browser_forms::FormField<'_>]) -> String {
+/// `refused` is `(field, words)`, the words being the field's label and
+/// its sentence as the refusal's entry gives them
+/// ([`crate::refused_form::RefusedField::listed`]); the form marks each
+/// field itself.
+pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)], back: &str) -> String {
     use crate::readable_label::readable_label;
-    const COUNTED: [&str; 10] = ["one thing", "two things", "three things", "four things", "five things", "six things", "seven things", "eight things", "nine things", "ten things"];
-    let count = COUNTED.get(refused.len().wrapping_sub(1)).map_or_else(|| format!("{} things", refused.len()), |words| words.to_string());
-    let heading = format!("{}: {count} to fix", readable_label(action));
+    let heading = format!("{}: {} to fix", readable_label(action), things(refused.len()));
     let items: String = refused
         .iter()
-        .map(|(field, sentence)| {
-            let words = if fields.iter().any(|f| f.name == field && f.label.is_some()) {
-                sentence.clone()
-            } else {
-                format!("{}: {sentence}", readable_label(field))
-            };
-            format!("<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}</a></li>", escape(field), escape(&words))
-        })
+        .map(|(field, words)| format!("<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}</a></li>", escape(field), escape(words)))
         .collect();
     let mut page = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><ul>{items}</ul>{form}<p><a href=\"{b}\">Back</a></p></main></body></html>",
@@ -234,42 +219,23 @@ pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)],
     page
 }
 
-/// What a refused value's answer says to a person, in one sentence, from
-/// the JSON alone (so both servers say the same):
-/// - the author's own message, when a rule of the program's refused it;
-/// - otherwise the field as a label with what was expected and what was
-///   sent ("Value eur must be a number between 1 and 2000. This is 0.");
-/// - otherwise the `detail`, with what only a program wants taken out: a
-///   position in the source, and "form param `value_eur`" said as the
-///   field's label.
-pub fn refused_value_sentence(json: &serde_json::Value) -> String {
-    use crate::readable_label::label_of_path;
-    let text = |key: &str| json.get(key).and_then(|v| v.as_str()).unwrap_or("");
-    if !text("message").is_empty() {
-        return text("message").to_string();
+/// What a refused input's answer says to a person on a page that draws
+/// no form: how many values were refused, and each one as its entry says
+/// it, the field's label and then its sentence ("Value eur: Write a
+/// number between 1 and 2000."), from the JSON alone, so both servers say
+/// the same. No sentence is taken apart: the label and the sentence are
+/// keys of the entry.
+///
+/// An answer that lists no value (the whole request was refused) says
+/// its `detail`, without a position in the source.
+pub fn refused_values_said(json: &serde_json::Value) -> (usize, String) {
+    let refused = crate::refused_form::refused_fields(json);
+    if !refused.is_empty() {
+        let said: Vec<String> = refused.iter().map(crate::refused_form::RefusedField::listed).collect();
+        return (refused.len(), said.join(" "));
     }
-    if !text("path").is_empty() && !text("expected").is_empty() {
-        let found = text("found");
-        let this = if found.is_empty() { String::new() } else { format!(" This is {found}.") };
-        return format!("{} must be {}.{this}", label_of_path(text("path")), text("expected"));
-    }
-    let detail = without_position(text("detail"));
-    let named = |rest: &str| -> Option<(String, String)> {
-        let rest = rest.strip_prefix('`')?;
-        let (name, after) = rest.split_once('`')?;
-        Some((label_of_path(name), after.to_string()))
-    };
-    for missing in ["missing form param ", "missing query param "] {
-        if let Some((label, _)) = detail.strip_prefix(missing).and_then(named) {
-            return format!("{label} is needed.");
-        }
-    }
-    for given in ["form param ", "query param ", "parameter "] {
-        if let Some((label, after)) = detail.strip_prefix(given).and_then(named) {
-            return format!("{label}{after}");
-        }
-    }
-    if detail.is_empty() { "A value was refused.".to_string() } else { detail.to_string() }
+    let detail = without_position(json.get("detail").and_then(|v| v.as_str()).unwrap_or(""));
+    (1, if detail.is_empty() { "A value was refused.".to_string() } else { detail.to_string() })
 }
 
 /// `detail` without a leading `[12..15] `: an error's place in the source,
@@ -401,7 +367,8 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
         let page = page_with_a_note(NOT_SENT, PAGE_TOO_OLD, &[], Some(&back), Some(crate::route_policy::CSRF_HOW_TO_SEND));
         return BrowserAnswer { status, location: None, page: Some(page) };
     } else if status == 400 {
-        (format!("{name}: one thing to fix"), refused_value_sentence(&json))
+        let (count, said) = refused_values_said(&json);
+        (format!("{name}: {} to fix", things(count)), said)
     } else {
         (format!("{name} did not run"), without_position(&refusal_detail(&json, status)).to_string())
     };
@@ -574,34 +541,27 @@ mod tests {
         let pages = [
             sign_in(&ways, false, None).and_then(|answer| answer.page).expect("a sign-in page"),
             page_with_steps("Not found", "Nothing is here.", &[], Some("/")),
-            refused_form_page("Place", "<form></form>", &[("sku".to_string(), "Use the format SKU-123456".to_string())], "/", &[]),
+            refused_form_page("Place", "<form></form>", &[("sku".to_string(), "Sku: Use the format SKU-123456".to_string())], "/"),
         ];
         for page in pages {
             assert!(page.starts_with("<!doctype html><html lang=\"en\">"), "{page}");
         }
     }
 
-    #[test]
-    fn a_refused_fields_message_is_a_sentence_for_a_person() {
-        assert_eq!(refused_field_sentence("`12` is not a number between 1 and 10"), "\"12\" is not a number between 1 and 10.");
-        assert_eq!(refused_field_sentence("an empty value is not text of 1 to 80 characters"), "An empty value is not text of 1 to 80 characters.");
-        assert_eq!(refused_field_sentence("is required"), "Fill this in.");
-        assert_eq!(refused_field_sentence("Use the format SKU-123456."), "Use the format SKU-123456.");
-        // The author's own words are shown as they were written.
-        assert_eq!(refused_field_sentence("Use the format SKU-123456"), "Use the format SKU-123456");
-    }
-
+    /// The list at the top shows the words it is given for each field,
+    /// which are the label and the sentence of the refusal's entry: the
+    /// page adds no name of its own and rewrites nothing.
     #[test]
     fn a_refused_forms_page_counts_what_to_fix_and_links_to_each_field() {
-        let one = vec![("due_date".to_string(), "Fill this in.".to_string())];
-        let page = refused_form_page("add_item", "<form></form>", &one, "/list", &[]);
+        let one = vec![("due_date".to_string(), "When it is due: Fill this in.".to_string())];
+        let page = refused_form_page("add_item", "<form></form>", &one, "/list");
         assert!(page.contains("<h1>Add item: one thing to fix</h1>"), "{page}");
-        assert!(page.contains("<li><a href=\"#corvid-field-due_date\">Due date: Fill this in.</a></li>"), "{page}");
+        assert!(page.contains("<li><a href=\"#corvid-field-due_date\">When it is due: Fill this in.</a></li>"), "{page}");
         assert!(page.contains("<form></form><p><a href=\"/list\">Back</a></p>"), "{page}");
         let twelve: Vec<(String, String)> = (0..12).map(|n| (format!("f{n}"), "Fill this in.".to_string())).collect();
-        assert!(refused_form_page("add_item", "", &twelve, "/", &[]).contains("<h1>Add item: 12 things to fix</h1>"));
-        let two = vec![one[0].clone(), ("note".to_string(), "<b>".to_string())];
-        let page = refused_form_page("add_item", "", &two, "/", &[]);
+        assert!(refused_form_page("add_item", "", &twelve, "/").contains("<h1>Add item: 12 things to fix</h1>"));
+        let two = vec![one[0].clone(), ("note".to_string(), "Note: <b>".to_string())];
+        let page = refused_form_page("add_item", "", &two, "/");
         assert!(page.contains("two things to fix") && page.contains("Note: &lt;b&gt;"), "a sentence is escaped: {page}");
     }
 
@@ -717,26 +677,47 @@ mod tests {
     fn a_refused_value_is_one_thing_to_fix_in_the_authors_words() {
         let own_rule = serde_json::json!({
             "error": "invalid_input",
-            "detail": "[0..0] `NewItem.owner_email`: Write an email address, like ana@example.com (this value is \"nope\", which `looks_like_email` refuses)",
+            "detail": "`owner_email`: Write an email address, like ana@example.com",
             "field": "NewItem.owner_email", "rule": "looks_like_email", "message": "Write an email address, like ana@example.com",
+            "refused": [{ "path": "owner_email", "in": "body", "label": "Your email", "rule": "looks_like_email", "message": "Write an email address, like ana@example.com", "found": "\"nope\"", "value": "nope", "missing": false }],
         });
         let page = form_page(400, own_rule, &ActionFacts::default());
         assert!(page.contains("<h1>Add item: one thing to fix</h1>"), "{page}");
-        assert!(page.contains("<p>Write an email address, like ana@example.com</p>"), "{page}");
-        for hidden in ["[0..0]", "NewItem", "looks_like_email", "add_item"] {
+        assert!(page.contains("<p>Your email: Write an email address, like ana@example.com</p>"), "{page}");
+        for hidden in ["NewItem", "looks_like_email", "add_item", "`"] {
             assert!(!page.contains(hidden), "a person is shown `{hidden}`: {page}");
         }
         assert!(page.contains("<a href=\"/shelf\">Back</a>"), "{page}");
     }
 
+    /// A page that draws no form says each refused value as its entry
+    /// does: the label, then the sentence. One style for a built-in rule,
+    /// a value that was not sent and a rule of the program's own, and
+    /// nothing is read out of `detail` or the keys beside the list.
     #[test]
-    fn a_built_in_rules_refusal_names_the_field_as_its_label() {
-        let from_json = serde_json::json!({ "error": "invalid_body", "path": "value_eur", "expected": "a number between 1 and 2000", "found": "0", "detail": "at `value_eur`: expected a number between 1 and 2000, found 0" });
-        assert_eq!(refused_value_sentence(&from_json), "Value eur must be a number between 1 and 2000. This is 0.");
-        let from_a_form = serde_json::json!({ "error": "invalid_form", "detail": "form param `value_eur`: `0` is not a number between 1 and 2000" });
-        assert_eq!(refused_value_sentence(&from_a_form), "Value eur: `0` is not a number between 1 and 2000");
-        let missing = serde_json::json!({ "error": "invalid_form", "detail": "missing form param `value_eur`" });
-        assert_eq!(refused_value_sentence(&missing), "Value eur is needed.");
+    fn every_refused_value_is_said_from_its_entry_by_its_label() {
+        let entry = |path: &str, label: &str, message: &str| serde_json::json!({ "path": path, "label": label, "message": message });
+        let one = serde_json::json!({
+            "error": "invalid_body", "path": "value_eur", "expected": "a number between 1 and 2000", "found": "0",
+            "detail": "`value_eur`: Write a number between 1 and 2000.",
+            "refused": [entry("value_eur", "Value eur", "Write a number between 1 and 2000.")],
+        });
+        assert_eq!(refused_values_said(&one), (1, "Value eur: Write a number between 1 and 2000.".to_string()));
+        let three = serde_json::json!({
+            "error": "invalid_form",
+            "detail": "`value_eur`: Fill this in. (2 more values were refused.)",
+            "refused": [entry("value_eur", "Value eur", "Fill this in."), entry("day", "Which Saturday", "Write the date as 2027-03-13."), entry("", "", "Send an object.")],
+        });
+        assert_eq!(refused_values_said(&three), (3, "Value eur: Fill this in. Which Saturday: Write the date as 2027-03-13. Send an object.".to_string()));
+        let page = form_page(400, three.clone(), &ActionFacts::default());
+        assert!(page.contains("<h1>Add item: three things to fix</h1>"), "{page}");
+        // A route's failure page says the same, and not `detail` with its marks for code.
+        let page = failure_page(400, &three, false, &[], Some("/"), None);
+        assert!(page.contains("<p>Value eur: Fill this in. Which Saturday: Write the date as 2027-03-13. Send an object.</p>") && !page.contains('`'), "{page}");
+        // An answer that lists no value says its detail.
+        let whole = serde_json::json!({ "error": "invalid_form", "detail": "[0..0] form body is not form data" });
+        assert_eq!(refused_values_said(&whole), (1, "form body is not form data".to_string()));
+        assert_eq!(refused_values_said(&serde_json::json!({ "error": "invalid_form" })), (1, "A value was refused.".to_string()));
         // A position is taken out; brackets that are not one are kept.
         assert_eq!(without_position("[0..0] `x`: no"), "`x`: no");
         assert_eq!(without_position("[draft] not a position"), "[draft] not a position");
