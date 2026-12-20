@@ -49,6 +49,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let list_snapshot = declare("corvid_list_snapshot", 2, true)?;
     let list_concat = declare("corvid_list_concat", 3, true)?;
     let list_slice = declare("corvid_list_slice", 4, true)?;
+    let list_range = declare("corvid_list_range", 3, true)?;
+    // `abs` and `pow` on an Int, which can stop: the operands, then the line.
+    let int_abs = declare("corvid_int_abs", 2, true)?;
+    let int_pow = declare("corvid_int_pow", 3, true)?;
     let list_truncate = declare("corvid_list_truncate", 3, false)?;
     let list_reverse = declare("corvid_list_reverse", 1, false)?;
     let list_sort = declare("corvid_list_sort", 2, false)?;
@@ -126,6 +130,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let string_parse_int_id = module
         .declare_function("corvid_string_parse_int", Linkage::Import, &char_at_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare string_parse_int: {e}"), Span::new(0, 0)))?;
+    let string_parse_float_id = module
+        .declare_function("corvid_string_parse_float", Linkage::Import, &char_at_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare string_parse_float: {e}"), Span::new(0, 0)))?;
     // B03 text methods: encoders take the text and return a String;
     // decoders also take a Result payload slot and return its tag,
     // the `corvid_string_parse_int` shape.
@@ -667,6 +674,28 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function("corvid_float_to_string", Linkage::Import, &float_text_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare float_to_string: {e}"), Span::new(0, 0)))?;
 
+    // `min`, `max` and `pow` on a `Float`, two Floats in and one out.
+    let mut float_pair_sig = module.make_signature();
+    float_pair_sig.params.push(AbiParam::new(F64));
+    float_pair_sig.params.push(AbiParam::new(F64));
+    float_pair_sig.returns.push(AbiParam::new(F64));
+    let mut float_pair = |name: &str| {
+        module
+            .declare_function(name, Linkage::Import, &float_pair_sig)
+            .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
+    };
+    let float_min = float_pair("corvid_float_min")?;
+    let float_max = float_pair("corvid_float_max")?;
+    let float_pow = float_pair("corvid_float_pow")?;
+    // `sqrt`, which can stop: the number, then the line.
+    let mut sqrt_sig = module.make_signature();
+    sqrt_sig.params.push(AbiParam::new(F64));
+    sqrt_sig.params.push(AbiParam::new(I64));
+    sqrt_sig.returns.push(AbiParam::new(F64));
+    let float_sqrt = module
+        .declare_function("corvid_float_sqrt", Linkage::Import, &sqrt_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_sqrt: {e}"), Span::new(0, 0)))?;
+
     // Native dispatch N4 — `response.header(name)` as an Option<String>.
     let mut response_header_sig = module.make_signature();
     response_header_sig.params.push(AbiParam::new(I64));
@@ -1172,7 +1201,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         retain: retain_id,
         release: release_id,
         structural_eq, list_contains, equality_layouts: Default::default(), json_decode_plans: Default::default(),
-        list_snapshot, list_concat, list_slice, list_truncate, list_reverse, list_sort, list_new, list_append, list_bounds_error, return_temporaries: Default::default(),
+        list_snapshot, list_concat, list_slice, list_range, list_truncate, list_reverse, list_sort, list_new, list_append, list_bounds_error, return_temporaries: Default::default(),
         map_new, map_set, map_find, map_remove_at, map_require_int, map_snapshot,
         string_concat: concat_id,
         grounded_string_concat,
@@ -1195,6 +1224,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         string_split,
         list_join_strings,
         string_parse_int: string_parse_int_id,
+        string_parse_float: string_parse_float_id,
         text_methods,
         decimal_operations,
         time_operations,
@@ -1293,6 +1323,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         secret_eq,
         int_to_string,
         float_to_string,
+        float_min,
+        float_max,
+        float_pow,
+        int_abs,
+        int_pow,
+        float_sqrt,
         bool_to_string,
         response_header,
         runtime_shutdown: runtime_shutdown_id,

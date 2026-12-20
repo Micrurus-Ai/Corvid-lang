@@ -115,6 +115,10 @@ pub enum MigrateCommand {
         /// Report the rollback candidate without mutating state.
         #[arg(long)]
         dry_run: bool,
+        /// Also print the history and the state fields after the sentence,
+        /// for a script that reads them or for looking into a problem.
+        #[arg(long)]
+        details: bool,
         /// The Corvid program whose `database` block names the database,
         /// engine, connection string and TLS policy, instead of `--database`.
         #[arg(long, value_name = "SOURCE", conflicts_with = "database")]

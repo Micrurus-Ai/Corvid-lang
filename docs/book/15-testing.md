@@ -350,9 +350,35 @@ Run `corvid test main.cor` in a fresh process
 without the recording environment. A missing fixture or changed model
 input fails the test.
 
-A mock can replace a tool or prompt the test file imported with `use`. It must match the imported declaration's signature, and it answers every call to it, including calls made inside the module that declares it. A mock applies to the tests of the file it is written in.
+### Mock what a file imports
 
-A mock replaces only a tool or a prompt. A test runs an agent or a calc as written, so mock the tools and prompts it calls. A tool in a module imported whole (`import "./ai" as ai`) cannot be mocked as `ai.lookup` yet: add `use lookup` to that import line, `import "./ai" as ai use lookup`, and write `mock lookup(...)`.
+A mock can replace a tool or prompt the test file imports. Write the mock the way you write the call: `mock lookup(...)` when the file imports it with `use lookup`, and `mock ai.lookup(...)` when the file imports the module whole as `ai` and calls `ai.lookup(...)`.
+
+```corvid-fragment
+import "./ai" as ai
+import "./search" as search
+
+agent answer(id: String) -> String:
+    return ai.summarize(search.lookup(id) + ai.lookup(id))
+
+mock ai.lookup(id: String) -> String:
+    return "doc " + id
+
+mock search.lookup(id: String) -> String:
+    return "hit " + id
+
+mock ai.summarize(text: String) -> String:
+    return "short: " + text
+
+test an_answer_reads_both_sources:
+    assert answer("7") == "short: hit 7doc 7"
+```
+
+Two modules that both have a `lookup` are mocked side by side with no renaming. The mock must match the imported declaration's signature, and it answers every call to it, including calls made inside the module that declares it. The tool or prompt must be `public` in its module, as it must be for a call. A mock applies to the tests of the file it is written in.
+
+A mock replaces only a tool or a prompt. A test runs an agent or a calc as written, so mock the tools and prompts it calls.
+
+Tests run on the interpreter, through `corvid test`. A built program carries no tests and no mocks.
 
 ## CI integration
 

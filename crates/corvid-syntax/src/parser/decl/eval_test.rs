@@ -108,15 +108,23 @@ impl<'a> Parser<'a> {
         let start = self.peek_span();
         self.bump(); // mock
 
-        let (target, target_span) = self.expect_ident()?;
-        // `mock ai.lookup(...)`, through a module imported whole, is not
-        // built yet: say so, and what works, instead of "expected `(`".
-        if matches!(self.peek(), TokKind::Dot) {
+        // The target is written the way a call to it is: `lookup`, or
+        // `ai.lookup` for a member of a module imported whole as `ai`.
+        let (first, first_span) = self.expect_ident()?;
+        let (module, target) = if matches!(self.peek(), TokKind::Dot) {
             self.bump();
             let (member, member_span) = self.expect_ident()?;
+            (Some(Ident::new(first, first_span)), Ident::new(member, member_span))
+        } else {
+            (None, Ident::new(first, first_span))
+        };
+        if matches!(self.peek(), TokKind::Dot) {
             return Err(ParseError {
-                kind: ParseErrorKind::MockOfModuleMember { module: target, member },
-                span: target_span.merge(member_span),
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: describe_token(self.peek()),
+                    expected: "`(` after the mock's name: a mock names a tool or a prompt as a call does, `mock lookup(...)` or, through a module imported whole, `mock ai.lookup(...)`".into(),
+                },
+                span: self.peek_span(),
             });
         }
         let params = self.parse_params()?;
@@ -129,7 +137,8 @@ impl<'a> Parser<'a> {
         let body = self.parse_indented_block()?;
         let end = body.span;
         Ok(MockDecl {
-            target: Ident::new(target, target_span),
+            module,
+            target,
             params,
             return_ty,
             body,

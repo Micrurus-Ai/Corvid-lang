@@ -495,6 +495,26 @@ pub fn requires_grounded_string_concat(
         && [left, right].iter().any(|ty| matches!(ty, Type::Grounded(inner) if **inner == Type::String))
 }
 
+/// Whether native code runs `ok_or` on this receiver, answering `answer`:
+/// a plain `Option` native code holds, and a `Result` whose payload and
+/// error are values native code holds. It is `unwrap_or`'s choice with the
+/// answer wrapped, so it is lowered there.
+pub fn native_ok_or(receiver: &corvid_types::Type, answer: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::Type;
+    is_native_option_type_for(receiver, question)
+        && matches!(answer, Type::Result(ok, err) if is_native_value_type_for(ok, question) && is_native_value_type_for(err, question))
+}
+
+/// Whether native code runs `is_some` or `is_none` on this receiver: a
+/// plain `Option` native code holds. Null is `None` in every native
+/// layout of an `Option`, so each is a test of the pointer.
+pub fn native_option_question(kind: corvid_types::BuiltinMethodKind, receiver: &corvid_types::Type, question: NativeTypeQuestion) -> bool {
+    use corvid_types::{BuiltinMethodKind, Type};
+    matches!(kind, BuiltinMethodKind::OptionIsSome | BuiltinMethodKind::OptionIsNone)
+        && matches!(receiver, Type::Option(_))
+        && is_native_option_type_for(receiver, question)
+}
+
 /// The item type of a stream native code runs: a prompt's answer as it
 /// arrives, as text (`Stream<String>`, native streamed prompts NS-2) or
 /// as typed items (`Stream<Review>`, NS-4). A stream of partial
@@ -591,6 +611,22 @@ pub fn native_string_list_join(kind: corvid_types::BuiltinMethodKind, receiver: 
 pub fn native_scalar_to_string(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
     matches!(kind, IntToString | FloatToString | BoolToString)
+}
+
+/// A number method native code runs: `abs`, `min`, `max` and `pow` on an
+/// `Int` or a `Float`, and `sqrt`. The lowering and the build check both
+/// ask this; [`number_method_can_stop`] names the ones that can fail.
+pub fn native_number_method(kind: corvid_types::BuiltinMethodKind) -> bool {
+    use corvid_types::BuiltinMethodKind::*;
+    matches!(kind, IntAbs | IntMin | IntMax | IntPow | FloatAbs | FloatMin | FloatMax | FloatPow | FloatSqrt)
+}
+
+/// A number method that can stop the program: `abs` and `pow` on an `Int`
+/// overflowing or given a negative exponent, and `sqrt` of a negative
+/// number. The build plan tests after each in a library.
+pub fn number_method_can_stop(kind: corvid_types::BuiltinMethodKind) -> bool {
+    use corvid_types::BuiltinMethodKind::*;
+    matches!(kind, IntAbs | IntPow | FloatSqrt)
 }
 
 pub fn native_numeric_conversion(kind: corvid_types::BuiltinMethodKind) -> bool {

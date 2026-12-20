@@ -236,6 +236,7 @@ fn migrate_down_executes_reviewed_rollback_sql() {
             state.to_str().unwrap(),
             "--database",
             database.to_str().unwrap(),
+            "--details",
         ])
         .output()
         .expect("run migrate down");
@@ -491,8 +492,7 @@ fn migrate_subcommands_accept_dry_run_shape() {
                 state.to_str().unwrap(),
                 "--dry-run",
             ])
-            // `down` always prints its fields; the others print them when asked.
-            .args(if action == "down" { &[][..] } else { &["--details"][..] })
+            .arg("--details")
             .output()
             .expect("run corvid migrate");
         assert!(
@@ -519,9 +519,8 @@ fn retries_recover_committed_migrations_after_snapshot_write_failure() {
         cmd.current_dir(dir.path()).args(["migrate", action, "--dir", ".", "--database", "db.sqlite", "--state", "history.json"]);
         if action == "down" {
             cmd.args(["--down-dir", "down"]);
-        } else {
-            cmd.arg("--details");
         }
+        cmd.arg("--details");
         cmd.output().unwrap()
     };
     let ok = |action| {

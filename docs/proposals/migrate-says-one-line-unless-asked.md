@@ -63,5 +63,5 @@ Nothing for the frontend or an assistant: this is a command a developer runs. Th
 
 ## Non-scope
 
-- `corvid migrate down` still prints only fields and no sentence. That is item 61a, and when it gets its sentence it follows this same rule.
+- `corvid migrate down` still prints only fields and no sentence. That is item 61a, and when it gets its sentence it follows this same rule. *Its sentence came with #945; since 2026-12-21 it follows the rule too: one sentence, and the fields with `--details` (readiness item 246).*
 - A `--json` report.

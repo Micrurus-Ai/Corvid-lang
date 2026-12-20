@@ -232,10 +232,10 @@ corvid connectors oauth init <provider> --client-id <id>   # start an OAuth2 sig
 corvid migrate plan                     # write the migration the program's tables need
 corvid migrate status [--details]
 corvid migrate up [--dry-run] [--details]
-corvid migrate down [--dry-run]
+corvid migrate down [--dry-run] [--details]
 ```
 
-`status` and `up` begin with one sentence saying what they found or did, such as `applied 1 migration to desk.sqlite: 001_create_ticket.sql`. When the files and the database history disagree, each disagreement follows on a `drift:` line and the command exits `1`. With a SQLite program, a [declaration missing from the migrations](tables.md#migrations) also gives exit `1` and the reason. Any migrations `up` just applied stay applied. `--details` adds `name: value` fields for a script or a closer look: the counts, and each migration with its checksum, describing the database as the command left it. `down` prints only the fields for now.
+`status`, `up` and `down` begin with one sentence saying what they found or did, such as `applied 1 migration to desk.sqlite: 001_create_ticket.sql` or `rolled back 001_create_ticket.sql on desk.sqlite`. When the files and the database history disagree, each disagreement follows on a `drift:` line and the command exits `1`. With a SQLite program, a [declaration missing from the migrations](tables.md#migrations) also gives exit `1` and the reason. Any migrations `up` just applied stay applied. `--details` adds `name: value` fields for a script or a closer look: the counts, and each migration with its checksum, describing the database as the command left it; after `down`, also the migration it rolled back and its rollback SQL file.
 
 Inside a project these need no arguments. `plan` reads the project's `src/main.cor`, and `status`, `up` and `down` run against the database that program declares in its `database` block. Elsewhere, give `plan` the source file and the others `--program <file>`. `--database <sqlite file>` names a file directly. With none of these and no declared database, they use `target/corvid.sqlite`, where a program with no `database` block keeps its stores, and print that name.
 

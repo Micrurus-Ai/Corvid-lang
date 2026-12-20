@@ -543,29 +543,20 @@ pub(super) fn eval_builtin_method(
         },
         IntToFloat => Ok(Value::Float(want_int(&recv, span)? as f64)),
         FloatToIntTruncated => float_to_int_checked(want_float(&recv, span)?.trunc(), "to_int_truncated", span),
-        StringParseInt => {
+        // One reading of a number for both engines
+        // (`corvid_runtime::string`), so a built program reads the same
+        // texts as numbers and says the same error.
+        StringParseInt | StringParseFloat => {
             let s = want_string_recv(&recv, span)?;
-            match s.trim().parse::<i64>() {
-                Ok(n) => Ok(Value::ResultOk(crate::value::BoxedValue::new(Value::Int(n)))),
-                Err(_) => Ok(Value::ResultErr(crate::value::BoxedValue::new(
-                    Value::String(std::sync::Arc::from(format!(
-                        "not an integer: `{s}`"
-                    ))),
-                ))),
-            }
-        }
-        StringParseFloat => {
-            let s = want_string_recv(&recv, span)?;
-            match s.trim().parse::<f64>() {
-                Ok(f) => Ok(Value::ResultOk(crate::value::BoxedValue::new(
-                    Value::Float(f),
-                ))),
-                Err(_) => Ok(Value::ResultErr(crate::value::BoxedValue::new(
-                    Value::String(std::sync::Arc::from(format!(
-                        "not a number: `{s}`"
-                    ))),
-                ))),
-            }
+            let read = if kind == StringParseInt {
+                corvid_runtime::string::parse_int(&s).map(Value::Int)
+            } else {
+                corvid_runtime::string::parse_float(&s).map(Value::Float)
+            };
+            Ok(match read {
+                Ok(number) => Value::ResultOk(crate::value::BoxedValue::new(number)),
+                Err(message) => Value::ResultErr(crate::value::BoxedValue::new(Value::String(std::sync::Arc::from(message)))),
+            })
         }
         ListLength
         | ListAppend
@@ -623,66 +614,33 @@ pub(super) fn eval_builtin_method(
         // Math (45m): checked Int methods, IEEE Float methods,
         // trapping Float->Int conversions (same rule as
         // `to_int_truncated`).
-        IntAbs => {
-            let n = want_int(&recv, span)?;
-            n.checked_abs().map(Value::Int).ok_or_else(|| {
-                InterpError::new(
-                    InterpErrorKind::Arithmetic(
-                        "abs() overflows on the minimum Int".into(),
-                    ),
-                    span,
-                )
-            })
-        }
+        // The answer and the stop's sentence come from `number_methods`,
+        // which a built program calls too.
+        IntAbs => corvid_runtime::number_methods::int_abs(want_int(&recv, span)?)
+            .map(Value::Int)
+            .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span)),
         IntMin => Ok(Value::Int(want_int(&recv, span)?.min(want_int(&args[0], span)?))),
         IntMax => Ok(Value::Int(want_int(&recv, span)?.max(want_int(&args[0], span)?))),
-        IntPow => {
-            let base = want_int(&recv, span)?;
-            let exp = want_int(&args[0], span)?;
-            if exp < 0 {
-                return Err(InterpError::new(
-                    InterpErrorKind::Arithmetic(
-                        "pow() with a negative exponent — use to_float().pow(...) for roots"
-                            .into(),
-                    ),
-                    span,
-                ));
-            }
-            u32::try_from(exp)
-                .ok()
-                .and_then(|e| base.checked_pow(e))
-                .map(Value::Int)
-                .ok_or_else(|| {
-                    InterpError::new(
-                        InterpErrorKind::Arithmetic(format!(
-                            "pow() overflows: {base}^{exp} does not fit in Int"
-                        )),
-                        span,
-                    )
-                })
-        }
+        IntPow => corvid_runtime::number_methods::int_pow(want_int(&recv, span)?, want_int(&args[0], span)?)
+            .map(Value::Int)
+            .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span)),
         FloatAbs => Ok(Value::Float(want_float(&recv, span)?.abs())),
-        FloatMin => Ok(Value::Float(
-            want_float(&recv, span)?.min(want_float(&args[0], span)?),
-        )),
-        FloatMax => Ok(Value::Float(
-            want_float(&recv, span)?.max(want_float(&args[0], span)?),
-        )),
-        FloatPow => Ok(Value::Float(
-            want_float(&recv, span)?.powf(want_float(&args[0], span)?),
-        )),
-        FloatSqrt => {
-            let x = want_float(&recv, span)?;
-            if x < 0.0 {
-                return Err(InterpError::new(
-                    InterpErrorKind::Arithmetic(format!(
-                        "sqrt() of a negative number ({x}) — a silent NaN would poison downstream arithmetic"
-                    )),
-                    span,
-                ));
-            }
-            Ok(Value::Float(x.sqrt()))
-        }
+        // What a built program computes too (`number_methods`).
+        FloatMin => Ok(Value::Float(corvid_runtime::number_methods::float_min(
+            want_float(&recv, span)?,
+            want_float(&args[0], span)?,
+        ))),
+        FloatMax => Ok(Value::Float(corvid_runtime::number_methods::float_max(
+            want_float(&recv, span)?,
+            want_float(&args[0], span)?,
+        ))),
+        FloatPow => Ok(Value::Float(corvid_runtime::number_methods::float_pow(
+            want_float(&recv, span)?,
+            want_float(&args[0], span)?,
+        ))),
+        FloatSqrt => corvid_runtime::number_methods::float_sqrt(want_float(&recv, span)?)
+            .map(Value::Float)
+            .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span)),
         FloatFloor => float_to_int_checked(want_float(&recv, span)?.floor(), "floor", span),
         FloatCeil => float_to_int_checked(want_float(&recv, span)?.ceil(), "ceil", span),
         FloatRound => float_to_int_checked(want_float(&recv, span)?.round(), "round", span),

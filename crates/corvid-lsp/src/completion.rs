@@ -303,6 +303,9 @@ fn add_declarations(items: &mut CompletionSet, file: &File) {
                     type_name(&fixture.return_ty)
                 ),
             )),
+            // `mock ai.lookup(...)` brings no bare `lookup` into scope; the
+            // module's members complete after `ai.`.
+            Decl::Mock(mock) if mock.module.is_some() => {}
             Decl::Mock(mock) => items.add(symbol_item(
                 &mock.target.name,
                 CompletionItemKind::FUNCTION,

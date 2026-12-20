@@ -498,9 +498,10 @@ pub(crate) fn is_lifted_arm(agent: &str) -> bool {
     agent.starts_with("__corvid_") && agent.rsplit_once("_arm_").is_some_and(|(_, id)| id.parse::<u32>().is_ok())
 }
 
-/// Whether `kind` is one of the list methods native code writes out as a
-/// loop when given a function (`list_transform_loop`).
+/// Whether `kind` is one of the methods native code writes out when given
+/// a function (`list_transform_loop`): the list methods as a loop, and
+/// `map_err` as a `match`.
 fn list_transform(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
-    matches!(kind, ListMap | ListFilter | ListAny | ListAll | ListFold)
+    matches!(kind, ListMap | ListFilter | ListAny | ListAll | ListFold | ResultMapErr)
 }

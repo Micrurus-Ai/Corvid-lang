@@ -886,8 +886,10 @@ pub enum TypeErrorKind {
     },
 
     /// A `mock` names something a mock cannot replace. A mock replaces a
-    /// tool or a prompt, declared in the test's file or imported by name
-    /// with `use`. `target` is the name written; `what` says what it is.
+    /// tool or a prompt, declared in the test's file or in a module it
+    /// imports, named as a call names it: `mock lookup(...)` or
+    /// `mock ai.lookup(...)`. `target` is the name written; `what` says
+    /// what it is.
     NotAMockTarget { target: String, what: String },
 }
 
@@ -2473,7 +2475,7 @@ impl TypeErrorKind {
                 "`base_url` must be an absolute `http(s)://` URL; `timeout: <n>s` (1 to 3600) and `redirects: never | same_host | allowed_hosts` are required; each operation path must start with `/` and its `{placeholders}` must name declared parameters; reliability values (`retry`, `rate_limit`, `circuit_breaker`) must be non-zero.".into(),
             ),
             Self::NotAMockTarget { .. } => Some(
-                "a mock replaces a tool or a prompt: one declared in this file, or one imported by name with `use`, as in `import \"./ai\" use lookup` and then `mock lookup(...)`".into(),
+                "a mock replaces a tool or a prompt, declared in this file or in a module it imports, and names it the way a call does: `mock lookup(...)` for one of this file or imported with `use lookup`, `mock ai.lookup(...)` for one of a module imported as `ai`".into(),
             ),
         }
     }

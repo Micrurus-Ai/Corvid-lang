@@ -54,6 +54,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_list_slice(list, start, end, typeinfo)`: `list.slice(start, end)`,
     /// with the interpreter's clamped bounds.
     pub list_slice: FuncId,
+    /// `corvid_list_range(start, end, typeinfo)`: `range(start, end)`, a
+    /// new `List<Int>` the caller owns.
+    pub list_range: FuncId,
     pub list_new: FuncId,
     pub list_bounds_error: FuncId,
     pub list_append: FuncId,
@@ -79,6 +82,7 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_list_join_strings(list, separator) -> String`.
     pub list_join_strings: FuncId,
     pub string_parse_int: FuncId,
+    pub string_parse_float: FuncId,
     /// The B03 text encoders and decoders, by method.
     pub text_methods: Vec<(corvid_types::BuiltinMethodKind, FuncId)>,
     /// B06 `Decimal` operators and methods, by operation.
@@ -256,6 +260,16 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,
     pub float_to_string: FuncId,
+    /// `corvid_float_min`, `corvid_float_max`, `corvid_float_pow`: the
+    /// `Float` methods `corvid_runtime::number_methods` computes.
+    pub float_min: FuncId,
+    pub float_max: FuncId,
+    pub float_pow: FuncId,
+    /// `corvid_int_abs`, `corvid_int_pow`, `corvid_float_sqrt`: the number
+    /// methods that can stop, each given the line it is on.
+    pub int_abs: FuncId,
+    pub int_pow: FuncId,
+    pub float_sqrt: FuncId,
     pub bool_to_string: FuncId,
     /// `corvid_response_header(headers, name) -> Option<String>`:
     /// `response.header(name)` (native dispatch N4).

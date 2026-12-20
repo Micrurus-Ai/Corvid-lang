@@ -2625,11 +2625,20 @@ pub struct FixtureDecl {
     pub span: Span,
 }
 
-/// A test-only override for an external tool. Mocks must match the target
-/// tool's signature exactly, so tests cannot accidentally weaken the tool
+/// A test-only override for a tool or a prompt. Mocks must match the
+/// target's signature exactly, so tests cannot accidentally weaken the
 /// contract they are standing in for.
+///
+/// The target is written the way a call to it is: `mock lookup(...)` for
+/// a name declared in the file or imported with `use`, `mock ai.lookup(...)`
+/// for a member of a module imported whole as `ai`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MockDecl {
+    /// The module part of `mock ai.lookup(...)`: the import's alias.
+    /// `None` for `mock lookup(...)`.
+    #[serde(default)]
+    pub module: Option<Ident>,
+    /// The tool or prompt replaced: `lookup` in both spellings.
     pub target: Ident,
     pub params: Vec<Param>,
     pub return_ty: TypeRef,
@@ -2637,6 +2646,16 @@ pub struct MockDecl {
     #[serde(default)]
     pub effect_row: EffectRow,
     pub span: Span,
+}
+
+impl MockDecl {
+    /// The target as written: `lookup` or `ai.lookup`.
+    pub fn written_target(&self) -> String {
+        match &self.module {
+            Some(module) => format!("{}.{}", module.name, self.target.name),
+            None => self.target.name.clone(),
+        }
+    }
 }
 
 /// An assertion inside an `eval` block.

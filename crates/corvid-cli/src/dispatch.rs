@@ -630,9 +630,9 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 database.as_deref(),
                 program.as_deref(),
             ),
-            MigrateCommand::Down { dir, down_dir, state, database, dry_run, program } => migrate_target::run(
+            MigrateCommand::Down { dir, down_dir, state, database, dry_run, details, program } => migrate_target::run(
                 // `down` has no sentence yet (market readiness 61a), so it keeps its fields.
-                MigrateRequest { action: "down", dir: &dir, down_dir: Some(&down_dir), state: &state, dry_run, details: true },
+                MigrateRequest { action: "down", dir: &dir, down_dir: Some(&down_dir), state: &state, dry_run, details },
                 database.as_deref(),
                 program.as_deref(),
             ),

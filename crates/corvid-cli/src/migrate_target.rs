@@ -144,6 +144,7 @@ fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::Declared
                     &label,
                     &mut client,
                     request.dry_run,
+                    request.details,
                 ),
                 None => migrate_postgres::cmd_migrate(request.action, request.dir, request.state, &label, &mut client, request.dry_run, request.details),
             }
@@ -153,7 +154,7 @@ fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::Declared
 
 fn run_sqlite(request: &MigrateRequest<'_>, database: &Path, schemas: &[TableSchema]) -> Result<u8> {
     match request.down_dir {
-        Some(down_dir) => migrate_cmd::cmd_migrate_down(request.dir, down_dir, request.state, database, request.dry_run),
+        Some(down_dir) => migrate_cmd::cmd_migrate_down(request.dir, down_dir, request.state, database, request.dry_run, request.details),
         None => migrate_cmd::cmd_migrate(request, database, schemas),
     }
 }

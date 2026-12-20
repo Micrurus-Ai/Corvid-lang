@@ -103,12 +103,18 @@ impl<'a> Outcome<'a> {
         Self { action, dry_run, dir, database, pending, found: migrations.len(), drifted }
     }
 
-    /// Only start a rollback when there is a reviewed file to apply.
+    /// Only start a rollback when there is a reviewed file to apply. The
+    /// sentence is always printed. `details` and the fields after it are
+    /// printed only when `show` (`--details`), as `status` and `up` do,
+    /// except that disagreements between the files and the history are
+    /// always listed, since the sentence only says that they disagree:
+    /// `details` itself prints those alone when `show` is false.
     pub(crate) fn rollback<'h>(
         &self,
         down_dir: &Path,
         history: &'h MigrationState,
         details: impl Fn(),
+        show: bool,
     ) -> Result<std::ops::ControlFlow<u8, Rollback<'h>>> {
         use std::ops::ControlFlow::{Break, Continue};
         let database = self.database;
@@ -119,26 +125,28 @@ impl<'a> Outcome<'a> {
         }
         let Some((latest, earlier)) = history.migrations.split_last() else {
             println!("nothing to roll back on {database}");
-            details();
-            println!("rollback: none");
-            println!("state_updated: false");
-            println!("mutation_intent: none");
+            if show {
+                details();
+                println!("rollback: none");
+                println!("state_updated: false");
+                println!("mutation_intent: none");
+            }
             return Ok(Break(0));
         };
         let name = &latest.name;
         let path = rollback_migration_path(down_dir, name);
-        let rollback = Rollback { path, name, earlier };
+        let rollback = Rollback { path, name, earlier, show };
         if !rollback.path.exists() {
             println!("cannot roll back {name} on {database}. Add the reviewed rollback SQL at `{}`", rollback.path.display());
             rollback.fields(details);
-            println!("state_updated: false");
+            rollback.field("state_updated: false");
             anyhow::bail!("missing rollback SQL `{}` for `{name}`", rollback.path.display());
         }
         if self.dry_run {
             println!("would roll back {name} on {database}. A dry run changes nothing");
             rollback.fields(details);
-            println!("state_updated: false");
-            println!("mutation_intent: rollback_latest");
+            rollback.field("state_updated: false");
+            rollback.field("mutation_intent: rollback_latest");
             return Ok(Break(0));
         }
         Ok(Continue(rollback))
@@ -269,6 +277,8 @@ pub(crate) struct Rollback<'a> {
     pub(crate) path: PathBuf,
     pub(crate) name: &'a str,
     earlier: &'a [AppliedMigration],
+    /// Whether the fields follow the sentence (`--details`).
+    show: bool,
 }
 
 impl Rollback<'_> {
@@ -277,9 +287,17 @@ impl Rollback<'_> {
     }
 
     fn fields(&self, details: impl FnOnce()) {
-        details();
-        println!("rollback: {}", self.name);
-        println!("rollback_sql: {}", self.path.display());
+        if self.show {
+            details();
+            println!("rollback: {}", self.name);
+            println!("rollback_sql: {}", self.path.display());
+        }
+    }
+
+    fn field(&self, line: &str) {
+        if self.show {
+            println!("{line}");
+        }
     }
 
     pub(crate) fn finish(&self, database: &str, details: impl FnOnce(), result: Result<()>) -> Result<u8> {
@@ -290,8 +308,8 @@ impl Rollback<'_> {
         }
         println!("rolled back {} on {database}", self.name);
         self.fields(details);
-        println!("state_updated: true");
-        println!("mutation_intent: rollback_latest");
+        self.field("state_updated: true");
+        self.field("mutation_intent: rollback_latest");
         Ok(0)
     }
 }
@@ -302,6 +320,7 @@ pub(crate) fn cmd_migrate_down(
     state: &Path,
     database: &Path,
     dry_run: bool,
+    show: bool,
 ) -> Result<u8> {
     let migrations = scan_migration_files(dir)?;
     let writing = !dry_run;
@@ -320,6 +339,13 @@ pub(crate) fn cmd_migrate_down(
     let label = database.display().to_string();
     let outcome = Outcome::before("down", dry_run, dir, &label, &migrations, &migration_state);
     let details = || {
+        if !show {
+            // Without `--details`, only what the sentence cannot say.
+            for item in detect_migration_drift(&migrations, &migration_state) {
+                println!("drift: {} {}", item.kind, item.message);
+            }
+            return;
+        }
         println!("corvid migrate down");
         println!("migrations: {}", dir.display());
         println!("down_migrations: {}", down_dir.display());
@@ -341,12 +367,14 @@ pub(crate) fn cmd_migrate_down(
         drop(tx);
         export_history(connection.as_mut().unwrap(), state)?;
         println!("saved the history of the previous rollback on {label}");
-        details();
-        println!("state_updated: true");
-        println!("mutation_intent: recovered_rollback");
+        if show {
+            details();
+            println!("state_updated: true");
+            println!("mutation_intent: recovered_rollback");
+        }
         return Ok(0);
     }
-    let rollback = match outcome.rollback(down_dir, &migration_state, details)? {
+    let rollback = match outcome.rollback(down_dir, &migration_state, details, show)? {
         std::ops::ControlFlow::Break(code) => return Ok(code),
         std::ops::ControlFlow::Continue(rollback) => rollback,
     };

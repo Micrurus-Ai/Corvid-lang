@@ -437,8 +437,25 @@ pub(super) fn lower_expr(
             }
             Ok(map)
         }
-        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Lowering) && args.len() == 1 => {
+        IrExprKind::BuiltinMethod { kind, receiver, args }
+            if args.len() == 1
+                && (crate::native_unwrap_or(*kind, &receiver.ty, NativeTypeQuestion::Lowering)
+                    || (*kind == corvid_types::BuiltinMethodKind::OptionOkOr
+                        && crate::native_ok_or(&receiver.ty, &expr.ty, NativeTypeQuestion::Lowering))) =>
+        {
             unwrap_or::lower_unwrap_or(builder, expr, receiver, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)
+        }
+        // `is_some` and `is_none`: null is `None` in every native layout.
+        IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_option_question(*kind, &receiver.ty, NativeTypeQuestion::Lowering) => {
+            let (option, borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            let cond = if *kind == corvid_types::BuiltinMethodKind::OptionIsSome { IntCC::NotEqual } else { IntCC::Equal };
+            let answer = builder.ins().icmp_imm(cond, option, 0);
+            if !borrowed {
+                emit_release(builder, module, runtime, option);
+            }
+            Ok(answer)
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_scalar_to_string(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
@@ -453,6 +470,48 @@ pub(super) fn lower_expr(
             let call = module.declare_func_in_func(func, builder.func);
             let call = builder.ins().call(call, &[input]);
             Ok(builder.inst_results(call)[0])
+        }
+        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_number_method(*kind) => {
+            use corvid_types::BuiltinMethodKind::*;
+            let number = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let other = match args.first() {
+                Some(arg) => Some(lower_expr(builder, arg, current_return_ty, env, func_ids_by_def, module, runtime)?),
+                None => None,
+            };
+            let other = || other.expect("checked arity: one argument");
+            let float_call = |builder: &mut FunctionBuilder, module: &mut ObjectModule, func, a, b| {
+                let func = module.declare_func_in_func(func, builder.func);
+                let call = builder.ins().call(func, &[a, b]);
+                builder.inst_results(call)[0]
+            };
+            // The line a stop names, as an overflowing `+` names it.
+            let line = || if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, expr.span.start) } else { 0 };
+            let call = |builder: &mut FunctionBuilder, module: &mut ObjectModule, func, operands: &[ClValue]| {
+                let func = module.declare_func_in_func(func, builder.func);
+                let call = builder.ins().call(func, operands);
+                builder.inst_results(call)[0]
+            };
+            Ok(match kind {
+                IntAbs => {
+                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    call(builder, module, runtime.int_abs, &[number, line])
+                }
+                IntPow => {
+                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    call(builder, module, runtime.int_pow, &[number, other(), line])
+                }
+                FloatSqrt => {
+                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    call(builder, module, runtime.float_sqrt, &[number, line])
+                }
+                IntMin => builder.ins().smin(number, other()),
+                IntMax => builder.ins().smax(number, other()),
+                FloatAbs => builder.ins().fabs(number),
+                FloatMin => float_call(builder, module, runtime.float_min, number, other()),
+                FloatMax => float_call(builder, module, runtime.float_max, number, other()),
+                FloatPow => float_call(builder, module, runtime.float_pow, number, other()),
+                _ => unreachable!("checked by native_number_method"),
+            })
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_numeric_conversion(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
@@ -522,6 +581,20 @@ pub(super) fn lower_expr(
                 emit_release(builder, module, runtime, list);
             }
             Ok(result)
+        }
+        // `range(start, end)`: a new list of the whole numbers between.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::RangeIntList, receiver, args } if args.len() == 1 => {
+            let start = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let end = lower_expr(builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let info = runtime
+                .list_typeinfos
+                .get(&Type::Int)
+                .ok_or_else(|| CodegenError::cranelift("missing list typeinfo for `range`", expr.span))?;
+            let data = module.declare_data_in_func(*info, builder.func);
+            let info = builder.ins().symbol_value(I64, data);
+            let range = module.declare_func_in_func(runtime.list_range, builder.func);
+            let call = builder.ins().call(range, &[start, end, info]);
+            Ok(builder.inst_results(call)[0])
         }
         // `list.reverse()`: the list's slots change places where it is.
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListReverse, receiver, args }
@@ -929,7 +1002,13 @@ pub(super) fn lower_expr(
             }
             Ok(value)
         }
-        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::StringParseInt, receiver, .. } => {
+        // `parse_int` and `parse_float`: a `Result` whose slot the runtime
+        // fills with the number or the error, answering its tag.
+        IrExprKind::BuiltinMethod {
+            kind: kind @ (corvid_types::BuiltinMethodKind::StringParseInt | corvid_types::BuiltinMethodKind::StringParseFloat),
+            receiver,
+            ..
+        } => {
             let (text, borrowed) = lower_container_maybe_borrowed(
                 builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
@@ -938,7 +1017,12 @@ pub(super) fn lower_expr(
                 builder, module, runtime, &expr.ty, zero, &Type::Int, RESULT_TAG_OK, expr.span,
             )?;
             let slot = builder.ins().iadd_imm(result, i64::from(RESULT_PAYLOAD_OFFSET));
-            let parse = module.declare_func_in_func(runtime.string_parse_int, builder.func);
+            let parser = if *kind == corvid_types::BuiltinMethodKind::StringParseFloat {
+                runtime.string_parse_float
+            } else {
+                runtime.string_parse_int
+            };
+            let parse = module.declare_func_in_func(parser, builder.func);
             let call = builder.ins().call(parse, &[text, slot]);
             let tag = builder.inst_results(call)[0];
             builder.ins().store(MemFlags::trusted(), tag, result, RESULT_TAG_OFFSET);
