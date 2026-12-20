@@ -113,6 +113,10 @@ pub(super) struct FormParameter {
 struct TextParam {
     name: String,
     shape: Option<QueryFieldShape>,
+    /// The built-in rule written on an action's own parameter; a record's
+    /// field carries its rule in the record's plan instead.
+    #[serde(default)]
+    rule: Option<corvid_ast::Refinement>,
 }
 
 /// What the call's headers say, on the first line of standard input.
@@ -333,7 +337,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             // rules of every value passed over are run when the call begins.
             let before = REFUSED.lock().unwrap().len();
             let (decoded, mut passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
-                corvid_public_json::passing_over_under(&param.name, || unsafe { super::typed_json::native_parameter_from_json_every_refusal(given, plan, plan_len, typeinfos) })
+                corvid_public_json::passing_over_under(&param.name, || unsafe { super::typed_json::native_parameter_from_json_every_refusal(given, param.rule.as_ref(), plan, plan_len, typeinfos) })
             });
             for one in &mut passed {
                 one.refused_before += before;
@@ -368,9 +372,23 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             // A text not of the parameter's type is held, as a refused JSON
             // parameter is, so every parameter is read and every refused
             // one is answered together when the call begins.
-            if let Err(sentence) = field_json(&field, given, "form") {
-                let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
-                REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, &sentence, &type_name, None));
+            let json = match field_json(&field, given, "form") {
+                Ok(json) => json,
+                Err(sentence) => {
+                    let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
+                    REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, &sentence, &type_name, None));
+                    return 0;
+                }
+            };
+            // The parameter's own rule, held as `corvid serve` holds it
+            // (`request_text::refused_by_rule`): a list is refused whole,
+            // so it names no one text.
+            if let Some(error) = unsafe { super::typed_json::parameter_rule_violation(param.rule.as_ref(), plan, plan_len, &json) } {
+                let raw = match field.shape {
+                    QueryFieldShape::Repeated(_) => None,
+                    _ => given.get(&param.name).and_then(|texts| texts.first()).map(String::as_str),
+                };
+                REFUSED.lock().unwrap().push(Refused::text_by_rule(Sent::ActionForm, &param.name, raw, &error, None));
                 return 0;
             }
             leaving_rules(|| unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) })

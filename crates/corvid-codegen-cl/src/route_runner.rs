@@ -73,15 +73,25 @@ pub struct RunnerApproval {
 
 /// An action served at `POST /actions/<name>`: how its input is read, by
 /// the rule the contract publishes (`corvid_types::action_input`).
+/// One input parameter of an action: its name, how it is written as a
+/// form field (`None` when no text value carries it), and the built-in
+/// rule written on it (`copies: Int where between(1, 9)`), which the
+/// runner holds a value to as `corvid serve` does.
+#[derive(Debug, Clone)]
+pub struct RunnerParam {
+    pub name: String,
+    pub shape: Option<QueryFieldShape>,
+    pub rule: Option<corvid_ast::Refinement>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RunnerAction {
     pub name: String,
     /// Whether the one input parameter, of a declared type, is the whole
     /// input; otherwise the input is one field per parameter.
     pub whole: bool,
-    /// The input parameters, in order, callers left out, each with how it is
-    /// written as a form field, or `None` when no text value carries it.
-    pub params: Vec<(String, Option<QueryFieldShape>)>,
+    /// The input parameters, in order, callers left out.
+    pub params: Vec<RunnerParam>,
     /// The fields of the whole input's record, read from a form.
     pub record: Vec<(String, Option<QueryFieldShape>)>,
     /// How the source offers the action to assistants, when it does: a
@@ -266,7 +276,10 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         action: Some(RunnerAction {
             name: action.name.clone(),
             whole: whole.is_some(),
-            params: inputs.iter().map(|param| (param.name.clone(), query_field_shape(&param.ty, plain))).collect(),
+            params: inputs
+                .iter()
+                .map(|param| RunnerParam { name: param.name.clone(), shape: query_field_shape(&param.ty, plain), rule: param.refinement.clone() })
+                .collect(),
             record,
             assistants: action.assistants.as_ref().map(|line| line.mode),
             form: action_form(ir, whole, &inputs)?,
@@ -438,7 +451,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
-                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": texts(&action.params), "record": texts(&action.record), "assistants": action.assistants, "form": action.form, "reversible": action.reversible })
+                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": action.params.iter().map(|param| serde_json::json!({ "name": param.name, "shape": param.shape, "rule": param.rule })).collect::<Vec<_>>(), "record": texts(&action.record), "assistants": action.assistants, "form": action.form, "reversible": action.reversible })
                 }),
             })
         })
