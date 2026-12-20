@@ -198,6 +198,18 @@ void corvid_ordered_map_set(ordered_map* map, void* key, void* value) {
     entries->slots[i + 1] = value;
 }
 
+/* `map.remove(key)`, once `corvid_ordered_map_find` found the entry whose
+ * value `value_slot` is: the entry leaves the map and the entries after it
+ * move up one place, so the rest keep their order. The key is let go; the
+ * value's reference passes to the caller, which read it from the slot. */
+void corvid_ordered_map_remove_at(ordered_map* map, void** value_slot) {
+    map_slots* entries = map->entries;
+    int64_t at = (value_slot - entries->slots - 1) / 2;
+    if (!unboxed_keys(map->key_kind)) corvid_release(entries->slots[2 * at]);
+    memmove(&entries->slots[2 * at], &entries->slots[2 * at + 2], (size_t)(entries->count - at - 1) * 16);
+    entries->count--;
+}
+
 /* Snapshot into the normal native List<T> layout, retaining heap elements. */
 void* corvid_ordered_map_snapshot(ordered_map* map, int64_t values, const struct corvid_typeinfo* list_info) {
     map_slots* entries = map->entries;

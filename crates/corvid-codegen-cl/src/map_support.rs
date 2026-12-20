@@ -110,6 +110,15 @@ pub fn grounded_map_read(expr: &corvid_ir::IrExpr) -> Option<(&corvid_ir::IrExpr
         .then_some((target.as_ref(), index.as_ref()))
 }
 
+/// `map.remove(key)` on a map native code holds: the map and the key.
+pub fn native_map_remove(expr: &corvid_ir::IrExpr) -> Option<(&corvid_ir::IrExpr, &corvid_ir::IrExpr)> {
+    let corvid_ir::IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::MapRemove, receiver, args } = &expr.kind else {
+        return None;
+    };
+    let [key] = args.as_slice() else { return None };
+    native_string_map(&receiver.ty).then_some((receiver.as_ref(), key))
+}
+
 pub fn native_string_map_lookup(
     expr: &corvid_ir::IrExpr,
 ) -> Option<(&corvid_ir::IrExpr, &corvid_ir::IrExpr)> {
