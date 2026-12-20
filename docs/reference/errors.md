@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**218 of 253** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**218 of 252** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -31,7 +31,6 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0059` | `ParseErrorKind::BlockInMatchArm` | A match arm whose body is an indented block of statements. | No |
 | `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. | No |
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. | Yes |
-| `E0062` | `ParseErrorKind::MockOfModuleMember` | A `mock` that names a tool or prompt through a module imported whole, `mock ai.lookup(...)`. Not built yet: the name is imported with `use` and the mock names it. `module` and `member` are the two halves written. | No |
 | `E0063` | `ParseErrorKind::TestCallerLine` | A test's `caller:` line written in a way it cannot be read: a field written twice, one a caller does not have, a field a signed-in person needs missing, a value that is not a string or a list of strings, a second `caller:` line, the line below setup or an assertion, or the line in an `eval`. `problem` says which, and what to write. | No |
 
 ## E01xx: Effects, approval and secrets
@@ -293,7 +292,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0913` | `TypeErrorKind::RouteGuardNotBool` | A `route:` arm's guard expression is not a Bool. | Yes |
 | `E0914` | `TypeErrorKind::ModelOutputFormatMismatch` | A prompt routed to a model whose declared output format cannot produce the prompt's return type. | Yes |
 | `E0915` | `TypeErrorKind::AdversarialAdjudicatorMissingContradictionField` | The `adjudicate` stage's return type is not a struct, or the struct it returns has no `contradiction: Bool` field. The runtime reads this field to decide whether to emit `TraceEvent::AdversarialContradiction`. | Yes |
-| `E0916` | `TypeErrorKind::NotAMockTarget` | A `mock` names something a mock cannot replace. A mock replaces a tool or a prompt, declared in the test's file or imported by name with `use`. `target` is the name written; `what` says what it is. | Yes |
+| `E0916` | `TypeErrorKind::NotAMockTarget` | A `mock` names something a mock cannot replace. A mock replaces a tool or a prompt, declared in the test's file or in a module it imports, named as a call names it: `mock lookup(...)` or `mock ai.lookup(...)`. `target` is the name written; `what` says what it is. | Yes |
 
 ## E10xx: Builds and targets
 
@@ -347,3 +346,11 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- | --- |
 | `W0901` | `TypeWarningKind::StreamReturnWithoutYield` | An agent declared `Stream<T>` but never actually yielded. | Yes |
 | `W0902` | `TypeWarningKind::ScheduleNotExecutable` | A `schedule` declaration fires only under the governed-cron scheduler runner (`corvid schedule run`), never during a plain `corvid run` — which executes `main` once. Without this note, a reviewer writing `schedule "0 9 * * *" zone "America/New_York" -> ...` and testing via `corvid run` would expect the cron to fire and have no signal about which command starts it (the original gap surfaced in self-trial round 4 against a job-coordinator project, before the runner shipped). | Yes |
+
+## Retired codes
+
+No error gives these codes any more. Each keeps its number, which is never given to another error.
+
+| Code | Was | What it refused |
+| --- | --- | --- |
+| `E0062` | `ParseErrorKind::MockOfModuleMember` | Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does. |

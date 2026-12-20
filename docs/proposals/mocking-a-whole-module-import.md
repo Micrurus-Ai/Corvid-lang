@@ -1,6 +1,6 @@
 # Mocking a tool or prompt through a module imported whole
 
-Status: proposed 2026-12-17. Grammar shared with the interface side, so it waits one working day for an objection before it is built (AGENTS.md, "Decide by these rules, then build"). Nothing here is built yet.
+Status: proposed 2026-12-17. Grammar shared with the interface side, so it waited one working day for an objection before it was built (AGENTS.md, "Decide by these rules, then build"). No objection came. All three slices built 2026-12-21; `E0062` is retired.
 
 ## The gap
 
@@ -99,9 +99,9 @@ Only adds a form that was refused. No program that compiles today changes meanin
 
 ## Slices
 
-1. **Grammar and parsing.** `MockDecl` gains an optional module part; the parser accepts `mock ai.lookup(`; `grammar.md` and its drift test change together; the formatter, the language server's go-to-definition and the differential verifier's renderer print the qualified form. `E0062` is retired.
-2. **Checking.** The resolver resolves the module part as an import alias. `check_mock` finds the member with `lookup_member`, refuses a member that is not `public` as a call does, refuses a declaration that is not a tool or prompt with `E0916`, and records the imported target. Tests: one per refusal, and the mock held to the member's signature.
-3. **Running and proof.** A `corvid test` test with two modules: mocks of `ai.lookup` and `search.lookup` answer calls from the test and from inside each module; the result is the same as with `use`. The testing chapter of the book, a learnings entry and the market-readiness item are updated.
+1. **Grammar and parsing.** Built 2026-12-21. `MockDecl` gains an optional module part; the parser accepts `mock ai.lookup(`; `grammar.md` and its drift test change together; the formatter, the language server's go-to-definition and the differential verifier's renderer print the qualified form. `E0062` is retired.
+2. **Checking.** Built 2026-12-21. The resolver resolves the module part as an import alias. `check_mock` finds the member with `lookup_member`, refuses a member that is not `public` as a call does, refuses a declaration that is not a tool or prompt with `E0916`, and records the imported target. Tests: one per refusal, and the mock held to the member's signature.
+3. **Running and proof.** Built 2026-12-21. A `corvid test` test with two modules: mocks of `ai.lookup` and `search.lookup` answer calls from the test and from inside each module; the result is the same as with `use`. The testing chapter of the book, a learnings entry and the market-readiness item are updated.
 
 ## Out of scope
 

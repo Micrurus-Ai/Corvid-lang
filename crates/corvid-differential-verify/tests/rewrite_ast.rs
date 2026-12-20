@@ -152,6 +152,18 @@ agent main() -> String:
         .expect("effect equivalence after branch swap");
 }
 
+/// `mock ai.lookup(...)` keeps its module through the AST printer: the
+/// rendered mock still names the member of `ai`, not a bare `lookup`.
+#[test]
+fn a_mock_through_a_module_round_trips_through_ast_printer() {
+    let source = "import \"./ai\" as ai\n\nmock ai.lookup(id: String) -> String:\n    return id\n";
+    let file = parse_source(source).expect("parse mock");
+    let rendered = render_file(&file);
+    assert!(rendered.contains("mock ai.lookup(id: String) -> String:"), "{rendered}");
+    let reparsed = parse_source(&rendered).expect("reparse rendered mock");
+    assert_eq!(rendered, render_file(&reparsed));
+}
+
 /// A test's `approvals:` and `caller:` lines, and `assert refused`,
 /// round-trip through the AST printer. The printer dropped `approvals:`,
 /// so a rewritten test lost what it decides at an `approve` (found with

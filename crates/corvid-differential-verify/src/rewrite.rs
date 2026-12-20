@@ -1297,6 +1297,9 @@ fn collect_all_names(file: &File) -> BTreeSet<String> {
                 collect_names_from_block(&fixture.body, &mut names);
             }
             Decl::Mock(mock) => {
+                if let Some(module) = &mock.module {
+                    names.insert(module.name.clone());
+                }
                 names.insert(mock.target.name.clone());
                 for param in &mock.params {
                     names.insert(param.name.name.clone());

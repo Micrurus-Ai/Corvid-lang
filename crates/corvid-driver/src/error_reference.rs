@@ -56,6 +56,14 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
     ("E5205", "startup refusal", "`corvid serve` refuses to start: a connector's mode, host or credential is not allowed or not resolved."),
 ];
 
+/// Codes no error is given any more, because what they refused now works
+/// or was removed: (code, the kind that gave it, what it was and why it
+/// went). A code is never reused (`docs/stability.md`), so a retired code
+/// stays here and `no_code_in_use_is_a_retired_one` holds the rule.
+const RETIRED_CODES: &[(&str, &str, &str)] = &[
+    ("E0062", "ParseErrorKind::MockOfModuleMember", "Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does."),
+];
+
 /// The areas codes are grouped by, by their first three characters.
 const AREAS: &[(&str, &str)] = &[
     ("E00", "Lexer and parser"),
@@ -157,7 +165,13 @@ fn variant_docs(source: &str, enum_name: &str) -> BTreeMap<String, String> {
 /// it and what it means. Read from the same kinds the reference page is
 /// generated from, so a tool explaining a code cannot drift from the docs.
 pub fn explain(code: &str) -> Option<(String, String)> {
-    entries().remove(code.trim()).map(|entry| (entry.kind, entry.meaning))
+    let code = code.trim();
+    entries().remove(code).map(|entry| (entry.kind, entry.meaning)).or_else(|| {
+        RETIRED_CODES
+            .iter()
+            .find(|(retired, ..)| *retired == code)
+            .map(|(_, kind, meaning)| (kind.to_string(), format!("Retired; no error gives this code any more. {meaning}")))
+    })
 }
 
 /// The reference, as `docs/reference/errors.md` holds it.
@@ -189,6 +203,14 @@ pub fn error_reference() -> String {
             let meaning = entry.meaning.replace('|', "\\|");
             out.push_str(&format!("| `{code}` | `{}` | {meaning} | {help} |\n", entry.kind));
         }
+    }
+    out.push_str(
+        "\n## Retired codes\n\n\
+         No error gives these codes any more. Each keeps its number, which is never given to another error.\n\n\
+         | Code | Was | What it refused |\n| --- | --- | --- |\n",
+    );
+    for (code, kind, meaning) in RETIRED_CODES {
+        out.push_str(&format!("| `{code}` | `{kind}` | {} |\n", meaning.replace('|', "\\|")));
     }
     out
 }
@@ -259,6 +281,20 @@ mod tests {
             assert!(AREAS.iter().any(|(prefix, _)| code.starts_with(prefix)), "{code} ({}) is in no area", entry.kind);
             assert!(!entry.meaning.is_empty(), "{code} ({}) has no doc comment to say what it means", entry.kind);
         }
+    }
+
+    /// A retired code is never given to another error, and `explain`
+    /// still says what it was.
+    #[test]
+    fn no_code_in_use_is_a_retired_one() {
+        let live = entries();
+        for (code, kind, _) in RETIRED_CODES {
+            assert!(!live.contains_key(*code), "{code} is retired ({kind}) and must not be reused");
+            let (explained_kind, meaning) = explain(code).expect("a retired code is explained");
+            assert_eq!(explained_kind, *kind);
+            assert!(meaning.starts_with("Retired"), "{meaning}");
+        }
+        assert!(error_reference().contains("| `E0062` | `ParseErrorKind::MockOfModuleMember` |"));
     }
 
     // That no meaning names a piece of the project's own work is held by

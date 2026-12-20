@@ -995,7 +995,13 @@ impl Resolver {
     }
 
     fn resolve_mock_decl(&mut self, m: &corvid_ast::MockDecl) {
-        self.resolve_ident(&m.target);
+        match &m.module {
+            // `mock ai.lookup(...)`: `ai` is resolved as the receiver of a
+            // call `ai.lookup(...)` is, and the member is found in the
+            // module by the checker, as the call's is.
+            Some(module) => self.resolve_ident(module),
+            None => self.resolve_ident(&m.target),
+        }
         self.push_scope();
         for param in &m.params {
             self.resolve_type_ref(&param.ty);

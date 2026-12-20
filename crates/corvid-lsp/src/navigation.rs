@@ -400,6 +400,9 @@ fn top_level_definitions(file: &File, resolved: &Resolved) -> Vec<Definition> {
                 name.span,
                 SymbolKind::FUNCTION,
             ),
+            // `mock ai.lookup(...)` defines nothing of this file: its
+            // target is followed into the module by `imported_symbol_at`.
+            Decl::Mock(MockDecl { module: Some(_), .. }) => {}
             Decl::Mock(MockDecl { target, .. }) => push_definition(
                 &mut out,
                 resolved,
@@ -511,6 +514,22 @@ mod tests {
         assert!(imported_symbol_at(&documents, &main, &private, Position::new(2, 14)).is_none());
         let shadow = "import \"./math\" as m\nagent read(m: Int) -> Int:\n    return m.twice(2)\n";
         assert!(imported_symbol_at(&documents, &main, shadow, Position::new(2, 14)).is_none());
+    }
+
+    /// `mock ai.lookup(...)` goes to the tool in the module, as a call
+    /// `ai.lookup(...)` does, and defines no `lookup` of its own file.
+    #[test]
+    fn a_mock_through_a_module_goes_to_the_member() {
+        let root = std::env::temp_dir().join("corvid-lsp-navigation-mock");
+        let main = Url::from_file_path(root.join("main.cor")).unwrap();
+        let ai = Url::from_file_path(root.join("ai.cor")).unwrap();
+        let documents = [(ai.clone(), "public tool lookup(id: String) -> String\n".into())].into();
+        let source = "import \"./ai\" as ai\n\nmock ai.lookup(id: String) -> String:\n    return id\n";
+        let symbol = imported_symbol_at(&documents, &main, source, Position::new(2, 9)).unwrap();
+        assert_eq!(symbol.location.uri, ai);
+        assert_eq!(symbol.location.range.start, Position::new(0, 12));
+        let index = NavigationIndex::build(source).unwrap();
+        assert!(top_level_definitions(&index.file, &index.resolved).iter().all(|d| d.name != "lookup"));
     }
 
     fn range_text<'a>(source: &'a str, range: Range) -> &'a str {

@@ -3216,9 +3216,12 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_mock(&self, m: &MockDecl) -> IrMock {
-        // A mock of a tool or prompt imported with `use` stands in for
-        // the declaration in its own module, by the id the merged program
-        // gave it, so every call to it meets the mock.
+        // A mock of an imported tool or prompt, by `use` or through a
+        // module imported whole (`mock ai.lookup`), stands in for the
+        // declaration in its own module, by the id the merged program
+        // gave it, so every call to it meets the mock. The checker records
+        // both spellings the same way, and the name kept is the
+        // declaration's, so the IR does not depend on which was written.
         let target_id = match (self.imported_calls.get(&m.target.span), self.bindings.get(&m.target.span)) {
             (Some(imported), _) => self.remap_imported_target(imported),
             (None, Some(Binding::Decl(def_id))) => self.remap_def_id(*def_id),
