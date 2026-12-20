@@ -57,3 +57,10 @@ pub fn project_event_scripts(source_path: &Path, answers: impl Fn(&str) -> bool)
     }
     Ok(Some(ProjectEventScripts { scripts }))
 }
+
+/// Why a server cannot send a compiled browser asset at `route`: the
+/// program declares that address itself. Both servers refuse with it,
+/// `corvid serve` at start and a built server at build.
+pub fn asset_route_taken(route: &str) -> String {
+    format!("GET {route} is already declared and cannot serve a compiled browser asset")
+}

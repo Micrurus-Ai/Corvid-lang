@@ -86,6 +86,23 @@ fn get(port: u16, path: &str) -> Answer {
     Answer { status, content_type: header("content-type"), location: header("location"), body }
 }
 
+/// A `GET` of `path` answered as bytes: its status, its headers with
+/// lowercase names, and its body as sent.
+fn raw_bytes(port: u16, path: &str) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let end = answer.windows(4).position(|w| w == b"\r\n\r\n").expect("a head") + 4;
+    let head = String::from_utf8_lossy(&answer[..end]).to_string();
+    let mut lines = head.lines();
+    let status = lines.next().and_then(|line| line.split(' ').nth(1)).and_then(|code| code.parse().ok()).expect("a status");
+    let headers: Vec<(String, String)> = lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string())).collect();
+    assert!(!headers.iter().any(|(name, value)| name == "transfer-encoding" && value.contains("chunked")), "a whole body: {headers:?}");
+    (status, headers, answer[end..].to_vec())
+}
+
 #[test]
 fn a_built_server_sends_the_page_scripts_and_moves_a_page_on_as_corvid_serve_does() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -127,22 +144,72 @@ fn a_built_server_sends_the_page_scripts_and_moves_a_page_on_as_corvid_serve_doe
     assert_eq!((away.status, away.location.as_deref()), (200, None));
 }
 
-/// A project whose own event scripts are compiled is refused by name: a
-/// built server cannot send them yet, and the default script in their place
-/// would quietly drop the program's handlers.
+/// A project with its own compiled event scripts (the browser half of
+/// `src/events.cor`) is sent them by a built server as by `corvid serve`:
+/// the same bytes at the same addresses, each with its type, and each page
+/// given the script the one rule picks, the smaller `events.quantity.js`
+/// for a page whose only controls are quantities. The default script is
+/// never sent in their place, which would drop the program's handlers.
 #[test]
-fn a_project_with_its_own_compiled_event_scripts_is_refused_by_name() {
+fn a_project_with_its_own_compiled_event_scripts_is_sent_them_by_both_servers() {
     let dir = tempfile::tempdir().expect("tempdir");
     let project = dir.path();
     std::fs::create_dir_all(project.join("src")).unwrap();
-    std::fs::write(project.join("src").join("main.cor"), PROGRAM).unwrap();
+    let program = format!(
+        "{PROGRAM}\n    route GET \"/order\" -> html:\n        return ui.interactive_page(\"Order\", [ui.quantity_field(\"Cups\", \"cups\", 1, \"double\", \"Total\", 2)])\n"
+    );
+    std::fs::write(project.join("src").join("main.cor"), program).unwrap();
+    let compiled = project.join("target").join("wasm");
+    std::fs::create_dir_all(&compiled).unwrap();
+    let events = "export const handlers = \"the project's own\";\n";
+    let quantity = "export const quantity = \"the project's own\";\n";
+    let wasm: &[u8] = b"\0asm\x01\0\0\0 the project's own bytes";
+    std::fs::write(compiled.join("events.js"), events).unwrap();
+    std::fs::write(compiled.join("events.quantity.js"), quantity).unwrap();
+    std::fs::write(compiled.join("events.wasm"), wasm).unwrap();
+    let built = corvid(project).args(["build", "src/main.cor", "--target=server"]).output().unwrap();
+    assert!(built.status.success(), "{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
+
+    let (_served, served) = start_served(project);
+    let (_built, built) = start_built(project);
+    for path in ["/counter", "/order", "/target/wasm/events.js", "/target/wasm/events.quantity.js"] {
+        assert_eq!(get(served, path), get(built, path), "{path}");
+    }
+    assert_eq!(get(built, "/target/wasm/events.js").body, events);
+    assert_eq!(get(built, "/target/wasm/events.quantity.js").body, quantity);
+    // The module's bytes arrive as they were built, as a module.
+    for port in [served, built] {
+        let (status, headers, bytes) = raw_bytes(port, "/target/wasm/events.wasm");
+        assert_eq!((status, bytes.as_slice()), (200, wasm), "port {port}");
+        assert!(headers.iter().any(|(name, value)| name == "content-type" && value == "application/wasm"), "{headers:?}");
+    }
+    let tag = |name: &str, bytes: &[u8]| corvid_runtime::page_forms::script_tag(name, bytes);
+    let counter = get(built, "/counter").body;
+    assert!(counter.contains(&tag("events.js", events.as_bytes())), "the page with controls loads the project's script: {counter}");
+    let order = get(built, "/order").body;
+    assert!(order.contains(&tag("events.quantity.js", quantity.as_bytes())), "a page of quantities loads the smaller script: {order}");
+}
+
+/// A program that answers a compiled script's address itself is refused,
+/// in `corvid serve`'s words: the server cannot send both.
+#[test]
+fn a_program_that_answers_a_compiled_scripts_address_is_refused_in_corvid_serves_words() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let project = dir.path();
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    let program = format!("{PROGRAM}\n    route GET \"/target/wasm/events.wasm\" -> html:\n        return \"mine\"\n");
+    std::fs::write(project.join("src").join("main.cor"), program).unwrap();
     let compiled = project.join("target").join("wasm");
     std::fs::create_dir_all(&compiled).unwrap();
     std::fs::write(compiled.join("events.js"), "export {};\n").unwrap();
+    std::fs::write(compiled.join("events.wasm"), b"\0asm").unwrap();
     let built = corvid(project).args(["build", "src/main.cor", "--target=server"]).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     assert!(!built.status.success(), "{said}");
-    assert!(said.contains("has its own compiled event scripts") && said.contains("events.js"), "{said}");
-    assert!(said.contains("corvid serve"), "the refusal names what works instead: {said}");
+    let words = corvid_driver::project_event_scripts::asset_route_taken("/target/wasm/events.wasm");
+    assert!(said.contains(&words), "{said}");
     assert!(!server_binary(project).exists(), "no server is written: {said}");
+    let served = corvid(project).args(["serve", "src/main.cor", "--listen", "127.0.0.1:0"]).output().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&served.stdout), String::from_utf8_lossy(&served.stderr));
+    assert!(!served.status.success() && said.contains(&words), "{said}");
 }

@@ -53,6 +53,11 @@ pub fn served_by(program_answers_get: impl Fn(&str) -> bool) -> Vec<FixedScript>
 /// keeps the entry it was written with.
 pub const EVENTS_SCRIPT_TAG_ENV: &str = "CORVID_EVENTS_SCRIPT_TAG";
 
+/// The variable a built server passes its route runner the tag of the
+/// project's smaller form-controls script in (`events.quantity.js`), for a
+/// page whose only controls are quantities. Empty: the project built none.
+pub const QUANTITY_SCRIPT_TAG_ENV: &str = "CORVID_QUANTITY_SCRIPT_TAG";
+
 /// Put the form-controls script into a page `std:ui` drew with its entry
 /// at the end: `quantity`, the smaller script, on a page whose only
 /// controls it binds, otherwise `events`. A page with no such entry, or

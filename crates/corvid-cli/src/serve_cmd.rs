@@ -763,7 +763,7 @@ pub(crate) fn cmd_serve(
     for (name, mime, bytes) in compiled_assets {
         let route = format!("/target/wasm/{name}");
         if state.ir.servers.iter().flat_map(http_routes).any(|r| r.path == route && r.method == HttpMethod::Get) {
-            anyhow::bail!("GET {route} is already declared and cannot serve a compiled browser asset");
+            anyhow::bail!("{}", corvid_driver::project_event_scripts::asset_route_taken(&route));
         }
         app = app.route(&route, browser_asset(bytes, mime, true));
     }

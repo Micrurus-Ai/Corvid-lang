@@ -84,13 +84,29 @@ tokio-stream = "0.1"
     )
 }
 
+/// The form-controls scripts a built server sends at `/target/wasm/`, and
+/// the tags its route runner attaches to a page (empty: none): the
+/// project's own compiled scripts, or the default one.
+pub(super) struct ServedEventScripts {
+    pub scripts: Vec<(&'static str, &'static str, ServedBytes)>,
+    pub events_tag: String,
+    pub quantity_tag: String,
+}
+
+/// A script's bytes: text Corvid ships, or a file the build copied beside
+/// the server's source, which the server embeds.
+pub(super) enum ServedBytes {
+    Text(&'static str),
+    File(std::path::PathBuf),
+}
+
 pub(super) fn render_axum_server_source(
     handler_path: &Path,
     routes: &[corvid_codegen_cl::route_runner::RunnerRoute],
     signs_in: bool,
     checks_tables: bool,
     forms_script: &str,
-    events_script: Option<&str>,
+    events: &ServedEventScripts,
     live: Option<&super::live_socket_render::LiveSocket>,
 ) -> String {
     // A program with a `live` route: its socket, the live client's
@@ -179,10 +195,20 @@ pub(super) fn render_axum_server_source(
     // does not answer its address itself: served, and its tag passed to the
     // runner, which attaches it by `corvid serve`'s rule. Empty: none.
     let events_script_tag_env = format!("{:?}", corvid_runtime::page_scripts::EVENTS_SCRIPT_TAG_ENV);
-    let events_script_tag = format!("{:?}", events_script.map_or(String::new(), |script| corvid_runtime::page_forms::script_tag("events.js", script.as_bytes())));
-    let events_script_route = events_script.map_or(String::new(), |script| format!(
-        "\n        .route(\"/target/wasm/events.js\", get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {script:?}).into_response() }}))"
-    ));
+    let events_script_tag = format!("{:?}", events.events_tag);
+    let quantity_script_tag_env = format!("{:?}", corvid_runtime::page_scripts::QUANTITY_SCRIPT_TAG_ENV);
+    let quantity_script_tag = format!("{:?}", events.quantity_tag);
+    let events_script_route: String = events
+        .scripts
+        .iter()
+        .map(|(name, mime, bytes)| {
+            let body = match bytes {
+                ServedBytes::Text(text) => format!("{text:?}"),
+                ServedBytes::File(path) => format!("&include_bytes!({:?})[..]", path.display().to_string()),
+            };
+            format!("\n        .route(\"/target/wasm/{name}\", get(|| async {{ ([(axum::http::header::CONTENT_TYPE, {mime:?})], {body}).into_response() }}))")
+        })
+        .collect();
     let fixed_script_routes: String = fixed_scripts
         .iter()
         .map(|script| format!(
@@ -324,6 +350,10 @@ const FORMS_SCRIPT_TAG: &str = {forms_script_tag};
 // program answers that address itself.
 const EVENTS_SCRIPT_TAG_ENV: &str = {events_script_tag_env};
 const EVENTS_SCRIPT_TAG: &str = {events_script_tag};
+// The smaller script for a page whose only controls are quantities, when
+// the project built one; empty otherwise.
+const QUANTITY_SCRIPT_TAG_ENV: &str = {quantity_script_tag_env};
+const QUANTITY_SCRIPT_TAG: &str = {quantity_script_tag};
 // What every answer of the person's activity feed is sent with.
 const FEED_CACHE_CONTROL: &str = {feed_cache_control};
 // A failure's public answer is a fixed sentence (the mapping in
@@ -1341,7 +1371,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         .env("CORVID_ROUTE", index.to_string())
         .env("CORVID_ROUTE_PATH", segments)
         .env("CORVID_ROUTE_QUERY", query)
-        .env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG){live_report};
+        .env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG).env(QUANTITY_SCRIPT_TAG_ENV, QUANTITY_SCRIPT_TAG){live_report};
     let mut child = match command.spawn() {{
         Ok(child) => child,
         Err(err) => {{
@@ -1956,7 +1986,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let mut body = None;
     match run {{
         Run::Route((index, segments, query, given)) => {{
-            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG){live_report};
+            command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG).env(QUANTITY_SCRIPT_TAG_ENV, QUANTITY_SCRIPT_TAG){live_report};
             command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
             body = given;
         }}

@@ -52,6 +52,8 @@ Progress, 2026-12-18. Slice 2 was built in three parts. The forms script and its
 
 `live` routes and their client (#957). Changing what any script does.
 
+Progress, 2026-12-20. The second slice is built ([dev-log](../../dev-log/2026-12-20-a-built-server-sends-a-projects-event-scripts.md)). Which of a project's compiled event scripts a server sends is decided once, in `corvid_driver::project_event_scripts`, which `corvid serve` now calls in place of its own copy. A built server copies the same files beside its source and embeds them, and serves each at the address and with the type `corvid serve` uses. Its runner attaches `events.js`, or `events.quantity.js` on a page of quantities, by the rule in `corvid_runtime::page_scripts`, given both tags. A program that answers one of those addresses itself is refused by both servers in the same words. The refusal is retired.
+
 ## Stability
 
 Under [what may change, and how you will be told](../stability.md), nothing a program or its data depends on changes. `corvid serve` sends the same bytes at the same addresses. A built server gains answers it did not give before. Nothing it answered before changes, except that a page that moves on becomes `303`, as under `corvid serve`.
