@@ -467,17 +467,22 @@ fn write_bounds(schema: &mut Value, bounds: &crate::app_contract::ContractBounds
         if let (Some(min), Some(max)) = (&bounds.decimal_minimum, &bounds.decimal_maximum) {
             map.insert("x-corvid-minimum".into(), json!(min));
             map.insert("x-corvid-maximum".into(), json!(max));
-            let range = corvid_decimal::Decimal::parse(min)
-                .ok()
-                .zip(corvid_decimal::Decimal::parse(max).ok())
-                .and_then(|(min, max)| corvid_ast::Refinement::DecimalBetween { min, max }.in_words(corvid_ast::Measured::Number));
-            if let Some(range) = range {
-                let described = match map.get("description").and_then(Value::as_str) {
-                    Some(said) => format!("{said}; {range}"),
-                    None => range,
-                };
-                map.insert("description".into(), json!(described));
-            }
+        }
+        // The places a `Decimal` may be written with are part of the
+        // shape of its text, so the `pattern` above already holds them,
+        // and a JSON Schema validator checks it. The number is published
+        // under Corvid's own key too, for a client that reads it.
+        if let Some(places) = bounds.max_decimal_places {
+            map.insert("x-corvid-max-decimal-places".into(), json!(places));
+        }
+        // The range, the places, or both, in the one sentence the server
+        // refuses with.
+        if let Some(rule) = bounds.decimal_rule().and_then(|rule| rule.in_words(corvid_ast::Measured::Number)) {
+            let described = match map.get("description").and_then(Value::as_str) {
+                Some(said) => format!("{said}; {rule}"),
+                None => rule,
+            };
+            map.insert("description".into(), json!(described));
         }
     }
 }

@@ -328,6 +328,12 @@ fn write_fields(fields: &[IrField]) -> Result<J, String> {
                 // Each bound as its exact text, scale included: a JSON
                 // number would pass through a float.
                 Some(Refinement::DecimalBetween { min, max }) => json!({ "decimal_between": [min.to_string(), max.to_string()] }),
+                // The places, and the range they are joined to when there
+                // is one, written as a range of decimals is.
+                Some(Refinement::AtMostPlaces { places, range: None }) => json!({ "at_most_places": places }),
+                Some(Refinement::AtMostPlaces { places, range: Some(range) }) => {
+                    json!({ "at_most_places": places, "decimal_between": [range.min.to_string(), range.max.to_string()] })
+                }
                 Some(Refinement::LenBetween { min, max }) => json!({ "len_between": [min, max] }),
                 Some(Refinement::NotBlank { length: None }) => json!({ "not_blank": true }),
                 Some(Refinement::NotBlank { length: Some((min, max)) }) => json!({ "not_blank": true, "len_between": [min, max] }),
@@ -377,13 +383,23 @@ fn read_fields(json: &J) -> Result<Vec<IrField>, String> {
                 Some(bounds) => {
                     let bound = |at: usize| bounds.get(at).and_then(J::as_str).and_then(|text| corvid_decimal::Decimal::parse(text).ok());
                     match (bounds.as_array().map(Vec::len), bound(0), bound(1)) {
-                        (Some(2), Some(min), Some(max)) => Some(Refinement::DecimalBetween { min, max }),
+                        (Some(2), Some(min), Some(max)) => Some((min, max)),
                         _ => return Err(format!("decode plan range `{bounds}` is not two decimals")),
                     }
                 }
             };
-            let refinement = if decimal_range.is_some() {
-                decimal_range
+            // A number of places that does not read is an error too.
+            let places = match field.get("refinement").and_then(|rule| rule.get("at_most_places")) {
+                None => None,
+                Some(written) => match written.as_u64().and_then(|places| u8::try_from(places).ok()).filter(|places| *places <= corvid_decimal::MAX_SCALE) {
+                    Some(places) => Some(places),
+                    None => return Err(format!("decode plan places `{written}` is not a number of decimal places")),
+                },
+            };
+            let refinement = if let Some(places) = places {
+                Some(Refinement::AtMostPlaces { places, range: decimal_range.map(|(min, max)| corvid_ast::DecimalRange { min, max }) })
+            } else if let Some((min, max)) = decimal_range {
+                Some(Refinement::DecimalBetween { min, max })
             } else if let Some((rule, name)) = calc {
                 Some(Refinement::Calc(corvid_ast::CalcRule {
                     name: name.to_string(),

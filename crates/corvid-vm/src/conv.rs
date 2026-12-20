@@ -995,6 +995,48 @@ mod tests {
         assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("0.01"))), None);
     }
 
+    /// A `Decimal` field's places are held by the same one check, counted
+    /// as the value is written: `1.50` is kept and `1.500` is refused, a
+    /// model's answer told so in the words it can correct from. Joined to
+    /// a range, a value that breaks either is refused with both said.
+    #[test]
+    fn a_decimal_with_too_many_places_is_refused_with_the_places_in_words() {
+        use corvid_ir::{IrField, IrType};
+        let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+        let field = |name: &str, refinement| IrField { name: name.into(), ty: Type::Decimal, refinement: Some(refinement), label: None, json_key: None, span: corvid_ast::Span::new(0, 0) };
+        let range = corvid_ast::DecimalRange { min: decimal("0.01"), max: decimal("100000") };
+        let ir_type = IrType {
+            id: corvid_resolve::DefId(1),
+            name: "Invoice".into(),
+            fields: vec![
+                field("amount", corvid_ast::Refinement::AtMostPlaces { places: 2, range: Some(range) }),
+                field("units", corvid_ast::Refinement::AtMostPlaces { places: 0, range: None }),
+            ],
+            variants: Vec::new(),
+            span: corvid_ast::Span::new(0, 0),
+        };
+        let mut types_by_id = std::collections::HashMap::new();
+        types_by_id.insert(ir_type.id, &ir_type);
+        let read = |amount: &str, units: &str| {
+            json_to_value(serde_json::json!({ "amount": amount, "units": units }), &Type::Struct(ir_type.id), &types_by_id).map(|_| ()).map_err(|e| e.to_string())
+        };
+        for inside in ["0.01", "12.5", "1.50", "100000.00"] {
+            assert_eq!(read(inside, "3"), Ok(()), "{inside}");
+        }
+        for outside in ["1.005", "1.500", "100000.01", "0.001"] {
+            assert_eq!(read(outside, "3"), Err(format!("field `amount` on `Invoice` must be a number between 0.01 and 100000 with at most 2 decimal places, and {outside} is not")));
+        }
+        assert_eq!(read("1", "3.0"), Err("field `units` on `Invoice` must be an amount with no decimal places, and 3.0 is not".into()));
+        // In code, the value is shown as the number it is, zeros and all.
+        let rule = ir_type.fields[0].refinement.as_ref().unwrap();
+        assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("1.500"))).as_deref(), Some("1.500"));
+        assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("1.50"))), None);
+        assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("-1.50"))).as_deref(), Some("-1.50"));
+        let whole = ir_type.fields[1].refinement.as_ref().unwrap();
+        assert_eq!(refinement_breach_of(whole, &Value::Decimal(decimal("-3"))), None);
+        assert_eq!(refinement_breach_of(whole, &Value::Int(7)), None);
+    }
+
 
     #[test]
     fn primitives_roundtrip() {

@@ -72,9 +72,7 @@ async fn run_action(
         let permissions: &[String] =
             state.ir.actions.iter().find(|declared| declared.name == endpoint.name).map_or(&[], |declared| &declared.policy.permissions);
         let ways = super::browser_form::ways_to_sign_in(&state);
-        // Whether the person may decide approvals is not passed yet: "Open
-        // approvals" is shown by neither server until both can answer it.
-        let facts = corvid_runtime::browser_answers::ActionFacts { permissions, ways: &ways, may_decide: false };
+        let facts = corvid_runtime::browser_answers::ActionFacts { permissions, ways: &ways };
         // A refused value: the form comes back with what was typed.
         let answer = if answer.status() == StatusCode::BAD_REQUEST {
             let back = super::browser_form::back_path(&headers, base);

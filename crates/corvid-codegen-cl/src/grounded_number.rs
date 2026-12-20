@@ -17,6 +17,7 @@
 //! are dropped; and stored in a record field, a list, an `Option` or a
 //! `Result`, and read back out (GM-4c-1).
 
+use corvid_ast::Span;
 use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrExternAbi, IrFile, IrPathSeg, IrStmt};
 use corvid_types::Type;
 
@@ -100,44 +101,44 @@ pub fn needs_bound_operands(expr: &IrExpr) -> bool {
 /// The first use of a grounded number in `ir` that native code does not
 /// compile yet, in words a build error can show; `None` when every use is
 /// one it handles.
-pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<String> {
+pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<(String, Span)> {
     for declared in &ir.types {
         let fields = declared.fields.iter().chain(declared.variants.iter().flat_map(|variant| &variant.fields));
         if fields.into_iter().any(|field| nests_grounded_number(&field.ty)) {
-            return Some(format!("a grounded number inside a map, a stream or a function in a field of `{}`", declared.name));
+            return Some((format!("a grounded number inside a map, a stream or a function in a field of `{}`", declared.name), declared.span));
         }
     }
     for tool in &ir.tools {
         // A tool is given a grounded value in its JSON form, sources
         // included, as on the interpreter (GM-4c-3).
         if tool.params.iter().any(|param| nests_grounded_number(&param.ty)) {
-            return Some(format!("a grounded number inside a map, a stream or a function as a parameter of tool `{}`", tool.name));
+            return Some((format!("a grounded number inside a map, a stream or a function as a parameter of tool `{}`", tool.name), tool.span));
         }
         if holds_grounded_number(&tool.return_ty) {
-            return Some(format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name));
+            return Some((format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name), tool.span));
         }
     }
     for prompt in &ir.prompts {
         if prompt.params.iter().any(|param| holds_grounded_number(&param.ty)) || holds_grounded_number(&prompt.return_ty) {
-            return Some(format!("a grounded number inside another value in prompt `{}`", prompt.name));
+            return Some((format!("a grounded number inside another value in prompt `{}`", prompt.name), prompt.span));
         }
     }
     for agent in &ir.agents {
         if agent.params.iter().any(|param| nests_grounded_number(&param.ty)) || nests_grounded_number(&agent.return_ty) {
-            return Some(format!("a grounded number inside another value in the signature of `{}`", agent.name));
+            return Some((format!("a grounded number inside another value in the signature of `{}`", agent.name), agent.span));
         }
         if matches!(agent.extern_abi, Some(IrExternAbi::C)) {
             if agent.params.iter().any(|param| param.ty.mentions(&grounded_scalar)) {
-                return Some(format!("a grounded number as a parameter of exported agent `{}`", agent.name));
+                return Some((format!("a grounded number as a parameter of exported agent `{}`", agent.name), agent.span));
             }
             if holds_grounded_number(&agent.return_ty) {
-                return Some(format!("a grounded number inside the value exported agent `{}` returns", agent.name));
+                return Some((format!("a grounded number inside the value exported agent `{}` returns", agent.name), agent.span));
             }
         }
         let mut found = None;
         corvid_ir::for_each_agent_expr(agent, &mut |expr| {
             if found.is_none() {
-                found = unsupported_in_expr(ir, expr);
+                found = unsupported_in_expr(ir, expr).map(|why| (why, expr.span));
             }
         });
         if let Some(found) = found.or_else(|| unsupported_in_block(&agent.body)) {
@@ -147,8 +148,18 @@ pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<String> {
     None
 }
 
-fn unsupported_in_block(block: &IrBlock) -> Option<String> {
-    block.stmts.iter().find_map(unsupported_in_stmt)
+/// The first statement in `block`, at any depth, native code does not
+/// build, with where it is written.
+fn unsupported_in_block(block: &IrBlock) -> Option<(String, Span)> {
+    block.stmts.iter().find_map(|stmt| {
+        unsupported_in_stmt(stmt).map(|why| (why, stmt.span())).or_else(|| match stmt {
+            IrStmt::If { then_block, else_block, .. } => {
+                unsupported_in_block(then_block).or_else(|| else_block.as_ref().and_then(unsupported_in_block))
+            }
+            IrStmt::While { body, .. } | IrStmt::For { body, .. } | IrStmt::Atomic { body, .. } => unsupported_in_block(body),
+            _ => None,
+        })
+    })
 }
 
 /// A statement binds, returns or discards a grounded number as it would
@@ -163,11 +174,9 @@ fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
         IrStmt::Let { ty, .. } if nests_grounded_number(ty) => Some(format!("a grounded number inside `{}`", ty.display_name())),
         IrStmt::Let { .. } | IrStmt::Return { .. } | IrStmt::Expr { .. } | IrStmt::Destructure { .. } => None,
         IrStmt::Yield { value, .. } => grounded_scalar(&value.ty).then(|| "a grounded number yielded to a stream".to_owned()),
-        IrStmt::If { cond, then_block, else_block, .. } => condition(cond)
-            .or_else(|| unsupported_in_block(then_block))
-            .or_else(|| else_block.as_ref().and_then(unsupported_in_block)),
-        IrStmt::While { cond, body, .. } => condition(cond).or_else(|| unsupported_in_block(body)),
-        IrStmt::For { body, .. } | IrStmt::Atomic { body, .. } => unsupported_in_block(body),
+        // The blocks inside are judged by [`unsupported_in_block`].
+        IrStmt::If { cond, .. } | IrStmt::While { cond, .. } => condition(cond),
+        IrStmt::For { .. } | IrStmt::Atomic { .. } => None,
         IrStmt::Parallel { arms, .. } => arms
             .iter()
             .any(|arm| grounded_scalar(&arm.call.ty))
@@ -175,7 +184,10 @@ fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
         // An approval is shown the number (GM-4c-3).
         IrStmt::Approve { .. } => None,
         IrStmt::Assign { path, op, value, .. } => {
-            let indexed_by_one = path.iter().any(|seg| matches!(seg, IrPathSeg::Index(index) if grounded_scalar(&index.ty)));
+            // A slot of a list chosen by a grounded index is found by the
+            // number; any other path through one is not built.
+            let indexed_by_one = path.iter().any(|seg| matches!(seg, IrPathSeg::Index(index) if grounded_scalar(&index.ty)))
+                && crate::native_indexed_assignment(stmt).is_none();
             // `total += n` on a grounded number is rebound as
             // `total = total + n` (`scalar_compound`).
             if op.is_some() && grounded_scalar(&value.ty) && !crate::native_scalar_compound(stmt) {

@@ -100,7 +100,22 @@ Both bounds are included, and each is written in digits, with or without a point
 
 A form's field for a `Decimal` is a text field, so the browser checks only that what is typed has the shape of a decimal number; the server checks the range.
 
-A range says nothing about how many digits follow the point: `0.015` is inside `between(0.01, 100000)`, and `format_currency` still traps on it for a currency with two places. Round an amount before formatting it, as described below.
+A range says nothing about how many digits follow the point: `0.015` is inside `between(0.01, 100000)`, and `format_currency` still traps on it for a currency with two places. `at_most_places` is the rule for that.
+
+## Holding an amount to a number of places
+
+`at_most_places(n)` refuses an amount written with more than `n` digits after the point. It stands alone or is joined to a range with `and`, in either order:
+
+```corvid
+type PricedInvoice:
+    customer: String
+    amount: Decimal where between(0.01, 100000) and at_most_places(2)
+    units: Decimal where at_most_places(0)
+```
+
+Places are counted as written, which is the amount's scale: `12`, `12.5` and `1.50` are accepted by `at_most_places(2)`; `1.005` is refused, and so is `1.500`, the number `1.5` written with three places. `at_most_places(0)` accepts `7` and refuses `7.0`. An amount your code computes has the scale its arithmetic gives it (`10.00 * 1.5` is `15.000`), so round it before it goes into the field. `n` is a whole number from 0 to 28; on a type that is not a `Decimal` the rule is a compile error.
+
+Like a range, the rule holds wherever the amount comes from, and a number in the source with too many places is a compile error. A refused amount is told "Write an amount with at most 2 decimal places.", or with a range, "Write a number between 0.01 and 100000 with at most 2 decimal places." A form's field takes no more places than the rule allows, so the browser stops `1.005` before it is sent, and a published schema carries the same pattern.
 
 **Where it runs.** On the interpreter (`corvid run`, `corvid serve`, `corvid test`) and in a native build (`corvid build`, and a built server), with the same answers and the same sentences. [Rules a field can carry](field-rules.md) lists every rule.
 
@@ -117,7 +132,7 @@ For `1234.5` this returns `1.234,50 €`. The same amount is `$1,234.50` with `"
 
 - **The currency and the locale are checked.** A string where a `Currency` is meant is an ISO 4217 code, and one where a `Locale` is meant is a BCP 47 tag. The compiler checks both, so `"EURO"` or a language CLDR has no data for is a compile error. Values chosen at run time, such as a customer's settings, go through `text.parse_currency()` and `text.parse_locale()`, which return a `Result`.
 - **There is no default locale.** The author names it, so output never depends on the machine it runs on.
-- **Formatting never rounds.** An amount with fewer digits than the currency shows is padded (`1234.5` USD shows `.50`). One with more traps: `1.005` in USD asks you to round first. `currency.minor_digits()` gives the right number of places: `total.round_half_even(euro.minor_digits())`.
+- **Formatting never rounds.** An amount with fewer digits than the currency shows is padded (`1234.5` USD shows `.50`). One with more traps: `1.005` in USD asks you to round first. `currency.minor_digits()` gives the right number of places: `total.round_half_even(euro.minor_digits())`. To stop such an amount where it arrives, and not where a page formats it, put [`at_most_places(2)`](#holding-an-amount-to-a-number-of-places) on the field a form, a request or a table's column takes it into: `1.005` is then refused with a sentence the person can act on, and never stored.
 
 | Method | Result |
 | --- | --- |

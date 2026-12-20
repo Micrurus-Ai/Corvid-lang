@@ -100,6 +100,22 @@ pub unsafe extern "C" fn corvid_decimal_outside(value: CorvidString, min: Corvid
     i64::from(!corvid_ast::Refinement::DecimalBetween { min, max }.admits_decimal(&value))
 }
 
+/// 1 when `value` breaks `at_most_places(places)`, joined to
+/// `between(min, max)` when `ranged` is 1, by the rule the interpreter
+/// asks (`Refinement::admits_decimal`): places are counted as written, so
+/// `1.500` has three. When `ranged` is 0 the bounds are not read.
+///
+/// # Safety
+/// `value` must be a live native Decimal string, and `min` and `max` too
+/// when `ranged` is 1.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_decimal_breaks_places(value: CorvidString, places: i64, ranged: i64, min: CorvidString, max: CorvidString) -> i64 {
+    let value = unsafe { decimal_of(&value) };
+    let range = (ranged != 0).then(|| unsafe { corvid_ast::DecimalRange { min: decimal_of(&min), max: decimal_of(&max) } });
+    let places = u8::try_from(places).expect("the checker holds places to 0 through 28");
+    i64::from(!corvid_ast::Refinement::AtMostPlaces { places, range }.admits_decimal(&value))
+}
+
 /// `n.to_decimal()`, and the exact widening of an `Int` operand.
 #[no_mangle]
 pub extern "C" fn corvid_decimal_from_int(value: i64) -> CorvidString {

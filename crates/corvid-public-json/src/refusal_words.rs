@@ -262,6 +262,8 @@ mod tests {
             Why::rule(&Refinement::Between { min: 1, max: 6 }, Measured::Number),
             Why::rule(&Refinement::LenBetween { min: 1, max: 2 }, Measured::Items),
             Why::rule(&Refinement::Between { min: 1, max: 6 }, Measured::Items),
+            Why::rule(&Refinement::AtMostPlaces { places: 2, range: None }, Measured::Number),
+            Why::rule(&Refinement::AtMostPlaces { places: 0, range: None }, Measured::Number),
             Why::OwnRule { words: None },
             Why::NotAField,
             Why::GivenMoreThanOnce,

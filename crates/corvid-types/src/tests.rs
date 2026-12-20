@@ -9089,6 +9089,96 @@ fn a_decimal_constant_outside_its_range_is_a_compile_error() {
     assert!(argument.iter().any(|m| m.contains("0.29") && m.contains("between(0.30, 999.99)")), "{argument:?}");
 }
 
+/// `at_most_places(n)` holds a `Decimal` to a number of places: on a
+/// record's field, a variant's payload, a parameter and a table's column,
+/// alone or joined to a range in either order, and through an alias.
+#[test]
+fn a_bound_on_places_is_accepted_on_a_decimal_field_parameter_and_column() {
+    let errors = |src: &str| -> Vec<String> { check(src).errors.iter().map(|e| e.kind.message()).collect() };
+    let accepted = "\
+type Money = Decimal
+
+type Invoice:
+    amount: Decimal where between(0.01, 100000) and at_most_places(2)
+    weight: Money where at_most_places(3) and between(0, 500)
+    units: Decimal where at_most_places(0)
+
+type Step:
+    | Pay(amount: Decimal where at_most_places(2))
+    | Wait
+
+database books:
+    engine: sqlite
+    location: \"x\"
+
+table Payment:
+    key id: Int
+    amount: Decimal where between(0.01, 100000) and at_most_places(2)
+
+agent charge(amount: Decimal where at_most_places(2)) -> Decimal:
+    return amount
+
+agent main() -> Decimal:
+    return charge(Invoice(0.01, 1.125, 3).amount)
+";
+    assert_eq!(errors(accepted), Vec::<String>::new());
+}
+
+/// Places are a `Decimal`'s: on an `Int`, on text or on any other type
+/// the rule says what it needs, and a joined range whose low bound is
+/// above its high one is refused as a range alone is.
+#[test]
+fn a_bound_on_places_that_cannot_hold_says_what_is_wrong() {
+    let errors = |src: &str| -> Vec<String> { check(src).errors.iter().map(|e| e.kind.message()).collect() };
+    let on_int = errors("type T:\n    copies: Int where at_most_places(2)\n");
+    assert!(
+        on_int.iter().any(|m| m.contains("refinement `at_most_places(2)` counts decimal places, and the field is an `Int`, which has none: remove `at_most_places`, or make the field a `Decimal`")),
+        "{on_int:?}"
+    );
+    let on_text = errors("type T:\n    name: String where at_most_places(2)\n");
+    assert!(on_text.iter().any(|m| m.contains("refinement `at_most_places(2)` requires a Decimal field, but the field is `String`")), "{on_text:?}");
+    let on_float = errors("type T:\n    ratio: Float where between(0, 1) and at_most_places(2)\n");
+    assert!(
+        on_float.iter().any(|m| m.contains("refinement `between(0, 1) and at_most_places(2)` requires a Decimal field, but the field is `Float`")),
+        "{on_float:?}"
+    );
+    let param = errors("agent pay(copies: Int where at_most_places(0)) -> Int:\n    return copies\n");
+    assert!(param.iter().any(|m| m.contains("counts decimal places, and the parameter is an `Int`")), "{param:?}");
+    let backwards = errors("type T:\n    amount: Decimal where between(5.00, 1) and at_most_places(2)\n");
+    assert!(backwards.iter().any(|m| m.contains("refinement `between(5.00, 1) and at_most_places(2)` has min > max")), "{backwards:?}");
+}
+
+/// A number written in the program with more places than its slot allows
+/// is a compile error where it is given. Places are counted as written,
+/// so `1.500` has three; joined to a range, a constant that breaks either
+/// is refused.
+#[test]
+fn a_decimal_constant_with_too_many_places_is_a_compile_error() {
+    let errors = |body: &str| -> Vec<String> {
+        let src = format!(
+            "type Invoice:\n    amount: Decimal where between(0.01, 100000) and at_most_places(2)\n    units: Decimal where at_most_places(0)\n\nagent charge(amount: Decimal where at_most_places(2)) -> Decimal:\n    return amount\n\n{body}"
+        );
+        check(&src).errors.iter().map(|e| e.kind.message()).collect()
+    };
+    let inside = errors("agent main() -> Decimal:\n    a = Invoice(0.01, 0)\n    b = Invoice(100000.00, 12)\n    c = Invoice { amount: 12.5, units: 7 }\n    return charge(1.50) + charge(12) + charge(0.5) + a.amount + b.amount + c.amount\n");
+    assert_eq!(inside, Vec::<String>::new());
+    let joined = "`Invoice.amount` must be between(0.01, 100000) and at_most_places(2), but this value is";
+    for (body, said) in [
+        ("agent main() -> Decimal:\n    return Invoice(1.005, 1).amount\n", format!("{joined} 1.005")),
+        ("agent main() -> Decimal:\n    return Invoice(1.500, 1).amount\n", format!("{joined} 1.500")),
+        ("agent main() -> Decimal:\n    return Invoice(100000.01, 1).amount\n", format!("{joined} 100000.01")),
+        ("agent main() -> Decimal:\n    return Invoice(0.001, 1).amount\n", format!("{joined} 0.001")),
+        ("agent main() -> Decimal:\n    return Invoice { amount: 5, units: 1.0 }.units\n", "`Invoice.units` must be at_most_places(0), but this value is 1.0".to_string()),
+    ] {
+        let found = errors(body);
+        assert!(found.iter().any(|m| *m == said), "{body}: {found:?}");
+    }
+    for argument in ["1.005", "1.500"] {
+        let found = errors(&format!("agent main() -> Decimal:\n    return charge({argument})\n"));
+        assert!(found.iter().any(|m| m.contains(argument) && m.contains("at_most_places(2)")), "{found:?}");
+    }
+}
+
 /// B06: a duration literal is a `Duration`; a calendar unit and a
 /// fraction of a nanosecond are compile errors with the reason.
 #[test]

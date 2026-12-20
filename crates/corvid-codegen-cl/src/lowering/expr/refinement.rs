@@ -27,6 +27,7 @@ const DECIMAL_HOLD_HANDLER: &str = "corvid_refinement_hold_decimal";
 /// The runtime's exact compare of a `Decimal` with its bounds, by the rule
 /// the interpreter asks (`Refinement::admits_decimal`).
 const DECIMAL_OUTSIDE: &str = "corvid_decimal_outside";
+const DECIMAL_BREAKS_PLACES: &str = "corvid_decimal_breaks_places";
 
 /// Check `value`, about to become `owner.field`, against the field's
 /// refinement. A field without one, or of a type the refinement does not
@@ -131,6 +132,30 @@ fn emit_refinement_check(
                 .map_err(|e| CodegenError::cranelift(format!("declare {DECIMAL_OUTSIDE}: {e}"), span))?;
             let outside = module.declare_func_in_func(outside, builder.func);
             let call = builder.ins().call(outside, &[value, min, max]);
+            let flag = builder.inst_results(call)[0];
+            (flag, value, 0, 0, if holds { DECIMAL_HOLD_HANDLER } else { DECIMAL_HANDLER })
+        }
+        // At most `places` decimal places, joined to a range or not: the
+        // runtime counts the places as written and compares the bounds
+        // exactly, by the interpreter's one rule, and answers 1 when the
+        // value breaks either. Unjoined, the bounds are not read.
+        (Refinement::AtMostPlaces { places, range }, Type::Decimal) => {
+            let (ranged, min, max) = match range {
+                Some(range) => (1, range.min.to_string(), range.max.to_string()),
+                None => (0, "0".to_string(), "0".to_string()),
+            };
+            let min = lower_string_literal(builder, module, runtime, &min, span)?;
+            let max = lower_string_literal(builder, module, runtime, &max, span)?;
+            let places = builder.ins().iconst(I64, i64::from(*places));
+            let ranged = builder.ins().iconst(I64, ranged);
+            let mut signature = module.make_signature();
+            signature.params.extend([AbiParam::new(I64); 5]);
+            signature.returns.push(AbiParam::new(I64));
+            let breaks = module
+                .declare_function(DECIMAL_BREAKS_PLACES, Linkage::Import, &signature)
+                .map_err(|e| CodegenError::cranelift(format!("declare {DECIMAL_BREAKS_PLACES}: {e}"), span))?;
+            let breaks = module.declare_func_in_func(breaks, builder.func);
+            let call = builder.ins().call(breaks, &[value, places, ranged, min, max]);
             let flag = builder.inst_results(call)[0];
             (flag, value, 0, 0, if holds { DECIMAL_HOLD_HANDLER } else { DECIMAL_HANDLER })
         }

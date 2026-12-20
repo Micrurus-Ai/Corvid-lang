@@ -146,12 +146,16 @@ const KIND: &str = "A value of the wrong kind";
 const NOTHING: &str = "Nothing sent, a key that is no field, a name given twice";
 const OWN: &str = "A rule of the program's own";
 const NONE: &str = "(cannot be sent so)";
+/// A rule added after the sentences were made one: it never said
+/// anything else.
+const NEW_RULE: &str = "(the rule is new)";
 
 fn rows() -> Vec<Row> {
     let between = Refinement::Between { min: 1, max: 6 };
     let exactly = Refinement::Between { min: 5, max: 5 };
     let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
     let amount = Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00") };
+    let places = |places: u8, range: Option<(&str, &str)>| Refinement::AtMostPlaces { places, range: range.map(|(min, max)| corvid_ast::DecimalRange { min: decimal(min), max: decimal(max) }) };
     let named = Refinement::NotBlank { length: Some((1, 40)) };
     let length = |min, max| Refinement::LenBetween { min, max };
     let not_blank = Refinement::NotBlank { length: None };
@@ -194,6 +198,38 @@ fn rows() -> Vec<Row> {
             old_text: "`0.009` is not a number between 0.01 and 100000.00",
             refused: both(&Type::Decimal, Some(&amount), json!("0.009"), "0.009"),
             new: "Write a number between 0.01 and 100000.00.",
+        },
+        Row {
+            group: BUILT_IN,
+            what: "`at_most_places(2)` on a `Decimal`, sent `1.005` or `1.500`",
+            old_json: NEW_RULE,
+            old_text: NEW_RULE,
+            refused: [both(&Type::Decimal, Some(&places(2, None)), json!("1.005"), "1.005"), both(&Type::Decimal, Some(&places(2, None)), json!("1.500"), "1.500")].concat(),
+            new: "Write an amount with at most 2 decimal places.",
+        },
+        Row {
+            group: BUILT_IN,
+            what: "`at_most_places(1)` on a `Decimal`, sent `0.25`",
+            old_json: NEW_RULE,
+            old_text: NEW_RULE,
+            refused: both(&Type::Decimal, Some(&places(1, None)), json!("0.25"), "0.25"),
+            new: "Write an amount with at most 1 decimal place.",
+        },
+        Row {
+            group: BUILT_IN,
+            what: "`at_most_places(0)` on a `Decimal`, sent `7.0`",
+            old_json: NEW_RULE,
+            old_text: NEW_RULE,
+            refused: both(&Type::Decimal, Some(&places(0, None)), json!("7.0"), "7.0"),
+            new: "Write an amount with no decimal places.",
+        },
+        Row {
+            group: BUILT_IN,
+            what: "`between(0.01, 100000.00) and at_most_places(2)`, sent `1.005` (too many places), `100000.01` (out of range) or `0.001` (both)",
+            old_json: NEW_RULE,
+            old_text: NEW_RULE,
+            refused: ["1.005", "100000.01", "0.001"].into_iter().flat_map(|sent| both(&Type::Decimal, Some(&places(2, Some(("0.01", "100000.00")))), json!(sent), sent)).collect(),
+            new: "Write a number between 0.01 and 100000.00 with at most 2 decimal places.",
         },
         Row {
             group: BUILT_IN,

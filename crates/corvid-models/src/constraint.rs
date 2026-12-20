@@ -245,15 +245,20 @@ mod tests {
         assert!(list.accepts("[]") && list.accepts("[true,false]"));
         assert!(!list.accepts("[true,1]"));
 
-        let decimal = constraint(json!({"type": "string", "format": "decimal", "pattern": "^[+-]?[0-9]+(\\.[0-9]+)?$"}));
-        assert!(decimal.accepts(r#""12.50""#) && decimal.accepts(r#""-3""#));
+        // The pattern a `Decimal`'s schema publishes, its sign's `-` escaped
+        // as a browser needs it, and the one a bound on its places gives.
+        let decimal = constraint(json!({"type": "string", "format": "decimal", "pattern": "^[+\\-]?[0-9]+(\\.[0-9]+)?$"}));
+        assert!(decimal.accepts(r#""12.50""#) && decimal.accepts(r#""-3""#) && decimal.accepts(r#""+3""#));
+        let two_places = constraint(json!({"type": "string", "format": "decimal", "pattern": "^[+\\-]?[0-9]+(\\.[0-9]{1,2})?$"}));
+        assert!(two_places.accepts(r#""12.5""#) && two_places.accepts(r#""-1.50""#) && !two_places.accepts(r#""1.005""#) && !two_places.accepts(r#""1.500""#));
         assert!(!decimal.accepts(r#""12.""#) && !decimal.accepts(r#""ten""#), "the pattern is enforced");
 
         let duration = constraint(json!({"type": "string", "format": "duration",
-            "pattern": "^[+-]?PT([0-9]+H([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+M([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+(\\.[0-9]{1,9})?S)$"}));
+            "pattern": "^[+\\-]?PT([0-9]+H([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+M([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+(\\.[0-9]{1,9})?S)$"}));
         assert!(duration.accepts(r#""PT1H30M""#) && !duration.accepts(r#""P1D""#), "a Duration has no calendar units");
-        let bytes = constraint(json!({"type": "string", "contentEncoding": "base64url", "pattern": "^[A-Za-z0-9_-]*={0,2}$"}));
+        let bytes = constraint(json!({"type": "string", "contentEncoding": "base64url", "pattern": "^[A-Za-z0-9_\\-]*={0,2}$"}));
         assert!(bytes.accepts(r#""3q2-7w""#) && !bytes.accepts(r#""3q2+7w""#));
+        assert!(duration.accepts(r#""-PT1S""#) && duration.accepts(r#""+PT0S""#), "the escaped sign is still a sign");
 
         let map = constraint(json!({"type": "object", "additionalProperties": {"type": "number"}}));
         assert!(map.accepts(r#"{"a":1.5,"b":2}"#) && !map.accepts(r#"{"a":"x"}"#));

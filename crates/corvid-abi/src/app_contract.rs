@@ -457,9 +457,17 @@ pub struct ContractBounds {
     pub min_length: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_length: Option<u64>,
-    /// A pattern the text must contain, for `not_blank`.
+    /// A pattern the text must match: for `not_blank`, one found in any
+    /// text that is not blank; for `at_most_places(n)`, the whole shape of
+    /// a decimal written with no more than `n` digits after the point,
+    /// anchored at both ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
+    /// The most digits after the point a `Decimal` may be written with,
+    /// for `at_most_places(n)`. `pattern` says the same to a reader that
+    /// checks text by a pattern; this is the number itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_decimal_places: Option<u8>,
     /// The range of a `Decimal`, each bound as its exact text, as the
     /// value itself travels. Never `minimum` and `maximum`: those are
     /// JSON numbers, which a reader takes through a float, and JSON
@@ -484,6 +492,17 @@ impl ContractBounds {
             Some(Refinement::DecimalBetween { min, max }) => {
                 Self { decimal_minimum: Some(min.to_string()), decimal_maximum: Some(max.to_string()), ..Self::default() }
             }
+            // The places are part of the shape of the text an amount
+            // travels as, which a pattern can say exactly: the one the
+            // form's field carries. A range joined to them is published as
+            // a range alone is.
+            Some(Refinement::AtMostPlaces { places, range }) => Self {
+                max_decimal_places: Some(*places),
+                pattern: Some(format!("^{}$", corvid_public_json::text_scalar::decimal_pattern(Some(*places)))),
+                decimal_minimum: range.map(|range| range.min.to_string()),
+                decimal_maximum: range.map(|range| range.max.to_string()),
+                ..Self::default()
+            },
             Some(Refinement::LenBetween { min, max }) => {
                 Self { min_length: Some(*min), max_length: Some(*max), ..Self::default() }
             }
@@ -499,6 +518,20 @@ impl ContractBounds {
             // holds the rule; the contract names it and its message in
             // slice 3 of calc refinements.
             Some(Refinement::Calc(_)) | None => Self::default(),
+        }
+    }
+
+    /// The rule these bounds state on a `Decimal`, when they state one: a
+    /// range, a number of places, or both. Read back from the bounds so a
+    /// schema says them in the words the server refuses with
+    /// (`Refinement::in_words`), which are written in one place.
+    pub fn decimal_rule(&self) -> Option<Refinement> {
+        let bound = |text: &Option<String>| text.as_deref().and_then(|text| corvid_decimal::Decimal::parse(text).ok());
+        let range = bound(&self.decimal_minimum).zip(bound(&self.decimal_maximum));
+        match (self.max_decimal_places, range) {
+            (Some(places), range) => Some(Refinement::AtMostPlaces { places, range: range.map(|(min, max)| corvid_ast::DecimalRange { min, max }) }),
+            (None, Some((min, max))) => Some(Refinement::DecimalBetween { min, max }),
+            (None, None) => None,
         }
     }
 }
@@ -2276,6 +2309,56 @@ action pay(amount: Decimal where between(0.30, 999.99), copies: Int where betwee
         // The `Int` beside it keeps its numeric bounds.
         assert_eq!(schema["properties"]["copies"]["minimum"], 1);
         assert!(schema["properties"]["copies"].get("x-corvid-minimum").is_none());
+    }
+
+    /// A bound on a `Decimal`'s places is published as the number, as the
+    /// anchored pattern a JSON Schema validator checks (the one a form's
+    /// field carries), and in the server's words; a range joined to it is
+    /// published as a range alone is.
+    #[test]
+    fn decimal_places_are_published_as_a_number_a_pattern_and_in_words() {
+        let contract = contract_for(
+            "\
+public type Invoice:
+    amount: Decimal where between(0.01, 100000) and at_most_places(2)
+    units: Decimal where at_most_places(0)
+
+action pay(amount: Decimal where at_most_places(2) and between(0.30, 999.99), weight: Decimal where at_most_places(3)) -> Decimal requires anyone:
+    return amount
+",
+        );
+        let invoice = contract.types.iter().find(|t| t.name == "Invoice").expect("type");
+        let amount = &invoice.fields[0];
+        assert_eq!(
+            serde_json::to_value(amount).expect("json"),
+            serde_json::json!({
+                "name": "amount", "type": "Decimal", "pattern": "^[+\\-]?[0-9]+(\\.[0-9]{1,2})?$", "max_decimal_places": 2,
+                "decimal_minimum": "0.01", "decimal_maximum": "100000",
+            })
+        );
+        assert_eq!(
+            invoice.fields[1].bounds,
+            ContractBounds { max_decimal_places: Some(0), pattern: Some("^[+\\-]?[0-9]+$".into()), ..ContractBounds::default() }
+        );
+        assert_eq!(amount.bounds.decimal_rule().map(|rule| rule.describe()).as_deref(), Some("between(0.01, 100000) and at_most_places(2)"));
+        assert_eq!(ContractBounds::default().decimal_rule(), None);
+
+        let action = contract.actions.iter().find(|a| a.callable.name == "pay").expect("action");
+        let schema = crate::openapi::action_input_schema(action);
+        let amount = &schema["properties"]["amount"];
+        assert_eq!(amount["type"], "string");
+        assert_eq!(amount["pattern"], "^[+\\-]?[0-9]+(\\.[0-9]{1,2})?$");
+        assert_eq!(amount["x-corvid-max-decimal-places"], 2);
+        assert_eq!((&amount["x-corvid-minimum"], &amount["x-corvid-maximum"]), (&serde_json::json!("0.30"), &serde_json::json!("999.99")));
+        assert_eq!(
+            amount["description"],
+            "an exact decimal number written as a string, such as \"19.99\"; a number between 0.30 and 999.99 with at most 2 decimal places"
+        );
+        let weight = &schema["properties"]["weight"];
+        assert_eq!(weight["pattern"], "^[+\\-]?[0-9]+(\\.[0-9]{1,3})?$");
+        assert_eq!(weight["x-corvid-max-decimal-places"], 3);
+        assert_eq!(weight["description"], "an exact decimal number written as a string, such as \"19.99\"; an amount with at most 3 decimal places");
+        assert!(weight.get("x-corvid-minimum").is_none() && weight.get("minimum").is_none(), "{weight}");
     }
 
     #[test]

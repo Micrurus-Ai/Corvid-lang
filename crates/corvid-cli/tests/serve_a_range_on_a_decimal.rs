@@ -123,7 +123,7 @@ fn the_forms_control_checks_the_shape_and_carries_no_numeric_range() {
         let (status, _, page) = serve_support::request(app.port, "GET", "/", "", &[]).expect("the server answers");
         assert_eq!(status, 200, "{server}: {page}");
         let page = page.as_str().expect("a page");
-        assert!(page.contains(r#"<label>Amount<input required inputmode="decimal" pattern="[+-]?[0-9]+(\.[0-9]+)?" name="amount"></label>"#), "{server}: {page}");
+        assert!(page.contains(r#"<label>Amount<input required inputmode="decimal" pattern="[+\-]?[0-9]+(\.[0-9]+)?" name="amount"></label>"#), "{server}: {page}");
         assert!(!page.contains("min=") && !page.contains("max="), "{server}: {page}");
     }
 }

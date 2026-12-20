@@ -95,7 +95,6 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         // What the action names in `requires`, from the route table, as
         // `corvid serve` reads it from the program.
         permissions: request.action.as_deref().map_or(&[], |action| table.action_permissions(action)),
-        may_decide: false,
     };
     let answer = refused_form_again(table, &request, &asked, public_base.as_deref())
         .or_else(|| browser_answers::for_browser(&asked, &answered, &ways, public_base.as_deref()));
