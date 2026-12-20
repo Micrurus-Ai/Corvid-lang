@@ -263,16 +263,17 @@ mod tests {
     }
 
     fn schema() -> TableSchema {
+        use corvid_runtime::tables::TableColumn;
         use corvid_types::Type;
         TableSchema {
             name: "Shelf".into(),
             keys: vec!["shelf".into()],
             columns: vec![
-                ("shelf".into(), Type::Int),
-                ("title".into(), Type::String),
-                ("note".into(), Type::Option(Box::new(Type::String))),
-                ("tags".into(), Type::List(Box::new(Type::String))),
-                ("revision".into(), Type::Int),
+                TableColumn::of("shelf", &Type::Int),
+                TableColumn::of("title", &Type::String),
+                TableColumn::of("note", &Type::Option(Box::new(Type::String))),
+                TableColumn::of("tags", &Type::List(Box::new(Type::String))),
+                TableColumn::of("revision", &Type::Int),
             ],
             renamed: Vec::new(),
             retired: Vec::new(),

@@ -110,7 +110,7 @@ mod tests {
         TableSchema {
             name: "Passage".into(),
             keys: vec!["id".into()],
-            columns: vec![("id".into(), Type::String)],
+            columns: vec![crate::tables::TableColumn::of("id", &Type::String)],
             renamed: Vec::new(),
             retired: Vec::new(),
             engine: TableEngine::Sqlite,

@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::{compile_to_ir_with_config_at_path, load_corvid_config_for, Diagnostic};
 use corvid_ast::Decl;
 use corvid_ir::{IrExprKind, IrFile, IrTableFilter};
-use corvid_runtime::tables::{derive_indexes, QueryShape, TableEngine, TableSchema};
+use corvid_runtime::tables::{derive_indexes, QueryShape, TableColumn, TableEngine, TableSchema};
 use corvid_types::table_ops::QueryCompare;
 
 /// A `database` block as `corvid migrate` connects to it.
@@ -138,7 +138,7 @@ pub fn table_schemas(source: &str, source_path: &Path) -> Result<Vec<TableSchema
             Some(TableSchema {
                 name: record.name.clone(),
                 keys: table.keys.iter().map(|key| key.name.clone()).collect(),
-                columns: record.fields.iter().map(|field| (field.name.clone(), field.ty.clone())).collect(),
+                columns: record.fields.iter().map(|field| TableColumn::of(field.name.clone(), &field.ty)).collect(),
                 renamed: table.renamed.iter().map(|r| (r.field.name.clone(), r.from.name.clone())).collect(),
                 retired: table.retired.iter().map(|name| name.name.clone()).collect(),
                 engine,
@@ -153,7 +153,7 @@ pub fn table_schemas(source: &str, source_path: &Path) -> Result<Vec<TableSchema
     // A table is private to its module, so these are every query it gets.
     for schema in &mut schemas {
         let own: Vec<QueryShape> = shapes.iter().filter(|(table, _)| *table == schema.name).map(|(_, shape)| shape.clone()).collect();
-        let columns: Vec<String> = schema.columns.iter().map(|(name, _)| name.clone()).collect();
+        let columns: Vec<String> = schema.columns.iter().map(|column| column.name.clone()).collect();
         match derive_indexes(&schema.name, &schema.keys, &schema.unique, &columns, &own) {
             Ok(indexes) => schema.indexes = indexes,
             Err(message) => problems.push(Diagnostic { origin: None, span: corvid_ast::Span::new(0, 0), message, hint: None, code: "E0651" }),

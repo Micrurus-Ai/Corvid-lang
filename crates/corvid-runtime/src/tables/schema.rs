@@ -7,6 +7,26 @@ use corvid_types::Type;
 
 pub use corvid_types::table_columns::{column_kind, is_sealed_column, untainted, ColumnKind};
 
+/// One declared column as it is stored: its name, the kind of value it
+/// holds and whether it may be empty. This is all the planner and the
+/// `CREATE TABLE` statement read of a field's type, so a declared table is
+/// plain data a built program can carry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableColumn {
+    pub name: String,
+    pub kind: ColumnKind,
+    pub nullable: bool,
+}
+
+impl TableColumn {
+    /// The column a field named `name` of type `ty` is stored as
+    /// ([`column_kind`]).
+    pub fn of(name: impl Into<String>, ty: &Type) -> Self {
+        let (kind, nullable) = column_kind(ty);
+        Self { name: name.into(), kind, nullable }
+    }
+}
+
 /// A table's declared shape: its name, key and typed columns, with
 /// `revision` last, and the history clauses the migration planner reads.
 #[derive(Debug, Clone)]
@@ -14,7 +34,7 @@ pub struct TableSchema {
     pub name: String,
     /// The key's columns, in declaration order.
     pub keys: Vec<String>,
-    pub columns: Vec<(String, Type)>,
+    pub columns: Vec<TableColumn>,
     /// `(field, old name)` for each `renamed from`.
     pub renamed: Vec<(String, String)>,
     /// Stored columns declared `retired`.
@@ -54,8 +74,8 @@ fn create_table_named_on(table: &TableSchema, name: &str, engine: TableEngine) -
     let columns = table
         .columns
         .iter()
-        .map(|(name, ty)| {
-            let (kind, nullable) = column_kind(ty);
+        .map(|TableColumn { name, kind, nullable }| {
+            let (kind, nullable) = (*kind, *nullable);
             // A one-column key is declared on its column; a key of several
             // columns is a table constraint after the columns.
             let is_key = table.keys.len() == 1 && table.keys[0] == *name;
@@ -80,8 +100,8 @@ fn create_table_named_on(table: &TableSchema, name: &str, engine: TableEngine) -
     // Postgres declares money and time columns with domains, created
     // first and only once each.
     let mut domains = Vec::new();
-    for (_, ty) in &table.columns {
-        if let Some(definition) = engine.domain_definition(column_kind(ty).0) {
+    for column in &table.columns {
+        if let Some(definition) = engine.domain_definition(column.kind) {
             if !domains.contains(&definition) {
                 domains.push(definition);
             }
