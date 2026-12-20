@@ -35,6 +35,7 @@ pub mod activity_feed;
 pub mod browser_answers;
 pub mod browser_forms;
 pub mod missing_map_key;
+pub mod number_methods;
 pub mod moved_on;
 pub mod page_forms;
 pub mod page_icon;

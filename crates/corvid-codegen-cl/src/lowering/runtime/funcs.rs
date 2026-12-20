@@ -248,6 +248,11 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,
     pub float_to_string: FuncId,
+    /// `corvid_float_min`, `corvid_float_max`, `corvid_float_pow`: the
+    /// `Float` methods `corvid_runtime::number_methods` computes.
+    pub float_min: FuncId,
+    pub float_max: FuncId,
+    pub float_pow: FuncId,
     pub bool_to_string: FuncId,
     /// `corvid_response_header(headers, name) -> Option<String>`:
     /// `response.header(name)` (native dispatch N4).

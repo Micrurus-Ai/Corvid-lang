@@ -664,6 +664,20 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function("corvid_float_to_string", Linkage::Import, &float_text_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare float_to_string: {e}"), Span::new(0, 0)))?;
 
+    // `min`, `max` and `pow` on a `Float`, two Floats in and one out.
+    let mut float_pair_sig = module.make_signature();
+    float_pair_sig.params.push(AbiParam::new(F64));
+    float_pair_sig.params.push(AbiParam::new(F64));
+    float_pair_sig.returns.push(AbiParam::new(F64));
+    let mut float_pair = |name: &str| {
+        module
+            .declare_function(name, Linkage::Import, &float_pair_sig)
+            .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
+    };
+    let float_min = float_pair("corvid_float_min")?;
+    let float_max = float_pair("corvid_float_max")?;
+    let float_pow = float_pair("corvid_float_pow")?;
+
     // Native dispatch N4 — `response.header(name)` as an Option<String>.
     let mut response_header_sig = module.make_signature();
     response_header_sig.params.push(AbiParam::new(I64));
@@ -1290,6 +1304,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         secret_eq,
         int_to_string,
         float_to_string,
+        float_min,
+        float_max,
+        float_pow,
         bool_to_string,
         response_header,
         runtime_shutdown: runtime_shutdown_id,

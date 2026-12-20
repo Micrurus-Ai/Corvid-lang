@@ -46,6 +46,7 @@ use std::path::PathBuf;
 
 mod equality;
 mod number_text;
+mod number_method_exports;
 pub(crate) mod outage;
 mod durable_job;
 mod job_runner_exports;

@@ -421,6 +421,29 @@ pub(super) fn lower_expr(
             let call = builder.ins().call(call, &[input]);
             Ok(builder.inst_results(call)[0])
         }
+        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_number_method(*kind) => {
+            use corvid_types::BuiltinMethodKind::*;
+            let number = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let other = match args.first() {
+                Some(arg) => Some(lower_expr(builder, arg, current_return_ty, env, func_ids_by_def, module, runtime)?),
+                None => None,
+            };
+            let other = || other.expect("checked arity: one argument");
+            let float_call = |builder: &mut FunctionBuilder, module: &mut ObjectModule, func, a, b| {
+                let func = module.declare_func_in_func(func, builder.func);
+                let call = builder.ins().call(func, &[a, b]);
+                builder.inst_results(call)[0]
+            };
+            Ok(match kind {
+                IntMin => builder.ins().smin(number, other()),
+                IntMax => builder.ins().smax(number, other()),
+                FloatAbs => builder.ins().fabs(number),
+                FloatMin => float_call(builder, module, runtime.float_min, number, other()),
+                FloatMax => float_call(builder, module, runtime.float_max, number, other()),
+                FloatPow => float_call(builder, module, runtime.float_pow, number, other()),
+                _ => unreachable!("checked by native_number_method"),
+            })
+        }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_numeric_conversion(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
             // A conversion the expansion hoisted in a library holds a Float

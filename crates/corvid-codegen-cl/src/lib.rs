@@ -593,6 +593,14 @@ pub fn native_scalar_to_string(kind: corvid_types::BuiltinMethodKind) -> bool {
     matches!(kind, IntToString | FloatToString | BoolToString)
 }
 
+/// A number method native code runs that cannot fail: `min` and `max` on
+/// an `Int`, and `abs`, `min`, `max` and `pow` on a `Float`. The lowering
+/// and the build check both ask this.
+pub fn native_number_method(kind: corvid_types::BuiltinMethodKind) -> bool {
+    use corvid_types::BuiltinMethodKind::*;
+    matches!(kind, IntMin | IntMax | FloatAbs | FloatMin | FloatMax | FloatPow)
+}
+
 pub fn native_numeric_conversion(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
     matches!(kind, IntToFloat | FloatToIntTruncated | FloatFloor | FloatCeil | FloatRound)

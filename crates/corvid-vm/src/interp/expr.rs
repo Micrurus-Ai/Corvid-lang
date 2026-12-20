@@ -662,15 +662,19 @@ pub(super) fn eval_builtin_method(
                 })
         }
         FloatAbs => Ok(Value::Float(want_float(&recv, span)?.abs())),
-        FloatMin => Ok(Value::Float(
-            want_float(&recv, span)?.min(want_float(&args[0], span)?),
-        )),
-        FloatMax => Ok(Value::Float(
-            want_float(&recv, span)?.max(want_float(&args[0], span)?),
-        )),
-        FloatPow => Ok(Value::Float(
-            want_float(&recv, span)?.powf(want_float(&args[0], span)?),
-        )),
+        // What a built program computes too (`number_methods`).
+        FloatMin => Ok(Value::Float(corvid_runtime::number_methods::float_min(
+            want_float(&recv, span)?,
+            want_float(&args[0], span)?,
+        ))),
+        FloatMax => Ok(Value::Float(corvid_runtime::number_methods::float_max(
+            want_float(&recv, span)?,
+            want_float(&args[0], span)?,
+        ))),
+        FloatPow => Ok(Value::Float(corvid_runtime::number_methods::float_pow(
+            want_float(&recv, span)?,
+            want_float(&args[0], span)?,
+        ))),
         FloatSqrt => {
             let x = want_float(&recv, span)?;
             if x < 0.0 {
