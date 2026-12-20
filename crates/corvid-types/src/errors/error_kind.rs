@@ -1804,7 +1804,7 @@ impl TypeErrorKind {
                 "a value its type refuses cannot be written, in a test or anywhere else. To test that a value is refused, read it as the program would receive it: `made = {type_name}.from_json(\"...\")` gives a `Result`, and `assert made.is_err()` holds the refusal"
             )),
             Self::ParamRefinementInvalid { .. } => Some(
-                "use `between(min, max)` on an `Int` parameter and `len_between(min, max)` on a `String` or `List` one, with min no greater than max".into(),
+                "use `between(min, max)` on an `Int` or a `Decimal` parameter, `at_most_places(n)` on a `Decimal` one, `len_between(min, max)` on a `String` or `List` one and `not_blank` on a `String` one, with min no greater than max".into(),
             ),
             Self::ArgumentOutOfRange { .. } => Some(
                 "pass a value the parameter's refinement admits; a computed value outside it stops the call when it starts".into(),
@@ -2247,7 +2247,7 @@ impl TypeErrorKind {
                 "give each field its own non-empty key with `@json(key: \"...\")`; a field's key replaces the one its type's `@json(case:)` derives".into(),
             ),
             Self::RefinementInvalid { .. } => Some(
-                "`between(min, max)` refines Int fields; `len_between(min, max)` refines String and List fields; bounds are inclusive and min must not exceed max"
+                "`between(min, max)` refines Int and Decimal fields; `at_most_places(n)` refines Decimal fields; `len_between(min, max)` refines String and List fields; `not_blank` refines String fields; bounds are inclusive and min must not exceed max"
                     .into(),
             ),
             Self::InvalidCustomDimension { .. } => Some(

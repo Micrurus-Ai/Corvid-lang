@@ -116,7 +116,7 @@ fn it_is_said_of_text_and_only_a_length_joins_it() {
     // none is read as its first rule alone.
     for joined in ["between(1, 9) and not_blank", "len_between(1, 80) and valid_sku", "not_blank and between(1, 9)"] {
         let refused = errors(&format!("type Order:\n    sku: String where {joined}\n\nagent main() -> Int:\n    return 1\n"));
-        assert!(refused.iter().any(|m| m.contains("the one pair of rules that can be joined today")), "{joined}: {refused:?}");
+        assert!(refused.iter().any(|m| m.contains("a length with `not_blank`, and a range with `at_most_places`, are the pairs of rules that can be joined today")), "{joined}: {refused:?}");
     }
     // The built-in rule says what it refused in its own words.
     let with_else = errors("type Note:\n    text: String where not_blank else \"Write something\"\n\nagent main() -> Int:\n    return 1\n");

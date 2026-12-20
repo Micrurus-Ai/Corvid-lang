@@ -422,6 +422,85 @@ mod refinement_words_tests {
         assert_eq!(amount_range().on_a_decimal(), amount_range());
     }
 
+    fn places(places: u8) -> Refinement {
+        Refinement::AtMostPlaces { places, range: None }
+    }
+
+    fn priced() -> Refinement {
+        Refinement::AtMostPlaces { places: 2, range: Some(DecimalRange { min: decimal("0.01"), max: decimal("100000") }) }
+    }
+
+    /// Places are the digits after the point as written: `1.500` has
+    /// three, though it is the number `1.5`.
+    #[test]
+    fn places_are_counted_as_written() {
+        for inside in ["12.5", "1.50", "0", "7", "-3.25", "0.00", "100000"] {
+            assert!(places(2).admits_decimal(&decimal(inside)), "{inside}");
+        }
+        for outside in ["1.005", "1.500", "0.000", "-0.001"] {
+            assert!(!places(2).admits_decimal(&decimal(outside)), "{outside}");
+        }
+        for whole in ["0", "7", "-3", "100000"] {
+            assert!(places(0).admits_decimal(&decimal(whole)), "{whole}");
+        }
+        for pointed in ["7.0", "0.5", "-3.00"] {
+            assert!(!places(0).admits_decimal(&decimal(pointed)), "{pointed}");
+        }
+        // The most places a `Decimal` holds.
+        let most = "0.".to_string() + &"1".repeat(usize::from(corvid_decimal::MAX_SCALE));
+        assert!(places(corvid_decimal::MAX_SCALE).admits_decimal(&decimal(&most)) && !places(27).admits_decimal(&decimal(&most)));
+        // A whole number has no places.
+        assert!(places(0).admits_int(7) && places(2).admits_int(-7));
+    }
+
+    /// Joined to a range, both hold: a value in range with too many
+    /// places, one with the right places out of range, and one that
+    /// breaks both are each refused.
+    #[test]
+    fn places_joined_to_a_range_hold_both() {
+        for inside in ["0.01", "19.9", "19.90", "100000", "100000.00"] {
+            assert!(priced().admits_decimal(&decimal(inside)), "{inside}");
+        }
+        for outside in ["1.005", "0.010", "0.00", "100000.01", "0.001", "100000.001"] {
+            assert!(!priced().admits_decimal(&decimal(outside)), "{outside}");
+        }
+        assert!(priced().admits_int(1) && !priced().admits_int(0) && !priced().admits_int(100001));
+        assert_eq!(priced().decimal_bounds(), Some((decimal("0.01"), decimal("100000"))));
+        assert_eq!((priced().decimal_places(), places(0).decimal_places(), amount_range().decimal_places()), (Some(2), Some(0), None));
+        assert_eq!((places(2).decimal_bounds(), priced().int_bounds(), priced().length_bounds()), (None, None, None));
+        assert_eq!(priced().on_a_decimal(), priced());
+    }
+
+    /// The rule is spelled for the author as it is written, the range
+    /// first, and said to a person in one sentence that covers both.
+    #[test]
+    fn places_are_spelled_and_worded() {
+        assert_eq!(places(2).describe(), "at_most_places(2)");
+        assert_eq!(priced().describe(), "between(0.01, 100000) and at_most_places(2)");
+        let words = |rule: Refinement| rule.in_words(Measured::Number);
+        assert_eq!(words(places(2)).as_deref(), Some("an amount with at most 2 decimal places"));
+        assert_eq!(words(places(1)).as_deref(), Some("an amount with at most 1 decimal place"));
+        assert_eq!(words(places(0)).as_deref(), Some("an amount with no decimal places"));
+        assert_eq!(words(priced()).as_deref(), Some("a number between 0.01 and 100000 with at most 2 decimal places"));
+        let one = Refinement::AtMostPlaces { places: 0, range: Some(DecimalRange { min: decimal("5"), max: decimal("5") }) };
+        assert_eq!(words(one).as_deref(), Some("the number 5 with no decimal places"));
+        assert_eq!((priced().in_words(Measured::Characters), places(2).in_words(Measured::Items)), (None, None));
+        // It says nothing of text or of a length.
+        assert!(places(2).admits_text("") && places(2).admits_length(0) && !places(2).refuses_blank() && !places(2).refuses_empty_text());
+    }
+
+    /// The joined range keeps its scale where the rule is written out.
+    #[test]
+    fn places_and_their_range_go_through_json() {
+        let range = Refinement::AtMostPlaces { places: 2, range: Some(DecimalRange { min: decimal("0.50"), max: decimal("20.00") }) };
+        let json = serde_json::to_string(&range).unwrap();
+        assert!(json.contains(r#""places":2"#) && json.contains(r#""min":"0.50""#) && json.contains(r#""max":"20.00""#), "{json}");
+        let back: Refinement = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.describe(), "between(0.50, 20.00) and at_most_places(2)");
+        let alone: Refinement = serde_json::from_str(&serde_json::to_string(&places(0)).unwrap()).unwrap();
+        assert_eq!(alone, places(0));
+    }
+
     /// The bounds keep their scale where the rule is written out.
     #[test]
     fn a_decimal_range_keeps_its_scale_through_json() {
@@ -535,6 +614,24 @@ pub enum Refinement {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         length: Option<(u64, u64)>,
     },
+    /// `where at_most_places(2)`: a `Decimal` with no more than `places`
+    /// digits after the point, counted as written, so `1.500` has three
+    /// (a `Decimal` keeps its scale and prints it). `where between(0.01,
+    /// 100000) and at_most_places(2)` joins it to a range, kept here as
+    /// `range` (`docs/proposals/an-amount-the-page-cannot-show.md`).
+    ///
+    /// The joined pair is this one form, as a length joined to
+    /// `not_blank` is one form: a slot holds one rule, so every site that
+    /// reads a rule goes on reading one. The range is held here and not
+    /// the places on `DecimalBetween`, so that code which names
+    /// `DecimalBetween` and checks its two bounds (native code's compare)
+    /// cannot be handed a rule with a places bound it would not check: it
+    /// has to name this form to see it.
+    AtMostPlaces {
+        places: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<DecimalRange>,
+    },
     /// `where valid_sku` / `where valid_sku else "Use SKU-123456"`: a
     /// calc that takes the value and returns `Bool` (calc refinements,
     /// `docs/proposals/calc-refinements.md`).
@@ -544,6 +641,16 @@ pub enum Refinement {
     /// way to run the calc refuses the value, and never passes it
     /// unchecked. What can run it asks [`Refinement::calc`] first.
     Calc(CalcRule),
+}
+
+/// The inclusive range of a `Decimal` that `at_most_places` is joined to,
+/// its bounds exact and kept as written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecimalRange {
+    #[serde(with = "corvid_decimal::json_text")]
+    pub min: corvid_decimal::Decimal,
+    #[serde(with = "corvid_decimal::json_text")]
+    pub max: corvid_decimal::Decimal,
 }
 
 /// Text that is not blank, as a pattern a schema or a browser can hold:
@@ -638,6 +745,8 @@ impl Refinement {
             Self::LenBetween { min, max } => format!("len_between({min}, {max})"),
             Self::NotBlank { length: None } => "not_blank".into(),
             Self::NotBlank { length: Some((min, max)) } => format!("len_between({min}, {max}) and not_blank"),
+            Self::AtMostPlaces { places, range: None } => format!("at_most_places({places})"),
+            Self::AtMostPlaces { places, range: Some(range) } => format!("between({}, {}) and at_most_places({places})", range.min, range.max),
             Self::Calc(rule) => rule.name.clone(),
         }
     }
@@ -675,7 +784,22 @@ impl Refinement {
             (Self::NotBlank { length: Some((min, max)) }, Measured::Characters) => {
                 Some(format!("text of {} that is not blank", range(*min, *max, "character", "characters")))
             }
-            (Self::Between { .. } | Self::DecimalBetween { .. }, _)
+            // "an amount with at most 2 decimal places", or with its range,
+            // "a number between 0.01 and 100000 with at most 2 decimal
+            // places": one sentence says both, so a value that breaks
+            // either, or both, is told the same thing.
+            (Self::AtMostPlaces { places, range }, Measured::Number) => {
+                let places = match places {
+                    0 => "no decimal places".to_string(),
+                    1 => "at most 1 decimal place".to_string(),
+                    places => format!("at most {places} decimal places"),
+                };
+                Some(match range {
+                    Some(range) => format!("{} with {places}", number_range(&range.min, &range.max)),
+                    None => format!("an amount with {places}"),
+                })
+            }
+            (Self::Between { .. } | Self::DecimalBetween { .. } | Self::AtMostPlaces { .. }, _)
             | (Self::LenBetween { .. }, Measured::Number)
             | (Self::NotBlank { .. }, _)
             | (Self::Calc(_), _) => None,
@@ -704,7 +828,7 @@ impl Refinement {
     pub fn int_bounds(&self) -> Option<(i64, i64)> {
         match self {
             Self::Between { min, max } => Some((*min, *max)),
-            Self::DecimalBetween { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
+            Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
         }
     }
 
@@ -713,7 +837,17 @@ impl Refinement {
     pub fn decimal_bounds(&self) -> Option<(corvid_decimal::Decimal, corvid_decimal::Decimal)> {
         match self {
             Self::DecimalBetween { min, max } => Some((*min, *max)),
+            Self::AtMostPlaces { range, .. } => range.map(|range| (range.min, range.max)),
             Self::Between { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
+        }
+    }
+
+    /// The most digits after the point this refinement lets a `Decimal`
+    /// be written with, when it bounds them.
+    pub fn decimal_places(&self) -> Option<u8> {
+        match self {
+            Self::AtMostPlaces { places, .. } => Some(*places),
+            Self::Between { .. } | Self::DecimalBetween { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
         }
     }
 
@@ -722,7 +856,7 @@ impl Refinement {
         match self {
             Self::LenBetween { min, max } => Some((*min, *max)),
             Self::NotBlank { length } => *length,
-            Self::Between { .. } | Self::DecimalBetween { .. } | Self::Calc(_) => None,
+            Self::Between { .. } | Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } | Self::Calc(_) => None,
         }
     }
 
@@ -730,7 +864,7 @@ impl Refinement {
     pub fn calc(&self) -> Option<&CalcRule> {
         match self {
             Self::Calc(rule) => Some(rule),
-            Self::Between { .. } | Self::DecimalBetween { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } => None,
+            Self::Between { .. } | Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } => None,
         }
     }
 
@@ -741,7 +875,7 @@ impl Refinement {
     pub fn admits_int(&self, value: i64) -> bool {
         match self {
             Self::Between { min, max } => (*min..=*max).contains(&value),
-            Self::DecimalBetween { .. } => self.admits_decimal(&corvid_decimal::Decimal::from_int(value)),
+            Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } => self.admits_decimal(&corvid_decimal::Decimal::from_int(value)),
             Self::LenBetween { .. } | Self::NotBlank { .. } => true,
             Self::Calc(_) => false,
         }
@@ -752,9 +886,18 @@ impl Refinement {
     /// `100000.00` is the number `100000`. A range written with whole
     /// bounds is the same range of decimals, so a value is never passed
     /// unchecked for being held in the other form.
+    ///
+    /// The one place decimal places are counted against a rule. They are
+    /// the value's scale, the digits after the point as it was written or
+    /// computed, so `1.50` has two and `1.500` three though they are the
+    /// same number. The checker's constant check, the interpreter and the
+    /// decoder of what arrives from outside all ask here.
     pub fn admits_decimal(&self, value: &corvid_decimal::Decimal) -> bool {
         match self {
             Self::DecimalBetween { min, max } => min <= value && value <= max,
+            Self::AtMostPlaces { places, range } => {
+                value.scale() <= *places && range.is_none_or(|range| range.min <= *value && *value <= range.max)
+            }
             Self::Between { .. } => self.on_a_decimal().admits_decimal(value),
             Self::LenBetween { .. } | Self::NotBlank { .. } => true,
             Self::Calc(_) => false,
@@ -781,7 +924,7 @@ impl Refinement {
             Self::NotBlank { .. } => true,
             Self::LenBetween { min, .. } => *min >= 1,
             Self::Calc(rule) => rule.refuses_empty_text,
-            Self::Between { .. } | Self::DecimalBetween { .. } => false,
+            Self::Between { .. } | Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } => false,
         }
     }
 
@@ -792,7 +935,7 @@ impl Refinement {
             Self::LenBetween { min, max } | Self::NotBlank { length: Some((min, max)) } => (*min..=*max).contains(&length),
             // Text that is not blank holds a character at least.
             Self::NotBlank { length: None } => length >= 1,
-            Self::Between { .. } | Self::DecimalBetween { .. } => true,
+            Self::Between { .. } | Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } => true,
             Self::Calc(_) => false,
         }
     }

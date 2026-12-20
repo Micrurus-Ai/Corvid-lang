@@ -143,15 +143,23 @@ field_list        ::= IDENT ':' type_ref refinement? (',' IDENT ':' type_ref ref
 # `not_blank` is text with at least one character that is not white
 # space: a length counts a space as a character, so three spaces pass
 # `len_between(1, 80)`. It stands alone or is joined to a length with
-# `and`, in either order: `len_between(1, 80) and not_blank`. That is
-# the one pair of rules that can be joined today; any other is refused.
+# `and`, in either order: `len_between(1, 80) and not_blank`.
+# `at_most_places(n)` is a `Decimal` with no more than `n` digits after
+# the point, counted as written, so `1.500` has three; `n` is a whole
+# number from 0 to 28. It stands alone or is joined to a range with
+# `and`, in either order: `between(0.01, 100000) and at_most_places(2)`.
+# Those are the two pairs of rules that can be joined today; any other
+# is refused.
 # A calc that takes the value and returns `Bool` refines a field too:
 # `sku: String where valid_sku else "Use the format SKU-123456"`. The text
 # after `else` is what a person is told when a value is refused.
-refinement        ::= 'where' 'between' '(' range_bound ',' range_bound ')'
+refinement        ::= 'where' range ('and' places)?
+                    | 'where' places ('and' range)?
                     | 'where' length ('and' 'not_blank')?
                     | 'where' 'not_blank' ('and' length)?
                     | 'where' IDENT ('else' STRING)?
+range             ::= 'between' '(' range_bound ',' range_bound ')'
+places            ::= 'at_most_places' '(' INT ')'
 length            ::= 'len_between' '(' INT ',' INT ')'
 range_bound       ::= '-'? (INT | FLOAT)
 

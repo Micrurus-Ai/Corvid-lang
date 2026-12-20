@@ -231,6 +231,47 @@ fn a_decimal_fields_range_is_checked_exactly() {
     assert!(super::refinement_violation("amount", &whole, &json!("5.00")).is_none());
 }
 
+/// A `Decimal` held to a number of places is refused text written with
+/// more, counted as written: `1.500` has three. Joined to a range, a
+/// value that breaks either, or both, is refused with the one sentence
+/// that says both, the rule as written and the value that was sent.
+#[test]
+fn a_decimal_fields_places_are_counted_as_written() {
+    let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+    let mut amount = field("amount", Type::Decimal);
+    amount.refinement = Some(Refinement::AtMostPlaces { places: 2, range: None });
+    for inside in ["12.5", "1.50", "0", "-3.25", "+7"] {
+        assert!(super::refinement_violation("amount", &amount, &json!(inside)).is_none(), "{inside} has at most two places");
+    }
+    for outside in ["1.005", "1.500", "0.000"] {
+        let refused = super::refinement_violation("amount", &amount, &json!(outside)).unwrap_or_else(|| panic!("{outside} was decoded unchecked"));
+        assert_eq!(refused.expected, "an amount with at most 2 decimal places");
+        assert_eq!(refused.found, format!("\"{outside}\""));
+        assert_eq!(refused.rule.as_deref(), Some("at_most_places(2)"));
+        assert_eq!(refused.value, Some(json!(outside)));
+        assert_eq!(refused.why.message(), "Write an amount with at most 2 decimal places.");
+    }
+    let mut whole = field("count", Type::Decimal);
+    whole.refinement = Some(Refinement::AtMostPlaces { places: 0, range: None });
+    assert!(super::refinement_violation("count", &whole, &json!("7")).is_none());
+    let refused = super::refinement_violation("count", &whole, &json!("7.0")).expect("a point is a place");
+    assert_eq!(refused.why.message(), "Write an amount with no decimal places.");
+
+    let mut priced = field("amount", Type::Tainted(Box::new(Type::Decimal)));
+    priced.refinement = Some(Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.01"), max: decimal("100000") }) });
+    for inside in ["0.01", "19.9", "100000.00"] {
+        assert!(super::refinement_violation("amount", &priced, &json!(inside)).is_none(), "{inside}");
+    }
+    // In range with too many places, the right places out of range, both.
+    for outside in ["1.005", "100000.01", "0.001"] {
+        let refused = super::refinement_violation("amount", &priced, &json!(outside)).unwrap_or_else(|| panic!("{outside} was decoded unchecked"));
+        assert_eq!(refused.expected, "a number between 0.01 and 100000 with at most 2 decimal places", "{outside}");
+        assert_eq!(refused.rule.as_deref(), Some("between(0.01, 100000) and at_most_places(2)"), "{outside}");
+        assert_eq!(refused.why.message(), "Write a number between 0.01 and 100000 with at most 2 decimal places.", "{outside}");
+        assert_eq!(refused.value, Some(json!(outside)));
+    }
+}
+
 /// One of an action's own parameters is read holding its rule: a value
 /// that reads as its type and breaks the rule is refused with the
 /// expected words, the rule as written and the value a record's field of
@@ -251,6 +292,13 @@ fn a_parameter_is_read_holding_its_rule_as_a_records_field_is() {
         (Type::String, Refinement::LenBetween { min: 2, max: 8 }, json!("x"), json!("xy")),
         (Type::String, Refinement::NotBlank { length: None }, json!("  "), json!("a")),
         (Type::Decimal, Refinement::DecimalBetween { min: decimal("0.50"), max: decimal("20.00") }, json!("20.01"), json!("20.00")),
+        (Type::Decimal, Refinement::AtMostPlaces { places: 2, range: None }, json!("1.500"), json!("1.50")),
+        (
+            Type::Decimal,
+            Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.50"), max: decimal("20.00") }) },
+            json!("1.005"),
+            json!("20"),
+        ),
         (list, Refinement::LenBetween { min: 1, max: 2 }, json!(["a", "b", "c"]), json!(["a"])),
     ] {
         let (result, builder) = read(Some(outside.clone()), &ty, Some(&rule));

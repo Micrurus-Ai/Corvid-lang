@@ -1673,6 +1673,19 @@ fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what
         corvid_ast::Refinement::DecimalBetween { min, max } if min > max => {
             Some(format!("refinement `{}` has min > max", refinement.describe()))
         }
+        // Decimal places are a `Decimal`'s: an `Int` has none, and no
+        // other type is written with a point and digits.
+        corvid_ast::Refinement::AtMostPlaces { .. } if type_name == "Int" => Some(format!(
+            "refinement `{}` counts decimal places, and the {what} is an `Int`, which has none: remove `at_most_places`, or make the {what} a `Decimal`",
+            refinement.describe()
+        )),
+        corvid_ast::Refinement::AtMostPlaces { .. } if type_name != "Decimal" => Some(format!(
+            "refinement `{}` requires a Decimal {what}, but the {what} is `{type_name}`",
+            refinement.describe()
+        )),
+        corvid_ast::Refinement::AtMostPlaces { range: Some(range), .. } if range.min > range.max => {
+            Some(format!("refinement `{}` has min > max", refinement.describe()))
+        }
         corvid_ast::Refinement::LenBetween { .. } if type_name != "String" && type_name != "List" => Some(format!(
             "refinement `{}` requires a String or List {what}, but the {what} is `{type_name}`",
             refinement.describe()
