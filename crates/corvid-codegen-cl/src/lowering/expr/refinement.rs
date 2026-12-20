@@ -116,7 +116,16 @@ fn emit_refinement_check(
         (Refinement::Calc(rule), _) => {
             return Err(CodegenError::cranelift(format!("internal compiler error: the calc rule `{}` reached a range check", rule.name), span));
         }
-        _ => return Ok(()),
+        // A rule on a type native code does not measure is refused, never
+        // passed over: a value it cannot check would be kept unchecked
+        // where the interpreter stops. The checker admits none today, so
+        // this is reached only by a rule added without its native check.
+        (rule, ty) => {
+            return Err(CodegenError::not_supported(
+                format!("checking the rule `{}` on a `{}`; run it with `corvid run`", rule.describe(), ty.display_name()),
+                span,
+            ));
+        }
     };
     let (prefix, suffix) = (prefix.as_str(), suffix.as_str());
     let below = builder.ins().icmp_imm(IntCC::SignedLessThan, measured, min);

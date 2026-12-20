@@ -119,3 +119,22 @@ fn a_tool_argument_outside_its_refinement_stops_before_the_tool_runs() {
         "`n` is 500, outside `between(1, 50)`, in this call to `double_int`",
     );
 }
+
+/// A rule native code does not measure on its type stops the build,
+/// naming both, where it would otherwise build a program that keeps the
+/// value unchecked while the interpreter stops it. The checker admits no
+/// such pair today, so the test swaps one in after checking: a rule added
+/// later without its native check meets this refusal.
+#[test]
+fn a_rule_native_code_cannot_check_on_its_type_stops_the_build() {
+    let mut ir = super::ir_of(
+        "agent titled(name: String where len_between(1, 5)) -> Int:\n    return name.length()\n\nagent main() -> Int:\n    return titled(\"dune\")\n",
+    );
+    let titled = ir.agents.iter_mut().find(|agent| agent.name == "titled").expect("the agent `titled`");
+    titled.params[0].refinement = Some(corvid_ast::Refinement::Between { min: 1, max: 50 });
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let error = corvid_codegen_cl::build_native_to_disk(&ir, "corvid_unchecked_rule", &tmp.path().join("prog"), &[])
+        .expect_err("a rule native code cannot check is refused, never passed over");
+    let message = error.to_string();
+    assert!(message.contains("checking the rule `between(1, 50)` on a `String`"), "{message}");
+}
