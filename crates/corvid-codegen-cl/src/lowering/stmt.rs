@@ -100,7 +100,14 @@ fn lower_stmt(
         let (var, _) = env.get(&id).copied().ok_or_else(|| CodegenError::cranelift("unbound indexed assignment target", *span))?;
         let mut indices = Vec::with_capacity(keys.len());
         for key in &keys {
-            indices.push(lower_expr(builder, key, current_return_ty, env, func_ids_by_def, module, runtime)?);
+            let lowered = lower_expr(builder, key, current_return_ty, env, func_ids_by_def, module, runtime)?;
+            // A grounded index chooses the slot by its number; the slot
+            // holds what the list holds, so its sources go no further.
+            indices.push(if crate::grounded_scalar(&key.ty) {
+                super::expr::take_grounded_number(builder, module, runtime, lowered, super::expr::ungrounded(&key.ty))
+            } else {
+                lowered
+            });
         }
         let index = indices.pop().expect("indexed assignment has at least one index");
         let mut item = lower_expr(builder, value, current_return_ty, env, func_ids_by_def, module, runtime)?;

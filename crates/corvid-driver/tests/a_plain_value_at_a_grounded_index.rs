@@ -40,30 +40,7 @@ async fn on_the_interpreter() {
     }
 }
 
-/// Removed with native code's half, when the test below runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_plain_value_is_stored_at_a_grounded_index_on_the_interpreter() {
-    on_the_interpreter().await;
-}
-
-/// Native code refuses the program by name today, and never builds one
-/// that stores in the wrong slot. Removed with native code's half.
-#[test]
-fn native_code_refuses_a_store_at_a_grounded_index_by_name_until_its_half_lands() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("main.cor");
-    std::fs::write(&source, PROGRAM).unwrap();
-    let built = build_native_to_disk(&source, &[]).unwrap();
-    assert!(
-        built.diagnostics.iter().any(|d| d.message.contains("a slot chosen by a grounded index assigned to")),
-        "{:?}",
-        built.diagnostics
-    );
-    assert!(built.output_path.is_none());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "native code's half: storing at a grounded index is refused by name in native code until it lands"]
 async fn a_plain_value_is_stored_at_a_grounded_index_on_both_engines() {
     on_the_interpreter().await;
 
@@ -77,9 +54,15 @@ async fn a_plain_value_is_stored_at_a_grounded_index_on_both_engines() {
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"shelf":[1],"keeper":["ana"]}"#)
+        .env("CORVID_DEBUG_ALLOC", "1")
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+    // The index's number is read and the index let go: nothing leaks.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
+    assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "5100");
 }
 

@@ -175,7 +175,10 @@ fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
         // An approval is shown the number (GM-4c-3).
         IrStmt::Approve { .. } => None,
         IrStmt::Assign { path, op, value, .. } => {
-            let indexed_by_one = path.iter().any(|seg| matches!(seg, IrPathSeg::Index(index) if grounded_scalar(&index.ty)));
+            // A slot of a list chosen by a grounded index is found by the
+            // number; any other path through one is not built.
+            let indexed_by_one = path.iter().any(|seg| matches!(seg, IrPathSeg::Index(index) if grounded_scalar(&index.ty)))
+                && crate::native_indexed_assignment(stmt).is_none();
             // `total += n` on a grounded number is rebound as
             // `total = total + n` (`scalar_compound`).
             if op.is_some() && grounded_scalar(&value.ty) && !crate::native_scalar_compound(stmt) {
