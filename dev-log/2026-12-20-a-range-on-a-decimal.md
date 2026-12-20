@@ -38,4 +38,6 @@ Also noticed: a field's label in a schema replaces the type's description, so a 
 - `crates/corvid-cli/tests/serve_a_range_on_a_decimal.rs`: a form, a JSON body, a query and an action's input on `corvid serve`, with the entry's `rule`, `message`, `value`, `label`, `in` and `missing`; the drawn control.
 - `crates/corvid-cli/tests/run_a_range_on_a_decimal.rs`: `corvid run` on the interpreter, saying so.
 
+**Did not run.** Four tests of `crates/corvid-driver/tests/native_forms.rs`, which draw forms on both engines: each first builds the test library (`cargo build -p corvid-test-tools --release`), and that build failed on the machine this was written on. Its output was not kept and the disk was too full to build it again, so the cause is not known; CI runs them.
+
 **Not tested.** Anything in a built program or on a built server: no native or both-servers test was added, by agreement, and the refusal to build was checked by hand as above, not by a test. Postgres: the table test ran on SQLite only (`CORVID_TEST_POSTGRES_URL` was not set). A browser: the form's control is checked as text.
