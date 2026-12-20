@@ -39,6 +39,7 @@ mod decode;
 mod encode;
 mod error;
 pub mod plan;
+pub mod refusal_words;
 pub mod refused_input;
 pub mod request_text;
 pub mod schema;

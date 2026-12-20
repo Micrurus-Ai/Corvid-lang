@@ -304,10 +304,10 @@ fn text_input(
     let mut refusals = crate::request_text::Refusals::default();
     for ((name, ty), rule) in endpoint.params.iter().zip(&endpoint.rules) {
         // A parameter has no `shown as`: its label is made from its name.
-        let value = match urlencoded_value(given, name, ty, types_by_id, source) {
+        let value = match urlencoded_value(given, name, ty, types_by_id) {
             Ok(value) => value,
-            Err(sentence) => {
-                refusals.add(crate::request_text::field_refused(given, sent, name, ty, &sentence, None, None));
+            Err(why) => {
+                refusals.add(crate::request_text::field_refused(given, sent, name, ty, why, None));
                 continue;
             }
         };

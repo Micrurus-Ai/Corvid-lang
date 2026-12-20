@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use crate::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
+use crate::refused_input::{error_code, one_line_because, Kind, Refused, RefusedInput, Sent, WhichRules, Why};
 use crate::JsonDecodeError;
 
 /// The refusal of a request body not of its declared type, on every
@@ -42,14 +42,15 @@ pub fn unsupported_media_type(detail: &str) -> Value {
 }
 
 /// The input is not an object, where the action reads one field per
-/// parameter.
+/// parameter. It is told what a record sent as something else is told.
 pub fn input_not_an_object() -> RefusedInput {
-    RefusedInput::whole(error_code(Sent::ActionParameter, WhichRules::BuiltIn), "the input is a JSON object with one field per parameter")
+    RefusedInput::whole(error_code(Sent::ActionParameter, WhichRules::BuiltIn), one_line_because("", &Why::NotA(Kind::Object)))
 }
 
-/// The input names a field that is no parameter of `action`.
-pub fn no_such_parameter(action: &str, field: &str) -> RefusedInput {
-    RefusedInput::whole(error_code(Sent::ActionParameter, WhichRules::BuiltIn), format!("`{field}` is not a parameter of `{action}`"))
+/// The input names a field that is no parameter of the action. It is
+/// told what a record's key that is no field is told, naming the key.
+pub fn no_such_parameter(_action: &str, field: &str) -> RefusedInput {
+    RefusedInput::whole(error_code(Sent::ActionParameter, WhichRules::BuiltIn), one_line_because(field, &Why::NotAField))
 }
 
 /// The decoder's refusal of the one declared type that is an action's

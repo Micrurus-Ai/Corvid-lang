@@ -132,7 +132,7 @@ mod tests {
             body,
             json!({
                 "error": "invalid_body",
-                "detail": "`Line.sku`: a SKU is three letters (this value is \"ab\", which `valid_sku` refuses)",
+                "detail": "`lines[1].sku`: a SKU is three letters",
                 "field": "Line.sku",
                 "rule": "valid_sku",
                 "message": "a SKU is three letters",
@@ -141,12 +141,16 @@ mod tests {
         );
     }
 
+    /// A rule with no `else` says the value is not accepted, and names
+    /// the calc only in `rule`, where a developer reads it: never in the
+    /// words a person is shown.
     #[test]
-    fn a_rule_without_words_is_named_in_the_entry() {
+    fn a_rule_without_words_is_named_only_in_the_rule_key() {
         let body = rules_refused_input("invalid_query", Sent::Query, &[refused(None)]).unwrap().to_json();
-        assert_eq!(body["detail"], json!("`Line.sku` must satisfy `valid_sku`, and this value does not: \"ab\""));
+        assert_eq!(body["detail"], json!("`lines[1].sku`: This value is not accepted."));
         assert!(body.get("message").is_none());
-        assert_eq!(body["refused"][0]["message"], json!("must satisfy `valid_sku`"));
+        assert_eq!(body["refused"][0]["message"], json!("This value is not accepted."));
+        assert_eq!((&body["rule"], &body["refused"][0]["rule"]), (&json!("valid_sku"), &json!("valid_sku")));
         assert!(rules_refused_input("invalid_query", Sent::Query, &[]).is_none());
     }
 
@@ -204,6 +208,8 @@ mod tests {
         // Exactly what the rule's refusal alone answers, with the list longer.
         let mut alone = rules_refused_input("invalid_body", Sent::ActionParameter, &[refused(Some("a SKU is three letters"))]).unwrap().to_json();
         alone["refused"].as_array_mut().unwrap().push(decoders_answer("").to_json()["refused"][0].clone());
+        // `detail` is made from the list, so it counts the value added.
+        alone["detail"] = json!("`lines[1].sku`: a SKU is three letters (1 more value was refused.)");
         assert_eq!(answer, alone);
         assert_eq!(answer["refused"][0]["path"], json!("lines[1].sku"));
         for key in ["path", "expected", "found", "parameter"] {
@@ -216,7 +222,7 @@ mod tests {
         let mut answer = decoders_answer("invalid_input");
         also.add_to_input(Sent::ActionParameter, &mut answer);
         let answer = answer.to_json();
-        assert_eq!(answer["detail"], json!("`Line.sku` must satisfy `valid_sku`, and this value does not: \"ab\""));
+        assert_eq!(answer["detail"], json!("`lines[1].sku`: This value is not accepted. (1 more value was refused.)"));
         assert!(answer.get("message").is_none(), "{answer}");
         assert_eq!(answer["error"], json!("invalid_input"));
     }
@@ -231,6 +237,8 @@ mod tests {
         also.add_to_input(sent, &mut answer);
         let mut expected = decoders_answer("invalid_body").to_json();
         expected["refused"] = json!([expected["refused"][0], refused(Some("a SKU is three letters")).refused(sent).entry(), refused(None).refused(sent).entry()]);
+        // The keys beside the list stay the decoder's; `detail` counts the rest.
+        expected["detail"] = json!(format!("{} (2 more values were refused.)", expected["detail"].as_str().unwrap()));
         assert_eq!(serde_json::to_string(&answer.to_json()).unwrap(), serde_json::to_string(&expected).unwrap());
 
         // Several rules' refusals before the decoder's: the first of them.

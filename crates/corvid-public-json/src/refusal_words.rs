@@ -1,0 +1,276 @@
+//! The words of a refusal: why a value was refused, and the one sentence
+//! that says so to the person who sent it
+//! (docs/proposals/one-shape-for-a-refused-input.md, "One sentence for
+//! each built-in rule").
+//!
+//! [`Why::message`] is the only place a refusal is put into words. The
+//! JSON decoder, the reader of request text and the check of a rule each
+//! say *why* they refuse, as a [`Why`]; nothing writes a sentence of its
+//! own, and nothing reads one back. So a value refused in a JSON body, a
+//! form, a query, a path or a flag of `corvid act` is told the same thing,
+//! on `corvid serve` and on a built server.
+//!
+//! A sentence says what to write, stands on its own under a field, and
+//! has no field name, no value, no code marks and no type's name in it.
+
+use std::collections::HashMap;
+
+use corvid_ast::{Measured, Refinement};
+use corvid_ir::IrType;
+use corvid_resolve::DefId;
+use corvid_types::Type;
+
+/// Why a value was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Why {
+    /// Nothing was sent where a value is needed.
+    Missing,
+    /// What was sent is not a value of the kind the place holds.
+    NotA(Kind),
+    /// A built-in rule refuses it. `allowed` is what the rule allows, in
+    /// words ([`Refinement::in_words`]: "a number between 1 and 6"), and
+    /// `measured` what the rule measures, which decides the verb.
+    Rule { allowed: String, measured: Measured },
+    /// A rule of the program's own refuses it: the author's `words` from
+    /// `else "..."`, when the rule has them.
+    OwnRule { words: Option<String> },
+    /// A key the type there does not declare.
+    NotAField,
+    /// A name that holds one value was given more than once, in a query,
+    /// a form or the flags of `corvid act`.
+    GivenMoreThanOnce,
+    /// Refused, with nothing more a person can be told to write: a type
+    /// that has no JSON form, a part of a value's own JSON shape.
+    #[default]
+    NotAccepted,
+}
+
+/// A kind of value, as a person is told to write one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    /// An `Int`.
+    WholeNumber,
+    /// An `Int`, sent as a whole number with a decimal point (`8.0`).
+    WholeNumberWithoutAPoint,
+    /// An `Int`, sent as a whole number too large or too small to hold.
+    WholeNumberInRange,
+    /// A `Float`.
+    Number,
+    /// A `String`.
+    Text,
+    /// A `Bool`.
+    TrueOrFalse,
+    /// A `Decimal`.
+    Amount,
+    /// A `Decimal`, sent as a JSON number where its text is read.
+    AmountAsText,
+    Duration,
+    Instant,
+    TimeZone,
+    ZonedTime,
+    Currency,
+    Locale,
+    Bytes,
+    /// A `List`.
+    List,
+    /// A record, or a map keyed by text: a JSON object.
+    Object,
+    /// A map whose keys are not text: a list of `[key, value]` pairs.
+    Pairs,
+    /// One `[key, value]` pair of such a map.
+    Pair,
+    /// A choice whose options carry no data, by their names.
+    Choice(Vec<String>),
+    /// A choice with an option that carries data, by its options' names.
+    ChoiceWithData(Vec<String>),
+    /// `Nothing`.
+    Null,
+    /// A `Result`.
+    OkOrErr,
+    /// An `Uncertain`.
+    ValueAndConfidence,
+}
+
+impl Why {
+    /// Why a built-in `rule` refuses a value it measures as `measured`.
+    /// A rule that does not measure that kind of value has no words, and
+    /// the checker refuses it; the refusal is then said plainly.
+    pub fn rule(rule: &Refinement, measured: Measured) -> Self {
+        match rule.in_words(measured) {
+            Some(allowed) => Why::Rule { allowed, measured },
+            None => Why::NotAccepted,
+        }
+    }
+
+    /// Why text sent for an `Int` is refused: it is not a whole number,
+    /// or it is one written in a way an `Int` is not.
+    pub fn not_a_whole_number(text: &str) -> Self {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        let all_digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+        Why::NotA(match digits.split_once('.') {
+            Some((whole, point)) if all_digits(whole) && all_digits(point) && point.bytes().all(|byte| byte == b'0') => Kind::WholeNumberWithoutAPoint,
+            None if all_digits(digits) => Kind::WholeNumberInRange,
+            _ => Kind::WholeNumber,
+        })
+    }
+
+    /// The one sentence for a person: what to write there. The only place
+    /// a refusal is put into words.
+    pub fn message(&self) -> String {
+        match self {
+            Why::Missing => "Fill this in.".to_string(),
+            Why::NotA(kind) => kind.message(),
+            Why::Rule { allowed, measured: Measured::Number | Measured::Characters } => format!("Write {allowed}."),
+            Why::Rule { allowed, measured: Measured::Items } => format!("Send {allowed}."),
+            // The author's words, and nothing else.
+            Why::OwnRule { words: Some(words) } => words.clone(),
+            Why::OwnRule { words: None } | Why::NotAccepted => "This value is not accepted.".to_string(),
+            Why::NotAField => "This is not a field of what is expected here.".to_string(),
+            Why::GivenMoreThanOnce => "Give one value here.".to_string(),
+        }
+    }
+}
+
+impl Kind {
+    /// The kind of value a place of type `ty` holds, when there is one a
+    /// person can be told to write. An `Option` holds what is inside it.
+    pub fn of(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Option<Self> {
+        Some(match ty {
+            Type::Int => Kind::WholeNumber,
+            Type::Float => Kind::Number,
+            Type::String => Kind::Text,
+            Type::Bool => Kind::TrueOrFalse,
+            Type::Decimal => Kind::Amount,
+            Type::Duration => Kind::Duration,
+            Type::Instant => Kind::Instant,
+            Type::TimeZone => Kind::TimeZone,
+            Type::ZonedTime => Kind::ZonedTime,
+            Type::Currency => Kind::Currency,
+            Type::Locale => Kind::Locale,
+            Type::Bytes => Kind::Bytes,
+            Type::Nothing => Kind::Null,
+            Type::List(_) => Kind::List,
+            Type::Map(key, _) if matches!(**key, Type::String) => Kind::Object,
+            Type::Map(..) => Kind::Pairs,
+            Type::Result(..) => Kind::OkOrErr,
+            Type::Uncertain(_) => Kind::ValueAndConfidence,
+            Type::Option(inner) | Type::Tainted(inner) => return Kind::of(inner, types_by_id),
+            Type::Struct(id) | Type::ImportedStruct(corvid_types::types::ImportedStructType { def_id: id, .. }) => Kind::of_declared(types_by_id.get(id)?),
+            Type::Conflict(..) => Kind::ChoiceWithData(corvid_types::ConflictCase::ALL.into_iter().map(|case| case.name().to_string()).collect()),
+            Type::ModelOutputs(_) => Kind::Object,
+            _ => return None,
+        })
+    }
+
+    /// The kind of value the declared type `declared` holds: a record, or
+    /// a choice by its options' names.
+    pub fn of_declared(declared: &IrType) -> Self {
+        let names = || declared.variants.iter().map(|variant| variant.name.clone()).collect();
+        if declared.variants.is_empty() {
+            Kind::Object
+        } else if crate::decode::is_plain_choice(declared) {
+            Kind::Choice(names())
+        } else {
+            Kind::ChoiceWithData(names())
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Kind::WholeNumber => "Write a whole number.".to_string(),
+            Kind::WholeNumberWithoutAPoint => "Write a whole number, with no decimal point.".to_string(),
+            Kind::WholeNumberInRange => format!("Write a whole number between {} and {}.", i64::MIN, i64::MAX),
+            Kind::Number => "Write a number.".to_string(),
+            Kind::Text => "Write text.".to_string(),
+            Kind::TrueOrFalse => "Write true or false.".to_string(),
+            Kind::Amount => "Write an amount such as 12.50.".to_string(),
+            Kind::AmountAsText => "Write an amount as text, such as \"12.50\".".to_string(),
+            Kind::Duration => "Write a length of time such as PT1H30M.".to_string(),
+            Kind::Instant => "Write a date and time such as 2026-07-11T08:30:00Z.".to_string(),
+            Kind::TimeZone => "Write a time zone such as Europe/Berlin.".to_string(),
+            Kind::ZonedTime => "Write a date and time with its time zone, such as 2026-03-29T03:30:00+02:00[Europe/Berlin].".to_string(),
+            Kind::Currency => "Write a currency code such as EUR.".to_string(),
+            Kind::Locale => "Write a language tag such as de-DE.".to_string(),
+            Kind::Bytes => "Write bytes as base64url text.".to_string(),
+            Kind::List => "Send a list.".to_string(),
+            Kind::Object => "Send an object.".to_string(),
+            Kind::Pairs => "Send a list of pairs, each a key and its value.".to_string(),
+            Kind::Pair => "Send a pair: a key and its value.".to_string(),
+            Kind::Choice(names) => format!("Choose one of {}.", names.join(", ")),
+            Kind::ChoiceWithData(names) => format!("Send an object whose variant is one of {}.", names.join(", ")),
+            Kind::Null => "Send null.".to_string(),
+            Kind::OkOrErr => "Send an object with ok or err.".to_string(),
+            Kind::ValueAndConfidence => "Send an object with a value and its confidence.".to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_for_a_whole_number_is_told_how_it_is_not_one() {
+        let kind = |text: &str| match Why::not_a_whole_number(text) {
+            Why::NotA(kind) => kind,
+            other => panic!("{other:?}"),
+        };
+        for plain in ["two", "", "-", "7.5", "1e3", "+7", " 7", "7.", ".0", "1.0.0"] {
+            assert_eq!(kind(plain), Kind::WholeNumber, "`{plain}`");
+        }
+        for pointed in ["8.0", "-3.00", "0.0"] {
+            assert_eq!(kind(pointed), Kind::WholeNumberWithoutAPoint, "`{pointed}`");
+        }
+        for large in ["9223372036854775808", "-9223372036854775809"] {
+            assert_eq!(kind(large), Kind::WholeNumberInRange, "`{large}`");
+        }
+    }
+
+    /// No sentence carries a mark for code, and each is a whole sentence.
+    #[test]
+    fn every_sentence_stands_on_its_own_with_no_code_marks() {
+        let names = || vec!["Starter".to_string(), "Main".to_string()];
+        let kinds = [
+            Kind::WholeNumber,
+            Kind::WholeNumberWithoutAPoint,
+            Kind::WholeNumberInRange,
+            Kind::Number,
+            Kind::Text,
+            Kind::TrueOrFalse,
+            Kind::Amount,
+            Kind::AmountAsText,
+            Kind::Duration,
+            Kind::Instant,
+            Kind::TimeZone,
+            Kind::ZonedTime,
+            Kind::Currency,
+            Kind::Locale,
+            Kind::Bytes,
+            Kind::List,
+            Kind::Object,
+            Kind::Pairs,
+            Kind::Pair,
+            Kind::Choice(names()),
+            Kind::ChoiceWithData(names()),
+            Kind::Null,
+            Kind::OkOrErr,
+            Kind::ValueAndConfidence,
+        ];
+        let mut every: Vec<Why> = kinds.into_iter().map(Why::NotA).collect();
+        every.extend([
+            Why::Missing,
+            Why::rule(&Refinement::Between { min: 1, max: 6 }, Measured::Number),
+            Why::rule(&Refinement::LenBetween { min: 1, max: 2 }, Measured::Items),
+            Why::rule(&Refinement::Between { min: 1, max: 6 }, Measured::Items),
+            Why::OwnRule { words: None },
+            Why::NotAField,
+            Why::GivenMoreThanOnce,
+            Why::NotAccepted,
+        ]);
+        for why in every {
+            let message = why.message();
+            assert!(!message.contains('`'), "{why:?}: {message}");
+            assert!(message.starts_with(char::is_uppercase) && message.ends_with('.'), "{why:?}: {message}");
+        }
+    }
+}
