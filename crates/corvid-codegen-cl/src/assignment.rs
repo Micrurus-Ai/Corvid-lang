@@ -63,6 +63,23 @@ pub fn native_indexed_assignment(
     Some((*local_id, indices, value, element))
 }
 
+/// How native code sorts `list.sort()` on this list: by the items' equality
+/// layout, for the item types the checker lets a list sort (`Int`, `Float`,
+/// `String`), or `None` for any other list.
+pub fn native_list_sort(receiver: &corvid_types::Type) -> Option<corvid_abi::equality::EqualityLayout> {
+    use corvid_abi::equality::EqualityLayout as Layout;
+    use corvid_types::Type;
+    match receiver {
+        Type::List(item) => match **item {
+            Type::Int => Some(Layout::Int),
+            Type::Float => Some(Layout::Float),
+            Type::String => Some(Layout::String),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Element layouts supported by the native list append operation.
 /// Whether native code runs `list.slice(start, end)` on this list: every
 /// list whose element has a native slot, the same rule `append` keeps,

@@ -1031,10 +1031,11 @@ fn eval_list_method(
             Ok(Value::Nothing)
         }
         ListSort => {
+            // The order native code sorts by too (`list_order`).
             lv.sort_in_place_by(|a, b| match (a, b) {
-                (Value::Int(x), Value::Int(y)) => x.cmp(y),
-                (Value::Float(x), Value::Float(y)) => x.total_cmp(y),
-                (Value::String(x), Value::String(y)) => x.cmp(y),
+                (Value::Int(x), Value::Int(y)) => corvid_runtime::list_order::ints(*x, *y),
+                (Value::Float(x), Value::Float(y)) => corvid_runtime::list_order::floats(*x, *y),
+                (Value::String(x), Value::String(y)) => corvid_runtime::list_order::texts(x, y),
                 // Mixed/unsupported elements keep their order; the
                 // checker gates sort() to Int/Float/String lists.
                 _ => std::cmp::Ordering::Equal,

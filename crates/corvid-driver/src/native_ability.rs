@@ -877,6 +877,8 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
         }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListSort, receiver, args }
+            if args.is_empty() && corvid_codegen_cl::native_list_sort(&receiver.ty).is_some() => scan_expr(receiver, current_return_ty, context),
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListReverse, receiver, args }
             if args.is_empty() && corvid_codegen_cl::native_list_slice(&receiver.ty) => scan_expr(receiver, current_return_ty, context),
         // The end of the loop native code writes for `filter`; no program
@@ -1237,19 +1239,19 @@ mod tests {
     /// It named "a builtin method" and no place.
     #[test]
     fn a_refusal_names_the_method_the_agent_and_the_line() {
-        let source = "agent count(words: List<String>) -> Int:
-    return words.length()
+        let source = "agent count(seen: Map<String, Int>) -> Int:
+    return seen.length()
 
 agent main() -> Int:
-    words = [\"b\", \"a\"]
-    words.sort()
-    return count(words)
+    seen = {\"b\": 1, \"a\": 2}
+    seen.remove(\"a\")
+    return count(seen)
 ";
-        let ir = crate::compile_to_ir(source).expect("a program that sorts a list");
-        let refusal = native_refusal(&ir, false).expect_err("sorting is not native yet");
+        let ir = crate::compile_to_ir(source).expect("a program that removes a map entry");
+        let refusal = native_refusal(&ir, false).expect_err("removing a map entry is not native yet");
         assert_eq!(refusal.agent.as_deref(), Some("main"));
         let described = refusal.describe(&ir, source);
-        assert!(described.contains("`sort` on `List<String>`"), "{described}");
+        assert!(described.contains("`remove` on `Map<String, Int>`"), "{described}");
         assert!(described.ends_with("(in `main`, line 6)"), "{described}");
         // The reason alone is unchanged for callers that match on it.
         assert_eq!(native_ability(&ir).expect_err("not native"), refusal.reason);
@@ -1482,10 +1484,10 @@ agent drop(notes: Map<String, Note>) -> Int:
 tool fetch() -> String
 agent main() -> Int:
     value = fetch()
-    words = [value, "other"]
-    words.sort()
-    return words.length()
-"#).expect("valid program using a tool and list sorting");
+    seen = {value: 1, "other": 2}
+    seen.remove("other")
+    return seen.length()
+"#).expect("valid program using a tool and a map's remove");
         assert!(matches!(native_ability(&ir), Err(NotNativeReason::ToolCall { .. })));
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
     }

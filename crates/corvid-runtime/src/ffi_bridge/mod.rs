@@ -45,6 +45,7 @@ use crate::errors::RuntimeError;
 use std::path::PathBuf;
 
 mod equality;
+mod list_sort;
 mod number_text;
 pub(crate) mod outage;
 mod durable_job;

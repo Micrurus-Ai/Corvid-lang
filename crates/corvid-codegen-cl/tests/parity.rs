@@ -102,6 +102,8 @@ mod list_contains;
 mod list_slice;
 #[path = "parity/list_reverse.rs"]
 mod list_reverse;
+#[path = "parity/list_sort.rs"]
+mod list_sort;
 #[path = "parity/conflicts.rs"]
 mod conflicts;
 #[path = "parity/function_values.rs"]
