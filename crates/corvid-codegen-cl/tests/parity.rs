@@ -86,6 +86,8 @@ mod text_scalar_maps;
 mod int_and_bool_maps;
 #[path = "parity/refinements.rs"]
 mod refinements;
+#[path = "parity/nested_match.rs"]
+mod nested_match;
 #[path = "parity/comparison_literals.rs"]
 mod comparison_literals;
 #[path = "parity/unwrap_or.rs"]

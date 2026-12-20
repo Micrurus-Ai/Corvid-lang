@@ -98,6 +98,11 @@ fn operand_supported(expr: &IrExpr) -> bool {
         {
             operand_supported(left) && operand_supported(right)
         }
+        // A `match` in an arm, which a chained `if ... else` is
+        // (`"small" if n < 10 else "medium" if n < 100 else "large"`):
+        // it is lowered as any `match` is, and releases its own subject
+        // before it gives its value, so nothing it makes outlives the arm.
+        IrExprKind::Match { scrutinee, arms } => operand_supported(scrutinee) && supports_match(&scrutinee.ty, arms),
         _ => false,
     }
 }
