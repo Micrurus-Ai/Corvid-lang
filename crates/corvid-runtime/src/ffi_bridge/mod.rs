@@ -139,6 +139,7 @@ mod text_rule;
 mod time;
 mod tokio_handle;
 mod tool_iter;
+mod text_reads_as_its_type;
 mod typed_json;
 pub use approval_exports::{corvid_approve_sync, corvid_citation_verify_or_panic};
 pub use prompt_exports::{corvid_prompt_call_typed, corvid_prompt_rollout_variant, corvid_prompt_select_by_requirements};

@@ -889,7 +889,18 @@ pub(super) unsafe fn text_record(
         }
         let declared = declared.iter().find(|declared| declared.name == field.name);
         let type_name = declared.map(|declared| declared.ty.display_name()).unwrap_or_default();
-        let value = match field_json(field, given) {
+        // Text not of the field's shape, or JSON not a value of its type
+        // (a `Decimal`'s or a time's exact text, a choice's variant), is
+        // refused at the field, as serve refuses it, so every such field
+        // is listed and not only the first the whole record's decode
+        // would meet.
+        let read = field_json(field, given).and_then(|value| {
+            match declared.and_then(|declared| unsafe { super::text_reads_as_its_type::why_text_is_not_its_type(plan, plan_len, &declared.ty, &value) }) {
+                Some(why) => Err(why),
+                None => Ok(value),
+            }
+        });
+        let value = match read {
             Ok(value) => value,
             Err(why) => {
                 refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.and_then(|declared| declared.label.as_deref())));

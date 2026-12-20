@@ -329,17 +329,13 @@ fn shop(build: bool) -> Running {
 /// type: an amount typed `12,50` (readiness item 233), a course the
 /// choice does not have. Both servers say the same sentence for it.
 ///
-/// `corvid serve` lists it in `refused`, so the form comes back with the
-/// sentence under the field. A built server reads such a field as text
-/// and finds it is no value of its type only when it decodes the whole
-/// record through its plan (`ffi_bridge/route_runner_exports.rs`,
-/// `text_record`): it answers the sentence in `detail`, with no `refused`
-/// list, and when another field was refused it does not name this one at
-/// all. That is older than the one sentence, and is for whoever owns the
-/// built server's reading of request text. This test holds what both
-/// servers should answer, and runs once that is built.
+/// Both list it in `refused`, so the form comes back with the sentence
+/// under the field, and name it beside the other refused fields. A built
+/// server once found such text no value of its type only when it decoded
+/// the whole record, and answered the sentence in `detail` alone; it now
+/// reads each field as its type as it goes
+/// (`ffi_bridge/text_reads_as_its_type.rs`), as serve does.
 #[test]
-#[ignore = "open: a built server lists no `refused` entry for exact text that is not a value of its type"]
 fn text_that_is_not_a_value_of_its_exact_type_is_listed_on_both_servers() {
     let (served, built) = (shop(false), shop(true));
     let requests: [(&str, &str, &str, Vec<(String, String)>, &str); 4] = [

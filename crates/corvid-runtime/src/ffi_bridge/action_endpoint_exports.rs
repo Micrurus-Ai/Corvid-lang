@@ -372,7 +372,14 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             // A text not of the parameter's type is held, as a refused JSON
             // parameter is, so every parameter is read and every refused
             // one is answered together when the call begins.
-            let json = match field_json(&field, given) {
+            // JSON not a value of the parameter's type (a `Decimal`'s or a
+            // time's exact text, a choice's variant) is held the same way,
+            // as serve holds it.
+            let read = field_json(&field, given).and_then(|json| match unsafe { super::text_reads_as_its_type::why_text_is_not_the_plans_type(plan, plan_len, &json) } {
+                Some(why) => Err(why),
+                None => Ok(json),
+            });
+            let json = match read {
                 Ok(json) => json,
                 Err(why) => {
                     let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
