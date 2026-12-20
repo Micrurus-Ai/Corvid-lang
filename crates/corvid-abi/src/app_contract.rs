@@ -2332,13 +2332,13 @@ action pay(amount: Decimal where at_most_places(2) and between(0.30, 999.99), we
         assert_eq!(
             serde_json::to_value(amount).expect("json"),
             serde_json::json!({
-                "name": "amount", "type": "Decimal", "pattern": "^[+-]?[0-9]+(\\.[0-9]{1,2})?$", "max_decimal_places": 2,
+                "name": "amount", "type": "Decimal", "pattern": "^[+\\-]?[0-9]+(\\.[0-9]{1,2})?$", "max_decimal_places": 2,
                 "decimal_minimum": "0.01", "decimal_maximum": "100000",
             })
         );
         assert_eq!(
             invoice.fields[1].bounds,
-            ContractBounds { max_decimal_places: Some(0), pattern: Some("^[+-]?[0-9]+$".into()), ..ContractBounds::default() }
+            ContractBounds { max_decimal_places: Some(0), pattern: Some("^[+\\-]?[0-9]+$".into()), ..ContractBounds::default() }
         );
         assert_eq!(amount.bounds.decimal_rule().map(|rule| rule.describe()).as_deref(), Some("between(0.01, 100000) and at_most_places(2)"));
         assert_eq!(ContractBounds::default().decimal_rule(), None);
@@ -2347,7 +2347,7 @@ action pay(amount: Decimal where at_most_places(2) and between(0.30, 999.99), we
         let schema = crate::openapi::action_input_schema(action);
         let amount = &schema["properties"]["amount"];
         assert_eq!(amount["type"], "string");
-        assert_eq!(amount["pattern"], "^[+-]?[0-9]+(\\.[0-9]{1,2})?$");
+        assert_eq!(amount["pattern"], "^[+\\-]?[0-9]+(\\.[0-9]{1,2})?$");
         assert_eq!(amount["x-corvid-max-decimal-places"], 2);
         assert_eq!((&amount["x-corvid-minimum"], &amount["x-corvid-maximum"]), (&serde_json::json!("0.30"), &serde_json::json!("999.99")));
         assert_eq!(
@@ -2355,7 +2355,7 @@ action pay(amount: Decimal where at_most_places(2) and between(0.30, 999.99), we
             "an exact decimal number written as a string, such as \"19.99\"; a number between 0.30 and 999.99 with at most 2 decimal places"
         );
         let weight = &schema["properties"]["weight"];
-        assert_eq!(weight["pattern"], "^[+-]?[0-9]+(\\.[0-9]{1,3})?$");
+        assert_eq!(weight["pattern"], "^[+\\-]?[0-9]+(\\.[0-9]{1,3})?$");
         assert_eq!(weight["x-corvid-max-decimal-places"], 3);
         assert_eq!(weight["description"], "an exact decimal number written as a string, such as \"19.99\"; an amount with at most 3 decimal places");
         assert!(weight.get("x-corvid-minimum").is_none() && weight.get("minimum").is_none(), "{weight}");

@@ -127,7 +127,14 @@ pub const DURATION_PATTERN: &str =
 /// what is typed already. The one copy, for the schema a client reads and
 /// the field a form draws, so neither refuses what the server takes. It
 /// says nothing of how many digits a `Decimal` holds; the parser does.
-pub const DECIMAL_PATTERN: &str = "[+-]?[0-9]+(\\.[0-9]+)?";
+///
+/// The `-` of the sign is written `\-`. A browser compiles an HTML
+/// `pattern` with the regular expression `v` flag, in which a bare `-`
+/// that is not between the two ends of a range is a syntax error; a
+/// pattern that does not compile is dropped, and the field then checks
+/// nothing. `[+\-]` is the same set in every dialect that reads this
+/// text: a browser's, a JSON Schema validator's, and the `regex` crate's.
+pub const DECIMAL_PATTERN: &str = "[+\\-]?[0-9]+(\\.[0-9]+)?";
 
 /// [`DECIMAL_PATTERN`] for a `Decimal` held to `at_most_places(n)`: the
 /// same shape, with no more than `n` digits after the point, and no point
@@ -258,7 +265,47 @@ mod decimal_pattern_tests {
     fn the_schema_publishes_the_one_pattern() {
         let schema = super::json_schema_by_name("Decimal").unwrap();
         assert_eq!(schema["pattern"], format!("^{DECIMAL_PATTERN}$"));
-        assert_eq!(schema["pattern"], "^[+-]?[0-9]+(\\.[0-9]+)?$", "the published text does not change");
+        assert_eq!(schema["pattern"], "^[+\\-]?[0-9]+(\\.[0-9]+)?$", "the published text is this, and changes only on purpose");
+    }
+
+    /// Whether `pattern` has a `-` inside a character class that is
+    /// neither escaped nor between the two ends of a range of letters or
+    /// digits. With the `v` flag, which a browser compiles an HTML
+    /// `pattern` with, such a `-` is a syntax error.
+    fn has_a_bare_hyphen_in_a_class(pattern: &str) -> bool {
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut in_class = false;
+        let mut at = 0;
+        while at < chars.len() {
+            match chars[at] {
+                '\\' => at += 1,
+                '[' => in_class = true,
+                ']' => in_class = false,
+                '-' if in_class => {
+                    let ends = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+                    if !(ends(chars.get(at.wrapping_sub(1))) && ends(chars.get(at + 1))) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        false
+    }
+
+    /// Every pattern a form's field can carry compiles as a browser
+    /// compiles it. `[+-]`, which the field carried before, does not: the
+    /// browser dropped the pattern and the field checked nothing. (Run
+    /// through V8 with the `v` flag by hand; this holds the cause.)
+    #[test]
+    fn no_pattern_a_form_carries_has_a_bare_hyphen_in_a_class() {
+        assert!(has_a_bare_hyphen_in_a_class("[+-]?[0-9]+"), "the check sees the mistake it is for");
+        assert!(has_a_bare_hyphen_in_a_class("[-+]?[0-9]+") && !has_a_bare_hyphen_in_a_class(r"[+\-]?[0-9]+(\.[0-9]{1,2})?") && !has_a_bare_hyphen_in_a_class("[a-z0-9]-"));
+        for places in [None, Some(0), Some(1), Some(2), Some(corvid_decimal::MAX_SCALE)] {
+            let pattern = super::decimal_pattern(places);
+            assert!(!has_a_bare_hyphen_in_a_class(&pattern), "{pattern}");
+        }
     }
 
     /// With a bound on its places the pattern takes exactly the text the
@@ -268,8 +315,8 @@ mod decimal_pattern_tests {
     fn the_pattern_for_a_number_of_places_is_what_the_rule_admits() {
         use super::decimal_pattern;
         assert_eq!(decimal_pattern(None), DECIMAL_PATTERN);
-        assert_eq!(decimal_pattern(Some(2)), "[+-]?[0-9]+(\\.[0-9]{1,2})?");
-        assert_eq!(decimal_pattern(Some(0)), "[+-]?[0-9]+");
+        assert_eq!(decimal_pattern(Some(2)), "[+\\-]?[0-9]+(\\.[0-9]{1,2})?");
+        assert_eq!(decimal_pattern(Some(0)), "[+\\-]?[0-9]+");
         let texts = [
             "12.50", "12.5", "12", "+12.50", "-12.50", "0", "007", "1.0", "-0.5", "1.005", "1.500", "0.000", "1.50", "7.", ".5", "", "1e3", "1,00", " 1", "1 ", "+",
             "abc", "1.2.3", "0.1234567890123456789012345678", "0.12345678901234567890123456789",
