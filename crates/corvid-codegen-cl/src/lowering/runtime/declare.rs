@@ -317,6 +317,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let json_encode_recorded = module
         .declare_function("corvid_json_encode_recorded", Linkage::Import, &recorded_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare json_encode_recorded: {e}"), Span::new(0, 0)))?;
+    // corvid_json_encode_stored(value, plan, plan_len, typeinfos) ->
+    // String: a value a table write stores, each secret as its text for
+    // the runtime to seal.
+    let json_encode_stored = module
+        .declare_function("corvid_json_encode_stored", Linkage::Import, &recorded_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_encode_stored: {e}"), Span::new(0, 0)))?;
     // corvid_json_encode_typed(value, plan, plan_len, typeinfos) -> String
     let mut json_encode_sig = module.make_signature();
     for _ in 0..4 {
@@ -1230,6 +1236,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         json_encode_shown_to_a_model,
         json_encode_tool_argument,
         json_encode_recorded,
+        json_encode_stored,
         string_char_len: string_char_len_id,
         string_char_at: string_char_at_id,
         text_is_blank: text_is_blank_id,

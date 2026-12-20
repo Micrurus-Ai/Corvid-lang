@@ -782,10 +782,9 @@ impl<'ir> Interpreter<'ir> {
     }
 }
 
-/// What a sealed column is bound to: its table, column and row key, so a
-/// value copied to another row or column does not open.
+/// What a sealed column is bound to, through the runtime's one copy.
 fn sealed_context(table: &IrTable, column: &str, row_key: &str) -> Vec<u8> {
-    format!("{}/{column}/{row_key}", table.name).into_bytes()
+    corvid_runtime::tables::sealed_context(&table.name, column, row_key)
 }
 
 /// A `Secret` field sealed as its column stores it.
@@ -794,33 +793,22 @@ fn seal_column(key: &corvid_crypto::DataKey, value: &Value, context: &[u8]) -> R
         Value::Secret(secret) => secret,
         Value::OptionNone | Value::Nothing => return Ok(DbValue::Null),
         Value::OptionSome(payload) => match payload.get() {
-            Value::Secret(secret) => return seal_secret(key, &secret, context),
+            Value::Secret(secret) => return corvid_runtime::tables::seal_secret(key, &secret, context),
             other => return Err(format!("{} where the column holds a Secret", other.type_name())),
         },
         other => return Err(format!("{} where the column holds a Secret", other.type_name())),
     };
-    seal_secret(key, secret, context)
-}
-
-fn seal_secret(key: &corvid_crypto::DataKey, secret: &corvid_crypto::Secret, context: &[u8]) -> Result<DbValue, String> {
-    let text = secret
-        .expose_text()
-        .ok_or("a decoded key is not stored; store the secret's text it was decoded from")?;
-    key.seal(text.as_bytes(), context).map(DbValue::Text).map_err(|e| e.to_string())
+    corvid_runtime::tables::seal_secret(key, secret, context)
 }
 
 /// A sealed column opened for its row, as the `Secret` it holds.
 fn open_column(key: &corvid_crypto::Keyring, column: DbValue, ty: &Type, context: &[u8]) -> Result<Value, String> {
     let nullable = matches!(untainted(ty), Type::Option(_));
-    let sealed = match column {
-        DbValue::Null if nullable => return Ok(Value::OptionNone),
-        DbValue::Text(sealed) => sealed,
-        other => return Err(format!("the database holds {other:?} where a sealed Secret belongs")),
-    };
-    let opened = key.open(&sealed, context).map_err(|e| e.to_string())?;
-    let text = String::from_utf8(opened.to_vec()).map_err(|_| "the sealed value is not text".to_string())?;
-    let secret = Value::Secret(corvid_crypto::Secret::from_text(text));
-    Ok(if nullable { Value::OptionSome(BoxedValue::new(secret)) } else { secret })
+    Ok(match corvid_runtime::tables::open_sealed(key, column, nullable, context)? {
+        None => Value::OptionNone,
+        Some(secret) if nullable => Value::OptionSome(BoxedValue::new(Value::Secret(secret))),
+        Some(secret) => Value::Secret(secret),
+    })
 }
 
 /// A money or time value from the text its column stores (B09 P8a),

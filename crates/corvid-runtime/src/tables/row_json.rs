@@ -15,6 +15,7 @@ use corvid_public_json::text_scalar::{self, TextScalar};
 use corvid_types::Type;
 use serde_json::Value as J;
 
+use super::sealed::Sealing;
 use super::{parse_zoned_time_column_text, zoned_time_column_text, ColumnKind, DeclaredTable, Row};
 use crate::db::DbValue;
 
@@ -118,27 +119,61 @@ pub fn key_columns(table: &DeclaredTable, key: &[J]) -> Result<Vec<DbValue>, Str
 
 /// A record's public JSON as the row `table` stores, in column order.
 pub fn row_from_json(table: &DeclaredTable, record: &J) -> Result<Row, String> {
+    sealed_row_from_json(table, record, None)
+}
+
+/// [`row_from_json`], sealing each `Secret` column with `sealing` to the
+/// row's key; without it a sealed column is refused, as it has no public
+/// JSON.
+pub(crate) fn sealed_row_from_json(table: &DeclaredTable, record: &J, sealing: Option<&Sealing>) -> Result<Row, String> {
     let fields = record.as_object().ok_or_else(|| format!("a `{}` row is {record}, not a record", table.name))?;
+    let row_key = match sealing {
+        Some(_) => Some(table.live_key(record)?),
+        None => None,
+    };
     table
         .columns
         .iter()
         .zip(table.kinds.iter().zip(&table.nullable))
         .map(|(column, (kind, nullable))| {
             let field = fields.get(column).ok_or_else(|| format!("a `{}` row has no `{column}`", table.name))?;
-            column_from_json(*kind, *nullable, field).map_err(|problem| format!("column `{column}` of table `{}`: {problem}", table.name))
+            match (kind, sealing, &row_key) {
+                (ColumnKind::Sealed, Some(sealing), Some(row_key)) => sealing.seal(&table.name, column, row_key, *nullable, field),
+                _ => column_from_json(*kind, *nullable, field),
+            }
+            .map_err(|problem| format!("column `{column}` of table `{}`: {problem}", table.name))
         })
         .collect()
 }
 
 /// A stored row of `table` as its record's public JSON.
 pub fn json_from_row(table: &DeclaredTable, row: Row) -> Result<J, String> {
+    sealed_json_from_row(table, row, None)
+}
+
+/// [`json_from_row`], opening each `Secret` column with `sealing` for the
+/// row's key, read first from its plain columns.
+pub(crate) fn sealed_json_from_row(table: &DeclaredTable, row: Row, sealing: Option<&Sealing>) -> Result<J, String> {
     if row.len() != table.columns.len() {
         return Err(format!("a `{}` row has {} columns and the database gave {}", table.name, table.columns.len(), row.len()));
     }
+    let named = |column: &str, problem: String| format!("column `{column}` of table `{}`: {problem}", table.name);
     let mut fields = serde_json::Map::with_capacity(row.len());
+    let mut sealed_columns = Vec::new();
     for ((column, value), (kind, nullable)) in table.columns.iter().zip(row).zip(table.kinds.iter().zip(&table.nullable)) {
-        let json = json_from_column(*kind, *nullable, value).map_err(|problem| format!("column `{column}` of table `{}`: {problem}", table.name))?;
+        if *kind == ColumnKind::Sealed && sealing.is_some() {
+            sealed_columns.push((column, *nullable, value));
+            continue;
+        }
+        let json = json_from_column(*kind, *nullable, value).map_err(|problem| named(column, problem))?;
         fields.insert(column.clone(), json);
+    }
+    if let Some(sealing) = sealing {
+        let row_key = table.live_key(&J::Object(fields.clone()))?;
+        for (column, nullable, value) in sealed_columns {
+            let json = sealing.open(&table.name, column, &row_key, nullable, value).map_err(|problem| named(column, problem))?;
+            fields.insert(column.clone(), json);
+        }
     }
     Ok(J::Object(fields))
 }

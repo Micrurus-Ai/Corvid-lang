@@ -42,7 +42,7 @@ use crate::db::DbValue;
 use crate::errors::RuntimeError;
 use crate::change_log::ChangeKind;
 use crate::tables::{
-    column_from_json, compared_value, json_from_row, key_columns, refuse_too_many_values, row_from_json, AggregateAnswer, AggregateFailure, ColumnKind,
+    column_from_json, compared_value, key_columns, refuse_too_many_values, sealed_json_from_row, sealed_row_from_json, AggregateAnswer, Sealing, AggregateFailure, ColumnKind,
     DeclaredDatabase, DeclaredQuery, DeclaredTable, QueryOperands, TableTransaction, WriteConflict,
 };
 use crate::Runtime;
@@ -56,7 +56,7 @@ static TABLES: RwLock<Option<Arc<Vec<Arc<DeclaredTable>>>>> = RwLock::new(None);
 /// The rule is `corvid_ir::table_not_native`, which the compiler asks
 /// before it builds, reading the record's types. A built program carries
 /// no types, so this second line sees only what a [`DeclaredTable`] shows:
-/// a grounded table, a sealed column (a `Secret`) and an embedding. A
+/// a grounded table and an embedding. A
 /// `Grounded` value inside a column is stored as JSON and is the
 /// compiler's alone to see.
 fn not_native(table: &DeclaredTable) -> Option<String> {
@@ -65,7 +65,6 @@ fn not_native(table: &DeclaredTable) -> Option<String> {
     }
     for (column, kind) in table.columns.iter().zip(&table.kinds) {
         match kind {
-            ColumnKind::Sealed => return Some(format!("column `{}` holds a `Secret`", column)),
             ColumnKind::Embedding { .. } => return Some(format!("column `{}` holds an `Embedding`", column)),
             _ => {}
         }
@@ -115,9 +114,10 @@ pub(super) fn database_named(name: &str) -> Option<DeclaredDatabase> {
 /// recorded and replayed as the interpreter's is.
 async fn answer_get(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, key: &[J]) -> Result<J, RuntimeError> {
     let target = table.target(transaction).map_err(RuntimeError::Other)?;
+    let sealing = Sealing::for_table(runtime, table).map_err(RuntimeError::Other)?;
     let key = key_columns(table, key).map_err(RuntimeError::Other)?;
     match runtime.table_get(&target, key).await? {
-        Some(row) => json_from_row(table, row).map_err(RuntimeError::Other),
+        Some(row) => sealed_json_from_row(table, row, sealing.as_ref()).map_err(RuntimeError::Other),
         None => Ok(J::Null),
     }
 }
@@ -180,9 +180,10 @@ async fn answer_query(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
         });
     }
     let target = table.target(transaction).map_err(other)?;
+    let sealing = Sealing::for_table(runtime, table).map_err(other)?;
     let Some(aggregate) = &declared.aggregate else {
         let rows = runtime.table_query(&target, &query).await?;
-        return rows.into_iter().map(|row| json_from_row(table, row)).collect::<Result<Vec<_>, _>>().map(J::Array).map_err(other);
+        return rows.into_iter().map(|row| sealed_json_from_row(table, row, sealing.as_ref())).collect::<Result<Vec<_>, _>>().map(J::Array).map_err(other);
     };
     // An aggregate reads the rows the condition keeps, as on the
     // interpreter; the answer is the stage's type in its public form.
@@ -193,7 +194,7 @@ async fn answer_query(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
             let key = aggregate.column.as_deref().ok_or_else(|| other(format!("`{}` names no column", aggregate.op.name())))?;
             let mut entries = Vec::with_capacity(rows.len());
             for row in rows {
-                let row = json_from_row(table, row).map_err(other)?;
+                let row = sealed_json_from_row(table, row, sealing.as_ref()).map_err(other)?;
                 let held = row.get(key).cloned().ok_or_else(|| other(format!("a `{}` row has no `{key}`", table.name)))?;
                 entries.push(J::Array(vec![held, row]));
             }
@@ -224,10 +225,10 @@ impl Write {
 
 /// A `Conflict<Row>` as public JSON: the case, and the row it carries if
 /// any (`corvid_public_json::conflict_decl`).
-fn conflict_json(table: &DeclaredTable, conflict: WriteConflict) -> Result<J, String> {
+fn conflict_json(table: &DeclaredTable, conflict: WriteConflict, sealing: Option<&Sealing>) -> Result<J, String> {
     let case = conflict.case().name();
     let fields = match conflict.into_row() {
-        Some(row) => vec![json_from_row(table, row)?],
+        Some(row) => vec![sealed_json_from_row(table, row, sealing)?],
         None => Vec::new(),
     };
     Ok(serde_json::json!({ "tag": "variant", "type": "Conflict", "variant": case, "fields": fields }))
@@ -236,12 +237,12 @@ fn conflict_json(table: &DeclaredTable, conflict: WriteConflict) -> Result<J, St
 /// A write's answer as public JSON, of the type the checker gives it:
 /// `Result<Row, Conflict<Row>>`, except `add` on a table that declares no
 /// `unique` rule, which nothing can refuse, and answers the row.
-fn write_answer(table: &DeclaredTable, write: Write, outcome: Result<J, WriteConflict>) -> Result<J, String> {
+fn write_answer(table: &DeclaredTable, write: Write, outcome: Result<J, WriteConflict>, sealing: Option<&Sealing>) -> Result<J, String> {
     let refusable = write != Write::Add || !table.unique.is_empty();
     match outcome {
         Ok(row) if !refusable => Ok(row),
         Ok(row) => Ok(serde_json::json!({ "tag": "ok", "ok": row })),
-        Err(conflict) if refusable => Ok(serde_json::json!({ "tag": "err", "err": conflict_json(table, conflict)? })),
+        Err(conflict) if refusable => Ok(serde_json::json!({ "tag": "err", "err": conflict_json(table, conflict, sealing)? })),
         Err(_) => Err(format!("`{}.add` was refused, and the table declares nothing that could refuse it", table.name)),
     }
 }
@@ -272,12 +273,14 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
     let fail = RuntimeError::Other;
     // A built server's reversible action records into its run's log.
     let log = runtime.change_log().cloned().or_else(super::action_endpoint_exports::change_log);
+    let sealing = Sealing::for_table(runtime, table).map_err(fail)?;
+    let sealing = sealing.as_ref();
     if write == Write::Add {
         let values = added_values(table, args).map_err(fail)?;
         let target = table.target(transaction).map_err(fail)?;
         let outcome = match runtime.table_add(&target, values).await? {
             Ok(stored) => {
-                let stored = json_from_row(table, stored).map_err(fail)?;
+                let stored = sealed_json_from_row(table, stored, sealing).map_err(fail)?;
                 if let Some(log) = &log {
                     table.record_write(log, ChangeKind::Inserted, None, &stored).map_err(fail)?;
                 }
@@ -285,12 +288,12 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
             }
             Err(conflict) => Err(conflict),
         };
-        return write_answer(table, write, outcome).map_err(fail);
+        return write_answer(table, write, outcome, sealing).map_err(fail);
     }
     let [given] = args else {
         return Err(fail(format!("`{}.{}` takes one row, and was given {}", table.name, write.name(), args.len())));
     };
-    let row = row_from_json(table, given).map_err(fail)?;
+    let row = sealed_row_from_json(table, given, sealing).map_err(fail)?;
     // How a live subscription names the row, so the commit names it.
     let key = table.live_key(given).map_err(fail)?;
     let target = table.target(transaction).map_err(fail)?;
@@ -300,7 +303,7 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
         (Some(_), Write::Save) => {
             let key_values: Vec<J> = table.keys.iter().map(|name| given.get(name).cloned().unwrap_or(J::Null)).collect();
             let columns = key_columns(table, &key_values).map_err(fail)?;
-            runtime.table_get(&target, columns).await?.map(|row| json_from_row(table, row)).transpose().map_err(fail)?
+            runtime.table_get(&target, columns).await?.map(|row| sealed_json_from_row(table, row, sealing)).transpose().map_err(fail)?
         }
         _ => None,
     };
@@ -311,7 +314,7 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
     };
     let outcome = match outcome {
         Ok(stored) => {
-            let stored = json_from_row(table, stored).map_err(fail)?;
+            let stored = sealed_json_from_row(table, stored, sealing).map_err(fail)?;
             if let Some(log) = &log {
                 let (kind, before) = match write {
                     Write::Insert => (ChangeKind::Inserted, None),
@@ -324,7 +327,7 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
         }
         Err(conflict) => Err(conflict),
     };
-    write_answer(table, write, outcome).map_err(fail)
+    write_answer(table, write, outcome, sealing).map_err(fail)
 }
 
 /// A write called from native code: the arguments' texts, the runtime's
@@ -722,7 +725,7 @@ mod tests {
 
         let mut sealed = first.clone();
         sealed.kinds[3] = ColumnKind::Sealed;
-        assert!(not_native(&sealed).is_some_and(|why| why.contains("`note` holds a `Secret`")));
+        assert_eq!(not_native(&sealed), None, "a sealed column is sealed and opened natively");
         let mut embedded = first;
         embedded.kinds[3] = ColumnKind::Embedding { dimension: 3 };
         assert!(not_native(&embedded).is_some_and(|why| why.contains("`note` holds an `Embedding`")));

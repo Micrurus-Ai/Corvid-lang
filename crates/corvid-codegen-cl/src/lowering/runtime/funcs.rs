@@ -130,6 +130,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_json_encode_recorded`: a value a trace records, as public
     /// JSON with secrets redacted, `null` for one it cannot write.
     pub json_encode_recorded: FuncId,
+    /// `corvid_json_encode_stored`: a value a table write stores, each
+    /// `Secret` as its text, which the runtime seals before storing it.
+    pub json_encode_stored: FuncId,
     pub string_char_len: FuncId,
     pub string_char_at: FuncId,
     /// `corvid_text_is_blank`: whether text breaks `not_blank`.

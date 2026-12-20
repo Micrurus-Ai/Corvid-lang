@@ -1051,9 +1051,11 @@ database's folder.
 ## Not yet
 
 MySQL is not built yet, nor all of the native target. A built program
-reads and writes a table's row (`get`, `insert`, `add`, `save`, `delete`)
-when the table is not `grounded` and its columns hold no `Secret`,
-`Embedding` or `Grounded` value; a query, an `atomic:` block and a `try`
-around a table operation are refused by name and run on the interpreter.
+reads and writes a table's rows (`get`, `insert`, `add`, `save`, `delete`),
+runs its queries and their totals, `atomic:` blocks and a `try` around a
+table operation, and seals and opens its `Secret` columns as `corvid run`
+does. Three things are refused by name and run on the interpreter: a
+`grounded` table, a column holding an `Embedding` or a `Grounded` value,
+and `nearest`.
 The work is on the [backend and AI roadmap](../backend-ai-roadmap.md), and
 the design is in [typed persistence](../proposals/typed-persistence.md).

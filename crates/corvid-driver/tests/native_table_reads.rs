@@ -36,8 +36,11 @@ fn a_read_of_a_plain_table_runs_natively() {
     assert_eq!(ability(&src), Ok(()));
 }
 
+/// A sealed `Secret` column is read and written natively since
+/// 2026-12-20; `native_sealed_columns.rs` holds what both engines do with
+/// one.
 #[test]
-fn a_secret_column_is_refused_by_name() {
+fn a_secret_column_runs_natively() {
     // A table with a sealed column cannot number its rows, so its key is
     // given.
     let src = notes(
@@ -46,12 +49,7 @@ fn a_secret_column_is_refused_by_name() {
         READ,
     )
     .replace("key id: Int numbered", "key id: Int");
-    let refused = ability(&src).unwrap_err();
-    assert!(
-        refused.contains("table `Note`'s column `token` holds a `Secret`, which native code does not seal and open yet"),
-        "{refused}"
-    );
-    assert!(refused.contains("corvid run --target interp"), "{refused}");
+    assert_eq!(ability(&src), Ok(()));
 }
 
 #[test]

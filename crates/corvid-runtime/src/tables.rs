@@ -47,6 +47,7 @@ mod query;
 mod recorded;
 mod row_json;
 mod schema;
+mod sealed;
 mod shared_commits;
 pub(crate) mod timing;
 mod transaction;
@@ -61,6 +62,9 @@ pub use row_json::{column_from_json, json_from_column, json_from_row, key_column
 pub use live::{apply_live_changes, live_changes, live_key_of, live_key_text, report_commits_with, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
 pub use dialect::TableEngine;
+pub use sealed::{open_sealed, seal_secret, sealed_context};
+pub(crate) use sealed::{Sealing, DECODED_KEY_MARKER};
+pub(crate) use row_json::{sealed_json_from_row, sealed_row_from_json};
 pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, unique_prefix, QueryShape, TableIndex};
 pub use exact_columns::{parse_zoned_time_column_text, register_sqlite_collations, zoned_time_column_text};
 pub use transaction::TableTransaction;

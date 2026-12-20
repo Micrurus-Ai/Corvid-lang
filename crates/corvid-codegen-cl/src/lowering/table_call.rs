@@ -19,7 +19,7 @@
 
 use super::*;
 use super::expr::lower_container_maybe_borrowed;
-use super::public_json::{json_plan, lower_json_encode};
+use super::public_json::{json_plan, lower_json_encode, lower_stored_encode};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_table_op(
@@ -165,7 +165,15 @@ fn call_table(
         if let Some(field) = added_fields.get(index) {
             super::expr::hold_refinement(builder, module, runtime, &table.name, field, value, false, arg.span)?;
         }
-        encoded.push(lower_json_encode(builder, module, runtime, &arg.ty, value, arg.span)?);
+        // A value holding a `Secret` is a row with a sealed column, written
+        // with each secret's text for the runtime to seal.
+        let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
+        let encoded_value = if !super::public_json::native_json_encodable_type(&arg.ty, &types) && super::public_json::native_form_with_secrets(&arg.ty, &types) {
+            lower_stored_encode(builder, module, runtime, &arg.ty, value, arg.span)?
+        } else {
+            lower_json_encode(builder, module, runtime, &arg.ty, value, arg.span)?
+        };
+        encoded.push(encoded_value);
     }
     let texts = builder.create_sized_stack_slot(clir::StackSlotData::new(
         clir::StackSlotKind::ExplicitSlot,
