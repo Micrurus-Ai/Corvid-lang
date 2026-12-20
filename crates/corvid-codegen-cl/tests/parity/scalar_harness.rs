@@ -80,18 +80,3 @@ pub(super) fn assert_parity_stop(src: &str, message: &str) {
     );
 }
 
-/// Both tiers stop, and both name `named`: for a stop whose two sentences
-/// are not yet one (each is filed), so the test still holds that neither
-/// tier runs on and that each says what stopped it.
-#[track_caller]
-pub(super) fn assert_both_stop_naming(src: &str, named: &str) {
-    let ir = ir_of(src);
-    let error = interpret(&ir).expect_err("the interpreter must stop");
-    assert!(error.to_string().contains(named), "interpreter error `{error}` does not name `{named}`; src=\n{src}");
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let output = crate::native_command(compile(&ir, &tmp)).output().expect("run compiled binary");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "the compiled binary must stop; stdout={}", String::from_utf8_lossy(&output.stdout));
-    assert!(stderr.contains(named), "native stderr `{stderr}` does not name `{named}`; src=\n{src}");
-}
-

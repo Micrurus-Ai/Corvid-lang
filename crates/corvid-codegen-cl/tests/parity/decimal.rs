@@ -3,7 +3,7 @@
 //! text, and the binary must release every allocation. Traps must stop
 //! both tiers with the same `corvid-decimal` message.
 
-use super::scalar_harness::{assert_both_stop_naming, assert_parity_stop, assert_parity_text, assert_parity_trap};
+use super::scalar_harness::{assert_parity_stop, assert_parity_text, assert_parity_trap};
 
 #[test]
 fn literals_keep_their_scale_and_sums_are_exact() {
@@ -347,16 +347,15 @@ fn compound_assignment_on_a_nested_decimal_item_matches_the_interpreter() {
 
 
 /// Compound assignment to a map's `Decimal` value gives the interpreter's
-/// digits, and a missing key stops both engines, each naming the key. The
-/// two sentences differ, for an `Int` value too; that is filed.
+/// digits, and a missing key stops both engines with one sentence.
 #[test]
 fn compound_assignment_on_a_maps_decimal_value_matches_the_interpreter() {
     let out = assert_parity_text(
         "agent main() -> String:\n    totals: Map<String, Decimal> = {\"ana\": 10.00, \"ben\": 1.10}\n    totals[\"ana\"] += 2.20\n    totals[\"ana\"] -= 0.20\n    totals[\"ben\"] *= 3\n    return totals[\"ana\"].unwrap_or(0).to_string() + \" \" + totals[\"ben\"].unwrap_or(0).to_string()\n",
     );
     assert_eq!(out, "12.00 3.30");
-    assert_both_stop_naming(
+    assert_parity_stop(
         "agent main() -> Decimal:\n    totals: Map<String, Decimal> = {\"ana\": 1.10}\n    totals[\"cy\"] += 2.20\n    return totals[\"ana\"].unwrap_or(0)\n",
-        "missing key",
+        "the map has no key \"cy\" to change: set it first, with `map[key] = value`",
     );
 }
