@@ -34,3 +34,53 @@ pub fn open_sealed(key: &corvid_crypto::Keyring, column: DbValue, nullable: bool
     let text = String::from_utf8(opened.to_vec()).map_err(|_| "the sealed value is not text".to_string())?;
     Ok(Some(corvid_crypto::Secret::from_text(text)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{open_sealed, seal_secret, sealed_context};
+    use crate::db::DbValue;
+    use std::sync::Arc;
+
+    /// A fixed test key: 32 bytes of 0x07. Not a key anything uses.
+    const TEST_KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
+    fn keyring() -> corvid_crypto::Keyring {
+        corvid_crypto::Keyring::new(Arc::new(corvid_crypto::DataKey::from_base64(TEST_KEY).unwrap()), None)
+    }
+
+    /// Sealed with the key above and the bytes the interpreter bound
+    /// before the move, `format!("{}/{column}/{row_key}", table.name)`,
+    /// written out: `Customer/stripe_key/1`.
+    const SEALED_BEFORE_THE_MOVE: &str =
+        "corvid:v1:c5976c25d1556249:km7uzwKBG7HYK8Fxr4dQp8QxmKV8EFGCEnPFGQE_4jpsBSzTo8kdGiETMH-XTAFUoXwTN7epzLI3KDH16hf1";
+
+    #[test]
+    fn the_bound_bytes_are_the_ones_rows_were_sealed_with() {
+        assert_eq!(sealed_context("Customer", "stripe_key", "1"), b"Customer/stripe_key/1".to_vec());
+    }
+
+    #[test]
+    fn a_value_sealed_before_the_move_still_opens() {
+        let opened = open_sealed(&keyring(), DbValue::Text(SEALED_BEFORE_THE_MOVE.into()), false, &sealed_context("Customer", "stripe_key", "1"))
+            .unwrap()
+            .expect("a stored value");
+        assert_eq!(opened.expose_text(), Some("sk_live_corvid_ada_51Hx"));
+    }
+
+    #[test]
+    fn a_value_moved_to_another_row_or_column_does_not_open() {
+        for context in [sealed_context("Customer", "stripe_key", "2"), sealed_context("Customer", "backup_key", "1")] {
+            assert!(open_sealed(&keyring(), DbValue::Text(SEALED_BEFORE_THE_MOVE.into()), false, &context).is_err());
+        }
+    }
+
+    #[test]
+    fn a_sealed_secret_opens_for_its_place_and_an_empty_optional_column_is_none() {
+        let context = sealed_context("Account", "token", "ada");
+        let sealed = seal_secret(keyring().current(), &corvid_crypto::Secret::from_text("t0ken".to_string()), &context).unwrap();
+        let opened = open_sealed(&keyring(), sealed, false, &context).unwrap().unwrap();
+        assert_eq!(opened.expose_text(), Some("t0ken"));
+        assert!(open_sealed(&keyring(), DbValue::Null, true, &context).unwrap().is_none());
+        assert!(open_sealed(&keyring(), DbValue::Null, false, &context).unwrap_err().contains("where a sealed Secret belongs"));
+    }
+}
