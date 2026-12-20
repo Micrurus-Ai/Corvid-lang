@@ -4,7 +4,7 @@
 //! what to fix under each refused field, and focus on the first.
 //!
 //! `corvid serve` and a built server's route runner both answer through
-//! [`refused_form_page`], so a person gets the same page from either
+//! [`refused_form_page_among`], so a person gets the same page from either
 //! (docs/proposals/forms-in-native-code.md, slice 3). Every word comes
 //! from the refusal's JSON and the program's declarations.
 
@@ -78,17 +78,10 @@ pub fn labelled_sentence(fields: &[corvid_ir::IrField], entry: &J) -> Option<Str
 /// there is no field to show it beside, the posted text does not read as
 /// a form, or the form cannot be drawn.
 ///
-/// The button says the action's name as words. [`refused_form_page_among`]
-/// is the same page for a server that knows the program's forms, and
-/// gives the button the words its own form had.
-pub fn refused_form_page(name: &str, path: &str, input: FormInput<'_>, posted: &str, json: &J, back: &str, types: &Types<'_>) -> Option<String> {
-    refused_form_page_among(&[], name, path, input, posted, json, back, types)
-}
-
-/// [`refused_form_page`], with the button the form had when the post
-/// says which of the program's `forms` it is ([`posted_form`]): the label
-/// the source gave that `form_for` call. The button says the action's
-/// name as words otherwise.
+/// The button has the words its own form had when the post says which of
+/// the program's `forms` it is ([`posted_form`]): the label the source
+/// gave that `form_for` call. It says the action's name as words
+/// otherwise.
 #[allow(clippy::too_many_arguments)]
 pub fn refused_form_page_among(
     forms: &[IrForm],
@@ -133,13 +126,9 @@ pub const ROUTE_FORM_BUTTON: &str = "Send";
 /// route's form again at `target` (`POST /books`, the address it was
 /// posted to), holding what was typed, with each refused field marked.
 /// The heading names the record (`Book: one thing to fix`). `None` as for
-/// [`refused_form_page`].
-pub fn refused_route_form_page(target: &str, record: &Type, posted: &str, json: &J, back: &str, types: &Types<'_>) -> Option<String> {
-    refused_route_form_page_among(&[], target, record, posted, json, back, types)
-}
-
-/// [`refused_route_form_page`], with the button the form had when the
-/// post says which of the program's `forms` it is ([`posted_form`]).
+/// [`refused_form_page_among`]. The button is the one the form had when
+/// the post says which of the program's `forms` it is ([`posted_form`]),
+/// and [`ROUTE_FORM_BUTTON`] otherwise.
 pub fn refused_route_form_page_among(forms: &[IrForm], target: &str, record: &Type, posted: &str, json: &J, back: &str, types: &Types<'_>) -> Option<String> {
     let name = types.get(record_id(record)?)?.name.clone();
     refused_page(forms, &name, FormTarget::Route(target), FormInput::Record(record), ROUTE_FORM_BUTTON, posted, json, back, types)

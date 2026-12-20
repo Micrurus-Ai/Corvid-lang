@@ -304,16 +304,8 @@ impl OutagePlan {
         match &expr.kind {
             IrExprKind::Call { kind, .. } => self.call_can_fail(kind),
             IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => true,
-            _ => self.runs_failing_callback(expr) || runs_fan_out(expr),
+            _ => runs_fan_out(expr),
         }
-    }
-
-    /// Whether `expr` is a native list method (`map`, `filter`, `any`,
-    /// `all`, `fold`) that runs a callback which can fail, so the slot is
-    /// tested after it as after a failing call (LF-4b, TE-3f).
-    pub fn runs_failing_callback(&self, expr: &IrExpr) -> bool {
-        self.closures_can_fail
-            && matches!(&expr.kind, IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_integer_list_transform(*kind, &receiver.ty, args))
     }
 
     /// Whether `expr` can raise an outage, or, in a library build, fail at

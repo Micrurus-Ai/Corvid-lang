@@ -125,28 +125,31 @@ pub(in crate::lowering) fn lower_form_builtin(
         // `form_for(target, initial, label)`, to a route or an action.
         BuiltinMethodKind::RouteForm | BuiltinMethodKind::ActionForm => {
             // After the two comes the form's number (`corvid_ir::form_number`),
-            // which native code does not draw yet.
+            // which the form carries so a refused one keeps its button.
             let [initial, label, _number] = args else { return Err(malformed()) };
+            let number = builder.ins().iconst(I64, i64::from(corvid_ir::form_number(kind, args).unwrap_or(0)));
             let target = lowering.text(builder, module, receiver)?;
             let value = lowering.json(builder, module, initial)?;
             let label = lowering.text(builder, module, label)?;
             let (plan, plan_len) = lowering.plan(builder, module, &initial.ty, initial.span)?;
             let func = if kind == BuiltinMethodKind::RouteForm { forms.route } else { forms.action };
             let operands = [target, label, value];
-            Ok(lowering.call(builder, module, func, &[operands[0].value, operands[1].value, operands[2].value, plan, plan_len], &operands))
+            Ok(lowering.call(builder, module, func, &[operands[0].value, operands[1].value, operands[2].value, plan, plan_len, number], &operands))
         }
         // `form_for(target, label)`: the record is a literal the lowering
         // of the call wrote, the input record the checker resolved.
         BuiltinMethodKind::BlankRouteForm | BuiltinMethodKind::BlankActionForm => {
             let [record, label, _number] = args else { return Err(malformed()) };
+            let number = i64::from(corvid_ir::form_number(kind, args).unwrap_or(0));
             let IrExprKind::Literal(IrLiteral::Int(record)) = record.kind else { return Err(malformed()) };
             let record = Type::Struct(DefId(u32::try_from(record).map_err(|_| malformed())?));
             let target = lowering.text(builder, module, receiver)?;
             let label = lowering.text(builder, module, label)?;
             let (plan, plan_len) = lowering.plan(builder, module, &record, expr.span)?;
             let for_action = builder.ins().iconst(I64, i64::from(kind == BuiltinMethodKind::BlankActionForm));
+            let number = builder.ins().iconst(I64, number);
             let operands = [target, label];
-            Ok(lowering.call(builder, module, forms.blank, &[operands[0].value, operands[1].value, for_action, plan, plan_len], &operands))
+            Ok(lowering.call(builder, module, forms.blank, &[operands[0].value, operands[1].value, for_action, plan, plan_len, number], &operands))
         }
         // `button_for(action, value, label)`, with the field the value
         // travels in written by the lowering of the call.

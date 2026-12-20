@@ -280,8 +280,9 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
         Media::Form => {
             let text = std::str::from_utf8(&call.body).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
             let mut given = form_pairs(text, "invalid_form");
-            // The CSRF field is the form's, not the action's input.
-            given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
+            // The CSRF token and the form's number are the form's, not the
+            // action's input, as under `corvid serve`.
+            corvid_types::action_input::leave_out_form_own_fields(&mut given);
             if !entry.whole {
                 if let Some(param) = entry.params.iter().find(|param| param.shape.is_none()) {
                     answer_envelope(415, refusals::unsupported_media_type(&refusals::parameter_needs_json(&entry.name, &param.name, "form")));
@@ -325,14 +326,14 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             }
         }
         Input::Json(json) => {
-            let given = json.get(&param.name).unwrap_or(&Value::Null);
+            let given = json.get(&param.name);
             // A value left to a calc rule is listed under this parameter,
             // and placed after the refusals of the parameters before it,
             // as `corvid serve` lists it: if any parameter is refused, the
             // rules of every value passed over are run when the call begins.
             let before = REFUSED.lock().unwrap().len();
             let (decoded, mut passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
-                corvid_public_json::passing_over_under(&param.name, || unsafe { super::typed_json::native_value_from_json_every_refusal(given, plan, plan_len, typeinfos) })
+                corvid_public_json::passing_over_under(&param.name, || unsafe { super::typed_json::native_parameter_from_json_every_refusal(given, plan, plan_len, typeinfos) })
             });
             for one in &mut passed {
                 one.refused_before += before;

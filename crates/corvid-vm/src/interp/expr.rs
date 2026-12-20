@@ -452,6 +452,15 @@ fn float_to_int_checked(f: f64, method: &str, span: Span) -> Result<Value, Inter
     Ok(Value::Int(f as i64))
 }
 
+/// A `form_for` call's number, which the compiler wrote after its two own
+/// arguments (`corvid_ir::form_number`), as the value it evaluates to.
+fn form_number(args: &[Value]) -> Option<u32> {
+    match args.get(2)? {
+        Value::Int(number) => u32::try_from(*number).ok(),
+        _ => None,
+    }
+}
+
 pub(super) fn eval_builtin_method(
     kind: corvid_types::BuiltinMethodKind,
     recv: Value,
@@ -737,7 +746,7 @@ pub(super) fn eval_builtin_method(
         RouteForm => {
             let target = want_string(&recv, span)?;
             let label = want_string(&args[1], span)?;
-            super::form::render(&target, &args[0], &label, types, span)
+            super::form::render(&target, &args[0], &label, form_number(&args), types, span)
         }
         RouteAddress => {
             let target = want_string(&recv, span)?;
@@ -746,13 +755,13 @@ pub(super) fn eval_builtin_method(
         ActionForm => {
             let path = want_string(&recv, span)?;
             let label = want_string(&args[1], span)?;
-            super::form::render_action(&path, &args[0], &label, types, span)
+            super::form::render_action(&path, &args[0], &label, form_number(&args), types, span)
         }
         BlankRouteForm | BlankActionForm => {
             let target = want_string(&recv, span)?;
             let record = corvid_resolve::DefId(u32::try_from(want_int(&args[0], span)?).map_err(|_| super::form::invalid_form(span))?);
             let label = want_string(&args[1], span)?;
-            super::form::render_blank(&target, record, &label, matches!(kind, BlankActionForm), types, span)
+            super::form::render_blank(&target, record, &label, matches!(kind, BlankActionForm), form_number(&args), types, span)
         }
         ActionButton => {
             let path = want_string(&recv, span)?;

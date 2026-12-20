@@ -93,6 +93,30 @@ pub fn decode_every_refusal<B: ValueBuilder>(
     Decoder { types_by_id, unknown_fields, builder, every: true, entries_in_order: false }.decode(json, expected, &mut String::new())
 }
 
+/// [`decode_every_refusal`] of one of an action's several parameters,
+/// `given` being what the input's object holds under the parameter's name.
+/// A parameter that was not sent is read as a record's field is: an
+/// `Option` is none, and any other is refused as missing, never read as
+/// `null`. Both servers read a parameter through here, so a parameter
+/// left out is told it is required whichever server ran the program.
+pub fn decode_parameter_every_refusal<B: ValueBuilder>(
+    given: Option<&J>,
+    expected: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+    unknown_fields: UnknownFields,
+    builder: &mut B,
+) -> Result<B::Value, JsonDecodeError> {
+    let mut decoder = Decoder { types_by_id, unknown_fields, builder, every: true, entries_in_order: false };
+    match given {
+        Some(json) => decoder.decode(json, expected, &mut String::new()),
+        None if matches!(untainted(expected), Type::Option(_)) => Ok(decoder.builder.none(untainted(expected))),
+        None => Err(JsonDecodeError::new("", decoder.type_name(expected), PARAMETER_MISSING)),
+    }
+}
+
+/// What is found where a parameter was not sent.
+pub const PARAMETER_MISSING: &str = "no value (the parameter is missing)";
+
 /// [`decode`] of an answer whose outermost value, when it is a map, comes
 /// as `[key, value]` pairs in the order they were given, whatever its key
 /// type: what a table's grouped stage answers (`count_by`, `sum_by`,

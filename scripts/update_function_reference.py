@@ -34,7 +34,11 @@ def render():
         if not signature:
             raise ValueError(f"Missing documented signature for {variant[2]}")
         call = signature[1]
-        group = call.split(".", 1)[0].split("<", 1)[0] if "." in call else "Built-in functions"
+        # A signature with no name would be listed as a function nobody can
+        # call. One the compiler writes for itself is named `__like_this`.
+        if not re.match(r"[A-Za-z_]", call):
+            raise ValueError(f"The signature of {variant[2]} has no name: `{call}`. Name a call the compiler writes for itself `__name(...)`.")
+        group =call.split(".", 1)[0].split("<", 1)[0] if "." in call else "Built-in functions"
         # `T.method` signatures (typed JSON) apply to every type.
         group = "Every type" if group == "T" else group
         documented += 1

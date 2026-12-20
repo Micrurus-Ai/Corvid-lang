@@ -575,9 +575,8 @@ agent main() -> Int:
     assert_eq!(out, "7");
 }
 
-/// Once an item's lambda has failed, no later item runs: the native list
-/// helper calls the callback for every item, so a lifted lambda first
-/// tests the slot and returns at once while a failure is held, as the
+/// Once an item's lambda has failed, no later item runs: native `map` is
+/// a loop whose call of the failing agent unwinds out of it, as the
 /// interpreter stops at the first failure (TE-3f). The binary's trace
 /// holds one call of the failing tool, not three.
 #[test]
@@ -598,6 +597,46 @@ fn no_later_item_runs_after_a_lambda_failed() {
         .filter(|event| matches!(event, corvid_trace_schema::TraceEvent::ToolCall { tool, .. } if tool == "echo_string"))
         .count();
     assert_eq!(calls, 1, "the first item's failure stops the rest");
+}
+
+/// A lambda that can fail, in a list method over text or records, is
+/// caught by the `try` around it on both tiers: native code writes the
+/// method as a loop, and the failing call in it is tested as any call
+/// is, so the loop stops at the item that failed. `map` fails after it
+/// has written an answer into the copy it was making, `filter` after it
+/// kept one, `fold` after it has a running value, and the leak check
+/// holds that each copy and what it held are released on the way out.
+/// Native code refused each `try` before.
+#[test]
+fn a_lambda_that_fails_partway_through_a_list_of_text_or_records_is_caught_by_the_try_around_it() {
+    let out = assert_parity(
+        r#"
+type Card:
+    title: String
+    points: Int
+
+agent shout(name: String) -> String:
+    if name == "b":
+        n = echo_string(name)
+        return name + "?"
+    return name + "!"
+
+agent keep(card: Card) -> Bool:
+    if card.points > 2:
+        n = echo_string(card.title)
+        return false
+    return true
+
+agent main() -> String:
+    names = ["a" + "", "b" + "", "c" + ""]
+    cards = [Card("one" + "", 1), Card("three" + "", 3)]
+    mapped = try names.map(fn (name) -> shout(name)).length() else 90
+    kept = try cards.filter(fn (card) -> keep(card)).length() else 80
+    joined = try names.fold("", fn (sum, name) -> sum + shout(name)) else "none"
+    return names[0] + " " + mapped.to_string() + " " + kept.to_string() + " " + joined + " " + cards[1].title
+"#,
+    );
+    assert_eq!(out, "a 90 80 none three");
 }
 
 /// An outage raised in an arm of a `parallel:` block is caught by a `try`

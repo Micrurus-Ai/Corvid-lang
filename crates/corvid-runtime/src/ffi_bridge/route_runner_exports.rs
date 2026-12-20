@@ -98,9 +98,41 @@ pub(super) struct RouteTable {
     /// at start about where model answers come from.
     #[serde(default)]
     asks_a_model: bool,
+    /// Each `form_for` call of the program, so a refused form comes back
+    /// with its own button ([`RouteTable::forms`]).
+    #[serde(default)]
+    forms: Vec<FormEntry>,
+}
+
+/// A `form_for` call as the route table carries it: its number, what it
+/// posts to, and the label the source wrote for its button.
+#[derive(Deserialize)]
+struct FormEntry {
+    number: u32,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    route: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
 }
 
 impl RouteTable {
+    /// The program's forms, as `corvid serve` holds them (`IrFile::forms`).
+    pub(super) fn forms(&self) -> Vec<corvid_ir::IrForm> {
+        self.forms
+            .iter()
+            .filter_map(|form| {
+                let target = match (&form.action, &form.route) {
+                    (Some(path), None) => corvid_ir::IrFormTarget::Action(path.clone()),
+                    (None, Some(target)) => corvid_ir::IrFormTarget::Route(target.clone()),
+                    _ => return None,
+                };
+                Some(corvid_ir::IrForm { number: form.number, target, label: form.label.clone() })
+            })
+            .collect()
+    }
+
     /// The route serving the action called `name`, as its label
     /// (`POST /actions/<name>`) and its `requires`, when the program has
     /// one.

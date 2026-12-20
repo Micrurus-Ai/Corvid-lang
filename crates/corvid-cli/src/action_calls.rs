@@ -214,11 +214,12 @@ fn json_input(
     let mut values = Vec::with_capacity(endpoint.params.len());
     let mut refused: Vec<Refused> = Vec::new();
     for (name, ty) in &endpoint.params {
-        let given = object.get(name).unwrap_or(&serde_json::Value::Null);
+        // Left out is not `null`: the one reader both servers use says so.
+        let given = object.get(name);
         // A value left to a calc rule is listed under this parameter, and
         // placed after the refusals of the parameters before it.
         corvid_public_json::note_refused_so_far(refused.len());
-        let decoded = corvid_public_json::passing_over_under(name, || corvid_vm::decode_public_json_every_refusal(given, ty, types_by_id, UnknownFields::Reject));
+        let decoded = corvid_public_json::passing_over_under(name, || corvid_vm::decode_public_json_parameter_every_refusal(given, ty, types_by_id, UnknownFields::Reject));
         match decoded {
             Ok(value) => values.push(value),
             Err(e) => refused.extend(refusals::parameter_refusals(name, &e)),

@@ -889,7 +889,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(&args[0], current_return_ty, context)
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
-            if corvid_codegen_cl::native_integer_list_transform(*kind, &receiver.ty, args) || corvid_codegen_cl::native_numeric_conversion(*kind)
+            if corvid_codegen_cl::native_numeric_conversion(*kind)
                 || corvid_codegen_cl::native_string_list_join(*kind, &receiver.ty)
                 || corvid_codegen_cl::native_scalar_to_string(*kind)
                 || corvid_codegen_cl::native_string_method(*kind)

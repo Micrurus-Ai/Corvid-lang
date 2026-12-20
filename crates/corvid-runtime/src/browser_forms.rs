@@ -14,6 +14,7 @@ use crate::browser_answers::{REFUSED_FIELD_ID, REFUSED_SENTENCE_ID};
 use crate::readable_label::readable_label;
 use corvid_ir::IrType;
 use corvid_public_json::request_text::json_request_text;
+use corvid_public_json::text_scalar::DECIMAL_PATTERN;
 use corvid_resolve::DefId;
 use corvid_types::Type;
 use serde_json::{json, Value as J};
@@ -38,17 +39,18 @@ fn escape(s: &str) -> String {
 
 /// `form_for("POST /save", initial, label)`: a form for a declared route,
 /// one labelled control per field of the record `record`, holding the
-/// field's value in `initial`.
-pub fn route_form(target: &str, record: DefId, initial: &J, label: &str, types: &Types<'_>) -> Result<String, String> {
-    let mut html = route_form_open(target)?;
+/// field's value in `initial`. `number` is the number the compiler gave
+/// this `form_for` call ([`numbered`]).
+pub fn route_form(target: &str, record: DefId, initial: &J, label: &str, number: Option<u32>, types: &Types<'_>) -> Result<String, String> {
+    let mut html = numbered(route_form_open(target)?, target, number);
     edit_fields(&mut html, record, initial, types)?;
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(html)
 }
 
 /// `form_for(action, initial, label)`: a form editing the action's input.
-pub fn action_form(path: &str, record: DefId, initial: &J, label: &str, types: &Types<'_>) -> Result<String, String> {
-    let mut html = action_form_open(path);
+pub fn action_form(path: &str, record: DefId, initial: &J, label: &str, number: Option<u32>, types: &Types<'_>) -> Result<String, String> {
+    let mut html = numbered(action_form_open(path), "POST", number);
     edit_fields(&mut html, record, initial, types)?;
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(html)
@@ -256,6 +258,18 @@ fn form_number_field(number: u32) -> String {
     format!("<input type=\"hidden\" name=\"{}\" value=\"{number}\">", corvid_types::action_input::FORM_NUMBER_FIELD)
 }
 
+/// `opened`, a form's opening, carrying its `number` when it has one and
+/// posts: the server reads it back to give a refused form its own button.
+/// A `GET` form (`target` is `GET ...`) sends its fields in the address,
+/// and a refused query is answered in JSON, so it carries none.
+fn numbered(mut opened: String, target: &str, number: Option<u32>) -> String {
+    let gets = target.split_once(' ').map_or(target, |(method, _)| method).eq_ignore_ascii_case("GET");
+    if let (Some(number), false) = (number, gets) {
+        opened.push_str(&form_number_field(number));
+    }
+    opened
+}
+
 /// [`refused_action_form`] for either target: an action's form or a
 /// route's, drawn again by the one loop that marks refused fields.
 /// `number` is the form's own, when the post named a form of the program
@@ -294,8 +308,8 @@ pub fn refused_form(
 /// [`action_form`] does; the controls come from the record's declared
 /// fields, so no value of the record is needed. A record with a refined
 /// field has no valid empty value, and still has a blank form.
-pub fn blank_form(target: &str, record: DefId, label: &str, for_action: bool, types: &Types<'_>) -> Result<String, String> {
-    let mut html = if for_action { action_form_open(target) } else { route_form_open(target)? };
+pub fn blank_form(target: &str, record: DefId, label: &str, for_action: bool, number: Option<u32>, types: &Types<'_>) -> Result<String, String> {
+    let mut html = if for_action { numbered(action_form_open(target), "POST", number) } else { numbered(route_form_open(target)?, target, number) };
     let record = types.get(&record).ok_or_else(invalid)?;
     for field in &record.fields {
         control(&mut html, &FormField::from(field), None, None, types)?;
@@ -435,7 +449,7 @@ fn control(
         // Exact text. A `Decimal` is not a `type="number"` control, which
         // may rewrite what was typed; the pattern only saves a round trip,
         // and the server reads the text with the `Decimal` parser.
-        Kind::Decimal => write!(html, "<input required {DECIMAL_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Decimal => write!(html, "<input required inputmode=\"decimal\" pattern=\"{DECIMAL_PATTERN}\"{marks} name=\"{name}\"{value}>").unwrap(),
         // An `Instant` is written with its offset, so the form never
         // guesses a time zone for the person.
         Kind::Instant => write!(html, "<input required {INSTANT_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
@@ -446,10 +460,6 @@ fn control(
     }
     Ok(())
 }
-
-/// A `Decimal` control: a numeric keypad on a phone, and digits with an
-/// optional point.
-const DECIMAL_CONTROL: &str = r#"inputmode="decimal" pattern="-?[0-9]+(\.[0-9]+)?""#;
 
 /// An `Instant` control: text, showing the form the time is written in.
 const INSTANT_CONTROL: &str = "placeholder=\"2026-01-31T09:30:00Z\"";
