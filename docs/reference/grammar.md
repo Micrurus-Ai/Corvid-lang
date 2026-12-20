@@ -134,9 +134,12 @@ json_key_attr     ::= '@' 'json' '(' 'key' ':' STRING_LITERAL ')' NEWLINE
 field_list        ::= IDENT ':' type_ref refinement? (',' IDENT ':' type_ref refinement?)*
 
 # A refinement bounds every value of the field, however it is built or
-# decoded: `between` an `Int` field's value, `len_between` a `String`'s
+# decoded: `between` an `Int` or a `Decimal` field's value, `len_between` a `String`'s
 # characters or a `List`'s items, both inclusive. It works the same on a record field
 # and a variant's payload field: `ColumnFull(limit: Int where between(1, 50))`.
+# A bound of `between` is a whole number or a decimal, read from its
+# digits exactly: `amount: Decimal where between(0.01, 100000)`. A bound
+# with a point goes on a `Decimal` only; an exponent is refused.
 # `not_blank` is text with at least one character that is not white
 # space: a length counts a space as a character, so three spaces pass
 # `len_between(1, 80)`. It stands alone or is joined to a length with
@@ -145,11 +148,12 @@ field_list        ::= IDENT ':' type_ref refinement? (',' IDENT ':' type_ref ref
 # A calc that takes the value and returns `Bool` refines a field too:
 # `sku: String where valid_sku else "Use the format SKU-123456"`. The text
 # after `else` is what a person is told when a value is refused.
-refinement        ::= 'where' 'between' '(' INT ',' INT ')'
+refinement        ::= 'where' 'between' '(' range_bound ',' range_bound ')'
                     | 'where' length ('and' 'not_blank')?
                     | 'where' 'not_blank' ('and' length)?
                     | 'where' IDENT ('else' STRING)?
 length            ::= 'len_between' '(' INT ',' INT ')'
+range_bound       ::= '-'? (INT | FLOAT)
 
 # Aliases are TRANSPARENT: `type CustomerId = String` makes
 # `CustomerId` the same type as `String` everywhere (no newtype

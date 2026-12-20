@@ -60,7 +60,7 @@ pub fn labelled_sentence(fields: &[corvid_ir::IrField], entry: &J) -> Option<Str
     if let Some(rule) = &field.refinement {
         if entry["rule"] == rule.describe() {
             let measured = match field.ty {
-                Type::Int => Measured::Number,
+                Type::Int | Type::Decimal => Measured::Number,
                 Type::List(_) => Measured::Items,
                 _ => Measured::Characters,
             };

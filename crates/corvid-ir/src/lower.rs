@@ -261,14 +261,18 @@ struct Lowerer<'a> {
 impl<'a> Lowerer<'a> {
     /// The action of this module an expression names, for `form_for` and
     /// `button_for` (B10-2b-5).
-    /// A field's or parameter's refinement as the program runs it: a calc
-    /// rule carries the definition the checker resolved its name to.
-    fn lowered_refinement(&self, refinement: &Option<corvid_ast::Refinement>) -> Option<corvid_ast::Refinement> {
+    /// A field's or parameter's refinement as the program runs it, on a
+    /// slot of type `ty`: a calc rule carries the definition the checker
+    /// resolved its name to, and a range on a `Decimal` is a range of
+    /// decimals however its bounds were written, so nothing that runs the
+    /// program meets an `Int`'s range on a `Decimal`.
+    fn lowered_refinement(&self, refinement: &Option<corvid_ast::Refinement>, ty: &Type) -> Option<corvid_ast::Refinement> {
         match refinement {
             Some(corvid_ast::Refinement::Calc(rule)) => Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule {
                 def_id: self.calc_rules.get(&rule.span).map(|id| id.0),
                 ..rule.clone()
             })),
+            Some(range) if matches!(ty.bare(), Type::Decimal) => Some(range.on_a_decimal()),
             other => other.clone(),
         }
     }
@@ -1149,10 +1153,11 @@ impl<'a> Lowerer<'a> {
             .iter()
             .map(|f| {
                 let key = corvid_ast::json_key(&f.name.name, f.json_key.as_deref(), t.json_case);
+                let ty = self.type_ref_keeping_confidence(&f.ty);
                 IrField {
                     name: f.name.name.clone(),
-                    ty: self.type_ref_keeping_confidence(&f.ty),
-                    refinement: self.lowered_refinement(&f.refinement),
+                    refinement: self.lowered_refinement(&f.refinement, &ty),
+                    ty,
                     label: f.label.clone(),
                     json_key: (key != f.name.name).then_some(key),
                     span: f.span,
@@ -1167,13 +1172,16 @@ impl<'a> Lowerer<'a> {
                 fields: v
                     .fields
                     .iter()
-                    .map(|f| IrField {
-                        name: f.name.name.clone(),
-                        ty: self.type_ref_keeping_confidence(&f.ty),
-                        refinement: self.lowered_refinement(&f.refinement),
-                        label: None,
-                        json_key: None,
-                        span: f.span,
+                    .map(|f| {
+                        let ty = self.type_ref_keeping_confidence(&f.ty);
+                        IrField {
+                            name: f.name.name.clone(),
+                            refinement: self.lowered_refinement(&f.refinement, &ty),
+                            ty,
+                            label: None,
+                            json_key: None,
+                            span: f.span,
+                        }
                     })
                     .collect(),
                 span: v.span,
@@ -1563,11 +1571,12 @@ impl<'a> Lowerer<'a> {
                     Some(Binding::Local(id)) => *id,
                     _ => LocalId(u32::MAX), // should not happen post-resolve
                 };
+                let ty = self.type_ref_to_type(&p.ty);
                 IrParam {
                     name: p.name.name.clone(),
                     local_id,
-                    ty: self.type_ref_to_type(&p.ty),
-                    refinement: self.lowered_refinement(&p.refinement),
+                    refinement: self.lowered_refinement(&p.refinement, &ty),
+                    ty,
                     span: p.span,
                 }
             })

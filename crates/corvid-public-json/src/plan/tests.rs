@@ -65,6 +65,29 @@ fn a_plan_reads_back_exactly_as_written() {
     }
 }
 
+/// A range of decimals is written with each bound's exact text, and a
+/// plan whose range does not read is an error: a built program never
+/// takes it for a field with no rule.
+#[test]
+fn a_decimal_range_reads_back_with_its_bounds_as_written() {
+    let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+    let mut amount = field("amount", Type::Decimal);
+    amount.refinement = Some(Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00") });
+    let invoice = IrType { id: DefId(7), name: "Invoice".into(), fields: vec![amount], variants: vec![], span: Span::new(0, 0) };
+    let plan = DecodePlan { root: Type::Struct(DefId(7)), types: vec![invoice], shapes: BTreeMap::new(), owning_maps: vec![] };
+    let text = plan.to_text().expect("writes");
+    assert!(text.contains(r#""decimal_between":["0.01","100000.00"]"#), "{text}");
+    let read = DecodePlan::from_text(&text).expect("reads");
+    let rule = read.types[0].fields[0].refinement.clone().expect("the rule is kept");
+    assert!(matches!(rule, Refinement::DecimalBetween { .. }));
+    assert_eq!(rule.describe(), "between(0.01, 100000.00)");
+    for broken in [r#"["0.01"]"#, r#"[0.01,100000]"#, r#"["0.01","1e5"]"#] {
+        let text = text.replace(r#"["0.01","100000.00"]"#, broken);
+        let error = DecodePlan::from_text(&text).err().unwrap_or_else(|| panic!("{broken} was read as a plan"));
+        assert!(error.contains("is not two decimals"), "{error}");
+    }
+}
+
 #[test]
 fn a_type_without_a_plan_form_is_refused_by_name() {
     let plan = DecodePlan { root: Type::Stream(Box::new(Type::Int)), types: vec![], shapes: BTreeMap::new(), owning_maps: vec![] };
