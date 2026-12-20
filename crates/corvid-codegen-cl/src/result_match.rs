@@ -32,9 +32,13 @@ fn operand_supported(expr: &IrExpr) -> bool {
         IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } if crate::grounded_operator(expr) => {
             [left, right].into_iter().all(|operand| matches!(operand.kind, IrExprKind::Local { .. } | IrExprKind::Literal(_)))
         }
+        // Text joined to grounded text releases each operand it owns before
+        // it gives the joined value, as a join of plain text does:
+        // `Ok(reply) -> "answer: " + reply` with `reply` grounded.
         IrExprKind::BinOp { op, left, right } | IrExprKind::WrappingBinOp { op, left, right }
             if (matches!(left.ty, Type::Int | Type::Float) && matches!(right.ty, Type::Int | Type::Float))
                 || (left.ty == Type::String && right.ty == Type::String)
+                || crate::requires_grounded_string_concat(*op, &left.ty, &right.ty)
                 || crate::decimal_methods::is_decimal_binary(*op, &left.ty, &right.ty)
                 || crate::time_methods::time_binary(*op, &left.ty, &right.ty).is_some()
                 || crate::currency_methods::currency_binary(*op, &left.ty, &right.ty).is_some()

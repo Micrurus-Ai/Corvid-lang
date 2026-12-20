@@ -172,6 +172,37 @@ agent main() -> Int:
     });
 }
 
+/// A `match` arm may join text to grounded text, as a statement may: the
+/// common way to say something around a cited answer is to match on the
+/// `Result` a `try` gives.
+#[test]
+fn text_joined_to_grounded_text_in_a_match_arm_matches_the_interpreter() {
+    let src = r#"
+effect retrieval:
+    data: grounded
+
+tool grounded_echo(s: String) -> Grounded<String> uses retrieval
+tool string_len(s: String) -> Int
+
+agent described(found: Result<Grounded<String>, String>) -> String:
+    return match found:
+        Ok(reply) -> "answer: " + reply + "."
+        Err(why) -> why
+
+agent main() -> Int:
+    a = described(Ok(grounded_echo("dentist")))
+    b = described(Err("none"))
+    return string_len(a) * 100 + string_len(b)
+"#;
+    assert_parity_prebuilt_tools(src, 1604, |builder| {
+        builder
+            .tool("grounded_echo", |args| async move { Ok(serde_json::json!(args[0].as_str().unwrap())) })
+            .tool("string_len", |args| async move {
+                Ok(serde_json::json!(args[0].as_str().unwrap().chars().count() as i64))
+            })
+    });
+}
+
 #[test]
 fn grounded_string_concat_native_matches_interpreter() {
     let src = r#"

@@ -34,6 +34,19 @@ agent main() -> String:
     return "answer: " + answer(ctx)
 "#;
 
+/// The proposal's own program: the fallback is a reason, and an arm says
+/// something around the cited answer.
+const MATCHED: &str = r#"
+agent asked(ctx: Grounded<String>) -> Result<Grounded<String>, String>:
+    return try Ok(answer(ctx)) else Err("the notes do not answer that")
+
+agent main() -> String:
+    ctx = grounded_echo("alpha beta gamma delta epsilon")
+    return match asked(ctx):
+        Ok(reply) -> "answer: " + reply
+        Err(why) -> why
+"#;
+
 const QUOTES_NOTHING: &str = "unrelated answer";
 const QUOTES_THE_CONTEXT: &str = "beta gamma delta epsilon";
 
@@ -108,4 +121,14 @@ fn without_a_try_both_engines_stop_and_say_why() {
     let compiled = ended.compiled.expect_err("the binary stops");
     assert!(compiled.contains(said), "{compiled}");
     assert!(!compiled.contains("panicked"), "a stop, not a crash: {compiled}");
+}
+
+#[test]
+fn a_match_on_the_result_says_the_reason_or_the_cited_answer_on_both_engines() {
+    let ended = run_both(MATCHED, QUOTES_NOTHING);
+    assert_eq!(ended.interpreted.as_deref(), Ok("the notes do not answer that"));
+    assert_eq!(ended.compiled.as_deref(), Ok("the notes do not answer that"));
+    let ended = run_both(MATCHED, QUOTES_THE_CONTEXT);
+    assert_eq!(ended.interpreted.as_deref(), Ok("answer: beta gamma delta epsilon"));
+    assert_eq!(ended.compiled.as_deref(), Ok("answer: beta gamma delta epsilon"));
 }
