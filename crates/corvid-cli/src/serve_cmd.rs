@@ -944,6 +944,11 @@ pub(crate) fn cmd_serve(
         // The address bound, so `--listen 127.0.0.1:0` reports the port the
         // operating system chose.
         let bound = listener.local_addr().unwrap_or(addr);
+        // Listen for a stop before saying the server is ready. Whoever reads
+        // the line below may stop the server at once, and a signal that
+        // arrives before its handler is registered ends the process without
+        // draining.
+        let stop = StopSignals::listen().context("listen for shutdown signal")?;
         println!("corvid serve: listening on http://{bound}");
         // The program is compiled once, at start; a reload does not pick up
         // an edit (first-hour audit, macOS stumble 13). Reloading on a source
@@ -1022,7 +1027,7 @@ pub(crate) fn cmd_serve(
         tokio::pin!(server);
         tokio::select! {
             outcome = &mut server => return outcome.context("serve"),
-            signal = shutdown_signal() => signal.context("listen for shutdown signal")?,
+            () = stop.wait() => {}
         }
         state_for_banner.live_shutdown.send_replace(true);
         let _ = shutdown.send(());
@@ -1065,26 +1070,57 @@ async fn log_request(req: axum::extract::Request, next: axum::middleware::Next) 
     response
 }
 
-/// Handle interactive interruption and the termination signal sent by service managers.
-async fn shutdown_signal() -> std::io::Result<()> {
+/// The signals that stop the server: an interactive interruption and the
+/// termination signal a service manager sends. They are registered when
+/// this is made, not when it is first waited on, so a stop sent the moment
+/// the server says it is listening is heard.
+struct StopSignals {
     #[cfg(unix)]
-    {
-        let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        tokio::select! {
-            result = tokio::signal::ctrl_c() => result,
-            _ = terminate.recv() => Ok(()),
-        }
-    }
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
     #[cfg(windows)]
-    {
-        let mut interrupt = tokio::signal::windows::ctrl_break()?;
-        tokio::select! {
-            result = tokio::signal::ctrl_c() => result,
-            _ = interrupt.recv() => Ok(()),
+    interrupt: tokio::signal::windows::CtrlC,
+    #[cfg(windows)]
+    ctrl_break: tokio::signal::windows::CtrlBreak,
+}
+
+impl StopSignals {
+    /// Register for the signals now.
+    fn listen() -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            Ok(Self { interrupt: signal(SignalKind::interrupt())?, terminate: signal(SignalKind::terminate())? })
+        }
+        #[cfg(windows)]
+        {
+            Ok(Self { interrupt: tokio::signal::windows::ctrl_c()?, ctrl_break: tokio::signal::windows::ctrl_break()? })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            Ok(Self {})
         }
     }
-    #[cfg(not(any(unix, windows)))]
-    tokio::signal::ctrl_c().await
+
+    /// Wait for the first of them.
+    async fn wait(mut self) {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+        #[cfg(windows)]
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.ctrl_break.recv() => {}
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = &mut self;
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
 }
 
 /// The approval queue `corvid serve` keeps in its data directory.
