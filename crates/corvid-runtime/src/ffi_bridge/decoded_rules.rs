@@ -53,6 +53,7 @@ pub(super) unsafe fn refused_within(
                         rule: rule.name.clone(),
                         message: rule.message.clone(),
                         found: shown(),
+                        label: None,
                     });
                     Ok(refused.len() < MOST_REFUSED)
                 }
@@ -113,7 +114,7 @@ unsafe fn refused_among(passed: &[PassedOverIn]) -> Result<AlsoRefused, String> 
                 None => return Err(not_compiled()),
                 Some(true) => {}
                 Some(false) => {
-                    let refused = RefusedByRule { path: one.path.clone(), slot: slot.clone(), rule: rule.name.clone(), message: rule.message.clone(), found };
+                    let refused = RefusedByRule { path: one.path.clone(), slot: slot.clone(), rule: rule.name.clone(), message: rule.message.clone(), found, label: None };
                     also.push(one.refused_before, refused);
                 }
             }

@@ -1065,13 +1065,14 @@ mod tests {
         let schema = input_refusal_schema();
         let entry = &schema["properties"]["refused"]["items"]["properties"];
         assert_eq!(entry["missing"], json!({"type": "boolean"}), "{schema}");
-        for text in ["path", "in", "message", "found", "rule"] {
+        for text in ["path", "in", "label", "message", "found", "rule"] {
             assert_eq!(entry[text], json!({"type": "string"}), "`{text}`: {schema}");
         }
         assert_eq!(entry["value"], json!({}), "any JSON: {schema}");
-        assert_eq!(entry.as_object().map(|keys| keys.len()), Some(7), "{schema}");
+        assert_eq!(entry.as_object().map(|keys| keys.len()), Some(8), "{schema}");
         let required = schema["properties"]["refused"]["items"]["required"].as_array().expect("required keys");
-        assert_eq!(required.len(), 6, "{schema}");
+        assert_eq!(required.len(), 7, "{schema}");
+        assert!(required.contains(&json!("label")), "`label` is always written: {schema}");
         assert!(!required.contains(&json!("value")), "`value` may be left out: {schema}");
     }
 

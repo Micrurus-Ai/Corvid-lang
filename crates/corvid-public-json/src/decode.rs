@@ -559,7 +559,10 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             for extra in object.keys().filter(|k| !ir_type.fields.iter().any(|f| f.key() == k.as_str())) {
                 let mark = path.len();
                 push_path_key(path, extra);
-                let error = JsonDecodeError::new(path, format!("no field (`{}` declares no `{extra}`)", ir_type.name), "a value");
+                // No field is declared for it, so it is named as a form
+                // would name a field of that name.
+                let error = JsonDecodeError::new(path, format!("no field (`{}` declares no `{extra}`)", ir_type.name), "a value")
+                    .in_field(&corvid_ir::readable_label::readable_label(extra));
                 path.truncate(mark);
                 if !self.every {
                     return Err(error);
@@ -596,6 +599,9 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 None => Err(JsonDecodeError::new(path, self.type_name(&field.ty), "no value (the field is missing)")),
             };
             path.truncate(mark);
+            // A refusal in this field is named as a page names the field,
+            // unless a record inside it already named a field of its own.
+            let outcome = outcome.map_err(|error| error.in_field(&field.shown_label()));
             match outcome {
                 Ok(value) => fields.push(value),
                 Err(error) if !self.every => return Err(self.discard_all(fields, error)),
@@ -682,12 +688,12 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 Ok(value) => {
                     if let Some(error) = refinement_violation_in(&variant.name, path, field, raw) {
                         self.builder.discard(value);
-                        let error = self.sent_there(error, raw, &field.ty);
+                        let error = self.sent_there(error, raw, &field.ty).in_field(&field.shown_label());
                         return Err(self.discard_all(fields, error));
                     }
                     fields.push(value);
                 }
-                Err(error) => return Err(self.discard_all(fields, error)),
+                Err(error) => return Err(self.discard_all(fields, error.in_field(&field.shown_label()))),
             }
             path.truncate(field_mark);
         }
@@ -793,7 +799,12 @@ pub(crate) const NOTHING_SENT: &str = "no value";
 /// `Secret`, live in its declaration. The decoder, which sees
 /// declarations, carries the rest ([`corvid_ir::holds_secret`]). A query's or
 /// a form's field is text or a list of texts, so it is always carried.
+///
+/// The refusal is named as a page names `field`, which is in hand here:
+/// so a field's rule refusing a query's or a form's text names the field
+/// with no word from the server that read the text.
 fn carrying_what_was_sent(refused: JsonDecodeError, field: &IrField, raw: &J) -> JsonDecodeError {
+    let refused = refused.in_field(&field.shown_label());
     let holds_more = |json: &J| json.is_object() || json.is_array();
     let may_hold_a_record = match raw {
         J::Object(_) => true,

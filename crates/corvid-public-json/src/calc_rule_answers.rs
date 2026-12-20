@@ -22,12 +22,17 @@ pub struct RefusedByRule {
     pub message: Option<String>,
     /// The value as public JSON text, a `Secret` redacted.
     pub found: String,
+    /// The field's `shown as`, when it has one: each engine holds the
+    /// field where its rule runs. `None` when it has none, and the entry's
+    /// label is then made from the field's name.
+    pub label: Option<String>,
 }
 
 impl RefusedByRule {
     /// This refusal as one refused value of an input that was `sent` so.
     pub fn refused(&self, sent: Sent) -> Refused {
         Refused::by_own_rule(sent, self.path.clone(), self.slot.clone(), self.rule.clone(), self.message.as_deref(), self.found.clone())
+            .shown_as(self.label.as_deref())
     }
 }
 
@@ -116,6 +121,7 @@ mod tests {
             rule: "valid_sku".into(),
             message: message.map(Into::into),
             found: "\"ab\"".into(),
+            label: None,
         }
     }
 
@@ -130,7 +136,7 @@ mod tests {
                 "field": "Line.sku",
                 "rule": "valid_sku",
                 "message": "a SKU is three letters",
-                "refused": [{ "path": "lines[1].sku", "in": "body", "message": "a SKU is three letters", "found": "\"ab\"", "rule": "valid_sku", "missing": false, "value": "ab" }],
+                "refused": [{ "path": "lines[1].sku", "in": "body", "label": "Sku", "message": "a SKU is three letters", "found": "\"ab\"", "rule": "valid_sku", "missing": false, "value": "ab" }],
             })
         );
     }

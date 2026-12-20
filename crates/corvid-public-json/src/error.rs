@@ -35,6 +35,13 @@ pub struct JsonDecodeError {
     /// decoder sets it where it refuses a value; a refusal's entry writes
     /// it as `value`.
     pub value: Option<J>,
+    /// What a page calls the field this refusal is about: its `shown as`,
+    /// or the label made from its name ([`corvid_ir::IrField::shown_label`]).
+    /// The decoder sets it where it refuses a record's field, which is
+    /// where it holds the field; for a value nested in a list, it is the
+    /// label of the field the list is. `None` where no field is in hand,
+    /// and a refusal's entry then makes the label from the path.
+    pub label: Option<String>,
 }
 
 /// The most refusals one decode reports. Past it the decode stops reading
@@ -44,7 +51,17 @@ pub const MOST_REFUSED: usize = 50;
 
 impl JsonDecodeError {
     pub fn new(path: &str, expected: impl Into<String>, found: impl Into<String>) -> Self {
-        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false, value: None }
+        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false, value: None, label: None }
+    }
+
+    /// This refusal and every refusal it carries, each named `label`, what
+    /// a page calls the field they are in, unless one already has a name:
+    /// a record deeper in names its own fields first.
+    pub fn in_field(mut self, label: &str) -> Self {
+        for refusal in std::iter::once(&mut self.label).chain(self.also.iter_mut().map(|also| &mut also.label)) {
+            refusal.get_or_insert_with(|| label.to_string());
+        }
+        self
     }
 
     /// This refusal, of `value`, the JSON that was sent there. Only for a

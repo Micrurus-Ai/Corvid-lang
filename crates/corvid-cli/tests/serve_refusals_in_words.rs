@@ -44,8 +44,12 @@ impl Drop for Served {
 }
 
 fn serve() -> Served {
+    serve_program(DESK)
+}
+
+fn serve_program(source: &str) -> Served {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("main.cor"), DESK).unwrap();
+    std::fs::write(dir.path().join("main.cor"), source).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
     command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir.path());
     let (child, port) = serve_support::serve_on_its_own_port(&mut command);
@@ -115,4 +119,60 @@ fn a_refused_value_is_described_in_words() {
     let (_, _, refused) =
         serve_support::request(app.port, "POST", "/tickets.json", &json!({"customer": "Ada", "priority": 9}).to_string(), &[]).expect("the server answers");
     assert_eq!((refused["refused"][0]["path"].as_str(), &refused["refused"][0]["value"]), (Some("priority"), &json!(9)), "{refused}");
+    // A field with no `shown as` is named as a form names it, from its name.
+    assert_eq!(refused["refused"][0]["label"], "Priority", "{refused}");
+}
+
+const RSVP: &str = r#"calc is_saturday(day: String) -> Bool:
+    return day == "2027-03-13"
+
+type Rsvp:
+    seats: Int shown as "How many seats" where between(1, 6)
+    day: String shown as "Which Saturday" where is_saturday else "Write the date as 2027-03-13."
+    due_date: String
+
+traces: none
+
+server rsvp:
+    route POST "/rsvp" form Rsvp -> html:
+        return body.due_date
+
+    route POST "/rsvp.json" body Rsvp -> json String:
+        return body.due_date
+
+    route GET "/rsvp" query Rsvp -> json String:
+        return query.due_date
+"#;
+
+/// Every entry names its field as the form does, in `label`: the field's
+/// `shown as`, or the label made from its name. It is the same for a form,
+/// a query and a JSON body, for a value of the wrong kind, a value a
+/// built-in rule refuses, a value a rule of the program's own refuses, and
+/// a field that was not sent.
+#[test]
+fn a_refused_entry_names_its_field_as_the_form_does() {
+    let app = serve_program(RSVP);
+    let labels = |refused: &serde_json::Value| -> Vec<(String, String)> {
+        let entries = refused["refused"].as_array().unwrap_or_else(|| panic!("a refused list: {refused}"));
+        entries.iter().map(|entry| (entry["path"].as_str().unwrap().to_string(), entry["label"].as_str().unwrap_or("no label").to_string())).collect()
+    };
+    let named = |path: &str, label: &str| (path.to_string(), label.to_string());
+    let form = |body: &str| serve_support::request_as(app.port, "POST", "/rsvp", "application/x-www-form-urlencoded", body, &[]).expect("the server answers").2;
+    let query = |text: &str| serve_support::request(app.port, "GET", &format!("/rsvp?{text}"), "", &[]).expect("the server answers").2;
+    let body = |sent: serde_json::Value| serve_support::request(app.port, "POST", "/rsvp.json", &sent.to_string(), &[]).expect("the server answers").2;
+
+    // A form: a built-in rule, a value of the wrong kind with a field not
+    // sent, and a rule of the program's own.
+    assert_eq!(labels(&form("seats=9&day=2027-03-13&due_date=x")), [named("seats", "How many seats")]);
+    assert_eq!(labels(&form("seats=two&day=2027-03-13")), [named("seats", "How many seats"), named("due_date", "Due date")]);
+    assert_eq!(labels(&form("seats=2&day=tomorrow&due_date=x")), [named("day", "Which Saturday")]);
+    // A query says the same.
+    assert_eq!(labels(&query("seats=9&day=2027-03-13&due_date=x")), [named("seats", "How many seats")]);
+    assert_eq!(labels(&query("seats=2&day=tomorrow&due_date=x")), [named("day", "Which Saturday")]);
+    // A JSON body: the decoder's refusals and the rule's, in one list.
+    let mixed = labels(&body(json!({"seats": 9, "day": "tomorrow", "due_date": 3})));
+    for expected in [named("seats", "How many seats"), named("day", "Which Saturday"), named("due_date", "Due date")] {
+        assert!(mixed.contains(&expected), "{expected:?} is not among {mixed:?}");
+    }
+    assert_eq!(labels(&body(json!({"seats": 2, "day": "tomorrow", "due_date": "x"}))), [named("day", "Which Saturday")]);
 }

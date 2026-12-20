@@ -864,7 +864,7 @@ pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>
 /// rule that refused it or else the type it holds.
 pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, sentence: &str, rule: &str) -> Refused {
     let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
-    Refused::text_as_said(sent, field, sentence, raw, rule)
+    Refused::text_as_said(sent, field, sentence, raw, rule, None)
 }
 
 /// One value read from the form-encoded `given` texts under `field`'s
@@ -945,7 +945,7 @@ pub(super) unsafe fn text_record(
             // The one text sent, or none for a list, which the rule
             // measures as a whole.
             let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
-            refused.push(Refused::text_by_rule(sent, &field.name, raw, &error));
+            refused.push(Refused::text_by_rule(sent, &field.name, raw, &error, None));
             corvid_public_json::note_refused_so_far(refused.len());
             continue;
         }

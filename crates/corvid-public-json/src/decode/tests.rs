@@ -291,13 +291,13 @@ fn every_refused_field_is_reported_and_nothing_built_is_kept() {
         serde_json::Value::Array(entries.iter().map(|refused| refused.entry()).collect())
     };
     let refused = refused_list(&error);
-    assert_eq!(refused[1], json!({ "path": "sku", "in": "body", "message": "must be String", "found": "a number", "rule": "String", "missing": false, "value": 7 }));
+    assert_eq!(refused[1], json!({ "path": "sku", "in": "body", "label": "Sku", "message": "must be String", "found": "a number", "rule": "String", "missing": false, "value": 7 }));
     assert_eq!(refused[2]["rule"], "between(1, 99)", "{refused}");
     assert_eq!(refused[2]["found"], "500", "{refused}");
 
     // A field that is missing is required, and found as nothing.
     let (missing, _) = run_every(json!({ "sku": "A-1" }), &LINE);
-    assert_eq!(refused_list(&missing.unwrap_err())[0], json!({ "path": "quantity", "in": "body", "message": "is required", "found": "nothing", "rule": "Int", "missing": true }));
+    assert_eq!(refused_list(&missing.unwrap_err())[0], json!({ "path": "quantity", "in": "body", "label": "Quantity", "message": "is required", "found": "nothing", "rule": "Int", "missing": true }));
 }
 
 /// Refusals inside a nested record join the outer record's, by path, and
@@ -440,4 +440,69 @@ fn a_refusal_carries_what_was_sent_but_never_a_secret() {
     // The whole value, which can hold a `Secret`, is not carried.
     assert_eq!(refused(json!("hunter2")), [nothing("")]);
     assert!(corvid_ir::holds_secret(&sign_up, &by_id) && !corvid_ir::holds_secret(&Type::List(Box::new(Type::Int)), &by_id));
+}
+
+/// A refusal is named as a page names the field it is in: the field's
+/// `shown as`, or else the label made from its name. A record names its
+/// own fields; an item of a list, and a record sent as the wrong kind of
+/// thing, have the label of the field that holds them. A key the type
+/// does not declare is named from the key. The whole value has no field,
+/// and no label.
+#[test]
+fn a_refusal_is_named_as_a_page_names_its_field() {
+    let span = Span::new(0, 0);
+    let shown = |name: &str, ty: Type, label: &str| IrField { label: Some(label.into()), ..field(name, ty) };
+    let mut seats = shown("seats", Type::Int, "How many seats");
+    seats.refinement = Some(Refinement::Between { min: 1, max: 6 });
+    let types = vec![
+        IrType { id: DefId(40), name: "Guest".into(), fields: vec![shown("name", Type::String, "Your name"), field("unit_price", Type::Int)], variants: vec![], span },
+        IrType {
+            id: DefId(41),
+            name: "Booking".into(),
+            fields: vec![
+                field("host", Type::Struct(DefId(40))),
+                seats,
+                shown("days", Type::List(Box::new(Type::Int)), "Which days"),
+                field("guests", Type::List(Box::new(Type::Struct(DefId(40))))),
+                field("due_date", Type::String),
+            ],
+            variants: vec![],
+            span,
+        },
+    ];
+    let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
+    let booking = Type::Struct(DefId(41));
+    let labels = |json: J| {
+        let mut builder = Counting::default();
+        let error = decode_every_refusal(&json, &booking, &by_id, UnknownFields::Reject, &mut builder).expect_err("a refused value");
+        error.refusals().map(|one| (one.path.clone(), one.label.clone().unwrap_or_default())).collect::<Vec<_>>()
+    };
+    let named = |path: &str, label: &str| (path.to_string(), label.to_string());
+    assert_eq!(
+        labels(json!({
+            "stray_key": 1,
+            "host": {"name": 7, "unit_price": "x"},
+            "seats": 0,
+            "days": [1, "two"],
+            "guests": [{"name": "Ada", "unit_price": 3}, "nobody"],
+        })),
+        [
+            named("stray_key", "Stray key"),
+            // A record names its own fields: a `shown as`, and a name.
+            named("host.name", "Your name"),
+            named("host.unit_price", "Unit price"),
+            // A rule's refusal, by the field's `shown as`.
+            named("seats", "How many seats"),
+            // An item of a list has the list's label.
+            named("days[1]", "Which days"),
+            named("guests[1]", "Guests"),
+            // A field that was not sent.
+            named("due_date", "Due date"),
+        ]
+    );
+    assert_eq!(labels(json!("not a booking")), [named("", "")]);
+    // One refusal, the decode that stops at the first, is named too.
+    let mut builder = Counting::default();
+    let first = decode(&json!({"host": {"name": "Ada", "unit_price": 1}, "seats": "six"}), &booking, &by_id, UnknownFields::Reject, &mut builder).unwrap_err();
+    assert_eq!((first.path.as_str(), first.label.as_deref()), ("seats", Some("How many seats")));
 }
