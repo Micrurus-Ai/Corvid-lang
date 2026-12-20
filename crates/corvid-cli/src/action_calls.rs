@@ -298,7 +298,8 @@ fn text_input(
     for (name, ty) in &endpoint.params {
         match urlencoded_value(given, name, ty, types_by_id, source) {
             Ok(value) => values.push(value),
-            Err(sentence) => refusals.add(crate::request_text::field_refused(given, sent, name, ty, &sentence, None)),
+            // A parameter has no `shown as`: its label is made from its name.
+            Err(sentence) => refusals.add(crate::request_text::field_refused(given, sent, name, ty, &sentence, None, None)),
         }
     }
     match refusals.into_refusal(sent) {

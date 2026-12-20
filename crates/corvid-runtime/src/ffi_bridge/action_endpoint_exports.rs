@@ -370,7 +370,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             // one is answered together when the call begins.
             if let Err(sentence) = field_json(&field, given, "form") {
                 let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
-                REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, &sentence, &type_name));
+                REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, &sentence, &type_name, None));
                 return 0;
             }
             leaving_rules(|| unsafe { text_value(&field, given, "form", "invalid_form", plan, plan_len, typeinfos) })

@@ -107,6 +107,9 @@ pub struct RuleRefusal {
     pub path: String,
     /// The refusal, as `RuleRefused`.
     pub error: InterpError,
+    /// The `shown as` of the field whose rule refused the value, when it
+    /// has one: what a page calls the field, for the refusal's entry.
+    pub label: Option<String>,
 }
 
 impl RuleRefusal {
@@ -120,6 +123,7 @@ impl RuleRefusal {
             rule: rule.clone(),
             message: message.clone(),
             found: value.clone(),
+            label: self.label.clone(),
         })
     }
 }
@@ -203,7 +207,7 @@ fn hold_passed_over(ir: &corvid_ir::IrFile, runtime: &corvid_runtime::Runtime, p
                 })
                 .map_err(|error| could_not_check(format!("`{}` did not read again as its type: {}", one.path, error.message())))?;
                 let mut refused = Vec::new();
-                hold_one(interp.hold_field(&one.owner, &one.field, &value, Span::new(0, 0)).await, &one.path, &mut refused)?;
+                hold_one(interp.hold_field(&one.owner, &one.field, &value, Span::new(0, 0)).await, &one.field, &one.path, &mut refused)?;
                 // `hold_one` keeps a rule's refusal only, so each is one.
                 for refusal in refused.iter().filter_map(RuleRefusal::refused_by_rule) {
                     also.push(one.refused_before, refusal);
@@ -241,7 +245,7 @@ impl<'ir> Interpreter<'ir> {
                         push_path_key(path, field.key());
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
                             let held = self.hold_field(&declared.name, field, &inner, span).await;
-                            hold_one(held, path, refused)?;
+                            hold_one(held, field, path, refused)?;
                         }
                         self.hold_rules_within(&inner, path, refused).await?;
                         path.truncate(mark);
@@ -259,7 +263,7 @@ impl<'ir> Interpreter<'ir> {
                         path.push_str(&format!("[{position}]"));
                         if field.refinement.as_ref().is_some_and(|r| r.calc().is_some()) {
                             let held = self.hold_field(&shape.name, field, &inner, span).await;
-                            hold_one(held, path, refused)?;
+                            hold_one(held, field, path, refused)?;
                         }
                         self.hold_rules_within(&inner, path, refused).await?;
                         path.truncate(fields_mark);
@@ -311,13 +315,13 @@ impl<'ir> Interpreter<'ir> {
     }
 }
 
-/// Keep a rule's refusal of the value at `path`; any other failure (a
-/// rule that could not run) ends the check.
-fn hold_one(held: Result<(), InterpError>, path: &str, refused: &mut Vec<RuleRefusal>) -> Result<(), InterpError> {
+/// Keep a rule's refusal of the value at `path`, the value of `field`;
+/// any other failure (a rule that could not run) ends the check.
+fn hold_one(held: Result<(), InterpError>, field: &IrField, path: &str, refused: &mut Vec<RuleRefusal>) -> Result<(), InterpError> {
     match held {
         Ok(()) => Ok(()),
         Err(error) if matches!(error.kind, InterpErrorKind::RuleRefused { .. }) => {
-            refused.push(RuleRefusal { path: path.to_string(), error });
+            refused.push(RuleRefusal { path: path.to_string(), error, label: field.label.clone() });
             Ok(())
         }
         Err(error) => Err(error),

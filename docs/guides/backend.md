@@ -191,8 +191,8 @@ names every refused value, each in one shape, whichever rule refused it:
   "found": "a string",
   "detail": "at `lines[0].quantity`: expected Int, found a string",
   "refused": [
-    { "path": "lines[0].quantity", "in": "body", "message": "must be Int", "found": "a string", "rule": "Int", "missing": false, "value": "two" },
-    { "path": "lines[0].sku", "in": "body", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)", "missing": false, "value": "" }
+    { "path": "lines[0].quantity", "in": "body", "label": "Quantity", "message": "must be Int", "found": "a string", "rule": "Int", "missing": false, "value": "two" },
+    { "path": "lines[0].sku", "in": "body", "label": "Sku", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)", "missing": false, "value": "" }
   ]
 }
 ```
@@ -201,6 +201,7 @@ names every refused value, each in one shape, whichever rule refused it:
 | --- | --- |
 | `path` | Where the value sits in what was sent: `minutes`, `lines[0].quantity`. A form's field is its name. |
 | `in` | Which part of the request the value was sent in: `query` or `body`. A form is a body, and so is an action's input. A route can read a query and a body at once, and this says which one a `path` is in. A value in the route's own path is refused without a list today (`invalid_path_param`); when it has one, its entry will say `path`. |
+| `label` | What a page calls the field: its `shown as`, or else the label a form draws from its name (`due_date` is `Due date`). For a value inside a list or a record, the label of the field at the end of the path: `lines[0].quantity` is `Quantity`, and an item of a list, `days[1]`, has the list's label. Empty when the whole body or query is refused, which names no field. A page of your own can show it beside `message`. |
 | `message` | What to tell a person, without the field's name: your own words where the rule has `else "..."`. |
 | `found` | What was sent there. |
 | `rule` | What refused it, as the source writes it: `between(1, 120)`, `web_address`, or the expected type. |

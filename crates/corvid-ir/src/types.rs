@@ -441,6 +441,13 @@ impl IrField {
     pub fn key(&self) -> &str {
         self.json_key.as_deref().unwrap_or(&self.name)
     }
+
+    /// What a page calls this field: its `shown as`, or else the label a
+    /// form draws from its name (`seats` is "Seats"). A refusal's entry
+    /// says it as `label`.
+    pub fn shown_label(&self) -> String {
+        self.label.clone().unwrap_or_else(|| crate::readable_label::readable_label(&self.name))
+    }
 }
 
 /// A tool declaration (no body — externally implemented).

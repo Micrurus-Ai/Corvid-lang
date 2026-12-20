@@ -59,11 +59,11 @@ impl Refusals {
 }
 
 /// The refusal for field `name` of type `ty` read from `given`, which
-/// `sentence` says.
-pub(crate) fn field_refused(given: &HashMap<String, Vec<String>>, sent: Sent, name: &str, ty: &Type, sentence: &str, rule: Option<&str>) -> Refused {
+/// `sentence` says. `label` is the field's `shown as`, when it has one.
+pub(crate) fn field_refused(given: &HashMap<String, Vec<String>>, sent: Sent, name: &str, ty: &Type, sentence: &str, rule: Option<&str>, label: Option<&str>) -> Refused {
     let raw = given.get(name).and_then(|texts| texts.first()).map(String::as_str);
     let rule = rule.map(str::to_string).unwrap_or_else(|| ty.display_name());
-    Refused::text_as_said(sent, name, sentence, raw, &rule)
+    Refused::text_as_said(sent, name, sentence, raw, &rule, label)
 }
 
 /// The declared record `ty` from text values already collected by name,
@@ -94,7 +94,7 @@ pub(crate) fn record_from_values(
         let value = match urlencoded_value(given, &field.name, &field.ty, types_by_id, source) {
             Ok(value) => value,
             Err(sentence) => {
-                refusals.add(field_refused(given, sent, &field.name, &field.ty, &sentence, None));
+                refusals.add(field_refused(given, sent, &field.name, &field.ty, &sentence, None, field.label.as_deref()));
                 continue;
             }
         };
@@ -108,7 +108,7 @@ pub(crate) fn record_from_values(
                 Value::List(_) => None,
                 _ => given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str),
             };
-            refusals.add(Refused::text_by_rule(sent, &field.name, raw, &error));
+            refusals.add(Refused::text_by_rule(sent, &field.name, raw, &error, field.label.as_deref()));
             continue;
         }
         fields.push((field.name.clone(), value));

@@ -861,10 +861,12 @@ pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>
 /// The refusal of `field` of request text `sent`, which `sentence` says, as
 /// `corvid serve` writes it: the first text sent under its name (a list
 /// refused as a whole too, whose sentence says what was measured), and the
-/// rule that refused it or else the type it holds.
-pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, sentence: &str, rule: &str) -> Refused {
+/// rule that refused it or else the type it holds. `shown_as` is the
+/// field's `shown as`, which its entry's label says; `None` names it from
+/// its name.
+pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, sentence: &str, rule: &str, shown_as: Option<&str>) -> Refused {
     let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
-    Refused::text_as_said(sent, field, sentence, raw, rule)
+    Refused::text_as_said(sent, field, sentence, raw, rule, shown_as)
 }
 
 /// One value read from the form-encoded `given` texts under `field`'s
@@ -931,7 +933,7 @@ pub(super) unsafe fn text_record(
         let value = match field_json(field, given, source) {
             Ok(value) => value,
             Err(sentence) => {
-                refused.push(text_refused(&field.name, given, sent, &sentence, &type_name));
+                refused.push(text_refused(&field.name, given, sent, &sentence, &type_name, declared.and_then(|declared| declared.label.as_deref())));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());
                 continue;
@@ -945,7 +947,7 @@ pub(super) unsafe fn text_record(
             // The one text sent, or none for a list, which the rule
             // measures as a whole.
             let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
-            refused.push(Refused::text_by_rule(sent, &field.name, raw, &error));
+            refused.push(Refused::text_by_rule(sent, &field.name, raw, &error, declared.and_then(|declared| declared.label.as_deref())));
             corvid_public_json::note_refused_so_far(refused.len());
             continue;
         }

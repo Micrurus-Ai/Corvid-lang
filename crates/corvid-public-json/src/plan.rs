@@ -72,17 +72,6 @@ impl DecodePlan {
     }
 }
 
-/// Whether a value of `root` is a `Secret` or can hold one anywhere inside
-/// it: in its type arguments, or in a field of a record or variant it
-/// reaches. What decides whether a refused value may be shown back to
-/// the caller that sent it: one that can hold a `Secret` never is.
-pub fn holds_secret(root: &Type, types_by_id: &HashMap<DefId, &IrType>) -> bool {
-    root.mentions_secret()
-        || reachable_types(root, types_by_id)
-            .iter()
-            .any(|decl| decl.fields.iter().chain(decl.variants.iter().flat_map(|variant| &variant.fields)).any(|field| field.ty.mentions_secret()))
-}
-
 /// The declarations `root` reaches, in first-reached order.
 pub fn reachable_types<'a>(root: &Type, types_by_id: &HashMap<DefId, &'a IrType>) -> Vec<&'a IrType> {
     let mut seen = HashSet::new();
