@@ -25,7 +25,8 @@ What it does not cover:
 - Pages behind a route with a parameter (`/tickets/{id}`): the walk does
   not know which values exist. Only those a page links to are visited.
 - Pages reached only after a form is posted, such as a refused form or a
-  confirmation.
+  confirmation. A refused form is checked in a browser by
+  `scripts/verify_refused_form_in_a_browser.py`.
 - Whether a change made without a reload is announced: axe reads the page
   as it stands.
 - Built servers (`corvid build --target server`): it serves with

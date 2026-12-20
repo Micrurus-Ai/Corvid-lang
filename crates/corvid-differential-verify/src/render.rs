@@ -115,6 +115,7 @@ fn render_decl(decl: &Decl, indent: usize, out: &mut String) {
             out.push_str("eval ");
             out.push_str(&eval.name.name);
             out.push_str(":\n");
+            render_check_approvals(eval.approvals, indent + 1, out);
             render_block(&eval.body, indent + 1, out);
             if !eval.assertions.is_empty() {
                 out.push('\n');
@@ -136,6 +137,8 @@ fn render_decl(decl: &Decl, indent: usize, out: &mut String) {
                 out.push_str(&format!("{path:?}"));
             }
             out.push_str(":\n");
+            render_check_approvals(test.approvals, indent + 1, out);
+            render_test_caller(test.caller.as_ref(), indent + 1, out);
             render_block(&test.body, indent + 1, out);
             if !test.assertions.is_empty() {
                 out.push('\n');
@@ -767,6 +770,47 @@ fn render_replay_tool_arg(arg: &corvid_ast::ToolArgPattern) -> String {
     }
 }
 
+/// A test's or an eval's `approvals:` line, as written.
+fn render_check_approvals(approvals: Option<corvid_ast::CheckApprovals>, indent: usize, out: &mut String) {
+    let Some(approvals) = approvals else { return };
+    push_indent(indent, out);
+    out.push_str(match approvals {
+        corvid_ast::CheckApprovals::ApproveAll => "approvals: approve all\n",
+        corvid_ast::CheckApprovals::DenyAll => "approvals: deny all\n",
+    });
+}
+
+/// A test's `caller:` line, as written.
+fn render_test_caller(caller: Option<&corvid_ast::TestCaller>, indent: usize, out: &mut String) {
+    let Some(caller) = caller else { return };
+    push_indent(indent, out);
+    let person = match &caller.who {
+        corvid_ast::TestCallerWho::SignedOut => {
+            out.push_str("caller: signed_out\n");
+            return;
+        }
+        corvid_ast::TestCallerWho::Person(person) => person,
+    };
+    out.push_str("caller:\n");
+    let list = |items: Vec<&str>| format!("[{}]", items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", "));
+    let mut fields = vec![
+        format!("id: {:?}", person.id),
+        format!("display_name: {:?}", person.display_name),
+        format!("permissions: {}", list(person.permissions.iter().map(String::as_str).collect())),
+    ];
+    if !person.roles.is_empty() {
+        fields.push(format!("roles: {}", list(person.roles.iter().map(|role| role.name.as_str()).collect())));
+    }
+    if let Some(tenant) = &person.tenant {
+        fields.push(format!("tenant: {tenant:?}"));
+    }
+    for field in fields {
+        push_indent(indent + 1, out);
+        out.push_str(&field);
+        out.push('\n');
+    }
+}
+
 fn render_eval_assert(assertion: &EvalAssert) -> String {
     match assertion {
         // Never synthesized by rewrite passes (46h).
@@ -791,6 +835,7 @@ fn render_eval_assert(assertion: &EvalAssert) -> String {
         EvalAssert::Called { tool, .. } => format!("assert called {}", tool.name),
         EvalAssert::Approved { label, .. } => format!("assert approved {}", label.name),
         EvalAssert::StopsAt { call, label, .. } => format!("assert {} stops at {}", render_expr(call), label.name),
+        EvalAssert::Refused { call, because, .. } => format!("assert refused {} because {}", render_expr(call), because.word()),
         EvalAssert::Cost { op, bound, .. } => {
             format!(
                 "assert cost {} ${}",

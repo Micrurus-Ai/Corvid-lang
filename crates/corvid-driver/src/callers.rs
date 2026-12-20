@@ -217,7 +217,8 @@ fn assertion_exprs(assertions: &[corvid_ast::EvalAssert]) -> Vec<&Expr> {
             EvalAssert::Value { expr, .. }
             | EvalAssert::Snapshot { expr, .. }
             | EvalAssert::Judged { expr, .. }
-            | EvalAssert::StopsAt { call: expr, .. } => exprs.push(expr),
+            | EvalAssert::StopsAt { call: expr, .. }
+            | EvalAssert::Refused { call: expr, .. } => exprs.push(expr),
             EvalAssert::Similar { expr, expected, .. } => {
                 exprs.push(expr);
                 exprs.push(expected);

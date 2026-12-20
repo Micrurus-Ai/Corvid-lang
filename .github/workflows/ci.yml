@@ -748,6 +748,14 @@ jobs:
       - name: The board in a browser
         run: python3 scripts/verify_project_board.py --cli target/debug/corvid --channel chromium
 
+      # A refused form, in a real browser: the form comes back holding what
+      # was typed, focus starts on the first refused field, each refused
+      # field is described by its sentence in the accessibility tree, and
+      # Tab moves to the next. The server's own tests read the page's HTML;
+      # this is what a keyboard and a screen reader are given.
+      - name: A refused form in a browser
+        run: python3 scripts/verify_refused_form_in_a_browser.py --cli target/debug/corvid --channel chromium
+
       # The reading list's server answers, as the release build checks them
       # on the packaged tool. That check ran only in the nightly release
       # build, on Windows, so a change that broke it (a form gained its

@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod approver_engine;
+pub mod caller_value;
 pub mod conv;
 pub mod cycle_collector;
 /// Effect-aware `parallel` profiles. The walk is `corvid_ir::parallel_profile`,
@@ -38,6 +39,7 @@ pub mod step;
 pub mod upload;
 pub mod value;
 
+pub use caller_value::caller_value;
 pub use conv::{json_to_value, value_to_json, ConvError};
 pub use printed_result::printed_result;
 pub use public_json::{
@@ -46,7 +48,7 @@ pub use public_json::{
 };
 pub use cycle_collector::collect_cycles;
 pub use env::Env;
-pub use errors::{InterpError, InterpErrorKind};
+pub use errors::{InterpError, InterpErrorKind, TestCallerRefusal};
 pub use interp::{
     bind_and_run_agent, build_struct, run_agent, run_agent_reading_written_rows, run_agent_stepping,
     run_agent_with_env, undo_changes, rekey_table, table_presence, TablePresence, RekeyOutcome, UndoOutcome, WrittenKeys, evaluate_constant, decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded, hold_decoded_every, AlsoRefused, RuleRefusal, RulesRefused, Undecoded,

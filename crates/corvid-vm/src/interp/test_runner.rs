@@ -65,7 +65,7 @@ async fn run_test_decl(
     let fixture = fixture.as_ref();
     // Metadata-only assertions also work with older, inspection-only traces.
     let executes_code = !test.body.stmts.is_empty() || test.assertions.iter().any(|assertion|
-        matches!(assertion, IrEvalAssert::Value { .. } | IrEvalAssert::Snapshot { .. } | IrEvalAssert::StopsAt { .. }
+        matches!(assertion, IrEvalAssert::Value { .. } | IrEvalAssert::Snapshot { .. } | IrEvalAssert::StopsAt { .. } | IrEvalAssert::Refused { .. }
             | IrEvalAssert::Similar { .. } | IrEvalAssert::Judged { .. }));
     let replay = fixture.filter(|_| executes_code).map(fixture_runtime).transpose()
         .map_err(|message| InterpError::new(InterpErrorKind::Other(message), test.span))?;
@@ -84,6 +84,8 @@ async fn run_test_decl(
     // under `corvid test` the application's is never opened.
     runtime.start_a_test_with_empty_databases();
     let mut interp = Interpreter::new(ir, runtime).with_mocks();
+    // The test's own calls to actions are made as its `caller:` line says.
+    interp.test_caller = test.caller.as_ref();
     run_test_setup(&mut interp, test).await?;
 
     let mut assertions = Vec::with_capacity(test.assertions.len());
@@ -176,6 +178,9 @@ async fn eval_test_assertion<'ir>(
         IrEvalAssert::StopsAt { call, label, .. } => {
             eval_stops_at_assertion(interp, call, label, assertion_label(assertion)).await
         }
+        IrEvalAssert::Refused { call, because, .. } => {
+            eval_refused_assertion(interp, call, *because, assertion_label(assertion)).await
+        }
         IrEvalAssert::Called { .. }
         | IrEvalAssert::Approved { .. }
         | IrEvalAssert::Cost { .. }
@@ -209,6 +214,46 @@ async fn eval_stops_at_assertion<'ir>(
             Some(at) if at == wanted => (TestAssertionStatus::Passed, None),
             Some(at) => failed(format!("the call stopped at the approval `{at}`, not at `{wanted}`")),
             None => failed(format!("the call did not stop at `{wanted}`: {}", in_a_report(&error))),
+        },
+    };
+    TestAssertionExecution { label, status, message, measured: None }
+}
+
+/// `assert refused <call> because <reason>`: passes when the test's
+/// caller was refused the call for that reason, before the action ran. It
+/// fails, saying what happened, when the call was admitted and returned,
+/// was refused for the other reason, or stopped for anything else: an
+/// approval, an `Err` it returned, a crash.
+async fn eval_refused_assertion<'ir>(
+    interp: &mut Interpreter<'ir>,
+    call: &'ir IrExpr,
+    wanted: corvid_ast::RefusalReason,
+    label: String,
+) -> TestAssertionExecution {
+    use crate::errors::TestCallerRefusal;
+    use corvid_ast::RefusalReason;
+    let failed = |message: String| (TestAssertionStatus::Failed, Some(message));
+    let wanted_word = wanted.word();
+    let (status, message) = match interp.eval_expr(call).await {
+        Ok(flow) => match flow.into_value() {
+            Ok(value) => failed(format!(
+                "the call was not refused ({wanted_word}): it was let through and returned {}",
+                crate::repl_display::render_value(&value)
+            )),
+            Err(value) => failed(format!(
+                "the call was not refused ({wanted_word}): it was let through and returned the error {}",
+                crate::repl_display::render_value(&value)
+            )),
+        },
+        Err(error) => match (&error.kind, wanted) {
+            (InterpErrorKind::RefusedForTestCaller { refusal: TestCallerRefusal::SignedOut, .. }, RefusalReason::SignedOut)
+            | (InterpErrorKind::RefusedForTestCaller { refusal: TestCallerRefusal::Lacks { .. }, .. }, RefusalReason::Forbidden) => {
+                (TestAssertionStatus::Passed, None)
+            }
+            (InterpErrorKind::RefusedForTestCaller { .. }, _) => {
+                failed(format!("the call was refused, but not because {wanted_word}: {}", in_a_report(&error)))
+            }
+            _ => failed(format!("the call was not refused ({wanted_word}): {}", in_a_report(&error))),
         },
     };
     TestAssertionExecution { label, status, message, measured: None }
@@ -530,6 +575,7 @@ async fn eval_statistical_value_assertion<'ir>(
             },
         };
         let mut fresh = Interpreter::new(ir, replay.as_ref().unwrap_or(runtime)).with_mocks();
+        fresh.test_caller = test.caller.as_ref();
         if let Err(error) = run_test_setup(&mut fresh, test).await {
             return TestAssertionExecution {
                 label: assertion_label(assertion),
@@ -667,6 +713,7 @@ fn assertion_label(assertion: &IrEvalAssert) -> String {
         IrEvalAssert::Called { name, .. } => format!("assert called {name}"),
         IrEvalAssert::Approved { label, .. } => format!("assert approved {label}"),
         IrEvalAssert::StopsAt { label, .. } => format!("assert <call> stops at {label}"),
+        IrEvalAssert::Refused { because, .. } => format!("assert refused <call> because {}", because.word()),
         IrEvalAssert::Cost { bound, .. } => format!("assert cost < {bound}"),
         IrEvalAssert::Ordering {
             before_name,

@@ -841,9 +841,43 @@ pub struct IrTest {
     pub trace_fixture: Option<String>,
     /// What the test answers at an `approve`, when its source says.
     pub approvals: Option<corvid_ast::CheckApprovals>,
+    /// Who calls the actions the test calls directly, when its source
+    /// says (its `caller:` line).
+    pub caller: Option<IrTestCaller>,
     pub body: IrBlock,
     pub assertions: Vec<IrEvalAssert>,
     pub span: Span,
+}
+
+/// A test's `caller:` line, with all a run needs to decide each of the
+/// test's direct calls to an action as a server decides a request
+/// (docs/proposals/a-test-calls-as-a-person.md).
+#[derive(Debug, Clone)]
+pub struct IrTestCaller {
+    pub who: IrTestCallerWho,
+    /// Each role the program's `identity` block declares and the
+    /// permissions it grants: the map a server reads a person's
+    /// permissions by.
+    pub role_permissions: std::collections::BTreeMap<String, Vec<String>>,
+    /// The calls, by span, the test makes to an action directly, written
+    /// without their `Caller` arguments. Each is decided before the action
+    /// runs, and each `Caller` parameter is filled in when it is admitted.
+    /// Calls inside the actions keep the rules every call has.
+    pub calls: std::collections::HashSet<Span>,
+}
+
+/// Who a test's `caller:` line says is calling.
+#[derive(Debug, Clone)]
+pub enum IrTestCallerWho {
+    SignedOut,
+    Person {
+        id: String,
+        display_name: String,
+        /// Held directly, beside what the roles grant.
+        permissions: Vec<String>,
+        roles: Vec<String>,
+        tenant: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -893,6 +927,12 @@ pub enum IrEvalAssert {
         label: String,
         span: Span,
     },
+    /// `assert refused <call> because <reason>`.
+    Refused {
+        call: IrExpr,
+        because: corvid_ast::RefusalReason,
+        span: Span,
+    },
     Cost {
         op: BinaryOp,
         /// Exact (exact money XM-3b).
@@ -929,6 +969,7 @@ impl IrEvalAssert {
             | IrEvalAssert::Called { span, .. }
             | IrEvalAssert::Approved { span, .. }
             | IrEvalAssert::StopsAt { span, .. }
+            | IrEvalAssert::Refused { span, .. }
             | IrEvalAssert::Cost { span, .. }
             | IrEvalAssert::Similar { span, .. }
             | IrEvalAssert::Judged { span, .. }

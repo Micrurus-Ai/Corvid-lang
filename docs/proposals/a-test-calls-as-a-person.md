@@ -46,3 +46,13 @@ A public Caller constructor would let application code invent an identity. A ser
 1. After review, specify the grammar, formatter, diagnostics and public call signature together. Reject a second caller, a supplied Caller argument and a fixture outside a test.
 2. Share the decision and run allowed, signed-out and forbidden cases through both runners and the server. Include role and tenant checks, an action without Caller and concurrent tests with distinct people.
 3. Before shipping, test approval and identity independently, prove a denied write leaves the card unchanged and document the examples. Keep testing actual sign-in and CSRF through HTTP.
+
+## Built
+
+**Slices 1 and 2 built 2026-12-21** (readiness item 197, [dev-log](../../dev-log/2026-12-21-a-test-calls-an-action-as-a-person.md)). The grammar is the one above, with `roles` and `tenant` optional fields of the block and `caller:` and `approvals:` heading the body in either order. The decision is `corvid_runtime::route_policy::decide_access`: `corvid serve`'s `authorize_actor` and the interpreter's check of a passed `Caller` now decide through it, and a test's direct call to an action does too. A denied write leaves the table unchanged, held by a test. What stays narrow, each with a widening on the [backend roadmap](../backend-ai-roadmap.md):
+
+- **An `eval` cannot have a `caller:` line**; it is a parse error that says to write a `test`.
+- **No `requires` names a tenant**, so `tenant` only fills `Caller.tenant`; there is no tenant check to make yet.
+- **Tests run on the interpreter only**, as every `corvid test` does, so the "both runners" of slice 2 is one runner. The decision lives in `corvid-runtime`, where native code already reads `missing_authority`.
+- **Not compared with real HTTP calls** in one test; the server's decision is the same function, and its own tests still hold its HTTP answers.
+- **A call to an action through a function value** in a test is not decided; only a call by the action's name is. `assert refused` refuses anything else when the file is checked.

@@ -89,6 +89,12 @@ pub struct Checked {
     /// types, so the driver checks, after lowering, that generation can
     /// be held to it and that its words and the schema fit the context.
     pub local_prompts: Vec<LocalPrompt>,
+    /// Each call, by its span, that a test with a `caller:` line makes to
+    /// an action directly: called without its `Caller` arguments, which
+    /// the test's caller fills in once the action's `requires` admits
+    /// them (docs/proposals/a-test-calls-as-a-person.md). Lowering
+    /// carries these to the test, and only these calls are decided.
+    pub test_caller_calls: HashSet<Span>,
 }
 
 /// A prompt routed to an imported GGUF language model.
@@ -513,6 +519,7 @@ fn typecheck_with_everything(
         type_refs: c.type_refs,
         secret_type_refs: c.secret_type_refs,
         local_prompts: c.local_prompts,
+        test_caller_calls: c.test_caller_calls,
     }
 }
 
@@ -659,6 +666,11 @@ struct Checker<'a> {
     /// forever without this.
     alias_depth: usize,
     in_test_body: bool,
+    /// While a `test`'s body and assertions are checked: whether it has a
+    /// `caller:` line. `None` everywhere else.
+    test_has_caller: Option<bool>,
+    /// [`Checked::test_caller_calls`].
+    test_caller_calls: HashSet<Span>,
     saw_stream_output: bool,
 
     /// Approvals visible at the current point. Represented as a flat
@@ -1158,6 +1170,8 @@ impl<'a> Checker<'a> {
             pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,
+            test_has_caller: None,
+            test_caller_calls: HashSet::new(),
             saw_stream_output: false,
             approvals: Vec::new(),
             approvals_seen_in_agent: Vec::new(),
@@ -1591,6 +1605,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod call;
+mod test_caller;
 mod media_routes;
 mod retired;
 mod model_call;
