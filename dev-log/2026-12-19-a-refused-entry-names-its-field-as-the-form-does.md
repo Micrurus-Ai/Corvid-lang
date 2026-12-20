@@ -60,7 +60,16 @@ Existing tests changed, each only to add the new key to an expected value, to as
 - `corvid-tour-catalog/src/recorded_session.rs`: the recorded `400` of the opening example.
 - `corvid-cli/tests/serve_refusals_in_words.rs`: `a_refused_value_is_described_in_words` asserts one label; `serve()` now starts a program it is handed.
 
-The both-servers tests (`native_routes.rs`, `native_route_calc_rules.rs`) are not edited. What ran, and which of them fail with the built server's half not yet filled in, is in the pull request.
+The both-servers tests (`native_routes.rs`, `native_route_calc_rules.rs`) are not edited. With the built server's half not yet filled in, both pass, 30 of 30: no program in either file has a `shown as`, so the two servers answer the same labels there. The both-servers proof of `label` therefore has to come with the built server's commit, from a program that has one.
+
+Ran on this pull request's own commits, in WSL:
+
+- `cargo check --workspace --all-targets`: passed, no warning.
+- `cargo nextest run -p corvid-public-json -p corvid-vm -p corvid-abi -p corvid-runtime -p corvid-tour-catalog --lib`: 1372 passed, 2 skipped. `-p corvid-ir --lib`, where the label function landed: 50 passed.
+- `corvid-cli`: `serve_calc_rules`, `serve_refusals_in_words`, `serve_public_json`, `serve_actions`, `serve_failure_pages`, `serve_smoke`, `act_command`, `act_remote`, `readme_example_runs`, `the_opening_example_runs_as_recorded`: 89 passed. `native_routes`, `native_route_calc_rules`: 30 passed.
+- `cargo nextest run -p corvid-abi --tests`: 202 passed.
+
+Not run here: `built_server_*`, the other `corvid-cli` test files and the unit tests inside `corvid-cli`. No browser was driven: no page changed. The two commits before the change (the move, and the one check for a `Secret`) were tested together with it, not each on its own tree, beyond the unit tests of `corvid-public-json` and `corvid-ir` that ran after them.
 
 ## Found
 
