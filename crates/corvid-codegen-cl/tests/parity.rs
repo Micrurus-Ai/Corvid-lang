@@ -86,6 +86,8 @@ mod text_scalar_maps;
 mod int_and_bool_maps;
 #[path = "parity/citations.rs"]
 mod citations;
+#[path = "parity/grounded_comparisons.rs"]
+mod grounded_comparisons;
 #[path = "parity/refinements.rs"]
 mod refinements;
 #[path = "parity/nested_match.rs"]

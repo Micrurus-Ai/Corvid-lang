@@ -665,9 +665,10 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
             walk_expr(index, !key_is_read, out);
         }
         // Judged on the plain type, as the lowering lowers it: an untrusted
-        // record is compared like a record, which borrows its operands.
+        // or grounded record is compared like a record, which borrows its
+        // operands.
         IrExprKind::BinOp { op, left, right } | IrExprKind::WrappingBinOp { op, left, right }
-            if crate::lowering::uses_structural_equality(*op, left.ty.untainted()) => {
+            if crate::lowering::compares_structurally(*op, &left.ty) => {
             walk_expr(left, false, out);
             walk_expr(right, false, out);
         }

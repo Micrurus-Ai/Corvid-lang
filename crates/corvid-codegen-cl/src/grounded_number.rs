@@ -206,10 +206,20 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
     }
     let takes_one = |operands: &[&IrExpr]| operands.iter().any(|operand| grounded_scalar(&operand.ty));
     // The operands whose sources an operator's result can carry: a
-    // grounded number, or a grounded text, which is the text itself.
+    // grounded number, a grounded text, which is the text itself, and a
+    // grounded record, list or other value `==` and `!=` compare
+    // structurally, which the comparison borrows.
+    let compared = |expr: &IrExpr| match &expr.kind {
+        IrExprKind::BinOp { op, .. } | IrExprKind::WrappingBinOp { op, .. } => Some(*op),
+        _ => None,
+    };
     let carried = |operands: &[&IrExpr]| {
         operands.iter().all(|operand| match &operand.ty {
-            Type::Grounded(inner) => grounded_scalar(&operand.ty) || **inner == Type::String,
+            Type::Grounded(inner) => {
+                grounded_scalar(&operand.ty)
+                    || **inner == Type::String
+                    || compared(expr).is_some_and(|op| crate::lowering::compares_structurally(op, &operand.ty))
+            }
             _ => true,
         })
     };

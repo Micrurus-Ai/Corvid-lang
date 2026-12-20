@@ -174,7 +174,9 @@ pub(in crate::lowering) fn lower_grounded_operator(
             let grounded = std::mem::replace(operand, IrExpr { kind: IrExprKind::OptionNone, ty: Type::Nothing, span: expr.span });
             *operand = IrExpr { span: grounded.span, kind: IrExprKind::UnwrapGrounded { value: Box::new(grounded) }, ty: inner };
         } else {
-            // A grounded string is the string itself.
+            // A grounded string, record or list is the value itself; a
+            // comparison of one borrows it, as the ownership analysis
+            // counts it (`compares_structurally`).
             operand.ty = inner;
         }
     }

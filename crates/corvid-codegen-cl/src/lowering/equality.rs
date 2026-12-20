@@ -100,6 +100,21 @@ impl LayoutTable<'_, '_> {
     }
 }
 
+/// Whether `op` on operands of type `ty` is lowered as a structural
+/// comparison, which borrows both operands. Judged on the plain type, as
+/// the lowering lowers it: an untrusted, uncertain or grounded record or
+/// list is compared as the record or list it holds (a grounded comparison
+/// gathers the operands' sources first, then compares the plain values).
+/// The ownership analysis asks this, so the two cannot disagree about who
+/// releases the operands.
+pub fn compares_structurally(op: BinaryOp, ty: &Type) -> bool {
+    let mut ty = ty;
+    while let Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) = ty {
+        ty = inner;
+    }
+    uses_structural_equality(op, ty)
+}
+
 pub fn uses_structural_equality(op: BinaryOp, ty: &Type) -> bool {
     matches!(op, BinaryOp::Eq | BinaryOp::NotEq)
         && matches!(
