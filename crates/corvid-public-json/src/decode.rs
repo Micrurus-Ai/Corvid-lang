@@ -226,7 +226,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
     /// can hold a `Secret`. A refusal that already carries its value keeps
     /// it.
     fn sent_there(&self, error: JsonDecodeError, json: &J, ty: &Type) -> JsonDecodeError {
-        if error.value.is_some() || error.found.starts_with(NOTHING_SENT) || crate::plan::holds_secret(ty, self.types_by_id) {
+        if error.value.is_some() || error.found.starts_with(NOTHING_SENT) || corvid_ir::holds_secret(ty, self.types_by_id) {
             return error;
         }
         error.of_value(json)
@@ -791,7 +791,7 @@ pub(crate) const NOTHING_SENT: &str = "no value";
 /// only when the field's type names no `Secret` and the value holds no
 /// object or list inside it: a record's fields, one of which may be a
 /// `Secret`, live in its declaration. The decoder, which sees
-/// declarations, carries the rest ([`crate::holds_secret`]). A query's or
+/// declarations, carries the rest ([`corvid_ir::holds_secret`]). A query's or
 /// a form's field is text or a list of texts, so it is always carried.
 fn carrying_what_was_sent(refused: JsonDecodeError, field: &IrField, raw: &J) -> JsonDecodeError {
     let holds_more = |json: &J| json.is_object() || json.is_array();

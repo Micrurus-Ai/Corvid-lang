@@ -31,7 +31,7 @@ pub struct JsonDecodeError {
     pub stopped_at_most: bool,
     /// The JSON that was sent at `path` and refused, when it may be shown
     /// back: `None` when nothing was sent there, and when the type at that
-    /// place is or can hold a `Secret` ([`crate::holds_secret`]). The
+    /// place is or can hold a `Secret` ([`corvid_ir::holds_secret`]). The
     /// decoder sets it where it refuses a value; a refusal's entry writes
     /// it as `value`.
     pub value: Option<J>,

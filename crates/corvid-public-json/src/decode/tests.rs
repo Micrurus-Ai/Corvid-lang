@@ -439,5 +439,5 @@ fn a_refusal_carries_what_was_sent_but_never_a_secret() {
     );
     // The whole value, which can hold a `Secret`, is not carried.
     assert_eq!(refused(json!("hunter2")), [nothing("")]);
-    assert!(crate::holds_secret(&sign_up, &by_id) && !crate::holds_secret(&Type::List(Box::new(Type::Int)), &by_id));
+    assert!(corvid_ir::holds_secret(&sign_up, &by_id) && !corvid_ir::holds_secret(&Type::List(Box::new(Type::Int)), &by_id));
 }
