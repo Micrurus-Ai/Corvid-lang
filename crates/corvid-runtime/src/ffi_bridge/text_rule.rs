@@ -16,7 +16,7 @@ pub unsafe extern "C" fn corvid_text_is_blank(value: CorvidString) -> i64 {
     let text = unsafe { borrow_corvid_string(&value) };
     // `not_blank` with no length admits text of one character or more
     // that is not only white space; an empty text is blank too.
-    i64::from(!corvid_ast::Refinement::NotBlank { length: None }.admits_text(&text))
+    i64::from(!corvid_ast::Refinement::NotBlank { length: None, message: None }.admits_text(&text))
 }
 
 #[cfg(test)]

@@ -48,8 +48,10 @@ pub(in crate::lowering) fn hold_refinement(
     if let Some(rule) = refinement.calc() {
         return emit_rule_check(builder, module, runtime, owner, field, rule, value, holds, span);
     }
-    let prefix = format!("`{owner}.{}` must be {}, but this value is ", field.name, refinement.describe());
-    emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, "", holds, span)
+    // The interpreter's sentence, from its one copy, in the author's words
+    // when the rule has them.
+    let (prefix, suffix) = corvid_ast::rule_refusal(&format!("{owner}.{}", field.name), &refinement.describe(), refinement.message());
+    emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, &suffix, holds, span)
 }
 
 /// Check `value`, the argument for parameter `param` of `callable`,
@@ -68,8 +70,7 @@ pub(in crate::lowering) fn hold_parameter_refinement(
     span: Span,
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &param.refinement else { return Ok(()) };
-    let prefix = format!("`{}` is ", param.name);
-    let suffix = format!(", outside `{}`, in this call to `{callable}`", refinement.describe());
+    let (prefix, suffix) = corvid_ast::argument_refusal(&param.name, &refinement.describe(), refinement.message(), callable);
     emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, holds, span)
 }
 
@@ -96,7 +97,7 @@ fn emit_refinement_check(
     // `blank`, when the rule refuses blank text: 1 when this text is.
     let mut blank = None;
     let (measured, shown, min, max, handler) = match (refinement, untainted(ty)) {
-        (Refinement::Between { min, max }, Type::Int) => (value, value, *min, *max, if holds { INT_HOLD_HANDLER } else { INT_HANDLER }),
+        (Refinement::Between { min, max, .. }, Type::Int) => (value, value, *min, *max, if holds { INT_HOLD_HANDLER } else { INT_HANDLER }),
         (Refinement::LenBetween { .. } | Refinement::NotBlank { .. }, Type::String) => {
             let count = module.declare_func_in_func(runtime.string_char_len, builder.func);
             let call = builder.ins().call(count, &[value]);
@@ -113,7 +114,7 @@ fn emit_refinement_check(
         }
         // A list's length is the first word of its header, as `.len()`
         // reads it; it is shown as its count, as the interpreter shows it.
-        (Refinement::LenBetween { min, max }, Type::List(_)) => {
+        (Refinement::LenBetween { min, max, .. }, Type::List(_)) => {
             let length = builder.ins().load(I64, MemFlags::trusted(), value, 0);
             prefix.push_str("a list of ");
             suffix.insert_str(0, " items");
@@ -121,7 +122,7 @@ fn emit_refinement_check(
         }
         // A `Decimal` is held as its exact text; the runtime compares it with
         // the bounds as written and answers 1 when it is outside them.
-        (Refinement::DecimalBetween { min, max }, Type::Decimal) => {
+        (Refinement::DecimalBetween { min, max, .. }, Type::Decimal) => {
             let min = lower_string_literal(builder, module, runtime, &min.to_string(), span)?;
             let max = lower_string_literal(builder, module, runtime, &max.to_string(), span)?;
             let mut signature = module.make_signature();
@@ -139,7 +140,7 @@ fn emit_refinement_check(
         // runtime counts the places as written and compares the bounds
         // exactly, by the interpreter's one rule, and answers 1 when the
         // value breaks either. Unjoined, the bounds are not read.
-        (Refinement::AtMostPlaces { places, range }, Type::Decimal) => {
+        (Refinement::AtMostPlaces { places, range, .. }, Type::Decimal) => {
             let (ranged, min, max) = match range {
                 Some(range) => (1, range.min.to_string(), range.max.to_string()),
                 None => (0, "0".to_string(), "0".to_string()),

@@ -151,14 +151,14 @@ const NONE: &str = "(cannot be sent so)";
 const NEW_RULE: &str = "(the rule is new)";
 
 fn rows() -> Vec<Row> {
-    let between = Refinement::Between { min: 1, max: 6 };
-    let exactly = Refinement::Between { min: 5, max: 5 };
+    let between = Refinement::Between { min: 1, max: 6, message: None };
+    let exactly = Refinement::Between { min: 5, max: 5, message: None };
     let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
-    let amount = Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00") };
-    let places = |places: u8, range: Option<(&str, &str)>| Refinement::AtMostPlaces { places, range: range.map(|(min, max)| corvid_ast::DecimalRange { min: decimal(min), max: decimal(max) }) };
-    let named = Refinement::NotBlank { length: Some((1, 40)) };
-    let length = |min, max| Refinement::LenBetween { min, max };
-    let not_blank = Refinement::NotBlank { length: None };
+    let amount = Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00"), message: None };
+    let places = |places: u8, range: Option<(&str, &str)>| Refinement::AtMostPlaces { places, range: range.map(|(min, max)| corvid_ast::DecimalRange { min: decimal(min), max: decimal(max) }), message: None };
+    let named = Refinement::NotBlank { length: Some((1, 40)), message: None };
+    let length = |min, max| Refinement::LenBetween { min, max, message: None };
+    let not_blank = Refinement::NotBlank { length: None, message: None };
     let strings = Type::List(Box::new(Type::String));
     let both = |ty: &Type, rule: Option<&Refinement>, value: J, text: &str| vec![in_json(ty, rule, value), in_a_form(ty, rule, &[text])];
     let calc = |message: Option<&str>| Refinement::Calc(CalcRule { name: "is_workshop_date".into(), span: span(), message: message.map(Into::into), def_id: None, refuses_empty_text: false });
@@ -278,6 +278,43 @@ fn rows() -> Vec<Row> {
             old_text: "a list of 3 items is not a list of 1 to 2 items",
             refused: vec![in_json(&strings, Some(&length(1, 2)), json!(["a", "b", "c"])), in_a_form(&strings, Some(&length(1, 2)), &["a", "b", "c"])],
             new: "Send a list of 1 to 2 items.",
+        },
+        // A built-in rule with its author's words says them, and nothing
+        // else, however the value arrived.
+        Row {
+            group: BUILT_IN,
+            what: "`between(1, 6) else \"Book 1 to 6 seats.\"` on an `Int`, sent `0`",
+            old_json: NEW_RULE,
+            old_text: NEW_RULE,
+            refused: both(&Type::Int, Some(&between.clone().with_message(Some("Book 1 to 6 seats.".into()))), json!(0), "0"),
+            new: "Book 1 to 6 seats.",
+        },
+        Row {
+            group: BUILT_IN,
+            what: "`len_between(1, 40) and not_blank else \"Give your name.\"`, left empty",
+            old_json: NEW_RULE,
+            old_text: NEW_RULE,
+            refused: both(&Type::String, Some(&named.clone().with_message(Some("Give your name.".into()))), json!(""), ""),
+            new: "Give your name.",
+        },
+        Row {
+            group: BUILT_IN,
+            what: "`between(0.01, 100000.00) and at_most_places(2) else \"Write an amount to the cent.\"`, sent `1.005`",
+            old_json: NEW_RULE,
+            old_text: NEW_RULE,
+            refused: both(&Type::Decimal, Some(&places(2, Some(("0.01", "100000.00"))).with_message(Some("Write an amount to the cent.".into()))), json!("1.005"), "1.005"),
+            new: "Write an amount to the cent.",
+        },
+        Row {
+            group: BUILT_IN,
+            what: "`len_between(1, 2) else \"Pick one or two.\"` on a list, sent three items",
+            old_json: NEW_RULE,
+            old_text: NEW_RULE,
+            refused: {
+                let rule = length(1, 2).with_message(Some("Pick one or two.".into()));
+                vec![in_json(&strings, Some(&rule), json!(["a", "b", "c"])), in_a_form(&strings, Some(&rule), &["a", "b", "c"])]
+            },
+            new: "Pick one or two.",
         },
         Row {
             group: KIND,
@@ -503,7 +540,7 @@ struct Line {
 }
 
 fn details() -> Vec<Line> {
-    let between = Refinement::Between { min: 1, max: 6 };
+    let between = Refinement::Between { min: 1, max: 6, message: None };
     let seats = |sent| {
         let mut refused = in_a_form(&Type::Int, Some(&between), &["0"]);
         refused.path = "seats".into();

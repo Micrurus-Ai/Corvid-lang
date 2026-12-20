@@ -342,7 +342,7 @@ mod decimal_pattern_tests {
         ];
         for places in [0, 1, 2, 3, corvid_decimal::MAX_SCALE] {
             let pattern = regex::Regex::new(&format!("^{}$", decimal_pattern(Some(places)))).unwrap();
-            let rule = corvid_ast::Refinement::AtMostPlaces { places, range: None };
+            let rule = corvid_ast::Refinement::AtMostPlaces { places, range: None, message: None };
             for text in texts {
                 let admitted = corvid_decimal::Decimal::parse(text).is_ok_and(|amount| rule.admits_decimal(&amount));
                 assert_eq!(pattern.is_match(text), admitted, "`{text}` with at most {places} places: the rule says {admitted}");

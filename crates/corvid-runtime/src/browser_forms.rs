@@ -423,7 +423,7 @@ fn control(
     // An `Int`'s range, for the number control an `Int` is drawn as. A
     // range of decimals is another form of rule and is never read here.
     let number_rule = match rule {
-        Some(corvid_ast::Refinement::Between { min, max }) => format!(" min=\"{min}\" max=\"{max}\""),
+        Some(corvid_ast::Refinement::Between { min, max, .. }) => format!(" min=\"{min}\" max=\"{max}\""),
         _ => String::new(),
     };
     // Text that may run past a line is written in a box that grows with
@@ -518,7 +518,7 @@ fn collect_browser_fields(record: DefId, initial: &J, types: &Types<'_>, prefix:
                 continue;
             }
             Type::Int => {
-                let Some(corvid_ast::Refinement::Between { min, max }) = field.refinement else {
+                let Some(corvid_ast::Refinement::Between { min, max, .. }) = field.refinement else {
                     return Err(invalid());
                 };
                 let n = value.as_i64().ok_or_else(invalid)?;

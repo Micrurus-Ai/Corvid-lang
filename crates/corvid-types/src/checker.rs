@@ -1685,7 +1685,7 @@ fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what
             "refinement `{}` requires a Decimal {what}, but the {what} is `{type_name}`",
             refinement.describe()
         )),
-        corvid_ast::Refinement::DecimalBetween { min, max } if min > max => {
+        corvid_ast::Refinement::DecimalBetween { min, max, .. } if min > max => {
             Some(format!("refinement `{}` has min > max", refinement.describe()))
         }
         // Decimal places are a `Decimal`'s: an `Int` has none, and no
@@ -1710,13 +1710,13 @@ fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what
             "refinement `{}` requires a String {what}, but the {what} is `{type_name}`",
             refinement.describe()
         )),
-        corvid_ast::Refinement::NotBlank { length: Some((min, max)) } if min > max => {
+        corvid_ast::Refinement::NotBlank { length: Some((min, max)), .. } if min > max => {
             Some(format!("refinement `{}` has min > max", refinement.describe()))
         }
-        corvid_ast::Refinement::Between { min, max } if min > max => {
+        corvid_ast::Refinement::Between { min, max, .. } if min > max => {
             Some(format!("refinement `{}` has min > max", refinement.describe()))
         }
-        corvid_ast::Refinement::LenBetween { min, max } if min > max => {
+        corvid_ast::Refinement::LenBetween { min, max, .. } if min > max => {
             Some(format!("refinement `{}` has min > max", refinement.describe()))
         }
         _ => None,

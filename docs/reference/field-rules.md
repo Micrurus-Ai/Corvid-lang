@@ -110,6 +110,31 @@ amount with more places than the currency has: with
 `at_most_places(2)` on the field, `1.005` is refused where it arrives
 and never reaches the page.
 
+### Your own words for a built-in rule
+
+After any built-in rule, joined or not, `else` and a text give the words
+a person is told when the rule refuses their value, in place of the
+rule's own sentence:
+
+```corvid-fragment
+    quantity: Int where between(1, 99) else "Order between 1 and 99"
+    name: String where len_between(1, 80) and not_blank else "Give your name"
+    total: Decimal where between(0.01, 100000) and at_most_places(2) else "Write an amount to the cent"
+```
+
+A refused `quantity` is told "Order between 1 and 99" wherever it is
+refused: under the field on a form and in the list at the top of it, as
+the entry's `message` in a refused request, in a refused `from_json`,
+to a model whose answer is refused, and in the error that stops a run
+when your own code builds the value, which then reads
+"`` `Order.quantity`: Order between 1 and 99 (this value is 100, which
+`between(1, 99)` refuses) ``". The words change only what is said: the
+rule accepts and refuses the same values, the entry's `rule` still names
+it, and a published schema keeps its `minimum`, `pattern` and other keys,
+with your words as the field's description. An empty text, or one of only
+spaces, is a compile error: write the words, or leave out `else` and the
+rule's own sentence is told.
+
 ## A rule of your own
 
 Name a `calc` that takes the value and returns `Bool`. After `else`,
@@ -127,9 +152,7 @@ for a log. (A value your own code builds that breaks the rule stops the
 run with an error that names the field and the rule: "`NewItem.link`
 must satisfy `web_address`".) For now the calc must be declared in the same module as
 the type; a calc imported from another module is refused, and the
-message says to declare one here that calls it. `else` after
-`not_blank` is refused: the built-in rule says what it refused in its
-own words.
+message says to declare one here that calls it.
 
 ## Where a rule can be written
 
@@ -211,7 +234,9 @@ which a JSON Schema validator checks; the number is published under
 `x-corvid-max-decimal-places` too, and the description says the rule in
 words ("a number between 0.01 and 100000 with at most 2 decimal
 places"). The application contract carries the same as
-`max_decimal_places` and `pattern`.
+`max_decimal_places` and `pattern`. A built-in rule with your own words
+after `else` has them as its description in the schema, on a field of
+any type, and as `rule_message` in the application contract.
 
 ## What is not built yet
 

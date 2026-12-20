@@ -3871,11 +3871,11 @@ type Person:
         .unwrap();
     assert_eq!(
         t.fields[0].refinement,
-        Some(corvid_ast::Refinement::Between { min: 0, max: 150 })
+        Some(corvid_ast::Refinement::Between { min: 0, max: 150, message: None })
     );
     assert_eq!(
         t.fields[1].refinement,
-        Some(corvid_ast::Refinement::LenBetween { min: 1, max: 80 })
+        Some(corvid_ast::Refinement::LenBetween { min: 1, max: 80, message: None })
     );
     assert_eq!(t.fields[2].refinement, None);
 }
@@ -4027,6 +4027,93 @@ fn a_number_of_places_out_of_reach_and_any_other_pair_are_refused() {
     refused("at_most_places(2) and between(1, 9) and not_blank");
 }
 
+/// `else "<words>"` follows any rule, built-in or a calc, joined or not, on
+/// a field, a parameter and a column, and gives the rule its author's
+/// words. The rule itself is the one written without them.
+#[test]
+fn every_rule_takes_the_authors_words_after_else() {
+    let src = "\
+calc valid_sku(s: String) -> Bool:
+    return s.starts_with(\"SKU-\")
+
+type Order:
+    quantity: Int where between(1, 99) else \"Order between 1 and 99\"
+    amount: Decimal where between(0.01, 100000) else \"Pay at least a cent\"
+    name: String where len_between(1, 80) else \"Give your name\"
+    note: String where not_blank else \"Say something\"
+    subject: String where len_between(1, 80) and not_blank else \"Give a subject\"
+    reason: String where not_blank and len_between(1, 200) else \"Give a reason\"
+    price: Decimal where at_most_places(2) else \"Write a price to the cent\"
+    total: Decimal where between(0.01, 100000) and at_most_places(2) else \"Write a total to the cent\"
+    fee: Decimal where at_most_places(2) and between(0, 50) else \"Write a fee up to 50\"
+    sku: String where valid_sku else \"Use the format SKU-123456\"
+    plain: Int where between(1, 9)
+
+agent page(limit: Int where between(1, 50) else \"Ask for 1 to 50\") -> Int:
+    return limit
+
+table Line:
+    key id: Int
+    count: Int where between(1, 9) else \"Count 1 to 9\"
+";
+    let file = parse_file_src(src);
+    let rules: Vec<(String, Option<String>)> = file
+        .decls
+        .iter()
+        .flat_map(|d| match d {
+            Decl::Type(t) => t.fields.iter().map(|f| f.refinement.clone()).collect::<Vec<_>>(),
+            Decl::Agent(a) => a.params.iter().map(|p| p.refinement.clone()).collect(),
+            Decl::Table(t) => t.record.fields.iter().map(|f| f.refinement.clone()).collect(),
+            _ => Vec::new(),
+        })
+        .flatten()
+        .map(|rule| (rule.describe(), rule.message().map(str::to_string)))
+        .collect();
+    let with = |rule: &str, words: &str| (rule.to_string(), Some(words.to_string()));
+    assert_eq!(
+        rules,
+        [
+            with("between(1, 99)", "Order between 1 and 99"),
+            with("between(0.01, 100000)", "Pay at least a cent"),
+            with("len_between(1, 80)", "Give your name"),
+            with("not_blank", "Say something"),
+            with("len_between(1, 80) and not_blank", "Give a subject"),
+            with("len_between(1, 200) and not_blank", "Give a reason"),
+            with("at_most_places(2)", "Write a price to the cent"),
+            with("between(0.01, 100000) and at_most_places(2)", "Write a total to the cent"),
+            with("between(0, 50) and at_most_places(2)", "Write a fee up to 50"),
+            with("valid_sku", "Use the format SKU-123456"),
+            ("between(1, 9)".to_string(), None),
+            with("between(1, 50)", "Ask for 1 to 50"),
+            with("between(1, 9)", "Count 1 to 9"),
+        ]
+    );
+    // The words change nothing the rule admits.
+    let Decl::Type(order) = &file.decls[1] else { panic!("a type") };
+    let quantity = order.fields[0].refinement.clone().unwrap();
+    assert_eq!(quantity.clone().with_message(None), corvid_ast::Refinement::Between { min: 1, max: 99, message: None });
+    assert!(quantity.admits_int(99) && !quantity.admits_int(100));
+}
+
+/// Words that say nothing would leave a person told nothing: an empty text
+/// after `else`, or one of only white space, is refused on every rule, and
+/// so is anything after `else` that is not text.
+#[test]
+fn an_empty_message_after_else_is_refused() {
+    let refused = |rule: &str| {
+        let tokens = lex(&format!("calc ok(s: String) -> Bool:\n    return true\n\ntype T:\n    x: String where {rule}\n")).expect("lex");
+        let (_, errors) = parse_file(&tokens);
+        assert!(!errors.is_empty(), "`{rule}` was accepted");
+        format!("{errors:?}")
+    };
+    for rule in ["len_between(1, 80) else \"\"", "not_blank else \"   \"", "between(1, 9) else \"\t\"", "ok else \"\"", "len_between(1, 80) and not_blank else \" \""] {
+        let said = refused(rule);
+        assert!(said.contains("an empty message after `else`") && said.contains("or no `else`"), "{rule}: {said}");
+    }
+    let not_text = refused("len_between(1, 80) else 7");
+    assert!(not_text.contains("the message for a refused value, as text"), "{not_text}");
+}
+
 #[test]
 fn parses_timeout_only_and_combined_try_forms() {
     // Timeout-only: `try slow() timeout 2000`.
@@ -4124,7 +4211,7 @@ fn parses_field_ui_hints_multiline_and_inline() {
     );
     assert_eq!(
         explanation.refinement,
-        Some(corvid_ast::Refinement::LenBetween { min: 20, max: 500 })
+        Some(corvid_ast::Refinement::LenBetween { min: 20, max: 500, message: None })
     );
     // A field with no hints has an empty vec.
     assert!(t.fields[2].ui.is_empty());

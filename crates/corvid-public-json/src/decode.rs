@@ -364,7 +364,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 let Some(confidence) = confidence.as_f64().filter(|c| (0.0..=1.0).contains(c)) else {
                     let from_0_to_1 = "a number from 0 to 1";
                     return Err(JsonDecodeError::new(&format!("{path}.confidence"), from_0_to_1, json_kind(confidence))
-                        .because(Why::Rule { allowed: from_0_to_1.to_string(), measured: Measured::Number }));
+                        .because(Why::Rule { allowed: from_0_to_1.to_string(), measured: Measured::Number, words: None }));
                 };
                 let mark = path.len();
                 path.push_str(".value");

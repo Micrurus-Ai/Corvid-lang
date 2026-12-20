@@ -352,24 +352,24 @@ mod refinement_words_tests {
     fn a_range_is_worded_by_what_it_measures() {
         let words = |refinement: Refinement, measured| refinement.in_words(measured);
         let some = |text: &str| Some(text.to_string());
-        assert_eq!(words(Refinement::Between { min: 1, max: 99 }, Measured::Number), some("a number between 1 and 99"));
-        assert_eq!(words(Refinement::Between { min: -5, max: -5 }, Measured::Number), some("the number -5"));
-        assert_eq!(words(Refinement::LenBetween { min: 1, max: 80 }, Measured::Characters), some("text of 1 to 80 characters"));
-        assert_eq!(words(Refinement::LenBetween { min: 0, max: 1 }, Measured::Characters), some("text of at most 1 character"));
-        assert_eq!(words(Refinement::LenBetween { min: 6, max: 6 }, Measured::Characters), some("text of exactly 6 characters"));
+        assert_eq!(words(Refinement::Between { min: 1, max: 99, message: None }, Measured::Number), some("a number between 1 and 99"));
+        assert_eq!(words(Refinement::Between { min: -5, max: -5, message: None }, Measured::Number), some("the number -5"));
+        assert_eq!(words(Refinement::LenBetween { min: 1, max: 80, message: None }, Measured::Characters), some("text of 1 to 80 characters"));
+        assert_eq!(words(Refinement::LenBetween { min: 0, max: 1, message: None }, Measured::Characters), some("text of at most 1 character"));
+        assert_eq!(words(Refinement::LenBetween { min: 6, max: 6, message: None }, Measured::Characters), some("text of exactly 6 characters"));
         // Text that is not blank, alone and joined to a length.
-        assert_eq!(words(Refinement::NotBlank { length: None }, Measured::Characters), some("text that is not blank"));
-        assert_eq!(words(Refinement::NotBlank { length: Some((1, 80)) }, Measured::Characters), some("text of 1 to 80 characters that is not blank"));
-        assert_eq!(words(Refinement::NotBlank { length: None }, Measured::Items), None);
-        assert!(Refinement::LenBetween { min: 1, max: 80 }.admits_text("   "), "a length counts a space");
-        assert!(!Refinement::NotBlank { length: Some((1, 80)) }.admits_text("   ") && !Refinement::NotBlank { length: None }.admits_text(" 	
+        assert_eq!(words(Refinement::NotBlank { length: None, message: None }, Measured::Characters), some("text that is not blank"));
+        assert_eq!(words(Refinement::NotBlank { length: Some((1, 80)), message: None }, Measured::Characters), some("text of 1 to 80 characters that is not blank"));
+        assert_eq!(words(Refinement::NotBlank { length: None, message: None }, Measured::Items), None);
+        assert!(Refinement::LenBetween { min: 1, max: 80, message: None }.admits_text("   "), "a length counts a space");
+        assert!(!Refinement::NotBlank { length: Some((1, 80)), message: None }.admits_text("   ") && !Refinement::NotBlank { length: None, message: None }.admits_text(" 	
 "));
-        assert!(Refinement::NotBlank { length: Some((1, 80)) }.admits_text(" x ") && !Refinement::NotBlank { length: Some((1, 2)) }.admits_text("xyz"));
-        assert_eq!(words(Refinement::LenBetween { min: 1, max: 2 }, Measured::Items), some("a list of 1 to 2 items"));
-        assert_eq!(words(Refinement::LenBetween { min: 1, max: 1 }, Measured::Items), some("a list of exactly 1 item"));
+        assert!(Refinement::NotBlank { length: Some((1, 80)), message: None }.admits_text(" x ") && !Refinement::NotBlank { length: Some((1, 2)), message: None }.admits_text("xyz"));
+        assert_eq!(words(Refinement::LenBetween { min: 1, max: 2, message: None }, Measured::Items), some("a list of 1 to 2 items"));
+        assert_eq!(words(Refinement::LenBetween { min: 1, max: 1, message: None }, Measured::Items), some("a list of exactly 1 item"));
         // A range that does not measure the value has no words.
-        assert_eq!(words(Refinement::Between { min: 1, max: 2 }, Measured::Items), None);
-        assert_eq!(words(Refinement::LenBetween { min: 1, max: 2 }, Measured::Number), None);
+        assert_eq!(words(Refinement::Between { min: 1, max: 2, message: None }, Measured::Items), None);
+        assert_eq!(words(Refinement::LenBetween { min: 1, max: 2, message: None }, Measured::Number), None);
     }
 
     fn decimal(text: &str) -> corvid_decimal::Decimal {
@@ -377,7 +377,7 @@ mod refinement_words_tests {
     }
 
     fn amount_range() -> Refinement {
-        Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00") }
+        Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00"), message: None }
     }
 
     /// A range on a `Decimal` is said as an `Int`'s is, with each bound
@@ -386,7 +386,7 @@ mod refinement_words_tests {
     fn a_decimal_range_is_worded_and_spelled_with_its_bounds_as_written() {
         assert_eq!(amount_range().in_words(Measured::Number).as_deref(), Some("a number between 0.01 and 100000.00"));
         assert_eq!(amount_range().describe(), "between(0.01, 100000.00)");
-        let one = Refinement::DecimalBetween { min: decimal("2.50"), max: decimal("2.5") };
+        let one = Refinement::DecimalBetween { min: decimal("2.50"), max: decimal("2.5"), message: None };
         assert_eq!(one.in_words(Measured::Number).as_deref(), Some("the number 2.50"));
         assert_eq!(amount_range().in_words(Measured::Characters), None);
         assert_eq!(amount_range().in_words(Measured::Items), None);
@@ -403,16 +403,51 @@ mod refinement_words_tests {
             assert!(!range.admits_decimal(&decimal(outside)), "{outside}");
         }
         // A step no float can tell from the bound.
-        let fine = Refinement::DecimalBetween { min: decimal("0.1"), max: decimal("0.3") };
+        let fine = Refinement::DecimalBetween { min: decimal("0.1"), max: decimal("0.3"), message: None };
         assert!(fine.admits_decimal(&decimal("0.3")) && !fine.admits_decimal(&decimal("0.30000000000000004")));
+    }
+
+    /// Every rule carries its author's words, a calc's included, and keeps
+    /// them when a whole range becomes a range of decimals; they change
+    /// what a stop says, never what the rule admits.
+    #[test]
+    fn every_rule_carries_its_authors_words() {
+        let words = || Some("Order between 1 and 99".to_string());
+        let rules = [
+            Refinement::Between { min: 1, max: 99, message: None },
+            amount_range(),
+            Refinement::LenBetween { min: 1, max: 80, message: None },
+            Refinement::NotBlank { length: Some((1, 80)), message: None },
+            Refinement::AtMostPlaces { places: 2, range: None, message: None },
+            Refinement::Calc(CalcRule { name: "valid".into(), span: Span::new(0, 0), message: None, def_id: None, refuses_empty_text: false }),
+        ];
+        for rule in rules {
+            assert_eq!(rule.message(), None);
+            let worded = rule.clone().with_message(words());
+            assert_eq!(worded.message(), Some("Order between 1 and 99"), "{rule:?}");
+            assert_eq!((worded.describe(), worded.with_message(None)), (rule.describe(), rule));
+        }
+        let quantity = Refinement::Between { min: 1, max: 99, message: words() };
+        assert_eq!(quantity.on_a_decimal().message(), Some("Order between 1 and 99"));
+        assert!(quantity.admits_int(99) && !quantity.admits_int(100));
+        assert_eq!(
+            rule_refusal("Order.quantity", "between(1, 99)", quantity.message()),
+            ("`Order.quantity`: Order between 1 and 99 (this value is ".to_string(), ", which `between(1, 99)` refuses)".to_string())
+        );
+        assert_eq!(rule_refusal("Order.quantity", "between(1, 99)", None), ("`Order.quantity` must be between(1, 99), but this value is ".to_string(), String::new()));
+        assert_eq!(
+            argument_refusal("limit", "between(1, 50)", Some("Ask for 1 to 50"), "page"),
+            ("`limit`: Ask for 1 to 50 (this value is ".to_string(), ", which `between(1, 50)` refuses, in this call to `page`)".to_string())
+        );
+        assert_eq!(argument_refusal("limit", "between(1, 50)", None, "page"), ("`limit` is ".to_string(), ", outside `between(1, 50)`, in this call to `page`".to_string()));
     }
 
     /// Whole bounds on a `Decimal` are the same range of decimals, and
     /// neither form passes a number of the other kind unchecked.
     #[test]
     fn a_range_is_never_passed_for_being_held_in_the_other_form() {
-        let whole = Refinement::Between { min: 0, max: 100 };
-        assert_eq!(whole.on_a_decimal(), Refinement::DecimalBetween { min: decimal("0"), max: decimal("100") });
+        let whole = Refinement::Between { min: 0, max: 100, message: None };
+        assert_eq!(whole.on_a_decimal(), Refinement::DecimalBetween { min: decimal("0"), max: decimal("100"), message: None });
         assert_eq!(whole.on_a_decimal().describe(), "between(0, 100)");
         assert!(whole.admits_decimal(&decimal("100.00")) && !whole.admits_decimal(&decimal("100.01")));
         assert!(amount_range().admits_int(1) && !amount_range().admits_int(0) && !amount_range().admits_int(100001));
@@ -423,11 +458,11 @@ mod refinement_words_tests {
     }
 
     fn places(places: u8) -> Refinement {
-        Refinement::AtMostPlaces { places, range: None }
+        Refinement::AtMostPlaces { places, range: None, message: None }
     }
 
     fn priced() -> Refinement {
-        Refinement::AtMostPlaces { places: 2, range: Some(DecimalRange { min: decimal("0.01"), max: decimal("100000") }) }
+        Refinement::AtMostPlaces { places: 2, range: Some(DecimalRange { min: decimal("0.01"), max: decimal("100000") }), message: None }
     }
 
     /// Places are the digits after the point as written: `1.500` has
@@ -482,7 +517,7 @@ mod refinement_words_tests {
         assert_eq!(words(places(1)).as_deref(), Some("an amount with at most 1 decimal place"));
         assert_eq!(words(places(0)).as_deref(), Some("an amount with no decimal places"));
         assert_eq!(words(priced()).as_deref(), Some("a number between 0.01 and 100000 with at most 2 decimal places"));
-        let one = Refinement::AtMostPlaces { places: 0, range: Some(DecimalRange { min: decimal("5"), max: decimal("5") }) };
+        let one = Refinement::AtMostPlaces { places: 0, range: Some(DecimalRange { min: decimal("5"), max: decimal("5") }), message: None };
         assert_eq!(words(one).as_deref(), Some("the number 5 with no decimal places"));
         assert_eq!((priced().in_words(Measured::Characters), places(2).in_words(Measured::Items)), (None, None));
         // It says nothing of text or of a length.
@@ -492,7 +527,7 @@ mod refinement_words_tests {
     /// The joined range keeps its scale where the rule is written out.
     #[test]
     fn places_and_their_range_go_through_json() {
-        let range = Refinement::AtMostPlaces { places: 2, range: Some(DecimalRange { min: decimal("0.50"), max: decimal("20.00") }) };
+        let range = Refinement::AtMostPlaces { places: 2, range: Some(DecimalRange { min: decimal("0.50"), max: decimal("20.00") }), message: None };
         let json = serde_json::to_string(&range).unwrap();
         assert!(json.contains(r#""places":2"#) && json.contains(r#""min":"0.50""#) && json.contains(r#""max":"20.00""#), "{json}");
         let back: Refinement = serde_json::from_str(&json).unwrap();
@@ -580,10 +615,24 @@ pub struct ApprovalSpec {
 /// A field value refinement (slice 50j). Deliberately small in v1:
 /// integer ranges and string-length ranges cover the bulk of the
 /// "structurally valid, semantically nonsense" decode failures.
+///
+/// Every rule may carry its author's own words, `else "Order between 1
+/// and 99"`: a built-in form holds them in its `message`, a calc rule in
+/// its [`CalcRule`]. They are held inside the rule, and on every form, so
+/// that whatever is handed the rule is handed its words with it, and so
+/// that a site that names a form's fields without `..` has to be taught
+/// the words, while one that checks a range goes on checking it. They
+/// change what a person or a model is told ([`Refinement::message`]),
+/// never what the rule admits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refinement {
     /// `where between(min, max)` — inclusive Int range.
-    Between { min: i64, max: i64 },
+    Between {
+        min: i64,
+        max: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     /// `where between(0.01, 100000)`: an inclusive `Decimal` range, its
     /// bounds exact and kept as written, scale included
     /// (`docs/proposals/an-amount-the-page-cannot-show.md`).
@@ -601,9 +650,16 @@ pub enum Refinement {
         min: corvid_decimal::Decimal,
         #[serde(with = "corvid_decimal::json_text")]
         max: corvid_decimal::Decimal,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     /// `where len_between(min, max)` — inclusive String char-count range.
-    LenBetween { min: u64, max: u64 },
+    LenBetween {
+        min: u64,
+        max: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     /// `where not_blank`: text with at least one character that is not
     /// white space. `where len_between(min, max) and not_blank` joins it
     /// to a length range, kept here as `length`
@@ -613,6 +669,8 @@ pub enum Refinement {
     NotBlank {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         length: Option<(u64, u64)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     /// `where at_most_places(2)`: a `Decimal` with no more than `places`
     /// digits after the point, counted as written, so `1.500` has three
@@ -631,6 +689,8 @@ pub enum Refinement {
         places: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<DecimalRange>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     /// `where valid_sku` / `where valid_sku else "Use SKU-123456"`: a
     /// calc that takes the value and returns `Bool` (calc refinements,
@@ -735,18 +795,74 @@ pub fn calc_rule_not_compiled(slot: &str, rule: &str) -> String {
     format!("`{slot}`: the rule `{rule}` is not in the compiled program")
 }
 
+/// The sentence a run stops with when a value at `slot` (`Order.quantity`)
+/// breaks a built-in rule, `rule` as the source writes it, as the text
+/// before the value and the text after it. With the author's words, the
+/// shape a calc rule's refusal has:
+/// `` `Order.quantity`: Order between 1 and 99 (this value is 100, which `between(1, 99)` refuses) ``;
+/// without them,
+/// `` `Order.quantity` must be between(1, 99), but this value is 100 ``.
+/// The one copy: the interpreter's stop and native code's stop are both
+/// written from it.
+pub fn rule_refusal(slot: &str, rule: &str, message: Option<&str>) -> (String, String) {
+    match message {
+        Some(_) => calc_rule_refusal(slot, rule, message),
+        None => (format!("`{slot}` must be {rule}, but this value is "), String::new()),
+    }
+}
+
+/// [`rule_refusal`] for an argument of a call to `callable` that breaks
+/// the rule of its parameter `param`:
+/// `` `limit`: Ask for 1 to 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`) ``,
+/// or without the author's words,
+/// `` `limit` is 500, outside `between(1, 50)`, in this call to `page` ``.
+pub fn argument_refusal(param: &str, rule: &str, message: Option<&str>, callable: &str) -> (String, String) {
+    match message {
+        Some(message) => (format!("`{param}`: {message} (this value is "), format!(", which `{rule}` refuses, in this call to `{callable}`)")),
+        None => (format!("`{param}` is "), format!(", outside `{rule}`, in this call to `{callable}`")),
+    }
+}
+
 impl Refinement {
+    /// The author's own words for a value this rule refuses, `else
+    /// "..."`, on any rule, a calc rule's included. When they are given,
+    /// they are what a person or a model is told in place of the rule's
+    /// own sentence; they never change what the rule admits.
+    pub fn message(&self) -> Option<&str> {
+        match self {
+            Self::Between { message, .. }
+            | Self::DecimalBetween { message, .. }
+            | Self::LenBetween { message, .. }
+            | Self::NotBlank { message, .. }
+            | Self::AtMostPlaces { message, .. } => message.as_deref(),
+            Self::Calc(rule) => rule.message.as_deref(),
+        }
+    }
+
+    /// This rule, with `words` as its author's own words.
+    pub fn with_message(mut self, words: Option<String>) -> Self {
+        match &mut self {
+            Self::Between { message, .. }
+            | Self::DecimalBetween { message, .. }
+            | Self::LenBetween { message, .. }
+            | Self::NotBlank { message, .. }
+            | Self::AtMostPlaces { message, .. } => *message = words,
+            Self::Calc(rule) => rule.message = words,
+        }
+        self
+    }
+
     /// Render for diagnostics and repair feedback.
     pub fn describe(&self) -> String {
         match self {
-            Self::Between { min, max } => format!("between({min}, {max})"),
+            Self::Between { min, max, .. } => format!("between({min}, {max})"),
             // As written: a `Decimal` prints its scale.
-            Self::DecimalBetween { min, max } => format!("between({min}, {max})"),
-            Self::LenBetween { min, max } => format!("len_between({min}, {max})"),
-            Self::NotBlank { length: None } => "not_blank".into(),
-            Self::NotBlank { length: Some((min, max)) } => format!("len_between({min}, {max}) and not_blank"),
-            Self::AtMostPlaces { places, range: None } => format!("at_most_places({places})"),
-            Self::AtMostPlaces { places, range: Some(range) } => format!("between({}, {}) and at_most_places({places})", range.min, range.max),
+            Self::DecimalBetween { min, max, .. } => format!("between({min}, {max})"),
+            Self::LenBetween { min, max, .. } => format!("len_between({min}, {max})"),
+            Self::NotBlank { length: None, .. } => "not_blank".into(),
+            Self::NotBlank { length: Some((min, max)), .. } => format!("len_between({min}, {max}) and not_blank"),
+            Self::AtMostPlaces { places, range: None, .. } => format!("at_most_places({places})"),
+            Self::AtMostPlaces { places, range: Some(range), .. } => format!("between({}, {}) and at_most_places({places})", range.min, range.max),
             Self::Calc(rule) => rule.name.clone(),
         }
     }
@@ -776,19 +892,19 @@ impl Refinement {
             }
         }
         match (self, measured) {
-            (Self::Between { min, max }, Measured::Number) => Some(number_range(min, max)),
-            (Self::DecimalBetween { min, max }, Measured::Number) => Some(number_range(min, max)),
-            (Self::LenBetween { min, max }, Measured::Items) => Some(format!("a list of {}", range(*min, *max, "item", "items"))),
-            (Self::LenBetween { min, max }, Measured::Characters) => Some(format!("text of {}", range(*min, *max, "character", "characters"))),
-            (Self::NotBlank { length: None }, Measured::Characters) => Some("text that is not blank".into()),
-            (Self::NotBlank { length: Some((min, max)) }, Measured::Characters) => {
+            (Self::Between { min, max, .. }, Measured::Number) => Some(number_range(min, max)),
+            (Self::DecimalBetween { min, max, .. }, Measured::Number) => Some(number_range(min, max)),
+            (Self::LenBetween { min, max, .. }, Measured::Items) => Some(format!("a list of {}", range(*min, *max, "item", "items"))),
+            (Self::LenBetween { min, max, .. }, Measured::Characters) => Some(format!("text of {}", range(*min, *max, "character", "characters"))),
+            (Self::NotBlank { length: None, .. }, Measured::Characters) => Some("text that is not blank".into()),
+            (Self::NotBlank { length: Some((min, max)), .. }, Measured::Characters) => {
                 Some(format!("text of {} that is not blank", range(*min, *max, "character", "characters")))
             }
             // "an amount with at most 2 decimal places", or with its range,
             // "a number between 0.01 and 100000 with at most 2 decimal
             // places": one sentence says both, so a value that breaks
             // either, or both, is told the same thing.
-            (Self::AtMostPlaces { places, range }, Measured::Number) => {
+            (Self::AtMostPlaces { places, range, .. }, Measured::Number) => {
                 let places = match places {
                     0 => "no decimal places".to_string(),
                     1 => "at most 1 decimal place".to_string(),
@@ -814,9 +930,11 @@ impl Refinement {
     /// know the slot is a `Decimal`.
     pub fn on_a_decimal(&self) -> Self {
         match self {
-            Self::Between { min, max } => Self::DecimalBetween {
+            // The author's words go with the rule.
+            Self::Between { min, max, message } => Self::DecimalBetween {
                 min: corvid_decimal::Decimal::from_int(*min),
                 max: corvid_decimal::Decimal::from_int(*max),
+                message: message.clone(),
             },
             other => other.clone(),
         }
@@ -827,7 +945,7 @@ impl Refinement {
     /// a `Decimal`'s range is not a range of `Int`s.
     pub fn int_bounds(&self) -> Option<(i64, i64)> {
         match self {
-            Self::Between { min, max } => Some((*min, *max)),
+            Self::Between { min, max, .. } => Some((*min, *max)),
             Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
         }
     }
@@ -836,7 +954,7 @@ impl Refinement {
     /// one, with its bounds as written.
     pub fn decimal_bounds(&self) -> Option<(corvid_decimal::Decimal, corvid_decimal::Decimal)> {
         match self {
-            Self::DecimalBetween { min, max } => Some((*min, *max)),
+            Self::DecimalBetween { min, max, .. } => Some((*min, *max)),
             Self::AtMostPlaces { range, .. } => range.map(|range| (range.min, range.max)),
             Self::Between { .. } | Self::LenBetween { .. } | Self::NotBlank { .. } | Self::Calc(_) => None,
         }
@@ -854,8 +972,8 @@ impl Refinement {
     /// The inclusive length range this refinement gives, when it is one.
     pub fn length_bounds(&self) -> Option<(u64, u64)> {
         match self {
-            Self::LenBetween { min, max } => Some((*min, *max)),
-            Self::NotBlank { length } => *length,
+            Self::LenBetween { min, max, .. } => Some((*min, *max)),
+            Self::NotBlank { length, .. } => *length,
             Self::Between { .. } | Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } | Self::Calc(_) => None,
         }
     }
@@ -874,7 +992,7 @@ impl Refinement {
     /// outside it, though the checker rejects that pairing too.
     pub fn admits_int(&self, value: i64) -> bool {
         match self {
-            Self::Between { min, max } => (*min..=*max).contains(&value),
+            Self::Between { min, max, .. } => (*min..=*max).contains(&value),
             Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } => self.admits_decimal(&corvid_decimal::Decimal::from_int(value)),
             Self::LenBetween { .. } | Self::NotBlank { .. } => true,
             Self::Calc(_) => false,
@@ -894,8 +1012,8 @@ impl Refinement {
     /// decoder of what arrives from outside all ask here.
     pub fn admits_decimal(&self, value: &corvid_decimal::Decimal) -> bool {
         match self {
-            Self::DecimalBetween { min, max } => min <= value && value <= max,
-            Self::AtMostPlaces { places, range } => {
+            Self::DecimalBetween { min, max, .. } => min <= value && value <= max,
+            Self::AtMostPlaces { places, range, .. } => {
                 value.scale() <= *places && range.is_none_or(|range| range.min <= *value && *value <= range.max)
             }
             Self::Between { .. } => self.on_a_decimal().admits_decimal(value),
@@ -932,9 +1050,9 @@ impl Refinement {
     /// items) satisfies this refinement: the one length rule both share.
     pub fn admits_length(&self, length: u64) -> bool {
         match self {
-            Self::LenBetween { min, max } | Self::NotBlank { length: Some((min, max)) } => (*min..=*max).contains(&length),
+            Self::LenBetween { min, max, .. } | Self::NotBlank { length: Some((min, max)), .. } => (*min..=*max).contains(&length),
             // Text that is not blank holds a character at least.
-            Self::NotBlank { length: None } => length >= 1,
+            Self::NotBlank { length: None, .. } => length >= 1,
             Self::Between { .. } | Self::DecimalBetween { .. } | Self::AtMostPlaces { .. } => true,
             Self::Calc(_) => false,
         }

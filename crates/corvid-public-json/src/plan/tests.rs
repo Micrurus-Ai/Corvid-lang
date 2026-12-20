@@ -14,9 +14,9 @@ fn decls() -> Vec<IrType> {
     let mut quantity = field("quantity", Type::Int);
     quantity.label = Some("Copies ordered".into());
     quantity.json_key = Some("count".into());
-    quantity.refinement = Some(Refinement::Between { min: 1, max: 99 });
+    quantity.refinement = Some(Refinement::Between { min: 1, max: 99, message: None });
     let mut sku = field("sku", Type::Tainted(Box::new(Type::String)));
-    sku.refinement = Some(Refinement::LenBetween { min: 1, max: 8 });
+    sku.refinement = Some(Refinement::LenBetween { min: 1, max: 8, message: None });
     vec![
         IrType { id: DefId(2), name: "Order".into(), fields: vec![
             field("lines", Type::List(Box::new(Type::Struct(DefId(1))))),
@@ -72,7 +72,7 @@ fn a_plan_reads_back_exactly_as_written() {
 fn a_decimal_range_reads_back_with_its_bounds_as_written() {
     let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
     let mut amount = field("amount", Type::Decimal);
-    amount.refinement = Some(Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00") });
+    amount.refinement = Some(Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000.00"), message: None });
     let invoice = IrType { id: DefId(7), name: "Invoice".into(), fields: vec![amount], variants: vec![], span: Span::new(0, 0) };
     let plan = DecodePlan { root: Type::Struct(DefId(7)), types: vec![invoice], shapes: BTreeMap::new(), owning_maps: vec![] };
     let text = plan.to_text().expect("writes");
@@ -95,8 +95,8 @@ fn a_decimal_range_reads_back_with_its_bounds_as_written() {
 #[test]
 fn decimal_places_read_back_alone_and_joined_to_a_range() {
     let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
-    let alone = Refinement::AtMostPlaces { places: 0, range: None };
-    let joined = Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.01"), max: decimal("100000.00") }) };
+    let alone = Refinement::AtMostPlaces { places: 0, range: None, message: None };
+    let joined = Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.01"), max: decimal("100000.00") }), message: None };
     let mut count = field("count", Type::Decimal);
     count.refinement = Some(alone.clone());
     let mut amount = field("amount", Type::Decimal);
