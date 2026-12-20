@@ -1,0 +1,59 @@
+# Sealed columns in native code
+
+Status: proposed 2026-12-20 by the Mac session. The first of the three widenings in [tables in native code](tables-in-native-code.md), slice 8, and of the open item on [#735](https://github.com/Micrurus-Ai/Corvid-lang/issues/735).
+
+## What is wrong today
+
+A table whose record has a `Secret` field stores it sealed: encrypted with the database's data key, bound to its table, column and row, so the database and the trace hold only ciphertext.
+
+```corvid
+database vault:
+    engine: sqlite
+    location: "vault.sqlite"
+    encryption: key(secret("VAULT_KEY"))
+
+table Account:
+    key name: String
+    token: Secret
+
+agent remember(name: String, token: Secret) -> Bool:
+    Account.insert(Account(name, token))
+    return match Account.get(name):
+        Some(account) -> account.token == token
+        None -> false
+```
+
+`corvid run` runs this. `corvid build` refuses it: "table `Account`'s column `token` holds a `Secret`, which native code does not seal and open yet" (`corvid_ir::table_not_native`). The runtime refuses it again at start (`table_exports::not_native`). So no program that keeps a credential, an API key a user gave it, or anything else a person would not want stored in the clear, can be built.
+
+## The design
+
+**The sealing moves into the runtime, and both engines call it.** The code that seals and opens a column is in the interpreter (`corvid-vm/src/interp/tables.rs`: `sealed_context`, `seal_column`, `seal_secret`, `open_column`). A built program does not carry the interpreter, so it moves to `corvid-runtime/src/tables/sealed.rs`. It works on what both engines have: the `DataKey` or `Keyring`, the secret's text, and the context built from the table's name, the column and the row's key text. The interpreter calls it with the same results. This first step is a pure move, and no answer changes.
+
+**A native write.** A native table write passes each value as public-JSON text (`corvid_table_insert` and the others). A `Secret` has no public JSON, so the code generator encodes a sealed column's value with the form a tool's implementation receives (`SecretForm::Revealed`), behind a new encoder export for stored rows. The runtime's `table_write` then turns the row into columns. For each `ColumnKind::Sealed` column it seals the text with the keyring named by the `DeclaredTable`'s `encryption_key_secret` (`Runtime::data_keyring`, the call the interpreter makes), bound to `DeclaredTable::live_key` of the row. The plain text exists only in the argument string, inside the process, until the call returns and the string is released. It is never logged, and a table with a sealed column is never recorded (`DeclaredTable`'s rule, already shared).
+
+**A native read.** `json_from_row` refuses a sealed column today. A native read opens it first, with the same runtime function and the row's key read from its plain columns, as the interpreter does. The decoder then builds a `Secret` object from the text (`NativeValues::accepts_secrets`, which a tool's secret answer already uses). The opened text goes from the opening straight into the `Secret` object, and nothing writes it out.
+
+**A query.** Comparing or ordering by a sealed column is refused by the checker for both engines (`a_secret_column_needs_a_key_and_is_never_compared_ordered_or_sent_live`), since the database holds only ciphertext. A query's rows are opened as a read's are.
+
+**What a user sees.** The same rows and the same refusals on both engines. A missing key ("table `Account` has `Secret` columns, but its database declares no data key", or the secret store's own words for a key that is not set), a value sealed for another row, and a key made by `decode_base64_after`, which has no text to store, are each refused with the interpreter's sentence, because the sentence comes from the one function.
+
+## Three tiers
+
+- **Backend:** credentials a program keeps are sealed at rest on both engines, from one implementation.
+- **Interface:** nothing new. A `Secret` never reaches a page, and that stays the rule.
+- **AI:** an assistant's action that stores a token a person gave it now runs in a built server. The trace shows the call and never the token, as under `corvid serve`.
+
+## Alternatives
+
+- **Native code seals the value itself**, by calling a seal export per field before the write. That needs the row's key before the row is written, which the runtime already computes from the same JSON, so the context would be built twice. Refused: two places would build the bound context.
+- **Pass the `Secret` object's pointer in the row's text.** That would add a form of public JSON that is not JSON a reader could check. Refused.
+- **Keep the sealing in `corvid-vm` and link it in.** A built program does not carry the interpreter. Refused.
+
+## Slices
+
+1. **The move** (pure refactor): `tables/sealed.rs` in the runtime, called by the interpreter, with no answer changed. Touches `corvid-vm/src/interp/tables.rs` and `rekey.rs`, which are Desktop's: agreed with that session before it starts.
+2. **Write and read natively**: the encoder export, sealing in `table_write`, opening in `get` and a query, the refusals lifted in `table_not_native` and `table_exports::not_native`. The cases of `crates/corvid-driver/tests/tables_sealed_columns.rs` (stored sealed and read back, a value copied to another row does not open, a key not set or not 32 bytes refused by name without quoting it, a previous key reading old rows) run on the interpreter and as a built binary. It compares what each answers and checks that the database holds `corvid:v1:` ciphertext and not the token. The same rows written by one engine are read by the other.
+
+## Out of scope
+
+`corvid rekey` on a built program (it is a command, not a program feature), `Embedding` columns and a `grounded` table, which are the other two widenings.
