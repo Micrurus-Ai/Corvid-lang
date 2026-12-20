@@ -40,6 +40,7 @@ This is the sentence `corvid serve` gives today, under the built server's own na
   - the rule for which folder holds each database's migrations (`each_history` and `refuse_a_shared_history`, today in `migrate_target.rs`).
 
   The comparison runs on a history, which is a trait the runtime declares. The runtime implements it for SQLite. `corvid-cli` implements it for a Postgres scratch database, which only `corvid migrate plan` uses, and keeps its `postgres` client. A migration file is passed as a name and a path, so the runtime does not learn `corvid-cli`'s file scanner; the scanner moves too if both need it.
+- **What the runtime gains, and what it does not.** The moved code uses only types the runtime already owns: `TableSchema`, `StoredColumn` and the planner's functions are in `corvid_runtime::tables` today. It adds no dependency on a compiler crate, so it does not grow the work of making the runtime depend less on `corvid-syntax`, `corvid-types` and `corvid-ir`. The folder rule takes database names as plain strings, not the driver's declared-database type. The runtime gains one dependency, `anyhow`, already in the workspace. With it, the moved code keeps its error contexts word for word, and no message `corvid serve` or `corvid migrate` prints changes.
 - **Who calls it.**
   - `corvid serve`'s start check, `corvid migrate plan` and `corvid migrate up` call the moved functions; their answers are unchanged.
   - A built server calls them at start, after the presence check, with the table schemas the build already embeds (`RouteTable::checked_tables`) and `migrations/` under the directory it runs in, the folder `corvid serve` reads.
@@ -63,7 +64,7 @@ A built server that starts today can be refused after this change. That happens 
 
 ## Slices
 
-1. Move the comparison into `corvid_runtime::tables`, with the history trait, in commits that only move code. `corvid serve`, `corvid migrate plan` and `corvid migrate up` call the moved functions. Their tests are unchanged and must pass unchanged.
+1. Move the comparison into `corvid_runtime::tables`, with the history trait, in commits that only move code. The folder rule moves in slice 2, where a built server first needs it. `corvid serve`, `corvid migrate plan` and `corvid migrate up` call the moved functions. Their tests are unchanged and must pass unchanged.
 2. A built server calls the moved check at start. One test holds both servers: the same program and the same migrations folder, refused by `corvid serve` and by the built server with the same sentence, and both started once the migration is written.
 
 ## Out of scope

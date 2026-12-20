@@ -1,0 +1,297 @@
+//! The migration files as the schema's history, replayed and compared
+//! with the declared tables.
+//!
+//! The migrations are applied, in order, to an empty database, and the
+//! declared tables are compared with what that leaves. `corvid migrate
+//! plan` writes the migration from the differences; `corvid serve`, `corvid
+//! migrate up` and a built server refuse to start, or to apply, while the
+//! program declares a SQLite change no migration holds. They all call
+//! this one comparison, so they cannot disagree about what a migration
+//! holds.
+//!
+//! On SQLite the history is an in-memory database ([`SqliteHistory`]).
+//! Postgres migrations cannot run there; `corvid migrate plan` replays them
+//! on a scratch database through its own [`MigrationHistory`].
+
+use super::{
+    create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, plan_table_change, register_sqlite_collations,
+    StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE,
+};
+use anyhow::{Context, Result};
+use rusqlite::Connection;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// One migration file: its name, which orders it, the SHA-256 of its
+/// bytes, and where it is.
+pub struct MigrationFile {
+    pub name: String,
+    pub sha256: String,
+    pub path: PathBuf,
+}
+
+/// The `.sql` files in `dir`, in name order; none when `dir` does not
+/// exist.
+pub fn scan_migration_files(dir: &Path) -> Result<Vec<MigrationFile>> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)
+        .with_context(|| format!("cannot read migrations directory `{}`", dir.display()))?
+    {
+        let entry =
+            entry.with_context(|| format!("cannot read entry under `{}`", dir.display()))?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("sql") {
+            continue;
+        }
+        let bytes = std::fs::read(&path)
+            .with_context(|| format!("cannot read migration `{}`", path.display()))?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("<invalid>")
+            .to_string();
+        let sha256 = corvid_hex::encode(&Sha256::digest(&bytes));
+        files.push(MigrationFile { name, sha256, path });
+    }
+    files.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(files)
+}
+
+/// Where the migrations are applied while comparing.
+pub trait MigrationHistory {
+    /// Run one migration's SQL.
+    fn run(&mut self, sql: &str) -> Result<()>;
+
+    /// A table's columns as the migrations left them; empty if no
+    /// migration creates it.
+    fn stored_columns(&mut self, table: &str) -> Result<Vec<StoredColumn>>;
+
+    /// Each `(column, model identity)` the history records for `table`
+    /// (embedding models MI-1); empty when it records none.
+    fn recorded_models(&mut self, table: &str) -> Result<Vec<(String, String)>>;
+
+    /// The model each of `schema`'s embedding columns records in a
+    /// comment, as histories written before the record table did. Only a
+    /// PostgreSQL history has them.
+    fn legacy_comments(&mut self, _schema: &TableSchema) -> Result<HashMap<String, String>> {
+        Ok(HashMap::new())
+    }
+
+    /// The names of a table's indexes as the migrations left them, not
+    /// counting the one SQLite makes for a key.
+    fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>>;
+
+    /// The statements bringing `schema`'s embedding records to its
+    /// declarations, or why they cannot.
+    fn plan_records(&mut self, schema: &TableSchema) -> Result<std::result::Result<Vec<String>, Vec<String>>> {
+        let recorded = self.recorded_models(&schema.name)?;
+        let comments = self.legacy_comments(schema)?;
+        Ok(plan_embedding_records(schema, &recorded, &|column| comments.get(column).cloned()))
+    }
+}
+
+/// A SQLite history: an empty in-memory database.
+pub struct SqliteHistory(Connection);
+
+impl SqliteHistory {
+    pub fn new() -> Result<Self> {
+        let connection = Connection::open_in_memory().context("open an in-memory database")?;
+        register_sqlite_collations(&connection).context("prepare the in-memory database")?;
+        Ok(Self(connection))
+    }
+}
+
+/// A table's only key column, declared exactly `INTEGER`, is SQLite's
+/// rowid and can never hold NULL, though `pragma_table_info` reports it
+/// without `NOT NULL` when a hand-written migration leaves that out. A key
+/// of several columns, or one declared `INT` or `BIGINT`, is not the rowid
+/// and can hold NULL, so it is left as stored.
+fn mark_sqlite_rowid_key_not_null(columns: &mut [StoredColumn]) {
+    if let [key] = columns.iter_mut().filter(|column| column.primary_key).collect::<Vec<_>>().as_mut_slice() {
+        if key.sql_type.eq_ignore_ascii_case("INTEGER") {
+            key.not_null = true;
+        }
+    }
+}
+
+impl MigrationHistory for SqliteHistory {
+    fn run(&mut self, sql: &str) -> Result<()> {
+        self.0.execute_batch(sql).map_err(Into::into)
+    }
+
+    fn stored_columns(&mut self, table: &str) -> Result<Vec<StoredColumn>> {
+        let mut statement = self.0.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")?;
+        let columns = statement.query_map([table], |row| {
+            Ok(StoredColumn {
+                name: row.get(0)?,
+                sql_type: row.get(1)?,
+                not_null: row.get::<_, i64>(2)? != 0,
+                primary_key: row.get::<_, i64>(3)? != 0,
+            })
+        })?;
+        let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
+        mark_sqlite_rowid_key_not_null(&mut columns);
+        Ok(columns)
+    }
+
+    fn recorded_models(&mut self, table: &str) -> Result<Vec<(String, String)>> {
+        let exists: i64 = self.0.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [EMBEDDING_RECORD_TABLE],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.0.prepare(&format!(
+            "SELECT \"column_name\", \"model_identity\" FROM \"{EMBEDDING_RECORD_TABLE}\" WHERE \"table_name\" = ?1"
+        ))?;
+        let rows = statement.query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
+        let mut statement = self.0.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
+        )?;
+        let names = statement.query_map([table], |row| row.get(0))?;
+        Ok(names.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// What the declared tables need that the history does not hold. The
+/// explanations are for every caller; only the planner writes the SQL.
+#[derive(Default)]
+pub struct Differences<'a> {
+    pub created: Vec<&'a TableSchema>,
+    pub changed: Vec<(&'a TableSchema, TableChange)>,
+    pub refusals: Vec<String>,
+    pub recorded_tables: Vec<&'a TableSchema>,
+    pub indexed: Vec<&'a TableSchema>,
+    pub index_changes: Vec<String>,
+    pub sql: String,
+    pub index_sql: String,
+}
+
+/// Replay `migrations` on `history`, which must be fresh, and compare the
+/// declared `schemas` with what that leaves. Rebuilding a table can drop
+/// indexes, so indexes are checked after rehearsing the table changes.
+pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], history: &mut dyn MigrationHistory) -> Result<Differences<'a>> {
+    for migration in migrations {
+        let sql = std::fs::read_to_string(&migration.path)
+            .with_context(|| format!("cannot read migration `{}`", migration.path.display()))?;
+        history
+            .run(&sql)
+            .with_context(|| format!("migration `{}` does not apply in order to an empty database", migration.name))?;
+    }
+
+    let mut differences = Differences::default();
+    let Differences { created, changed, refusals, recorded_tables, indexed, index_changes, sql, index_sql } = &mut differences;
+    for schema in schemas {
+        let stored = history.stored_columns(&schema.name)?;
+        if stored.is_empty() {
+            created.push(schema);
+            continue;
+        }
+        match plan_table_change(schema, &stored) {
+            Ok(None) => {}
+            Ok(Some(change)) => changed.push((schema, change)),
+            Err(reasons) => refusals.extend(reasons),
+        }
+    }
+    // Each embedding column's model, read from the history as it stands:
+    // a column made for another model than it now declares is refused
+    // before any migration is written (embedding models MI-1).
+    let mut records = String::new();
+    for schema in schemas {
+        match history.plan_records(schema)? {
+            Ok(statements) if statements.is_empty() => {}
+            Ok(statements) => {
+                for statement in statements {
+                    records.push_str(&statement);
+                    records.push('\n');
+                }
+                recorded_tables.push(schema);
+            }
+            Err(reasons) => refusals.extend(reasons),
+        }
+    }
+    for table in created.iter() {
+        sql.push_str(&format!("-- Create `{}`.\n", table.name));
+        sql.push_str(&create_table_sql_on(table, table.engine));
+        sql.push('\n');
+    }
+    for (table, change) in changed.iter() {
+        for line in &change.summary {
+            sql.push_str(&format!("-- `{}`: {line}.\n", table.name));
+        }
+        for statement in &change.statements {
+            sql.push_str(statement);
+            sql.push('\n');
+        }
+        sql.push('\n');
+    }
+    if !records.is_empty() {
+        sql.push_str("-- Record the model each embedding column is made for.\n");
+        sql.push_str(&create_record_table_sql());
+        sql.push('\n');
+        sql.push_str(&records);
+        sql.push('\n');
+    }
+    // Indexes are planned against the tables as these changes leave them:
+    // a rebuilt SQLite table has lost its indexes, a renamed column keeps
+    // its index under the old name.
+    // With a refusal there is no safe migration to rehearse. Still
+    // report indexes missing from the existing history.
+    if refusals.is_empty() {
+        history.run(sql).context("the planned migration does not run on the migrated schema")?;
+    }
+    for schema in schemas {
+        let stored = history.stored_indexes(&schema.name)?;
+        let statements = plan_index_changes(schema, &stored);
+        if statements.is_empty() {
+            continue;
+        }
+        for (comment, statement) in statements {
+            index_changes.push(comment.clone());
+            index_sql.push_str(&format!("-- {comment}.\n{statement}\n"));
+        }
+        index_sql.push('\n');
+        indexed.push(schema);
+    }
+    Ok(differences)
+}
+
+/// Why a SQLite database's declared tables are not what its migrations
+/// leave, as one sentence with the fix; `None` when they are. A program
+/// check never writes a migration or replays SQL on the live database.
+pub fn unplanned_sqlite(migrations: &[MigrationFile], schemas: &[TableSchema]) -> Result<Option<String>> {
+    let Some(first) = schemas.first() else { return Ok(None) };
+    let diff = compare(migrations, schemas, &mut SqliteHistory::new()?)?;
+    let fix = if diff.refusals.is_empty() {
+        "run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"
+    } else {
+        "change the declarations as directed, then run `corvid migrate plan`"
+    };
+    let mut reasons = diff.refusals;
+    for table in diff.created {
+        reasons.push(format!("create table `{}`", table.name));
+    }
+    for (table, change) in diff.changed {
+        for line in change.summary {
+            reasons.push(format!("table `{}`: {line}", table.name));
+        }
+    }
+    for table in diff.recorded_tables {
+        reasons.push(format!("record the embedding models for table `{}`", table.name));
+    }
+    reasons.extend(diff.index_changes);
+    Ok((!reasons.is_empty()).then(|| format!(
+        "the program declares changes no migration holds yet: database `{}`: {}; {fix}",
+        first.database, reasons.join("; ")
+    )))
+}
