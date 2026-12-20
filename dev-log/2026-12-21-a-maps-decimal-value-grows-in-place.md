@@ -14,7 +14,7 @@ A compound assignment on a map's slot cannot reuse the ordinary operator check, 
 
 ## Runs where
 
-The interpreter. **A built program refuses a compound assignment on a map's `Decimal` value by name** (it accepts one only for an `Int` or `Float` value), so nothing is compiled wrongly; the native half is added by the session that owns native code in the same pull request, with one test that runs both engines, before the item is ticked.
+The interpreter and a built program. The native half is in the same pull request, written by the session that owns native code, with one test that runs the same program on both engines and compares the result. Before it, a built program refused this by name, so nothing was compiled wrongly in between.
 
 ## Tested
 
@@ -24,6 +24,6 @@ The interpreter. **A built program refuses a compound assignment on a map's `Dec
 
 ## Not tested
 
-- A built program: the native half is not built yet.
+- The native half was run by its own session, not here. A missing key stops both engines and both name the key, but in different words, for an `Int` value too: the interpreter calls it a type mismatch. That is filed on the backend list and is the interpreter's to reword.
 - A missing key with a `Decimal` value has no new test; it takes the path the `Int` case takes.
 - Other value types in a map (`Duration`, a time) keep being refused; they are not in this change.
