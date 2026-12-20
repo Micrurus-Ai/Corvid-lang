@@ -307,7 +307,7 @@ fn arithmetic_failure_message(kind: i64, line: i64) -> String {
 /// the message a program stops with.
 #[no_mangle]
 pub extern "C" fn corvid_library_index_failed(index: i64, length: i64) {
-    fail_stop(format!("corvid: list index {index} out of bounds for length {length}"), LibraryStop::Error);
+    fail_stop(format!("corvid: runtime error: index {index} out of bounds for list of length {length}"), LibraryStop::Error);
 }
 
 /// The failure that ended a library call, if one did, cleared from the

@@ -41,7 +41,9 @@ int64_t* corvid_list_slots(void* payload) {
 }
 
 void corvid_list_bounds_error(int64_t index, int64_t length) {
-    fprintf(stderr, "corvid: list index %lld out of bounds for length %lld\n",
+    /* The interpreter's words (`corvid_vm::errors`), so a program stops
+       with the same sentence on both engines. */
+    fprintf(stderr, "corvid: runtime error: index %lld out of bounds for list of length %lld\n",
             (long long)index, (long long)length);
     exit(1);
 }
