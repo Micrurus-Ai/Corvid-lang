@@ -29,6 +29,12 @@ pub struct JsonDecodeError {
     pub also: Vec<JsonDecodeError>,
     /// The decode stopped at [`MOST_REFUSED`], so more may be refused.
     pub stopped_at_most: bool,
+    /// The JSON that was sent at `path` and refused, when it may be shown
+    /// back: `None` when nothing was sent there, and when the type at that
+    /// place is or can hold a `Secret` ([`crate::holds_secret`]). The
+    /// decoder sets it where it refuses a value; a refusal's entry writes
+    /// it as `value`.
+    pub value: Option<J>,
 }
 
 /// The most refusals one decode reports. Past it the decode stops reading
@@ -38,7 +44,15 @@ pub const MOST_REFUSED: usize = 50;
 
 impl JsonDecodeError {
     pub fn new(path: &str, expected: impl Into<String>, found: impl Into<String>) -> Self {
-        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false }
+        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false, value: None }
+    }
+
+    /// This refusal, of `value`, the JSON that was sent there. Only for a
+    /// value that may be shown back: never one that is or can hold a
+    /// `Secret`.
+    pub fn of_value(mut self, value: &J) -> Self {
+        self.value = Some(value.clone());
+        self
     }
 
     /// This refusal, made by `rule` as the source writes it.

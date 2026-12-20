@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use crate::refused_input::{Refused, RefusedBy, RefusedInput, Sent};
+use crate::refused_input::{Refused, RefusedInput, Sent};
 
 /// A value a calc rule refused, and where it sits in what was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +27,7 @@ pub struct RefusedByRule {
 impl RefusedByRule {
     /// This refusal as one refused value of an input that was `sent` so.
     pub fn refused(&self, sent: Sent) -> Refused {
-        let by = RefusedBy::OwnRule { slot: self.slot.clone(), name: self.rule.clone(), words: self.message.clone(), found: self.found.clone() };
-        Refused { path: self.path.clone(), under: None, sent, by }
+        Refused::by_own_rule(sent, self.path.clone(), self.slot.clone(), self.rule.clone(), self.message.as_deref(), self.found.clone())
     }
 }
 
@@ -131,7 +130,7 @@ mod tests {
                 "field": "Line.sku",
                 "rule": "valid_sku",
                 "message": "a SKU is three letters",
-                "refused": [{ "path": "lines[1].sku", "in": "body", "message": "a SKU is three letters", "found": "\"ab\"", "rule": "valid_sku", "missing": false }],
+                "refused": [{ "path": "lines[1].sku", "in": "body", "message": "a SKU is three letters", "found": "\"ab\"", "rule": "valid_sku", "missing": false, "value": "ab" }],
             })
         );
     }

@@ -109,7 +109,9 @@ A refused value from a request is answered `400`. Its `refused` list
 names every value a rule refused, each where it sits in what was sent
 (`link`, `orders[1].sku`) and in which part of the request (`query` or
 `body`), with the rule's message, and says whether nothing was sent
-there (`missing`). A form a person
+there (`missing`). It carries what was sent as `value`, as JSON,
+unless the value is or can hold a `Secret` or is longer than 200
+characters. A form a person
 posted comes back with each of those messages beside its field. The
 [backend guide](../guides/backend.md) shows the whole answer.
 

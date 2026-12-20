@@ -250,17 +250,22 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     assert_eq!((form["refused"][0]["in"].as_str(), form["refused"][1]["in"].as_str()), (Some("body"), Some("body")), "{form}");
     // `item` was not sent; `quantity` was sent and refused.
     assert_eq!((form["refused"][0]["missing"].as_bool(), form["refused"][1]["missing"].as_bool()), (Some(true), Some(false)), "{form}");
+    // What was sent comes back as `value`, the text as typed; nothing was sent for `item`.
+    assert_eq!((form["refused"][0].get("value"), &form["refused"][1]["value"]), (None, &serde_json::json!("12")), "{form}");
     // A list its rule refused as a whole is found as what was measured.
     let query = request(&built_addr, "GET", "/orders/7?status=late&status=early&tag=a&tag=b&tag=c");
     let query: serde_json::Value = serde_json::from_str(&query.body).expect("a JSON refusal");
     let tag = query["refused"].as_array().expect("every refused field").iter().find(|entry| entry["path"] == "tag").expect("the tag is refused").clone();
     assert_eq!(tag["found"], "a list of 3 items", "{query}");
     assert_eq!(tag["in"], "query", "{query}");
+    assert_eq!(tag["value"], serde_json::json!(["a", "b", "c"]), "{query}");
     let every = send(&built_addr, "POST", "/orders", JSON, r#"{"item":7,"quantity":"two","tags":[]}"#);
     let every: serde_json::Value = serde_json::from_str(&every.body).expect("a JSON refusal");
     let paths: Vec<&str> = every["refused"].as_array().expect("every refused field").iter().map(|entry| entry["path"].as_str().unwrap()).collect();
     assert_eq!(paths, ["item", "quantity"], "{every}");
     assert_eq!(every["refused"][0]["in"], "body", "{every}");
+    // A JSON body's value is the JSON itself: a number is a number, text is text.
+    assert_eq!((&every["refused"][0]["value"], &every["refused"][1]["value"]), (&serde_json::json!(7), &serde_json::json!("two")), "{every}");
     // A path with routes for some methods: one it declares runs, another is 405.
     assert_eq!(request(&built_addr, "GET", "/orders").body, r#""every order""#);
     for addr in [&served_addr, &built_addr] {

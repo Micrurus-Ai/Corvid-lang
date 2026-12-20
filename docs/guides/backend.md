@@ -191,8 +191,8 @@ names every refused value, each in one shape, whichever rule refused it:
   "found": "a string",
   "detail": "at `lines[0].quantity`: expected Int, found a string",
   "refused": [
-    { "path": "lines[0].quantity", "in": "body", "message": "must be Int", "found": "a string", "rule": "Int", "missing": false },
-    { "path": "lines[0].sku", "in": "body", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)", "missing": false }
+    { "path": "lines[0].quantity", "in": "body", "message": "must be Int", "found": "a string", "rule": "Int", "missing": false, "value": "two" },
+    { "path": "lines[0].sku", "in": "body", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)", "missing": false, "value": "" }
   ]
 }
 ```
@@ -205,6 +205,31 @@ names every refused value, each in one shape, whichever rule refused it:
 | `found` | What was sent there. |
 | `rule` | What refused it, as the source writes it: `between(1, 120)`, `web_address`, or the expected type. |
 | `missing` | `true` when nothing was sent there: a required field left out. `false` for a value that was sent and refused. Read this, and not the words of `found` or `message`, to tell the two apart. |
+| `value` | What was sent there, as JSON: a number is a number and text is text, never JSON inside a string. A form's or a query's value is the text that was typed. The one key that can be left out; see below. |
+
+`value` is left out in four cases, and a caller must not take its
+absence to mean that nothing was sent (`missing` says that):
+
+- Nothing was sent there.
+- The value is a `Secret`, or the type at that place can hold one
+  anywhere inside it. A record with a `Secret` field that is refused as a
+  whole is not sent back, and neither is a list of such records. A field
+  beside the `Secret` that is refused on its own is.
+- It is longer than 200 characters of JSON.
+- The key is one the type does not declare. No type says what it holds,
+  so it is not sent back.
+
+Two more things to know about it:
+
+- When a `calc` rule of your own refuses a record that has a `Secret`
+  inside it, `value` is the record with `"<redacted>"` in the `Secret`'s
+  place, as `found` shows it. A `Secret` field a rule refuses on its own
+  has no `value`. Text that is exactly `<redacted>` is treated the same
+  way and is left out.
+- A list sent in a form or a query that its rule refuses as a whole
+  (`len_between(1, 2)` with three items) has the items as they were read
+  into their type: `[1, 2, 3]` for a list of `Int`, not `["1", "2", "3"]`.
+  One refused text is always the text as typed.
 
 This answers `{"lines": [{"quantity": "two", "sku": ""}]}` sent to a
 route whose `Line` has `quantity: Int` and `sku: String where

@@ -77,7 +77,7 @@ fn option_field_accepts_a_value_null_or_absence() {
 #[test]
 fn option_field_rejects_the_internal_envelope() {
     let error = decode(json!({"title": "a", "tag": {"tag": "some", "value": "x"}}), &NOTE, UnknownFields::Ignore).unwrap_err();
-    assert_eq!(error, JsonDecodeError::new("tag", "String", "an object"));
+    assert_eq!(error, JsonDecodeError::new("tag", "String", "an object").of_value(&json!({"tag": "some", "value": "x"})));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn refinements_are_enforced_at_their_path() {
     let body = json!({"id": 7, "items": [{"sku": "a", "quantity": 100}]});
     let error = decode(body, &ORDER, UnknownFields::Ignore).unwrap_err();
     // The rule that refused it is named too, so a refusal can say which.
-    assert_eq!(error, JsonDecodeError::new("items[0].quantity", "a number between 1 and 99", "100").by_rule("between(1, 99)"));
+    assert_eq!(error, JsonDecodeError::new("items[0].quantity", "a number between 1 and 99", "100").by_rule("between(1, 99)").of_value(&json!(100)));
 }
 
 #[test]
