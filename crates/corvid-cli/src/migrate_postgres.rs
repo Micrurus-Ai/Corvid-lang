@@ -63,6 +63,7 @@ pub(crate) fn cmd_migrate_down(
     label: &str,
     client: &mut Client,
     dry_run: bool,
+    show: bool,
 ) -> Result<u8> {
     let migrations = scan_migration_files(dir)?;
     let mut tx = client.transaction()?;
@@ -70,11 +71,18 @@ pub(crate) fn cmd_migrate_down(
     let (history, _) = read_history(&mut tx, state)?;
     let outcome = Outcome::before("down", dry_run, dir, label, &migrations, &history);
     let details = || {
+        if !show {
+            // Without `--details`, only what the sentence cannot say.
+            for item in crate::migrate_cmd::detect_migration_drift(&migrations, &history) {
+                println!("drift: {} {}", item.kind, item.message);
+            }
+            return;
+        }
         if report_migrations("down", dir, state, label, dry_run, &migrations, &history).is_some() {
             println!("down_migrations: {}", down_dir.display());
         }
     };
-    let rollback = match outcome.rollback(down_dir, &history, details)? {
+    let rollback = match outcome.rollback(down_dir, &history, details, show)? {
         std::ops::ControlFlow::Break(code) => return Ok(code),
         std::ops::ControlFlow::Continue(rollback) => rollback,
     };
