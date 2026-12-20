@@ -29,6 +29,7 @@ mod plain_variants;
 pub use plain_variants::has_plain_variants;
 mod type_names;
 pub use type_names::type_name_among;
+pub mod readable_label;
 pub mod types;
 
 pub use lower::{ir_database, lower, lower_connector_auth, lower_with_modules};
