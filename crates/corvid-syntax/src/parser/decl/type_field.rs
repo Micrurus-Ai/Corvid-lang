@@ -607,6 +607,25 @@ impl<'a> Parser<'a> {
             }
             return Ok(Some(corvid_ast::Refinement::NotBlank { length: Some((min, max)) }));
         }
+        if form == "at_most_places" {
+            let places = self.places_bound()?;
+            // `at_most_places(2) and between(0.01, 100000)`: the places,
+            // and a range.
+            if !matches!(self.peek(), TokKind::KwAnd) {
+                return Ok(Some(corvid_ast::Refinement::AtMostPlaces { places, range: None }));
+            }
+            self.bump(); // and
+            let (joined, joined_span) = self.expect_ident()?;
+            if joined != "between" {
+                return Err(self.rules_that_cannot_be_joined(&format!("at_most_places and {joined}"), joined_span));
+            }
+            self.expect(TokKind::LParen, "`(` after the refinement form")?;
+            let min = self.expect_range_bound()?.as_decimal();
+            self.expect(TokKind::Comma, "`,` between refinement bounds")?;
+            let max = self.expect_range_bound()?.as_decimal();
+            self.expect(TokKind::RParen, "`)` after refinement bounds")?;
+            return Ok(Some(corvid_ast::Refinement::AtMostPlaces { places, range: Some(corvid_ast::DecimalRange { min, max }) }));
+        }
         self.expect(TokKind::LParen, "`(` after the refinement form")?;
         // `between` takes a whole number or a decimal at each bound; any
         // other form here is not a rule, and is named below.
@@ -616,6 +635,16 @@ impl<'a> Parser<'a> {
         let max = if between { self.expect_range_bound()? } else { RangeBound::Whole(self.expect_refinement_int()?) };
         self.expect(TokKind::RParen, "`)` after refinement bounds")?;
         if matches!(self.peek(), TokKind::KwAnd) {
+            // `between(0.01, 100000) and at_most_places(2)`: a range, and
+            // the places. Places are a `Decimal`'s, so the range is one of
+            // decimals however its bounds are written.
+            if between && matches!(self.peek_ahead(1), TokKind::Ident(joined) if joined == "at_most_places") {
+                self.bump(); // and
+                self.bump(); // at_most_places
+                let places = self.places_bound()?;
+                let range = corvid_ast::DecimalRange { min: min.as_decimal(), max: max.as_decimal() };
+                return Ok(Some(corvid_ast::Refinement::AtMostPlaces { places, range: Some(range) }));
+            }
             return Err(self.rules_that_cannot_be_joined(&format!("{form} and ..."), self.peek_span()));
         }
         match form.as_str() {
@@ -654,14 +683,39 @@ impl<'a> Parser<'a> {
         Ok((min as u64, max as u64))
     }
 
-    /// Narrowed for now, by name: the one pair of rules a field can join
-    /// is a length and `not_blank`. Any other pair is refused here, and
-    /// never read as the first rule alone.
+    /// `(n)` after `at_most_places`: a whole number of places from 0 to
+    /// the most a `Decimal` holds. A number outside that can hold no
+    /// value, or every value, and is refused here.
+    fn places_bound(&mut self) -> Result<u8, ParseError> {
+        self.expect(TokKind::LParen, "`(` after `at_most_places`")?;
+        let span = self.peek_span();
+        let most = corvid_decimal::MAX_SCALE;
+        let expected = format!("a whole number of decimal places from 0 to {most}, the most a `Decimal` holds: `at_most_places(2)`");
+        // Read as a bound of a range is, so `2.5` is named for what it is.
+        let places = match self.expect_range_bound() {
+            Ok(RangeBound::Whole(places)) => places,
+            Ok(RangeBound::Decimal(written)) => {
+                return Err(ParseError { kind: ParseErrorKind::UnexpectedToken { got: format!("`at_most_places({written})`"), expected }, span });
+            }
+            Err(_) => {
+                return Err(ParseError { kind: ParseErrorKind::UnexpectedToken { got: describe_token(self.peek()), expected }, span });
+            }
+        };
+        let Some(places) = u8::try_from(places).ok().filter(|places| *places <= most) else {
+            return Err(ParseError { kind: ParseErrorKind::UnexpectedToken { got: format!("`at_most_places({places})`"), expected }, span });
+        };
+        self.expect(TokKind::RParen, "`)` after the number of places")?;
+        Ok(places)
+    }
+
+    /// Narrowed for now, by name: the pairs of rules a field can join are
+    /// a length with `not_blank`, and a range with `at_most_places`. Any
+    /// other pair is refused here, and never read as the first rule alone.
     fn rules_that_cannot_be_joined(&self, written: &str, span: corvid_ast::Span) -> ParseError {
         ParseError {
             kind: ParseErrorKind::UnexpectedToken {
                 got: format!("`{written}`"),
-                expected: "`len_between(min, max) and not_blank`: a length and `not_blank` are the one pair of rules that can be joined today".into(),
+                expected: "`len_between(min, max) and not_blank` or `between(min, max) and at_most_places(n)`: a length with `not_blank`, and a range with `at_most_places`, are the pairs of rules that can be joined today".into(),
             },
             span,
         }

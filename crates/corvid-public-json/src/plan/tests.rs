@@ -88,6 +88,34 @@ fn a_decimal_range_reads_back_with_its_bounds_as_written() {
     }
 }
 
+/// A bound on decimal places is written as its number, beside the range
+/// it is joined to when there is one, and reads back as the same rule. A
+/// plan whose places do not read is an error, never a field with a range
+/// alone or with no rule.
+#[test]
+fn decimal_places_read_back_alone_and_joined_to_a_range() {
+    let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+    let alone = Refinement::AtMostPlaces { places: 0, range: None };
+    let joined = Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.01"), max: decimal("100000.00") }) };
+    let mut count = field("count", Type::Decimal);
+    count.refinement = Some(alone.clone());
+    let mut amount = field("amount", Type::Decimal);
+    amount.refinement = Some(joined.clone());
+    let invoice = IrType { id: DefId(7), name: "Invoice".into(), fields: vec![count, amount], variants: vec![], span: Span::new(0, 0) };
+    let plan = DecodePlan { root: Type::Struct(DefId(7)), types: vec![invoice], shapes: BTreeMap::new(), owning_maps: vec![] };
+    let text = plan.to_text().expect("writes");
+    assert!(text.contains(r#""at_most_places":0"#) && text.contains(r#""at_most_places":2"#) && text.contains(r#""decimal_between":["0.01","100000.00"]"#), "{text}");
+    let read = DecodePlan::from_text(&text).expect("reads");
+    let rules: Vec<_> = read.types[0].fields.iter().map(|field| field.refinement.clone().expect("the rule is kept")).collect();
+    assert_eq!(rules, [alone, joined]);
+    assert_eq!(rules[1].describe(), "between(0.01, 100000.00) and at_most_places(2)");
+    for broken in [r#""at_most_places":29"#, r#""at_most_places":-1"#, r#""at_most_places":"2""#, r#""at_most_places":2.5"#] {
+        let text = text.replace(r#""at_most_places":2"#, broken);
+        let error = DecodePlan::from_text(&text).err().unwrap_or_else(|| panic!("{broken} was read as a plan"));
+        assert!(error.contains("is not a number of decimal places"), "{error}");
+    }
+}
+
 #[test]
 fn a_type_without_a_plan_form_is_refused_by_name() {
     let plan = DecodePlan { root: Type::Stream(Box::new(Type::Int)), types: vec![], shapes: BTreeMap::new(), owning_maps: vec![] };

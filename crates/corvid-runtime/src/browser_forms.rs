@@ -14,7 +14,7 @@ use crate::browser_answers::{REFUSED_FIELD_ID, REFUSED_SENTENCE_ID};
 use crate::readable_label::readable_label;
 use corvid_ir::IrType;
 use corvid_public_json::request_text::json_request_text;
-use corvid_public_json::text_scalar::DECIMAL_PATTERN;
+use corvid_public_json::text_scalar::decimal_pattern;
 use corvid_resolve::DefId;
 use corvid_types::Type;
 use serde_json::{json, Value as J};
@@ -387,6 +387,8 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
 /// its `min` and `max`. A `Decimal`'s range is not drawn: its control is
 /// exact text, which HTML's `min` and `max` do not apply to, so the
 /// browser checks the shape of what is typed and the server the range.
+/// A `Decimal`'s places are part of that shape, so `at_most_places(n)`
+/// is drawn: the control's `pattern` takes no more digits after the point.
 /// The server checks every value again.
 fn control(
     html: &mut String,
@@ -453,8 +455,13 @@ fn control(
         Kind::Choice(options) => choice(html, &name, &options, held, &marks),
         // Exact text. A `Decimal` is not a `type="number"` control, which
         // may rewrite what was typed; the pattern only saves a round trip,
-        // and the server reads the text with the `Decimal` parser.
-        Kind::Decimal => write!(html, "<input required inputmode=\"decimal\" pattern=\"{DECIMAL_PATTERN}\"{marks} name=\"{name}\"{value}>").unwrap(),
+        // and the server reads the text with the `Decimal` parser. A
+        // field held to `at_most_places(n)` takes no more digits after
+        // the point than that, by the one pattern its schema carries.
+        Kind::Decimal => {
+            let pattern = decimal_pattern(rule.and_then(corvid_ast::Refinement::decimal_places));
+            write!(html, "<input required inputmode=\"decimal\" pattern=\"{pattern}\"{marks} name=\"{name}\"{value}>").unwrap()
+        }
         // An `Instant` is written with its offset, so the form never
         // guesses a time zone for the person.
         Kind::Instant => write!(html, "<input required {INSTANT_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),

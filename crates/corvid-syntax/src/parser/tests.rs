@@ -3938,6 +3938,95 @@ fn a_bound_that_is_not_an_exact_decimal_is_refused() {
     assert!(length.contains("an integer refinement bound"), "{length}");
 }
 
+/// `at_most_places(n)` stands alone or is joined to a range with `and`,
+/// in either order, on a field, a parameter and a column. Joined, it is
+/// one rule that holds both, its range one of decimals however the
+/// bounds are written.
+#[test]
+fn parses_a_bound_on_decimal_places_alone_and_joined_to_a_range() {
+    let src = "\
+type Invoice:
+    amount: Decimal where between(0.01, 100000) and at_most_places(2)
+    weight: Decimal where at_most_places(3) and between(0, 500)
+    units: Decimal where at_most_places(0)
+    rate: Decimal where at_most_places(28)
+
+agent pay(amount: Decimal where at_most_places(2)) -> Decimal:
+    return amount
+
+table Payment:
+    key id: Int
+    amount: Decimal where between(-0.50, 0.50) and at_most_places(2)
+";
+    let file = parse_file_src(src);
+    let rules: Vec<String> = file
+        .decls
+        .iter()
+        .flat_map(|d| match d {
+            Decl::Type(t) => t.fields.iter().map(|f| f.refinement.clone()).collect::<Vec<_>>(),
+            Decl::Agent(a) => a.params.iter().map(|p| p.refinement.clone()).collect(),
+            Decl::Table(t) => t.record.fields.iter().map(|f| f.refinement.clone()).collect(),
+            _ => Vec::new(),
+        })
+        .flatten()
+        .map(|rule| {
+            assert!(matches!(rule, corvid_ast::Refinement::AtMostPlaces { .. }), "{rule:?}");
+            rule.describe()
+        })
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            "between(0.01, 100000) and at_most_places(2)",
+            "between(0, 500) and at_most_places(3)",
+            "at_most_places(0)",
+            "at_most_places(28)",
+            "at_most_places(2)",
+            "between(-0.50, 0.50) and at_most_places(2)",
+        ]
+    );
+    let Decl::Type(invoice) = &file.decls[0] else { panic!("a type") };
+    let rule = invoice.fields[0].refinement.clone().unwrap();
+    let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+    assert!(rule.admits_decimal(&decimal("12.5")) && !rule.admits_decimal(&decimal("1.005")) && !rule.admits_decimal(&decimal("1.500")));
+}
+
+/// The number of places is a whole number from 0 to the 28 a `Decimal`
+/// holds, and no other pair of rules is joined: each is refused where it
+/// is written, and never read as the first rule alone.
+#[test]
+fn a_number_of_places_out_of_reach_and_any_other_pair_are_refused() {
+    let refused = |rule: &str| {
+        let tokens = lex(&format!("type T:\n    x: Decimal where {rule}\n")).expect("lex");
+        let (_, errors) = parse_file(&tokens);
+        assert!(!errors.is_empty(), "`{rule}` was accepted");
+        format!("{errors:?}")
+    };
+    for (rule, written) in [("at_most_places(29)", "`at_most_places(29)`"), ("at_most_places(-1)", "`at_most_places(-1)`"), ("at_most_places(2.5)", "`at_most_places(2.5)`"), ("at_most_places(300)", "`at_most_places(300)`")] {
+        let said = refused(rule);
+        assert!(said.contains(written) && said.contains("a whole number of decimal places from 0 to 28, the most a `Decimal` holds"), "{rule}: {said}");
+    }
+    let joined = refused("between(0.01, 5) and at_most_places(29)");
+    assert!(joined.contains("a whole number of decimal places from 0 to 28"), "{joined}");
+    assert!(refused("at_most_places(two)").contains("a whole number of decimal places from 0 to 28"));
+    let pairs = "a length with `not_blank`, and a range with `at_most_places`, are the pairs of rules that can be joined today";
+    for pair in [
+        "at_most_places(2) and not_blank",
+        "at_most_places(2) and len_between(1, 5)",
+        "at_most_places(2) and at_most_places(3)",
+        "between(1, 9) and not_blank",
+        "between(1, 9) and between(2, 3)",
+        "len_between(1, 9) and at_most_places(2)",
+        "not_blank and at_most_places(2)",
+    ] {
+        let said = refused(pair);
+        assert!(said.contains(pairs), "{pair}: {said}");
+    }
+    // A third rule is not joined to a pair.
+    refused("between(1, 9) and at_most_places(2) and not_blank");
+    refused("at_most_places(2) and between(1, 9) and not_blank");
+}
+
 #[test]
 fn parses_timeout_only_and_combined_try_forms() {
     // Timeout-only: `try slow() timeout 2000`.

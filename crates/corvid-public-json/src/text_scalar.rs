@@ -129,6 +129,25 @@ pub const DURATION_PATTERN: &str =
 /// says nothing of how many digits a `Decimal` holds; the parser does.
 pub const DECIMAL_PATTERN: &str = "[+-]?[0-9]+(\\.[0-9]+)?";
 
+/// [`DECIMAL_PATTERN`] for a `Decimal` held to `at_most_places(n)`: the
+/// same shape, with no more than `n` digits after the point, and no point
+/// when `n` is 0. With no bound on its places it is `DECIMAL_PATTERN`
+/// itself. The one copy, for the field a form draws and the schema a
+/// client or an assistant reads, so the browser's check is exactly the
+/// shape the server's rule admits (`Refinement::admits_decimal` counts
+/// the places of what the parser read). Not anchored, as that is not.
+pub fn decimal_pattern(at_most_places: Option<u8>) -> String {
+    let whole = DECIMAL_PATTERN.strip_suffix(ANY_PLACES).expect("the decimal pattern ends with its places");
+    match at_most_places {
+        None => DECIMAL_PATTERN.to_string(),
+        Some(0) => whole.to_string(),
+        Some(places) => format!("{whole}(\\.[0-9]{{1,{places}}})?"),
+    }
+}
+
+/// The end of [`DECIMAL_PATTERN`]: a point and any number of digits.
+const ANY_PLACES: &str = "(\\.[0-9]+)?";
+
 /// The JSON Schema for a text-scalar type by name, as OpenAPI and
 /// prompt schemas publish it. `None` for any other name.
 pub fn json_schema_by_name(name: &str) -> Option<J> {
@@ -240,6 +259,29 @@ mod decimal_pattern_tests {
         let schema = super::json_schema_by_name("Decimal").unwrap();
         assert_eq!(schema["pattern"], format!("^{DECIMAL_PATTERN}$"));
         assert_eq!(schema["pattern"], "^[+-]?[0-9]+(\\.[0-9]+)?$", "the published text does not change");
+    }
+
+    /// With a bound on its places the pattern takes exactly the text the
+    /// rule admits: what the parser reads, written with no more digits
+    /// after the point than the rule allows. `1.500` has three.
+    #[test]
+    fn the_pattern_for_a_number_of_places_is_what_the_rule_admits() {
+        use super::decimal_pattern;
+        assert_eq!(decimal_pattern(None), DECIMAL_PATTERN);
+        assert_eq!(decimal_pattern(Some(2)), "[+-]?[0-9]+(\\.[0-9]{1,2})?");
+        assert_eq!(decimal_pattern(Some(0)), "[+-]?[0-9]+");
+        let texts = [
+            "12.50", "12.5", "12", "+12.50", "-12.50", "0", "007", "1.0", "-0.5", "1.005", "1.500", "0.000", "1.50", "7.", ".5", "", "1e3", "1,00", " 1", "1 ", "+",
+            "abc", "1.2.3", "0.1234567890123456789012345678", "0.12345678901234567890123456789",
+        ];
+        for places in [0, 1, 2, 3, corvid_decimal::MAX_SCALE] {
+            let pattern = regex::Regex::new(&format!("^{}$", decimal_pattern(Some(places)))).unwrap();
+            let rule = corvid_ast::Refinement::AtMostPlaces { places, range: None };
+            for text in texts {
+                let admitted = corvid_decimal::Decimal::parse(text).is_ok_and(|amount| rule.admits_decimal(&amount));
+                assert_eq!(pattern.is_match(text), admitted, "`{text}` with at most {places} places: the rule says {admitted}");
+            }
+        }
     }
 }
 

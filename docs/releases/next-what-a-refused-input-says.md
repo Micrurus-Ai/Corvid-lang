@@ -35,6 +35,10 @@ The tables are written by a test from the code that refuses each value (`crates/
 | `between(1, 6)` on an `Int`, sent `0` | `must be a number between 1 and 6` | `` `0` is not a number between 1 and 6 `` | `Write a number between 1 and 6.` |
 | `between(5, 5)` on an `Int`, sent `4` | `must be the number 5` | `` `4` is not the number 5 `` | `Write the number 5.` |
 | `between(0.01, 100000.00)` on a `Decimal`, sent `0.009` | `must be a number between 0.01 and 100000.00` | `` `0.009` is not a number between 0.01 and 100000.00 `` | `Write a number between 0.01 and 100000.00.` |
+| `at_most_places(2)` on a `Decimal`, sent `1.005` or `1.500` | (the rule is new) | (the rule is new) | `Write an amount with at most 2 decimal places.` |
+| `at_most_places(1)` on a `Decimal`, sent `0.25` | (the rule is new) | (the rule is new) | `Write an amount with at most 1 decimal place.` |
+| `at_most_places(0)` on a `Decimal`, sent `7.0` | (the rule is new) | (the rule is new) | `Write an amount with no decimal places.` |
+| `between(0.01, 100000.00) and at_most_places(2)`, sent `1.005` (too many places), `100000.01` (out of range) or `0.001` (both) | (the rule is new) | (the rule is new) | `Write a number between 0.01 and 100000.00 with at most 2 decimal places.` |
 | `len_between(1, 40) and not_blank`, left empty | `must be text of 1 to 40 characters that is not blank` | `an empty value is not text of 1 to 40 characters that is not blank` | `Write text of 1 to 40 characters that is not blank.` |
 | `len_between(1, 80)`, left empty | `must be text of 1 to 80 characters` | `an empty value is not text of 1 to 80 characters` | `Write text of 1 to 80 characters.` |
 | `len_between(6, 6)`, sent `abc` | `must be text of exactly 6 characters` | `` `abc` is not text of exactly 6 characters `` | `Write text of exactly 6 characters.` |

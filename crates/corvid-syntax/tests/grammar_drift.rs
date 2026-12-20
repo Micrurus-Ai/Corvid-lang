@@ -347,6 +347,9 @@ type Invoice:
     amount: Decimal where between(0.01, 100000)
     change: Decimal where between(-0.50, 0.50)
     offset: Int where between(-5, 5)
+    price: Decimal where between(0.01, 100000) and at_most_places(2)
+    weight: Decimal where at_most_places(3) and between(0, 500)
+    count: Decimal where at_most_places(0)
 "#,
     ),
     (
@@ -850,6 +853,8 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("type_field", "record_types_and_stores"),
     ("refinement", "refinements"),
     ("length", "refinements"),
+    ("range", "refinements"),
+    ("places", "refinements"),
     ("range_bound", "refinements"),
     ("duration_literal", "duration_literals"),
     ("duration_unit", "duration_literals"),
