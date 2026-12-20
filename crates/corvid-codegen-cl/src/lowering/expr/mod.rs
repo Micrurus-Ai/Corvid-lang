@@ -988,7 +988,13 @@ pub(super) fn lower_expr(
             }
             Ok(value)
         }
-        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::StringParseInt, receiver, .. } => {
+        // `parse_int` and `parse_float`: a `Result` whose slot the runtime
+        // fills with the number or the error, answering its tag.
+        IrExprKind::BuiltinMethod {
+            kind: kind @ (corvid_types::BuiltinMethodKind::StringParseInt | corvid_types::BuiltinMethodKind::StringParseFloat),
+            receiver,
+            ..
+        } => {
             let (text, borrowed) = lower_container_maybe_borrowed(
                 builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
@@ -997,7 +1003,12 @@ pub(super) fn lower_expr(
                 builder, module, runtime, &expr.ty, zero, &Type::Int, RESULT_TAG_OK, expr.span,
             )?;
             let slot = builder.ins().iadd_imm(result, i64::from(RESULT_PAYLOAD_OFFSET));
-            let parse = module.declare_func_in_func(runtime.string_parse_int, builder.func);
+            let parser = if *kind == corvid_types::BuiltinMethodKind::StringParseFloat {
+                runtime.string_parse_float
+            } else {
+                runtime.string_parse_int
+            };
+            let parse = module.declare_func_in_func(parser, builder.func);
             let call = builder.ins().call(parse, &[text, slot]);
             let tag = builder.inst_results(call)[0];
             builder.ins().store(MemFlags::trusted(), tag, result, RESULT_TAG_OFFSET);

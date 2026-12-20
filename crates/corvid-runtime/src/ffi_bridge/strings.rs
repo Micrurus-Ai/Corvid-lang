@@ -247,6 +247,27 @@ pub unsafe extern "C" fn corvid_string_parse_int(value: CorvidString, payload: *
     }
 }
 
+/// Borrow a String and initialize a Result<Float, String> payload slot,
+/// as [`corvid_string_parse_int`] does for an Int.
+///
+/// # Safety
+/// The input descriptor must remain live for this call. `payload` must
+/// point to an aligned, writable native Result payload slot.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_string_parse_float(value: CorvidString, payload: *mut f64) -> i64 {
+    let text = unsafe { borrow_corvid_string(&value) };
+    match crate::string::parse_float(text) {
+        Ok(number) => {
+            unsafe { payload.write(number) };
+            0
+        }
+        Err(message) => {
+            unsafe { payload.cast::<CorvidString>().write(string_from_rust(message)) };
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod wiping_tests {
     use super::*;

@@ -129,6 +129,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let string_parse_int_id = module
         .declare_function("corvid_string_parse_int", Linkage::Import, &char_at_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare string_parse_int: {e}"), Span::new(0, 0)))?;
+    let string_parse_float_id = module
+        .declare_function("corvid_string_parse_float", Linkage::Import, &char_at_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare string_parse_float: {e}"), Span::new(0, 0)))?;
     // B03 text methods: encoders take the text and return a String;
     // decoders also take a Result payload slot and return its tag,
     // the `corvid_string_parse_int` shape.
@@ -1220,6 +1223,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         string_split,
         list_join_strings,
         string_parse_int: string_parse_int_id,
+        string_parse_float: string_parse_float_id,
         text_methods,
         decimal_operations,
         time_operations,

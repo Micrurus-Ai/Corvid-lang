@@ -110,6 +110,8 @@ mod map_remove;
 mod number_methods;
 #[path = "parity/option_questions.rs"]
 mod option_questions;
+#[path = "parity/reading_numbers.rs"]
+mod reading_numbers;
 #[path = "parity/conflicts.rs"]
 mod conflicts;
 #[path = "parity/function_values.rs"]

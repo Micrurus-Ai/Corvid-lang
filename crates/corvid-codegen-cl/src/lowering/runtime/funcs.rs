@@ -79,6 +79,7 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_list_join_strings(list, separator) -> String`.
     pub list_join_strings: FuncId,
     pub string_parse_int: FuncId,
+    pub string_parse_float: FuncId,
     /// The B03 text encoders and decoders, by method.
     pub text_methods: Vec<(corvid_types::BuiltinMethodKind, FuncId)>,
     /// B06 `Decimal` operators and methods, by operation.
