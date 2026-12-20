@@ -9,19 +9,10 @@
 //! text read with `from_json`. Joined to a range, a value that breaks either, or both, is
 //! refused with the one rule named.
 //!
-//! Each case is written once and run on the interpreter and on both
-//! engines, the built binary answering or stopping as the interpreter
-//! does. Native code does not check this rule yet and refuses to build a
-//! program whose code makes a value it holds, so those cases are ignored
-//! on both engines until it does; the cases that only read what arrives
-//! from outside go through the decoder both engines share, and run on
-//! both now.
-//!
-//! What is missing for the ignored cases: an arm for
-//! `(Refinement::AtMostPlaces, Type::Decimal)` in native code's
-//! `emit_refinement_check`. When it lands, the `#[ignore]` lines and the
-//! `_on_the_interpreter` tests go, with
-//! `corvid-driver/src/rules_awaiting_native.rs`.
+//! Each case is written once and run on the interpreter and as a built
+//! binary, the binary answering or stopping as the interpreter does. Native
+//! code checks the rule where a value is made through the runtime, which
+//! asks `Refinement::admits_decimal`, the one place places are counted.
 
 #[path = "support/both_engines.rs"]
 mod engines;
@@ -30,32 +21,6 @@ use engines::{both_engines, built, interpreted, stopped_with};
 #[path = "support/table_engines.rs"]
 mod table_engines;
 use table_engines::TestDatabase;
-
-/// Where a case runs.
-#[derive(Clone, Copy)]
-enum On {
-    Interpreter,
-    BothEngines,
-}
-
-impl On {
-    /// `source` where the case runs: its answer, or what it stopped with.
-    async fn run(self, source: &str) -> Result<String, String> {
-        match self {
-            On::Interpreter => interpreted(source).await,
-            On::BothEngines => both_engines(source).await,
-        }
-    }
-
-    /// `sentence` is what the run stopped with, on each engine it ran on.
-    #[track_caller]
-    fn stopped_with(self, stop: &str, sentence: &str) {
-        match self {
-            On::Interpreter => assert!(stop.contains(sentence), "the interpreter: {stop}\nexpected: {sentence}"),
-            On::BothEngines => stopped_with(stop, sentence),
-        }
-    }
-}
 
 const TYPES: &str = "
 type Money = Decimal
@@ -90,127 +55,103 @@ fn program(body: &str, text: &str) -> String {
 /// one place and two pass two places, a negative amount among them, and
 /// three do not, `1.500` included. With no places allowed, a point is one
 /// too many.
-async fn places_are_counted_as_written(on: On) {
+async fn places_are_counted_as_written() {
     let two = "agent main(text: String) -> String:\n    return Price(amount_of(text), 1).amount.to_string()\n";
     for inside in ["12.5", "1.50", "0", "7", "-3.25", "0.00"] {
-        assert_eq!(on.run(&program(two, inside)).await, Ok(inside.to_string()));
+        assert_eq!(both_engines(&program(two, inside)).await, Ok(inside.to_string()));
     }
     for outside in ["1.005", "1.500", "0.000", "-0.001"] {
-        let stopped = on.run(&program(two, outside)).await.unwrap_err();
-        on.stopped_with(&stopped, &format!("`Price.amount` must be at_most_places(2), but this value is {outside}"));
+        let stopped = both_engines(&program(two, outside)).await.unwrap_err();
+        stopped_with(&stopped, &format!("`Price.amount` must be at_most_places(2), but this value is {outside}"));
     }
     let none = "agent main(text: String) -> String:\n    return Price(1, amount_of(text)).units.to_string()\n";
     for inside in ["0", "7", "-3", "100000"] {
-        assert_eq!(on.run(&program(none, inside)).await, Ok(inside.to_string()));
+        assert_eq!(both_engines(&program(none, inside)).await, Ok(inside.to_string()));
     }
     for outside in ["7.0", "0.5", "-3.00"] {
-        let stopped = on.run(&program(none, outside)).await.unwrap_err();
-        on.stopped_with(&stopped, &format!("`Price.units` must be at_most_places(0), but this value is {outside}"));
+        let stopped = both_engines(&program(none, outside)).await.unwrap_err();
+        stopped_with(&stopped, &format!("`Price.units` must be at_most_places(0), but this value is {outside}"));
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn places_are_counted_as_written_on_the_interpreter() {
-    places_are_counted_as_written(On::Interpreter).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "native code does not check `at_most_places` yet"]
 async fn places_are_counted_as_written_on_both_engines() {
-    places_are_counted_as_written(On::BothEngines).await;
+    places_are_counted_as_written().await;
 }
 
 /// Joined to a range, both hold, whichever was written first. A value in
 /// range with too many places, one with the right places out of range and
 /// one that breaks both are each refused, and each is told the one rule,
 /// the range first.
-async fn a_range_and_places_hold_together(on: On) {
+async fn a_range_and_places_hold_together() {
     let amount = "agent main(text: String) -> String:\n    return Invoice(\"ana\", amount_of(text), 0).amount.to_string()\n";
     for inside in ["0.01", "19.9", "19.90", "100000", "100000.00"] {
-        assert_eq!(on.run(&program(amount, inside)).await, Ok(inside.to_string()));
+        assert_eq!(both_engines(&program(amount, inside)).await, Ok(inside.to_string()));
     }
     for outside in ["1.005", "0.010", "100000.01", "0.00", "0.001", "100000.001"] {
-        let stopped = on.run(&program(amount, outside)).await.unwrap_err();
-        on.stopped_with(&stopped, &format!("`Invoice.amount` must be between(0.01, 100000) and at_most_places(2), but this value is {outside}"));
+        let stopped = both_engines(&program(amount, outside)).await.unwrap_err();
+        stopped_with(&stopped, &format!("`Invoice.amount` must be between(0.01, 100000) and at_most_places(2), but this value is {outside}"));
     }
     let fee = "agent main(text: String) -> String:\n    return Invoice(\"ana\", 1, amount_of(text)).fee.to_string()\n";
-    assert_eq!(on.run(&program(fee, "50.00")).await, Ok("50.00".into()));
+    assert_eq!(both_engines(&program(fee, "50.00")).await, Ok("50.00".into()));
     for outside in ["50.01", "1.005", "-0.001"] {
-        let stopped = on.run(&program(fee, outside)).await.unwrap_err();
-        on.stopped_with(&stopped, &format!("`Invoice.fee` must be between(0, 50) and at_most_places(2), but this value is {outside}"));
+        let stopped = both_engines(&program(fee, outside)).await.unwrap_err();
+        stopped_with(&stopped, &format!("`Invoice.fee` must be between(0, 50) and at_most_places(2), but this value is {outside}"));
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_range_and_places_hold_together_on_the_interpreter() {
-    a_range_and_places_hold_together(On::Interpreter).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "native code does not check `at_most_places` yet"]
 async fn a_range_and_places_hold_together_on_both_engines() {
-    a_range_and_places_hold_together(On::BothEngines).await;
+    a_range_and_places_hold_together().await;
 }
 
 /// A record update, a field assignment and arithmetic that gives a field
 /// more places than it may have are refused as a new record is. A product
 /// has the places of both its numbers: `10.00 * 1.5` is `15.000`.
-async fn a_record_update_and_a_field_assignment_are_checked_too(on: On) {
+async fn a_record_update_and_a_field_assignment_are_checked_too() {
     let said = |value: &str| format!("`Invoice.amount` must be between(0.01, 100000) and at_most_places(2), but this value is {value}");
     let update = "agent main(text: String) -> String:\n    base = Invoice(\"ana\", 10, 0)\n    changed = Invoice { amount: amount_of(text), ..base }\n    return changed.amount.to_string()\n";
-    assert_eq!(on.run(&program(update, "12.5")).await, Ok("12.5".into()));
-    let stopped = on.run(&program(update, "1.500")).await.unwrap_err();
-    on.stopped_with(&stopped, &said("1.500"));
+    assert_eq!(both_engines(&program(update, "12.5")).await, Ok("12.5".into()));
+    let stopped = both_engines(&program(update, "1.500")).await.unwrap_err();
+    stopped_with(&stopped, &said("1.500"));
 
     let assigned = "agent main(text: String) -> String:\n    invoice = Invoice(\"ana\", 10, 0)\n    invoice.amount = amount_of(text)\n    return invoice.amount.to_string()\n";
-    assert_eq!(on.run(&program(assigned, "1.50")).await, Ok("1.50".into()));
-    let stopped = on.run(&program(assigned, "1.005")).await.unwrap_err();
-    on.stopped_with(&stopped, &said("1.005"));
+    assert_eq!(both_engines(&program(assigned, "1.50")).await, Ok("1.50".into()));
+    let stopped = both_engines(&program(assigned, "1.005")).await.unwrap_err();
+    stopped_with(&stopped, &said("1.005"));
 
     let multiplied = "agent main(text: String) -> String:\n    invoice = Invoice(\"ana\", 10.00, 0)\n    invoice.amount = invoice.amount * amount_of(text)\n    return invoice.amount.to_string()\n";
-    assert_eq!(on.run(&program(multiplied, "2")).await, Ok("20.00".into()));
-    let stopped = on.run(&program(multiplied, "1.5")).await.unwrap_err();
-    on.stopped_with(&stopped, &said("15.000"));
+    assert_eq!(both_engines(&program(multiplied, "2")).await, Ok("20.00".into()));
+    let stopped = both_engines(&program(multiplied, "1.5")).await.unwrap_err();
+    stopped_with(&stopped, &said("15.000"));
     // Rounded to the places the field has, the same product is kept.
     let rounded = "agent main(text: String) -> String:\n    invoice = Invoice(\"ana\", 10.00, 0)\n    invoice.amount = (invoice.amount * amount_of(text)).round_half_even(2)\n    return invoice.amount.to_string()\n";
-    assert_eq!(on.run(&program(rounded, "1.5")).await, Ok("15.00".into()));
+    assert_eq!(both_engines(&program(rounded, "1.5")).await, Ok("15.00".into()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_record_update_and_a_field_assignment_are_checked_too_on_the_interpreter() {
-    a_record_update_and_a_field_assignment_are_checked_too(On::Interpreter).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "native code does not check `at_most_places` yet"]
 async fn a_record_update_and_a_field_assignment_are_checked_too_on_both_engines() {
-    a_record_update_and_a_field_assignment_are_checked_too(On::BothEngines).await;
+    a_record_update_and_a_field_assignment_are_checked_too().await;
 }
 
 /// A call with a ruled parameter is stopped before the callee runs.
-async fn a_call_with_a_ruled_parameter_is_checked_when_it_starts(on: On) {
+async fn a_call_with_a_ruled_parameter_is_checked_when_it_starts() {
     let body = "agent charge(amount: Decimal where at_most_places(2) and between(0.30, 999.99)) -> String:\n    return \"charged \" + amount.to_string()\n\nagent count(units: Decimal where at_most_places(0)) -> String:\n    return \"counted \" + units.to_string()\n\nagent main(text: String) -> String:\n    return charge(amount_of(text))\n";
-    assert_eq!(on.run(&program(body, "0.30")).await, Ok("charged 0.30".into()));
-    assert_eq!(on.run(&program(body, "12.5")).await, Ok("charged 12.5".into()));
+    assert_eq!(both_engines(&program(body, "0.30")).await, Ok("charged 0.30".into()));
+    assert_eq!(both_engines(&program(body, "12.5")).await, Ok("charged 12.5".into()));
     for outside in ["1.005", "1.500", "0.29", "999.991"] {
-        let stopped = on.run(&program(body, outside)).await.unwrap_err();
-        on.stopped_with(&stopped, &format!("`amount` is {outside}, outside `between(0.30, 999.99) and at_most_places(2)`, in this call to `charge`"));
+        let stopped = both_engines(&program(body, outside)).await.unwrap_err();
+        stopped_with(&stopped, &format!("`amount` is {outside}, outside `between(0.30, 999.99) and at_most_places(2)`, in this call to `charge`"));
     }
     let whole = body.replace("return charge(amount_of(text))", "return count(amount_of(text))");
-    assert_eq!(on.run(&program(&whole, "7")).await, Ok("counted 7".into()));
-    let stopped = on.run(&program(&whole, "7.0")).await.unwrap_err();
-    on.stopped_with(&stopped, "`units` is 7.0, outside `at_most_places(0)`, in this call to `count`");
+    assert_eq!(both_engines(&program(&whole, "7")).await, Ok("counted 7".into()));
+    let stopped = both_engines(&program(&whole, "7.0")).await.unwrap_err();
+    stopped_with(&stopped, "`units` is 7.0, outside `at_most_places(0)`, in this call to `count`");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_call_with_a_ruled_parameter_is_checked_when_it_starts_on_the_interpreter() {
-    a_call_with_a_ruled_parameter_is_checked_when_it_starts(On::Interpreter).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "native code does not check `at_most_places` yet"]
 async fn a_call_with_a_ruled_parameter_is_checked_when_it_starts_on_both_engines() {
-    a_call_with_a_ruled_parameter_is_checked_when_it_starts(On::BothEngines).await;
+    a_call_with_a_ruled_parameter_is_checked_when_it_starts().await;
 }
 
 /// Text read with `from_json` is held to the places by the one check a
@@ -269,7 +210,7 @@ fn ledger_steps() -> Vec<(String, Result<String, String>)> {
 /// The table's steps where each engine has its own database: a row
 /// written to a ruled column holds the rule however it is written, and
 /// nothing with too many places is stored.
-async fn a_table_write_with_too_many_places_is_refused(on: On) {
+async fn a_table_write_with_too_many_places_is_refused() {
     for database in TestDatabase::every_engine().await {
         let source = ledger(&database.settings());
         database.create_tables(&source).await;
@@ -283,7 +224,6 @@ async fn a_table_write_with_too_many_places_is_refused(on: On) {
         }
         database.finish().await;
     }
-    let On::BothEngines = on else { return };
     for database in TestDatabase::every_engine().await {
         let source = ledger(&database.settings());
         database.create_tables(&source).await;
@@ -300,14 +240,8 @@ async fn a_table_write_with_too_many_places_is_refused(on: On) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_table_write_with_too_many_places_is_refused_on_the_interpreter() {
-    a_table_write_with_too_many_places_is_refused(On::Interpreter).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "native code does not check `at_most_places` yet"]
 async fn a_table_write_with_too_many_places_is_refused_on_both_engines() {
-    a_table_write_with_too_many_places_is_refused(On::BothEngines).await;
+    a_table_write_with_too_many_places_is_refused().await;
 }
 
 /// A stored row that breaks the column's rule was written outside this
@@ -317,7 +251,6 @@ async fn a_table_write_with_too_many_places_is_refused_on_both_engines() {
 /// shares with the interpreter.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stored_amount_with_too_many_places_is_refused_when_read_on_both_engines() {
-    let on = On::BothEngines;
     let dir = tempfile::tempdir().expect("tempdir");
     let database = dir.path().join("ledger.sqlite").to_string_lossy().replace('\\', "/");
     let source = format!(
@@ -328,8 +261,8 @@ async fn a_stored_amount_with_too_many_places_is_refused_when_read_on_both_engin
         .execute_batch("CREATE TABLE \"Payment\" (\"id\" INTEGER PRIMARY KEY NOT NULL, \"amount\" TEXT NOT NULL, \"revision\" INTEGER NOT NULL);\n INSERT INTO \"Payment\" VALUES (1, '1.500', 1);")
         .expect("seed a row written outside the program");
     drop(connection);
-    let stop = on.run(&source).await.unwrap_err();
-    on.stopped_with(&stop, "a stored `Payment` row breaks `Payment.amount` must be between(0.01, 100000) and at_most_places(2)");
+    let stop = both_engines(&source).await.unwrap_err();
+    stopped_with(&stop, "a stored `Payment` row breaks `Payment.amount` must be between(0.01, 100000) and at_most_places(2)");
     let (interpreted, built) = stop.split_once("\n--- built ---\n").expect("a stop from both engines");
     assert!(interpreted.contains("1.500") && built.contains("1.500"), "{stop}");
 }

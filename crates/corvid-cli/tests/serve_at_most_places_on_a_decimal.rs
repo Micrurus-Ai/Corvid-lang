@@ -13,9 +13,7 @@
 //! --target=server` builds as native code, and holds both to the same
 //! answers. What arrives from outside is read by the decoder both share.
 //! An action's own ruled parameter is also checked where the call starts,
-//! which native code does not do for this rule yet, so it refuses to build
-//! that program: that one case runs on `corvid serve` now and is ignored
-//! on both servers until native code checks the rule.
+//! on both servers.
 
 mod serve_support;
 
@@ -292,12 +290,6 @@ fn an_actions_own_parameter_is_held(app: &Served, server: &str) {
 /// A rule on an action's own parameter answers `400` with the entry a
 /// record's field gets, never `500`.
 #[test]
-fn an_actions_own_parameter_is_held_on_corvid_serve() {
-    an_actions_own_parameter_is_held(&served(CHARGE), "corvid serve");
-}
-
-#[test]
-#[ignore = "native code does not check `at_most_places` yet, so the server with a ruled parameter does not build"]
 fn an_actions_own_parameter_is_held_on_both_servers() {
     for (server, app) in servers(CHARGE) {
         an_actions_own_parameter_is_held(&app, server);
