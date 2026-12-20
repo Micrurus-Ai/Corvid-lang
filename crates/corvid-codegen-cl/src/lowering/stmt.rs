@@ -193,9 +193,32 @@ fn lower_stmt(
                     super::expr::set_runtime_may_hold(builder, module, runtime, false);
                 }
                 let old = builder.inst_results(call)[0];
-                hold_next(true);
-                item = lower_binop_strict(builder, *op, old, item, *span, module, runtime)?;
-                hold_next(false);
+                if crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element)) {
+                    // The value is borrowed for the call, and the set
+                    // below releases it. A held missing key reads 0, no
+                    // text to call with: no call is made, and the held
+                    // path below lets the right side go.
+                    if tested {
+                        let combine = builder.create_block();
+                        let after = builder.create_block();
+                        builder.append_block_param(after, I64);
+                        let kept = if is_refcounted_type(&value.ty) { item } else { builder.ins().iconst(I64, 0) };
+                        builder.ins().brif(old, combine, &[], after, &[kept.into()]);
+                        builder.switch_to_block(combine);
+                        builder.seal_block(combine);
+                        let combined = super::expr::combine_text_scalar_values(builder, module, runtime, *op, element, &value.ty, old, item, *span)?;
+                        builder.ins().jump(after, &[combined.into()]);
+                        builder.switch_to_block(after);
+                        builder.seal_block(after);
+                        item = builder.block_params(after)[0];
+                    } else {
+                        item = super::expr::combine_text_scalar_values(builder, module, runtime, *op, element, &value.ty, old, item, *span)?;
+                    }
+                } else {
+                    hold_next(true);
+                    item = lower_binop_strict(builder, *op, old, item, *span, module, runtime)?;
+                    hold_next(false);
+                }
             }
             let set = module.declare_func_in_func(runtime.map_set, builder.func);
             if tested && op.is_some() {
@@ -214,6 +237,11 @@ fn lower_stmt(
                 // A key held as its value has no reference to release.
                 if keys.last().is_some_and(|key| is_refcounted_type(&key.ty)) {
                     emit_release(builder, module, runtime, index);
+                }
+                // A text value made for the slot, or the right side kept
+                // when no call was made, is not stored: let it go.
+                if is_refcounted_type(element) {
+                    emit_release(builder, module, runtime, item);
                 }
                 builder.ins().jump(after, &[]);
                 builder.switch_to_block(store);
