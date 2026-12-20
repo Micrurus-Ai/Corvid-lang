@@ -1255,8 +1255,10 @@ agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext)
 
 /// Library failures LF-3: an integer operation that fails inside a library
 /// call returns `CORVID_CALL_RUNTIME_ERROR` naming the failure, and the
-/// host keeps running: an overflow in `n * 1000000000000` and a division by
-/// zero. Before, each trapped and ended the host process.
+/// host keeps running: an overflow in `n * 1000000000000`, a division by
+/// zero, and a number method that stops (`pow` overflowing, `sqrt` of a
+/// negative number), each in the interpreter's words. Before, each trapped
+/// and ended the host process, or was refused by the build.
 #[test]
 fn an_arithmetic_failure_inside_a_library_returns_a_runtime_error() {
     let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
@@ -1270,6 +1272,14 @@ agent scale(n: Int) -> Int:
 pub extern "c"
 agent ratio(a: Int, b: Int) -> Int:
     return a / b + 1
+
+pub extern "c"
+agent square(n: Int) -> Int:
+    return n.pow(2) + 1
+
+pub extern "c"
+agent root(x: Float) -> Float:
+    return x.sqrt()
 "#,
     );
     unsafe {
@@ -1316,6 +1326,14 @@ agent ratio(a: Int, b: Int) -> Int:
         assert_eq!(status, CorvidCallStatus::RuntimeError);
         assert!(text.as_deref().unwrap_or("").contains("division by zero"), "{text:?}");
         assert_eq!(call("ratio", "[7, 2]"), (CorvidCallStatus::Ok, Some("4".to_string())));
+        let (status, text) = call("square", "[4000000000]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError);
+        assert!(text.as_deref().unwrap_or("").contains("pow() overflows: 4000000000^2 does not fit in Int"), "{text:?}");
+        assert_eq!(call("square", "[3]"), (CorvidCallStatus::Ok, Some("10".to_string())), "the host is still running");
+        let (status, text) = call("root", "[-4.0]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError);
+        assert!(text.as_deref().unwrap_or("").contains("sqrt() of a negative number (-4)"), "{text:?}");
+        assert_eq!(call("root", "[6.25]"), (CorvidCallStatus::Ok, Some("2.5".to_string())));
         std::mem::forget(lib);
     }
 }

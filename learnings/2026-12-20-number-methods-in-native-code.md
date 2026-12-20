@@ -7,4 +7,4 @@ cap = score.min(100)
 root = 2.0.pow(0.5)    # 1.4142135623730951 on both
 ```
 
-`abs` and `pow` on an `Int`, and `sqrt`, can stop a program, and still run on the interpreter only; a build says so by name.
+`abs` and `pow` on an `Int`, and `sqrt`, run in a built program too; where one cannot answer, both engines stop with the same sentence.
