@@ -46,6 +46,11 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_list_truncate(list, length, typeinfo)`: cuts a list in
     /// place, releasing what is past the cut (`ListTruncate`).
     pub list_truncate: FuncId,
+    /// `corvid_list_reverse(list)`: `list.reverse()`, in place.
+    pub list_reverse: FuncId,
+    /// `corvid_list_sort(list, kind)`: `list.sort()`, in place, `kind`
+    /// being the items' equality layout.
+    pub list_sort: FuncId,
     /// `corvid_list_slice(list, start, end, typeinfo)`: `list.slice(start, end)`,
     /// with the interpreter's clamped bounds.
     pub list_slice: FuncId,
@@ -57,6 +62,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub map_set: FuncId,
     pub map_require_int: FuncId,
     pub map_find: FuncId,
+    /// `corvid_ordered_map_remove_at(map, value_slot)`: takes out the
+    /// entry `map_find` found, handing its value to the caller.
+    pub map_remove_at: FuncId,
     pub map_snapshot: FuncId,
     pub string_cmp: FuncId,
     pub string_to_upper: FuncId,
