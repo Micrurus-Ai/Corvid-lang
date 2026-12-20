@@ -1,6 +1,6 @@
 # At most `n` decimal places on a `Decimal`
 
-Slice 2 of [an amount the page cannot show](../docs/proposals/an-amount-the-page-cannot-show.md), readiness item 227. The pull request is a draft: native code's check of the rule where a value is made in code is added by the session that owns native code, on the same branch, before it leaves draft. Until then the feature is not done and nothing is ticked.
+Slice 2 of [an amount the page cannot show](../docs/proposals/an-amount-the-page-cannot-show.md), readiness item 227. This entry is the interpreter half and what both engines share; native code's check where a value is made in code was added on the same branch by the session that owns native code ([its entry](2026-12-21-at-most-places-in-native-code.md)). The rule runs on both engines. Item 227 stays open for slice 3.
 
 **What.** `amount: Decimal where at_most_places(2)`, alone or joined to a range, `between(0.01, 100000) and at_most_places(2)`, in either order, on a record's field, a variant's payload, a parameter and a table's column. Places are counted as written: `12.5` and `1.50` pass, `1.005` does not, and `1.500` does not either, because a `Decimal` keeps its scale and prints it. `n` is a whole number from 0 to 28 (`corvid_decimal::MAX_SCALE`). From the one declaration:
 
@@ -23,9 +23,9 @@ Slice 2 of [an amount the page cannot show](../docs/proposals/an-amount-the-page
 
 **Schema: which and why.** Slice 1 could not put a range in the schema's own vocabulary, because a `Decimal` travels as text. Places are part of the shape of that text, so they can be: the field's `pattern` becomes the anchored places pattern, which a JSON Schema validator checks. The number is also published as `x-corvid-max-decimal-places`, and the description says the rule in the server's words. The contract carries `max_decimal_places` and `pattern`. A joined range stays `x-corvid-minimum` and `x-corvid-maximum`.
 
-**`corvid run`.** As slice 1's first half did: `rules_awaiting_native` lists the one rule native code does not check yet, and `corvid run` runs such a program on the interpreter and says why. Removed with the native check.
+**`corvid run`.** While the branch had only this half, `rules_awaiting_native` kept such a program on the interpreter under `corvid run`. The native half removed it.
 
-**In native code's files: no edit.** `emit_refinement_check` refuses a pair of rule and type it does not list. `corvid build` on a program that builds a ruled record in code answers "native codegen does not yet support: checking the rule `between(0.01, 100000) and at_most_places(2)` on a `Decimal`; run it with `corvid run`", held by a test (`run_at_most_places_on_a_decimal.rs`) and seen again in the five ignored both-engines tests, which fail today with that sentence. A program that only reads ruled values from outside builds and is held by the shared decoder: `from_json`, a stored row read back, and a route's form, query and body pass on both engines now.
+**Before the native half.** `emit_refinement_check` refused a pair of rule and type it does not list, so `corvid build` on a program that builds a ruled record in code answered "native codegen does not yet support: checking the rule `between(0.01, 100000) and at_most_places(2)` on a `Decimal`" and never built one that kept the value unchecked. A program that only reads ruled values from outside was already held by the shared decoder on both engines: `from_json`, a stored row read back, and a route's form, query and body.
 
 ## Found and fixed
 
@@ -57,6 +57,6 @@ The machine's disk reached the point where builds stop, so these were not built:
 
 ## Not tested
 
-- Native code's check of the rule: it does not exist yet. Five driver tests and one server test are ignored for it.
+- Native code's check is tested in its own entry: the five driver tests and the server test that were ignored here run on both engines there.
 - A browser. The patterns were compiled and run in V8 as a browser compiles them; no page was opened.
 - Postgres: the table test ran on SQLite only (`CORVID_TEST_POSTGRES_URL` was not set).
