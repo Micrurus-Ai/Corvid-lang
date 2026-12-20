@@ -65,7 +65,7 @@ them exactly, never through a `Float`: `0.01` is accepted and `0.009` is
 not; `100000.00` is the number `100000` and is accepted, and `100000.01`
 is not. A whole bound is a decimal too, so `between(0, 50)` on a
 `Decimal` accepts `50.00` and refuses `50.01`. A refusal shows each
-bound as you wrote it: "must be a number between 0.01 and 100000". A
+bound as you wrote it: "Write a number between 0.01 and 100000." A
 bound with a decimal point on an `Int` is a compile error, and so is a
 bound a `Decimal` cannot hold exactly, such as `1e3`. A range does not
 limit how many digits follow the point: `0.015` is inside
@@ -80,8 +80,13 @@ write what a person is told when their value is refused:
     link: String where web_address else "Start the link with https://"
 ```
 
-Without `else`, the message names the rule: "`NewItem.link` must satisfy
-`web_address`". For now the calc must be declared in the same module as
+A person whose value is refused is told those words and nothing else.
+Without `else` they are told "This value is not accepted.", so write the
+`else`: only you know what the rule wants. The calc's name is never
+shown to a person; a refusal's entry carries it in `rule`, for you and
+for a log. (A value your own code builds that breaks the rule stops the
+run with an error that names the field and the rule: "`NewItem.link`
+must satisfy `web_address`".) For now the calc must be declared in the same module as
 the type; a calc imported from another module is refused, and the
 message says to declare one here that calls it. `else` after
 `not_blank` is refused: the built-in rule says what it refused in its
@@ -145,7 +150,7 @@ and rule gets:
 
 ```json
 {"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)",
- "message": "must be a number between 1 and 9", "found": "30", "value": 30, "missing": false}
+ "message": "Write a number between 1 and 9.", "found": "30", "value": 30, "missing": false}
 ```
 
 The same holds for a form, for `corvid act` and for an assistant's

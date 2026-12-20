@@ -181,7 +181,8 @@ A request body is checked against its declared type before the
 handler runs. A key the type does not declare, a value of the wrong
 kind, a missing field, a value outside a field's rule, or a value a
 `calc` rule of your own refuses returns HTTP 400. Its `refused` list
-names every refused value, each in one shape, whichever rule refused it:
+names every refused value, each in one entry of one shape, whichever
+rule refused it and however it was sent:
 
 ```json
 {
@@ -189,22 +190,31 @@ names every refused value, each in one shape, whichever rule refused it:
   "path": "lines[0].quantity",
   "expected": "Int",
   "found": "a string",
-  "detail": "at `lines[0].quantity`: expected Int, found a string",
+  "detail": "`lines[0].quantity`: Write a whole number. (1 more value was refused.)",
   "refused": [
-    { "path": "lines[0].quantity", "in": "body", "label": "Quantity", "message": "must be Int", "found": "a string", "rule": "Int", "missing": false, "value": "two" },
-    { "path": "lines[0].sku", "in": "body", "label": "Sku", "message": "must be text of 1 to 12 characters", "found": "\"\"", "rule": "len_between(1, 12)", "missing": false, "value": "" }
+    { "path": "lines[0].quantity", "in": "body", "label": "Quantity", "message": "Write a whole number.", "found": "a string", "rule": "Int", "missing": false, "value": "two" },
+    { "path": "lines[0].sku", "in": "body", "label": "Sku", "message": "Write text of 1 to 12 characters.", "found": "\"\"", "rule": "len_between(1, 12)", "missing": false, "value": "" }
   ]
 }
 ```
+
+**What to key on.** A `400` whose body has a `refused` list is a refused
+input. For each entry, a program reads `path` (which value), `in` (which
+part of the request), `rule` (what refused it) and `missing` (whether
+anything was sent). Those keep their meaning from one release to the
+next. **Never compare `message` or `detail` to exact text.** They are
+words for a person, and words for a person may be reworded in any
+release ([what may change](../stability.md)). Show them; do not branch
+on them.
 
 | Key of an entry | What it is |
 | --- | --- |
 | `path` | Where the value sits in what was sent: `minutes`, `lines[0].quantity`. A form's field is its name. |
 | `in` | Which part of the request the value was sent in: `query` or `body`. A form is a body, and so is an action's input. A route can read a query and a body at once, and this says which one a `path` is in. A value in the route's own path is refused without a list today (`invalid_path_param`); when it has one, its entry will say `path`. |
-| `label` | What a page calls the field: its `shown as`, or else the label a form draws from its name (`due_date` is `Due date`). For a value inside a list or a record, the label of the field at the end of the path: `lines[0].quantity` is `Quantity`, and an item of a list, `days[1]`, has the list's label. Empty when the whole body or query is refused, which names no field. A page of your own can show it beside `message`. |
-| `message` | What to tell a person, without the field's name: your own words where the rule has `else "..."`. |
+| `label` | What a page calls the field: its `shown as`, or else the label a form draws from its name (`due_date` is `Due date`). For a value inside a list or a record, the label of the field at the end of the path: `lines[0].quantity` is `Quantity`, and an item of a list, `days[1]`, has the list's label. Empty when the whole body or query is refused, which names no field. A page of your own shows it beside `message`. |
+| `message` | One whole sentence for a person that says what to write there: `Write a number between 1 and 6.`, `Fill this in.`, or your own words where the rule has `else "..."`. It is the same sentence for a JSON body, a form, a query and a flag of `corvid act`. It never names the field, shows the value, or names a type or a `calc`, so a page can put it under the field as it is. A rule of your own with no `else` says `This value is not accepted.` |
 | `found` | What was sent there. |
-| `rule` | What refused it, as the source writes it: `between(1, 120)`, `web_address`, or the expected type. |
+| `rule` | What refused it, as the source writes it: `between(1, 120)`, `web_address`, or the expected type. For a developer and a log, and what a program branches on; not shown to a person. |
 | `missing` | `true` when nothing was sent there: a required field left out. `false` for a value that was sent and refused. Read this, and not the words of `found` or `message`, to tell the two apart. |
 | `value` | What was sent there, as JSON: a number is a number and text is text, never JSON inside a string. A form's or a query's value is the text that was typed. The one key that can be left out; see below. |
 
@@ -238,14 +248,23 @@ len_between(1, 12)`. Inside a list, the first item with a refused value
 is the last one read. The list is in the order the values are read,
 whichever kind of rule refused each.
 
-The keys outside the list describe its first entry, as they did before
-the list was added, and stay. Which keys they are depends on what
+`detail` is one line for a log or a terminal, made from the list: the
+first entry's `path` in code marks, its `message`, and how many more
+values were refused. It is the same line whichever rule refused the
+first value. It names the field as a program does, by its path; a page
+names it by `label`. When the whole body is refused there is no path,
+and `detail` is the sentence alone: `Send an object.`
+
+The other keys outside the list describe its first entry, as they did
+before the list was added, and stay. Which keys they are depends on what
 refused that first value:
 
 | The first value was refused by | Keys outside the list |
 | --- | --- |
 | its type or a built-in rule | `detail`, `path`, `expected` and `found`; an action with several inputs adds `parameter` |
 | a `calc` rule of your own | `detail`, `field` (`Order.sku`), `rule`, and `message` when the rule has `else "..."` |
+
+Read the list, not these: every refused value is in it, in one shape.
 
 A form or a query has `detail` alone for a value its type refused. An
 answer never mixes the two rows: when a `calc` rule refused the first

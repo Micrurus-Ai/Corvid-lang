@@ -108,6 +108,8 @@ The tables are written by a test from the code that refuses each value (`crates/
 
 <!-- written by the test: end -->
 
+The two tables below are written by hand. What is printed and shown now is held by tests that run the command and a real server (`act_command.rs`, `serve_refusals_in_words.rs`, and `a_refusal_says_one_sentence_on_both_servers.rs` for a built server); what was printed and shown before is from the tests and the code of 0.2.6.
+
 ## `corvid act`
 
 | Refused | Printed before | Printed now |
@@ -116,7 +118,7 @@ The tables are written by a test from the code that refuses each value (`crates/
 | a flag that is not of its type | ``error: `--seats` `two` is not a whole number`` | ``error: `--seats`: Write a whole number.`` |
 | a flag that was not given | ``error: `--seats` is required`` | ``error: `--seats`: Fill this in.`` |
 | a flag a rule of your own refuses, when it is the only refusal | ``error: `NewSignUp.date`: Write the date as 2027-03-13. (this value is "tomorrow", which `is_workshop_date` refuses)`` | ``error: `--date`: Write the date as 2027-03-13.`` |
-| a value in `--json` | `error: at `seats`: expected a number between 1 and 6, found 0` (the first value only) | ``error: `seats`: Write a number between 1 and 6.`` (one line for each refused value) |
+| a value in `--json` | ``error: at `seats`: expected a number between 1 and 6, found 0`` (the first value only) | ``error: `seats`: Write a number between 1 and 6.`` (one line for each refused value) |
 
 ## The page a refused form comes back on
 
