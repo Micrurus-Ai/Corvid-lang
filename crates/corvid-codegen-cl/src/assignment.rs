@@ -53,10 +53,10 @@ pub fn native_indexed_assignment(
         };
         indices.push(index);
     }
-    // A compound operator on a list's `Decimal` or time item calls the
-    // operator's runtime entry point on the slot's value; a map's value
-    // takes one only as an `Int` or a `Float`.
-    let text_item = matches!(root_ty, Type::List(_)) && crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element));
+    // A compound operator on a list's item or a map's value that holds a
+    // `Decimal` or a time value calls the operator's runtime entry point
+    // on the value the slot holds.
+    let text_item = crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element));
     if op.is_some() && !matches!(element, Type::Int | Type::Float) && !text_item {
         return None;
     }
