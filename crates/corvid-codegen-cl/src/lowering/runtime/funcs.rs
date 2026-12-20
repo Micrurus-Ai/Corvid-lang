@@ -54,6 +54,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_list_slice(list, start, end, typeinfo)`: `list.slice(start, end)`,
     /// with the interpreter's clamped bounds.
     pub list_slice: FuncId,
+    /// `corvid_list_range(start, end, typeinfo)`: `range(start, end)`, a
+    /// new `List<Int>` the caller owns.
+    pub list_range: FuncId,
     pub list_new: FuncId,
     pub list_bounds_error: FuncId,
     pub list_append: FuncId,

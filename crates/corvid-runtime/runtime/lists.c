@@ -106,6 +106,18 @@ corvid_list* corvid_list_slice(corvid_list* source, int64_t start, int64_t end, 
     return result;
 }
 
+/* `range(start, end)`: a new list of the whole numbers from `start` up
+   to, not including, `end`, as the interpreter makes it; empty when `end`
+   is not past `start`. */
+corvid_list* corvid_list_range(int64_t start, int64_t end, const struct corvid_typeinfo* info) {
+    const int64_t count = end > start ? (int64_t)((uint64_t)end - (uint64_t)start) : 0;
+    if (count < 0) abort();
+    corvid_list* result = corvid_list_new(count, info);
+    for (int64_t i = 0; i < count; i++) result->data[i] = start + i;
+    result->length = count;
+    return result;
+}
+
 /* `list.reverse()`: the slots change places, so no item is counted again
    or let go. */
 void corvid_list_reverse(corvid_list* list) {

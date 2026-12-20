@@ -582,6 +582,20 @@ pub(super) fn lower_expr(
             }
             Ok(result)
         }
+        // `range(start, end)`: a new list of the whole numbers between.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::RangeIntList, receiver, args } if args.len() == 1 => {
+            let start = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let end = lower_expr(builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let info = runtime
+                .list_typeinfos
+                .get(&Type::Int)
+                .ok_or_else(|| CodegenError::cranelift("missing list typeinfo for `range`", expr.span))?;
+            let data = module.declare_data_in_func(*info, builder.func);
+            let info = builder.ins().symbol_value(I64, data);
+            let range = module.declare_func_in_func(runtime.list_range, builder.func);
+            let call = builder.ins().call(range, &[start, end, info]);
+            Ok(builder.inst_results(call)[0])
+        }
         // `list.reverse()`: the list's slots change places where it is.
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListReverse, receiver, args }
             if args.is_empty() && crate::native_list_slice(&receiver.ty) =>
