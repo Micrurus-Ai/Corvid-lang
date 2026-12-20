@@ -47,8 +47,14 @@ agent item(name: String, copies: Int, price: Decimal, tags: List<String>, note: 
 | `len_between(min, max)` | `String` | text of `min` to `max` characters, both included; a space is a character |
 | `len_between(min, max)` | `List` | a list of `min` to `max` items, both included |
 | `not_blank` | `String` | text with at least one character that is not white space |
-| `len_between(min, max) and not_blank` | `String` | both of the two rules above; the one pair that can be joined with `and` |
+| `len_between(min, max) and not_blank` | `String` | both of the two rules above, joined with `and` in either order |
+| `at_most_places(n)` | `Decimal` | an amount written with no more than `n` digits after the point; `n` is a whole number from 0 to 28 |
+| `between(min, max) and at_most_places(n)` | `Decimal` | an amount inside the range and with no more than `n` places, joined with `and` in either order |
 | a `calc` of your own, by name | the type the calc takes | a value the calc returns `true` for |
+
+A length with `not_blank`, and a range with `at_most_places`, are the
+two pairs of rules that can be joined with `and`. Any other pair is a
+compile error.
 
 A rule on a field of the wrong type is a compile error: `between` on a
 `Float`, for example, is refused and the message names the types each
@@ -69,7 +75,40 @@ bound as you wrote it: "Write a number between 0.01 and 100000." A
 bound with a decimal point on an `Int` is a compile error, and so is a
 bound a `Decimal` cannot hold exactly, such as `1e3`. A range does not
 limit how many digits follow the point: `0.015` is inside
-`between(0.01, 100000)`.
+`between(0.01, 100000)`. `at_most_places` does.
+
+### How many places a `Decimal` has
+
+```corvid-fragment
+    price: Decimal where between(0.01, 100000) and at_most_places(2)
+    units: Decimal where at_most_places(0)
+```
+
+`at_most_places(n)` refuses an amount written with more than `n` digits
+after the point. Places are counted as written, because a `Decimal`
+keeps the digits it was written with and prints them: `12`, `12.5` and
+`1.50` pass `at_most_places(2)`; `1.005` does not, and neither does
+`1.500`, which is the number `1.5` written with three places.
+`at_most_places(0)` accepts `7` and refuses `7.0`. A value your code
+computes has the places its arithmetic gives it: `10.00 * 1.5` is
+`15.000`, so round it before it goes into the field,
+`(price * rate).round_half_even(2)`.
+
+`n` is a whole number from 0 to 28, the most places a `Decimal` holds;
+any other number is a compile error. On an `Int`, or on any type that
+is not a `Decimal`, the rule is a compile error that says so.
+
+Joined to a range, both hold, and a refused value is told both in one
+sentence, whichever it broke: "Write a number between 0.01 and 100000
+with at most 2 decimal places." Alone, the sentence is "Write an amount
+with at most 2 decimal places.", or "Write an amount with no decimal
+places." for `at_most_places(0)`.
+
+This is the rule to put on an amount that is shown with
+`format_currency`, which never rounds and stops the program on an
+amount with more places than the currency has: with
+`at_most_places(2)` on the field, `1.005` is refused where it arrives
+and never reaches the page.
 
 ## A rule of your own
 
@@ -95,8 +134,8 @@ own words.
 ## Where a rule can be written
 
 - **A record's field**: every rule.
-- **A table's column**: `between`, `len_between` and `not_blank`,
-  written the same way. A calc of your own on a column is refused for
+- **A table's column**: `between`, `len_between`, `not_blank` and
+  `at_most_places`, written the same way. A calc of your own on a column is refused for
   now, and the message says so: a table's row cannot run one yet. Put
   it on the record a form or an action takes, and make the row from
   that record:
@@ -110,7 +149,7 @@ own words.
       batch_cost: Decimal
   ```
 - **A parameter** of an agent, a tool or an action: `between`,
-  `len_between` and `not_blank`. A calc of your own on a parameter is
+  `len_between`, `not_blank` and `at_most_places`. A calc of your own on a parameter is
   refused for now, and the message says so; put it on a record's field
   and take the record.
 
@@ -124,7 +163,8 @@ the type carries an `Int`'s range, a text's smallest length and
 `not_blank` to the browser, which checks before sending; the server
 checks either way. A `Decimal` is typed into a text field, so that what
 is typed is never rewritten; the browser checks that it has the shape of
-a decimal number, and the server checks its range. A text's greatest
+a decimal number, with no more digits after the point than
+`at_most_places` allows, and the server checks its range. A text's greatest
 length is checked by the server only. In a box of several lines, which a text that allows more than 100
 characters gets, the browser refuses empty text for `not_blank` and the
 server refuses text that is only white space. A rule of your own that
@@ -164,10 +204,19 @@ as each bound's exact text, under `x-corvid-minimum` and
 `x-corvid-maximum`, and in the field's description in words ("a number
 between 0.01 and 100000"). The server checks the range.
 
+A `Decimal`'s places are part of the shape of its text, so a schema can
+say them exactly. With `at_most_places(2)` the field's `pattern` is
+`^[+\-]?[0-9]+(\.[0-9]{1,2})?$`, the pattern the form's field carries,
+which a JSON Schema validator checks; the number is published under
+`x-corvid-max-decimal-places` too, and the description says the rule in
+words ("a number between 0.01 and 100000 with at most 2 decimal
+places"). The application contract carries the same as
+`max_decimal_places` and `pattern`.
+
 ## What is not built yet
 
 - A native build (`corvid build`) checks `between` (on an `Int` and a
-  `Decimal`), `len_between` and `not_blank`, with the same sentence as `corvid run`. It runs a calc
+  `Decimal`), `len_between`, `not_blank` and `at_most_places`, with the same sentence as `corvid run`. It runs a calc
   of your own where a value is built or a field assigned, and a built
   server (`corvid build --target=server`) runs it on a route's query,
   form and body and on an action's input, with the same sentence and

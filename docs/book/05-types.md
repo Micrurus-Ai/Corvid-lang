@@ -474,6 +474,25 @@ type NewInvoice:
 `0.01` is accepted and `0.009` is refused; `100000.00` is accepted and
 `100000.01` is refused. Nothing passes through a `Float` on the way.
 
+A range says nothing about how many digits follow the point: `1.005` is
+inside it. `at_most_places(n)` does, alone or joined to a range with
+`and`, in either order:
+
+```corvid
+type PricedInvoice:
+    customer: String where len_between(1, 80)
+    amount: Decimal where between(0.01, 100000) and at_most_places(2)
+    units: Decimal where at_most_places(0)
+```
+
+Places are counted as written, because a `Decimal` keeps the digits it
+was written with: `12.5` and `1.50` are accepted, and `1.005` and
+`1.500` are refused, with "Write a number between 0.01 and 100000 with
+at most 2 decimal places." It is the rule for an amount a page shows
+with `format_currency`, which never rounds: an amount with too many
+places is refused where it arrives, and not where the page formats it.
+`n` is a whole number from 0 to 28.
+
 Refinements are enforced where structured data enters the program —
 typed prompt-output decode, `T.from_json(text)` and HTTP request
 bodies. A structurally valid but out-of-range value refuses to decode,
@@ -579,8 +598,9 @@ runs. It works the same on a table's column and on a parameter
 (`agent titled(title: String where not_blank)`), and `not_blank and
 len_between(1, 80)` is the same rule written the other way round.
 
-A length and `not_blank` are the one pair of rules that can be joined
-today. For any other rule of your own, write a calc
+A length with `not_blank`, and a range with `at_most_places`, are the
+two pairs of rules that can be joined today. For any other rule of your
+own, write a calc
 (`sku: String where valid_sku else "Use the format SKU-123456"`), which
 is where your own message goes; `not_blank` says what it refused in its
 own words. A built program checks it as `corvid run` does, with the
