@@ -46,7 +46,7 @@ impl ListQuery {
                 status: 400,
                 body: json!({
                     "error": "invalid_query",
-                    "detail": corvid_public_json::request_text::field_text_refused("query", "limit", &format!("`{text}` is not a whole number")),
+                    "detail": corvid_public_json::refused_input::one_line_because("limit", &corvid_public_json::refused_input::Why::NotA(corvid_public_json::refused_input::Kind::WholeNumber)),
                 }),
             })?),
         };
@@ -198,7 +198,7 @@ mod tests {
     fn a_limit_that_is_not_a_number_is_refused_by_name() {
         let refused = ListQuery::from_values(&values(&[("limit", "many")])).unwrap_err();
         assert_eq!(refused.status, 400);
-        assert_eq!(refused.body, json!({ "error": "invalid_query", "detail": "query param `limit`: `many` is not a whole number" }));
+        assert_eq!(refused.body, json!({ "error": "invalid_query", "detail": "`limit`: Write a whole number." }));
     }
 
     #[test]

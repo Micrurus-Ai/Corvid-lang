@@ -99,7 +99,7 @@ fn field_labels_survive_formatting_and_both_servers() {
                 assert!(html.contains(text), "{url} missing {text}");
             }
             if status == 400 {
-                assert!(html.contains("Value (€) must be a number between 1 and 2000"));
+                assert!(html.contains("Value (€): Write a number between 1 and 2000."));
             }
             page
         });
@@ -116,7 +116,7 @@ fn field_labels_survive_formatting_and_both_servers() {
         assert!(refusal
             .as_str()
             .unwrap()
-            .contains("Value (€) must be a number between 1 and 2000"));
+            .contains("Value (€): Write a number between 1 and 2000."));
         let (status, _, value) = serve_support::request(
             port,
             "POST",

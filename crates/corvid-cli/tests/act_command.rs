@@ -115,12 +115,57 @@ fn a_ruled_parameter_refuses_a_flag_and_json_in_words() {
     let (code, out, err) = act(TIPS, &["tip", "--copies", "30", "--note", "x"]);
     assert_eq!(code, 1, "{err}");
     assert!(out.is_empty(), "{out}");
-    assert_eq!(err.trim(), "error: `--copies` `30` is not a number between 1 and 9", "{err}");
+    assert_eq!(err.trim(), "error: `--copies`: Write a number between 1 and 9.", "{err}");
 
     let (code, out, err) = act(TIPS, &["--json", r#"{"copies": 30, "note": "x"}"#, "tip"]);
     assert_eq!(code, 1, "{err}");
     assert!(out.is_empty(), "{out}");
-    assert_eq!(err.trim(), "error: parameter `copies`: expected a number between 1 and 9, found 30", "{err}");
+    assert_eq!(err.trim(), "error: `copies`: Write a number between 1 and 9.", "{err}");
+}
+
+const WORKSHOP: &str = r#"calc is_workshop_date(day: String) -> Bool:
+    return day == "2027-03-13"
+
+type NewSignUp:
+    name: String shown as "Your name" where len_between(1, 40) and not_blank
+    date: String shown as "Which Saturday" where is_workshop_date else "Write the date as 2027-03-13."
+    seats: Int where between(1, 6)
+
+action sign_up(new: NewSignUp) -> String requires anyone:
+    return new.name
+"#;
+
+/// Every refused value is one line, in one style whichever rule refused
+/// it: the flag, then the sentence the server gives that refusal as its
+/// `message` (docs/proposals/one-shape-for-a-refused-input.md, slice 3).
+/// A rule of the program's own used to print the declaring type and the
+/// calc (`` `NewSignUp.date`: ... (this value is "tomorrow", which
+/// `is_workshop_date` refuses) ``) when it was the only refusal, and a
+/// built-in rule printed the value with no colon.
+#[test]
+fn every_refused_value_is_one_line_in_one_style() {
+    let lines = |err: &str| err.lines().map(str::to_string).collect::<Vec<_>>();
+    let (code, out, err) = act(WORKSHOP, &["sign_up", "--name", "Bo", "--date", "tomorrow", "--seats", "0"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(lines(&err), ["error: `--date`: Write the date as 2027-03-13.", "error: `--seats`: Write a number between 1 and 6."], "{err}");
+
+    // The rule of the program's own alone says the same line.
+    let (code, _, err) = act(WORKSHOP, &["sign_up", "--name", "Bo", "--date", "tomorrow", "--seats", "2"]);
+    assert_eq!((code, lines(&err)), (1, vec!["error: `--date`: Write the date as 2027-03-13.".to_string()]), "{err}");
+
+    // A flag left out, text that is no number, and a flag left empty.
+    let (_, _, err) = act(WORKSHOP, &["sign_up", "--name", "", "--date", "2027-03-13"]);
+    assert_eq!(lines(&err), ["error: `--name`: Write text of 1 to 40 characters that is not blank.", "error: `--seats`: Fill this in."], "{err}");
+    let (_, _, err) = act(WORKSHOP, &["sign_up", "--name", "Bo", "--date", "2027-03-13", "--seats", "two"]);
+    assert_eq!(lines(&err), ["error: `--seats`: Write a whole number."], "{err}");
+
+    // `--json` names each value by its path in what was sent.
+    let (code, _, err) = act(WORKSHOP, &["--json", r#"{"name": "Bo", "date": "tomorrow", "seats": 0}"#, "sign_up"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(lines(&err), ["error: `date`: Write the date as 2027-03-13.", "error: `seats`: Write a number between 1 and 6."], "{err}");
+    for hidden in ["NewSignUp", "is_workshop_date", "tomorrow"] {
+        assert!(!err.contains(hidden), "the error shows `{hidden}`: {err}");
+    }
 }
 
 const GARDEN: &str = r#"type Plant:

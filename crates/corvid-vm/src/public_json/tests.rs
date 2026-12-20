@@ -1,6 +1,7 @@
 use super::*;
 use corvid_ast::{Refinement, Span};
 use corvid_ir::{IrEnumVariant, IrField};
+use corvid_public_json::refused_input::{Kind, Why};
 use serde_json::json;
 
 fn field(name: &str, ty: Type) -> IrField {
@@ -77,7 +78,7 @@ fn option_field_accepts_a_value_null_or_absence() {
 #[test]
 fn option_field_rejects_the_internal_envelope() {
     let error = decode(json!({"title": "a", "tag": {"tag": "some", "value": "x"}}), &NOTE, UnknownFields::Ignore).unwrap_err();
-    assert_eq!(error, JsonDecodeError::new("tag", "String", "an object").of_value(&json!({"tag": "some", "value": "x"})).in_field("Tag"));
+    assert_eq!(error, JsonDecodeError::new("tag", "String", "an object").because(Why::NotA(Kind::Text)).of_value(&json!({"tag": "some", "value": "x"})).in_field("Tag"));
 }
 
 #[test]
@@ -107,7 +108,7 @@ fn refinements_are_enforced_at_their_path() {
     let body = json!({"id": 7, "items": [{"sku": "a", "quantity": 100}]});
     let error = decode(body, &ORDER, UnknownFields::Ignore).unwrap_err();
     // The rule that refused it is named too, so a refusal can say which.
-    assert_eq!(error, JsonDecodeError::new("items[0].quantity", "a number between 1 and 99", "100").by_rule("between(1, 99)").of_value(&json!(100)).in_field("Quantity"));
+    assert_eq!(error, JsonDecodeError::new("items[0].quantity", "a number between 1 and 99", "100").by_rule("between(1, 99)").because(Why::Rule { allowed: "a number between 1 and 99".into(), measured: corvid_ast::Measured::Number }).of_value(&json!(100)).in_field("Quantity"));
 }
 
 #[test]
@@ -151,7 +152,7 @@ fn sum_types_keep_the_published_variant_envelope() {
     let encoded = round_trip(json!({"variant": "Changed", "fields": [2, "Dune"]}), &OUTCOME);
     assert_eq!(encoded, json!({"tag": "variant", "type": "Outcome", "variant": "Changed", "fields": [2, "Dune"]}));
     let unknown = decode(json!({"variant": "Lost"}), &OUTCOME, UnknownFields::Ignore).unwrap_err();
-    assert_eq!(unknown, JsonDecodeError::new("variant", "one of Saved, Changed", "\"Lost\""));
+    assert_eq!(unknown, JsonDecodeError::new("variant", "one of Saved, Changed", "\"Lost\"").because(Why::NotA(Kind::Choice(vec!["Saved".into(), "Changed".into()]))));
     let arity = decode(json!({"variant": "Saved", "fields": []}), &OUTCOME, UnknownFields::Ignore).unwrap_err();
     assert_eq!(arity, JsonDecodeError::new("fields", "1 fields for `Saved`", "0 fields"));
 }

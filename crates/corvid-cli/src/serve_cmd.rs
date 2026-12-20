@@ -1205,11 +1205,12 @@ mod tests {
     #[test]
     fn coerce_rejects_malformed_values_and_types_text_cannot_hold() {
         let types = HashMap::new();
-        assert!(coerce_str_to_value("notanint", &Type::Int, &types).is_err());
-        assert!(coerce_str_to_value("19.9.0", &Type::Decimal, &types).is_err());
+        use corvid_public_json::refused_input::{Kind, Why};
+        // Each says why, as the kind of value its type holds.
+        assert_eq!(coerce_str_to_value("notanint", &Type::Int, &types).unwrap_err(), Why::NotA(Kind::WholeNumber));
+        assert_eq!(coerce_str_to_value("19.9.0", &Type::Decimal, &types).unwrap_err(), Why::NotA(Kind::Amount));
         // Was passed on as a String where a list was declared.
-        let error = coerce_str_to_value("1,2", &Type::List(Box::new(Type::Int)), &types).unwrap_err();
-        assert!(error.contains("cannot be read from request text"), "{error}");
+        assert_eq!(coerce_str_to_value("1,2", &Type::List(Box::new(Type::Int)), &types).unwrap_err(), Why::NotAccepted);
     }
 
     #[test]

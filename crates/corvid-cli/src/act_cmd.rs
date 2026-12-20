@@ -82,7 +82,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             match decode_json_input(endpoint, &value, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None }) {
                 Ok(inputs) => inputs,
                 Err(refused) => {
-                    eprintln!("error: {}", refused["detail"].as_str().unwrap_or("the input was refused"));
+                    print_refusal(&refused, Named::AsSent);
                     return Ok(1);
                 }
             }
@@ -107,18 +107,13 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                     eprintln!("error: {detail}");
                     return Ok(1);
                 }
-                // Every refused flag, one line each.
+                // Every refused flag, one line each, whichever rule refused it.
                 Err(TextInputRefusal::RefusedFields(refused)) => {
-                    for entry in refused.refused() {
-                        eprintln!("error: `--{}` {}", entry.place(), entry.message());
-                    }
-                    if refused.refused().is_empty() {
-                        eprintln!("error: {}", refused.detail());
-                    }
+                    print_refusal(&refused.to_json(), Named::AsFlags);
                     return Ok(1);
                 }
                 Err(TextInputRefusal::RuleRefused(body)) => {
-                    eprintln!("error: {}", body["detail"].as_str().unwrap_or("a value was refused"));
+                    print_refusal(&body, Named::AsFlags);
                     return Ok(1);
                 }
             }
@@ -156,6 +151,41 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             eprintln!("error: {err}");
             Ok(1)
         }
+    }
+}
+
+/// How a refused value's place is named in the command's error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Named {
+    /// As the flag that gave it: `--seats`.
+    AsFlags,
+    /// As its path in the JSON that was sent: `lines[0].quantity`.
+    AsSent,
+}
+
+/// The lines `corvid act` prints for a refused input, from the refusal's
+/// body: one for each entry of `refused`, naming the place and saying the
+/// entry's own sentence (``error: `--date`: Write the date as
+/// 2027-03-13.``), whichever rule refused it. A refusal that names no
+/// value prints its `detail`.
+fn refusal_lines(body: &serde_json::Value, named: Named) -> Vec<String> {
+    let entries = body["refused"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    if entries.is_empty() {
+        return vec![format!("error: {}", body["detail"].as_str().unwrap_or("the input was refused"))];
+    }
+    entries
+        .iter()
+        .map(|entry| {
+            let path = entry["path"].as_str().unwrap_or("");
+            let place = if named == Named::AsFlags && !path.is_empty() { format!("--{path}") } else { path.to_string() };
+            format!("error: {}", corvid_public_json::refused_input::one_line(&place, entry["message"].as_str().unwrap_or("")))
+        })
+        .collect()
+}
+
+fn print_refusal(body: &serde_json::Value, named: Named) {
+    for line in refusal_lines(body, named) {
+        eprintln!("{line}");
     }
 }
 
@@ -205,7 +235,31 @@ fn meant_flag(unknown: &str, flags: &[&str]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::meant_flag;
+    use super::{meant_flag, refusal_lines, Named};
+
+    /// One line for each refused value, in one style whichever rule
+    /// refused it; a flag is named as it was typed.
+    #[test]
+    fn a_refusal_prints_one_line_for_each_entry_from_the_entry() {
+        let body = serde_json::json!({
+            "error": "invalid_form",
+            "detail": "`date`: Write the date as 2027-03-13. (1 more value was refused.)",
+            "refused": [
+                { "path": "date", "message": "Write the date as 2027-03-13.", "rule": "is_workshop_date" },
+                { "path": "seats", "message": "Write a number between 1 and 6.", "rule": "between(1, 6)" },
+            ],
+        });
+        assert_eq!(
+            refusal_lines(&body, Named::AsFlags),
+            ["error: `--date`: Write the date as 2027-03-13.", "error: `--seats`: Write a number between 1 and 6."]
+        );
+        assert_eq!(refusal_lines(&body, Named::AsSent), ["error: `date`: Write the date as 2027-03-13.", "error: `seats`: Write a number between 1 and 6."]);
+        // The whole input has no place to name; a refusal with no list says its detail.
+        let whole = serde_json::json!({ "refused": [{ "path": "", "message": "Send an object." }] });
+        assert_eq!(refusal_lines(&whole, Named::AsFlags), ["error: Send an object."]);
+        let no_list = serde_json::json!({ "error": "invalid_input", "detail": "`seat`: This is not a field of what is expected here." });
+        assert_eq!(refusal_lines(&no_list, Named::AsSent), ["error: `seat`: This is not a field of what is expected here."]);
+    }
 
     #[test]
     fn a_flag_written_with_a_hyphen_or_misspelt_is_matched_to_the_real_one() {

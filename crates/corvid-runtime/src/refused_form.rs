@@ -25,52 +25,45 @@ pub enum FormInput<'a> {
     Parameters(&'a [(String, Type)]),
 }
 
-/// Each refused field of a refusal's JSON, with the sentence a person is
-/// shown for it: every entry of `refused` (a value its type or `where`
-/// rule refused), or the one field a calc rule of the program's own
-/// refused, said in the author's words.
-pub fn refused_fields(json: &J) -> Vec<(String, String)> {
-    if let Some(entries) = json.get("refused").and_then(|refused| refused.as_array()) {
-        return entries
-            .iter()
-            .filter_map(|entry| {
-                let path = entry.get("path")?.as_str()?;
-                let message = entry.get("message").and_then(|message| message.as_str()).unwrap_or("");
-                Some((path.to_string(), browser_answers::refused_field_sentence(message)))
-            })
-            .collect();
-    }
-    match json.get("field").and_then(|field| field.as_str()) {
-        // A calc rule names its field as `Record.field`.
-        Some(field) => {
-            let name = field.rsplit('.').next().unwrap_or(field);
-            vec![(name.to_string(), browser_answers::refused_value_sentence(json))]
+/// One refused value of a refusal's JSON, as its entry says it. A page
+/// reads these three keys and nothing else of the answer: it takes no
+/// sentence apart and words nothing itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedField {
+    /// Where the value sits in what was sent: for a form, the field's name.
+    pub path: String,
+    /// What a page calls the field: its `shown as`, or the label made
+    /// from its name. Empty when the whole of the request was refused.
+    pub label: String,
+    /// The one sentence that says what to write there. It names no field,
+    /// so it stands alone under the field, whose label is drawn above it.
+    pub message: String,
+}
+
+impl RefusedField {
+    /// This refusal where no field is drawn beside it, in the list at the
+    /// top of a page or on a page of its own: the label, then the
+    /// sentence (`Seats: Write a number between 1 and 6.`). One style
+    /// whichever rule refused the value.
+    pub fn listed(&self) -> String {
+        if self.label.is_empty() {
+            self.message.clone()
+        } else {
+            format!("{}: {}", self.label, self.message)
         }
-        None => Vec::new(),
     }
 }
 
-/// A label belongs to this record only. Keep the path in the response
-/// untouched so the browser can still link the sentence to its control.
-pub fn labelled_sentence(fields: &[corvid_ir::IrField], entry: &J) -> Option<String> {
-    use corvid_ast::Measured;
-    let path = entry["path"].as_str()?;
-    let field = fields.iter().find(|f| f.name == path)?;
-    let label = field.label.as_deref()?;
-    if let Some(rule) = &field.refinement {
-        if entry["rule"] == rule.describe() {
-            let measured = match field.ty {
-                Type::Int | Type::Decimal => Measured::Number,
-                Type::List(_) => Measured::Items,
-                _ => Measured::Characters,
-            };
-            if let Some(expected) = rule.in_words(measured) {
-                return Some(format!("{label} must be {expected}."));
-            }
-        }
-    }
-    let message = entry["message"].as_str()?;
-    Some(format!("{label}: {}", browser_answers::refused_field_sentence(message)))
+/// Each refused value of a refusal's JSON: every entry of its `refused`
+/// list, whichever kind of rule refused the value.
+pub fn refused_fields(json: &J) -> Vec<RefusedField> {
+    let Some(entries) = json.get("refused").and_then(|refused| refused.as_array()) else { return Vec::new() };
+    let text = |entry: &J, key: &str| entry.get(key).and_then(|value| value.as_str()).unwrap_or("").to_string();
+    entries
+        .iter()
+        .filter(|entry| entry.get("path").is_some_and(|path| path.is_string()))
+        .map(|entry| RefusedField { path: text(entry, "path"), label: text(entry, "label"), message: text(entry, "message") })
+        .collect()
 }
 
 /// The page that brings the form `posted` (form-encoded text) to the
@@ -159,7 +152,7 @@ fn refused_page(
     back: &str,
     types: &Types<'_>,
 ) -> Option<String> {
-    let mut refused = refused_fields(json);
+    let refused = refused_fields(json);
     if refused.is_empty() {
         return None;
     }
@@ -167,26 +160,15 @@ fn refused_page(
     let own = posted_form(forms, &given, target);
     let button = own.and_then(|form| form.label.as_deref()).unwrap_or(button);
     let fields: Vec<FormField<'_>> = match input {
-        FormInput::Record(record) => {
-            let declared = &types.get(record_id(record)?)?.fields;
-            if let Some(entries) = json["refused"].as_array() {
-                for (entry, (_, sentence)) in entries.iter().filter(|e| e["path"].is_string()).zip(&mut refused) {
-                    if let Some(words) = labelled_sentence(declared, entry) {
-                        *sentence = words;
-                    }
-                }
-            } else if let Some((field, sentence)) = refused.first_mut() {
-                // A calc supplies its own sentence, without the field's name.
-                if let Some(label) = declared.iter().find(|f| f.name == *field).and_then(|f| f.label.as_deref()) {
-                    *sentence = format!("{label}: {sentence}");
-                }
-            }
-            declared.iter().map(FormField::from).collect()
-        }
+        FormInput::Record(record) => types.get(record_id(record)?)?.fields.iter().map(FormField::from).collect(),
         FormInput::Parameters(params) => params.iter().map(|(name, ty)| FormField { name, label: None, ty, rule: None }).collect(),
     };
-    let form = refused_form(target, &fields, &given, &refused, button, own.map(|form| form.number), types)?;
-    Some(browser_answers::refused_form_page(name, &form, &refused, back, &fields))
+    // Under a field, the sentence alone: the label is drawn just above it.
+    let under: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.message.clone())).collect();
+    // In the list at the top, which links to each field, the label and the sentence.
+    let listed: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.listed())).collect();
+    let form = refused_form(target, &fields, &given, &under, button, own.map(|form| form.number), types)?;
+    Some(browser_answers::refused_form_page(name, &form, &listed, back))
 }
 
 #[cfg(test)]
@@ -217,24 +199,38 @@ mod tests {
         }
     }
 
+    /// A page reads each entry's `path`, `label` and `message` as they
+    /// are: the sentence alone goes under the field, and the label with
+    /// the sentence in the list at the top, whichever rule refused it.
     #[test]
-    fn every_refused_field_is_named_with_a_sentence_for_a_person() {
+    fn every_refused_field_is_read_from_its_entry_and_no_sentence_is_taken_apart() {
         let every = serde_json::json!({
             "error": "invalid_form",
+            "detail": "`quantity`: Write a number between 1 and 10. (2 more values were refused.)",
+            "field": "Order.sku", "rule": "valid_sku", "message": "Write a code like AB-1234",
             "refused": [
-                { "path": "quantity", "message": "`12` is not a number between 1 and 10", "found": "12" },
-                { "path": "owner_email", "message": "is required", "found": "nothing" },
+                { "path": "quantity", "label": "How many", "message": "Write a number between 1 and 10.", "found": "12", "rule": "between(1, 10)" },
+                { "path": "owner_email", "label": "Owner email", "message": "Fill this in.", "found": "nothing", "rule": "String" },
+                { "path": "sku", "label": "Sku", "message": "Write a code like AB-1234", "found": "\"x\"", "rule": "valid_sku" },
             ],
         });
+        let field = |path: &str, label: &str, message: &str| RefusedField { path: path.into(), label: label.into(), message: message.into() };
+        let refused = refused_fields(&every);
         assert_eq!(
-            refused_fields(&every),
+            refused,
             vec![
-                ("quantity".to_string(), "\"12\" is not a number between 1 and 10.".to_string()),
-                ("owner_email".to_string(), "Fill this in.".to_string()),
+                field("quantity", "How many", "Write a number between 1 and 10."),
+                field("owner_email", "Owner email", "Fill this in."),
+                // The author's words, as they wrote them.
+                field("sku", "Sku", "Write a code like AB-1234"),
             ]
         );
-        let rule = serde_json::json!({ "error": "invalid_form", "field": "Order.sku", "rule": "valid_sku", "message": "Write a code like AB-1234" });
-        assert_eq!(refused_fields(&rule), vec![("sku".to_string(), "Write a code like AB-1234".to_string())]);
+        let listed: Vec<String> = refused.iter().map(RefusedField::listed).collect();
+        assert_eq!(listed, ["How many: Write a number between 1 and 10.", "Owner email: Fill this in.", "Sku: Write a code like AB-1234"]);
+        // The whole of the request names no field.
+        assert_eq!(field("", "", "Send an object.").listed(), "Send an object.");
+        // An answer with no list names no field: nothing is read out of `detail` or the keys beside it.
         assert!(refused_fields(&serde_json::json!({ "error": "invalid_form", "detail": "form body is not form data" })).is_empty());
+        assert!(refused_fields(&serde_json::json!({ "error": "invalid_form", "field": "Order.sku", "rule": "valid_sku", "message": "Write a code like AB-1234" })).is_empty());
     }
 }

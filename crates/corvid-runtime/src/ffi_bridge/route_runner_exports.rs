@@ -32,8 +32,8 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
-use corvid_public_json::request_text::{decoded_text_refused, field_text_refused, field_texts, request_text_json, FieldTexts};
+use corvid_public_json::refused_input::{error_code, one_line_because, Refused, RefusedInput, Sent, WhichRules, Why};
+use corvid_public_json::request_text::{field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -776,41 +776,20 @@ pub(super) fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>>
     corvid_text::form_values(text).unwrap_or_else(|problem| bad_request(kind, &problem))
 }
 
-/// The raw text the decoder refused at `place` (`id`, `tags[1]`), for the
-/// message.
-pub(super) fn raw_at<'a>(texts: &'a HashMap<String, Vec<String>>, place: &str) -> Option<&'a str> {
-    let (field, index) = match place.split_once('[') {
-        Some((field, rest)) => (field, rest.trim_end_matches(']').parse::<usize>().ok()),
-        None => (place, None),
-    };
-    texts.get(field).and_then(|values| values.get(index.unwrap_or(0))).map(String::as_str)
-}
-
-/// Decode `record`, the JSON built from the request's `texts`, through the
-/// plan, or the field it refused and why, as serve words it: "`raw` is not
-/// ...".
+/// Decode `record`, the JSON built from the request's texts, through the
+/// plan, or the field it refused and why: the decoder's own reason, which
+/// the one writer of a refusal's words says
+/// (`corvid_public_json::refused_input::Why`).
 ///
 /// # Safety
 /// As for `corvid_json_decode_typed`.
-unsafe fn decode_record(
-    record: Value,
-    texts: &HashMap<String, Vec<String>>,
-    repeated: &dyn Fn(&str) -> bool,
-    plan: *const u8,
-    plan_len: i64,
-    typeinfos: *const *const c_void,
-) -> Result<i64, (String, String)> {
+unsafe fn decode_record(record: Value, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, (String, Why)> {
     match unsafe { super::typed_json::native_value_from_json_located(&record, plan, plan_len, typeinfos) } {
         Ok(bits) => Ok(bits),
         Err(error) => {
             let place = error.path.trim_start_matches('.').to_string();
             let field = place.split('[').next().unwrap_or("").to_string();
-            // A repeated field refused as a whole (its length refinement)
-            // is named by what was measured, not by its first text.
-            let whole_list = repeated(&field) && !place.contains('[');
-            let raw = if whole_list { None } else { raw_at(texts, &place) };
-            let problem = if raw.is_some() || whole_list { decoded_text_refused(raw, &error) } else { error.message() };
-            Err((field, problem))
+            Err((field, error.why))
         }
     }
 }
@@ -827,46 +806,41 @@ pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typei
     let request = request();
     let entry = &request.table.routes[request.route];
     let mut record = serde_json::Map::new();
-    let mut texts = HashMap::new();
     for field in &entry.path {
         let raw = request
             .path
             .get(&field.name)
             .unwrap_or_else(|| bad_request("invalid_path_param", &format!("{}: missing or invalid path parameter", field.name)));
-        let value = request_text_json(raw, field.shape).unwrap_or_else(|problem| bad_request("invalid_path_param", &format!("{}: {problem}", field.name)));
+        let value = request_text_json(raw, field.shape).unwrap_or_else(|why| bad_request("invalid_path_param", &one_line_because(&field.name, &why)));
         record.insert(field.name.clone(), value);
-        texts.insert(field.name.clone(), vec![raw.clone()]);
     }
-    unsafe { decode_record(Value::Object(record), &texts, &|_| false, plan, plan_len, typeinfos) }
-        .unwrap_or_else(|(field, problem)| bad_request("invalid_path_param", &format!("{field}: {problem}")))
+    unsafe { decode_record(Value::Object(record), plan, plan_len, typeinfos) }
+        .unwrap_or_else(|(field, why)| bad_request("invalid_path_param", &one_line_because(&field, &why)))
 }
 
 /// One field's public JSON from the form-encoded `given` texts under its
-/// name, by the request-text rule (`field_texts`), or the sentence a text
-/// not of the field's shape is refused with, naming the field as from
-/// `source`.
-pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>>, source: &str) -> Result<Value, String> {
+/// name, by the request-text rule (`field_texts`), or why a text is not of
+/// the field's shape, for the one writer of a refusal's words to say.
+pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>>) -> Result<Value, Why> {
     let texts = given.get(&field.name).map(Vec::as_slice).unwrap_or(&[]);
     let text = |shape: QueryFieldShape| match shape {
         QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text) => text,
     };
-    let one = |raw: &str| request_text_json(raw, text(field.shape)).map_err(|problem| field_text_refused(source, &field.name, &problem));
-    Ok(match field_texts(texts, field.shape, source, &field.name)? {
+    let one = |raw: &str| request_text_json(raw, text(field.shape));
+    Ok(match field_texts(texts, field.shape)? {
         FieldTexts::One(raw) => one(raw)?,
         FieldTexts::Absent => Value::Null,
         FieldTexts::Many(values) => Value::Array(values.iter().map(|raw| one(raw)).collect::<Result<_, _>>()?),
     })
 }
 
-/// The refusal of `field` of request text `sent`, which `sentence` says, as
-/// `corvid serve` writes it: the first text sent under its name (a list
-/// refused as a whole too, whose sentence says what was measured), and the
-/// rule that refused it or else the type it holds. `shown_as` is the
-/// field's `shown as`, which its entry's label says; `None` names it from
-/// its name.
-pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, sentence: &str, rule: &str, shown_as: Option<&str>) -> Refused {
+/// The refusal of `field` of request text `sent`, refused for `why`, as
+/// `corvid serve` writes it: the first text sent under its name, and the
+/// type it holds. `shown_as` is the field's `shown as`, which its entry's
+/// label says; `None` names it from its name.
+pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, why: Why, rule: &str, shown_as: Option<&str>) -> Refused {
     let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
-    Refused::text_as_said(sent, field, sentence, raw, rule, shown_as)
+    Refused::text_refused(sent, field, why, raw, rule, shown_as)
 }
 
 /// One value read from the form-encoded `given` texts under `field`'s
@@ -875,25 +849,11 @@ pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, se
 ///
 /// # Safety
 /// As for `corvid_json_decode_typed`.
-pub(super) unsafe fn text_value(
-    field: &QueryField,
-    given: &HashMap<String, Vec<String>>,
-    source: &str,
-    kind: &str,
-    plan: *const u8,
-    plan_len: i64,
-    typeinfos: *const *const c_void,
-) -> i64 {
-    let value = field_json(field, given, source).unwrap_or_else(|sentence| bad_request(kind, &sentence));
+pub(super) unsafe fn text_value(field: &QueryField, given: &HashMap<String, Vec<String>>, kind: &str, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    let value = field_json(field, given).unwrap_or_else(|why| bad_request(kind, &one_line_because(&field.name, &why)));
     match unsafe { super::typed_json::native_value_from_json_located(&value, plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
-        Err(error) => {
-            let place = format!("{}{}", field.name, error.path.trim_start_matches('.'));
-            let whole_list = matches!(field.shape, QueryFieldShape::Repeated(_)) && !place.contains('[');
-            let raw = if whole_list { None } else { raw_at(given, &place) };
-            let problem = if raw.is_some() || whole_list { decoded_text_refused(raw, &error) } else { error.message() };
-            bad_request(kind, &field_text_refused(source, &field.name, &problem))
-        }
+        Err(error) => bad_request(kind, &one_line_because(&field.name, &error.why)),
     }
 }
 
@@ -916,7 +876,6 @@ pub(super) unsafe fn text_record(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<i64, RefusedInput> {
-    let source = sent.word();
     let kind = error_code(sent, WhichRules::BuiltIn);
     let (declared, record_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
     // A value left to a calc rule is listed under the record's own name:
@@ -930,10 +889,21 @@ pub(super) unsafe fn text_record(
         }
         let declared = declared.iter().find(|declared| declared.name == field.name);
         let type_name = declared.map(|declared| declared.ty.display_name()).unwrap_or_default();
-        let value = match field_json(field, given, source) {
+        // Text not of the field's shape, or JSON not a value of its type
+        // (a `Decimal`'s or a time's exact text, a choice's variant), is
+        // refused at the field, as serve refuses it, so every such field
+        // is listed and not only the first the whole record's decode
+        // would meet.
+        let read = field_json(field, given).and_then(|value| {
+            match declared.and_then(|declared| unsafe { super::text_reads_as_its_type::why_text_is_not_its_type(plan, plan_len, &declared.ty, &value) }) {
+                Some(why) => Err(why),
+                None => Ok(value),
+            }
+        });
+        let value = match read {
             Ok(value) => value,
-            Err(sentence) => {
-                refused.push(text_refused(&field.name, given, sent, &sentence, &type_name, declared.and_then(|declared| declared.label.as_deref())));
+            Err(why) => {
+                refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.and_then(|declared| declared.label.as_deref())));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());
                 continue;
@@ -953,17 +923,12 @@ pub(super) unsafe fn text_record(
         }
         record.insert(field.name.clone(), value);
     }
+    // `detail` is made from the list, and names the first refused field
+    // by its name whether or not it has a `shown as`.
     if let Some(input) = RefusedInput::new(kind, refused) {
-        // A field with a `shown as` label is named by it in `detail`.
-        let labelled = input.refused().first().and_then(|first| crate::refused_form::labelled_sentence(&declared, &first.entry()));
-        return Err(match labelled {
-            Some(words) => input.said(words),
-            None => input,
-        });
+        return Err(input);
     }
-    let repeated = |name: &str| fields.iter().any(|field| field.name == name && matches!(field.shape, QueryFieldShape::Repeated(_)));
-    Ok(unsafe { decode_record(Value::Object(record), given, &repeated, plan, plan_len, typeinfos) }
-        .unwrap_or_else(|(field, problem)| bad_request(kind, &field_text_refused(source, &field, &problem))))
+    Ok(unsafe { decode_record(Value::Object(record), plan, plan_len, typeinfos) }.unwrap_or_else(|(field, why)| bad_request(kind, &one_line_because(&field, &why))))
 }
 
 /// [`text_record`] with the calc rules left to the runner: a refusal is

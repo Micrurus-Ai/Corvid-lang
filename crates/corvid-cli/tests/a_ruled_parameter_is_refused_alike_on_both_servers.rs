@@ -88,6 +88,8 @@ fn a_ruled_parameter_is_refused_alike_on_both_servers() {
         ("charge", JSON, json!({"amount": "20.01", "note": "x"}).to_string(), 400),
         ("charge", FORM, "amount=20.00&note=x".into(), 200),
         ("charge", FORM, "amount=0.49&note=x".into(), 400),
+        // Text that is no `Decimal` at all is held with the others too.
+        ("charge", FORM, "amount=12%2C50&note=x".into(), 400),
         ("charge", FORM, "amount=20.01&note=x".into(), 400),
         ("archive", JSON, json!({"card": 0}).to_string(), 400),
         ("archive", JSON, json!({"card": 1}).to_string(), 200),

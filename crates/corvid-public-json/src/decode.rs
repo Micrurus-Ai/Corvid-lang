@@ -2,6 +2,7 @@
 //! [`JsonDecodeError`] out.
 
 use crate::error::{parse_json_text, JsonDecodeError, UnknownFields};
+use crate::refusal_words::{Kind, Why};
 use corvid_ast::Measured;
 use corvid_ir::{IrField, IrType};
 use corvid_resolve::DefId;
@@ -126,7 +127,7 @@ pub fn decode_parameter_every_refusal<B: ValueBuilder>(
             }
         }
         None if matches!(untainted(expected), Type::Option(_)) => Ok(decoder.builder.none(untainted(expected))),
-        None => Err(JsonDecodeError::new("", decoder.type_name(expected), PARAMETER_MISSING)),
+        None => Err(JsonDecodeError::missing("", decoder.type_name(expected), PARAMETER_MISSING)),
     }
 }
 
@@ -229,7 +230,9 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         let here = path.len();
         self.decode_value(json, expected, path).map_err(|error| {
             if error.path.as_str() == &path[..here.min(path.len())] {
-                self.sent_there(error, json, expected)
+                // It is not a value of the kind this place holds, unless
+                // what refused it said more.
+                self.sent_there(error.not_a(Kind::of(expected, self.types_by_id)), json, expected)
             } else {
                 error
             }
@@ -242,7 +245,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
     /// can hold a `Secret`. A refusal that already carries its value keeps
     /// it.
     fn sent_there(&self, error: JsonDecodeError, json: &J, ty: &Type) -> JsonDecodeError {
-        if error.value.is_some() || error.found.starts_with(NOTHING_SENT) || corvid_ir::holds_secret(ty, self.types_by_id) {
+        if error.value.is_some() || error.why == Why::Missing || corvid_ir::holds_secret(ty, self.types_by_id) {
             return error;
         }
         error.of_value(json)
@@ -259,9 +262,10 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                         // for its decimal point. Told so, since "out of
                         // range" sends the reader to the wrong fix. Above
                         // 2^53 a float no longer names one whole number.
-                        Err(JsonDecodeError::new(path, "Int", format!("{n}, a whole number written with a decimal point")))
+                        Err(JsonDecodeError::new(path, "Int", format!("{n}, a whole number written with a decimal point"))
+                            .because(Why::NotA(Kind::WholeNumberWithoutAPoint)))
                     } else if n.is_u64() || n.as_f64().is_some_and(|f| f.fract() == 0.0) {
-                        Err(JsonDecodeError::new(path, "Int", format!("the out-of-range integer {n}")))
+                        Err(JsonDecodeError::new(path, "Int", format!("the out-of-range integer {n}")).because(Why::NotA(Kind::WholeNumberInRange)))
                     } else {
                         Err(JsonDecodeError::new(path, "Int", format!("the fractional number {n}")))
                     }
@@ -286,7 +290,14 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     J::String(text) => crate::text_scalar::parse(ty, text)
                         .map(|value| self.builder.text_scalar(value))
                         .map_err(|problem| JsonDecodeError::new(path, name, format!("`{text}`: {problem}"))),
-                    other => Err(JsonDecodeError::new(path, name, crate::text_scalar::needs_a_string(ty, other))),
+                    // A number for a `Decimal` is told to write its text.
+                    other => {
+                        let refused = JsonDecodeError::new(path, name, crate::text_scalar::needs_a_string(ty, other));
+                        Err(match (ty, other) {
+                            (Type::Decimal, J::Number(_)) => refused.because(Why::NotA(Kind::AmountAsText)),
+                            _ => refused,
+                        })
+                    }
                 }
             }
             Type::Bool => match json {
@@ -348,10 +359,12 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     return Err(JsonDecodeError::new(path, expected_form, "an object without both"));
                 };
                 if let Some(extra) = fields.keys().find(|key| key.as_str() != "value" && key.as_str() != "confidence") {
-                    return Err(JsonDecodeError::new(&format!("{path}.{extra}"), expected_form, "another key"));
+                    return Err(JsonDecodeError::new(&format!("{path}.{extra}"), expected_form, "another key").because(Why::NotAField));
                 }
                 let Some(confidence) = confidence.as_f64().filter(|c| (0.0..=1.0).contains(c)) else {
-                    return Err(JsonDecodeError::new(&format!("{path}.confidence"), "a number from 0 to 1", json_kind(confidence)));
+                    let from_0_to_1 = "a number from 0 to 1";
+                    return Err(JsonDecodeError::new(&format!("{path}.confidence"), from_0_to_1, json_kind(confidence))
+                        .because(Why::Rule { allowed: from_0_to_1.to_string(), measured: Measured::Number }));
                 };
                 let mark = path.len();
                 path.push_str(".value");
@@ -473,10 +486,10 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         path: &mut String,
     ) -> Result<(B::Value, B::Value), JsonDecodeError> {
         let J::Array(kv) = pair else {
-            return Err(mismatch(path, "a [key, value] pair", pair));
+            return Err(mismatch(path, "a [key, value] pair", pair).because(Why::NotA(Kind::Pair)));
         };
         if kv.len() != 2 {
-            return Err(JsonDecodeError::new(path, "a [key, value] pair", format!("an array of length {}", kv.len())));
+            return Err(JsonDecodeError::new(path, "a [key, value] pair", format!("an array of length {}", kv.len())).because(Why::NotA(Kind::Pair)));
         }
         let mark = path.len();
         path.push_str("[0]");
@@ -537,7 +550,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         if self.unknown_fields == UnknownFields::Reject {
             if let Some(extra) = object.keys().find(|k| !matches!(k.as_str(), "tag" | "ok" | "err")) {
                 push_path_key(path, extra);
-                let error = JsonDecodeError::new(path, "no field (a Result has only `ok` or `err`)", "a value");
+                let error = JsonDecodeError::new(path, "no field (a Result has only `ok` or `err`)", "a value").because(Why::NotAField);
                 path.truncate(mark);
                 return Err(error);
             }
@@ -578,6 +591,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 // No field is declared for it, so it is named as a form
                 // would name a field of that name.
                 let error = JsonDecodeError::new(path, format!("no field (`{}` declares no `{extra}`)", ir_type.name), "a value")
+                    .because(Why::NotAField)
                     .in_field(&corvid_ir::readable_label::readable_label(extra));
                 path.truncate(mark);
                 if !self.every {
@@ -612,7 +626,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 // `Tainted` is transparent here too: an absent
                 // `Tainted<Option<T>>` field is `None`.
                 None if matches!(untainted(&field.ty), Type::Option(_)) => Ok(self.builder.none(untainted(&field.ty))),
-                None => Err(JsonDecodeError::new(path, self.type_name(&field.ty), "no value (the field is missing)")),
+                None => Err(JsonDecodeError::missing(path, self.type_name(&field.ty), "no value (the field is missing)")),
             };
             path.truncate(mark);
             // A refusal in this field is named as a page names the field,
@@ -664,21 +678,23 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             }
         }
         let names = ir_type.variants.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", ");
+        // At the `variant` key, the value is the option's name.
+        let a_name = || Why::NotA(Kind::Choice(ir_type.variants.iter().map(|v| v.name.clone()).collect()));
         let mark = path.len();
         push_path_key(path, "variant");
         let variant_name = match object.get("variant") {
             Some(J::String(name)) => name.as_str(),
-            Some(other) => return Err(mismatch(path, &format!("one of {names}"), other)),
-            None => return Err(JsonDecodeError::new(path, format!("one of {names}"), "no value (the field is missing)")),
+            Some(other) => return Err(mismatch(path, &format!("one of {names}"), other).because(a_name())),
+            None => return Err(JsonDecodeError::missing(path, format!("one of {names}"), "no value (the field is missing)")),
         };
         let Some((index, variant)) = ir_type.variants.iter().enumerate().find(|(_, v)| v.name == variant_name) else {
-            return Err(JsonDecodeError::new(path, format!("one of {names}"), format!("\"{variant_name}\"")));
+            return Err(JsonDecodeError::new(path, format!("one of {names}"), format!("\"{variant_name}\"")).because(a_name()));
         };
         path.truncate(mark);
         if self.unknown_fields == UnknownFields::Reject {
             if let Some(extra) = object.keys().find(|k| !matches!(k.as_str(), "tag" | "type" | "variant" | "fields")) {
                 push_path_key(path, extra);
-                let error = JsonDecodeError::new(path, format!("no field (a `{}` variant has no `{extra}`)", ir_type.name), "a value");
+                let error = JsonDecodeError::new(path, format!("no field (a `{}` variant has no `{extra}`)", ir_type.name), "a value").because(Why::NotAField);
                 path.truncate(mark);
                 return Err(error);
             }
@@ -687,7 +703,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         let payload: &[J] = match object.get("fields") {
             Some(J::Array(items)) => items,
             None => &[],
-            Some(other) => return Err(mismatch(path, &format!("an array of fields for `{variant_name}`"), other)),
+            Some(other) => return Err(mismatch(path, &format!("an array of fields for `{variant_name}`"), other).because(Why::NotA(Kind::List))),
         };
         if payload.len() != variant.fields.len() {
             return Err(JsonDecodeError::new(
@@ -807,37 +823,36 @@ fn rule_refuses(path: &str, ty: &Type, refinement: &corvid_ast::Refinement, raw:
     // A calc rule has to be run, and nothing here can run one. The value
     // is refused whatever it is, saying so: never decoded unchecked.
     if let Some(rule) = refinement.calc() {
-        return Some(JsonDecodeError::new(path, crate::calc_rule_expected(&rule.name), raw.to_string()).by_rule(rule.name.clone()));
+        return Some(
+            JsonDecodeError::new(path, crate::calc_rule_expected(&rule.name), raw.to_string())
+                .by_rule(rule.name.clone())
+                .because(Why::OwnRule { words: rule.message.clone() }),
+        );
     }
     // In words, because the caller of a route, a person at a form and a
     // model repairing its reply all read this, and none of them reads the
     // program's source.
     let expected = |measured| refinement.in_words(measured).unwrap_or_else(|| format!("a value {}", refinement.describe()));
-    let refused = |expected: String, found: String| JsonDecodeError::new(path, expected, found).by_rule(refinement.describe());
+    let refused = |measured: Measured, found: String| {
+        JsonDecodeError::new(path, expected(measured), found).by_rule(refinement.describe()).because(Why::rule(refinement, measured))
+    };
     match (untainted(ty), raw) {
-        (Type::Int, J::Number(n)) => {
-            n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| refused(expected(Measured::Number), raw.to_string()))
-        }
-        (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| refused(expected(Measured::Characters), raw.to_string())),
+        (Type::Int, J::Number(n)) => n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| refused(Measured::Number, raw.to_string())),
+        (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| refused(Measured::Characters, raw.to_string())),
         // A `Decimal` arrives as its text, and is compared by the digits
         // of that text, never through a float. Text that is no decimal
         // was refused before this, by the type.
         (Type::Decimal, J::String(s)) => corvid_decimal::Decimal::parse(s)
             .is_ok_and(|amount| !refinement.admits_decimal(&amount))
-            .then(|| refused(expected(Measured::Number), raw.to_string())),
+            .then(|| refused(Measured::Number, raw.to_string())),
         (Type::List(_), J::Array(items)) => {
             let length = items.len();
             let found = if length == 1 { "a list of 1 item".to_string() } else { format!("a list of {length} items") };
-            (!refinement.admits_length(length as u64)).then(|| refused(expected(Measured::Items), found))
+            (!refinement.admits_length(length as u64)).then(|| refused(Measured::Items, found))
         }
         _ => None,
     }
 }
-
-/// How the decoder says nothing was sent at a place: what `found` begins
-/// with for a missing field, parameter or variant name. A refusal that
-/// says so carries no value, and its entry says `missing`.
-pub(crate) const NOTHING_SENT: &str = "no value";
 
 /// `refused`, the refusal of `raw` by the rule of a field or a parameter
 /// of type `ty`, carrying `raw` as the value that was sent when that can

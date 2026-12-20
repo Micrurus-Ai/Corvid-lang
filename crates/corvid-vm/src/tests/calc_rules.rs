@@ -177,8 +177,8 @@ fn every_value_a_rule_refuses_is_reported_where_it_was_sent() {
         where_and_what,
         [
             ("lines[1].sku".to_string(), "Use the format SKU-123456".to_string()),
-            ("lines[1].pairs".to_string(), "must satisfy `even`".to_string()),
-            ("gift.pairs".to_string(), "must satisfy `even`".to_string()),
+            ("lines[1].pairs".to_string(), "This value is not accepted.".to_string()),
+            ("gift.pairs".to_string(), "This value is not accepted.".to_string()),
         ]
     );
     // The first is the error it always was, so every key read today stays.

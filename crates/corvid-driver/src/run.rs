@@ -374,11 +374,13 @@ fn parse_args_for_entry_agent(
     for (param, raw) in chosen.params.iter().zip(args.iter()) {
         let value = match corvid_vm::public_json::decode_request_text(raw, &param.ty, &types_by_id) {
             Some(Ok(value)) => value,
-            Some(Err(reason)) => anyhow::bail!(
-                "cannot parse `{raw}` as {} for parameter `{}` of agent `{}`: {reason}",
+            // Said in the sentence a request's value of that type is told.
+            Some(Err(why)) => anyhow::bail!(
+                "cannot parse `{raw}` as {} for parameter `{}` of agent `{}`: {}",
                 param.ty.display_name(),
                 param.name,
-                chosen.name
+                chosen.name,
+                why.message()
             ),
             None => anyhow::bail!(
                 "parameter `{}` of agent `{}` has type `{}`, which a command-line argument cannot carry; \

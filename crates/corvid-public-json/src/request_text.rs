@@ -7,29 +7,29 @@
 use corvid_types::text_parameters::TextShape;
 use serde_json::{json, Value as J};
 
+use crate::refusal_words::{Kind, Why};
+
 /// The public JSON for `raw` written as a value of `shape`, or why it
-/// is not one, as "`raw` is not ...", in words the person who typed it
-/// knows ("a whole number"), never a type's name: a form shows it under
-/// the field and a command prints it.
-pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, String> {
-    let not = |what: &str| format!("`{raw}` is not {what}");
+/// is not one ([`Why`]): what the person who typed it is told to write,
+/// in the one sentence a JSON body's value of that type is told.
+pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, Why> {
     Ok(match shape {
         // Digits with an optional minus: no `+`, spaces, point or exponent.
         TextShape::Int => {
             let digits = raw.strip_prefix('-').unwrap_or(raw);
             if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(not("a whole number"));
+                return Err(Why::not_a_whole_number(raw));
             }
-            J::from(raw.parse::<i64>().map_err(|_| not("a whole number this program can hold"))?)
+            J::from(raw.parse::<i64>().map_err(|_| Why::not_a_whole_number(raw))?)
         }
         TextShape::Float => {
             let value = raw.parse::<f64>().ok().filter(|f| f.is_finite() && !raw.starts_with('+'));
-            J::from(value.ok_or_else(|| not("a number"))?)
+            J::from(value.ok_or(Why::NotA(Kind::Number))?)
         }
         TextShape::Bool => match raw {
             "true" => J::Bool(true),
             "false" => J::Bool(false),
-            _ => return Err(not("`true` or `false`")),
+            _ => return Err(Why::NotA(Kind::TrueOrFalse)),
         },
         TextShape::String | TextShape::Exact => J::String(raw.to_string()),
         // The decoder checks the name against the type's variants.
@@ -87,17 +87,19 @@ mod tests {
             assert!(request_text_json(bad, TextShape::Int).is_err(), "`{bad}`");
         }
         let overflow = request_text_json("9223372036854775808", TextShape::Int).unwrap_err();
-        assert_eq!(overflow, "`9223372036854775808` is not a whole number this program can hold");
+        assert_eq!(overflow, Why::NotA(Kind::WholeNumberInRange));
+        assert_eq!(overflow.message(), "Write a whole number between -9223372036854775808 and 9223372036854775807.");
     }
 
-    /// A refused value is said in words the person who typed it knows,
-    /// never a type's name: they see it under a form's field and in a
-    /// command's error.
+    /// Refused text says why, as what the type holds and never as a
+    /// sentence: the one writer words it, as it words a JSON body's value.
     #[test]
-    fn a_refused_value_is_said_without_a_types_name() {
-        assert_eq!(request_text_json("four", TextShape::Int), Err("`four` is not a whole number".to_string()));
-        assert_eq!(request_text_json("two", TextShape::Float), Err("`two` is not a number".to_string()));
-        assert_eq!(request_text_json("yes", TextShape::Bool), Err("`yes` is not `true` or `false`".to_string()));
+    fn refused_text_says_why_and_words_nothing() {
+        assert_eq!(request_text_json("four", TextShape::Int), Err(Why::NotA(Kind::WholeNumber)));
+        assert_eq!(request_text_json("", TextShape::Int), Err(Why::NotA(Kind::WholeNumber)));
+        assert_eq!(request_text_json("8.0", TextShape::Int), Err(Why::NotA(Kind::WholeNumberWithoutAPoint)));
+        assert_eq!(request_text_json("two", TextShape::Float), Err(Why::NotA(Kind::Number)));
+        assert_eq!(request_text_json("yes", TextShape::Bool), Err(Why::NotA(Kind::TrueOrFalse)));
     }
 
     #[test]
@@ -135,50 +137,23 @@ pub enum FieldTexts<'a> {
 }
 
 /// The values `given` under a field of `shape`, or why they are not a
-/// value of it, worded for the field `name` of the request part `source`
-/// (`query`, `form`, ...).
-pub fn field_texts<'a>(
-    given: &'a [String],
-    shape: corvid_types::text_parameters::QueryFieldShape,
-    source: &str,
-    name: &str,
-) -> Result<FieldTexts<'a>, String> {
+/// value of it: nothing was sent under a required name ([`Why::Missing`]),
+/// or a name that holds one value was given more than once
+/// ([`Why::GivenMoreThanOnce`]).
+pub fn field_texts<'a>(given: &'a [String], shape: corvid_types::text_parameters::QueryFieldShape) -> Result<FieldTexts<'a>, Why> {
     use corvid_types::text_parameters::QueryFieldShape;
-    let once = || -> Result<Option<&'a str>, String> {
+    let once = || -> Result<Option<&'a str>, Why> {
         match given {
             [] => Ok(None),
             [one] => Ok(Some(one.as_str())),
-            _ => Err(format!("{source} param `{name}` is given {} times, but holds one value", given.len())),
+            _ => Err(Why::GivenMoreThanOnce),
         }
     };
     Ok(match shape {
-        QueryFieldShape::One(_) => FieldTexts::One(once()?.ok_or_else(|| crate::refused_input::missing_text_sentence(source, name))?),
+        QueryFieldShape::One(_) => FieldTexts::One(once()?.ok_or(Why::Missing)?),
         QueryFieldShape::Optional(_) => once()?.map_or(FieldTexts::Absent, FieldTexts::One),
         QueryFieldShape::Repeated(_) => FieldTexts::Many(given),
     })
-}
-
-/// The message a field value that is not of its type is refused with:
-/// "query param `status`: `late` is not a whole number".
-pub fn field_text_refused(source: &str, name: &str, problem: &str) -> String {
-    format!("{source} param `{name}`: {problem}")
-}
-
-/// Why a value read from request text was refused, from the decoder's
-/// located error: the text as it was sent when one text is at fault
-/// ("`12` is not a number between 1 and 10"), or what the decoder
-/// measured when the whole list is ("a list of 3 items is not a list of
-/// 1 to 2 items"). A field left empty is called that ("an empty value is
-/// not text of 1 to 80 characters"), where two backticks would say
-/// nothing to the person who left it blank. `corvid serve` and a built
-/// server's route runner both word a refused query, form or path field
-/// by it.
-pub fn decoded_text_refused(raw: Option<&str>, error: &crate::JsonDecodeError) -> String {
-    match raw {
-        Some("") => format!("an empty value is not {}", error.expected),
-        Some(raw) => format!("`{raw}` is not {}", error.expected),
-        None => format!("{} is not {}", error.found, error.expected),
-    }
 }
 
 /// The message a field whose type no request text can carry is refused
@@ -191,34 +166,17 @@ pub fn field_cannot_be_text(source: &str, name: &str) -> String {
 mod field_texts_tests {
     use super::*;
 
-    #[test]
-    fn a_refused_text_is_worded_for_the_person_who_sent_it() {
-        let error = |expected: &str, found: &str| crate::JsonDecodeError::new("customer", expected, found);
-        let names = error("text of 1 to 80 characters", r#""""#);
-        assert_eq!(decoded_text_refused(Some(""), &names), "an empty value is not text of 1 to 80 characters");
-        assert_eq!(decoded_text_refused(Some("12"), &error("a number between 1 and 10", "12")), "`12` is not a number between 1 and 10");
-        assert_eq!(
-            decoded_text_refused(None, &error("a list of 1 to 2 items", "a list of 3 items")),
-            "a list of 3 items is not a list of 1 to 2 items"
-        );
-        assert_eq!(
-            field_text_refused("form", "customer", &decoded_text_refused(Some(""), &names)),
-            "form param `customer`: an empty value is not text of 1 to 80 characters"
-        );
-    }
     use corvid_types::text_parameters::{QueryFieldShape, TextShape};
 
     #[test]
     fn a_field_is_read_by_its_shape() {
         let one = vec!["7".to_string()];
         let two = vec!["a".to_string(), "b".to_string()];
-        assert_eq!(field_texts(&one, QueryFieldShape::One(TextShape::Int), "query", "id"), Ok(FieldTexts::One("7")));
-        assert_eq!(field_texts(&[], QueryFieldShape::One(TextShape::Int), "query", "id"), Err("missing query param `id`".into()));
-        assert_eq!(field_texts(&[], QueryFieldShape::Optional(TextShape::Int), "query", "id"), Ok(FieldTexts::Absent));
-        assert_eq!(
-            field_texts(&two, QueryFieldShape::Optional(TextShape::String), "query", "tag"),
-            Err("query param `tag` is given 2 times, but holds one value".into())
-        );
-        assert_eq!(field_texts(&two, QueryFieldShape::Repeated(TextShape::String), "query", "tag"), Ok(FieldTexts::Many(&two)));
+        assert_eq!(field_texts(&one, QueryFieldShape::One(TextShape::Int)), Ok(FieldTexts::One("7")));
+        assert_eq!(field_texts(&[], QueryFieldShape::One(TextShape::Int)), Err(Why::Missing));
+        assert_eq!(field_texts(&[], QueryFieldShape::Optional(TextShape::Int)), Ok(FieldTexts::Absent));
+        assert_eq!(field_texts(&two, QueryFieldShape::Optional(TextShape::String)), Err(Why::GivenMoreThanOnce));
+        assert_eq!(field_texts(&two, QueryFieldShape::One(TextShape::String)), Err(Why::GivenMoreThanOnce));
+        assert_eq!(field_texts(&two, QueryFieldShape::Repeated(TextShape::String)), Ok(FieldTexts::Many(&two)));
     }
 }

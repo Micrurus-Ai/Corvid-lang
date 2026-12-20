@@ -89,20 +89,20 @@ pub fn decode_public_json_parameter_every_refusal(
 /// Read request text (a path segment or one query value) as a value of
 /// type `expected`, through the public mapping's decoder. `None` when
 /// the type cannot be written as request text, which the checker
-/// already refuses. The error reads "`raw` is not ...".
+/// already refuses. The error is why the text is not a value of the type
+/// (`corvid_public_json::refused_input::Why`), which says what to write
+/// in the sentence a JSON body's value of that type is told.
 pub fn decode_request_text(
     raw: &str,
     expected: &Type,
     types_by_id: &HashMap<DefId, &IrType>,
-) -> Option<Result<Value, String>> {
+) -> Option<Result<Value, corvid_public_json::refused_input::Why>> {
     let shape = corvid_types::text_parameters::text_shape(expected, &|ty| has_plain_variants(ty, types_by_id))?;
     let json = match corvid_public_json::request_text::request_text_json(raw, shape) {
         Ok(json) => json,
-        Err(problem) => return Some(Err(problem)),
+        Err(why) => return Some(Err(why)),
     };
-    Some(decode_public_json(&json, expected, types_by_id, UnknownFields::Reject).map_err(|error| {
-        format!("`{raw}` is not {}", error.expected)
-    }))
+    Some(decode_public_json(&json, expected, types_by_id, UnknownFields::Reject).map_err(|error| error.why))
 }
 
 /// Whether `ty` is a sum type whose variants all have no fields: the

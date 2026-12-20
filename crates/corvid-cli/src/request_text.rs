@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use corvid_driver::Value;
 use corvid_ir::IrType;
-use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
+use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules, Why};
 use corvid_resolve::DefId;
 use corvid_types::Type;
 
@@ -58,12 +58,11 @@ impl Refusals {
     }
 }
 
-/// The refusal for field `name` of type `ty` read from `given`, which
-/// `sentence` says. `label` is the field's `shown as`, when it has one.
-pub(crate) fn field_refused(given: &HashMap<String, Vec<String>>, sent: Sent, name: &str, ty: &Type, sentence: &str, rule: Option<&str>, label: Option<&str>) -> Refused {
+/// The refusal for field `name` of type `ty` read from `given`, refused
+/// for `why`. `label` is the field's `shown as`, when it has one.
+pub(crate) fn field_refused(given: &HashMap<String, Vec<String>>, sent: Sent, name: &str, ty: &Type, why: Why, label: Option<&str>) -> Refused {
     let raw = given.get(name).and_then(|texts| texts.first()).map(String::as_str);
-    let rule = rule.map(str::to_string).unwrap_or_else(|| ty.display_name());
-    Refused::text_as_said(sent, name, sentence, raw, &rule, label)
+    Refused::text_refused(sent, name, why, raw, &ty.display_name(), label)
 }
 
 /// The refusal of `value`, read from the text `given` under `name` as a
@@ -119,10 +118,10 @@ pub(crate) fn record_from_values(
         if refusals.full() {
             break;
         }
-        let value = match urlencoded_value(given, &field.name, &field.ty, types_by_id, source) {
+        let value = match urlencoded_value(given, &field.name, &field.ty, types_by_id) {
             Ok(value) => value,
-            Err(sentence) => {
-                refusals.add(field_refused(given, sent, &field.name, &field.ty, &sentence, None, field.label.as_deref()));
+            Err(why) => {
+                refusals.add(field_refused(given, sent, &field.name, &field.ty, why, field.label.as_deref()));
                 continue;
             }
         };
@@ -137,13 +136,10 @@ pub(crate) fn record_from_values(
         }
         fields.push((field.name.clone(), value));
     }
+    // `detail` names the first refused field as a program does, by its
+    // name, whether or not it has a `shown as`: the label is in its entry.
     if let Some(refused) = refusals.into_refusal(sent) {
-        // A field with a `shown as` label is named by it in `detail`.
-        let labelled = refused.refused().first().and_then(|first| corvid_runtime::refused_form::labelled_sentence(&ir_type.fields, &first.entry()));
-        return Err(match labelled {
-            Some(words) => refused.said(words),
-            None => refused,
-        });
+        return Err(refused);
     }
     Ok(Value::Struct(corvid_driver::StructValue::new(
         ir_type.id,
@@ -161,21 +157,23 @@ pub(crate) fn urlencoded_values(encoded: &str) -> Result<HashMap<String, Vec<Str
 /// One named value of form-encoded text, read as `ty` by the request
 /// text rule: a text type is required once, an `Option` of one may be
 /// left out, and a `List` of one repeats the name. A record's fields and
-/// an action's parameters both read through it.
+/// an action's parameters both read through it. A value that does not
+/// read says why ([`Why`]), and nothing here words it.
 pub(crate) fn urlencoded_value(
     given: &HashMap<String, Vec<String>>,
     name: &str,
     ty: &Type,
     types_by_id: &HashMap<DefId, &IrType>,
-    source: &str,
-) -> Result<Value, String> {
+) -> Result<Value, Why> {
     use corvid_types::text_parameters::QueryFieldShape;
-    use corvid_public_json::request_text::{field_cannot_be_text, field_text_refused, field_texts, FieldTexts};
+    use corvid_public_json::request_text::{field_texts, FieldTexts};
     let plain = |ty: &Type| corvid_vm::public_json::has_plain_variants(ty, types_by_id);
-    let read = |raw: &str, ty: &Type| coerce_str_to_value(raw, ty, types_by_id).map_err(|e| field_text_refused(source, name, &e));
+    let read = |raw: &str, ty: &Type| coerce_str_to_value(raw, ty, types_by_id);
     let given = given.get(name).map(Vec::as_slice).unwrap_or(&[]);
-    let shape = corvid_types::text_parameters::query_field_shape(ty, &plain).ok_or_else(|| field_cannot_be_text(source, name))?;
-    match (field_texts(given, shape, source, name)?, ty) {
+    // A type no request text can carry: the checker refuses such a
+    // declaration, so this is a backstop.
+    let shape = corvid_types::text_parameters::query_field_shape(ty, &plain).ok_or(Why::NotAccepted)?;
+    match (field_texts(given, shape)?, ty) {
         (FieldTexts::One(raw), Type::Option(inner)) if matches!(shape, QueryFieldShape::Optional(_)) => {
             Ok(Value::OptionSome(corvid_vm::value::BoxedValue::new(read(raw, inner)?)))
         }
@@ -185,7 +183,7 @@ pub(crate) fn urlencoded_value(
             let items = values.iter().map(|raw| read(raw, inner)).collect::<Result<Vec<_>, _>>()?;
             Ok(Value::List(corvid_driver::ListValue::new(items)))
         }
-        _ => Err(field_cannot_be_text(source, name)),
+        _ => Err(Why::NotAccepted),
     }
 }
 
@@ -194,8 +192,8 @@ pub(crate) fn urlencoded_value(
 /// its declared type, through the public JSON decoder, so a `Decimal`,
 /// time or plain variant reads exactly as in a JSON body. A type that
 /// cannot be request text is refused here as the checker refuses it,
-/// never passed on as text where another type was declared.
-pub(crate) fn coerce_str_to_value(raw: &str, ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Result<Value, String> {
-    corvid_vm::public_json::decode_request_text(raw, ty, types_by_id)
-        .unwrap_or_else(|| Err(format!("`{}` cannot be read from request text", ty.display_name())))
+/// never passed on as text where another type was declared. Text that is
+/// not a value of the type says why.
+pub(crate) fn coerce_str_to_value(raw: &str, ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Result<Value, Why> {
+    corvid_vm::public_json::decode_request_text(raw, ty, types_by_id).unwrap_or(Err(Why::NotAccepted))
 }

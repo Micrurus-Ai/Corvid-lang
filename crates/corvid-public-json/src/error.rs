@@ -2,6 +2,8 @@
 
 use serde_json::{json, Value as J};
 
+use crate::refusal_words::{Kind, Why};
+
 /// How a record decode treats object keys that are not declared fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnknownFields {
@@ -42,6 +44,11 @@ pub struct JsonDecodeError {
     /// label of the field the list is. `None` where no field is in hand,
     /// and a refusal's entry then makes the label from the path.
     pub label: Option<String>,
+    /// Why the value was refused, which is what a person is told
+    /// ([`crate::refusal_words::Why::message`]). The decoder says it where
+    /// it refuses a value; `expected` and `found` stay its words for the
+    /// program's author and for the keys that carry them.
+    pub why: Why,
 }
 
 /// The most refusals one decode reports. Past it the decode stops reading
@@ -51,7 +58,28 @@ pub const MOST_REFUSED: usize = 50;
 
 impl JsonDecodeError {
     pub fn new(path: &str, expected: impl Into<String>, found: impl Into<String>) -> Self {
-        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false, value: None, label: None }
+        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false, value: None, label: None, why: Why::NotAccepted }
+    }
+
+    /// The refusal of a place where nothing was sent and a value is
+    /// needed: a record's field, an action's parameter.
+    pub fn missing(path: &str, expected: impl Into<String>, found: impl Into<String>) -> Self {
+        Self::new(path, expected, found).because(Why::Missing)
+    }
+
+    /// This refusal, made because of `why`.
+    pub fn because(mut self, why: Why) -> Self {
+        self.why = why;
+        self
+    }
+
+    /// This refusal, of a value that is not a `kind`, unless it already
+    /// says why: the place that refused it knew more.
+    pub(crate) fn not_a(mut self, kind: Option<Kind>) -> Self {
+        if let (Why::NotAccepted, Some(kind)) = (&self.why, kind) {
+            self.why = Why::NotA(kind);
+        }
+        self
     }
 
     /// This refusal and every refusal it carries, each named `label`, what
@@ -85,7 +113,7 @@ impl JsonDecodeError {
 
     /// This refusal, the first this error carries, as what refused a value.
     pub(crate) fn refused_by(&self) -> crate::refused_input::RefusedBy {
-        crate::refused_input::RefusedBy::Decoder { expected: self.expected.clone(), found: self.found.clone(), rule: self.rule.clone() }
+        crate::refused_input::RefusedBy::Decoder { expected: self.expected.clone(), found: self.found.clone(), rule: self.rule.clone(), why: self.why.clone() }
     }
 
     /// A one-line message for people: ``at `tag`: expected String, found number``.

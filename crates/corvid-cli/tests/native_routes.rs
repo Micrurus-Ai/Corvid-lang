@@ -1221,7 +1221,7 @@ fn a_built_server_runs_an_action_and_records_it_as_corvid_serve_does() {
     let left_out: serde_json::Value = serde_json::from_str(&left_out.body).expect("a JSON refusal");
     let entry = &left_out["refused"][0];
     assert_eq!(left_out["parameter"].as_str(), Some("title"), "{left_out}");
-    assert_eq!((entry["path"].as_str(), entry["message"].as_str(), entry["found"].as_str(), entry["missing"].as_bool()), (Some("title"), Some("is required"), Some("nothing"), Some(true)), "{left_out}");
+    assert_eq!((entry["path"].as_str(), entry["message"].as_str(), entry["found"].as_str(), entry["missing"].as_bool()), (Some("title"), Some("Fill this in."), Some("nothing"), Some(true)), "{left_out}");
 
     // The person's record: both servers answer the same feed, and each
     // call the built server ran reads as the one `corvid serve` ran.
@@ -1356,7 +1356,7 @@ fn a_browser_is_answered_alike_by_both_servers() {
         // A route's failure as a page, and a form its types refuse as the form
         // again, with what to fix.
         ("a form whose route fails", "POST", "/split", FORM, "people=0", browser.clone(), 500, None, &["<!doctype html>", "<h1>Internal Server Error</h1>", "<a href=\"/?from=form\">Back</a>"]),
-        ("a form the route refuses", "POST", "/split", FORM, "people=many", browser.clone(), 400, None, &["<h1>Split: one thing to fix</h1>", "is not a whole number", "<form method=\"POST\" action=\"/split\""]),
+        ("a form the route refuses", "POST", "/split", FORM, "people=many", browser.clone(), 400, None, &["<h1>Split: one thing to fix</h1>", "Write a whole number.", "<form method=\"POST\" action=\"/split\""]),
         ("a link to a route that fails", "GET", "/each/0", JSON, "", browser.clone(), 500, None, &["<h1>Internal Server Error</h1>"]),
         ("a link the route refuses", "GET", "/each/many", JSON, "", browser.clone(), 400, None, &["<h1>Bad Request</h1>"]),
         // Failures the server makes with no handler run.

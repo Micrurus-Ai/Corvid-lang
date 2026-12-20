@@ -93,7 +93,9 @@ pub(super) fn bind_path<'a>(
     for param in params {
         let name = &param.name;
         let raw = capture(name).ok_or_else(|| format!("{name}: missing or invalid path parameter"))?;
-        let value = coerce_str_to_value(&raw, &param.ty, types_by_id).map_err(|error| format!("{name}: {error}"))?;
+        // One line that names the path value as a program does, with the
+        // sentence a value of its type is told wherever it is sent.
+        let value = coerce_str_to_value(&raw, &param.ty, types_by_id).map_err(|why| corvid_public_json::refused_input::one_line_because(name, &why))?;
         fields.push((name.clone(), value));
     }
     Ok(Value::Struct(corvid_driver::StructValue::new(DefId(0), "path", fields)))

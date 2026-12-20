@@ -545,7 +545,12 @@ the run with the field, your message and the value:
 ```
 
 Without `else`, the message names the rule: "`Order.sku` must satisfy
-`valid_sku`". A constant that breaks the rule is a compile error. The
+`valid_sku`". That error is for you, reading your own code. A person
+whose form or request sends a refused value is told only the words after
+`else` ("Use the format SKU-123456"), or "This value is not accepted."
+when the rule has none, and never the type's or the calc's name; the
+[field rules reference](../reference/field-rules.md#where-a-rule-is-checked)
+shows the answer. A constant that breaks the rule is a compile error. The
 rule is an ordinary calc, so it is tested with `test` and can be called
 from code.
 
