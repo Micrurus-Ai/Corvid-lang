@@ -607,7 +607,8 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
         IrStmt::Assign { value, .. }
             if corvid_codegen_cl::native_record_assignment(stmt)
                 || corvid_codegen_cl::native_local_compound(stmt)
-                || corvid_codegen_cl::native_scalar_compound(stmt) =>
+                || corvid_codegen_cl::native_scalar_compound(stmt)
+                || corvid_codegen_cl::native_field_compound(stmt) =>
         {
             scan_expr(value, current_return_ty, context)
         }
