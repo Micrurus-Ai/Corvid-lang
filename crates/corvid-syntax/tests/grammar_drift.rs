@@ -350,6 +350,11 @@ type Invoice:
     price: Decimal where between(0.01, 100000) and at_most_places(2)
     weight: Decimal where at_most_places(3) and between(0, 500)
     count: Decimal where at_most_places(0)
+
+type Basket:
+    quantity: Int where between(1, 99) else "Order between 1 and 99"
+    name: String where len_between(1, 80) and not_blank else "Give your name"
+    total: Decimal where between(0.01, 100000) and at_most_places(2) else "Write an amount up to 100000, to the cent"
 "#,
     ),
     (
@@ -869,6 +874,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("type_decl", "record_types_and_stores"),
     ("type_field", "record_types_and_stores"),
     ("refinement", "refinements"),
+    ("field_rule", "refinements"),
     ("length", "refinements"),
     ("range", "refinements"),
     ("places", "refinements"),

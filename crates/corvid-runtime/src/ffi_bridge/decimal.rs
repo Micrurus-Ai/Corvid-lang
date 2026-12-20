@@ -97,7 +97,7 @@ pub unsafe extern "C" fn corvid_decimal_compare(left: CorvidString, right: Corvi
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_outside(value: CorvidString, min: CorvidString, max: CorvidString) -> i64 {
     let (value, min, max) = unsafe { (decimal_of(&value), decimal_of(&min), decimal_of(&max)) };
-    i64::from(!corvid_ast::Refinement::DecimalBetween { min, max }.admits_decimal(&value))
+    i64::from(!corvid_ast::Refinement::DecimalBetween { min, max, message: None }.admits_decimal(&value))
 }
 
 /// 1 when `value` breaks `at_most_places(places)`, joined to
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn corvid_decimal_breaks_places(value: CorvidString, place
     let value = unsafe { decimal_of(&value) };
     let range = (ranged != 0).then(|| unsafe { corvid_ast::DecimalRange { min: decimal_of(&min), max: decimal_of(&max) } });
     let places = u8::try_from(places).expect("the checker holds places to 0 through 28");
-    i64::from(!corvid_ast::Refinement::AtMostPlaces { places, range }.admits_decimal(&value))
+    i64::from(!corvid_ast::Refinement::AtMostPlaces { places, range, message: None }.admits_decimal(&value))
 }
 
 /// `n.to_decimal()`, and the exact widening of an `Int` operand.

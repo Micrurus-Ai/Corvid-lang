@@ -324,30 +324,35 @@ fn write_fields(fields: &[IrField]) -> Result<J, String> {
         .map(|field| {
             let refinement = match &field.refinement {
                 None => J::Null,
-                Some(Refinement::Between { min, max }) => json!({ "between": [min, max] }),
+                Some(Refinement::Between { min, max, .. }) => json!({ "between": [min, max] }),
                 // Each bound as its exact text, scale included: a JSON
                 // number would pass through a float.
-                Some(Refinement::DecimalBetween { min, max }) => json!({ "decimal_between": [min.to_string(), max.to_string()] }),
+                Some(Refinement::DecimalBetween { min, max, .. }) => json!({ "decimal_between": [min.to_string(), max.to_string()] }),
                 // The places, and the range they are joined to when there
                 // is one, written as a range of decimals is.
-                Some(Refinement::AtMostPlaces { places, range: None }) => json!({ "at_most_places": places }),
-                Some(Refinement::AtMostPlaces { places, range: Some(range) }) => {
+                Some(Refinement::AtMostPlaces { places, range: None, .. }) => json!({ "at_most_places": places }),
+                Some(Refinement::AtMostPlaces { places, range: Some(range), .. }) => {
                     json!({ "at_most_places": places, "decimal_between": [range.min.to_string(), range.max.to_string()] })
                 }
-                Some(Refinement::LenBetween { min, max }) => json!({ "len_between": [min, max] }),
-                Some(Refinement::NotBlank { length: None }) => json!({ "not_blank": true }),
-                Some(Refinement::NotBlank { length: Some((min, max)) }) => json!({ "not_blank": true, "len_between": [min, max] }),
+                Some(Refinement::LenBetween { min, max, .. }) => json!({ "len_between": [min, max] }),
+                Some(Refinement::NotBlank { length: None, .. }) => json!({ "not_blank": true }),
+                Some(Refinement::NotBlank { length: Some((min, max)), .. }) => json!({ "not_blank": true, "len_between": [min, max] }),
                 // A plan is data, and a calc has to be run: the plan names
                 // the rule, and a decoder that cannot run it refuses every
                 // value of the field (`refinement_violation`), so none is
                 // decoded unchecked. Encoding needs no rule.
                 Some(Refinement::Calc(rule)) => json!({
                     "calc": rule.name,
-                    "message": rule.message,
                     "def": rule.def_id,
                     "refuses_empty_text": rule.refuses_empty_text,
                 }),
             };
+            // The author's words, on any rule, a calc's included: a built
+            // program tells a person what the interpreter does.
+            let mut refinement = refinement;
+            if let (Some(words), J::Object(rule)) = (field.refinement.as_ref().and_then(Refinement::message), &mut refinement) {
+                rule.insert("message".into(), json!(words));
+            }
             let mut written = json!({ "name": field.name, "type": write_type(&field.ty)?, "refinement": refinement });
             if let Some(label) = &field.label {
                 written["label"] = json!(label);
@@ -397,24 +402,28 @@ fn read_fields(json: &J) -> Result<Vec<IrField>, String> {
                 },
             };
             let refinement = if let Some(places) = places {
-                Some(Refinement::AtMostPlaces { places, range: decimal_range.map(|(min, max)| corvid_ast::DecimalRange { min, max }) })
+                Some(Refinement::AtMostPlaces { places, range: decimal_range.map(|(min, max)| corvid_ast::DecimalRange { min, max }), message: None })
             } else if let Some((min, max)) = decimal_range {
-                Some(Refinement::DecimalBetween { min, max })
+                Some(Refinement::DecimalBetween { min, max, message: None })
             } else if let Some((rule, name)) = calc {
                 Some(Refinement::Calc(corvid_ast::CalcRule {
                     name: name.to_string(),
                     span,
-                    message: rule.get("message").and_then(J::as_str).map(str::to_string),
+                    // Read below, as every rule's words are.
+                    message: None,
                     def_id: rule.get("def").and_then(J::as_u64).and_then(|id| u32::try_from(id).ok()),
                     refuses_empty_text: rule.get("refuses_empty_text").and_then(J::as_bool) == Some(true),
                 }))
             } else if let Some((min, max)) = range("between") {
-                Some(Refinement::Between { min, max })
+                Some(Refinement::Between { min, max, message: None })
             } else if not_blank {
-                Some(Refinement::NotBlank { length })
+                Some(Refinement::NotBlank { length, message: None })
             } else {
-                length.map(|(min, max)| Refinement::LenBetween { min, max })
+                length.map(|(min, max)| Refinement::LenBetween { min, max, message: None })
             };
+            // The author's words, read back onto whichever rule it is.
+            let words = field.get("refinement").and_then(|rule| rule.get("message")).and_then(J::as_str).map(str::to_string);
+            let refinement = refinement.map(|rule| rule.with_message(words));
             let json_key = field.get("key").and_then(J::as_str).map(str::to_string);
             let label = field.get("label").and_then(J::as_str).map(str::to_string);
             Ok(IrField { label, name: text(field, "name")?.to_string(), ty: read_type(member(field, "type")?)?, refinement, json_key, span })

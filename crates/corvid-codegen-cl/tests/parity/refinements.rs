@@ -131,7 +131,7 @@ fn a_rule_native_code_cannot_check_on_its_type_stops_the_build() {
         "agent titled(name: String where len_between(1, 5)) -> Int:\n    return name.length()\n\nagent main() -> Int:\n    return titled(\"dune\")\n",
     );
     let titled = ir.agents.iter_mut().find(|agent| agent.name == "titled").expect("the agent `titled`");
-    titled.params[0].refinement = Some(corvid_ast::Refinement::Between { min: 1, max: 50 });
+    titled.params[0].refinement = Some(corvid_ast::Refinement::Between { min: 1, max: 50, message: None });
     let tmp = tempfile::tempdir().expect("tempdir");
     let error = corvid_codegen_cl::build_native_to_disk(&ir, "corvid_unchecked_rule", &tmp.path().join("prog"), &[])
         .expect_err("a rule native code cannot check is refused, never passed over");

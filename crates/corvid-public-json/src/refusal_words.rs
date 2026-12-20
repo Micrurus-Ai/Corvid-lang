@@ -29,8 +29,10 @@ pub enum Why {
     NotA(Kind),
     /// A built-in rule refuses it. `allowed` is what the rule allows, in
     /// words ([`Refinement::in_words`]: "a number between 1 and 6"), and
-    /// `measured` what the rule measures, which decides the verb.
-    Rule { allowed: String, measured: Measured },
+    /// `measured` what the rule measures, which decides the verb. `words`
+    /// are the author's own, from `else "..."`, when the rule has them,
+    /// and are said in place of the rule's sentence.
+    Rule { allowed: String, measured: Measured, words: Option<String> },
     /// A rule of the program's own refuses it: the author's `words` from
     /// `else "..."`, when the rule has them.
     OwnRule { words: Option<String> },
@@ -94,14 +96,14 @@ pub enum Kind {
 impl Why {
     /// Why a built-in `rule` refuses a value it measures as `measured`.
     /// A rule that does not measure that kind of value has no words, and
-    /// the checker refuses it; the refusal is then said plainly.
+    /// the checker refuses it; the refusal is then said plainly. A rule
+    /// with its author's words (`else "..."`) is told in them.
     pub fn rule(rule: &Refinement, measured: Measured) -> Self {
         match rule.in_words(measured) {
-            Some(allowed) => Why::Rule { allowed, measured },
+            Some(allowed) => Why::Rule { allowed, measured, words: rule.message().map(str::to_string) },
             None => Why::NotAccepted,
         }
     }
-
     /// Why text sent for an `Int` is refused: it is not a whole number,
     /// or it is one written in a way an `Int` is not.
     pub fn not_a_whole_number(text: &str) -> Self {
@@ -120,10 +122,10 @@ impl Why {
         match self {
             Why::Missing => "Fill this in.".to_string(),
             Why::NotA(kind) => kind.message(),
-            Why::Rule { allowed, measured: Measured::Number | Measured::Characters } => format!("Write {allowed}."),
-            Why::Rule { allowed, measured: Measured::Items } => format!("Send {allowed}."),
-            // The author's words, and nothing else.
-            Why::OwnRule { words: Some(words) } => words.clone(),
+            // The author's words, and nothing else, on any rule.
+            Why::Rule { words: Some(words), .. } | Why::OwnRule { words: Some(words) } => words.clone(),
+            Why::Rule { allowed, measured: Measured::Number | Measured::Characters, words: None } => format!("Write {allowed}."),
+            Why::Rule { allowed, measured: Measured::Items, words: None } => format!("Send {allowed}."),
             Why::OwnRule { words: None } | Why::NotAccepted => "This value is not accepted.".to_string(),
             Why::NotAField => "This is not a field of what is expected here.".to_string(),
             Why::GivenMoreThanOnce => "Give one value here.".to_string(),
@@ -259,11 +261,11 @@ mod tests {
         let mut every: Vec<Why> = kinds.into_iter().map(Why::NotA).collect();
         every.extend([
             Why::Missing,
-            Why::rule(&Refinement::Between { min: 1, max: 6 }, Measured::Number),
-            Why::rule(&Refinement::LenBetween { min: 1, max: 2 }, Measured::Items),
-            Why::rule(&Refinement::Between { min: 1, max: 6 }, Measured::Items),
-            Why::rule(&Refinement::AtMostPlaces { places: 2, range: None }, Measured::Number),
-            Why::rule(&Refinement::AtMostPlaces { places: 0, range: None }, Measured::Number),
+            Why::rule(&Refinement::Between { min: 1, max: 6, message: None }, Measured::Number),
+            Why::rule(&Refinement::LenBetween { min: 1, max: 2, message: None }, Measured::Items),
+            Why::rule(&Refinement::Between { min: 1, max: 6, message: None }, Measured::Items),
+            Why::rule(&Refinement::AtMostPlaces { places: 2, range: None, message: None }, Measured::Number),
+            Why::rule(&Refinement::AtMostPlaces { places: 0, range: None, message: None }, Measured::Number),
             Why::OwnRule { words: None },
             Why::NotAField,
             Why::GivenMoreThanOnce,

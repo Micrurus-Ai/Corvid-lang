@@ -536,8 +536,10 @@ impl<'a> Parser<'a> {
     }
 
     /// Optional field refinement (slice 50j): contextual `where`
-    /// followed by `between(min, max)` or `len_between(min, max)`.
-    /// `where` stays an ordinary identifier everywhere else.
+    /// followed by a rule, and then, on any rule, `else "<message>"`: the
+    /// author's own words for a value the rule refuses, `quantity: Int
+    /// where between(1, 99) else "Order between 1 and 99"`. `where` stays
+    /// an ordinary identifier everywhere else.
     pub(super) fn parse_field_refinement(
         &mut self,
     ) -> Result<Option<corvid_ast::Refinement>, ParseError> {
@@ -545,21 +547,43 @@ impl<'a> Parser<'a> {
             return Ok(None);
         }
         self.bump(); // where
+        let rule = self.parse_rule()?;
+        if !matches!(self.peek(), TokKind::KwElse) {
+            return Ok(Some(rule));
+        }
+        self.bump(); // else
+        let span = self.peek_span();
+        match self.peek().clone() {
+            // Words that say nothing would leave a person told nothing.
+            TokKind::StringLit(message) if message.trim().is_empty() => Err(ParseError {
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: "an empty message after `else`".into(),
+                    expected: "the words a person is told when a value is refused, `else \"Order between 1 and 99\"`, or no `else`, and the rule's own sentence is told".into(),
+                },
+                span,
+            }),
+            TokKind::StringLit(message) => {
+                self.bump();
+                Ok(Some(rule.with_message(Some(message))))
+            }
+            other => Err(ParseError {
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: describe_token(&other),
+                    expected: "the message for a refused value, as text: `else \"Use the format SKU-123456\"`".into(),
+                },
+                span,
+            }),
+        }
+    }
+
+    /// The rule after `where`, without its message.
+    fn parse_rule(&mut self) -> Result<corvid_ast::Refinement, ParseError> {
         let (form, form_span) = self.expect_ident()?;
         // `where not_blank`: the built-in rule for text that is not blank,
         // alone or joined to a length, `not_blank and len_between(1, 80)`.
         if form == "not_blank" && !matches!(self.peek(), TokKind::LParen) {
-            if matches!(self.peek(), TokKind::KwElse) {
-                return Err(ParseError {
-                    kind: ParseErrorKind::UnexpectedToken {
-                        got: "`else` after `not_blank`".into(),
-                        expected: "nothing: the built-in `not_blank` says what it refused in its own words".into(),
-                    },
-                    span: self.peek_span(),
-                });
-            }
             if !matches!(self.peek(), TokKind::KwAnd) {
-                return Ok(Some(corvid_ast::Refinement::NotBlank { length: None }));
+                return Ok(corvid_ast::Refinement::NotBlank { length: None, message: None });
             }
             self.bump(); // and
             let (joined, joined_span) = self.expect_ident()?;
@@ -567,52 +591,32 @@ impl<'a> Parser<'a> {
                 return Err(self.rules_that_cannot_be_joined(&format!("not_blank and {joined}"), joined_span));
             }
             let (min, max) = self.length_bounds(joined_span)?;
-            return Ok(Some(corvid_ast::Refinement::NotBlank { length: Some((min, max)) }));
+            return Ok(corvid_ast::Refinement::NotBlank { length: Some((min, max)), message: None });
         }
         // `where valid_sku`, with no bounds: a calc that judges the value
-        // (calc refinements), and what to say when it refuses one.
+        // (calc refinements).
         if !matches!(self.peek(), TokKind::LParen) {
-            let message = if matches!(self.peek(), TokKind::KwElse) {
-                self.bump();
-                match self.peek().clone() {
-                    TokKind::StringLit(message) => {
-                        self.bump();
-                        Some(message)
-                    }
-                    other => {
-                        return Err(ParseError {
-                            kind: ParseErrorKind::UnexpectedToken {
-                                got: describe_token(&other),
-                                expected: "the message for a refused value, as text: `else \"Use the format SKU-123456\"`".into(),
-                            },
-                            span: self.peek_span(),
-                        })
-                    }
-                }
-            } else {
-                None
-            };
-            return Ok(Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule { name: form, span: form_span, message, def_id: None, refuses_empty_text: false })));
+            return Ok(corvid_ast::Refinement::Calc(corvid_ast::CalcRule { name: form, span: form_span, message: None, def_id: None, refuses_empty_text: false }));
         }
         if form == "len_between" {
             let (min, max) = self.length_bounds(form_span)?;
             // `len_between(1, 80) and not_blank`: a length, and not blank.
             if !matches!(self.peek(), TokKind::KwAnd) {
-                return Ok(Some(corvid_ast::Refinement::LenBetween { min, max }));
+                return Ok(corvid_ast::Refinement::LenBetween { min, max, message: None });
             }
             self.bump(); // and
             let (joined, joined_span) = self.expect_ident()?;
             if joined != "not_blank" {
                 return Err(self.rules_that_cannot_be_joined(&format!("len_between and {joined}"), joined_span));
             }
-            return Ok(Some(corvid_ast::Refinement::NotBlank { length: Some((min, max)) }));
+            return Ok(corvid_ast::Refinement::NotBlank { length: Some((min, max)), message: None });
         }
         if form == "at_most_places" {
             let places = self.places_bound()?;
             // `at_most_places(2) and between(0.01, 100000)`: the places,
             // and a range.
             if !matches!(self.peek(), TokKind::KwAnd) {
-                return Ok(Some(corvid_ast::Refinement::AtMostPlaces { places, range: None }));
+                return Ok(corvid_ast::Refinement::AtMostPlaces { places, range: None, message: None });
             }
             self.bump(); // and
             let (joined, joined_span) = self.expect_ident()?;
@@ -624,7 +628,7 @@ impl<'a> Parser<'a> {
             self.expect(TokKind::Comma, "`,` between refinement bounds")?;
             let max = self.expect_range_bound()?.as_decimal();
             self.expect(TokKind::RParen, "`)` after refinement bounds")?;
-            return Ok(Some(corvid_ast::Refinement::AtMostPlaces { places, range: Some(corvid_ast::DecimalRange { min, max }) }));
+            return Ok(corvid_ast::Refinement::AtMostPlaces { places, range: Some(corvid_ast::DecimalRange { min, max }), message: None });
         }
         self.expect(TokKind::LParen, "`(` after the refinement form")?;
         // `between` takes a whole number or a decimal at each bound; any
@@ -643,17 +647,17 @@ impl<'a> Parser<'a> {
                 self.bump(); // at_most_places
                 let places = self.places_bound()?;
                 let range = corvid_ast::DecimalRange { min: min.as_decimal(), max: max.as_decimal() };
-                return Ok(Some(corvid_ast::Refinement::AtMostPlaces { places, range: Some(range) }));
+                return Ok(corvid_ast::Refinement::AtMostPlaces { places, range: Some(range), message: None });
             }
             return Err(self.rules_that_cannot_be_joined(&format!("{form} and ..."), self.peek_span()));
         }
         match form.as_str() {
-            "between" => Ok(Some(match (min, max) {
-                (RangeBound::Whole(min), RangeBound::Whole(max)) => corvid_ast::Refinement::Between { min, max },
+            "between" => Ok(match (min, max) {
+                (RangeBound::Whole(min), RangeBound::Whole(max)) => corvid_ast::Refinement::Between { min, max, message: None },
                 // A bound with a point makes it a range of decimals, and
                 // a whole bound beside it is a decimal too.
-                (min, max) => corvid_ast::Refinement::DecimalBetween { min: min.as_decimal(), max: max.as_decimal() },
-            })),
+                (min, max) => corvid_ast::Refinement::DecimalBetween { min: min.as_decimal(), max: max.as_decimal(), message: None },
+            }),
             other => Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
                     got: format!("refinement form `{other}`"),

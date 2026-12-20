@@ -476,8 +476,10 @@ fn write_bounds(schema: &mut Value, bounds: &crate::app_contract::ContractBounds
             map.insert("x-corvid-max-decimal-places".into(), json!(places));
         }
         // The range, the places, or both, in the one sentence the server
-        // refuses with.
-        if let Some(rule) = bounds.decimal_rule().and_then(|rule| rule.in_words(corvid_ast::Measured::Number)) {
+        // refuses with: the author's own words when the rule has them, on
+        // a rule of any type, and otherwise a `Decimal`'s rule in words.
+        let said = bounds.rule_message.clone().or_else(|| bounds.decimal_rule().and_then(|rule| rule.in_words(corvid_ast::Measured::Number)));
+        if let Some(rule) = said {
             let described = match map.get("description").and_then(Value::as_str) {
                 Some(said) => format!("{said}; {rule}"),
                 None => rule,

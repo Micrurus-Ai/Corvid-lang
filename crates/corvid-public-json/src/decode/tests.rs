@@ -76,7 +76,7 @@ fn field(name: &str, ty: Type) -> IrField {
 /// `Outcome = Saved(Int) | Changed(Int, String)`.
 fn types() -> Vec<IrType> {
     let mut quantity = field("quantity", Type::Int);
-    quantity.refinement = Some(Refinement::Between { min: 1, max: 99 });
+    quantity.refinement = Some(Refinement::Between { min: 1, max: 99, message: None });
     let span = Span::new(0, 0);
     vec![
         IrType { id: DefId(1), name: "Line".into(), fields: vec![field("sku", Type::String), quantity], variants: vec![], span },
@@ -181,7 +181,7 @@ fn failures_inside_results_pairs_and_variants_release_too() {
 #[test]
 fn a_list_fields_length_refinement_is_checked() {
     let mut picks = field("picks", Type::List(Box::new(Type::String)));
-    picks.refinement = Some(Refinement::LenBetween { min: 1, max: 2 });
+    picks.refinement = Some(Refinement::LenBetween { min: 1, max: 2, message: None });
     let span = Span::new(0, 0);
     let types = vec![IrType { id: DefId(9), name: "Pick".into(), fields: vec![picks], variants: vec![], span }];
     let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
@@ -209,7 +209,7 @@ fn a_list_fields_length_refinement_is_checked() {
 fn a_decimal_fields_range_is_checked_exactly() {
     let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
     let mut amount = field("amount", Type::Decimal);
-    amount.refinement = Some(Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000") });
+    amount.refinement = Some(Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000"), message: None });
     for inside in ["0.01", "0.010", "19.90", "100000", "100000.00"] {
         assert!(super::refinement_violation("amount", &amount, &json!(inside)).is_none(), "{inside} is inside the range");
     }
@@ -226,7 +226,7 @@ fn a_decimal_fields_range_is_checked_exactly() {
     assert!(super::refinement_violation("amount", &tainted, &json!("0.009")).is_some());
     // A range held with whole bounds is the same range: never passed over.
     let mut whole = field("amount", Type::Decimal);
-    whole.refinement = Some(Refinement::Between { min: 1, max: 5 });
+    whole.refinement = Some(Refinement::Between { min: 1, max: 5, message: None });
     assert!(super::refinement_violation("amount", &whole, &json!("5.01")).is_some());
     assert!(super::refinement_violation("amount", &whole, &json!("5.00")).is_none());
 }
@@ -239,7 +239,7 @@ fn a_decimal_fields_range_is_checked_exactly() {
 fn a_decimal_fields_places_are_counted_as_written() {
     let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
     let mut amount = field("amount", Type::Decimal);
-    amount.refinement = Some(Refinement::AtMostPlaces { places: 2, range: None });
+    amount.refinement = Some(Refinement::AtMostPlaces { places: 2, range: None, message: None });
     for inside in ["12.5", "1.50", "0", "-3.25", "+7"] {
         assert!(super::refinement_violation("amount", &amount, &json!(inside)).is_none(), "{inside} has at most two places");
     }
@@ -252,13 +252,13 @@ fn a_decimal_fields_places_are_counted_as_written() {
         assert_eq!(refused.why.message(), "Write an amount with at most 2 decimal places.");
     }
     let mut whole = field("count", Type::Decimal);
-    whole.refinement = Some(Refinement::AtMostPlaces { places: 0, range: None });
+    whole.refinement = Some(Refinement::AtMostPlaces { places: 0, range: None, message: None });
     assert!(super::refinement_violation("count", &whole, &json!("7")).is_none());
     let refused = super::refinement_violation("count", &whole, &json!("7.0")).expect("a point is a place");
     assert_eq!(refused.why.message(), "Write an amount with no decimal places.");
 
     let mut priced = field("amount", Type::Tainted(Box::new(Type::Decimal)));
-    priced.refinement = Some(Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.01"), max: decimal("100000") }) });
+    priced.refinement = Some(Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.01"), max: decimal("100000") }), message: None });
     for inside in ["0.01", "19.9", "100000.00"] {
         assert!(super::refinement_violation("amount", &priced, &json!(inside)).is_none(), "{inside}");
     }
@@ -288,18 +288,18 @@ fn a_parameter_is_read_holding_its_rule_as_a_records_field_is() {
     };
     let list = Type::List(Box::new(Type::String));
     for (ty, rule, outside, inside) in [
-        (Type::Int, Refinement::Between { min: 1, max: 9 }, json!(30), json!(9)),
-        (Type::String, Refinement::LenBetween { min: 2, max: 8 }, json!("x"), json!("xy")),
-        (Type::String, Refinement::NotBlank { length: None }, json!("  "), json!("a")),
-        (Type::Decimal, Refinement::DecimalBetween { min: decimal("0.50"), max: decimal("20.00") }, json!("20.01"), json!("20.00")),
-        (Type::Decimal, Refinement::AtMostPlaces { places: 2, range: None }, json!("1.500"), json!("1.50")),
+        (Type::Int, Refinement::Between { min: 1, max: 9, message: None }, json!(30), json!(9)),
+        (Type::String, Refinement::LenBetween { min: 2, max: 8, message: None }, json!("x"), json!("xy")),
+        (Type::String, Refinement::NotBlank { length: None, message: None }, json!("  "), json!("a")),
+        (Type::Decimal, Refinement::DecimalBetween { min: decimal("0.50"), max: decimal("20.00"), message: None }, json!("20.01"), json!("20.00")),
+        (Type::Decimal, Refinement::AtMostPlaces { places: 2, range: None, message: None }, json!("1.500"), json!("1.50")),
         (
             Type::Decimal,
-            Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.50"), max: decimal("20.00") }) },
+            Refinement::AtMostPlaces { places: 2, range: Some(corvid_ast::DecimalRange { min: decimal("0.50"), max: decimal("20.00") }), message: None },
             json!("1.005"),
             json!("20"),
         ),
-        (list, Refinement::LenBetween { min: 1, max: 2 }, json!(["a", "b", "c"]), json!(["a"])),
+        (list, Refinement::LenBetween { min: 1, max: 2, message: None }, json!(["a", "b", "c"]), json!(["a"])),
     ] {
         let (result, builder) = read(Some(outside.clone()), &ty, Some(&rule));
         let refused = result.expect_err("a value its rule refuses is not read");
@@ -320,7 +320,7 @@ fn a_parameter_is_read_holding_its_rule_as_a_records_field_is() {
     }
     // A value not of its type is refused by its type, and one left out as
     // missing: the rule is asked only of a value that read.
-    let rule = Refinement::Between { min: 1, max: 9 };
+    let rule = Refinement::Between { min: 1, max: 9, message: None };
     let (result, _) = read(Some(json!("many")), &Type::Int, Some(&rule));
     assert_eq!(result.unwrap_err().rule, None);
     let (result, _) = read(None, &Type::Int, Some(&rule));
@@ -527,7 +527,7 @@ fn only_the_outermost_map_of_an_answer_reads_text_keys_from_pairs() {
 fn a_refusal_carries_what_was_sent_but_never_a_secret() {
     let span = Span::new(0, 0);
     let mut seats = field("seats", Type::Int);
-    seats.refinement = Some(Refinement::Between { min: 1, max: 6 });
+    seats.refinement = Some(Refinement::Between { min: 1, max: 6, message: None });
     let types = vec![
         IrType { id: DefId(30), name: "Login".into(), fields: vec![field("name", Type::String), field("password", Type::Secret)], variants: vec![], span },
         IrType {
@@ -578,7 +578,7 @@ fn a_refusal_is_named_as_a_page_names_its_field() {
     let span = Span::new(0, 0);
     let shown = |name: &str, ty: Type, label: &str| IrField { label: Some(label.into()), ..field(name, ty) };
     let mut seats = shown("seats", Type::Int, "How many seats");
-    seats.refinement = Some(Refinement::Between { min: 1, max: 6 });
+    seats.refinement = Some(Refinement::Between { min: 1, max: 6, message: None });
     let types = vec![
         IrType { id: DefId(40), name: "Guest".into(), fields: vec![shown("name", Type::String, "Your name"), field("unit_price", Type::Int)], variants: vec![], span },
         IrType {

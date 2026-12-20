@@ -9,12 +9,12 @@ use corvid_ast::Measured;
 
 /// Why `between(1, 6)` refuses a number.
 fn between() -> Why {
-    Why::Rule { allowed: "a number between 1 and 6".into(), measured: Measured::Number }
+    Why::Rule { allowed: "a number between 1 and 6".into(), measured: Measured::Number, words: None }
 }
 
 /// Why `len_between(1, 2)` refuses a list.
 fn one_to_two_items() -> Why {
-    Why::Rule { allowed: "a list of 1 to 2 items".into(), measured: Measured::Items }
+    Why::Rule { allowed: "a list of 1 to 2 items".into(), measured: Measured::Items, words: None }
 }
 
 fn not_a_whole_number() -> Why {

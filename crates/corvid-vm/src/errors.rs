@@ -132,14 +132,16 @@ pub enum InterpErrorKind {
 
     /// A value built or assigned in code breaks its field's refinement
     /// (B09): `Search(q, n)` with `n` outside `between(1, 50)`.
-    RefinementViolated { type_name: String, field: String, refinement: String, value: String },
+    /// `message` is the rule's `else "..."`, what a person is told.
+    RefinementViolated { type_name: String, field: String, refinement: String, message: Option<String>, value: String },
     /// A value its field's calc rule refuses (calc refinements): a bug in
     /// what built the value, never an outage. `message` is the rule's
     /// `else "..."`, what a person is told.
     RuleRefused { slot: String, rule: String, message: Option<String>, value: String },
     /// An argument outside its parameter's refinement, found when the
     /// call starts: a bug in the caller, never an outage.
-    ArgumentOutOfRange { callable: String, param: String, refinement: String, value: String },
+    /// `message` is the rule's `else "..."`.
+    ArgumentOutOfRange { callable: String, param: String, refinement: String, message: Option<String>, value: String },
 
     /// A streaming computation crossed the active cost budget.
     BudgetExceeded { budget: f64, used: f64 },
@@ -226,11 +228,14 @@ impl fmt::Display for InterpErrorKind {
                 let (before, after) = corvid_ast::calc_rule_refusal(slot, rule, message.as_deref());
                 write!(f, "{before}{value}{after}")
             }
-            Self::RefinementViolated { type_name, field, refinement, value } => {
-                write!(f, "`{type_name}.{field}` must be {refinement}, but this value is {value}")
+            // The sentences native code stops with too, from one copy.
+            Self::RefinementViolated { type_name, field, refinement, message, value } => {
+                let (before, after) = corvid_ast::rule_refusal(&format!("{type_name}.{field}"), refinement, message.as_deref());
+                write!(f, "{before}{value}{after}")
             }
-            Self::ArgumentOutOfRange { callable, param, refinement, value } => {
-                write!(f, "`{param}` is {value}, outside `{refinement}`, in this call to `{callable}`")
+            Self::ArgumentOutOfRange { callable, param, refinement, message, value } => {
+                let (before, after) = corvid_ast::argument_refusal(param, refinement, message.as_deref(), callable);
+                write!(f, "{before}{value}{after}")
             }
             Self::BudgetExceeded { budget, used } => {
                 // One message for every budget, on every tier.

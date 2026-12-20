@@ -151,13 +151,18 @@ field_list        ::= IDENT ':' type_ref refinement? (',' IDENT ':' type_ref ref
 # Those are the two pairs of rules that can be joined today; any other
 # is refused.
 # A calc that takes the value and returns `Bool` refines a field too:
-# `sku: String where valid_sku else "Use the format SKU-123456"`. The text
-# after `else` is what a person is told when a value is refused.
-refinement        ::= 'where' range ('and' places)?
-                    | 'where' places ('and' range)?
-                    | 'where' length ('and' 'not_blank')?
-                    | 'where' 'not_blank' ('and' length)?
-                    | 'where' IDENT ('else' STRING)?
+# `sku: String where valid_sku else "Use the format SKU-123456"`.
+# `else` and a text may follow any rule, built-in or a calc, joined or
+# not: `quantity: Int where between(1, 99) else "Order between 1 and 99"`.
+# The text is what a person or a model is told when a value is refused,
+# in place of the rule's own sentence; it does not change what the rule
+# admits. An empty text, or one of only white space, is refused.
+refinement        ::= 'where' field_rule ('else' STRING)?
+field_rule        ::= range ('and' places)?
+                    | places ('and' range)?
+                    | length ('and' 'not_blank')?
+                    | 'not_blank' ('and' length)?
+                    | IDENT
 range             ::= 'between' '(' range_bound ',' range_bound ')'
 places            ::= 'at_most_places' '(' INT ')'
 length            ::= 'len_between' '(' INT ',' INT ')'

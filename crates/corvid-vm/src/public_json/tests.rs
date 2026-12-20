@@ -25,7 +25,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let mut quantity = field("quantity", Type::Int);
-        quantity.refinement = Some(Refinement::Between { min: 1, max: 99 });
+        quantity.refinement = Some(Refinement::Between { min: 1, max: 99, message: None });
         let outcome = IrType {
             id: DefId(4),
             name: "Outcome".into(),
@@ -108,7 +108,7 @@ fn refinements_are_enforced_at_their_path() {
     let body = json!({"id": 7, "items": [{"sku": "a", "quantity": 100}]});
     let error = decode(body, &ORDER, UnknownFields::Ignore).unwrap_err();
     // The rule that refused it is named too, so a refusal can say which.
-    assert_eq!(error, JsonDecodeError::new("items[0].quantity", "a number between 1 and 99", "100").by_rule("between(1, 99)").because(Why::Rule { allowed: "a number between 1 and 99".into(), measured: corvid_ast::Measured::Number }).of_value(&json!(100)).in_field("Quantity"));
+    assert_eq!(error, JsonDecodeError::new("items[0].quantity", "a number between 1 and 99", "100").by_rule("between(1, 99)").because(Why::Rule { allowed: "a number between 1 and 99".into(), measured: corvid_ast::Measured::Number, words: None }).of_value(&json!(100)).in_field("Quantity"));
 }
 
 #[test]

@@ -117,7 +117,17 @@ impl JsonDecodeError {
     }
 
     /// A one-line message for people: ``at `tag`: expected String, found number``.
+    /// A value a built-in rule refused is told in its author's words, when
+    /// the rule has them: ``at `quantity`: Order between 1 and 99 (found 100)``.
     pub fn message(&self) -> String {
+        // The words are the one sentence [`Why::message`] writes.
+        if let Why::Rule { words: Some(_), .. } = &self.why {
+            let words = self.why.message();
+            return match self.path.is_empty() {
+                true => format!("{words} (found {})", self.found),
+                false => format!("at `{}`: {words} (found {})", self.path, self.found),
+            };
+        }
         if self.path.is_empty() {
             format!("expected {}, found {}", self.expected, self.found)
         } else {

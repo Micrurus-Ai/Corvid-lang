@@ -118,9 +118,10 @@ fn it_is_said_of_text_and_only_a_length_joins_it() {
         let refused = errors(&format!("type Order:\n    sku: String where {joined}\n\nagent main() -> Int:\n    return 1\n"));
         assert!(refused.iter().any(|m| m.contains("a length with `not_blank`, and a range with `at_most_places`, are the pairs of rules that can be joined today")), "{joined}: {refused:?}");
     }
-    // The built-in rule says what it refused in its own words.
+    // The author's own words may follow it, as they follow every rule
+    // (`a_built_in_rule_says_the_authors_words.rs`).
     let with_else = errors("type Note:\n    text: String where not_blank else \"Write something\"\n\nagent main() -> Int:\n    return 1\n");
-    assert!(with_else.iter().any(|m| m.contains("the built-in `not_blank` says what it refused in its own words")), "{with_else:?}");
+    assert!(with_else.is_empty(), "{with_else:?}");
 }
 
 #[path = "support/printed_text.rs"]

@@ -219,7 +219,7 @@ impl<'a> Checker<'a> {
                         Type::Bool => field.refinement.is_some(),
                         Type::String => match field.refinement {
                             None => false,
-                            Some(corvid_ast::Refinement::LenBetween { min, max }) => {
+                            Some(corvid_ast::Refinement::LenBetween { min, max, .. }) => {
                                 min > max || max > (1 << 53) - 1
                             }
                             _ => true,

@@ -863,6 +863,7 @@ pub fn check_field_refinement(
                     r.in_words(measured).unwrap_or_else(|| format!("a value {}", r.describe()))
                 })
                 .unwrap_or_default(),
+            words: field.refinement.as_ref().and_then(|r| r.message()).map(str::to_string),
             got,
         });
     }
@@ -882,6 +883,8 @@ pub enum ConvError {
         struct_name: String,
         field: String,
         refinement: String,
+        /// The rule's `else "..."`, told in place of `refinement`.
+        words: Option<String>,
         got: String,
     },
 }
@@ -898,7 +901,15 @@ impl std::fmt::Display for ConvError {
             Self::RefinementViolated {
                 struct_name,
                 field,
+                refinement: _,
+                words: Some(words),
+                got,
+            } => write!(f, "field `{field}` on `{struct_name}`: {words} (this value is {got})"),
+            Self::RefinementViolated {
+                struct_name,
+                field,
                 refinement,
+                words: None,
                 got,
             } => {
                 write!(
@@ -928,7 +939,7 @@ mod tests {
                 IrField {
                     name: "age".into(),
                     ty: Type::Int,
-                    refinement: Some(corvid_ast::Refinement::Between { min: 0, max: 150 }),
+                    refinement: Some(corvid_ast::Refinement::Between { min: 0, max: 150, message: None }),
                     label: None,
                     json_key: None,
                     span: corvid_ast::Span::new(0, 0),
@@ -973,7 +984,7 @@ mod tests {
             fields: vec![IrField {
                 name: "amount".into(),
                 ty: Type::Decimal,
-                refinement: Some(corvid_ast::Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000") }),
+                refinement: Some(corvid_ast::Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("100000"), message: None }),
                 label: None,
                 json_key: None,
                 span: corvid_ast::Span::new(0, 0),
@@ -995,6 +1006,33 @@ mod tests {
         assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("0.01"))), None);
     }
 
+    /// A model's answer that breaks a rule with its author's words is told
+    /// them, with the value it gave, so it corrects from what a person is
+    /// told; the rule admits the same values.
+    #[test]
+    fn a_rule_with_the_authors_words_tells_a_model_them() {
+        use corvid_ir::{IrField, IrType};
+        let ir_type = IrType {
+            id: corvid_resolve::DefId(1),
+            name: "Order".into(),
+            fields: vec![IrField {
+                name: "quantity".into(),
+                ty: Type::Int,
+                refinement: Some(corvid_ast::Refinement::Between { min: 1, max: 99, message: Some("Order between 1 and 99".into()) }),
+                label: None,
+                json_key: None,
+                span: corvid_ast::Span::new(0, 0),
+            }],
+            variants: Vec::new(),
+            span: corvid_ast::Span::new(0, 0),
+        };
+        let mut types_by_id = std::collections::HashMap::new();
+        types_by_id.insert(ir_type.id, &ir_type);
+        let read = |quantity: i64| json_to_value(serde_json::json!({ "quantity": quantity }), &Type::Struct(ir_type.id), &types_by_id).map(|_| ()).map_err(|e| e.to_string());
+        assert_eq!(read(99), Ok(()));
+        assert_eq!(read(100), Err("field `quantity` on `Order`: Order between 1 and 99 (this value is 100)".into()));
+    }
+
     /// A `Decimal` field's places are held by the same one check, counted
     /// as the value is written: `1.50` is kept and `1.500` is refused, a
     /// model's answer told so in the words it can correct from. Joined to
@@ -1009,8 +1047,8 @@ mod tests {
             id: corvid_resolve::DefId(1),
             name: "Invoice".into(),
             fields: vec![
-                field("amount", corvid_ast::Refinement::AtMostPlaces { places: 2, range: Some(range) }),
-                field("units", corvid_ast::Refinement::AtMostPlaces { places: 0, range: None }),
+                field("amount", corvid_ast::Refinement::AtMostPlaces { places: 2, range: Some(range), message: None }),
+                field("units", corvid_ast::Refinement::AtMostPlaces { places: 0, range: None, message: None }),
             ],
             variants: Vec::new(),
             span: corvid_ast::Span::new(0, 0),

@@ -45,6 +45,10 @@ The tables are written by a test from the code that refuses each value (`crates/
 | `len_between(0, 1)`, sent `abc` | `must be text of at most 1 character` | `` `abc` is not text of at most 1 character `` | `Write text of at most 1 character.` |
 | `not_blank`, sent spaces | `must be text that is not blank` | `` `   ` is not text that is not blank `` | `Write text that is not blank.` |
 | `len_between(1, 2)` on a list, sent three items | `must be a list of 1 to 2 items` | `a list of 3 items is not a list of 1 to 2 items` | `Send a list of 1 to 2 items.` |
+| `between(1, 6) else "Book 1 to 6 seats."` on an `Int`, sent `0` | (the rule is new) | (the rule is new) | `Book 1 to 6 seats.` |
+| `len_between(1, 40) and not_blank else "Give your name."`, left empty | (the rule is new) | (the rule is new) | `Give your name.` |
+| `between(0.01, 100000.00) and at_most_places(2) else "Write an amount to the cent."`, sent `1.005` | (the rule is new) | (the rule is new) | `Write an amount to the cent.` |
+| `len_between(1, 2) else "Pick one or two."` on a list, sent three items | (the rule is new) | (the rule is new) | `Pick one or two.` |
 
 ### A value of the wrong kind
 
