@@ -106,6 +106,8 @@ mod list_reverse;
 mod list_sort;
 #[path = "parity/map_remove.rs"]
 mod map_remove;
+#[path = "parity/number_methods.rs"]
+mod number_methods;
 #[path = "parity/conflicts.rs"]
 mod conflicts;
 #[path = "parity/function_values.rs"]

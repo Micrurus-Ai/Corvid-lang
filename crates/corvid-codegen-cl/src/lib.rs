@@ -593,6 +593,22 @@ pub fn native_scalar_to_string(kind: corvid_types::BuiltinMethodKind) -> bool {
     matches!(kind, IntToString | FloatToString | BoolToString)
 }
 
+/// A number method native code runs: `abs`, `min`, `max` and `pow` on an
+/// `Int` or a `Float`, and `sqrt`. The lowering and the build check both
+/// ask this; [`number_method_can_stop`] names the ones that can fail.
+pub fn native_number_method(kind: corvid_types::BuiltinMethodKind) -> bool {
+    use corvid_types::BuiltinMethodKind::*;
+    matches!(kind, IntAbs | IntMin | IntMax | IntPow | FloatAbs | FloatMin | FloatMax | FloatPow | FloatSqrt)
+}
+
+/// A number method that can stop the program: `abs` and `pow` on an `Int`
+/// overflowing or given a negative exponent, and `sqrt` of a negative
+/// number. The build plan tests after each in a library.
+pub fn number_method_can_stop(kind: corvid_types::BuiltinMethodKind) -> bool {
+    use corvid_types::BuiltinMethodKind::*;
+    matches!(kind, IntAbs | IntPow | FloatSqrt)
+}
+
 pub fn native_numeric_conversion(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
     matches!(kind, IntToFloat | FloatToIntTruncated | FloatFloor | FloatCeil | FloatRound)
