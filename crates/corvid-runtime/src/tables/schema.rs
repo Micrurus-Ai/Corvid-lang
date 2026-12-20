@@ -11,7 +11,7 @@ pub use corvid_types::table_columns::{column_kind, is_sealed_column, untainted, 
 /// holds and whether it may be empty. This is all the planner and the
 /// `CREATE TABLE` statement read of a field's type, so a declared table is
 /// plain data a built program can carry.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TableColumn {
     pub name: String,
     pub kind: ColumnKind,
@@ -29,7 +29,7 @@ impl TableColumn {
 
 /// A table's declared shape: its name, key and typed columns, with
 /// `revision` last, and the history clauses the migration planner reads.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TableSchema {
     pub name: String,
     /// The key's columns, in declaration order.

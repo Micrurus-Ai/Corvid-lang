@@ -73,15 +73,15 @@ pub(crate) fn each_history(
     schemas: &[TableSchema],
     mut visit: impl FnMut(&Path, &corvid_driver::DeclaredDatabase, &[TableSchema]) -> Result<u8>,
 ) -> Result<u8> {
+    let names: Vec<&str> = databases.iter().map(|db| db.name.as_str()).collect();
+    let folders = corvid_runtime::tables::migration_folders(root, &names)?;
     if let [one] = databases {
-        return visit(root, one, schemas);
+        return visit(&folders[0].1, one, schemas);
     }
-    let names: Vec<_> = databases.iter().map(|db| db.name.as_str()).collect();
-    refuse_a_shared_history(root, &names)?;
     let mut status = 0;
-    for db in databases {
+    for (db, (_, folder)) in databases.iter().zip(&folders) {
         let tables: Vec<_> = schemas.iter().filter(|t| t.database == db.name).cloned().collect();
-        status = status.max(visit(&root.join(&db.name), db, &tables)?);
+        status = status.max(visit(folder, db, &tables)?);
     }
     Ok(status)
 }
@@ -96,26 +96,6 @@ fn project_program_with_a_database() -> Option<PathBuf> {
         Ok(databases) if databases.is_empty() => None,
         _ => Some(program),
     }
-}
-
-/// A program with several databases keeps one history per database, in
-/// `<dir>/<database>/`. Migration files directly in `<dir>` belonged to
-/// the single database the program had before; running them against any
-/// one of several would be a guess, so they must be moved first.
-fn refuse_a_shared_history(dir: &Path, databases: &[&str]) -> Result<()> {
-    let flat = std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().any(|e| e.path().extension().is_some_and(|x| x == "sql")))
-        .unwrap_or(false);
-    if flat {
-        bail!(
-            "this program uses {} databases ({}), so each keeps its migrations in `{}/<database>/`, but `{}` holds migrations directly; move them into the folder of the database they belong to",
-            databases.len(),
-            databases.iter().map(|d| format!("`{d}`")).collect::<Vec<_>>().join(", "),
-            dir.display(),
-            dir.display(),
-        );
-    }
-    Ok(())
 }
 
 /// `target/state.json` becomes `target/state.<database>.json`.

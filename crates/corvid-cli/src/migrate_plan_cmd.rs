@@ -19,7 +19,7 @@ use crate::migrate_postgres;
 use crate::migrate_target::{each_history, program_databases};
 use anyhow::{bail, Context, Result};
 use corvid_runtime::tables::{
-    compare, plan_index_changes, plan_table_change, unplanned_sqlite, Differences, MigrationHistory, SqliteHistory, StoredColumn, TableEngine,
+    compare, plan_index_changes, plan_table_change, Differences, MigrationHistory, SqliteHistory, StoredColumn, TableEngine,
     TableSchema,
 };
 use std::collections::HashMap;
@@ -65,20 +65,15 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
 }
 
 /// Serve has no Postgres scratch database. Never use a live connection
-/// for the planner's replay, even in a mixed-engine program.
+/// for the planner's replay, even in a mixed-engine program. A built
+/// server asks the same question of the same folders
+/// ([`corvid_runtime::tables::unplanned_at_start`]).
 pub(crate) fn startup_refusal(text: &str, source: &Path) -> Result<Option<String>> {
     let schemas = program_schemas(text, source)?;
-    let mut problems = Vec::new();
     let databases = program_databases(text, source)?;
-    each_history(Path::new("migrations"), &databases, &schemas, |dir, db, tables| {
-        if db.engine == TableEngine::Sqlite && !tables.is_empty() {
-            if let Some(reason) = unplanned_sqlite(&scan_migration_files(dir)?, tables)? {
-                problems.push(reason);
-            }
-        }
-        Ok(0)
-    })?;
-    Ok((!problems.is_empty()).then(|| problems.join("\n")))
+    let names: Vec<&str> = databases.iter().map(|db| db.name.as_str()).collect();
+    let problems = corvid_runtime::tables::unplanned_at_start(Path::new("migrations"), &names, &schemas)?;
+    Ok((!problems.is_empty()).then(|| problems.iter().map(|changes| changes.sentence()).collect::<Vec<_>>().join("\n")))
 }
 
 /// Plan one database's tables into `dir`, its migration history.
