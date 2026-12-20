@@ -258,8 +258,6 @@ pub struct ActionFacts<'a> {
     pub permissions: &'a [String],
     /// The ways to sign in ([`sign_in_ways`]).
     pub ways: &'a [String],
-    /// Whether the person asking may decide approvals.
-    pub may_decide: bool,
 }
 
 /// Where a person who may decide approvals reads and decides them.
@@ -346,9 +344,9 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
         if poll.starts_with('/') && !poll.starts_with("//") {
             steps.push((poll, "See where it stands".to_string()));
         }
-        if facts.may_decide {
-            steps.push((APPROVALS_PAGE.to_string(), "Open approvals".to_string()));
-        }
+        // No way to the approvals page: the page goes to the person who
+        // made the request, and nobody decides their own approval
+        // (`approval_reviewer::reviewer_of`, separation of duties).
         ("Sent for approval".to_string(), format!("{name} is waiting for someone to approve it."))
     } else if status == 401 {
         steps = sign_in_steps(facts.ways, "Sign in", Some(&back));
@@ -449,8 +447,6 @@ pub struct Answered<'a> {
     /// The permissions that action names in `requires`, for the page a
     /// signed-in person without them is shown.
     pub permissions: &'a [String],
-    /// Whether the person asking may decide approvals.
-    pub may_decide: bool,
 }
 
 /// The answer a browser gets in place of `answered`, or `None` to send
@@ -472,7 +468,7 @@ pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], 
     let json = || serde_json::from_str(answered.body).unwrap_or(serde_json::Value::Null);
     if let Some((action, returned_error)) = answered.action {
         if is_form(asked.content_type) {
-            let facts = ActionFacts { permissions: answered.permissions, ways, may_decide: answered.may_decide };
+            let facts = ActionFacts { permissions: answered.permissions, ways };
             return Some(action_form(answered.status, json, returned_error, action, back(), &facts));
         }
     }
@@ -622,7 +618,7 @@ mod tests {
 
     #[test]
     fn only_a_request_that_asked_for_a_page_is_answered_one() {
-        let failed = Answered { status: 500, content_type: Some("application/json"), body: r#"{"error":"handler_failed","detail":"It <broke>."}"#, action: None, permissions: &[], may_decide: false };
+        let failed = Answered { status: 500, content_type: Some("application/json"), body: r#"{"error":"handler_failed","detail":"It <broke>."}"#, action: None, permissions: &[] };
         let browser = Asked { accept: Some("text/html,*/*;q=0.8"), host: Some("app.test"), referer: Some("http://app.test/list?page=2"), ..Asked::default() };
         assert_eq!(for_browser(&Asked { accept: Some("*/*"), ..browser }, &failed, &[], None), None);
         let page = for_browser(&browser, &failed, &[], None).expect("a page");
@@ -636,7 +632,7 @@ mod tests {
 
     #[test]
     fn nobody_signed_in_is_shown_where_to_sign_in() {
-        let refused = Answered { status: 401, content_type: Some("application/json"), body: r#"{"error":"unauthenticated"}"#, action: None, permissions: &[], may_decide: false };
+        let refused = Answered { status: 401, content_type: Some("application/json"), body: r#"{"error":"unauthenticated"}"#, action: None, permissions: &[] };
         let loading = Asked { loading_a_page: true, accept: Some("text/html"), ..Asked::default() };
         let ways = ["/auth/google/login".to_string()];
         let there = for_browser(&loading, &refused, &ways, None).expect("a redirect");
@@ -650,7 +646,7 @@ mod tests {
     #[test]
     fn a_form_posted_to_an_action_goes_back_or_says_what_happened() {
         let form = Asked { accept: Some("text/html"), content_type: Some("application/x-www-form-urlencoded"), host: Some("app.test"), referer: Some("http://app.test/board"), ..Asked::default() };
-        let ran = Answered { status: 200, content_type: Some("application/json"), body: r#"{"tag":"err","err":"Too late"}"#, action: Some(("rename", false)), permissions: &[], may_decide: false };
+        let ran = Answered { status: 200, content_type: Some("application/json"), body: r#"{"tag":"err","err":"Too late"}"#, action: Some(("rename", false)), permissions: &[] };
         let back = for_browser(&form, &ran, &[], None).expect("a redirect");
         assert_eq!((back.status, back.location.as_deref()), (303, Some("/board")));
         let returned = for_browser(&form, &Answered { action: Some(("rename", true)), ..ran }, &[], None).expect("a page");
@@ -728,11 +724,11 @@ mod tests {
         let refused = serde_json::json!({ "error": "insufficient authority" });
         let ways = ["/auth/google/login".to_string()];
         let permissions = ["shelf.remove".to_string()];
-        let page = form_page(403, refused.clone(), &ActionFacts { permissions: &permissions, ways: &ways, may_decide: false });
+        let page = form_page(403, refused.clone(), &ActionFacts { permissions: &permissions, ways: &ways });
         assert!(page.contains("<h1>You cannot do this</h1>"), "{page}");
         assert!(page.contains("Add item needs the permission shelf.remove, which your account does not have."), "{page}");
         let several = ["shelf.remove".to_string(), "shelf.edit".to_string()];
-        let page = form_page(403, refused.clone(), &ActionFacts { permissions: &several, ways: &ways, may_decide: false });
+        let page = form_page(403, refused.clone(), &ActionFacts { permissions: &several, ways: &ways });
         assert!(page.contains("the permissions shelf.remove, shelf.edit, and your account"), "{page}");
         assert!(page.contains("<a href=\"/auth/google/login?next=%2Fshelf\">Sign in as someone else</a>"), "{page}");
         // No permission declared to name: none is invented.
@@ -799,7 +795,7 @@ mod tests {
     /// "Forbidden" and a "Back" to the page that had just refused them.
     #[test]
     fn a_page_the_person_may_not_open_says_why_and_leads_somewhere_else() {
-        let refused = Answered { status: 403, content_type: Some("application/json"), body: r#"{"error":"insufficient authority"}"#, action: None, permissions: &[], may_decide: false };
+        let refused = Answered { status: 403, content_type: Some("application/json"), body: r#"{"error":"insufficient authority"}"#, action: None, permissions: &[] };
         let ways = ["/auth/google/login".to_string()];
         let opening = |path, referer| Asked { loading_a_page: true, accept: Some("text/html"), host: Some("app.test"), referer, path: Some(path), ..Asked::default() };
         let html = |asked: &Asked<'_>| for_browser(asked, &refused, &ways, None).expect("a page").page.expect("a page");
@@ -828,9 +824,9 @@ mod tests {
         let page = form_page(202, waiting.clone(), &ActionFacts::default());
         assert!(page.contains("<h1>Sent for approval</h1>") && page.contains("Add item is waiting for someone to approve it."), "{page}");
         assert!(page.contains("<a href=\"/__approvals/serve-17-0\">See where it stands</a>"), "{page}");
-        assert!(!page.contains("Open approvals"), "{page}");
-        let for_a_reviewer = form_page(202, waiting, &ActionFacts { may_decide: true, ..ActionFacts::default() });
-        assert!(for_a_reviewer.contains("<a href=\"/__approvals\">Open approvals</a>"), "{for_a_reviewer}");
+        // The person who asked cannot decide their own approval, so the
+        // page never offers the approvals page.
+        assert!(!page.contains("Open approvals") && !page.contains("href=\"/__approvals\""), "{page}");
         // An address that is not a path of this server is never a link.
         let elsewhere = form_page(202, serde_json::json!({ "poll": "//evil.example/x" }), &ActionFacts::default());
         assert!(!elsewhere.contains("evil.example"), "{elsewhere}");
