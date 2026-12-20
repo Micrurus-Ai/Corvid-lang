@@ -457,11 +457,25 @@ type Person:
     name: String where len_between(1, 80)
 ```
 
-`between(min, max)` refines `Int` fields; `len_between(min, max)`
-refines `String` fields (character count) and `List` fields (item
-count); bounds are inclusive. A
+`between(min, max)` refines `Int` fields and `Decimal` fields;
+`len_between(min, max)` refines `String` fields (character count) and
+`List` fields (item count); bounds are inclusive. A
 refinement whose form doesn't fit the field's type is a compile
 error.
+
+On a `Decimal` the bounds are decimal numbers, compared exactly:
+
+```corvid
+type NewInvoice:
+    customer: String where len_between(1, 80)
+    amount: Decimal where between(0.01, 100000)
+```
+
+`0.01` is accepted and `0.009` is refused; `100000.00` is accepted and
+`100000.01` is refused. Nothing passes through a `Float` on the way.
+This runs on the interpreter today (`corvid run`, `corvid serve`,
+`corvid test`); `corvid build` refuses the rule by name until native
+code checks it, and never builds it unchecked.
 
 Refinements are enforced where structured data enters the program —
 typed prompt-output decode, `T.from_json(text)` and HTTP request
@@ -507,7 +521,8 @@ agent aged(years: Int) -> Person:
 A table row read from the database is checked too, so a row written
 outside the program cannot hand on a value its column forbids. Native
 code checks refinements the same way and stops with the same message,
-so a refined program compiles with `corvid build`.
+so a refined program compiles with `corvid build`. The one exception
+today is a range on a `Decimal`, described above.
 
 ### A calc as the rule
 
