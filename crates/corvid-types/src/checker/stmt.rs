@@ -449,9 +449,17 @@ impl<'a> Checker<'a> {
                 // updates, so the value must be a V, not an Option.
                 let mut map_slot = false;
                 if let Expr::Index { target: base, .. } = target {
-                    if let Type::Map(_, val_ty) = self.check_expr(base) {
-                        target_ty = (*val_ty).clone();
-                        map_slot = true;
+                    match self.check_expr(base) {
+                        Type::Map(_, val_ty) => {
+                            target_ty = (*val_ty).clone();
+                            map_slot = true;
+                        }
+                        // A list's slot holds what the list holds. Its READ
+                        // is grounded when the index is, but only the choice
+                        // of slot came from a source, so the slot of a
+                        // `List<Int>` takes a plain `Int`.
+                        Type::List(elem_ty) => target_ty = (*elem_ty).clone(),
+                        _ => {}
                     }
                 }
                 // Compound on a map slot can't reuse check_binop (it

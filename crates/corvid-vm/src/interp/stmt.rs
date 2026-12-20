@@ -746,6 +746,13 @@ impl<'ir> Interpreter<'ir> {
                                 Ok(v) => v,
                                 Err(v) => return Ok(Flow::Return(v)),
                             };
+                            // A grounded index or key chooses the slot; the
+                            // slot is found by the value inside it, as a read
+                            // finds it. What is stored is not grounded by it.
+                            let v = match v {
+                                Value::Grounded(chose) => chose.inner.get(),
+                                plain => plain,
+                            };
                             idx_values.push(Some(v));
                         }
                         IrPathSeg::Field(_) => idx_values.push(None),
