@@ -1,0 +1,102 @@
+//! `==` and `!=` on grounded values other than numbers and text: two
+//! grounded lists, a grounded `Option` read from a map by a grounded key,
+//! and two grounded records a prompt answered. Each answers a grounded
+//! boolean on both engines, and the built binary releases every value it
+//! compared: the comparison borrows its operands, and the ownership
+//! analysis counts them borrowed by the same rule
+//! (`corvid_codegen_cl::lowering::compares_structurally`).
+
+use super::{assert_no_leaks, entry_name, ir_of, test_tools_lib_path};
+use corvid_codegen_cl::build_native_to_disk;
+use corvid_runtime::{MockAdapter, ProgrammaticApprover, Runtime};
+use std::sync::Arc;
+
+const DECLARATIONS: &str = r#"
+effect retrieval:
+    data: grounded
+
+type Shade:
+    name: String
+    warm: Bool
+
+tool grounded_echo(s: String) -> Grounded<String> uses retrieval
+
+prompt describe(ctx: Grounded<String>) -> Grounded<Shade>:
+    "Describe {ctx}"
+"#;
+
+const SHADE: &str = r#"{"name": "red", "warm": true}"#;
+
+/// The printed answer on each engine; the binary must leak nothing.
+fn run_both(main: &str) -> (String, String) {
+    let src = format!("{DECLARATIONS}{main}");
+    let ir = ir_of(&src);
+    let runtime = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .tool("grounded_echo", |args| async move { Ok(args[0].clone()) })
+        .llm(Arc::new(MockAdapter::new("mock-1").reply("describe", serde_json::from_str(SHADE).unwrap())))
+        .default_model("mock-1")
+        .build();
+    let value = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(&ir, entry_name(&ir), vec![], &runtime).await })
+        .expect("interpreter run");
+    let agent = ir.agents.iter().find(|agent| agent.name == entry_name(&ir)).expect("entry agent");
+    let interpreted = corvid_vm::printed_result(&ir, agent, &value);
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let produced = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let output = crate::native_command(&produced)
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .env("CORVID_APPROVE_AUTO", "1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_RESPONSE", SHADE)
+        .env("CORVID_MODEL", "mock-1")
+        .output()
+        .expect("run compiled binary");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "the binary failed: {stderr}\nsrc=\n{src}");
+    assert_no_leaks(&stderr, &src);
+    (interpreted, String::from_utf8_lossy(&output.stdout).trim_end_matches(['\r', '\n']).to_string())
+}
+
+#[test]
+fn comparing_grounded_lists_and_a_grounded_option_matches_the_interpreter() {
+    let (interpreted, compiled) = run_both(
+        r#"
+agent main() -> String:
+    a = grounded_echo("red green").split(" ")
+    b = grounded_echo("red green").split(" ")
+    c = grounded_echo("red blue").split(" ")
+    same = a == b
+    differ = a != c
+    shades = {"red": "warm", "blue": "cool"}
+    key = grounded_echo("red")
+    found = shades[key]
+    warm = found == Some("warm")
+    return "same " + same.to_string() + " differ " + differ.to_string() + " warm " + warm.to_string() + " " + (a.length() + c.length()).to_string()
+"#,
+    );
+    assert_eq!(interpreted, "same true differ true warm true 4");
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn comparing_grounded_records_matches_the_interpreter() {
+    let (interpreted, compiled) = run_both(
+        r#"
+agent main() -> String:
+    ctx = grounded_echo("red")
+    a = describe(ctx)
+    b = describe(ctx)
+    same = a == b
+    differ = a != b
+    return "same " + same.to_string() + " differ " + differ.to_string() + " " + a.name
+"#,
+    );
+    assert_eq!(interpreted, "same true differ false red");
+    assert_eq!(compiled, interpreted);
+}
