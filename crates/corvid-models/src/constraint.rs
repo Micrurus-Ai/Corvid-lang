@@ -254,10 +254,11 @@ mod tests {
         assert!(!decimal.accepts(r#""12.""#) && !decimal.accepts(r#""ten""#), "the pattern is enforced");
 
         let duration = constraint(json!({"type": "string", "format": "duration",
-            "pattern": "^[+-]?PT([0-9]+H([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+M([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+(\\.[0-9]{1,9})?S)$"}));
+            "pattern": "^[+\\-]?PT([0-9]+H([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+M([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+(\\.[0-9]{1,9})?S)$"}));
         assert!(duration.accepts(r#""PT1H30M""#) && !duration.accepts(r#""P1D""#), "a Duration has no calendar units");
-        let bytes = constraint(json!({"type": "string", "contentEncoding": "base64url", "pattern": "^[A-Za-z0-9_-]*={0,2}$"}));
+        let bytes = constraint(json!({"type": "string", "contentEncoding": "base64url", "pattern": "^[A-Za-z0-9_\\-]*={0,2}$"}));
         assert!(bytes.accepts(r#""3q2-7w""#) && !bytes.accepts(r#""3q2+7w""#));
+        assert!(duration.accepts(r#""-PT1S""#) && duration.accepts(r#""+PT0S""#), "the escaped sign is still a sign");
 
         let map = constraint(json!({"type": "object", "additionalProperties": {"type": "number"}}));
         assert!(map.accepts(r#"{"a":1.5,"b":2}"#) && !map.accepts(r#"{"a":"x"}"#));
