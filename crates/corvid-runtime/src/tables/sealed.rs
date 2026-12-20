@@ -6,7 +6,17 @@
 //! Opening answers a [`corvid_crypto::Secret`], never its text: what was
 //! opened stays a value that cannot be printed, logged or traced.
 
+use super::{ColumnKind, DeclaredTable};
 use crate::db::DbValue;
+use serde_json::Value as J;
+
+/// Why a key made by `decode_base64_after` is not stored: it has no text.
+pub(crate) const DECODED_KEY_NOT_STORED: &str = "a decoded key is not stored; store the secret's text it was decoded from";
+
+/// How a built program writes, for its runtime alone, a `Secret` with no
+/// text in a row it stores: an object, which no secret's text can be, so
+/// [`Sealing::seal`] refuses it with [`DECODED_KEY_NOT_STORED`].
+pub(crate) const DECODED_KEY_MARKER: &str = "corvid_decoded_key";
 
 /// What a sealed column is bound to: its table, column and row key, so a
 /// value copied to another row or column does not open.
@@ -16,9 +26,7 @@ pub fn sealed_context(table: &str, column: &str, row_key: &str) -> Vec<u8> {
 
 /// A secret sealed as its column stores it.
 pub fn seal_secret(key: &corvid_crypto::DataKey, secret: &corvid_crypto::Secret, context: &[u8]) -> Result<DbValue, String> {
-    let text = secret
-        .expose_text()
-        .ok_or("a decoded key is not stored; store the secret's text it was decoded from")?;
+    let text = secret.expose_text().ok_or(DECODED_KEY_NOT_STORED)?;
     key.seal(text.as_bytes(), context).map(DbValue::Text).map_err(|e| e.to_string())
 }
 
@@ -33,6 +41,48 @@ pub fn open_sealed(key: &corvid_crypto::Keyring, column: DbValue, nullable: bool
     let opened = key.open(&sealed, context).map_err(|e| e.to_string())?;
     let text = String::from_utf8(opened.to_vec()).map_err(|_| "the sealed value is not text".to_string())?;
     Ok(Some(corvid_crypto::Secret::from_text(text)))
+}
+
+/// The keyring a table's sealed columns are sealed and opened with, for a
+/// built program's rows, which cross as JSON inside the runtime. A sealed
+/// column's JSON is its secret's text, and is never written out.
+pub(crate) struct Sealing {
+    keyring: corvid_crypto::Keyring,
+}
+
+impl Sealing {
+    /// The keyring of `table`'s database, or `None` when the table has no
+    /// sealed column; the interpreter's words when its key is missing.
+    pub(crate) fn for_table(runtime: &crate::Runtime, table: &DeclaredTable) -> Result<Option<Self>, String> {
+        if !table.kinds.iter().any(|kind| matches!(kind, ColumnKind::Sealed)) {
+            return Ok(None);
+        }
+        let Some(secret) = &table.database.encryption_key_secret else {
+            return Err(format!("table `{}` has `Secret` columns, but its database declares no data key", table.name));
+        };
+        let keyring = runtime.data_keyring(&table.database.name, secret, table.database.encryption_previous_secret.as_deref())?;
+        Ok(Some(Self { keyring }))
+    }
+
+    /// One sealed column of a row, from the secret's text in its JSON.
+    pub(crate) fn seal(&self, table: &str, column: &str, row_key: &str, nullable: bool, json: &J) -> Result<DbValue, String> {
+        let context = sealed_context(table, column, row_key);
+        match json {
+            J::Null if nullable => Ok(DbValue::Null),
+            J::String(text) => seal_secret(self.keyring.current(), &corvid_crypto::Secret::from_text(text.clone()), &context),
+            J::Object(marker) if marker.contains_key(DECODED_KEY_MARKER) => Err(DECODED_KEY_NOT_STORED.to_string()),
+            other => Err(format!("{other} where the column holds a Secret")),
+        }
+    }
+
+    /// One sealed column of a stored row, opened into the JSON a built
+    /// program reads back as a `Secret`.
+    pub(crate) fn open(&self, table: &str, column: &str, row_key: &str, nullable: bool, stored: DbValue) -> Result<J, String> {
+        Ok(match open_sealed(&self.keyring, stored, nullable, &sealed_context(table, column, row_key))? {
+            None => J::Null,
+            Some(secret) => J::String(secret.expose_text().ok_or("a sealed value opened with no text")?.to_string()),
+        })
+    }
 }
 
 #[cfg(test)]

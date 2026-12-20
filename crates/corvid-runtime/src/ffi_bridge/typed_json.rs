@@ -601,7 +601,9 @@ pub(crate) unsafe fn record_field_names(plan: *const u8, plan_len: i64) -> Optio
 pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, JsonDecodeError> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    // A `Secret` in a table's answer is a sealed column the runtime has
+    // just opened for its row, so it is built as a `Secret`.
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: true, secret_form: None };
     corvid_public_json::decode(answer, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
@@ -614,7 +616,8 @@ pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, t
 pub(super) unsafe fn decode_query_answer(answer: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, JsonDecodeError> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    // As in [`decode_answer`]: a `Secret` is a sealed column just opened.
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: true, secret_form: None };
     corvid_public_json::decode_entries_in_order(answer, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
@@ -664,12 +667,18 @@ struct NativeValues<'a> {
     secret_form: Option<SecretForm>,
 }
 
-/// The two forms of a tool argument that holds a secret: what every
-/// record of the call holds, and what the implementation receives.
+/// The forms of a value that holds a secret: what every record of a tool
+/// call holds, what the tool's implementation receives, and what a table
+/// write hands the runtime to seal.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SecretForm {
     Recorded,
     Revealed,
+    /// The secret's text, for the runtime to seal before anything stores
+    /// or records it; a key with no text is written as
+    /// [`crate::tables::DECODED_KEY_MARKER`], which sealing refuses with
+    /// the interpreter's words.
+    Stored,
 }
 
 impl NativeValues<'_> {
@@ -909,6 +918,28 @@ pub unsafe extern "C" fn corvid_json_encode_recorded(
     crate::ffi_bridge::string_from_rust(text)
 }
 
+/// One value a table write stores, as JSON for the runtime alone: public
+/// JSON, except that each `Secret` is its text, which the runtime seals
+/// before the row is stored or recorded ([`SecretForm::Stored`]).
+///
+/// # Safety
+/// As for [`corvid_json_encode_typed`].
+#[no_mangle]
+pub unsafe extern "C" fn corvid_json_encode_stored(
+    value: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> CorvidString {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Stored) };
+    match corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
+        Ok(text) => crate::ffi_bridge::string_from_rust(text),
+        Err(reason) => panic!("internal compiler error: a stored row has no JSON form: {reason}"),
+    }
+}
+
 /// One argument of a runtime call whose tool takes a secret (N3c), as
 /// public JSON: with `<redacted>` at every `Secret` position when
 /// `revealed` is 0, the form every record of the call holds, or with the
@@ -964,6 +995,13 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
             Some(SecretForm::Revealed) => {
                 let secret = unsafe { super::secret_object::secret_of(value.bits as *const c_void) };
                 secret.expose_text().map(|text| J::String(text.to_string())).ok_or_else(|| crate::DECODED_KEY_TO_TOOL.to_string())
+            }
+            Some(SecretForm::Stored) => {
+                let secret = unsafe { super::secret_object::secret_of(value.bits as *const c_void) };
+                Ok(match secret.expose_text() {
+                    Some(text) => J::String(text.to_string()),
+                    None => serde_json::json!({ crate::tables::DECODED_KEY_MARKER: true }),
+                })
             }
         }
     }

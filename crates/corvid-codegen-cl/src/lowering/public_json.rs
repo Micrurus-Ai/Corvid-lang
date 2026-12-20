@@ -326,6 +326,33 @@ pub(super) fn lower_recorded_encode(
     value: ClValue,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
+    call_encoder(builder, module, runtime, runtime.json_encode_recorded, ty, value, span)
+}
+
+/// Lower one value a table write stores whose type holds a `Secret`: its
+/// public JSON with each secret as its text, which the runtime seals to
+/// its table, column and row before anything stores or records it.
+pub(super) fn lower_stored_encode(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    ty: &Type,
+    value: ClValue,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    call_encoder(builder, module, runtime, runtime.json_encode_stored, ty, value, span)
+}
+
+/// Call `encoder(value, plan, plan_len, typeinfos)` with `ty`'s plan.
+fn call_encoder(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    encoder: FuncId,
+    ty: &Type,
+    value: ClValue,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
     let slot = match builder.func.dfg.value_type(value) {
         I8 => builder.ins().uextend(I64, value),
         F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
@@ -337,7 +364,7 @@ pub(super) fn lower_recorded_encode(
     let plan_len = builder.ins().iconst(I64, plan_len);
     let table = module.declare_data_in_func(table, builder.func);
     let table = builder.ins().symbol_value(I64, table);
-    let encode = module.declare_func_in_func(runtime.json_encode_recorded, builder.func);
+    let encode = module.declare_func_in_func(encoder, builder.func);
     let call = builder.ins().call(encode, &[slot, plan, plan_len, table]);
     Ok(builder.inst_results(call)[0])
 }
