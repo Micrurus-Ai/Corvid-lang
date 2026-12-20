@@ -14,3 +14,5 @@ The test that holds this behaviour (`a_built_server_told_to_keep_nothing_removes
 **Not tested.**
 - The failure itself was not reproduced on this machine. The test sends SIGTERM as soon as the server prints `listening:`, which is the race, but the race did not lose here. The fix removes the window rather than narrowing it: the signal is registered before the line that tells the test to send it.
 - The non-Unix branch was not compiled here. It is unchanged apart from taking the unit `StopSignals`; CI's Windows jobs compile it.
+
+**Later the same day: eight starts.** The test now builds the server once and starts it eight times. Each time it sends SIGTERM as soon as the server has printed its start lines, and expects a clean exit with the directory removed. This matches the test `corvid serve` got for the same race. With the template from before the fix, three runs here (24 starts) never lost the race, so this machine still cannot show the failure. CI, where it was seen, now gets eight chances a run to catch it, not one.

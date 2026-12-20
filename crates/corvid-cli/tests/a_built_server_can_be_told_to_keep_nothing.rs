@@ -126,18 +126,28 @@ fn a_built_server_told_to_keep_nothing_signs_people_in_as_corvid_serve_does() {
     assert_eq!(built_answers, served_answers, "the built server answers a signed-in person as corvid serve does");
 }
 
+/// A stop sent as soon as the server has said it is listening is heard,
+/// on every start: the server listens for it before it prints the line,
+/// so the stop never meets the default action, which would end it without
+/// removing its directory. Eight starts, because a stop that arrives before
+/// the server listens for it loses only sometimes.
 #[cfg(unix)]
 #[test]
 fn a_built_server_told_to_keep_nothing_removes_its_directory_when_it_stops() {
     let dir = project();
-    let mut built = run(clean(&mut serve_support::built_server(dir.path())).env("CORVID_SERVE_STATE", "memory"));
-    let own = its_own_directory(&built);
-    assert!(own.is_dir());
-    let stopped = Command::new("kill").args(["-TERM", &built.child.id().to_string()]).status().unwrap();
-    assert!(stopped.success());
-    let status = built.child.wait().unwrap();
-    assert!(status.success(), "it stops gracefully: {status}");
-    assert!(!own.exists(), "{} is removed when the server stops", own.display());
+    let binary = serve_support::built_server(dir.path()).get_program().to_owned();
+    for start in 1..=8 {
+        let mut command = Command::new(&binary);
+        command.env("CORVID_PORT", "0").current_dir(dir.path());
+        let mut built = run(clean(&mut command).env("CORVID_SERVE_STATE", "memory"));
+        let own = its_own_directory(&built);
+        assert!(own.is_dir(), "start {start}");
+        let stopped = Command::new("kill").args(["-TERM", &built.child.id().to_string()]).status().unwrap();
+        assert!(stopped.success());
+        let status = built.child.wait().unwrap();
+        assert!(status.success(), "start {start}: it stops gracefully: {status}");
+        assert!(!own.exists(), "start {start}: {} is removed when the server stops", own.display());
+    }
 }
 
 fn refusal(dir: &Path, settings: &[(&str, &str)]) -> String {
