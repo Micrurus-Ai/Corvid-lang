@@ -2,6 +2,8 @@
 
 Readiness item 228, from a tester of 0.2.6: "A refused form's button is named for the action ('Place hold') where the developer wrote 'Hold this book'."
 
+This is slice 4 of [one shape for a refused input](one-shape-for-a-refused-input.md), written out on its own because it could be built before the slices ahead of it. Slices 1 and 2 below are on `main` (#1053 for `corvid serve`, #1057 for a built server and the hidden field).
+
 ## What happens today
 
 A page draws a form with `form_for(place_hold, "Hold this book")`. A person leaves a field wrong and sends it. The server answers with the form again, holding what was typed, each refused field marked ([a refused form comes back](a-refused-form-comes-back.md)). The button on that second page does not say "Hold this book":
