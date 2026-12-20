@@ -67,6 +67,13 @@ impl LayoutTable<'_, '_> {
             // Native local models NL-1 — a tensor compares by element
             // type, shape and elements in the runtime.
             Type::Tensor { .. } | Type::Embedding(_) => (Layout::Tensor, vec![]),
+            // A grounded number is held as a pointer to its number; any
+            // other grounded value is held as the value it grounds, its
+            // sources kept beside it by address.
+            Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Float | Type::Bool) => {
+                (Layout::GroundedNumber, vec![inner.as_ref().clone()])
+            }
+            Type::Grounded(inner) => return self.node(inner),
             Type::List(item) => (Layout::List, vec![item.as_ref().clone()]),
             Type::Option(item) => (
                 if option_uses_wrapper(ty) {
