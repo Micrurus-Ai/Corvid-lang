@@ -89,3 +89,51 @@ agent main() -> Int:
         "expected an out-of-bounds trap, got {err:?}"
     );
 }
+
+/// A map's `Decimal` value grows with the operators a `Decimal` has, as a
+/// local, a field and a list item do: `+=`, `-=` and `*=`, exactly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_maps_decimal_value_grows_with_the_operators_a_decimal_has() {
+    let source = r#"
+agent main() -> String:
+    totals: Map<String, Decimal> = {"ana": 10.00, "ben": 1.10}
+    totals["ana"] += 2.20
+    totals["ana"] -= 0.20
+    totals["ben"] *= 3
+    return totals["ana"].unwrap_or(0).to_string() + " " + totals["ben"].unwrap_or(0).to_string()
+"#;
+    let ir = compile_to_ir(source).unwrap_or_else(|errors| panic!("the program compiles: {errors:#?}"));
+    let runtime = Runtime::builder().build();
+    let result = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the program runs");
+    match result {
+        Value::String(s) => assert_eq!(s.as_ref(), "12.00 3.30"),
+        other => panic!("expected String, got {other:?}"),
+    }
+}
+
+/// A division on a `Decimal` is written with its rounding, so `/=` on a
+/// map's `Decimal` value is refused with the error every other division
+/// of a `Decimal` gets, and an operator a type does not have is written
+/// as the source writes it, never by its name inside the compiler.
+#[test]
+fn an_operator_a_maps_value_does_not_have_is_refused_in_the_sources_words() {
+    let divided = r#"
+agent main() -> String:
+    totals: Map<String, Decimal> = {"ana": 10.00}
+    totals["ana"] /= 3
+    return "x"
+"#;
+    let errors = format!("{:?}", compile_to_ir(divided).expect_err("a division in place is refused"));
+    assert!(errors.contains("E0507") && errors.contains("must say how to round"), "{errors}");
+    assert!(!errors.contains("Div="), "{errors}");
+
+    let text = r#"
+agent main() -> String:
+    names: Map<String, String> = {"ana": "a"}
+    names["ana"] -= "a"
+    return "x"
+"#;
+    let errors = format!("{:?}", compile_to_ir(text).expect_err("text has no `-=`"));
+    assert!(errors.contains("got `-=`"), "{errors}");
+    assert!(!errors.contains("Sub="), "{errors}");
+}

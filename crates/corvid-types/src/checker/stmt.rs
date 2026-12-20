@@ -462,22 +462,33 @@ impl<'a> Checker<'a> {
                 if map_slot {
                     if let Some(op) = op {
                         let value_ty = self.check_expr_as(value, Some(&target_ty));
+                        use corvid_ast::BinaryOp::{Add, Div, Mul, Sub};
                         let op_ok = match (&target_ty, op) {
                             (Type::Int | Type::Float, _) => true,
-                            (
-                                Type::String | Type::List(_),
-                                corvid_ast::BinaryOp::Add,
-                            ) => true,
+                            // A `Decimal` grows as it does in a local, a
+                            // field or a list item: exactly.
+                            (Type::Decimal, Add | Sub | Mul) => true,
+                            (Type::String | Type::List(_), Add) => true,
                             _ => false,
                         };
-                        if !op_ok {
+                        if !op_ok && matches!((&target_ty, op), (Type::Decimal, Div)) {
+                            // The error every other division of a `Decimal`
+                            // gets: it is written with its rounding.
+                            self.errors.push(TypeError::new(TypeErrorKind::DecimalDivisionNeedsRounding, s.span()));
+                        } else if !op_ok {
+                            // The operator as the source writes it.
+                            let written = match op {
+                                Add => "+=",
+                                Sub => "-=",
+                                Mul => "*=",
+                                Div => "/=",
+                                corvid_ast::BinaryOp::Mod => "%=",
+                                _ => "this operator",
+                            };
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::TypeMismatch {
-                                    expected: format!(
-                                        "a compound operator valid for `{}`",
-                                        self.type_name(&target_ty)
-                                    ),
-                                    got: format!("`{op:?}=`"),
+                                    expected: format!("a compound operator a `{}` has", self.type_name(&target_ty)),
+                                    got: written.to_string(),
                                     context: "map compound assignment".into(),
                                 },
                                 s.span(),
