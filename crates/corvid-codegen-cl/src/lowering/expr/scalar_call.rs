@@ -262,3 +262,52 @@ pub(super) fn lower_text_scalar_binop(
         span,
     ))
 }
+
+/// `old op item` for a compound assignment into a list's item that holds
+/// a `Decimal` or a time value (`prices[0] += tip`), on values already in
+/// hand: `old`, the slot's value, borrowed, and `item`, the right side,
+/// owned. The result is owned and `item` is released. The operation is
+/// the one `old op item` written out runs, chosen from the same tables,
+/// so the item's digits are the interpreter's.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::lowering) fn combine_text_scalar_values(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    op: BinaryOp,
+    element: &Type,
+    item_ty: &Type,
+    old: ClValue,
+    item: ClValue,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let missing = |operation: &dyn std::fmt::Debug| CodegenError::cranelift(format!("operation {operation:?} was not declared"), span);
+    if *scalar_of(element) == Type::Decimal {
+        let operation = crate::decimal_methods::DecimalOperation::for_binary(op)
+            .ok_or_else(|| CodegenError::cranelift(format!("`{op:?}=` has no Decimal form; the checker fuses `/` with its rounding"), span))?;
+        // An `Int` is widened exactly first, as the operator widens it.
+        let right = match scalar_of(item_ty) {
+            Type::Int => super::decimal::call(builder, module, runtime, crate::decimal_methods::DecimalOperation::FromInt, &[item], span)?,
+            _ => item,
+        };
+        let result = super::decimal::call(builder, module, runtime, operation, &[old, right], span)?;
+        emit_release(builder, module, runtime, right);
+        return Ok(result);
+    }
+    let binary = crate::time_methods::time_binary(op, element, item_ty).ok_or_else(|| {
+        CodegenError::cranelift(
+            format!("`{op:?}=` between `{}` and `{}` reached native lowering; the checker's time rules refuse it", element.display_name(), item_ty.display_name()),
+            span,
+        )
+    })?;
+    if binary.reading != BinaryReading::Value {
+        return Err(CodegenError::cranelift(format!("`{op:?}=` on a time value is a comparison; the checker refuses it"), span));
+    }
+    let func = *runtime.time_operations.get(&binary.operation).ok_or_else(|| missing(&binary.operation))?;
+    let args = if binary.swapped { [item, old] } else { [old, item] };
+    let result = call_import(builder, module, func, &args);
+    if is_refcounted_type(item_ty) {
+        emit_release(builder, module, runtime, item);
+    }
+    Ok(result)
+}

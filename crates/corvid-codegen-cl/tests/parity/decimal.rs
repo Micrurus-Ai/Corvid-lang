@@ -3,7 +3,7 @@
 //! text, and the binary must release every allocation. Traps must stop
 //! both tiers with the same `corvid-decimal` message.
 
-use super::scalar_harness::{assert_parity_text, assert_parity_trap};
+use super::scalar_harness::{assert_parity_stop, assert_parity_text, assert_parity_trap};
 
 #[test]
 fn literals_keep_their_scale_and_sums_are_exact() {
@@ -323,3 +323,25 @@ fn compound_assignment_on_a_nested_decimal_field_matches_the_interpreter() {
     );
     assert_eq!(out, "ana 9.90");
 }
+
+/// Compound assignment to a list's item that holds a `Decimal` gives the
+/// interpreter's digits.
+#[test]
+fn compound_assignment_on_a_decimal_item_matches_the_interpreter() {
+    let out = assert_parity_text(
+        "agent main() -> String:\n    prices: List<Decimal> = [1.50, 2.25]\n    prices[0] += 0.75\n    prices[1] *= 2\n    return prices[0].to_string() + \" \" + prices[1].to_string()\n",
+    );
+    assert_eq!(out, "2.25 4.50");
+}
+
+/// An item of a list of lists grows the same way, and an index past the
+/// end stops both engines before anything is combined.
+#[test]
+fn compound_assignment_on_a_nested_decimal_item_matches_the_interpreter() {
+    let out = assert_parity_text(
+        "agent main() -> String:\n    grid: List<List<Decimal>> = [[1.10, 2.20], [3.30]]\n    grid[0][1] += grid[1][0]\n    grid[1][0] -= 0.30\n    return grid[0][1].to_string() + \" \" + grid[1][0].to_string()\n",
+    );
+    assert_eq!(out, "5.50 3.00");
+    assert_parity_stop("agent main() -> Decimal:\n    prices: List<Decimal> = [1.50]\n    prices[3] += 1\n    return prices[0]\n", "index 3 out of bounds for list of length 1");
+}
+
