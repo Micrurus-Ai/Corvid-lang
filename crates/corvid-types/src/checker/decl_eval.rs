@@ -24,7 +24,12 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check_test(&mut self, t: &TestDecl) {
         let prev = std::mem::replace(&mut self.in_test_body, true);
+        if let Some(caller) = &t.caller {
+            self.check_test_caller(caller);
+        }
+        let prev_caller = self.test_has_caller.replace(t.caller.is_some());
         self.check_assertion_decl(&t.body, &t.assertions);
+        self.test_has_caller = prev_caller;
         self.in_test_body = prev;
     }
 
@@ -325,6 +330,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
+            EvalAssert::Refused { call, span, .. } => self.check_refused_assert(call, *span),
             // The call is checked as any expression, and the approval it
             // stops at must be one the program asks for, as for
             // `assert approved`.

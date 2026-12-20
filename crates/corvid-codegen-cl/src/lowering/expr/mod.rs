@@ -341,6 +341,39 @@ pub(super) fn lower_expr(
         if !map_borrowed { emit_release(builder, module, runtime, map); }
         return Ok(grounded);
     }
+    // `map.remove(key)`: the entry is found as a read finds it, then taken
+    // out; its value is the answer's, with the reference the map held.
+    if let Some((receiver, index)) = crate::native_map_remove(expr) {
+        let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+        let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, func_ids_by_def, module, runtime)?;
+        let Type::Option(element) = &expr.ty else {
+            return Err(CodegenError::cranelift("`remove` on a map answers an `Option`", expr.span));
+        };
+        let find = module.declare_func_in_func(runtime.map_find, builder.func);
+        let key_slot = map_key_slot(builder, key);
+        let call = builder.ins().call(find, &[map, key_slot]);
+        let slot = builder.inst_results(call)[0];
+        let found = builder.create_block();
+        let done = builder.create_block();
+        let result = builder.append_block_param(done, I64);
+        builder.ins().brif(slot, found, &[], done, &[slot.into()]);
+        builder.switch_to_block(found);
+        builder.seal_block(found);
+        let item = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
+        let remove = module.declare_func_in_func(runtime.map_remove_at, builder.func);
+        builder.ins().call(remove, &[map, slot]);
+        let some = if option_uses_wrapper(&expr.ty) {
+            emit_option_wrapper_value(builder, module, runtime, &expr.ty, item, element, expr.span)?
+        } else {
+            item
+        };
+        builder.ins().jump(done, &[some.into()]);
+        builder.switch_to_block(done);
+        builder.seal_block(done);
+        if !key_borrowed && is_refcounted_type(&index.ty) { emit_release(builder, module, runtime, key); }
+        if !map_borrowed { emit_release(builder, module, runtime, map); }
+        return Ok(result);
+    }
     if let Some((receiver, index)) = crate::native_string_map_lookup(expr) {
         let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
         let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, func_ids_by_def, module, runtime)?;
@@ -421,6 +454,48 @@ pub(super) fn lower_expr(
             let call = builder.ins().call(call, &[input]);
             Ok(builder.inst_results(call)[0])
         }
+        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_number_method(*kind) => {
+            use corvid_types::BuiltinMethodKind::*;
+            let number = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
+            let other = match args.first() {
+                Some(arg) => Some(lower_expr(builder, arg, current_return_ty, env, func_ids_by_def, module, runtime)?),
+                None => None,
+            };
+            let other = || other.expect("checked arity: one argument");
+            let float_call = |builder: &mut FunctionBuilder, module: &mut ObjectModule, func, a, b| {
+                let func = module.declare_func_in_func(func, builder.func);
+                let call = builder.ins().call(func, &[a, b]);
+                builder.inst_results(call)[0]
+            };
+            // The line a stop names, as an overflowing `+` names it.
+            let line = || if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, expr.span.start) } else { 0 };
+            let call = |builder: &mut FunctionBuilder, module: &mut ObjectModule, func, operands: &[ClValue]| {
+                let func = module.declare_func_in_func(func, builder.func);
+                let call = builder.ins().call(func, operands);
+                builder.inst_results(call)[0]
+            };
+            Ok(match kind {
+                IntAbs => {
+                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    call(builder, module, runtime.int_abs, &[number, line])
+                }
+                IntPow => {
+                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    call(builder, module, runtime.int_pow, &[number, other(), line])
+                }
+                FloatSqrt => {
+                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    call(builder, module, runtime.float_sqrt, &[number, line])
+                }
+                IntMin => builder.ins().smin(number, other()),
+                IntMax => builder.ins().smax(number, other()),
+                FloatAbs => builder.ins().fabs(number),
+                FloatMin => float_call(builder, module, runtime.float_min, number, other()),
+                FloatMax => float_call(builder, module, runtime.float_max, number, other()),
+                FloatPow => float_call(builder, module, runtime.float_pow, number, other()),
+                _ => unreachable!("checked by native_number_method"),
+            })
+        }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_numeric_conversion(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
             // A conversion the expansion hoisted in a library holds a Float
@@ -489,6 +564,37 @@ pub(super) fn lower_expr(
                 emit_release(builder, module, runtime, list);
             }
             Ok(result)
+        }
+        // `list.reverse()`: the list's slots change places where it is.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListReverse, receiver, args }
+            if args.is_empty() && crate::native_list_slice(&receiver.ty) =>
+        {
+            let (list, borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            let reverse = module.declare_func_in_func(runtime.list_reverse, builder.func);
+            builder.ins().call(reverse, &[list]);
+            if !borrowed {
+                emit_release(builder, module, runtime, list);
+            }
+            Ok(builder.ins().iconst(I64, 0))
+        }
+        // `list.sort()`: the list's slots put in order where it is, by the
+        // order the interpreter sorts by.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListSort, receiver, args }
+            if args.is_empty() && crate::native_list_sort(&receiver.ty).is_some() =>
+        {
+            let order = crate::native_list_sort(&receiver.ty).expect("checked by the guard");
+            let (list, borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
+            )?;
+            let kind = builder.ins().iconst(I64, order as i64);
+            let sort = module.declare_func_in_func(runtime.list_sort, builder.func);
+            builder.ins().call(sort, &[list, kind]);
+            if !borrowed {
+                emit_release(builder, module, runtime, list);
+            }
+            Ok(builder.ins().iconst(I64, 0))
         }
         // The end of `filter`'s loop: its copy cut to what it kept
         // (`list_transform_loop`). No program names it.

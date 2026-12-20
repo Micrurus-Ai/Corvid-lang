@@ -169,6 +169,7 @@ fn collect_decl_contracts(decl: &Decl, claims: &mut DeclaredContractClaims) {
                         claims.required_ids.insert("budget.compile_time_ceiling");
                     }
                     corvid_ast::EvalAssert::Snapshot { .. }
+                    | corvid_ast::EvalAssert::Refused { .. }
                     | corvid_ast::EvalAssert::Called { .. }
                     | corvid_ast::EvalAssert::Ordering { .. } => {}
                 }

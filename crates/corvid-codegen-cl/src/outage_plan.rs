@@ -229,6 +229,9 @@ impl OutagePlan {
             {
                 true
             }
+            // `abs` or `pow` on an Int overflowing, `pow` given a negative
+            // exponent, or `sqrt` of a negative number.
+            IrExprKind::BuiltinMethod { kind, .. } if crate::number_method_can_stop(*kind) => true,
             // A Float that is NaN, infinite or outside Int range (LF-3c).
             IrExprKind::BuiltinMethod { kind, .. } => {
                 expr.ty == corvid_types::Type::Int

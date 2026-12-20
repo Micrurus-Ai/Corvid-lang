@@ -60,7 +60,7 @@ pub mod time_methods;
 pub use time_methods::is_native_time_method;
 
 mod assignment;
-pub use assignment::{native_indexed_assignment, native_list_append, native_list_slice, native_local_compound, native_record_assignment};
+pub use assignment::{native_indexed_assignment, native_list_append, native_list_slice, native_list_sort, native_local_compound, native_record_assignment};
 
 pub use lowering::{native_form_call, native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
@@ -77,7 +77,7 @@ mod scalar_compound;
 pub use scalar_compound::{native_field_compound, native_scalar_compound};
 mod map_support;
 mod native_tables;
-pub use map_support::{grounded_map_read, native_map_refusal, native_string_map, native_string_map_lookup};
+pub use map_support::{grounded_map_read, native_map_refusal, native_map_remove, native_string_map, native_string_map_lookup};
 pub mod scope_reduce;
 pub mod staticlib_discovery;
 pub mod target;
@@ -591,6 +591,22 @@ pub fn native_string_list_join(kind: corvid_types::BuiltinMethodKind, receiver: 
 pub fn native_scalar_to_string(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
     matches!(kind, IntToString | FloatToString | BoolToString)
+}
+
+/// A number method native code runs: `abs`, `min`, `max` and `pow` on an
+/// `Int` or a `Float`, and `sqrt`. The lowering and the build check both
+/// ask this; [`number_method_can_stop`] names the ones that can fail.
+pub fn native_number_method(kind: corvid_types::BuiltinMethodKind) -> bool {
+    use corvid_types::BuiltinMethodKind::*;
+    matches!(kind, IntAbs | IntMin | IntMax | IntPow | FloatAbs | FloatMin | FloatMax | FloatPow | FloatSqrt)
+}
+
+/// A number method that can stop the program: `abs` and `pow` on an `Int`
+/// overflowing or given a negative exponent, and `sqrt` of a negative
+/// number. The build plan tests after each in a library.
+pub fn number_method_can_stop(kind: corvid_types::BuiltinMethodKind) -> bool {
+    use corvid_types::BuiltinMethodKind::*;
+    matches!(kind, IntAbs | IntPow | FloatSqrt)
 }
 
 pub fn native_numeric_conversion(kind: corvid_types::BuiltinMethodKind) -> bool {

@@ -467,7 +467,11 @@ impl<'a> Checker<'a> {
             .agents_by_id
             .get(&def_id)
             .expect("agent DefId not indexed");
-        self.check_args_against_params(name, &agent.params, args);
+        // A test's direct call to an action is checked against the inputs
+        // a server reads, without the `Caller` it fills in.
+        if !self.check_test_action_call(agent, name, args, span) {
+            self.check_args_against_params(name, &agent.params, args);
+        }
         // Tainted methods TM-1: a branch an untrusted value chose may not
         // reach an approval-requiring call through an agent it calls.
         if self.untrusted_branch.is_some() {

@@ -205,7 +205,8 @@ fn collect_assert_deps(
         corvid_ast::EvalAssert::Value { expr, .. }
         | corvid_ast::EvalAssert::Snapshot { expr, .. }
         | corvid_ast::EvalAssert::Judged { expr, .. }
-        | corvid_ast::EvalAssert::StopsAt { call: expr, .. } => {
+        | corvid_ast::EvalAssert::StopsAt { call: expr, .. }
+        | corvid_ast::EvalAssert::Refused { call: expr, .. } => {
             collect_expr_deps(expr, resolved, deps);
         }
         corvid_ast::EvalAssert::Similar { expr, expected, .. } => {

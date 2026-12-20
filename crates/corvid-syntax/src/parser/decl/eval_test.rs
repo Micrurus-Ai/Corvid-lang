@@ -7,8 +7,16 @@ use crate::errors::{ParseError, ParseErrorKind};
 use crate::parser::{describe_token, Parser};
 use crate::token::TokKind;
 use corvid_ast::{
-    BinaryOp, Block, CheckApprovals, EvalAssert, EvalDecl, FixtureDecl, Ident, MockDecl, Span, TestDecl,
+    BinaryOp, Block, CheckApprovals, EvalAssert, EvalDecl, FixtureDecl, Ident, MockDecl, RefusalReason, Span, TestCaller, TestDecl,
 };
+
+/// The lines that head a test's or an eval's body: what it answers at an
+/// `approve`, and who is calling.
+#[derive(Default)]
+struct CheckHeader {
+    approvals: Option<CheckApprovals>,
+    caller: Option<TestCaller>,
+}
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_eval_decl(&mut self) -> Result<EvalDecl, ParseError> {
@@ -16,7 +24,16 @@ impl<'a> Parser<'a> {
         self.bump(); // eval
 
         let (name, name_span) = self.expect_ident()?;
-        let (approvals, body, assertions, end) = self.parse_assertion_block("eval")?;
+        let (header, body, assertions, end) = self.parse_assertion_block("eval")?;
+        if let Some(caller) = header.caller {
+            return Err(ParseError {
+                kind: ParseErrorKind::TestCallerLine {
+                    problem: "an `eval` cannot say who is calling yet: a `caller:` line is for a `test`. Write this check as a `test`".into(),
+                },
+                span: caller.span,
+            });
+        }
+        let approvals = header.approvals;
 
         Ok(EvalDecl {
             name: Ident::new(name, name_span),
@@ -52,12 +69,13 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let (approvals, body, assertions, end) = self.parse_assertion_block("test")?;
+        let (header, body, assertions, end) = self.parse_assertion_block("test")?;
 
         Ok(TestDecl {
             name: Ident::new(name, name_span),
             trace_fixture,
-            approvals,
+            approvals: header.approvals,
+            caller: header.caller,
             body,
             assertions,
             span: start.merge(end),
@@ -132,7 +150,7 @@ impl<'a> Parser<'a> {
     fn parse_assertion_block(
         &mut self,
         decl_kind: &'static str,
-    ) -> Result<(Option<CheckApprovals>, Block, Vec<EvalAssert>, Span), ParseError> {
+    ) -> Result<(CheckHeader, Block, Vec<EvalAssert>, Span), ParseError> {
         let start = self.peek_span();
         self.expect(TokKind::Colon, &format!("`:` after {decl_kind} name"))?;
         self.expect_newline()?;
@@ -145,8 +163,40 @@ impl<'a> Parser<'a> {
         }
         self.bump(); // Indent
 
-        self.skip_newlines();
-        let approvals = self.parse_check_approvals()?;
+        // `approvals:` and `caller:` head the body, each at most once and
+        // in either order.
+        let mut header = CheckHeader::default();
+        loop {
+            self.skip_newlines();
+            let line = self.peek_span();
+            if let Some(approvals) = self.parse_check_approvals()? {
+                if header.approvals.is_some() {
+                    return Err(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: "a second `approvals:` line".into(),
+                            expected: format!("one `approvals:` line in a {decl_kind}"),
+                        },
+                        span: line,
+                    });
+                }
+                header.approvals = Some(approvals);
+                continue;
+            }
+            if self.at_test_caller_line() {
+                let caller = self.parse_test_caller()?;
+                if header.caller.is_some() {
+                    return Err(ParseError {
+                        kind: ParseErrorKind::TestCallerLine {
+                            problem: format!("this {decl_kind} already says who is calling, and it has one caller; write another {decl_kind} to call as someone else"),
+                        },
+                        span: caller.span,
+                    });
+                }
+                header.caller = Some(caller);
+                continue;
+            }
+            break;
+        }
 
         let mut stmts = Vec::new();
         let mut assertions = Vec::new();
@@ -156,6 +206,14 @@ impl<'a> Parser<'a> {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
                 break;
+            }
+            if self.at_test_caller_line() {
+                return Err(ParseError {
+                    kind: ParseErrorKind::TestCallerLine {
+                        problem: format!("the `caller:` line goes at the top of the {decl_kind}, before any setup line or assertion; move it up"),
+                    },
+                    span: self.peek_span(),
+                });
             }
             if matches!(self.peek(), TokKind::KwAssert | TokKind::KwAssertSnapshot) {
                 saw_assert = true;
@@ -181,7 +239,7 @@ impl<'a> Parser<'a> {
         }
 
         Ok((
-            approvals,
+            header,
             Block {
                 stmts,
                 span: start.merge(end),
@@ -191,8 +249,8 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    /// `approvals: approve all` or `approvals: deny all`, when it is the
-    /// body's first line. `approvals` is an ordinary name elsewhere, so
+    /// `approvals: approve all` or `approvals: deny all`, among the
+    /// body's first lines. `approvals` is an ordinary name elsewhere, so
     /// the line is read only when `approve` or `deny` follows the colon.
     fn parse_check_approvals(&mut self) -> Result<Option<CheckApprovals>, ParseError> {
         let decides = match self.peek_ahead(2) {
@@ -348,6 +406,30 @@ impl<'a> Parser<'a> {
                     label: Ident::new(label, span),
                     span: start.merge(span),
                 }
+            }
+            // `assert refused owner() because forbidden`. `refused` is an
+            // ordinary name elsewhere, so the form is read only when a name
+            // follows it: `assert refused == x` still compares a local.
+            TokKind::Ident(keyword) if keyword == "refused" && matches!(self.peek_ahead(1), TokKind::Ident(_)) => {
+                self.bump(); // refused
+                let call = self.parse_expr()?;
+                self.expect_contextual_ident("because")?;
+                let reason_span = self.peek_span();
+                let because = match self.peek() {
+                    TokKind::Ident(word) if word == "signed_out" => RefusalReason::SignedOut,
+                    TokKind::Ident(word) if word == "forbidden" => RefusalReason::Forbidden,
+                    other => {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: describe_token(other),
+                                expected: "`signed_out` or `forbidden` after `because`".into(),
+                            },
+                            span: reason_span,
+                        })
+                    }
+                };
+                self.bump();
+                EvalAssert::Refused { call, because, span: start.merge(reason_span) }
             }
             TokKind::Ident(keyword) if keyword == "cost" => {
                 self.bump();

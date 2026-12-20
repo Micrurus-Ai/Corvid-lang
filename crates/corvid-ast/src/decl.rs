@@ -2551,9 +2551,66 @@ pub struct TestDecl {
     /// `approvals: approve all | deny all`, the body's first line.
     #[serde(default)]
     pub approvals: Option<CheckApprovals>,
+    /// The `caller:` line: who calls the actions the test calls
+    /// directly, as a server would see them
+    /// (docs/proposals/a-test-calls-as-a-person.md).
+    #[serde(default)]
+    pub caller: Option<TestCaller>,
     pub body: Block,
     pub assertions: Vec<EvalAssert>,
     pub span: Span,
+}
+
+/// A test's `caller:` line: nobody signed in, or one signed-in person.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestCaller {
+    pub who: TestCallerWho,
+    /// The `caller` word.
+    pub span: Span,
+}
+
+/// Who a test's `caller:` line says is calling.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum TestCallerWho {
+    /// `caller: signed_out`
+    SignedOut,
+    /// `caller:` with an indented `id`, `display_name`, `permissions` and,
+    /// when the program uses them, `roles` and `tenant`.
+    Person(TestPerson),
+}
+
+/// A signed-in person a test calls as. `permissions` are held directly;
+/// `roles` grant more through the program's `identity` block.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestPerson {
+    pub id: String,
+    pub display_name: String,
+    pub permissions: Vec<String>,
+    /// Each role as written, with where, so an undeclared one is named
+    /// at its line.
+    pub roles: Vec<Ident>,
+    pub tenant: Option<String>,
+}
+
+/// Why `assert refused <call> because <reason>` expects the call refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RefusalReason {
+    /// `because signed_out`: the action needs a signed-in person and
+    /// nobody is signed in.
+    SignedOut,
+    /// `because forbidden`: the person lacks a role or permission the
+    /// action's `requires` names.
+    Forbidden,
+}
+
+impl RefusalReason {
+    /// The word written after `because`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::SignedOut => "signed_out",
+            Self::Forbidden => "forbidden",
+        }
+    }
 }
 
 /// A reusable test data factory. Fixtures are callable from `test` and `mock`
@@ -2621,6 +2678,10 @@ pub enum EvalAssert {
     /// `<label>`, was told no, and stopped there, so nothing after that
     /// `approve` line ran.
     StopsAt { call: Expr, label: Ident, span: Span },
+    /// `assert refused <call> because signed_out | forbidden`: the call,
+    /// a direct call to an action, was refused for the test's caller for
+    /// that reason, before the action did anything.
+    Refused { call: Expr, because: RefusalReason, span: Span },
     /// `assert cost < $0.50`
     Cost {
         op: BinaryOp,

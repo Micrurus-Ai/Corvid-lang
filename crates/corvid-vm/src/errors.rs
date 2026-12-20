@@ -84,11 +84,21 @@ impl InterpErrorKind {
             | Self::MissingReturn
             | Self::ApprovalDenied(_)
             | Self::CallerLacksAuthority { .. }
+            | Self::RefusedForTestCaller { .. }
             | Self::DispatchFailed(_)
             | Self::Marshal(_)
             | Self::Other(_) => None,
         }
     }
+}
+
+/// Why a test's direct call to an action was refused for its caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestCallerRefusal {
+    /// Nobody is signed in, and the action needs a signed-in person.
+    SignedOut,
+    /// `who`, by display name, lacks `missing` (``permission `board.edit` ``).
+    Lacks { who: String, missing: String },
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +180,11 @@ pub enum InterpErrorKind {
     /// the action's `requires` names. A decision, never an outage.
     CallerLacksAuthority { action: String, caller: String, missing: String },
 
+    /// A test called `action` as the person its `caller:` line names, or as
+    /// nobody signed in, and the action's `requires` refused them before
+    /// the action ran, as a server would. A decision, never an outage.
+    RefusedForTestCaller { action: String, refusal: TestCallerRefusal },
+
     /// A tool or prompt couldn't be dispatched.
     DispatchFailed(String),
 
@@ -250,6 +265,10 @@ impl fmt::Display for InterpErrorKind {
             Self::CallerLacksAuthority { action, caller, missing } => {
                 f.write_str(&corvid_runtime::route_policy::lacks_authority(action, caller, missing))
             }
+            Self::RefusedForTestCaller { action, refusal } => match refusal {
+                TestCallerRefusal::SignedOut => write!(f, "`{action}` was refused: nobody is signed in"),
+                TestCallerRefusal::Lacks { who, missing } => write!(f, "`{action}` was refused: {who} lacks {missing}"),
+            },
             Self::DispatchFailed(msg) => write!(f, "call dispatch failed: {msg}"),
             Self::Runtime(err) => write!(f, "{err}"),
             Self::Marshal(msg) => write!(f, "marshalling error: {msg}"),

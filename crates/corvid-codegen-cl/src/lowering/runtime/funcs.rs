@@ -46,6 +46,11 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_list_truncate(list, length, typeinfo)`: cuts a list in
     /// place, releasing what is past the cut (`ListTruncate`).
     pub list_truncate: FuncId,
+    /// `corvid_list_reverse(list)`: `list.reverse()`, in place.
+    pub list_reverse: FuncId,
+    /// `corvid_list_sort(list, kind)`: `list.sort()`, in place, `kind`
+    /// being the items' equality layout.
+    pub list_sort: FuncId,
     /// `corvid_list_slice(list, start, end, typeinfo)`: `list.slice(start, end)`,
     /// with the interpreter's clamped bounds.
     pub list_slice: FuncId,
@@ -57,6 +62,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub map_set: FuncId,
     pub map_require_int: FuncId,
     pub map_find: FuncId,
+    /// `corvid_ordered_map_remove_at(map, value_slot)`: takes out the
+    /// entry `map_find` found, handing its value to the caller.
+    pub map_remove_at: FuncId,
     pub map_snapshot: FuncId,
     pub string_cmp: FuncId,
     pub string_to_upper: FuncId,
@@ -248,6 +256,16 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,
     pub float_to_string: FuncId,
+    /// `corvid_float_min`, `corvid_float_max`, `corvid_float_pow`: the
+    /// `Float` methods `corvid_runtime::number_methods` computes.
+    pub float_min: FuncId,
+    pub float_max: FuncId,
+    pub float_pow: FuncId,
+    /// `corvid_int_abs`, `corvid_int_pow`, `corvid_float_sqrt`: the number
+    /// methods that can stop, each given the line it is on.
+    pub int_abs: FuncId,
+    pub int_pow: FuncId,
+    pub float_sqrt: FuncId,
     pub bool_to_string: FuncId,
     /// `corvid_response_header(headers, name) -> Option<String>`:
     /// `response.header(name)` (native dispatch N4).

@@ -46,6 +46,12 @@ pub enum ParseErrorKind {
     /// A line indented further than the line above it, where no block
     /// starts.
     UnexpectedIndent,
+    /// A test's `caller:` line written in a way it cannot be read: a field
+    /// written twice, one a caller does not have, a field a signed-in
+    /// person needs missing, a value that is not a string or a list of strings,
+    /// a second `caller:` line, the line below setup or an assertion, or
+    /// the line in an `eval`. `problem` says which, and what to write.
+    TestCallerLine { problem: String },
     /// A word the language keeps for itself, written where a name goes:
     /// a field, a parameter or a local named `tool`. It is
     /// `UnexpectedToken` for this one case and carries its code, said in
@@ -100,6 +106,7 @@ impl ParseErrorKind {
             Self::UnexpectedIndent => "E0061",
             // E0062 is retired: `mock ai.lookup(...)` was refused with it
             // until it was built. Its number is not reused.
+            Self::TestCallerLine { .. } => "E0063",
         }
     }
 }
@@ -141,6 +148,7 @@ impl fmt::Display for ParseErrorKind {
                 f,
                 "every line after the first `assert` of this {declaration} must be an assertion, and setup between assertions is not supported yet; move this line above the first `assert`, or start another {declaration}"
             ),
+            Self::TestCallerLine { problem } => f.write_str(problem),
         }
     }
 }

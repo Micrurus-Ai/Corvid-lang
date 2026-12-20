@@ -163,3 +163,32 @@ fn a_mock_through_a_module_round_trips_through_ast_printer() {
     let reparsed = parse_source(&rendered).expect("reparse rendered mock");
     assert_eq!(rendered, render_file(&reparsed));
 }
+
+/// A test's `approvals:` and `caller:` lines, and `assert refused`,
+/// round-trip through the AST printer. The printer dropped `approvals:`,
+/// so a rewritten test lost what it decides at an `approve` (found with
+/// readiness item 197).
+#[test]
+fn a_tests_header_lines_round_trip_through_ast_printer() {
+    let source = r#"test editor:
+    approvals: deny all
+    caller:
+        id: "ana"
+        display_name: "Ana"
+        permissions: ["board.edit"]
+        roles: ["editor"]
+        tenant: "acme"
+    assert refused owner() because forbidden
+
+eval scored:
+    approvals: approve all
+    assert 1 == 1
+"#;
+    let file = parse_source(source).expect("parse");
+    let rendered = render_file(&file);
+    let again = parse_source(&rendered).unwrap_or_else(|err| panic!("reparse: {err}\n{rendered}"));
+    assert_eq!(render_file(&again), rendered, "re-rendering is identical");
+    for line in ["    approvals: deny all\n", "    caller:\n        id: \"ana\"\n", "        tenant: \"acme\"\n", "assert refused owner() because forbidden", "    approvals: approve all\n"] {
+        assert!(rendered.contains(line), "expected {line:?} in:\n{rendered}");
+    }
+}

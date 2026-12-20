@@ -1027,7 +1027,7 @@ impl Resolver {
             EvalAssert::Judged { expr, .. } => self.resolve_expr(expr),
             EvalAssert::Called { tool, .. } => self.resolve_ident(tool),
             EvalAssert::Approved { .. } => {}
-            EvalAssert::StopsAt { call, .. } => self.resolve_expr(call),
+            EvalAssert::StopsAt { call, .. } | EvalAssert::Refused { call, .. } => self.resolve_expr(call),
             EvalAssert::Cost { .. } => {}
             EvalAssert::Ordering { before, after, .. } => {
                 self.resolve_ident(before);

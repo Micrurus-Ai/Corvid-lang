@@ -31,6 +31,7 @@ mod schedule;
 mod server_route;
 mod store;
 mod table;
+mod test_caller;
 mod traces;
 mod type_field;
 mod local_type;

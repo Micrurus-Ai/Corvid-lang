@@ -735,7 +735,11 @@ fixture_decl      ::= 'fixture' IDENT params '->' type_ref ':' INDENT block DEDE
 
 mock_decl         ::= 'mock' (IDENT '.')? IDENT params '->' type_ref uses_clause? ':' INDENT block DEDENT
 
-eval_body         ::= check_approvals? (assertion | stmt)+
+eval_body         ::= check_header* (assertion | stmt)+
+
+# The lines that head the body, each at most once, in either order,
+# before any setup line or assertion.
+check_header      ::= check_approvals | test_caller
 
 # What the test or eval answers when its body reaches an `approve`.
 # A check never asks a person: one that reaches an `approve` with no
@@ -743,14 +747,31 @@ eval_body         ::= check_approvals? (assertion | stmt)+
 # name anywhere else.
 check_approvals   ::= 'approvals' ':' ('approve' | 'deny') 'all' NEWLINE
 
+# Who calls the actions a test calls directly: nobody signed in, or one
+# person. A person needs `id`, `display_name` and `permissions`;
+# `roles` and `tenant` are optional; a field is written once. A test
+# with this line calls an action without its `Caller` arguments, and
+# each such call is decided by the action's `requires` first. Tests
+# only: in an `eval` the line is an error. `caller`, `signed_out` and
+# the field names are ordinary names anywhere else.
+test_caller       ::= 'caller' ':' 'signed_out' NEWLINE
+                    | 'caller' ':' NEWLINE INDENT caller_field+ DEDENT
+
+caller_field      ::= ('id' | 'display_name' | 'tenant') ':' STRING_LITERAL NEWLINE
+                    | ('permissions' | 'roles') ':' '[' (STRING_LITERAL (',' STRING_LITERAL)* ','?)? ']' NEWLINE
+
 # `assert similar` (deterministic word-set similarity, no LLM
 # cost) and `assert judged` (LLM-judge score through the normal
 # traced + cost-accounted LLM path); both
 # take a `min` threshold in 0..=1.
 # `assert <call> stops at <Label>`: the call asked for the approval
 # `<Label>`, was told no, and stopped there.
+# `assert refused <call> because <reason>`: the test's caller was
+# refused the call, a direct call to an action, for that reason, before
+# the action did anything. `refused` is read so only when a name follows.
 assertion         ::= 'assert' expr NEWLINE
                     | 'assert' expr 'stops' 'at' IDENT NEWLINE
+                    | 'assert' 'refused' expr 'because' ('signed_out' | 'forbidden') NEWLINE
                     | 'assert' 'similar' expr ',' expr 'min' FLOAT NEWLINE
                     | 'assert' 'judged' expr ',' STRING_LITERAL 'min' FLOAT NEWLINE
                     | 'assert_snapshot' STRING_LITERAL NEWLINE

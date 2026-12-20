@@ -170,28 +170,30 @@ pub enum RouteAuthzOutcome {
 /// the roles the actor holds; `role_permissions` is the app's declared
 /// role → permission mapping. The caller has already established that a
 /// valid session exists (so `authenticated` is met); this checks the
-/// role and permission requirements.
+/// role and permission requirements, by the one decision every caller is
+/// decided by (`route_policy::decide_access`).
 pub fn authorize_route(
     actor_roles: &[String],
     role_permissions: &HashMap<String, Vec<String>>,
     requirement: &RoutePolicyRequirement,
 ) -> RouteAuthzOutcome {
-    for required in &requirement.roles {
-        if !actor_roles.iter().any(|held| held == required) {
-            return RouteAuthzOutcome::Denied(format!("actor lacks required role `{required}`"));
-        }
+    let policy = corvid_ir::IrRoutePolicy {
+        authenticated: requirement.authenticated,
+        roles: requirement.roles.clone(),
+        permissions: requirement.permissions.clone(),
+    };
+    // The actor holds no permission directly: theirs are their roles'.
+    let actor = crate::route_policy::CallerFacts {
+        id: String::new(),
+        tenant: String::new(),
+        display_name: String::new(),
+        roles: actor_roles.to_vec(),
+        permissions: Vec::new(),
+    };
+    match crate::route_policy::decide_access(&policy, Some(&actor), role_permissions, true) {
+        Err(crate::route_policy::AccessRefusal::Lacks { missing }) => RouteAuthzOutcome::Denied(format!("actor lacks required {missing}")),
+        Ok(_) | Err(crate::route_policy::AccessRefusal::SignedOut) => RouteAuthzOutcome::Allowed,
     }
-    if !requirement.permissions.is_empty() {
-        let effective = effective_permissions(actor_roles, role_permissions);
-        for required in &requirement.permissions {
-            if !effective.contains(required.as_str()) {
-                return RouteAuthzOutcome::Denied(format!(
-                    "actor lacks required permission `{required}`"
-                ));
-            }
-        }
-    }
-    RouteAuthzOutcome::Allowed
 }
 
 /// The sorted union of permissions the actor's roles grant — for
