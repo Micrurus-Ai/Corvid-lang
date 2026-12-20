@@ -77,7 +77,7 @@ Two new built-in rule forms; no existing program changes meaning. A program that
 
 ## Slices
 
-1. `between` on a `Decimal`: the rule, the checker, both engines, the form field's range, the schema, and the both-servers test. A value at each bound and one past each.
+1. `between` on a `Decimal`: the rule, the checker, both engines, the form field's range, the schema, and the both-servers test. A value at each bound and one past each. *Built on both engines (#1066). Two things differ from the sentence above, because an amount is sent and typed as text: the form's field gets no `min` or `max` (they apply to a number control, and a `Decimal` is a text field with the decimal pattern), so the browser checks the shape and the server the range; and a schema carries the bounds as exact text beside the pattern (`x-corvid-minimum`, `x-corvid-maximum`, and the range in the description), never as a numeric `minimum`, which would round. One case is open: `record.amount += x` on a `Decimal` field is refused by name in a built program, with every other compound assignment on a `Decimal` field; it is on the backend list.*
 2. `at_most_places(n)`, joined with `between` by `and`: the same places, with the pattern on the form field and in the schema. The both-engines test stores through a table column with the rule.
 3. The places fact in the checker; the compile error for an amount known not to fit; the warning for one not known. Tests for each row of the table above, and for a currency chosen at run time.
 4. The reference page on `Decimal`, the field-rules page and the forms chapter; the invoice example in `examples/` gains the rule, so the gallery shows it.
