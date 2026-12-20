@@ -1925,13 +1925,15 @@ agent load(id: String) -> String:
             ("", "    kept = Some(first)\n    return 0\n"),
             // Asked whether it holds a value, compared by the numbers.
             ("", "    both = [first, second]\n    if both.contains(first):\n        return 1\n    return 0\n"),
+            // Reversed: the items change places, each with its sources.
+            ("", "    both = [first, second]\n    both.reverse()\n    return 0\n"),
         ];
         for (extra, body) in stored {
             let ir = compile_to_ir(&program(extra, body)).expect("compile");
             assert!(native_ability(&ir).is_ok(), "{body}: {:?}", native_ability(&ir));
         }
         let refused = [
-            ("", "    both = [first, second]\n    both.reverse()\n    return 0\n", "a list method other than"),
+            ("", "    both = [first, second]\n    both.map(n -> n)\n    return 0\n", "a grounded number inside `(Grounded<Int>) -> Grounded<Int>`"),
             ("", "    kept = {\"a\": first}\n    return 0\n", "a grounded number inside"),
         ];
         for (extra, body, named) in refused {

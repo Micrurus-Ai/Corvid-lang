@@ -274,16 +274,18 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, args }
             if args.is_empty() && grounded_scalar(&receiver.ty) => {}
         IrExprKind::BuiltinMethod { kind, receiver, args } => {
-            use corvid_types::BuiltinMethodKind::{ListAppend, ListContains, ListFirst, ListLast, ListLength, ListSlice};
+            use corvid_types::BuiltinMethodKind::{ListAppend, ListContains, ListFirst, ListLast, ListLength, ListReverse, ListSlice};
             // A list of grounded numbers is appended to and read
             // (GM-4c-1), asked whether it holds a value, which compares
             // the numbers the items point at, as `==` does, and sliced, a
-            // new list holding the same items, each counted once more. Its
-            // other methods order the items, which are pointers here.
+            // new list holding the same items, each counted once more, and
+            // reversed, whose slots change places: an item's sources are
+            // kept by its pointer, so they go with it. `sort` would order
+            // the pointers, not the numbers, and stays refused.
             let list_of_them = matches!(&receiver.ty, Type::List(item) if item.mentions(&grounded_scalar));
             if list_of_them {
-                if !matches!(kind, ListAppend | ListContains | ListFirst | ListLast | ListLength | ListSlice) {
-                    return Some("a list method other than `append`, `contains`, `first`, `last`, `length` or `slice` on a list of grounded numbers".to_owned());
+                if !matches!(kind, ListAppend | ListContains | ListFirst | ListLast | ListLength | ListReverse | ListSlice) {
+                    return Some("a list method other than `append`, `contains`, `first`, `last`, `length`, `reverse` or `slice` on a list of grounded numbers".to_owned());
                 }
             } else if std::iter::once(&**receiver).chain(args).any(|operand| grounded_scalar(&operand.ty))
                 && !crate::grounded_method_call(&expr.ty, receiver, args)

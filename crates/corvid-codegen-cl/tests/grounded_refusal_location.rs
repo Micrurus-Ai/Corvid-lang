@@ -26,14 +26,14 @@ agent main() -> Int:
     g = grounded_echo("4")
     items = [g, g]
     if true:
-        items.reverse()
+        items.map(n -> n)
     return 0
 "#;
 
 #[test]
 fn a_refused_grounded_number_points_at_the_use_inside_the_if() {
-    let (why, span) = unsupported_grounded_number_use(&ir_of(SRC)).expect("reversing the list is refused");
+    let (why, span) = unsupported_grounded_number_use(&ir_of(SRC)).expect("mapping the list is refused");
     assert!(why.contains("a list method other than"), "{why}");
-    let at = SRC.find("items.reverse()").expect("the statement is in the source");
+    let at = SRC.find("items.map(n -> n)").expect("the statement is in the source");
     assert_eq!(span.start, at, "the refusal points at `{}`", &SRC[span.start..span.end]);
 }
