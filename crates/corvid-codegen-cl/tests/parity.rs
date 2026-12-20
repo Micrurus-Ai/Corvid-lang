@@ -108,6 +108,8 @@ mod list_sort;
 mod map_remove;
 #[path = "parity/number_methods.rs"]
 mod number_methods;
+#[path = "parity/map_err.rs"]
+mod map_err;
 #[path = "parity/option_questions.rs"]
 mod option_questions;
 #[path = "parity/reading_numbers.rs"]

@@ -1265,19 +1265,19 @@ mod tests {
     /// It named "a builtin method" and no place.
     #[test]
     fn a_refusal_names_the_method_the_agent_and_the_line() {
-        let source = "agent count(seen: Map<String, Int>) -> Int:
-    return seen.length()
+        let source = "prompt classify(ticket: String) -> String:
+    \"Classify {ticket}\"
 
-agent main() -> Int:
+agent main() -> Float:
     seen = {\"b\": 1, \"a\": 2}
-    found = seen.get(\"c\").ok_or(\"missing\").map_err(e -> e.length())
-    return count(seen)
+    sure = classify(\"x\").confidence()
+    return sure
 ";
-        let ir = crate::compile_to_ir(source).expect("a program that calls `map_err`");
-        let refusal = native_refusal(&ir, false).expect_err("`map_err` is not native yet");
+        let ir = crate::compile_to_ir(source).expect("a program that reads a confidence");
+        let refusal = native_refusal(&ir, false).expect_err("`confidence` is not native yet");
         assert_eq!(refusal.agent.as_deref(), Some("main"));
         let described = refusal.describe(&ir, source);
-        assert!(described.contains("`map_err` on `Result<Int, String>`"), "{described}");
+        assert!(described.contains("`confidence` on `"), "{described}");
         assert!(described.ends_with("(in `main`, line 6)"), "{described}");
         // The reason alone is unchanged for callers that match on it.
         assert_eq!(native_ability(&ir).expect_err("not native"), refusal.reason);
@@ -1496,11 +1496,14 @@ agent listed(result: Result<List<String>, String>) -> List<String>:
 type Note:
     text: String
 
-agent kept(found: Result<Note, String>) -> Bool:
-    return found.map_err(e -> e.length()).is_ok()
+prompt write(topic: String) -> Note:
+    "Write a note about {topic}"
+
+agent kept() -> Float:
+    return write("birds").confidence()
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("`map_err` on a result of a record").to_string();
-        assert_eq!(refused, "program calls `map_err` on `Result<Note, String>`, which native code does not run yet");
+        let refused = native_ability(&ir).expect_err("the confidence of a record").to_string();
+        assert_eq!(refused, "program calls `confidence` on `Note`, which native code does not run yet");
     }
 
     #[test]
@@ -1510,10 +1513,18 @@ tool fetch() -> String
 agent main() -> Int:
     value = fetch()
     seen = {value: 1, "other": 2}
-    if seen.get("other").ok_or("missing").map_err(e -> e.length()).is_err():
+    if seen.length() > 5:
         return 0
-    return seen.length()
-"#).expect("valid program using a tool and `map_err`");
+    return seen.length() + mark(value)
+
+prompt grade(text: String) -> String:
+    "Grade {text}"
+
+agent mark(text: String) -> Int:
+    if grade(text).confidence() > 0.5:
+        return 1
+    return 0
+"#).expect("valid program using a tool and reading a confidence");
         assert!(matches!(native_ability(&ir), Err(NotNativeReason::ToolCall { .. })));
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
     }

@@ -1,6 +1,6 @@
 //! `map`, `filter`, `any`, `all` and `fold` with a function value, on a
 //! list of any element native code holds, written out as the loop each
-//! one is.
+//! one is; and `map_err` on a `Result`, written out as the `match` it is.
 //!
 //! The body made here becomes an agent the compiler adds to the program
 //! (`outage_lift`), so the ownership analysis, the failure expansion and
@@ -29,7 +29,7 @@
 //! value passed.
 
 use corvid_ast::{BinaryOp, Span, UnaryOp};
-use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrLambdaParam, IrLiteral, IrParam, IrPathSeg, IrStmt};
+use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrLambdaParam, IrLiteral, IrMatchArm, IrParam, IrPathSeg, IrPattern, IrStmt};
 use corvid_resolve::LocalId;
 use corvid_types::{BuiltinMethodKind, Type};
 
@@ -44,6 +44,8 @@ const START: LocalId = LocalId(BASE + 2);
 const ITEM: LocalId = LocalId(BASE + 3);
 const RESULT: LocalId = LocalId(BASE + 4);
 const INDEX: LocalId = LocalId(BASE + 5);
+const VALUE: LocalId = LocalId(BASE + 6);
+const ERROR: LocalId = LocalId(BASE + 7);
 
 /// The parameters and body of the function that runs `kind` on a list of
 /// `receiver`'s type with a function of `function`'s type, giving
@@ -72,6 +74,9 @@ pub(crate) fn written_out(
     inline: Option<Inline<'_>>,
     span: Span,
 ) -> Option<(Vec<IrParam>, IrBlock)> {
+    if kind == BuiltinMethodKind::ResultMapErr {
+        return map_err_written_out(receiver, function, result, inline, span);
+    }
     let Type::List(element) = receiver else { return None };
     let Type::Function { params: takes, ret, .. } = function else { return None };
     if !crate::native_function_type(function, crate::NativeTypeQuestion::Lowering) {
@@ -205,6 +210,63 @@ pub(crate) fn written_out(
         params.extend(inline.captured.iter().map(|(id, name, ty)| param(*id, name, ty)));
     }
     Some((params, block(body)))
+}
+
+/// `result.map_err(f)` written out as the `match` it is: an `Ok` passes
+/// through, re-wrapped in the answer's type, and an `Err`'s error is given
+/// to the function, whose answer is the new error. A lambda's parameter is
+/// bound by the `Err` pattern itself and its body is the arm's, so no call
+/// is made; any other function is called through the value passed.
+fn map_err_written_out(receiver: &Type, function: &Type, result: &Type, inline: Option<Inline<'_>>, span: Span) -> Option<(Vec<IrParam>, IrBlock)> {
+    let Type::Result(ok, err) = receiver else { return None };
+    if !matches!(result, Type::Result(_, _)) {
+        return None;
+    }
+    let Type::Function { params: takes, ret, .. } = function else { return None };
+    if takes.len() != 1 || !crate::native_function_type(function, crate::NativeTypeQuestion::Lowering) {
+        return None;
+    }
+    let local = |id: LocalId, name: &str, ty: &Type| IrExpr { kind: IrExprKind::Local { local_id: id, name: name.to_string() }, ty: ty.clone(), span };
+    let param = |id: LocalId, name: &str, ty: &Type| IrParam { name: name.to_string(), local_id: id, ty: ty.clone(), refinement: None, span };
+    let inline = inline.filter(|inline| inline.params.len() == 1);
+    let (error_pattern, new_error) = match &inline {
+        Some(Inline { params, body, .. }) => (
+            IrPattern::Bind { local_id: params[0].local_id, name: params[0].name.clone() },
+            (*body).clone(),
+        ),
+        None => (
+            IrPattern::Bind { local_id: ERROR, name: "error".to_string() },
+            IrExpr {
+                kind: IrExprKind::Call {
+                    kind: IrCallKind::ClosureLocal { local_id: FUNCTION, signature: function.clone() },
+                    callee_name: "function".to_string(),
+                    args: vec![local(ERROR, "error", err)],
+                },
+                ty: (**ret).clone(),
+                span,
+            },
+        ),
+    };
+    let arms = vec![
+        IrMatchArm {
+            pattern: IrPattern::Ok_(Box::new(IrPattern::Bind { local_id: VALUE, name: "value".to_string() })),
+            guard: None,
+            body: IrExpr { kind: IrExprKind::ResultOk { inner: Box::new(local(VALUE, "value", ok)) }, ty: result.clone(), span },
+            span,
+        },
+        IrMatchArm {
+            pattern: IrPattern::Err_(Box::new(error_pattern)),
+            guard: None,
+            body: IrExpr { kind: IrExprKind::ResultErr { inner: Box::new(new_error) }, ty: result.clone(), span },
+            span,
+        },
+    ];
+    let answer = IrExpr { kind: IrExprKind::Match { scrutinee: Box::new(local(LIST, "result", receiver)), arms }, ty: result.clone(), span };
+    let mut params = vec![param(LIST, "result", receiver), param(FUNCTION, "function", function)];
+    if let Some(inline) = &inline {
+        params.extend(inline.captured.iter().map(|(id, name, ty)| param(*id, name, ty)));
+    }
+    Some((params, IrBlock { stmts: vec![IrStmt::Return { value: Some(answer), span }], span }))
 }
 
 /// Whether `stmt` is a loop this module wrote with a lambda written into
