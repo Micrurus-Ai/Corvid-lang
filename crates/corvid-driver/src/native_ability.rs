@@ -877,6 +877,11 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
         }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::MapRemove, receiver, args }
+            if corvid_codegen_cl::native_map_remove(expr).is_some() => {
+            scan_expr(receiver, current_return_ty, context)?;
+            args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
+        }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListSort, receiver, args }
             if args.is_empty() && corvid_codegen_cl::native_list_sort(&receiver.ty).is_some() => scan_expr(receiver, current_return_ty, context),
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::ListReverse, receiver, args }
@@ -1244,14 +1249,14 @@ mod tests {
 
 agent main() -> Int:
     seen = {\"b\": 1, \"a\": 2}
-    seen.remove(\"a\")
+    empty = seen.get(\"c\").is_none()
     return count(seen)
 ";
-        let ir = crate::compile_to_ir(source).expect("a program that removes a map entry");
-        let refusal = native_refusal(&ir, false).expect_err("removing a map entry is not native yet");
+        let ir = crate::compile_to_ir(source).expect("a program that asks an option `is_none`");
+        let refusal = native_refusal(&ir, false).expect_err("`is_none` is not native yet");
         assert_eq!(refusal.agent.as_deref(), Some("main"));
         let described = refusal.describe(&ir, source);
-        assert!(described.contains("`remove` on `Map<String, Int>`"), "{described}");
+        assert!(described.contains("`is_none` on `Option<Int>`"), "{described}");
         assert!(described.ends_with("(in `main`, line 6)"), "{described}");
         // The reason alone is unchanged for callers that match on it.
         assert_eq!(native_ability(&ir).expect_err("not native"), refusal.reason);
@@ -1470,12 +1475,11 @@ agent listed(result: Result<List<String>, String>) -> List<String>:
 type Note:
     text: String
 
-agent drop(notes: Map<String, Note>) -> Int:
-    notes.remove("old")
-    return notes.length()
+agent kept(note: Note) -> Bool:
+    return Some(note).is_some()
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("removing from a map of records").to_string();
-        assert_eq!(refused, "program calls `remove` on `Map<String, Note>`, which native code does not run yet");
+        let refused = native_ability(&ir).expect_err("asking an option of a record `is_some`").to_string();
+        assert_eq!(refused, "program calls `is_some` on `Option<Note>`, which native code does not run yet");
     }
 
     #[test]
@@ -1485,9 +1489,10 @@ tool fetch() -> String
 agent main() -> Int:
     value = fetch()
     seen = {value: 1, "other": 2}
-    seen.remove("other")
+    if seen.get("other").is_none():
+        return 0
     return seen.length()
-"#).expect("valid program using a tool and a map's remove");
+"#).expect("valid program using a tool and an option's is_none");
         assert!(matches!(native_ability(&ir), Err(NotNativeReason::ToolCall { .. })));
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
     }

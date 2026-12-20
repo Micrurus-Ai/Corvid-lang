@@ -8,4 +8,4 @@ words.sort()
 # ["B", "a", "ab", "b"]
 ```
 
-Like `reverse`, `sort` changes the list where it is, so another name for the list sees it sorted. `remove` on a map still runs on the interpreter only.
+Like `reverse`, `sort` changes the list where it is, so another name for the list sees it sorted. `remove` on a map runs in a built program too.

@@ -9,4 +9,4 @@ numbers.reverse()
 # same[0] is 3
 ```
 
-`sort` runs in a built program too. `remove` on a map still runs on the interpreter only, and a build says so by name.
+`sort` on a list and `remove` on a map run in a built program too.

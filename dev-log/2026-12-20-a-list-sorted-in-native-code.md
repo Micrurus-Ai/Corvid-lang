@@ -13,7 +13,7 @@
 **Tested.**
 
 - New `parity/list_sort.rs` runs each program on both engines and counts allocations in the binary. It covers whole numbers with negatives and repeats, empty and one-item lists, decimals with `-0.0` and `0.0` written out, text in byte order (capitals, an accented letter, a prefix), and a second name for the list seeing it sorted. It failed before the change (the build refused `sort`) and passes after.
-- Two driver tests used `sort` as their example of a refused method; they now use `remove` on a map, which native code does not run yet.
+- Two driver tests used `sort` as their example of a refused method; they now use `is_none` on an `Option`, which native code does not run yet.
 - Passed: the crates' tests and the parity suite, listed in the pull request.
 
 **Not tested.** A NaN in a list: native code and the interpreter both stop on `0.0 / 0.0`, so no program makes one to sort.

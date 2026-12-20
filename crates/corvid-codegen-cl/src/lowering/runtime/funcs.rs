@@ -62,6 +62,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub map_set: FuncId,
     pub map_require_int: FuncId,
     pub map_find: FuncId,
+    /// `corvid_ordered_map_remove_at(map, value_slot)`: takes out the
+    /// entry `map_find` found, handing its value to the caller.
+    pub map_remove_at: FuncId,
     pub map_snapshot: FuncId,
     pub string_cmp: FuncId,
     pub string_to_upper: FuncId,

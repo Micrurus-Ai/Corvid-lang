@@ -14,7 +14,7 @@
 **Tested.**
 
 - New `parity/list_reverse.rs` runs each program on both engines and counts allocations in the binary. It covers `Int`, `Float`, `Bool`, text, an empty list and a list of one; records reversed twice and summed; and a second name for the list. It failed before the change (the build refused `reverse`) and passes after.
-- The driver's test that a refusal names a record as declared used `reverse` on `List<Note>` as its example. It now uses `remove` on `Map<String, Note>`, which native code does not run yet.
+- The driver's test that a refusal names a record as declared used `reverse` on `List<Note>` as its example. It now uses `is_some` on `Option<Note>`, which native code does not run yet (after `remove` on a map, built in the same pull request, stopped being one).
 - Passed: `corvid-runtime` lib (868), `corvid-codegen-cl` lib (72), `corvid-driver` lib (293), `builtin_methods_e2e` (25), the parity suite, and `cargo check --workspace --all-targets`.
 
-**Found.** Native code sorted no list and removed no map entry. `sort` is built in the same pull request ([its entry](2026-12-20-a-list-sorted-in-native-code.md)); `remove` is filed on the backend roadmap with what stronger looks like.
+**Found.** Native code sorted no list and removed no map entry. Both are built in the same pull request ([sort](2026-12-20-a-list-sorted-in-native-code.md), [remove](2026-12-20-a-map-entry-removed-in-native-code.md)).
