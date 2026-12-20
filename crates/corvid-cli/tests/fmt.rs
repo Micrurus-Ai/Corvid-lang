@@ -89,3 +89,19 @@ fn record_braces_are_spaced_inside_and_map_braces_are_not() {
     assert!(run.status.success(), "{run:?}");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "a");
 }
+
+/// A test's `caller:` lines and `assert refused` stay as written: the
+/// formatter keeps the block's indentation, the list brackets and the
+/// words (readiness item 197), and the formatted file still passes.
+#[test]
+fn a_tests_caller_lines_stay_as_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("main.cor");
+    let source = "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        editor: \"board.edit\"\n\naction owner(by: Caller) -> String requires permission(\"board.edit\"):\n    return by.display_name\n\ntest editor_takes_credit:\n    caller:\n        id: \"ana\"\n        display_name: \"Ana\"\n        permissions: [\"board.edit\"]\n        roles: [\"editor\"]\n        tenant: \"acme\"\n    approvals: approve all\n    assert owner() == \"Ana\"\n\ntest visitor_must_sign_in:\n    caller: signed_out\n    assert refused owner() because signed_out\n";
+    fs::write(&path, source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["fmt", "main.cor"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), source, "already formatted, so unchanged");
+    let tested = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["test", "main.cor"]).output().unwrap();
+    assert!(tested.status.success(), "{tested:?}");
+}

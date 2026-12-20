@@ -215,9 +215,57 @@ names the approval and the line to add. An `eval` takes the same line.
 
 ## Who is calling
 
-A test calls an action as it calls any function: `archive(3)` runs the action with `3`. What the action's `requires` line asks is checked when a person or an assistant calls it through a server, not when a test calls it, so a test reaches the action's logic directly.
+A test says who is calling with a `caller:` line, beside `approvals:` at the top of the test. Each call the test makes to an action is then decided as a server decides a signed-in request, before the action does anything, and the action's `Caller` is filled in with that person:
 
-An action that takes a `Caller`, to know who called it, cannot be called from a test yet. A `Caller` is filled in by the server from the signed-in person, and a test has no way to make one. Test such an action through `corvid serve`, signed in (see [the authentication guide](../guides/auth.md#trying-it-on-your-own-computer---dev-sign-in)), or keep the logic it needs in an agent that takes plain values, and test that. A way for a test to say who is calling is planned.
+```corvid
+identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+        reader: "board.view"
+
+action owner(by: Caller) -> String requires permission("board.edit"):
+    return by.display_name
+
+test editor_takes_credit:
+    caller:
+        id: "ana"
+        display_name: "Ana"
+        permissions: ["board.edit"]
+    assert owner() == "Ana"
+
+test editor_by_role:
+    caller:
+        id: "ana"
+        display_name: "Ana"
+        permissions: []
+        roles: ["editor"]
+    assert owner() == "Ana"
+
+test reader_cannot:
+    caller:
+        id: "lee"
+        display_name: "Lee"
+        permissions: ["board.view"]
+    assert refused owner() because forbidden
+
+test visitor_must_sign_in:
+    caller: signed_out
+    assert refused owner() because signed_out
+```
+
+The test calls `owner()` without its `Caller`: the `caller:` line gives it, as a server gives the signed-in person. A person needs `id`, `display_name` and `permissions`. `roles` grant the permissions the program's `identity` block gives them, and must be roles it declares. `tenant` is optional and fills `by.tenant`; with none, `by.tenant` is empty. `caller: signed_out` is nobody signed in.
+
+The decision is the one `corvid serve` makes, by the same code: a person is refused the first role or permission the action's `requires` names that they do not hold, and nobody signed in is refused an action that requires sign-in or takes a `Caller`. Only calls the test writes itself are decided; an action that calls another action keeps the rules every call has.
+
+`assert refused <call> because forbidden` passes when the person was refused for a missing role or permission, and `because signed_out` when nobody was signed in. It fails, and says what happened, when the call was let through, was refused for the other reason, or stopped for anything else. A refusal the test did not expect fails it with the reason: "`owner` was refused: Lee lacks permission `board.edit`".
+
+A test with no `caller:` line calls an action as it calls any function: `archive(3)` runs the action with `3`, and its `requires` line is not checked. Such a test cannot call an action that takes a `Caller`; the error says to add a `caller:` line, and shows one.
+
+Two things are narrower than they will be. A `caller:` line is for a `test`; an `eval` cannot say who is calling yet. And no `requires` names a tenant yet, so `tenant` only fills `by.tenant`. Tests run on the interpreter, as every `corvid test` does, so this runs there. Sign-in itself, cookies and CSRF are still tested through `corvid serve` (see [the authentication guide](../guides/auth.md#trying-it-on-your-own-computer---dev-sign-in)).
 
 ## Mocks
 

@@ -607,6 +607,20 @@ test refused:
     approvals: deny all
     assert refund("o1") stops at IssueRefund
 
+test editor_takes_credit:
+    caller:
+        id: "ana"
+        display_name: "Ana"
+        permissions: ["board.edit"]
+        roles: ["editor"]
+        tenant: "acme"
+    approvals: approve all
+    assert owner() == "Ana"
+
+test visitor_must_sign_in:
+    caller: signed_out
+    assert refused owner() because signed_out
+
 test replayed from_trace "traces/golden.trace":
     assert 1 == 1
 
@@ -954,7 +968,10 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("fixture_decl", "test_surface"),
     ("mock_decl", "test_surface"),
     ("eval_body", "test_surface"),
+    ("check_header", "test_surface"),
     ("check_approvals", "test_surface"),
+    ("test_caller", "test_surface"),
+    ("caller_field", "test_surface"),
     ("assertion", "test_surface"),
     ("http_method", "server_and_schedule"),
     ("stmt", "statements"),

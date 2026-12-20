@@ -230,6 +230,9 @@ struct Lowerer<'a> {
     stream_views: &'a HashMap<Span, String>,
     blank_forms: &'a HashMap<Span, Type>,
     calc_rules: &'a HashMap<Span, DefId>,
+    /// [`Checked::test_caller_calls`]: the calls tests with a `caller:`
+    /// line make to actions directly.
+    test_caller_calls: &'a std::collections::HashSet<Span>,
     imported_calls: &'a HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7b): every value-expression
     /// span the typechecker flagged (`Checked.grounded_coercion_sites`)
@@ -332,6 +335,7 @@ impl<'a> Lowerer<'a> {
             stream_views: &checked.stream_views,
             blank_forms: &checked.blank_forms,
             calc_rules: &checked.calc_rules,
+            test_caller_calls: &checked.test_caller_calls,
             imported_calls: &checked.imported_calls,
             grounded_coercion_sites: &checked.grounded_coercion_sites,
             type_refs: &checked.type_refs,
@@ -1090,6 +1094,11 @@ impl<'a> Lowerer<'a> {
             EvalAssert::StopsAt { call, label, span } => IrEvalAssert::StopsAt {
                 call: self.lower_expr(call),
                 label: label.name.clone(),
+                span: *span,
+            },
+            EvalAssert::Refused { call, because, span } => IrEvalAssert::Refused {
+                call: self.lower_expr(call),
+                because: *because,
                 span: *span,
             },
             EvalAssert::Similar {
@@ -3149,6 +3158,7 @@ impl<'a> Lowerer<'a> {
             name: t.name.name.clone(),
             trace_fixture: t.trace_fixture.clone(),
             approvals: t.approvals,
+            caller: t.caller.as_ref().map(|caller| self.lower_test_caller(caller, t.span)),
             body: self.lower_block(&t.body),
             assertions: t
                 .assertions
@@ -3157,6 +3167,37 @@ impl<'a> Lowerer<'a> {
                 .collect(),
             span: t.span,
         }
+    }
+
+    /// A test's `caller:` line, with the program's role map and the
+    /// test's own direct calls to actions, as the checker recorded them.
+    fn lower_test_caller(&self, caller: &corvid_ast::TestCaller, test: Span) -> IrTestCaller {
+        let who = match &caller.who {
+            corvid_ast::TestCallerWho::SignedOut => IrTestCallerWho::SignedOut,
+            corvid_ast::TestCallerWho::Person(person) => IrTestCallerWho::Person {
+                id: person.id.clone(),
+                display_name: person.display_name.clone(),
+                permissions: person.permissions.clone(),
+                roles: person.roles.iter().map(|role| role.name.clone()).collect(),
+                tenant: person.tenant.clone(),
+            },
+        };
+        let role_permissions = self
+            .file
+            .decls
+            .iter()
+            .find_map(|decl| match decl {
+                Decl::Identity(identity) => Some(identity.role_permissions()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let calls = self
+            .test_caller_calls
+            .iter()
+            .filter(|call| test.start <= call.start && call.end <= test.end)
+            .copied()
+            .collect();
+        IrTestCaller { who, role_permissions, calls }
     }
 
     fn lower_fixture(&self, f: &FixtureDecl) -> IrFixture {

@@ -17,8 +17,7 @@ use std::collections::HashMap;
 use corvid_ir::IrRoutePolicy;
 
 use crate::{
-    authorize_route, effective_permissions_for, verify_csrf_double_submit, AuthActor, CsrfRequestMethod, DelegationRecord, RouteAuthzOutcome,
-    RoutePolicyRequirement, SessionAuthRuntime,
+    effective_permissions_for, verify_csrf_double_submit, AuthActor, CsrfRequestMethod, DelegationRecord, SessionAuthRuntime,
 };
 
 /// The session cookie a signed-in browser sends.
@@ -147,6 +146,68 @@ pub fn missing_authority(policy: &IrRoutePolicy, roles: &[String], permissions: 
 /// alike.
 pub fn lacks_authority(action: &str, caller: &str, missing: &str) -> String {
     format!("action `{action}` requires {missing}, which caller `{caller}` does not hold")
+}
+
+/// A caller as plain facts: who they are, the roles they hold, and their
+/// permissions. Given to [`decide_access`], `permissions` are those held
+/// directly; answered by it, they are every permission the caller has,
+/// with what the roles grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallerFacts {
+    pub id: String,
+    pub tenant: String,
+    pub display_name: String,
+    pub roles: Vec<String>,
+    pub permissions: Vec<String>,
+}
+
+/// Why [`decide_access`] refused a caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccessRefusal {
+    /// Nobody is signed in, and the call needs a signed-in person.
+    SignedOut,
+    /// The person lacks `missing`, as [`missing_authority`] says it.
+    Lacks { missing: String },
+}
+
+impl AccessRefusal {
+    /// The refusal a server answers with.
+    pub fn policy_refusal(&self) -> PolicyRefusal {
+        match self {
+            Self::SignedOut => PolicyRefusal::UNAUTHENTICATED,
+            Self::Lacks { .. } => PolicyRefusal::INSUFFICIENT_AUTHORITY,
+        }
+    }
+}
+
+/// Whether a caller may make a call that requires `policy`: the decision
+/// on an identity already established, which a server makes for each
+/// verified person and a test makes for its `caller:` line, so the two
+/// cannot decide differently.
+///
+/// With nobody signed in the call is refused when `policy` requires a
+/// signed-in person or the call `needs_person` (an action that takes a
+/// `Caller`), and admitted with no caller otherwise. A person's
+/// permissions are those held directly with those their roles grant
+/// through `role_permissions`; they are refused the first role or
+/// permission they lack, and admitted with all they hold, sorted.
+pub fn decide_access(
+    policy: &IrRoutePolicy,
+    identity: Option<&CallerFacts>,
+    role_permissions: &HashMap<String, Vec<String>>,
+    needs_person: bool,
+) -> Result<Option<CallerFacts>, AccessRefusal> {
+    let Some(person) = identity else {
+        let requires_person = needs_person || policy.authenticated || !policy.roles.is_empty() || !policy.permissions.is_empty();
+        return if requires_person { Err(AccessRefusal::SignedOut) } else { Ok(None) };
+    };
+    let mut permissions: std::collections::BTreeSet<String> = person.permissions.iter().cloned().collect();
+    permissions.extend(effective_permissions_for(&person.roles, role_permissions));
+    let permissions: Vec<String> = permissions.into_iter().collect();
+    if let Some(missing) = missing_authority(policy, &person.roles, &permissions) {
+        return Err(AccessRefusal::Lacks { missing });
+    }
+    Ok(Some(CallerFacts { permissions, ..person.clone() }))
 }
 
 /// Who a session belongs to, for a request by `method`: steps 1 and 2 of
@@ -278,14 +339,21 @@ pub fn authorize_actor(
     trace: &str,
 ) -> Result<AuthorizedCaller, PolicyRefusal> {
     let roles = auth.actor_roles(&actor.id).map_err(|_| PolicyRefusal::AUTHORIZATION_FAILED)?;
-    let requirement = RoutePolicyRequirement { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() };
-    let allowed = !matches!(authorize_route(&roles, role_permissions, &requirement), RouteAuthzOutcome::Denied(_));
-    auth.record_authorization_decision_or_say_why(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, allowed, trace);
-    if !allowed {
-        return Err(PolicyRefusal::INSUFFICIENT_AUTHORITY);
+    // A stored person holds no permission directly: theirs are what
+    // their roles grant.
+    let facts = CallerFacts {
+        id: actor.id.clone(),
+        tenant: actor.tenant_id.clone(),
+        display_name: actor.display_name.clone(),
+        roles,
+        permissions: Vec::new(),
+    };
+    let decided = decide_access(policy, Some(&facts), role_permissions, true);
+    auth.record_authorization_decision_or_say_why(route_path, Some(&actor.id), Some(&actor.tenant_id), summary, decided.is_ok(), trace);
+    match decided {
+        Ok(Some(caller)) => Ok(AuthorizedCaller { actor, roles: caller.roles, permissions: caller.permissions }),
+        Ok(None) | Err(_) => Err(PolicyRefusal::INSUFFICIENT_AUTHORITY),
     }
-    let permissions = effective_permissions_for(&roles, role_permissions);
-    Ok(AuthorizedCaller { actor, roles, permissions })
 }
 
 /// Why a stored person may not make a call again.
@@ -331,6 +399,38 @@ mod tests {
         assert_eq!(missing_authority(&requires, &held(&[]), &held(&["board.edit"])).as_deref(), Some("role `editor`"));
         assert_eq!(missing_authority(&requires, &held(&["editor"]), &held(&[])).as_deref(), Some("permission `board.edit`"));
         assert_eq!(lacks_authority("promote", "bob", "role `editor`"), "action `promote` requires role `editor`, which caller `bob` does not hold");
+    }
+
+    #[test]
+    fn one_decision_reads_a_persons_roles_and_their_own_permissions() {
+        let held = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+        let edit = IrRoutePolicy { authenticated: true, roles: Vec::new(), permissions: held(&["board.edit"]) };
+        let open = IrRoutePolicy { authenticated: false, roles: Vec::new(), permissions: Vec::new() };
+        let roles: HashMap<String, Vec<String>> = [("editor".to_string(), held(&["board.edit", "board.view"]))].into_iter().collect();
+        let person = |roles: &[&str], permissions: &[&str]| CallerFacts {
+            id: "lee".into(),
+            tenant: String::new(),
+            display_name: "Lee".into(),
+            roles: held(roles),
+            permissions: held(permissions),
+        };
+
+        // Nobody signed in: refused where a person is needed, else admitted with no caller.
+        assert_eq!(decide_access(&edit, None, &roles, false), Err(AccessRefusal::SignedOut));
+        assert_eq!(decide_access(&open, None, &roles, true), Err(AccessRefusal::SignedOut));
+        assert_eq!(decide_access(&open, None, &roles, false), Ok(None));
+
+        // A permission held directly, or granted by a role, admits; neither refuses by name.
+        let direct = decide_access(&edit, Some(&person(&[], &["board.edit"])), &roles, true).unwrap().unwrap();
+        assert_eq!(direct.permissions, held(&["board.edit"]));
+        let by_role = decide_access(&edit, Some(&person(&["editor"], &["notes.read"])), &roles, true).unwrap().unwrap();
+        assert_eq!(by_role.permissions, held(&["board.edit", "board.view", "notes.read"]), "every permission held, sorted");
+        assert_eq!(
+            decide_access(&edit, Some(&person(&[], &["board.view"])), &roles, true),
+            Err(AccessRefusal::Lacks { missing: "permission `board.edit`".into() })
+        );
+        assert_eq!(AccessRefusal::SignedOut.policy_refusal(), PolicyRefusal::UNAUTHENTICATED);
+        assert_eq!(AccessRefusal::Lacks { missing: String::new() }.policy_refusal(), PolicyRefusal::INSUFFICIENT_AUTHORITY);
     }
 
     #[test]

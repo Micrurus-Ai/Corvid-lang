@@ -35,6 +35,8 @@ mod tables;
 mod rekey;
 mod table_presence;
 mod undo;
+#[path = "interp/test_caller.rs"]
+mod test_caller;
 #[path = "interp/test_fallbacks.rs"]
 mod test_fallbacks;
 #[path = "interp/test_runner.rs"]
@@ -169,6 +171,10 @@ struct Interpreter<'ir> {
     ir: &'ir IrFile,
     env: Env,
     test_fallbacks: Option<Box<test_fallbacks::Fallbacks>>,
+    /// The `caller:` line of the test this interpreter runs, set only on
+    /// the test's own interpreter and never passed to the agents it calls:
+    /// the calls it lists are the test's own.
+    test_caller: Option<&'ir corvid_ir::IrTestCaller>,
     types_by_id: HashMap<DefId, &'ir IrType>,
     tools_by_id: HashMap<DefId, &'ir IrTool>,
     prompts_by_id: HashMap<DefId, &'ir IrPrompt>,
@@ -282,6 +288,7 @@ impl<'ir> Interpreter<'ir> {
             ir,
             env: Env::new(),
             test_fallbacks: None,
+            test_caller: None,
             types_by_id,
             tools_by_id,
             prompts_by_id,
@@ -2643,6 +2650,9 @@ impl<'ir> Interpreter<'ir> {
                         span,
                     )
                 })?;
+                // A test's own call to an action is decided for the test's
+                // caller first, before anything of the action runs.
+                let arg_values = self.as_the_tests_caller(agent, arg_values, span)?;
 
                 if self.should_yield_boundary() {
                     let json_args: Vec<serde_json::Value> =

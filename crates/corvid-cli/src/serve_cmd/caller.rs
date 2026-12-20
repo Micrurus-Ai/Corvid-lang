@@ -166,31 +166,20 @@ pub(super) fn authorize_stored_actor(
 
 /// The authenticated typed `actor` value bound into a policy route's
 /// handler (slice 52f) — id / tenant / display_name plus the actor's
-/// held roles and effective permissions.
+/// held roles and effective permissions. Built by the one function a
+/// test's `caller:` line is built by too.
 fn authenticated_actor_value(
     actor: &corvid_runtime::AuthActor,
     roles: &[String],
     permissions: &[String],
 ) -> Value {
-    let to_list = |items: &[String]| {
-        Value::List(corvid_driver::ListValue::new(
-            items.iter().map(|s| Value::String(s.clone().into())),
-        ))
-    };
-    Value::Struct(corvid_driver::StructValue::new(
-        DefId(0),
-        "actor",
-        vec![
-            ("id".to_string(), Value::String(actor.id.clone().into())),
-            ("tenant".to_string(), Value::String(actor.tenant_id.clone().into())),
-            (
-                "display_name".to_string(),
-                Value::String(actor.display_name.clone().into()),
-            ),
-            ("roles".to_string(), to_list(roles)),
-            ("permissions".to_string(), to_list(permissions)),
-        ],
-    ))
+    corvid_vm::caller_value(&corvid_runtime::route_policy::CallerFacts {
+        id: actor.id.clone(),
+        tenant: actor.tenant_id.clone(),
+        display_name: actor.display_name.clone(),
+        roles: roles.to_vec(),
+        permissions: permissions.to_vec(),
+    })
 }
 
 /// Read a cookie value out of the request `Cookie` header (slice 52f).

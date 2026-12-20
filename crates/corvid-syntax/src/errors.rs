@@ -51,6 +51,12 @@ pub enum ParseErrorKind {
     /// with `use` and the mock names it. `module` and `member` are the
     /// two halves written.
     MockOfModuleMember { module: String, member: String },
+    /// A test's `caller:` line written in a way it cannot be read: a field
+    /// written twice, one a caller does not have, a field a signed-in
+    /// person needs missing, a value that is not a string or a list of strings,
+    /// a second `caller:` line, the line below setup or an assertion, or
+    /// the line in an `eval`. `problem` says which, and what to write.
+    TestCallerLine { problem: String },
     /// A word the language keeps for itself, written where a name goes:
     /// a field, a parameter or a local named `tool`. It is
     /// `UnexpectedToken` for this one case and carries its code, said in
@@ -104,6 +110,7 @@ impl ParseErrorKind {
             Self::SetupAfterAssertion { .. } => "E0060",
             Self::UnexpectedIndent => "E0061",
             Self::MockOfModuleMember { .. } => "E0062",
+            Self::TestCallerLine { .. } => "E0063",
         }
     }
 }
@@ -149,6 +156,7 @@ impl fmt::Display for ParseErrorKind {
                 f,
                 "a mock cannot name `{module}.{member}` yet: mocking a name inside a module imported whole is not built. Import the name with `use`, by adding `use {member}` to the line that imports `{module}`, and write `mock {member}(...)`; a mock replaces a tool or a prompt, declared in this file or imported with `use`"
             ),
+            Self::TestCallerLine { problem } => f.write_str(problem),
         }
     }
 }
