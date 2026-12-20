@@ -99,6 +99,30 @@ fn a_refused_input_names_the_field_and_nothing_runs() {
     assert!(err.contains("its actions are: move_card, label, watch"), "{err}");
 }
 
+const TIPS: &str = r#"action tip(copies: Int where between(1, 9), note: String) -> String requires anyone:
+    return note + " x" + copies.to_string()
+"#;
+
+/// A rule on an action's own parameter refuses a flag and a `--json`
+/// value that break it, in the words a record's field is refused in.
+/// Before, the parameter was read without its rule and the call's own
+/// check stopped the run, said as the program failing.
+#[test]
+fn a_ruled_parameter_refuses_a_flag_and_json_in_words() {
+    let (code, out, err) = act(TIPS, &["tip", "--copies", "9", "--note", "x"]);
+    assert_eq!((code, out.as_str()), (0, "\"x x9\""), "{err}");
+
+    let (code, out, err) = act(TIPS, &["tip", "--copies", "30", "--note", "x"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(err.trim(), "error: `--copies` `30` is not a number between 1 and 9", "{err}");
+
+    let (code, out, err) = act(TIPS, &["--json", r#"{"copies": 30, "note": "x"}"#, "tip"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(err.trim(), "error: parameter `copies`: expected a number between 1 and 9, found 30", "{err}");
+}
+
 const GARDEN: &str = r#"type Plant:
     name: String
     days_between: Int

@@ -35,6 +35,12 @@ pub(crate) struct ActionEndpoint {
     pub(crate) assistants: Option<corvid_ast::AssistantExposure>,
     /// The input parameters, callers left out.
     pub(crate) params: Vec<(String, Type)>,
+    /// Each input parameter's own `where` rule, in the order of `params`:
+    /// a parameter is read holding it, so a value that breaks it is a
+    /// refused input and never a call that fails when it starts. Beside
+    /// `params` and not inside it, because a refused form is drawn from
+    /// `params` as they are (`corvid_runtime::refused_form::FormInput`).
+    pub(crate) rules: Vec<Option<corvid_ast::Refinement>>,
     pub(crate) whole_input: Option<Type>,
     /// For each declared parameter, in order: whether it is the caller.
     pub(crate) callers: Vec<bool>,
@@ -67,12 +73,8 @@ pub(crate) fn catalog_marking_durable(ir: &corvid_ir::IrFile, durable: &dyn Fn(&
         if callers.iter().any(|caller| *caller) && !action.policy.requires_auth() {
             anyhow::bail!("action `{}` reads its caller but requires no sign-in", action.name);
         }
-        let params: Vec<(String, Type)> = agent
-            .params
-            .iter()
-            .filter(|p| !is_caller(&p.ty))
-            .map(|p| (p.name.clone(), p.ty.clone()))
-            .collect();
+        let inputs = || agent.params.iter().filter(|p| !is_caller(&p.ty));
+        let params: Vec<(String, Type)> = inputs().map(|p| (p.name.clone(), p.ty.clone())).collect();
         catalog.push(Arc::new(ActionEndpoint {
             name: action.name.clone(),
             agent: agent.name.clone(),
@@ -81,6 +83,7 @@ pub(crate) fn catalog_marking_durable(ir: &corvid_ir::IrFile, durable: &dyn Fn(&
             approval: action.approval.clone(),
             assistants: action.assistants.clone(),
             whole_input: whole_input_type(params.iter().map(|(_, ty)| ty)).cloned(),
+            rules: inputs().map(|p| p.refinement.clone()).collect(),
             params,
             callers,
             reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
@@ -213,13 +216,17 @@ fn json_input(
     // answer's own keys describe the first, as before.
     let mut values = Vec::with_capacity(endpoint.params.len());
     let mut refused: Vec<Refused> = Vec::new();
-    for (name, ty) in &endpoint.params {
+    for ((name, ty), rule) in endpoint.params.iter().zip(&endpoint.rules) {
         // Left out is not `null`: the one reader both servers use says so.
         let given = object.get(name);
         // A value left to a calc rule is listed under this parameter, and
         // placed after the refusals of the parameters before it.
         corvid_public_json::note_refused_so_far(refused.len());
-        let decoded = corvid_public_json::passing_over_under(name, || corvid_vm::decode_public_json_parameter_every_refusal(given, ty, types_by_id, UnknownFields::Reject));
+        // The parameter is read holding its own rule, so a value the rule
+        // refuses is refused here, with the entry a record's field gets.
+        let decoded = corvid_public_json::passing_over_under(name, || {
+            corvid_vm::decode_public_json_parameter_every_refusal(given, ty, rule.as_ref(), types_by_id, UnknownFields::Reject)
+        });
         match decoded {
             Ok(value) => values.push(value),
             Err(e) => refused.extend(refusals::parameter_refusals(name, &e)),
@@ -295,11 +302,23 @@ fn text_input(
     // Every parameter is read, so every refused one is reported.
     let mut values = Vec::with_capacity(endpoint.params.len());
     let mut refusals = crate::request_text::Refusals::default();
-    for (name, ty) in &endpoint.params {
-        match urlencoded_value(given, name, ty, types_by_id, source) {
-            Ok(value) => values.push(value),
-            // A parameter has no `shown as`: its label is made from its name.
-            Err(sentence) => refusals.add(crate::request_text::field_refused(given, sent, name, ty, &sentence, None, None)),
+    for ((name, ty), rule) in endpoint.params.iter().zip(&endpoint.rules) {
+        // A parameter has no `shown as`: its label is made from its name.
+        let value = match urlencoded_value(given, name, ty, types_by_id, source) {
+            Ok(value) => value,
+            Err(sentence) => {
+                refusals.add(crate::request_text::field_refused(given, sent, name, ty, &sentence, None, None));
+                continue;
+            }
+        };
+        // The parameter's own `where` rule, by the check and in the words
+        // a record's field read from text is held to.
+        let by_rule = crate::request_text::refused_by_rule(given, sent, name, ty, &value, types_by_id, |as_json| {
+            corvid_public_json::parameter_refinement_violation(ty, rule.as_ref(), as_json)
+        });
+        match by_rule {
+            Some(refused) => refusals.add(refused),
+            None => values.push(value),
         }
     }
     match refusals.into_refusal(sent) {

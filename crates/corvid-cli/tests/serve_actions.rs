@@ -218,6 +218,216 @@ fn an_input_the_types_refuse_is_a_400_naming_the_field() {
     assert_eq!(status, 415, "a record parameter beside others cannot come from one form field: {reply}");
 }
 
+/// Actions whose own parameters carry a rule, and one that takes a record
+/// whose fields carry the same rules under the same names.
+const RULED: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+type Tip:
+    copies: Int where between(1, 9)
+    title: String where len_between(2, 8)
+    tag: String where not_blank
+    amount: Decimal where between(0.50, 20.00)
+
+action tip_record(tip: Tip) -> String requires anyone:
+    return tip.title
+
+action tip(copies: Int where between(1, 9), note: String) -> String requires anyone:
+    return note + " x" + copies.to_string()
+
+action name_it(title: String where len_between(2, 8), tag: String where not_blank) -> String requires anyone:
+    return title + "/" + tag
+
+action charge(amount: Decimal where between(0.50, 20.00), note: String) -> String requires anyone:
+    return note + " " + amount.to_string()
+
+action archive(card: Int where between(1, 9)) -> Int requires anyone:
+    return card
+
+action pick(tags: List<String> where len_between(1, 2), note: String) -> String requires anyone:
+    return tags.join(", ")
+
+action offer(copies: Int where between(1, 9), note: String) -> String requires permission("board.edit"):
+    assistants: allow "Offer copies."
+    return note + " x" + copies.to_string()
+"#;
+
+/// A rule written on an action's own parameter refuses a value that breaks
+/// it as a record's field refuses it: `400`, naming the parameter, with the
+/// entry the field gets (readiness 236). Before, the parameter was read
+/// without its rule and the check where the call starts stopped it, which
+/// the caller was told as `500 handler_failed`.
+#[test]
+fn a_ruled_parameter_refuses_json_with_the_entry_a_records_field_gets() {
+    let app = serve(RULED, |_| {});
+    let call = |action: &str, body: Value| post_json(&app, &format!("/actions/{action}"), &body, &[]);
+
+    // What a record's fields answer for the same values under the same names.
+    let (status, record) = call("tip_record", json!({"copies": 30, "title": "x", "tag": "  ", "amount": "20.01"}));
+    assert_eq!(status, 400, "{record}");
+    let of_record = |path: &str| record["refused"].as_array().unwrap().iter().find(|entry| entry["path"] == path).unwrap_or_else(|| panic!("no `{path}` in {record}")).clone();
+
+    // A value inside the rule runs the action.
+    let (status, reply) = call("tip", json!({"copies": 9, "note": "x"}));
+    assert_eq!((status, &reply), (200, &json!("x x9")), "{reply}");
+
+    let (status, reply) = call("tip", json!({"copies": 30, "note": "x"}));
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(
+        reply,
+        json!({
+            "error": "invalid_input",
+            "detail": "parameter `copies`: expected a number between 1 and 9, found 30",
+            "parameter": "copies",
+            "path": "",
+            "expected": "a number between 1 and 9",
+            "found": "30",
+            "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "must be a number between 1 and 9", "found": "30", "value": 30, "missing": false}],
+        })
+    );
+    assert_eq!(reply["refused"][0], of_record("copies"), "{reply}");
+
+    // Every refused parameter is named at once, each by its own rule.
+    let (status, reply) = call("name_it", json!({"title": "x", "tag": "  "}));
+    assert_eq!((status, reply["error"].as_str(), reply["parameter"].as_str()), (400, Some("invalid_input"), Some("title")), "{reply}");
+    assert_eq!(reply["refused"], json!([of_record("title"), of_record("tag")]), "{reply}");
+    assert_eq!((reply["refused"][0]["rule"].as_str(), reply["refused"][1]["rule"].as_str()), (Some("len_between(2, 8)"), Some("not_blank")), "{reply}");
+    let (status, reply) = call("name_it", json!({"title": "xy", "tag": "a"}));
+    assert_eq!((status, &reply), (200, &json!("xy/a")), "{reply}");
+
+    // A `Decimal` is compared by its digits, each bound as it was written.
+    for inside in ["0.50", "20.00"] {
+        let (status, reply) = call("charge", json!({"amount": inside, "note": "x"}));
+        assert_eq!((status, &reply), (200, &json!(format!("x {inside}"))), "{reply}");
+    }
+    for outside in ["0.49", "20.01"] {
+        let (status, reply) = call("charge", json!({"amount": outside, "note": "x"}));
+        assert_eq!((status, reply["parameter"].as_str(), reply["expected"].as_str()), (400, Some("amount"), Some("a number between 0.50 and 20.00")), "{reply}");
+        assert_eq!(
+            reply["refused"],
+            json!([{"path": "amount", "in": "body", "label": "Amount", "rule": "between(0.50, 20.00)", "message": "must be a number between 0.50 and 20.00", "found": format!("\"{outside}\""), "value": outside, "missing": false}]),
+            "{reply}"
+        );
+    }
+    assert_eq!(call("charge", json!({"amount": "20.01", "note": "x"})).1["refused"][0], of_record("amount"));
+
+    // An action's one parameter of a plain type is read as one of several.
+    let (status, reply) = call("archive", json!({"card": 0}));
+    assert_eq!((status, reply["error"].as_str(), reply["parameter"].as_str()), (400, Some("invalid_input"), Some("card")), "{reply}");
+    assert_eq!(
+        reply["refused"],
+        json!([{"path": "card", "in": "body", "label": "Card", "rule": "between(1, 9)", "message": "must be a number between 1 and 9", "found": "0", "value": 0, "missing": false}]),
+        "{reply}"
+    );
+    let (status, reply) = call("archive", json!({"card": 1}));
+    assert_eq!((status, &reply), (200, &json!(1)), "{reply}");
+
+    // A list is measured, and found by its length.
+    let (status, reply) = call("pick", json!({"tags": ["a", "b", "c"], "note": "x"}));
+    assert_eq!((status, reply["parameter"].as_str()), (400, Some("tags")), "{reply}");
+    let entry = &reply["refused"][0];
+    assert_eq!((entry["path"].as_str(), entry["rule"].as_str(), entry["found"].as_str(), &entry["value"]), (Some("tags"), Some("len_between(1, 2)"), Some("a list of 3 items"), &json!(["a", "b", "c"])), "{reply}");
+
+    // A value not of its type is still refused by its type, and one left
+    // out is still required: the rule is asked only of a value that read.
+    let (status, reply) = call("tip", json!({"copies": "many"}));
+    assert_eq!(status, 400, "{reply}");
+    let rules: Vec<&str> = reply["refused"].as_array().unwrap().iter().filter_map(|entry| entry["rule"].as_str()).collect();
+    assert_eq!(rules, ["Int", "String"], "{reply}");
+}
+
+/// The same parameters sent as a form are refused the same way, in the
+/// words request text is refused in, and a browser's form comes back.
+#[test]
+fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
+    let app = serve(RULED, |_| {});
+    let form = |action: &str, body: &str| post_form(&app, &format!("/actions/{action}"), body);
+
+    let (status, record) = form("tip_record", "copies=30&title=x&tag=++&amount=20.01");
+    assert_eq!(status, 400, "{record}");
+    let of_record = |path: &str| record["refused"].as_array().unwrap().iter().find(|entry| entry["path"] == path).unwrap_or_else(|| panic!("no `{path}` in {record}")).clone();
+
+    let (status, reply) = form("tip", "copies=9&note=x");
+    assert_eq!((status, &reply), (200, &json!("x x9")), "{reply}");
+
+    let (status, reply) = form("tip", "copies=30&note=x");
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(
+        reply,
+        json!({
+            "error": "invalid_form",
+            "detail": "form param `copies`: `30` is not a number between 1 and 9",
+            "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "`30` is not a number between 1 and 9", "found": "30", "value": "30", "missing": false}],
+        })
+    );
+    assert_eq!(reply["refused"][0], of_record("copies"), "{reply}");
+
+    let (status, reply) = form("name_it", "title=x&tag=++");
+    assert_eq!((status, reply["error"].as_str()), (400, Some("invalid_form")), "{reply}");
+    assert_eq!(reply["refused"], json!([of_record("title"), of_record("tag")]), "{reply}");
+    assert_eq!((reply["refused"][0]["rule"].as_str(), reply["refused"][1]["rule"].as_str()), (Some("len_between(2, 8)"), Some("not_blank")), "{reply}");
+
+    for outside in ["0.49", "20.01"] {
+        let (status, reply) = form("charge", &format!("amount={outside}&note=x"));
+        assert_eq!(status, 400, "{reply}");
+        assert_eq!(reply["detail"], format!("form param `amount`: `{outside}` is not a number between 0.50 and 20.00"), "{reply}");
+        assert_eq!(
+            reply["refused"],
+            json!([{"path": "amount", "in": "body", "label": "Amount", "rule": "between(0.50, 20.00)", "message": format!("`{outside}` is not a number between 0.50 and 20.00"), "found": outside, "value": outside, "missing": false}]),
+            "{reply}"
+        );
+    }
+    assert_eq!(form("charge", "amount=20.01&note=x").1["refused"][0], of_record("amount"));
+    let (status, reply) = form("charge", "amount=20.00&note=x");
+    assert_eq!((status, &reply), (200, &json!("x 20.00")), "{reply}");
+
+    let (status, reply) = form("archive", "card=0");
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(
+        reply["refused"],
+        json!([{"path": "card", "in": "body", "label": "Card", "rule": "between(1, 9)", "message": "`0` is not a number between 1 and 9", "found": "0", "value": "0", "missing": false}]),
+        "{reply}"
+    );
+
+    // A list is measured as a whole.
+    let (status, reply) = form("pick", "tags=a&tags=b&tags=c&note=x");
+    assert_eq!(status, 400, "{reply}");
+    let entry = &reply["refused"][0];
+    assert_eq!((entry["path"].as_str(), entry["rule"].as_str(), entry["found"].as_str(), &entry["value"]), (Some("tags"), Some("len_between(1, 2)"), Some("a list of 3 items"), &json!(["a", "b", "c"])), "{reply}");
+
+    // A browser is brought its form back, holding what was typed, with
+    // the sentence and none of a program's words.
+    let browser = vec![("Accept".to_string(), "text/html".to_string()), ("Referer".to_string(), "http://localhost/board".to_string())];
+    let page = raw_request(app.port, "/actions/tip", "copies=30&note=x", &browser);
+    assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+    assert!(page.contains("name=\"copies\" value=\"30\""), "{page}");
+    assert!(page.contains("is not a number between 1 and 9"), "{page}");
+    assert!(!page.contains("handler_failed") && !page.contains("between(1, 9)"), "{page}");
+}
+
+/// An assistant's call is refused with the same entry, as a tool error it
+/// can correct, and the action does not run.
+#[test]
+fn a_ruled_parameter_refuses_an_assistants_call_with_the_entry() {
+    let mut editor = Vec::new();
+    let app = serve(RULED, |data| editor = seed_actor(data, "editor-1", Some("editor")));
+    let call = |arguments: Value| mcp(&app, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "offer", "arguments": arguments}}), &editor);
+
+    let (_, done) = call(json!({"copies": 9, "note": "x"}));
+    assert_eq!(done["result"]["structuredContent"], json!({"status": "done", "result": "x x9"}), "{done}");
+
+    let (status, refused) = call(json!({"copies": 30, "note": "x"}));
+    assert_eq!((status, &refused["result"]["isError"]), (200, &json!(true)), "{refused}");
+    let said = refused["result"].to_string();
+    assert!(said.contains("invalid_input") && said.contains("a number between 1 and 9") && said.contains("between(1, 9)"), "{refused}");
+    assert!(!said.contains("handler_failed"), "{refused}");
+}
+
 #[test]
 fn a_form_posts_one_field_per_parameter() {
     let app = serve(BOARD, |_| {});

@@ -326,6 +326,7 @@ pub(crate) unsafe fn native_value_from_json_every_refusal(
 /// As for [`native_value_from_json_every_refusal`].
 pub(crate) unsafe fn native_parameter_from_json_every_refusal(
     given: Option<&J>,
+    rule: Option<&corvid_ast::Refinement>,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -333,7 +334,18 @@ pub(crate) unsafe fn native_parameter_from_json_every_refusal(
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
-    corvid_public_json::decode_parameter_every_refusal(given, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+    corvid_public_json::decode_parameter_every_refusal(given, &plan.root, rule, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+}
+
+/// The refusal of `raw`, a parameter's value already read from text as the
+/// plan's type, by `rule`, the rule written on the parameter: the one
+/// check `corvid serve` holds such a value to.
+///
+/// # Safety
+/// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn parameter_rule_violation(rule: Option<&corvid_ast::Refinement>, plan: *const u8, plan_len: i64, raw: &J) -> Option<JsonDecodeError> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    corvid_public_json::parameter_refinement_violation(&plan.root, rule, raw)
 }
 
 /// The declared fields of the record the plan reads, with their rules, and

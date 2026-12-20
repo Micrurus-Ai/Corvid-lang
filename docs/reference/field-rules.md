@@ -137,6 +137,21 @@ field's `shown as`, or the label made from its name. A form a person
 posted comes back with each of those messages beside its field. The
 [backend guide](../guides/backend.md) shows the whole answer.
 
+A rule on an action's own parameter is answered the same way. With
+`action tip(copies: Int where between(1, 9), note: String)`, a call
+that sends `{"copies": 30, "note": "x"}` is answered `400`, the action
+does not run, and the entry is the one a record's field of that name
+and rule gets:
+
+```json
+{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)",
+ "message": "must be a number between 1 and 9", "found": "30", "value": 30, "missing": false}
+```
+
+The same holds for a form, for `corvid act` and for an assistant's
+call, which is told the entry as a tool error it can correct. A
+parameter has no `shown as`, so its label is made from its name.
+
 A published schema (OpenAPI, and the input schema an assistant reads)
 carries an `Int`'s range as `minimum` and `maximum`. A `Decimal` travels
 as a string, which those two do not apply to, so its range is published
@@ -145,13 +160,6 @@ as each bound's exact text, under `x-corvid-minimum` and
 between 0.01 and 100000"). The server checks the range.
 
 ## What is not built yet
-
-- A rule written on an action's own parameter
-  (`action tip(amount: Int where between(1, 20))`) stops a request that
-  breaks it before the action runs, but `corvid serve` answers that
-  request `500` today, and not `400` with the `refused` list. A rule on
-  a field of the record an action takes is answered `400`, as described
-  above, so put the rule there for now.
 
 - A native build (`corvid build`) checks `between` (on an `Int` and a
   `Decimal`), `len_between` and `not_blank`, with the same sentence as `corvid run`. It runs a calc
