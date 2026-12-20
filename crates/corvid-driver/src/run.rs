@@ -196,6 +196,13 @@ pub fn run_with_target(
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
         scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode.to_string());
     }
+    // A built-in rule native code does not check yet is held by the
+    // interpreter; native code refuses to build it.
+    if scan.is_ok() {
+        if let Some(reason) = crate::rules_awaiting_native::rule_awaiting_native(&ir) {
+            scan = Err(reason);
+        }
+    }
 
     match target {
         RunTarget::Native => match &scan {
