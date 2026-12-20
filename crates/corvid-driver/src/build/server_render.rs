@@ -493,31 +493,70 @@ fn remove_kept_nothing() {{
     }}
 }}
 
+/// The stop signals of a server that keeps nothing past its run, listened
+/// for from before it says it is listening. Listened for later, a stop sent
+/// as soon as the server is ready would meet the default action, which
+/// ends the process without removing its directory.
+#[cfg(unix)]
+struct StopSignals {{
+    interrupt: Option<tokio::signal::unix::Signal>,
+    terminate: Option<tokio::signal::unix::Signal>,
+}}
+#[cfg(not(unix))]
+struct StopSignals;
+
+/// The stop signals to listen for, or `None` for a server with no
+/// directory of its own, which stops as it always has.
+fn stop_signals() -> Option<StopSignals> {{
+    KEPT_NOTHING.get()?;
+    #[cfg(unix)]
+    {{
+        use tokio::signal::unix::{{signal, SignalKind}};
+        Some(StopSignals {{ interrupt: signal(SignalKind::interrupt()).ok(), terminate: signal(SignalKind::terminate()).ok() }})
+    }}
+    #[cfg(not(unix))]
+    {{
+        Some(StopSignals)
+    }}
+}}
+
+/// One stop signal, or never when it could not be listened for.
+#[cfg(unix)]
+async fn received(signal: &mut Option<tokio::signal::unix::Signal>) {{
+    match signal {{
+        Some(signal) => {{
+            signal.recv().await;
+        }}
+        None => std::future::pending::<()>().await,
+    }}
+}}
+
 /// Resolves when the operator stops a server that keeps nothing past its
 /// run (Ctrl-C, or SIGTERM where there is one), so it stops gracefully and
 /// removes its directory. A server with no such directory stops as it
 /// always has, and this never resolves.
-async fn stop_asked() {{
-    if KEPT_NOTHING.get().is_none() {{
-        std::future::pending::<()>().await;
-    }}
+async fn stop_asked(signals: Option<StopSignals>) {{
+    let Some(signals) = signals else {{
+        return std::future::pending::<()>().await;
+    }};
     #[cfg(unix)]
     {{
-        use tokio::signal::unix::{{signal, SignalKind}};
-        match signal(SignalKind::terminate()) {{
-            Ok(mut terminate) => {{
-                tokio::select! {{
-                    _ = tokio::signal::ctrl_c() => {{}}
-                    _ = terminate.recv() => {{}}
-                }}
+        let StopSignals {{ mut interrupt, mut terminate }} = signals;
+        if interrupt.is_none() {{
+            tokio::select! {{
+                _ = tokio::signal::ctrl_c() => {{}}
+                _ = received(&mut terminate) => {{}}
             }}
-            Err(_) => {{
-                let _ = tokio::signal::ctrl_c().await;
+        }} else {{
+            tokio::select! {{
+                _ = received(&mut interrupt) => {{}}
+                _ = received(&mut terminate) => {{}}
             }}
         }}
     }}
     #[cfg(not(unix))]
     {{
+        let StopSignals = signals;
         let _ = tokio::signal::ctrl_c().await;
     }}
     // Requests in flight are finished; one still open after ten seconds,
@@ -585,13 +624,16 @@ async fn serve() -> std::io::Result<()> {{
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .with_state(state);
+    // Listened for before the server says it is listening, so a stop sent
+    // the moment it is ready is heard.
+    let stop_signals = stop_signals();
     println!("listening: http://{{addr}}");
     print_start_lines();
     axum::serve(listener, app)
         .with_graceful_shutdown(async {{
             tokio::select! {{
                 _ = shutdown_rx => {{}}
-                _ = stop_asked() => {{}}
+                _ = stop_asked(stop_signals) => {{}}
             }}{live_shutdown}
         }})
         .await
