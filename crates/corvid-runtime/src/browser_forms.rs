@@ -14,6 +14,7 @@ use crate::browser_answers::{REFUSED_FIELD_ID, REFUSED_SENTENCE_ID};
 use crate::readable_label::readable_label;
 use corvid_ir::IrType;
 use corvid_public_json::request_text::json_request_text;
+use corvid_public_json::text_scalar::DECIMAL_PATTERN;
 use corvid_resolve::DefId;
 use corvid_types::Type;
 use serde_json::{json, Value as J};
@@ -448,7 +449,7 @@ fn control(
         // Exact text. A `Decimal` is not a `type="number"` control, which
         // may rewrite what was typed; the pattern only saves a round trip,
         // and the server reads the text with the `Decimal` parser.
-        Kind::Decimal => write!(html, "<input required {DECIMAL_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Decimal => write!(html, "<input required inputmode=\"decimal\" pattern=\"{DECIMAL_PATTERN}\"{marks} name=\"{name}\"{value}>").unwrap(),
         // An `Instant` is written with its offset, so the form never
         // guesses a time zone for the person.
         Kind::Instant => write!(html, "<input required {INSTANT_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
@@ -459,10 +460,6 @@ fn control(
     }
     Ok(())
 }
-
-/// A `Decimal` control: a numeric keypad on a phone, and digits with an
-/// optional point.
-const DECIMAL_CONTROL: &str = r#"inputmode="decimal" pattern="-?[0-9]+(\.[0-9]+)?""#;
 
 /// An `Instant` control: text, showing the form the time is written in.
 const INSTANT_CONTROL: &str = "placeholder=\"2026-01-31T09:30:00Z\"";

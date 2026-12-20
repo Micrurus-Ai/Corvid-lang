@@ -121,6 +121,14 @@ pub fn needs_a_string(ty: &Type, found: &J) -> String {
 pub const DURATION_PATTERN: &str =
     "^[+-]?PT([0-9]+H([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+M([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+(\\.[0-9]{1,9})?S)$";
 
+/// The shape of the text `corvid_decimal::Decimal::parse` reads: an
+/// optional sign, digits, and optionally a point and digits. Not anchored:
+/// a JSON Schema anchors it itself, and an HTML `pattern` is the whole of
+/// what is typed already. The one copy, for the schema a client reads and
+/// the field a form draws, so neither refuses what the server takes. It
+/// says nothing of how many digits a `Decimal` holds; the parser does.
+pub const DECIMAL_PATTERN: &str = "[+-]?[0-9]+(\\.[0-9]+)?";
+
 /// The JSON Schema for a text-scalar type by name, as OpenAPI and
 /// prompt schemas publish it. `None` for any other name.
 pub fn json_schema_by_name(name: &str) -> Option<J> {
@@ -128,7 +136,7 @@ pub fn json_schema_by_name(name: &str) -> Option<J> {
         "Decimal" => json!({
             "type": "string",
             "format": "decimal",
-            "pattern": "^[+-]?[0-9]+(\\.[0-9]+)?$",
+            "pattern": format!("^{DECIMAL_PATTERN}$"),
             "description": "an exact decimal number written as a string, such as \"19.99\"",
         }),
         "Duration" => json!({
@@ -207,6 +215,31 @@ mod tests {
     fn other_types_are_not_text_scalars() {
         assert_eq!(name(&Type::Float), None);
         assert_eq!(json_schema_by_name("Float"), None);
+    }
+}
+
+#[cfg(test)]
+mod decimal_pattern_tests {
+    use super::DECIMAL_PATTERN;
+
+    /// The pattern and the parser agree on the shape: what one takes the
+    /// other takes, a leading `+` among them. A number with too many
+    /// digits has the shape and is refused by the parser alone.
+    #[test]
+    fn the_decimal_pattern_is_the_parsers_shape() {
+        let pattern = regex::Regex::new(&format!("^{DECIMAL_PATTERN}$")).unwrap();
+        for text in ["12.50", "+12.50", "-12.50", "0", "007", "1.0", "-0.5", "", ".5", "5.", "1e3", "1,000", "1_000", " 1", "1 ", "--1", "+-1", "1.2.3", "abc", "+"] {
+            let parsed = corvid_decimal::Decimal::parse(text).is_ok();
+            assert_eq!(pattern.is_match(text), parsed, "`{text}`: the parser says {parsed}");
+        }
+    }
+
+    /// The schema a client reads carries the same pattern, anchored.
+    #[test]
+    fn the_schema_publishes_the_one_pattern() {
+        let schema = super::json_schema_by_name("Decimal").unwrap();
+        assert_eq!(schema["pattern"], format!("^{DECIMAL_PATTERN}$"));
+        assert_eq!(schema["pattern"], "^[+-]?[0-9]+(\\.[0-9]+)?$", "the published text does not change");
     }
 }
 
