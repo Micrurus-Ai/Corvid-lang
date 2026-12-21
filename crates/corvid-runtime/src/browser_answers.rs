@@ -403,6 +403,17 @@ pub fn approval_page(view: &serde_json::Value, may_decide: bool) -> String {
         "expired" => ("No longer waiting".to_string(), format!("Nobody decided {asked} in time, so it did not run. Send it again if it is still needed.")),
         other => (readable_label_of_status(other), format!("{asked}: {other}.")),
     };
+    // A request with several approvals says which steps before the last
+    // were approved, then where the last stands.
+    if let Some(steps) = view.get("steps").and_then(serde_json::Value::as_array).filter(|steps| steps.len() > 1) {
+        let approved: String = steps[..steps.len() - 1]
+            .iter()
+            .filter(|step| step.get("status").and_then(serde_json::Value::as_str) == Some("approved"))
+            .filter_map(|step| step.get("action").and_then(serde_json::Value::as_str))
+            .map(|action| format!("{} was approved. ", crate::readable_label::readable_label(action)))
+            .collect();
+        detail = format!("{approved}{detail}");
+    }
     // What it returned, when the server kept it for this reader. A page a
     // route answered is not shown here: it is the program's markup.
     if text("result_kind") != "page" && !text("result").is_empty() {
@@ -781,6 +792,14 @@ mod tests {
         assert!(unknown.contains("may have run") && !unknown.contains("did not run"), "{unknown}");
         let expired = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "expired" }));
         assert!(expired.contains("<h1>No longer waiting</h1>") && expired.contains("Send it again"), "{expired}");
+        // A request with two approvals says which step was approved, then
+        // where the last stands.
+        let steps = serde_json::json!([{ "action": "CheckAccount", "status": "approved" }, { "action": "SendMoney", "status": "pending" }]);
+        let second = page(serde_json::json!({ "action": "SendMoney", "status": "pending", "steps": steps }));
+        assert!(second.contains("<h1>Waiting for approval</h1>") && second.contains("Check account was approved. Send money is waiting for someone to approve it."), "{second}");
+        let steps = serde_json::json!([{ "action": "CheckAccount", "status": "approved" }, { "action": "SendMoney", "status": "denied" }]);
+        let refused = page(serde_json::json!({ "action": "SendMoney", "status": "denied", "ran": "no", "steps": steps }));
+        assert!(refused.contains("<h1>Not approved</h1>") && refused.contains("Check account was approved. Send money was not approved, so it did not run."), "{refused}");
         // A page a route answered is the program's markup: not put here.
         let a_page = page(serde_json::json!({ "action": "Publish", "status": "approved", "result_kind": "page", "result": "<script>x</script>" }));
         assert!(!a_page.contains("<script>x") && !a_page.contains("It returned"), "{a_page}");

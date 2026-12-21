@@ -14,16 +14,15 @@
 //! the migrations inside a transaction, and rolls the transaction back,
 //! so the scratch database ends as it began.
 
-use crate::migrate_cmd::{migration_version, scan_migration_files, MigrationFile};
+use crate::migrate_cmd::{migration_version, scan_migration_files};
 use crate::migrate_postgres;
 use crate::migrate_target::{each_history, program_databases};
 use anyhow::{bail, Context, Result};
 use corvid_runtime::tables::{
-    create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, plan_table_change, StoredColumn, TableEngine,
-    TableSchema, EMBEDDING_RECORD_TABLE,
+    compare, plan_index_changes, plan_table_change, Differences, MigrationHistory, SqliteHistory, StoredColumn, TableEngine,
+    TableSchema,
 };
 use std::collections::HashMap;
-use rusqlite::Connection;
 use std::path::Path;
 
 /// The source as the migration file names it: its place under the
@@ -65,21 +64,14 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
     })
 }
 
-/// Serve has no Postgres scratch database. Never use a live connection
-/// for the planner's replay, even in a mixed-engine program.
-pub(crate) fn startup_refusal(text: &str, source: &Path) -> Result<Option<String>> {
-    let schemas = program_schemas(text, source)?;
-    let mut problems = Vec::new();
-    let databases = program_databases(text, source)?;
-    each_history(Path::new("migrations"), &databases, &schemas, |dir, db, tables| {
-        if db.engine == TableEngine::Sqlite && !tables.is_empty() {
-            if let Some(reason) = unplanned_sqlite(&scan_migration_files(dir)?, tables)? {
-                problems.push(reason);
-            }
-        }
-        Ok(0)
-    })?;
-    Ok((!problems.is_empty()).then(|| problems.join("\n")))
+/// The refusal `command` starts with when the program declares a SQLite
+/// change no migration holds. Serve has no Postgres scratch database, so a
+/// Postgres database is not asked. A built server asks the same question
+/// with the same words ([`corvid_runtime::tables::DeclaredSchemas`]).
+pub(crate) fn startup_refusal(command: &str, text: &str, source: &Path) -> Result<Option<String>> {
+    let declared = corvid_driver::declared_schemas(text, source)
+        .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, source, text)))?;
+    declared.start_refusal(command, Path::new("migrations"))
 }
 
 /// Plan one database's tables into `dir`, its migration history.
@@ -90,7 +82,7 @@ fn plan_database(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>
             if scratch.is_some() {
                 bail!("`--scratch` names a Postgres scratch database, but `{}` keeps its tables on SQLite", source.display());
             }
-            plan(source, dir, dry_run, schemas, &mut sqlite_history()?)
+            plan(source, dir, dry_run, schemas, &mut SqliteHistory::new()?)
         }
         TableEngine::Postgres { .. } => {
             let Some(variable) = scratch else {
@@ -116,93 +108,38 @@ fn plan_database(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>
             }
             // The transaction is never committed: dropping it rolls back
             // everything the planner applied.
-            plan(source, dir, dry_run, schemas, &mut History::Postgres(&mut tx))
+            plan(source, dir, dry_run, schemas, &mut PostgresHistory(&mut tx))
         }
     }
 }
 
-/// Where the migrations are applied while planning.
-/// A table's only key column, declared exactly `INTEGER`, is SQLite's
-/// rowid and can never hold NULL, though `pragma_table_info` reports it
-/// without `NOT NULL` when a hand-written migration leaves that out. A key
-/// of several columns, or one declared `INT` or `BIGINT`, is not the rowid
-/// and can hold NULL, so it is left as stored.
-fn mark_sqlite_rowid_key_not_null(columns: &mut [StoredColumn]) {
-    if let [key] = columns.iter_mut().filter(|column| column.primary_key).collect::<Vec<_>>().as_mut_slice() {
-        if key.sql_type.eq_ignore_ascii_case("INTEGER") {
-            key.not_null = true;
-        }
-    }
-}
+/// A Postgres history: a scratch database inside a transaction the
+/// planner never commits. SQLite's is the runtime's
+/// ([`corvid_runtime::tables::SqliteHistory`]).
+struct PostgresHistory<'a, 'c>(&'a mut postgres::Transaction<'c>);
 
-enum History<'a, 'c> {
-    Sqlite(Connection),
-    Postgres(&'a mut postgres::Transaction<'c>),
-}
-
-impl History<'_, '_> {
+impl MigrationHistory for PostgresHistory<'_, '_> {
     fn run(&mut self, sql: &str) -> Result<()> {
-        match self {
-            History::Sqlite(connection) => connection.execute_batch(sql).map_err(Into::into),
-            History::Postgres(tx) => migrate_postgres::run_migration_sql(tx, sql),
-        }
+        migrate_postgres::run_migration_sql(self.0, sql)
     }
 
-    /// A table's columns as the migrations left them; empty if no
-    /// migration creates it.
     fn stored_columns(&mut self, table: &str) -> Result<Vec<StoredColumn>> {
-        match self {
-            History::Sqlite(connection) => {
-                let mut statement = connection.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")?;
-                let columns = statement.query_map([table], |row| {
-                    Ok(StoredColumn {
-                        name: row.get(0)?,
-                        sql_type: row.get(1)?,
-                        not_null: row.get::<_, i64>(2)? != 0,
-                        primary_key: row.get::<_, i64>(3)? != 0,
-                    })
-                })?;
-                let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
-                mark_sqlite_rowid_key_not_null(&mut columns);
-                Ok(columns)
-            }
-            History::Postgres(tx) => migrate_postgres::stored_columns(tx, table),
-        }
+        migrate_postgres::stored_columns(self.0, table)
     }
 
-    /// Each `(column, model identity)` the history records for `table`
-    /// (embedding models MI-1); empty when it records none.
     fn recorded_models(&mut self, table: &str) -> Result<Vec<(String, String)>> {
-        match self {
-            History::Sqlite(connection) => {
-                let exists: i64 = connection.query_row(
-                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                    [EMBEDDING_RECORD_TABLE],
-                    |row| row.get(0),
-                )?;
-                if exists == 0 {
-                    return Ok(Vec::new());
-                }
-                let mut statement = connection.prepare(&format!(
-                    "SELECT \"column_name\", \"model_identity\" FROM \"{EMBEDDING_RECORD_TABLE}\" WHERE \"table_name\" = ?1"
-                ))?;
-                let rows = statement.query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?;
-                Ok(rows.collect::<rusqlite::Result<_>>()?)
-            }
-            History::Postgres(tx) => migrate_postgres::recorded_models(tx, table),
-        }
+        migrate_postgres::recorded_models(self.0, table)
     }
 
     /// The model each of `schema`'s embedding columns, under its name or
     /// the name it is renamed from, records in its PostgreSQL comment, as
-    /// histories written before the record table did. SQLite has none.
+    /// histories written before the record table did.
     fn legacy_comments(&mut self, schema: &TableSchema) -> Result<HashMap<String, String>> {
-        let History::Postgres(tx) = self else { return Ok(HashMap::new()) };
         let mut comments = HashMap::new();
         for (column, _) in &schema.embedding_models {
             let old = schema.renamed.iter().filter(|(field, _)| field == column).map(|(_, old)| old);
             for name in std::iter::once(column).chain(old) {
-                if let Some(identity) = migrate_postgres::comment_identity(tx, &schema.name, name)? {
+                if let Some(identity) = migrate_postgres::comment_identity(self.0, &schema.name, name)? {
                     comments.insert(name.clone(), identity);
                 }
             }
@@ -210,166 +147,12 @@ impl History<'_, '_> {
         Ok(comments)
     }
 
-    /// The statements bringing `schema`'s embedding records to its
-    /// declarations, or why they cannot.
-    fn plan_records(&mut self, schema: &TableSchema) -> Result<std::result::Result<Vec<String>, Vec<String>>> {
-        let recorded = self.recorded_models(&schema.name)?;
-        let comments = self.legacy_comments(schema)?;
-        Ok(plan_embedding_records(schema, &recorded, &|column| comments.get(column).cloned()))
-    }
-
-    /// The names of a table's indexes as the migrations left them, not
-    /// counting the one SQLite makes for a key.
     fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
-        match self {
-            History::Sqlite(connection) => {
-                let mut statement = connection.prepare(
-                    "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
-                )?;
-                let names = statement.query_map([table], |row| row.get(0))?;
-                Ok(names.collect::<rusqlite::Result<_>>()?)
-            }
-            History::Postgres(tx) => migrate_postgres::stored_indexes(tx, table),
-        }
+        migrate_postgres::stored_indexes(self.0, table)
     }
 }
 
-fn sqlite_history() -> Result<History<'static, 'static>> {
-    let connection = Connection::open_in_memory().context("open an in-memory database")?;
-    corvid_runtime::tables::register_sqlite_collations(&connection).context("prepare the in-memory database")?;
-    Ok(History::Sqlite(connection))
-}
-
-/// The explanations are for every caller. Only plan may write the SQL.
-#[derive(Default)]
-struct Differences<'a> {
-    created: Vec<&'a TableSchema>,
-    changed: Vec<(&'a TableSchema, corvid_runtime::tables::TableChange)>,
-    refusals: Vec<String>,
-    recorded_tables: Vec<&'a TableSchema>,
-    indexed: Vec<&'a TableSchema>,
-    index_changes: Vec<String>,
-    sql: String,
-    index_sql: String,
-}
-
-/// Replay only on a fresh scratch history. Rebuilding a table can drop
-/// indexes, so check indexes after rehearsing the table changes.
-fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], history: &mut History<'_, '_>) -> Result<Differences<'a>> {
-    for migration in migrations {
-        let sql = std::fs::read_to_string(&migration.path)
-            .with_context(|| format!("cannot read migration `{}`", migration.path.display()))?;
-        history
-            .run(&sql)
-            .with_context(|| format!("migration `{}` does not apply in order to an empty database", migration.name))?;
-    }
-
-    let mut differences = Differences::default();
-    let Differences { created, changed, refusals, recorded_tables, indexed, index_changes, sql, index_sql } = &mut differences;
-    for schema in schemas {
-        let stored = history.stored_columns(&schema.name)?;
-        if stored.is_empty() {
-            created.push(schema);
-            continue;
-        }
-        match plan_table_change(schema, &stored) {
-            Ok(None) => {}
-            Ok(Some(change)) => changed.push((schema, change)),
-            Err(reasons) => refusals.extend(reasons),
-        }
-    }
-    // Each embedding column's model, read from the history as it stands:
-    // a column made for another model than it now declares is refused
-    // before any migration is written (embedding models MI-1).
-    let mut records = String::new();
-    for schema in schemas {
-        match history.plan_records(schema)? {
-            Ok(statements) if statements.is_empty() => {}
-            Ok(statements) => {
-                for statement in statements {
-                    records.push_str(&statement);
-                    records.push('\n');
-                }
-                recorded_tables.push(schema);
-            }
-            Err(reasons) => refusals.extend(reasons),
-        }
-    }
-    for table in created.iter() {
-        sql.push_str(&format!("-- Create `{}`.\n", table.name));
-        sql.push_str(&create_table_sql_on(table, table.engine));
-        sql.push('\n');
-    }
-    for (table, change) in changed.iter() {
-        for line in &change.summary {
-            sql.push_str(&format!("-- `{}`: {line}.\n", table.name));
-        }
-        for statement in &change.statements {
-            sql.push_str(statement);
-            sql.push('\n');
-        }
-        sql.push('\n');
-    }
-    if !records.is_empty() {
-        sql.push_str("-- Record the model each embedding column is made for.\n");
-        sql.push_str(&create_record_table_sql());
-        sql.push('\n');
-        sql.push_str(&records);
-        sql.push('\n');
-    }
-    // Indexes are planned against the tables as these changes leave them:
-    // a rebuilt SQLite table has lost its indexes, a renamed column keeps
-    // its index under the old name.
-    // With a refusal there is no safe migration to rehearse. Still
-    // report indexes missing from the existing history.
-    if refusals.is_empty() {
-        history.run(sql).context("the planned migration does not run on the migrated schema")?;
-    }
-    for schema in schemas {
-        let stored = history.stored_indexes(&schema.name)?;
-        let statements = plan_index_changes(schema, &stored);
-        if statements.is_empty() {
-            continue;
-        }
-        for (comment, statement) in statements {
-            index_changes.push(comment.clone());
-            index_sql.push_str(&format!("-- {comment}.\n{statement}\n"));
-        }
-        index_sql.push('\n');
-        indexed.push(schema);
-    }
-    Ok(differences)
-}
-
-/// A program check never writes a migration or replays SQL on the live database.
-pub(crate) fn unplanned_sqlite(migrations: &[MigrationFile], schemas: &[TableSchema]) -> Result<Option<String>> {
-    let Some(first) = schemas.first() else { return Ok(None) };
-    let diff = compare(migrations, schemas, &mut sqlite_history()?)?;
-    let fix = if diff.refusals.is_empty() {
-        "run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"
-    } else {
-        "change the declarations as directed, then run `corvid migrate plan`"
-    };
-    let mut reasons = diff.refusals;
-    for table in diff.created {
-        reasons.push(format!("create table `{}`", table.name));
-    }
-    for (table, change) in diff.changed {
-        for line in change.summary {
-            reasons.push(format!("table `{}`: {line}", table.name));
-        }
-    }
-    for table in diff.recorded_tables {
-        reasons.push(format!("record the embedding models for table `{}`", table.name));
-    }
-    reasons.extend(diff.index_changes);
-    Ok((!reasons.is_empty()).then(|| format!(
-        "the program declares changes no migration holds yet: database `{}`: {}; {fix}",
-        first.database, reasons.join("; ")
-    )))
-}
-
-fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], history: &mut History<'_, '_>) -> Result<u8> {
+fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], history: &mut dyn MigrationHistory) -> Result<u8> {
     let migrations = scan_migration_files(dir)?;
     let Differences { created, changed, refusals, recorded_tables, indexed, sql, index_sql, .. } = compare(&migrations, schemas, history)?;
     if !refusals.is_empty() {
@@ -447,7 +230,7 @@ mod tests {
     use corvid_runtime::tables::{create_table_sql, TableSchema};
 
     fn stored_after(sql: &str) -> Vec<StoredColumn> {
-        let mut history = History::Sqlite(Connection::open_in_memory().unwrap());
+        let mut history = SqliteHistory::new().unwrap();
         history.run(sql).unwrap();
         history.stored_columns("t").unwrap()
     }
@@ -473,16 +256,17 @@ mod tests {
     }
 
     fn schema() -> TableSchema {
+        use corvid_runtime::tables::TableColumn;
         use corvid_types::Type;
         TableSchema {
             name: "Shelf".into(),
             keys: vec!["shelf".into()],
             columns: vec![
-                ("shelf".into(), Type::Int),
-                ("title".into(), Type::String),
-                ("note".into(), Type::Option(Box::new(Type::String))),
-                ("tags".into(), Type::List(Box::new(Type::String))),
-                ("revision".into(), Type::Int),
+                TableColumn::of("shelf", &Type::Int),
+                TableColumn::of("title", &Type::String),
+                TableColumn::of("note", &Type::Option(Box::new(Type::String))),
+                TableColumn::of("tags", &Type::List(Box::new(Type::String))),
+                TableColumn::of("revision", &Type::Int),
             ],
             renamed: Vec::new(),
             retired: Vec::new(),
@@ -502,7 +286,7 @@ mod tests {
             sql,
             "CREATE TABLE \"Shelf\" (\n    \"shelf\" INTEGER PRIMARY KEY NOT NULL,\n    \"title\" TEXT NOT NULL,\n    \"note\" TEXT,\n    \"tags\" JSON TEXT NOT NULL,\n    \"revision\" INTEGER NOT NULL\n);\n"
         );
-        let mut history = History::Sqlite(Connection::open_in_memory().unwrap());
+        let mut history = SqliteHistory::new().unwrap();
         history.run(&sql).expect("the statement runs");
         let stored = history.stored_columns("Shelf").unwrap();
         assert_eq!(stored.len(), 5);

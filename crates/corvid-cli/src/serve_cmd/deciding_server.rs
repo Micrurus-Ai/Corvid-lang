@@ -49,6 +49,10 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
         self.0.held_requests.set_error(id, detail);
     }
 
+    fn hold_for_next(&self, id: &str, next_id: &str) -> Result<(), String> {
+        self.0.held_requests.carry(id, next_id)
+    }
+
     fn last_held_error(&self, id: &str) -> Option<String> {
         self.0.held_requests.last_error(id)
     }
@@ -71,7 +75,7 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
         // tokens, tools and policies are all the ones serve started with. A
         // fresh runtime here dropped the connector mode and the model wiring,
         // so an approved request that reached a connector or a model failed.
-        let bypass_runtime = self.0.runtime.with_approver(approver);
+        let bypass_runtime = self.0.runtime.with_approver(approver.clone());
         let reply = reply_encoding(self.0, &held.agent);
         match run_ir_answering_page(&self.0.ir, Some(&held.agent), held.args, &bypass_runtime).await {
             Ok((value, page_status)) => Ran::Answered {
@@ -79,6 +83,9 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
                 encoded: reply.encode(&value, &reply.ty),
                 page_status,
             },
+            // The run stopped at the request's next `approve`, which waits
+            // for a reviewer: not a failure, and the decision says so.
+            Err(_) if approver.next_step().is_some() => Ran::Failed { detail: String::new() },
             // The answer and the `last_handler_error` a reviewer reads carry
             // the public sentence, never the error's own text, which may
             // hold a URL or a path; the log has it all.
@@ -96,6 +103,10 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
 
     fn reviewed(&self, id: &str, reviewer: &str, approved: bool) {
         activity_log::reviewed(self.0, id, reviewer, approved);
+    }
+
+    fn waits_for_next_step(&self, id: &str, next_id: &str) {
+        activity_log::waits_for_next_step(self.0, id, next_id);
     }
 
     fn ran_after_approval(&self, id: &str, handler: &str, ran: &corvid_runtime::approval_decisions::Ran) {

@@ -79,10 +79,10 @@ async fn interpreted(migrated: bool, jobs: &[(&str, &str, Value, &str)]) -> Vec<
 async fn built(migrated: bool, jobs: &[(&str, &str, Value, &str)]) -> Vec<(JobOutcome, String)> {
     let database = TestDatabase::sqlite();
     let source = program(&database.settings());
-    if migrated {
-        database.create_tables(&source).await;
-    }
     let dir = tempfile::tempdir().expect("tempdir");
+    if migrated {
+        database.migrate_tables_in(&source, dir.path()).await;
+    }
     let path = dir.path().join("board.cor");
     std::fs::write(&path, &source).unwrap();
     corvid_test_paths::linked_test_tools_staticlib();
@@ -102,7 +102,9 @@ async fn built(migrated: bool, jobs: &[(&str, &str, Value, &str)]) -> Vec<(JobOu
 
 fn run_natively(runner: &PathBuf, dir: &Path, queue: &Path, job: &QueueJob) -> (JobOutcome, String) {
     let record = dir.join(format!("{}.json", job.id));
+    // Started where its migrations are, as a worker starts it.
     let output = Command::new(runner)
+        .current_dir(dir)
         .env("CORVID_JOB_QUEUE", queue)
         .env("CORVID_JOB_ID", &job.id)
         .env("CORVID_JOB_OUTCOME", &record)
@@ -165,6 +167,7 @@ async fn a_runner_started_directly_refuses_until_its_tables_are_migrated() {
     let job = queue.enqueue("remember", json!(["milk"]), 0, 0.0, None, None).expect("enqueue");
     let record = dir.path().join("outcome.json");
     let output = Command::new(&runner)
+        .current_dir(dir.path())
         .env("CORVID_JOB_QUEUE", &queue_path)
         .env("CORVID_JOB_ID", &job.id)
         .env("CORVID_JOB_OUTCOME", &record)
@@ -178,7 +181,7 @@ async fn a_runner_started_directly_refuses_until_its_tables_are_migrated() {
     let untouched = queue.get(&job.id).expect("read the job").expect("the job is still there");
     assert_eq!((untouched.status, untouched.attempts), (job.status.clone(), job.attempts), "the job is left as it was");
 
-    database.create_tables(&source).await;
+    database.migrate_tables_in(&source, dir.path()).await;
     let (outcome, printed) = run_natively(&runner, dir.path(), &queue_path, &job);
     assert_eq!(kind(&outcome), "success", "{outcome:?}");
     assert_eq!(printed, "\"note 1 milk\"");

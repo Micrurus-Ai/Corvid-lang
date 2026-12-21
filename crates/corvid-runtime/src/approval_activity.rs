@@ -24,6 +24,15 @@ pub fn reviewed(store: &ActivityStore, approval_id: &str, reviewer: &str, approv
     Ok(())
 }
 
+/// Record that the call approval `approval_id` held now waits for its
+/// request's next step, approval `next_id`: the record's approval is that
+/// step, pending, and the run it releases sets the execution. A call with
+/// no record is left alone.
+pub fn waits_for_next_step(store: &ActivityStore, approval_id: &str, next_id: &str) -> Result<(), RuntimeError> {
+    let Some(id) = store.by_approval(approval_id)? else { return Ok(()) };
+    store.set_approval(&id, &Approval { id: next_id.into(), status: "pending".into(), reviewer: None, at_ms: None })
+}
+
 /// Record the run approval `approval_id` released: its execution, apart
 /// from the approval.
 pub fn ran_after_approval(store: &ActivityStore, approval_id: &str, ran: &Ran, at_ms: u64) -> Result<(), RuntimeError> {

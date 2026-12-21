@@ -39,6 +39,8 @@ pub use live_recheck::written_keys_filter;
 pub mod exact_columns;
 mod indexes;
 mod migration;
+mod migration_history;
+pub use migration_history::{compare, migration_folders, scan_migration_files, unplanned_at_start, unplanned_changes, unplanned_sqlite, DeclaredSchemas, Differences, UnplannedChanges, MigrationFile, MigrationHistory, SqliteHistory};
 mod pool;
 mod presence;
 mod postgres;
@@ -74,7 +76,7 @@ pub use embedding_record::{create_record_table_sql, plan_embedding_records, RECO
 pub use migration::{plan_table_change, StoredColumn, TableChange};
 pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, NearestOrder, TableAggregate, TableFilter, TableQuery, MOST_LIST_VALUES};
 pub use nearest::{cosine_similarity, rank_nearest};
-pub use schema::{column_kind, create_table_sql, create_table_sql_on, is_sealed_column, untainted, ColumnKind, TableSchema};
+pub use schema::{column_kind, create_table_sql, create_table_sql_on, is_sealed_column, untainted, ColumnKind, TableColumn, TableSchema};
 pub use postgres::{connection_config, VerifiedTls};
 pub use presence::TablePresence;
 use recorded::{call_name, json_row, row_json, value_json};

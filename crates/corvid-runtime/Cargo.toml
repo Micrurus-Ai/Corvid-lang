@@ -22,6 +22,7 @@ crate-type = ["lib"]
 cc = "1"
 
 [dependencies]
+anyhow = { workspace = true }
 corvid-models = { workspace = true }
 corvid-hex = { workspace = true }
 async-stream = "0.3"

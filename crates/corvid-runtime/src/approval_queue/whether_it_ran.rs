@@ -49,8 +49,15 @@ impl WhetherItRan {
 impl ApprovalQueueRuntime {
     /// Whether `record`'s request ran: an approved request did, a pending
     /// or expired one did not, and a denied one is told apart by the
-    /// reason its closing was recorded with.
+    /// reason its closing was recorded with. An approved step that a later
+    /// step of its request follows did not finish the request: whether the
+    /// request ran is the last step's (`steps`).
     pub fn whether_it_ran(&self, record: &ApprovalQueueRecord) -> Result<WhetherItRan, RuntimeError> {
+        if record.status == "approved" {
+            if let Some(last) = self.steps_of(&record.id)?.pop().filter(|last| last.id != record.id) {
+                return self.whether_it_ran(&last);
+            }
+        }
         Ok(match record.status.as_str() {
             "approved" => WhetherItRan::Ran,
             "denied" => {

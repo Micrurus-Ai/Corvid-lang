@@ -69,6 +69,16 @@ agent two_steps(id: Int) -> String:
     approve Second(id)
     return "both steps ran"
 
+agent checked_refund(id: Int) -> String:
+    return match Ticket.get(id):
+        None -> "no such ticket"
+        Some(ticket) -> check_then_pay(ticket)
+
+agent check_then_pay(ticket: Ticket) -> String:
+    approve Check(ticket.id, ticket.amount)
+    approve Refund(ticket.id, ticket.amount)
+    return stored(Ticket.save(Ticket { status: "refunded", ..ticket }))
+
 identity staff:
     provider google
     provisioning:
@@ -96,6 +106,10 @@ server helpdesk:
     @approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
     route POST "/refund" body Ask -> json String requires authenticated:
         return refund(body.id)
+
+    @approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+    route POST "/checked-refund" body Ask -> json String requires authenticated:
+        return checked_refund(body.id)
 
     @approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
     route POST "/two" body Ask -> json String requires authenticated:
@@ -203,17 +217,44 @@ fn an_approval_does_not_cover_arguments_that_changed() {
     assert_eq!(desk.call("/show", json!({"id": 1})), json!("refunded 500"));
 }
 
+/// An approval covers its own step: a second `approve` is not run unseen,
+/// it waits as the request's next step, shown to a reviewer.
 #[test]
 fn an_approval_does_not_cover_a_second_approve() {
     let desk = desk();
     let approval = desk.ask("/two", 4);
     assert_eq!((desk.shown(&approval)["action"].clone(), desk.shown(&approval)["arguments"].clone()), (json!("First"), json!([4])));
 
-    let (status, refused) = desk.decide(&approval, "approve");
+    let (status, waits) = desk.decide(&approval, "approve");
+    assert_eq!(status, 202, "{waits}");
+    assert!(waits.get("result").is_none(), "the second step has not run: {waits}");
+    assert_eq!((&waits["next_approval"]["action"], &waits["next_approval"]["arguments"]), (&json!("Second"), &json!([4])), "{waits}");
+    assert_eq!(desk.shown(&approval)["status"], "approved");
+    let second = waits["next_approval"]["id"].as_str().expect("the next step's id").to_string();
+    assert_eq!(desk.shown(&second)["status"], "pending");
+    let (status, done) = desk.decide(&second, "approve");
+    assert_eq!((status, &done["result"]), (200, &json!("both steps ran")), "{done}");
+}
+
+/// When a later step is approved, an earlier step the request now reaches
+/// with other values is refused by name, and nothing after it runs.
+#[test]
+fn a_later_step_does_not_cover_an_earlier_step_that_changed() {
+    let desk = desk();
+    desk.call("/open", json!({"id": 6, "amount": 20}));
+    let first = desk.ask("/checked-refund", 6);
+    let (status, waits) = desk.decide(&first, "approve");
+    assert_eq!(status, 202, "{waits}");
+    let second = waits["next_approval"]["id"].as_str().expect("the next step's id").to_string();
+
+    // The amount changes after both steps were shown with 20.
+    desk.call("/amount", json!({"id": 6, "amount": 500}));
+    let (status, refused) = desk.decide(&second, "approve");
     assert_eq!((status, refused["error"].as_str()), (409, Some("approval_changed")), "{refused}");
     let detail = refused["detail"].as_str().unwrap_or_default();
-    assert!(detail.contains("approved as `First(4)`") && detail.contains("now asks for `Second(4)`, which nobody was shown"), "{detail}");
-    assert_eq!(desk.shown(&approval)["status"], "pending");
+    assert!(detail.contains("approved as `Check(6, 20)`") && detail.contains("now asks for `Check(6, 500)`"), "{detail}");
+    assert_eq!(desk.call("/show", json!({"id": 6})), json!("open 500"));
+    assert_eq!(desk.shown(&second)["status"], "pending");
 }
 
 #[test]

@@ -223,13 +223,22 @@ fn build_native_entry(
             // error that surfaces the missing tool by name.
             // A job runner checks them before it reads its job, as `corvid
             // jobs run` checks them before it takes work.
-            let checked = if matches!(product, NativeProduct::JobRunner) || (matches!(product, NativeProduct::ServerEntry) && serves_routes) {
-                checked_tables(&ir, &source, source_path)
+            let checks_at_start = matches!(product, NativeProduct::JobRunner) || (matches!(product, NativeProduct::ServerEntry) && serves_routes);
+            let checked = if checks_at_start { checked_tables(&ir, &source, source_path) } else { Vec::new() };
+            // What the migrations beside the built program must hold, from
+            // the same function `corvid serve` asks. The program compiled
+            // above, so this reads; if it does not, the build stops, never
+            // shipping a server that skips the check.
+            let declared_schemas = if checks_at_start {
+                match crate::declared_schemas(&source, source_path) {
+                    Ok(declared) => declared,
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics }),
+                }
             } else {
-                Vec::new()
+                corvid_runtime::tables::DeclaredSchemas::default()
             };
             let produced = match product {
-                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &checked),
+                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &checked, &declared_schemas),
                 NativeProduct::ServerEntry if serves_routes => {
                     // Its signed-in routes are checked by the roles the
                     // program's `identity` block declares.
@@ -240,7 +249,7 @@ fn build_native_entry(
                         });
                     // The server asks its runner about these before it
                     // listens: the tables `corvid serve` checks at start.
-                    let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone() };
+                    let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), declared_schemas: declared_schemas.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone() };
                     corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &facts)
                 }
                 NativeProduct::Entry | NativeProduct::ServerEntry => {

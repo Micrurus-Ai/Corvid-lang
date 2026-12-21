@@ -105,6 +105,24 @@ impl HeldRequestStore {
             .flatten()
     }
 
+    /// Hold the request held under `approval_id` under `next_id` too, as
+    /// it was held: its next step waits for a reviewer
+    /// (`docs/proposals/several-approvals-in-one-request.md`). A failure
+    /// of the last run is not carried; the next step has not run.
+    pub fn carry(&self, approval_id: &str, next_id: &str) -> Result<(), String> {
+        let copied = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "insert or replace into held_requests (approval_id, agent, args_json, last_handler_error, created_ms)
+                 select ?2, agent, args_json, null, created_ms from held_requests where approval_id = ?1",
+                params![approval_id, next_id],
+            )
+            .map_err(|error| error.to_string())?;
+        if copied == 1 { Ok(()) } else { Err(format!("no request is held for approval `{approval_id}`")) }
+    }
+
     /// Stop holding `approval_id`'s request: it ran, or it was denied.
     pub fn remove(&self, approval_id: &str) {
         let _ = self.conn.lock().unwrap().execute("delete from held_requests where approval_id = ?1", params![approval_id]);

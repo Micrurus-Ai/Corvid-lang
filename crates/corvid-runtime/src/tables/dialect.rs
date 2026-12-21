@@ -13,7 +13,7 @@ use crate::db::DbValue;
 use crate::errors::RuntimeError;
 
 /// The engine a table's database runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TableEngine {
     Sqlite,
     /// `tls` is whether the connection must be encrypted, as the

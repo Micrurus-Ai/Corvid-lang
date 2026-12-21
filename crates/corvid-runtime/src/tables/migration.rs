@@ -26,7 +26,7 @@
 //! failed copy changes nothing.
 
 use super::{create_table_named, quote, ColumnKind, TableSchema};
-use crate::tables::column_kind;
+use crate::tables::TableColumn;
 use std::collections::BTreeSet;
 
 /// One column of a stored table, as the engine's catalog reports it
@@ -62,7 +62,8 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
     let mut refusals = Vec::new();
     let mut claimed = BTreeSet::new();
     let mut columns = Vec::new();
-    for (name, ty) in &table.columns {
+    for column in &table.columns {
+        let name = &column.name;
         let renamed_from = table.renamed.iter().find(|(field, _)| field == name).map(|(_, old)| old.as_str());
         let source = match (by_name(name), renamed_from.and_then(by_name)) {
             (Some(column), _) => Source::Stored(column),
@@ -72,7 +73,7 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
         if let Source::Stored(column) = &source {
             claimed.insert(column.name.clone());
         }
-        columns.push((name.as_str(), ty, source));
+        columns.push((name.as_str(), column, source));
     }
 
     let mut retired = Vec::new();
@@ -93,8 +94,8 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
     let mut renames = Vec::new();
     let mut added = Vec::new();
     let mut altered: Vec<Alteration<'_>> = Vec::new();
-    for (name, ty, source) in &columns {
-        let (kind, nullable) = column_kind(ty);
+    for (name, column, source) in &columns {
+        let (kind, nullable) = (column.kind, column.nullable);
         let is_key = table.keys.iter().any(|key| key == name);
         match source {
             Source::New => {
@@ -222,14 +223,14 @@ struct Alteration<'a> {
 
 /// Create the declared table under a temporary name, copy every row
 /// into it converting where the type changed, then replace the old one.
-fn rebuild_statements(table: &TableSchema, columns: &[(&str, &corvid_types::Type, Source<'_>)]) -> Vec<String> {
+fn rebuild_statements(table: &TableSchema, columns: &[(&str, &TableColumn, Source<'_>)]) -> Vec<String> {
     let temporary = format!("{}__corvid_rebuild", table.name);
     let mut targets = Vec::new();
     let mut values = Vec::new();
-    for (name, ty, source) in columns {
+    for (name, declared, source) in columns {
         let Source::Stored(column) = source else { continue };
         targets.push(quote(name));
-        let converts_to_real = column_kind(ty).0 == ColumnKind::Real
+        let converts_to_real = declared.kind == ColumnKind::Real
             && table.engine.kind_of(&column.sql_type) == Some(ColumnKind::Integer);
         values.push(if converts_to_real {
             format!("CAST({} AS REAL)", quote(&column.name))
@@ -293,7 +294,7 @@ mod tests {
         TableSchema {
             name: "Shelf".into(),
             keys: vec!["id".into()],
-            columns: columns.into_iter().map(|(n, t)| (n.to_string(), t)).collect(),
+            columns: columns.into_iter().map(|(n, t)| crate::tables::TableColumn::of(n, &t)).collect(),
             renamed: renamed.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
             retired: retired.iter().map(|s| s.to_string()).collect(),
             engine: crate::tables::TableEngine::Sqlite,

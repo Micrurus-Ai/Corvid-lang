@@ -86,7 +86,7 @@ pub(crate) fn lower_file(
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name) => Some(name),
-        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner(_) | crate::ObjectEntry::RouteRunner(_) => None,
+        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_) => None,
     };
 
     // A `match` arm that can raise an outage becomes a call to an agent
@@ -163,7 +163,7 @@ pub(crate) fn lower_file(
     // A job runner reaches the program's own tools by name at run time,
     // from the library its worker names (worker tools WT-2): nothing is
     // linked for them.
-    runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner(_));
+    runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner(..));
     // A route runner links the program's tools as its native binary does.
 
     // Same pattern for prompt declarations. `IrCallKind::Prompt`
@@ -184,7 +184,7 @@ pub(crate) fn lower_file(
     // which only a library that dispatches its tools through the registry
     // has (below). Any other build refuses a table operation by name.
     runtime.tables_run_here = match entry {
-        crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(_) => !tools_via_registry,
+        crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(..) => !tools_via_registry,
         crate::ObjectEntry::Library => tools_via_registry,
     };
     runtime.tables = tables;

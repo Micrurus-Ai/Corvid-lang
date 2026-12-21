@@ -138,6 +138,32 @@ impl TestDatabase {
     /// [`Self::create_tables`] for a program at `path`, whose imports, such
     /// as a model folder, resolve beside it.
     pub async fn create_tables_at(&self, source: &str, path: &std::path::Path) {
+        let sql = self.creation_sql(source, path);
+        match self {
+            TestDatabase::Sqlite { path, .. } => {
+                let connection = rusqlite::Connection::open(path).expect("open");
+                corvid_runtime::tables::register_sqlite_collations(&connection).expect("register collations");
+                connection.execute_batch(&sql).expect("create tables");
+            }
+            TestDatabase::Postgres { client, .. } => client.batch_execute(&sql).await.expect("create tables"),
+        }
+    }
+
+    /// [`Self::create_tables`], also writing what it ran to
+    /// `dir/migrations/` as one migration, as `corvid migrate` leaves a
+    /// migrated database: a program started in `dir` finds its tables
+    /// both in the database and in their migrations.
+    #[allow(dead_code)]
+    pub async fn migrate_tables_in(&self, source: &str, dir: &std::path::Path) {
+        let sql = self.creation_sql(source, std::path::Path::new("program.cor"));
+        std::fs::create_dir_all(dir.join("migrations")).expect("migrations folder");
+        std::fs::write(dir.join("migrations").join("0001_tables.sql"), &sql).expect("write the migration");
+        self.create_tables(source).await;
+    }
+
+    /// The SQL that creates the tables of `source`, their indexes and its
+    /// embedding models' records.
+    fn creation_sql(&self, source: &str, path: &std::path::Path) -> String {
         let schemas = corvid_driver::table_schemas(source, path).unwrap_or_else(|e| panic!("must compile: {e:#?}"));
         let mut sql = schemas.iter().map(|table| create_table_sql_on(table, self.engine())).collect::<Vec<_>>().join("\n");
         for table in &schemas {
@@ -159,14 +185,7 @@ impl TestDatabase {
                 }
             }
         }
-        match self {
-            TestDatabase::Sqlite { path, .. } => {
-                let connection = rusqlite::Connection::open(path).expect("open");
-                corvid_runtime::tables::register_sqlite_collations(&connection).expect("register collations");
-                connection.execute_batch(&sql).expect("create tables");
-            }
-            TestDatabase::Postgres { client, .. } => client.batch_execute(&sql).await.expect("create tables"),
-        }
+        sql
     }
 
     /// Run `sql` on the database as plain SQL, past the program's rules, as

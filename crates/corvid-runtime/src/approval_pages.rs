@@ -181,6 +181,10 @@ pub fn decision_page(success: bool, reason: &str, json: &serde_json::Value, deci
     let (heading, detail) = if success && text("status") == "not_needed" {
         // The request ran without reaching what was to be approved.
         ("No approval was needed".to_string(), format!("{}. It returned: {}", text("detail"), text("result")))
+    } else if success && json.get("next_approval").is_some() {
+        // A step of a request with several approvals: approved, and the
+        // request now waits for its next step, listed on this page.
+        (decided.to_string(), text("detail"))
     } else if success {
         (decided.to_string(), text("result"))
     } else {
@@ -289,5 +293,10 @@ mod tests {
 
         let html = decision_page(false, "Forbidden", &serde_json::json!({"error": "reviewer lacks the approval's required role"}), "Approved");
         assert!(html.contains("This was not decided") && html.contains("reviewer lacks the approval's required role"), "{html}");
+
+        // A step of a request with two approvals says what it waits for next.
+        let said = "Approved `First(4)`. The request now asks for `Second(4)`, which waits for a reviewer.";
+        let html = decision_page(true, "Accepted", &serde_json::json!({"status": "approved", "detail": said, "next_approval": {"action": "Second"}}), "Approved");
+        assert!(html.contains("<h1>Approved</h1>") && html.contains("The request now asks for `Second(4)`, which waits for a reviewer."), "{html}");
     }
 }

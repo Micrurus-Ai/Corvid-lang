@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use crate::approval_authorization::ApprovalActorContext;
 use crate::approval_decision::{BegunDecision, CannotBegin};
+use crate::approval_queue::WhetherItRan;
 use crate::approval_queue::{ApprovalQueueRecord, ApprovalQueueRuntime};
 use crate::approval_reviewer::ReviewerRefusal;
 use crate::approved_results::{ApprovedResults, Kept};
@@ -89,6 +90,9 @@ pub trait DecisionServer {
     fn handler_of<'a>(&self, held: &'a Self::Held) -> &'a str;
     /// Drop the request held for `id`; it will never run.
     fn drop_held(&self, id: &str);
+    /// Hold the request held for `id` for `next_id` too: the request
+    /// reached its next `approve`, which waits as approval `next_id`.
+    fn hold_for_next(&self, id: &str, next_id: &str) -> Result<(), String>;
     /// Note why the held request for `id` did not run, for a reviewer who
     /// reads the approval.
     fn held_failed(&self, id: &str, detail: &str);
@@ -97,8 +101,9 @@ pub trait DecisionServer {
     /// Whether the person who made `record`'s request may still make it,
     /// read fresh: a reviewer's yes never lends authority they have lost.
     fn may_still_ask(&self, handler: &str, record: &ApprovalQueueRecord) -> bool;
-    /// Run a held request under `approver`, which says yes to the one call
-    /// the reviewer was shown, once.
+    /// Run a held request under `approver`, which says yes to the calls
+    /// reviewers were shown, each once, in order, and stops the run at a
+    /// next step.
     async fn run(&self, held: Self::Held, approver: Arc<GrantedApprover>) -> Ran;
     /// The answer to a decided run, `status` (`approved` or `not_needed`)
     /// with its `detail` and `result`, shaped as this server answers a
@@ -106,6 +111,9 @@ pub trait DecisionServer {
     fn decided_answer(&self, handler: &str, status: &str, detail: Option<String>, result: serde_json::Value) -> serde_json::Value;
     /// Record that `reviewer` decided approval `id`.
     fn reviewed(&self, id: &str, reviewer: &str, approved: bool);
+    /// Record that the call approval `id` held now waits for its next
+    /// step, approval `next_id`.
+    fn waits_for_next_step(&self, id: &str, next_id: &str);
     /// Record the run an approval released.
     fn ran_after_approval(&self, id: &str, handler: &str, ran: &Ran);
     /// Log a failure whose cause stays out of the answer.
@@ -238,18 +246,44 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
             return Answer::new(500, serde_json::json!({ "error": "approval_arguments_unreadable", "id": id }));
         }
     };
-    let granted = Arc::new(GrantedApprover::new(record.action.clone(), shown.clone()));
+    // A request that reached more than one `approve` is approved one step
+    // at a time. The steps before this one are granted as the queue
+    // recorded them, each once, in order; this one last.
+    let route = format!("POST /__approvals/{id}/approve");
+    let (mut calls, first_id) = match steps_before(server, id, record) {
+        Ok(steps) => steps,
+        Err(StepsBefore::NotApproved { action, status }) => {
+            return Answer::new(
+                409,
+                serde_json::json!({
+                    "error": "earlier_step_not_approved",
+                    "id": id,
+                    "detail": format!("an earlier step of this request, `{action}`, is {status}, not approved, so it does not run. Deny this approval."),
+                }),
+            );
+        }
+        Err(StepsBefore::Store(e)) => return store_failure(server, &route, "approval_steps_unreadable", &e, serde_json::json!({})),
+    };
+    let next_id = format!("{first_id}-step-{}", calls.len() + 2);
+    calls.push((record.action.clone(), shown.clone()));
+    let granted = Arc::new(GrantedApprover::steps(calls, next_id));
     let ran = server.run(held, granted.clone()).await;
 
     // The request asked for something the reviewer was not shown, or did
     // not reach what they approved. It is not recorded as approved, and
     // stays pending for a reviewer to deny; the person sends it again.
-    if let Some(changed) = no_longer_as_shown(&granted, &record.action, &shown) {
+    if let Some(changed) = no_longer_as_shown(&granted) {
         server.held_failed(id, &changed);
         return Answer::new(409, serde_json::json!({ "error": "approval_changed", "id": id, "detail": changed, "approval_status": "pending" }));
     }
 
-    let route = format!("POST /__approvals/{id}/approve");
+    // The request reached its next `approve`, after every step approved so
+    // far, and stopped there. That step is queued for a reviewer and the
+    // request held for it; then this step is recorded as approved.
+    if let Some((label, arguments)) = granted.next_step() {
+        return approve_and_wait(server, &route, decision, reviewer, record, granted.next_id(), &label, &arguments, &shown);
+    }
+
     match ran {
         // The request ran to its end without reaching the approved call:
         // what it does no longer needs approval. Its work is done, so it
@@ -472,6 +506,15 @@ pub fn reviewer_view(server: &impl DecisionServer, id: &str, tenant: &str) -> An
                 body["last_handler_error"] = serde_json::json!(err);
                 body["retry_possible"] = serde_json::json!(true);
             }
+            // A step of a request with several `approve` statements names
+            // the step before it and the one after.
+            for (field, other) in [("follows", queue.follows(id)), ("next_approval", queue.followed_by(id))] {
+                match other.and_then(|other| other.map(|other| queue.get(&other)).transpose()) {
+                    Ok(Some(Some(step))) => body[field] = serde_json::json!({ "id": step.id, "action": step.action, "status": step.status }),
+                    Ok(_) => {}
+                    Err(e) => return store_failure(server, &format!("GET /__approvals/{id}"), "approval_queue_get_failed", &e, serde_json::json!({})),
+                }
+            }
             // A reviewer was sent the result when they approved; it is
             // here when they come back to the request.
             add_result(server, &mut body, &record, Reader::Reviewer);
@@ -507,8 +550,12 @@ pub fn read(server: &impl DecisionServer, auth: &crate::SessionAuthRuntime, call
         let refusal = crate::route_policy::PolicyRefusal::INSUFFICIENT_AUTHORITY;
         return (None, Answer::new(refusal.status, refusal.public_json()));
     };
+    let steps = match server.queue().steps_of(&record.id) {
+        Ok(steps) => steps,
+        Err(error) => return (None, read_failed(&error)),
+    };
     match server.queue().whether_it_ran(&record) {
-        Ok(ran) => (Some(Reader::Requester), Answer::new(200, requester_view(server, &record, ran))),
+        Ok(ran) => (Some(Reader::Requester), Answer::new(200, requester_view(server, &record, &steps, ran))),
         Err(error) => (None, read_failed(&error)),
     }
 }
@@ -528,16 +575,27 @@ fn read_failed(error: &dyn std::fmt::Display) -> Answer {
 /// still ask. Not the arguments, which the program computed and may hold
 /// what the requester never sent; not the reviewer's retry details; not
 /// the tenant or the requester's own id.
-pub fn requester_view(server: &impl DecisionServer, record: &ApprovalQueueRecord, ran: crate::approval_queue::WhetherItRan) -> serde_json::Value {
+///
+/// A request that reached several `approve` statements is approved one
+/// step at a time, and `steps` holds them all, first to last. The person
+/// reads where the request stands, whichever step's address they hold:
+/// what the last step asks, its status and its result, with `steps`
+/// listing each step's action and status. A request of one step reads
+/// as it always has, with no `steps`.
+pub fn requester_view(server: &impl DecisionServer, record: &ApprovalQueueRecord, steps: &[ApprovalQueueRecord], ran: WhetherItRan) -> serde_json::Value {
+    let now = steps.last().filter(|_| steps.len() > 1).unwrap_or(record);
     let mut view = serde_json::json!({
         "id": record.id,
-        "action": record.action,
-        "status": record.status,
+        "action": now.action,
+        "status": now.status,
         "ran": ran.as_str(),
         "created_ms": record.created_ms,
-        "updated_ms": record.updated_ms,
+        "updated_ms": now.updated_ms,
     });
-    add_result(server, &mut view, record, Reader::Requester);
+    if steps.len() > 1 {
+        view["steps"] = steps.iter().map(|step| serde_json::json!({ "id": step.id, "action": step.action, "status": step.status })).collect();
+    }
+    add_result(server, &mut view, now, Reader::Requester);
     view
 }
 
@@ -547,21 +605,94 @@ fn answered_result(encoded: &Result<serde_json::Value, String>) -> serde_json::V
     encoded.clone().unwrap_or_else(|reason| serde_json::json!({ "error": "unencodable_response", "detail": reason }))
 }
 
-/// Why a re-run asked for something the reviewer did not approve, in
-/// words for them; `None` when it asked for nothing else.
-fn no_longer_as_shown(granted: &GrantedApprover, action: &str, shown: &[serde_json::Value]) -> Option<String> {
-    let approved = call_text(action, shown);
+/// Why a re-run asked for something no reviewer approved, in words for
+/// them, naming the step it had reached; `None` when it asked for nothing
+/// else.
+fn no_longer_as_shown(granted: &GrantedApprover) -> Option<String> {
     let next = "Deny this approval and ask the person to send the request again";
-    match granted.not_granted() {
-        Some(NotGranted::Other { label, arguments }) => Some(format!(
-            "the request did not run as shown: it was approved as `{approved}` and now asks for `{}`, which nobody was shown. {next}.",
+    granted.not_granted().map(|NotGranted::Other { label, arguments, expected: (action, shown) }| {
+        format!(
+            "the request did not run as shown: it was approved as `{}` and now asks for `{}`, which nobody was shown. {next}.",
+            call_text(&action, &shown),
             call_text(&label, &arguments)
-        )),
-        Some(NotGranted::Again) => {
-            Some(format!("the request did not run as shown: it asked for `{approved}` a second time, and it was approved once. {next}."))
+        )
+    })
+}
+
+/// Why the steps before an approval could not be granted.
+enum StepsBefore {
+    /// An earlier step is not approved: its action and status.
+    NotApproved { action: String, status: String },
+    Store(crate::RuntimeError),
+}
+
+/// The steps of `record`'s request before it, each as the queue recorded
+/// what was approved, first to last, and the id of the first step, which
+/// names the later ones. Every one must be approved.
+fn steps_before(server: &impl DecisionServer, id: &str, record: &ApprovalQueueRecord) -> Result<(Vec<crate::granted_approval::Call>, String), StepsBefore> {
+    let queue = server.queue();
+    let steps = queue.steps_of(id).map_err(StepsBefore::Store)?;
+    let mut calls = Vec::new();
+    for step in steps.iter().take_while(|step| step.id != id) {
+        if step.status != "approved" {
+            return Err(StepsBefore::NotApproved { action: step.action.clone(), status: step.status.clone() });
         }
-        None => None,
+        calls.push((step.action.clone(), queue.arguments(&record.tenant_id, &step.id).map_err(StepsBefore::Store)?));
     }
+    let first = steps.first().map_or_else(|| id.to_string(), |step| step.id.clone());
+    Ok((calls, first))
+}
+
+/// The run stopped at the request's next `approve`, `label(arguments)`,
+/// after every step approved so far: queue it as `next_id`, hold the
+/// request for it, and record this step as approved by `reviewer`. The
+/// reviewer is answered `202` with what the request now waits for.
+#[allow(clippy::too_many_arguments)]
+fn approve_and_wait(
+    server: &impl DecisionServer,
+    route: &str,
+    mut decision: impl DerefMut<Target = BegunDecision>,
+    reviewer: &AuthActor,
+    record: &ApprovalQueueRecord,
+    next_id: &str,
+    label: &str,
+    arguments: &[serde_json::Value],
+    shown: &[serde_json::Value],
+) -> Answer {
+    let id = record.id.as_str();
+    // The request is held for the next step, and the step queued, before
+    // this step is recorded: a failure in between leaves this step pending
+    // to be approved again, never a request approved with nothing holding
+    // it. A step that waits always has its request held.
+    if let Err(e) = server.hold_for_next(id, next_id) {
+        return store_failure(server, route, "held_request_not_carried", &e, serde_json::json!({ "approval_status": "pending" }));
+    }
+    if let Err(e) = server.queue().queue_next_step(record, next_id, label, arguments) {
+        server.drop_held(next_id);
+        return store_failure(server, route, "approval_next_step_not_queued", &e, serde_json::json!({ "approval_status": "pending" }));
+    }
+    let next = call_text(label, arguments);
+    let actor = reviewer_context(reviewer, record);
+    if let Err(e) = decision.approve_after_running(&actor, &format!("approved via /__approvals/:id/approve; the request now waits for `{next}`")) {
+        return store_failure(server, route, "approval_transition_failed", &e, serde_json::json!({ "handler_outcome": "waits for its next step" }));
+    }
+    server.drop_held(id);
+    server.reviewed(id, &reviewer.id, true);
+    server.waits_for_next_step(id, next_id);
+    Answer::new(
+        202,
+        serde_json::json!({
+            "status": "approved",
+            "id": id,
+            "detail": format!("Approved `{}`. The request now asks for `{next}`, which waits for a reviewer.", call_text(&record.action, shown)),
+            "next_approval": {
+                "id": next_id,
+                "action": label,
+                "arguments": arguments,
+                "poll": crate::approval_answers::poll_address(next_id),
+            },
+        }),
+    )
 }
 
 /// Refuse an approval the queue would refuse to record, before its held

@@ -39,8 +39,8 @@ pub(crate) async fn refuse_missing_tables(
         anyhow::bail!(refusal);
     }
     if tables.iter().any(|table| table.database.engine == corvid_runtime::tables::TableEngine::Sqlite.name()) {
-        if let Some(reason) = crate::migrate_plan_cmd::startup_refusal(source, file)? {
-            anyhow::bail!("`{command}` did not start: {reason}");
+        if let Some(refusal) = crate::migrate_plan_cmd::startup_refusal(command, source, file)? {
+            anyhow::bail!(refusal);
         }
     }
     Ok(!tables.is_empty())
