@@ -28,6 +28,13 @@ enum Constant<'e> {
 fn constant_value(expr: &Expr) -> Option<Constant<'_>> {
     match expr {
         Expr::Literal { value: corvid_ast::Literal::String(text), .. } => Some(Constant::Text(text)),
+        // A rule on an `Option<T>` is said of the value it holds
+        // (`Type::ruled`): `Some("")` is the constant `""`, and `None`
+        // passes, as it is no constant here.
+        Expr::Call { callee, args, .. } if matches!(&**callee, Expr::Ident { name, .. } if name.name == "Some") => match args.as_slice() {
+            [inner] => constant_value(inner),
+            _ => None,
+        },
         _ => match super::constant_int::constant_int(expr) {
             super::constant_int::ConstantInt::Value(n) => Some(Constant::Int(n)),
             _ => constant_decimal(expr).map(Constant::Decimal),

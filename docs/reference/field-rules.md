@@ -52,6 +52,9 @@ agent item(name: String, copies: Int, price: Decimal, tags: List<String>, note: 
 | `between(min, max) and at_most_places(n)` | `Decimal` | an amount inside the range and with no more than `n` places, joined with `and` in either order |
 | a `calc` of your own, by name | the type the calc takes | a value the calc returns `true` for |
 
+Each built-in rule also goes on an `Option` of the type it goes on, and
+holds the value when there is one ([below](#a-rule-on-an-optional-field)).
+
 A length with `not_blank`, and a range with `at_most_places`, are the
 two pairs of rules that can be joined with `and`. Any other pair is a
 compile error.
@@ -59,6 +62,34 @@ compile error.
 A rule on a field of the wrong type is a compile error: `between` on a
 `Float`, for example, is refused and the message names the types each
 rule goes on.
+
+### A rule on an optional field
+
+Every built-in rule goes on an `Option` of the type it goes on, written
+the same way:
+
+```corvid-fragment
+    note: Option<String> where len_between(1, 80)
+    age: Option<Int> where between(0, 150) else "Write an age from 0 to 150"
+    tip: Option<Decimal> where between(0, 100) and at_most_places(2)
+```
+
+The rule holds the value when there is one, and `None` always passes:
+`note` may be left out, and when it is given it has 1 to 80 characters.
+`Some("")` is refused with the rule's own sentence, "Write text of 1 to
+80 characters.", or with your words after `else`. This holds on a
+record's field, a parameter and a table's column, everywhere a rule is
+checked (below), on `corvid run` and in a native build. A form draws the
+field without `required` and with the rule's `minlength`, `min`, `max`
+or `pattern`, which a browser checks only when the field holds
+something; the field left empty is `None`. A schema publishes the field
+as one that may be `null` or left out, with the rule's bounds beside it.
+
+One `Option` is opened, never two: a rule on `Option<Option<String>>`
+is a compile error. A calc of your own is given the whole value, the
+`Option` included, so it takes `Option<String>` and says what `None`
+means; a calc that takes a `String` on an `Option<String>` field is a
+compile error that says so.
 
 ### A range on a `Decimal`
 
@@ -193,6 +224,10 @@ characters gets, the browser refuses empty text for `not_blank` and the
 server refuses text that is only white space. A rule of your own that
 refuses empty text makes its field required in the browser; the rest of
 what it refuses is checked by the server.
+
+An optional field left empty on a form, or sent as empty text in a
+query, is `None`, as a field left out is; in a JSON body, `null` and a
+field left out are `None`, and `""` is text.
 
 A refused value from a request is answered `400`. Its `refused` list
 names every value a rule refused, each where it sits in what was sent

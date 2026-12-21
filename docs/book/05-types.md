@@ -493,6 +493,21 @@ with `format_currency`, which never rounds: an amount with too many
 places is refused where it arrives, and not where the page formats it.
 `n` is a whole number from 0 to 28.
 
+An optional field takes the same rules. The rule holds the value when
+there is one, and `None` always passes:
+
+```corvid
+type NewContact:
+    name: String where len_between(1, 80)
+    note: Option<String> where len_between(1, 280)
+    age: Option<Int> where between(0, 150)
+```
+
+`note` may be left out; when it is given it has 1 to 280 characters, so
+`Some("")` is refused with "Write text of 1 to 280 characters." A form
+draws the field without `required`, with the rule's checks, and reads
+it left empty as `None`.
+
 Refinements are enforced where structured data enters the program —
 typed prompt-output decode, `T.from_json(text)` and HTTP request
 bodies. A structurally valid but out-of-range value refuses to decode,

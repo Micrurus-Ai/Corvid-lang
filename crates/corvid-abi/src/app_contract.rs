@@ -489,10 +489,14 @@ impl ContractBounds {
     /// The bounds `refinement` states on a slot whose type is named
     /// `type_name` with every alias expanded, or none.
     pub fn of(refinement: Option<&Refinement>, type_name: &str) -> Self {
+        // A rule on an `Option<T>` is said of the `T` it holds
+        // (`Type::ruled`), so its bounds are `T`'s; the field is published
+        // as nullable and not required, as any optional field is.
+        let ruled = type_name.strip_prefix("Option<").and_then(|inner| inner.strip_suffix('>')).unwrap_or(type_name);
         // A range on a `Decimal` is a range of decimals however its
         // bounds were written, so whole bounds are never published as an
         // integer's `minimum` on a value that travels as text.
-        let on_a_decimal = refinement.filter(|_| type_name == "Decimal").map(Refinement::on_a_decimal);
+        let on_a_decimal = refinement.filter(|_| ruled == "Decimal").map(Refinement::on_a_decimal);
         let bounds = match on_a_decimal.as_ref().or(refinement) {
             Some(Refinement::Between { min, max, .. }) => Self { minimum: Some(*min), maximum: Some(*max), ..Self::default() },
             Some(Refinement::DecimalBetween { min, max, .. }) => {

@@ -641,6 +641,27 @@ impl Type {
         }
     }
 
+    /// What a field's or parameter's built-in `where` rule measures on a
+    /// slot of this type: on an `Option<T>`, the `T` it holds when it
+    /// holds one, because `None` always passes (the rule describes the
+    /// value, and the `Option` says it may be absent); on any other type,
+    /// the type itself. One `Option` is opened, never two, so
+    /// `Option<Option<String>>` is measured as an `Option` and refused.
+    ///
+    /// The one rule for which type a rule is said of: the lowering to the
+    /// program that runs, native code's check, the shared decoder of what
+    /// arrives from outside and a form's control all ask it, and each
+    /// passes `None` (the interpreter's `OptionNone`, JSON's `null`,
+    /// native code's empty pointer) without asking the rule. The checker
+    /// reads the same rule from the written type
+    /// (`Checker::refined_type_name`).
+    pub fn ruled(&self) -> &Type {
+        match self {
+            Type::Option(inner) => inner,
+            other => other,
+        }
+    }
+
     /// Whether a value of this type carries a confidence and no sources:
     /// an `Uncertain<T>`, marked untrusted or not.
     pub fn is_uncertain(&self) -> bool {
