@@ -85,6 +85,16 @@ fn span(ms: u64) -> String {
     format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
+/// How long ago something was asked: "just now" under a minute, which
+/// read "0 seconds ago" before, then "2 minutes ago", "3 hours ago".
+fn ago(ms: u64) -> String {
+    if ms < 60_000 {
+        "just now".to_string()
+    } else {
+        format!("{} ago", span(ms))
+    }
+}
+
 /// The page listing `waiting` for `reader`. `csrf` is the token the
 /// forms carry; without one they are left out, since a post without it
 /// would be refused.
@@ -106,9 +116,9 @@ pub fn list_page(waiting: &[Waiting], reader: &str, csrf: Option<&str>, now_ms: 
             n => labels.push(format!("asked again {n} times; it runs once")),
         }
         let when = format!(
-            "asked by {} {} ago; {}",
+            "asked by {} {}; {}",
             escape(&request.requester),
-            span(now_ms.saturating_sub(request.created_ms)),
+            ago(now_ms.saturating_sub(request.created_ms)),
             match request.expires_ms.checked_sub(now_ms) {
                 Some(left) if left > 0 => format!("expires in {}", span(left)),
                 _ => "expired".to_string(),
@@ -239,6 +249,29 @@ mod tests {
     fn a_call_is_written_as_the_source_wrote_it() {
         assert_eq!(call_text("CloseAsRefunded", &[serde_json::json!(7), serde_json::json!("charged twice")]), "CloseAsRefunded(7, \"charged twice\")");
         assert_eq!(call_text("Publish", &[]), "Publish()");
+    }
+
+    /// A request asked a moment ago reads "just now", not "0 seconds ago".
+    #[test]
+    fn a_request_asked_a_moment_ago_reads_just_now() {
+        let html = list_page(&[waiting(false)], "mo", Some("token"), 1_000_000 + 4_000);
+        assert!(html.contains("asked by hana just now; expires in 14 minutes"), "{html}");
+        assert!(!html.contains("seconds ago"), "{html}");
+        assert_eq!([ago(0), ago(59_999), ago(60_000), ago(7_200_000)], ["just now", "just now", "1 minute ago", "2 hours ago"]);
+    }
+
+    /// A record argument is listed as its fields by label, and a secret's
+    /// place as hidden: it read as JSON before.
+    #[test]
+    fn a_record_argument_is_listed_in_words_and_a_secret_is_hidden() {
+        let asked = Waiting {
+            action: "Refund".into(),
+            arguments: vec![serde_json::json!({"reason": "charged twice", "card": crate::REDACTED_SECRET})],
+            ..waiting(false)
+        };
+        let html = list_page(&[asked], "mo", Some("token"), 1_000_000);
+        assert!(html.contains("Refund((Card: hidden, Reason: &quot;charged twice&quot;))"), "{html}");
+        assert!(!html.contains("{&quot;") && !html.contains("&lt;redacted&gt;"), "{html}");
     }
 
     #[test]

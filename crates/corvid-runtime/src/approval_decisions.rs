@@ -145,13 +145,9 @@ fn with_refusal(mut answer: serde_json::Value, page_status: Option<u16>) -> serd
     }
     answer
 }
-
-/// What is asked, written as the source wrote it: `CloseAsRefunded(7,
-/// "charged twice")`. A record or a list argument is its JSON.
-pub fn call_text(action: &str, arguments: &[serde_json::Value]) -> String {
-    let written: Vec<String> = arguments.iter().map(|argument| argument.to_string()).collect();
-    format!("{action}({})", written.join(", "))
-}
+/// What is asked, written for a person: `CloseAsRefunded(7, "charged
+/// twice")`, a record as its fields by label, a secret as `hidden`.
+pub use crate::approval_call::call_text;
 
 /// The answer when the approval store fails: `code` and a fixed sentence,
 /// with `extra` fields beside them. The store's own error, which can name

@@ -311,13 +311,13 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
                 return Some("a grounded index into anything but a list of plain items".to_owned());
             }
         }
-        // A field of a grounded record takes the record's sources. One
-        // that is itself a grounded number has its own, and merging the
-        // two is not built.
+        // A field of a grounded record takes the record's sources, after
+        // its own when it is a grounded number itself. A field that holds
+        // grounded numbers inside another value is not built.
         IrExprKind::FieldAccess { target, field } => {
             if let Type::Grounded(record) = &target.ty {
-                if field_holds_grounded_number(ir, record, field) {
-                    return Some("a grounded number read from a field of a grounded record".to_owned());
+                if !grounded_scalar(&expr.ty) && field_holds_grounded_number(ir, record, field) {
+                    return Some("a value holding grounded numbers read from a field of a grounded record".to_owned());
                 }
             }
         }

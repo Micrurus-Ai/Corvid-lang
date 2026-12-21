@@ -2214,8 +2214,13 @@ fn approval_pages_as_shown(addr: &str, requester: &[(String, String)], reviewer:
             let end = page[at..].find("</p>").map_or(page.len(), |end| at + end);
             page.replace_range(at..end, "<when>");
         }
+        // Where a browser is sent, when it is sent elsewhere.
+        if let Some(location) = &answer.location {
+            page = format!("Location: {location}\n{page}");
+        }
         pages.push((what.to_string(), answer.status, answer.content_type, page));
     };
+    shown("nobody signed in", send_as(addr, "GET", "/__approvals", "", &browser(&[])));
     shown("the reviewer's page", send_as(addr, "GET", "/__approvals", "", &browser(reviewer)));
     shown("the reviewer reads one", send_as(addr, "GET", &format!("/__approvals/{denied}"), "", &browser(reviewer)));
     shown("the requester reads their own", send_as(addr, "GET", &format!("/__approvals/{denied}"), "", &browser(requester)));
@@ -2247,6 +2252,9 @@ fn a_built_server_shows_the_approval_pages_as_corvid_serve_does() {
     assert_eq!(served.len(), built.len());
     // What the pages say, so a change to both servers is still seen.
     let page = |what: &str| served.iter().find(|(said, ..)| said == what).unwrap_or_else(|| panic!("{what}"));
+    // A browser with nobody signed in is sent to sign in, and back here.
+    assert_eq!(page("nobody signed in").1, 303, "{:?}", page("nobody signed in"));
+    assert!(page("nobody signed in").3.starts_with("Location: /auth/google/login?next=%2F__approvals\n"), "{:?}", page("nobody signed in"));
     assert!(page("the reviewer's page").3.contains("action=\"/__approvals/<denied>/deny\"") && page("the reviewer's page").3.starts_with("<!doctype html><html lang=\"en\">"), "{:?}", page("the reviewer's page"));
     assert_eq!(page("a form without its token").1, 403, "{:?}", page("a form without its token"));
     assert!(page("a form without its token").3.contains("This was not decided"), "{:?}", page("a form without its token"));
