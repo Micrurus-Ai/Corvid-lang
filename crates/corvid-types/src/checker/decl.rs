@@ -1063,7 +1063,9 @@ impl<'a> Checker<'a> {
         let prev_in_agent = std::mem::replace(&mut self.in_agent_body, true);
         self.untrusted_branch = None;
         let prev_saw_stream_output = std::mem::replace(&mut self.saw_stream_output, false);
+        let prev_answers_page = std::mem::replace(&mut self.answers_page, route.response.kind == corvid_ast::RouteResponseKind::Html);
         self.check_block(&route.body);
+        self.answers_page = prev_answers_page;
         let reaches_approval = block_reaches_approval(
             &route.body,
             self.bindings,

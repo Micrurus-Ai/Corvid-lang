@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use corvid_driver::run_ir_with_runtime;
+use corvid_driver::run_ir_answering_page;
 
 use super::approval_endpoints::held_entry_point;
 use super::caller::authorize_stored_actor;
@@ -73,10 +73,11 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
         // so an approved request that reached a connector or a model failed.
         let bypass_runtime = self.0.runtime.with_approver(approver);
         let reply = reply_encoding(self.0, &held.agent);
-        match run_ir_with_runtime(&self.0.ir, Some(&held.agent), held.args, &bypass_runtime).await {
-            Ok(value) => Ran::Answered {
+        match run_ir_answering_page(&self.0.ir, Some(&held.agent), held.args, &bypass_runtime).await {
+            Ok((value, page_status)) => Ran::Answered {
                 returned_error: matches!(value, corvid_vm::Value::ResultErr(_)),
                 encoded: reply.encode(&value, &reply.ty),
+                page_status,
             },
             // The answer and the `last_handler_error` a reviewer reads carry
             // the public sentence, never the error's own text, which may

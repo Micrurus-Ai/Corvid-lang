@@ -38,6 +38,7 @@ pub mod list_order;
 pub mod missing_map_key;
 pub mod number_methods;
 pub mod moved_on;
+pub mod page_answer;
 pub mod page_forms;
 pub mod page_icon;
 pub mod page_look;

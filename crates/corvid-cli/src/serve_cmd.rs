@@ -68,7 +68,6 @@ mod deciding_server;
 mod durable_settings;
 pub(crate) mod held_requests;
 mod approved_results;
-mod moved_on;
 mod activity_log;
 mod actions;
 mod assistant_endpoint;

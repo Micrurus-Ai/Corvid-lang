@@ -61,7 +61,9 @@ pub enum SignInBody {
     /// Sent as `application/json`.
     Json(serde_json::Value),
     /// A page, sent as `text/html`: one that moves the browser on, answered
-    /// with `303` and where to, the page still its body.
+    /// with `303` and where to, the page still its body, or one a route
+    /// refused a request with, answered with its own status and no
+    /// `Location` (`crate::page_answer`).
     Html(String),
 }
 

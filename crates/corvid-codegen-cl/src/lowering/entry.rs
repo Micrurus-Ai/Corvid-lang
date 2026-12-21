@@ -378,6 +378,21 @@ pub(super) fn emit_traced_agent_call(
     decoded_args: &[ClValue],
     uses_runtime: bool,
 ) -> Result<Option<ClValue>, CodegenError> {
+    Ok(emit_traced_agent_call_results(builder, module, runtime, agent, agent_func_id, decoded_args, uses_runtime)?.first().copied())
+}
+
+/// [`emit_traced_agent_call`], giving every value the call returns: a page
+/// handler returns its page and the refusal it was returned with.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_traced_agent_call_results(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    agent: &IrAgent,
+    agent_func_id: FuncId,
+    decoded_args: &[ClValue],
+    uses_runtime: bool,
+) -> Result<Vec<ClValue>, CodegenError> {
     let agent_ref = module.declare_func_in_func(agent_func_id, builder.func);
     if uses_runtime {
         let entry_name_val = emit_string_const(
@@ -429,9 +444,7 @@ pub(super) fn emit_traced_agent_call(
         let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
         builder.ins().call(stop, &[]);
     }
-    let result = builder.inst_results(entry_call).first().copied();
-
-    Ok(result)
+    Ok(builder.inst_results(entry_call).to_vec())
 }
 
 /// Record the run's result in the trace, as its public JSON text: what the

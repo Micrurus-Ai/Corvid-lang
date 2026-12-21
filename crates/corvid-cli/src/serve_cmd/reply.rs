@@ -15,7 +15,7 @@ use corvid_vm::encode_public_json;
 
 use super::plain_answers::internal_error;
 use super::public_failure::{log_failure, public_failure};
-use super::{browser_asset, moved_on, route_stream, ServeState};
+use super::{browser_asset, route_stream, ServeState};
 
 /// If the dispatch outcome surfaced an `ApprovalQueued` from the
 /// runtime, stash the agent name + args under that approval id so
@@ -88,8 +88,11 @@ pub(super) fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
 
 /// Turn the handler's result into the declared HTTP response, or
 /// report a queued approval, a denial or a failure to the caller.
+/// `page_status` is the refusal a page was returned with
+/// (`return status 422 <page>`), when it was.
 pub(super) fn finish(
     outcome: Result<Value, RunError>,
+    page_status: Option<u16>,
     response_kind: RouteResponseKind,
     page_scripts: &browser_asset::PageScripts,
     reply: ReplyEncoding,
@@ -111,14 +114,24 @@ pub(super) fn finish(
                 eprintln!("corvid serve: {route}: {why}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
             }
-            // A page that moves the browser on is a redirect to a program
-            // too: `303` and where to, with the page still its body.
-            if let Some(destination) = moved_on::destination(&document) {
-                if let Ok(location) = axum::http::HeaderValue::from_str(&destination) {
-                    return (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, location)], axum::response::Html(document)).into_response();
+            // The page's status, by the rule both servers share: a page
+            // that moves the browser on is a redirect to a program too,
+            // `303` and where to, with the page still its body; a page
+            // returned with a refusal is sent with it, and never moves on.
+            let answer = match corvid_runtime::page_answer::page_answer(page_status, &document) {
+                Ok(answer) => answer,
+                Err(why) => {
+                    eprintln!("corvid serve: {route}: {why}");
+                    return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
                 }
+            };
+            let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::OK);
+            if let Some(location) = answer.location.and_then(|destination| axum::http::HeaderValue::from_str(&destination).ok()) {
+                return (status, [(axum::http::header::LOCATION, location)], axum::response::Html(document)).into_response();
             }
-            axum::response::Html(document).into_response()
+            // A destination no header can carry leaves the page as it is.
+            let status = if status == StatusCode::SEE_OTHER { StatusCode::OK } else { status };
+            (status, axum::response::Html(document)).into_response()
         }
         // `-> audio mp3`, `-> image png` (routes with media MR-1): the raw
         // bytes with the format's media type, after checking they are that

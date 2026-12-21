@@ -227,7 +227,7 @@ mod tests {
             vec![(0, Type::String)],
             vec![
                 IrStmt::Parallel { arms: vec![arm("a", 1), arm("b", 2), calls_agent], span: span() },
-                IrStmt::Return { value: Some(local_expr(1, Type::String)), span: span() },
+                IrStmt::Return { value: Some(local_expr(1, Type::String)), span: span(), status: None },
             ],
             Type::String,
         );
@@ -253,6 +253,7 @@ mod tests {
             vec![IrStmt::Return {
                 value: Some(local_expr(0, Type::String)),
                 span: span(),
+                status: None,
             }],
             Type::String,
         );
@@ -288,6 +289,7 @@ mod tests {
                 IrStmt::Return {
                     value: Some(local_expr(1, Type::String)),
                     span: span(),
+                    status: None,
                 },
             ],
             Type::String,
@@ -321,6 +323,7 @@ mod tests {
                     span: span(),
                 }),
                 span: span(),
+                status: None,
             }],
             Type::Int,
         );
@@ -356,6 +359,7 @@ mod tests {
                         span: span(),
                     }),
                     span: span(),
+                    status: None,
                 },
             ],
             Type::Int,
@@ -376,6 +380,7 @@ mod tests {
             vec![IrStmt::Return {
                 value: Some(local_expr(0, Type::Int)),
                 span: span(),
+                status: None,
             }],
             Type::Int,
         );
@@ -409,6 +414,7 @@ mod tests {
                         span: span(),
                     }),
                     span: span(),
+                    status: None,
                 },
             ],
             Type::Int,
@@ -439,6 +445,7 @@ mod tests {
                     IrStmt::Return {
                         value: Some(local_expr(1, Type::String)),
                         span: span(),
+                        status: None,
                     },
                 ],
                 Type::String,

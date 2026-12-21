@@ -386,6 +386,7 @@ mod tests {
         let agent = test_agent(vec![IrStmt::Return {
             value: Some(prompt_call(vec![local_expr(0, Type::String)], call_span)),
             span: span(),
+            status: None,
         }]);
         let pins = analyze_prompt_pins(&agent);
         let set = pins.pinned_locals(call_span).expect("pin set");
@@ -405,6 +406,7 @@ mod tests {
                 call_span,
             )),
             span: span(),
+            status: None,
         }]);
         let pins = analyze_prompt_pins(&agent);
         assert!(pins.pinned_locals(call_span).is_none());

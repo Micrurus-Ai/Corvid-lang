@@ -7,7 +7,7 @@ use axum::extract::RawPathParams;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use corvid_driver::{run_ir_with_runtime, Runtime, Value};
+use corvid_driver::{run_ir_answering_page, Runtime, Value};
 use corvid_ir::IrType;
 use corvid_public_json::refused_input::{error_code, Sent, WhichRules};
 use corvid_resolve::DefId;
@@ -229,16 +229,23 @@ pub(super) async fn run_route(
         format!("{} {}", meta.method.as_str(), meta.route_path),
         &args,
     );
-    let outcome = run_ir_with_runtime(
+    // The page's refusal, when it was returned with one, comes back with
+    // this request's own result, never through anything another request
+    // could see.
+    let (outcome, page_status) = match run_ir_answering_page(
         &state.ir,
         Some(&meta.handler_agent),
         args.clone(),
         &request_runtime,
     )
-    .await;
+    .await
+    {
+        Ok((value, page_status)) => (Ok(value), page_status),
+        Err(error) => (Err(error), None),
+    };
     capture_pending_invocation_if_queued(&state, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
-    let response = finish(outcome, meta.response_kind, &state.page_scripts, reply_encoding(&state, &meta.handler_agent), route);
+    let response = finish(outcome, page_status, meta.response_kind, &state.page_scripts, reply_encoding(&state, &meta.handler_agent), route);
     with_run_header(&state, &request_runtime, response)
 }
 

@@ -195,6 +195,7 @@ async fn if_non_bool_condition_is_defensive_runtime_error() {
                     span: sp,
                 }),
                 span: sp,
+                status: None,
             }],
             span: sp,
         },
@@ -208,6 +209,7 @@ async fn if_non_bool_condition_is_defensive_runtime_error() {
             span: sp,
         }),
         span: sp,
+        status: None,
     };
     let agent = IrAgent {
         id: DefId(0),

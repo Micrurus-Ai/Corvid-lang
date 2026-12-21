@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**218 of 252** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**222 of 256** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -32,6 +32,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. | No |
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. | Yes |
 | `E0063` | `ParseErrorKind::TestCallerLine` | A test's `caller:` line written in a way it cannot be read: a field written twice, one a caller does not have, a field a signed-in person needs missing, a value that is not a string or a list of strings, a second `caller:` line, the line below setup or an assertion, or the line in an `eval`. `problem` says which, and what to write. | No |
+| `E0064` | `ParseErrorKind::RefusalWithoutPage` | `return status 422` with no page after the number: a route refuses a request with a page that says why. | Yes |
 
 ## E01xx: Effects, approval and secrets
 
@@ -266,6 +267,9 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0737` | `TypeErrorKind::TestCallerWithoutSignIn` | A test has a `caller:` line, and the program has no sign-in: it declares no `identity` block. | Yes |
 | `E0738` | `TypeErrorKind::RefusedNotAnActionCall` | `assert refused` holds something other than a direct call to an action of this program. | Yes |
 | `E0739` | `TypeErrorKind::RefusedWithoutCaller` | `assert refused` in a test, or an `eval`, that does not say who is calling. | Yes |
+| `E0740` | `TypeErrorKind::RefusalStatusOutOfRange` | `return status N <page>` with a number outside 400 through 499: a page refuses a request, and only those statuses say so. | Yes |
+| `E0741` | `TypeErrorKind::RefusalOutsidePage` | `return status N <page>` outside a route that answers `html`. | Yes |
+| `E0742` | `TypeErrorKind::RefusalPageNotText` | `return status N <page>` whose page is not a `String`. | Yes |
 
 ## E08xx: Connectors
 

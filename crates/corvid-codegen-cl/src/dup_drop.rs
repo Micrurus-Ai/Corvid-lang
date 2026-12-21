@@ -663,9 +663,9 @@ fn apply_hoist(root: &mut IrBlock, hoist: &HoistPlan) {
     }) else {
         return;
     };
-    let return_span = match &block.stmts[ret_idx] {
-        IrStmt::Return { span, .. } => *span,
-        _ => zero_span(),
+    let (return_span, return_status) = match &block.stmts[ret_idx] {
+        IrStmt::Return { span, status, .. } => (*span, *status),
+        _ => (zero_span(), None),
     };
     let expr_ty = orig_expr.ty.clone();
     let expr_span = orig_expr.span;
@@ -698,6 +698,8 @@ fn apply_hoist(root: &mut IrBlock, hoist: &HoistPlan) {
             ty: expr_ty,
             span: expr_span,
         }),
+        // A page's refusal stays with the value it is returned with.
+        status: return_status,
         span: return_span,
     };
 
@@ -952,6 +954,7 @@ mod tests {
                 IrStmt::Return {
                     value: Some(local_expr(1, Type::String)),
                     span: span(),
+                    status: None,
                 },
             ],
             Type::String,
@@ -986,6 +989,7 @@ mod tests {
                     span: span(),
                 }),
                 span: span(),
+                status: None,
             }],
             Type::Int,
         );
@@ -1025,6 +1029,7 @@ mod tests {
                         span: span(),
                     }),
                     span: span(),
+                    status: None,
                 },
             ],
             Type::Int,
@@ -1052,6 +1057,7 @@ mod tests {
             vec![IrStmt::Return {
                 value: Some(local_expr(0, Type::String)),
                 span: span(),
+                status: None,
             }],
             Type::String,
         );
@@ -1076,6 +1082,7 @@ mod tests {
                     IrStmt::Return {
                         value: Some(local_expr(1, Type::String)),
                         span: span(),
+                        status: None,
                     },
                 ],
                 Type::String,
@@ -1132,6 +1139,7 @@ mod tests {
                         span: span(),
                     }),
                     span: span(),
+                    status: None,
                 },
             ],
             Type::Int,
