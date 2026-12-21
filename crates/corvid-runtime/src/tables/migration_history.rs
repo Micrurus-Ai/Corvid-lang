@@ -209,6 +209,12 @@ pub struct Differences<'a> {
 /// declared `schemas` with what that leaves. Rebuilding a table can drop
 /// indexes, so indexes are checked after rehearsing the table changes.
 pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], history: &mut dyn MigrationHistory) -> Result<Differences<'a>> {
+    replay(migrations, history)?;
+    stored_differences(schemas, history, Rehearse::Yes)
+}
+
+/// Run `migrations` on `history`, in order.
+pub fn replay(migrations: &[MigrationFile], history: &mut dyn MigrationHistory) -> Result<()> {
     for migration in migrations {
         let sql = std::fs::read_to_string(&migration.path)
             .with_context(|| format!("cannot read migration `{}`", migration.path.display()))?;
@@ -216,7 +222,20 @@ pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], his
             .run(&sql)
             .with_context(|| format!("migration `{}` does not apply in order to an empty database", migration.name))?;
     }
+    Ok(())
+}
 
+/// Whether [`stored_differences`] runs the planned table changes on the
+/// history before it compares indexes, as a planner does on a copy, so a
+/// rebuilt table's lost indexes are seen. Never on a live database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rehearse {
+    Yes,
+    No,
+}
+
+/// Compare the declared `schemas` with what `history` holds now.
+pub fn stored_differences<'a>(schemas: &'a [TableSchema], history: &mut dyn MigrationHistory, rehearse: Rehearse) -> Result<Differences<'a>> {
     let mut differences = Differences::default();
     let Differences { created, changed, refusals, recorded_tables, indexed, index_changes, sql, index_sql } = &mut differences;
     for schema in schemas {
@@ -275,7 +294,7 @@ pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], his
     // its index under the old name.
     // With a refusal there is no safe migration to rehearse. Still
     // report indexes missing from the existing history.
-    if refusals.is_empty() {
+    if refusals.is_empty() && rehearse == Rehearse::Yes {
         history.run(sql).context("the planned migration does not run on the migrated schema")?;
     }
     for schema in schemas {
