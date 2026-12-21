@@ -1,6 +1,6 @@
 # A route that returns an error answers its status
 
-Status: **built, waiting for the owner's approval in writing before it merges.** It changes what a correct program is answered (see [what may change](../stability.md), "Meaning" and "What a server answers"). Readiness item 250, issue #1122. It finishes what [an action that fails says so in its status](an-action-that-fails-says-so-in-its-status.md) began: the owner approved that change for actions on 2026-12-16.
+Status: **built; approved by the owner in writing on 2026-12-21.** It changes what a correct program is answered (see [what may change](../stability.md), "Meaning" and "What a server answers"). Readiness item 250, issue #1122. It finishes what [an action that fails says so in its status](an-action-that-fails-says-so-in-its-status.md) began: the owner approved that change for actions on 2026-12-16.
 
 ## What is wrong today
 
@@ -31,7 +31,7 @@ A route's returned error is answered by the action's rule, `corvid_runtime::acti
 
 1. **Leave routes at `200`.** A route is a lower-level surface than an action, so it could be argued its author picks the status. But the author cannot: a `json` route has no way to set one. And one `Result` answered two ways is the inconsistency the rules forbid.
 2. **A `return status 422 <value>` form for `json` routes**, as page routes have. It adds a second way to say what the declared type already says. It may still come for statuses other than a returned error.
-3. **Honour a variant's `@status(code)`**, which the contract and OpenAPI already advertise for an error choice. Neither server answers it today, before or after this change. Filed as item 265, with the generated clients and OpenAPI, so the three agree in one change.
+3. **Honour a variant's `@status(code)`**, which the contract and OpenAPI already advertise for an error choice. Neither server answers it today, before or after this change. Filed as item 267, with the generated clients and OpenAPI, so the three agree in one change.
 
 ## Three tiers
 
@@ -39,4 +39,4 @@ The backend decides the status once, from the declared type. The interface gets 
 
 ## What it alters in this repository
 
-The tests that call a route declared `-> json Result<T, E>` (`serve_smoke`'s SQLite service, HTTP relay and access log tests; the notes example in `examples_gallery`) were run against the change. One held the old status: `served_outbound_http_obeys_deadlines_and_client_cancellation` expected `200` from the relay's `/wait` route when an upstream redirect is refused and the route returns `Err`; it now expects `422`. The rest pass unchanged. The TypeScript client's route test returns an `Ok`. The generated TypeScript client now throws a `CorvidError` for such a route's `Err`, as it does for an action's; reading it as the typed `Err` again is item 265.
+The tests that call a route declared `-> json Result<T, E>` (`serve_smoke`'s SQLite service, HTTP relay and access log tests; the notes example in `examples_gallery`) were run against the change. One held the old status: `served_outbound_http_obeys_deadlines_and_client_cancellation` expected `200` from the relay's `/wait` route when an upstream redirect is refused and the route returns `Err`; it now expects `422`. The rest pass unchanged. The TypeScript client's route test returns an `Ok`. The generated TypeScript client now throws a `CorvidError` for such a route's `Err`, as it does for an action's; reading it as the typed `Err` again is item 267.
