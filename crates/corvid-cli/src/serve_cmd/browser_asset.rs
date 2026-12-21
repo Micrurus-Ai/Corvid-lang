@@ -11,7 +11,6 @@ use super::ServeState;
 
 // Corvid's own look for a page is `corvid_runtime::page_look`, which every
 // Corvid server sends; it is served here beside the scripts.
-pub(crate) use corvid_runtime::page_look::with_look;
 pub(super) use corvid_runtime::page_look::{with_the_look_it_declares, LOOK_CSS, LOOK_NAME};
 
 #[derive(Default)]

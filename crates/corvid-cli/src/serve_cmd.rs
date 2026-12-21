@@ -98,7 +98,6 @@ use caller::{
     stub_actor_value, EnforcedRouteActor,
 };
 use durable_settings::durable_run_settings;
-pub(crate) use browser_asset::with_look;
 use plain_answers::{auth_error, bad_request, no_route};
 use reply::{
     approval_queued_id, capture_pending_invocation_if_queued, finish, reply_encoding, ReplyEncoding,
