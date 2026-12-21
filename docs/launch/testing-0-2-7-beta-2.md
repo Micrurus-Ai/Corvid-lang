@@ -1,21 +1,21 @@
-# Testing 0.2.7-beta.1
+# Testing 0.2.7-beta.2
 
 Thank you for testing Corvid. This page is for the developers and the AI testers who try the first test release of 0.2.7. It says how to install it, what is new to try, what behaves differently from 0.2.6, what is already known, and how to tell us what you find. You need no knowledge of how Corvid is built.
 
-The full notes are [docs/releases/v0.2.7-beta.1.md](../releases/v0.2.7-beta.1.md).
+The full notes are [docs/releases/v0.2.7-beta.2.md](../releases/v0.2.7-beta.2.md).
 
 ## Install it
 
 The installer gives a test release only to someone who names it. On Linux or macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Micrurus-Ai/Corvid-lang/main/install/install.sh | CORVID_VERSION=v0.2.7-beta.1 sh
+curl -fsSL https://raw.githubusercontent.com/Micrurus-Ai/Corvid-lang/main/install/install.sh | CORVID_VERSION=v0.2.7-beta.2 sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-$env:CORVID_VERSION = "v0.2.7-beta.1"; irm https://raw.githubusercontent.com/Micrurus-Ai/Corvid-lang/main/install/install.ps1 | iex
+$env:CORVID_VERSION = "v0.2.7-beta.2"; irm https://raw.githubusercontent.com/Micrurus-Ai/Corvid-lang/main/install/install.ps1 | iex
 ```
 
 Then check:
@@ -24,7 +24,7 @@ Then check:
 corvid --version
 ```
 
-It should print `0.2.7-beta.1`. Read the documentation at the release's own tag, `v0.2.7-beta.1`, so what you read matches what you run: on GitHub, choose the tag in the branch list. Everything else, `corvid new` included, works as the [quickstart](../book/02-quickstart.md) says.
+It should print `0.2.7-beta.2`. Read the documentation at the release's own tag, `v0.2.7-beta.2`, so what you read matches what you run: on GitHub, choose the tag in the branch list. Everything else, `corvid new` included, works as the [quickstart](../book/02-quickstart.md) says.
 
 ## What is new to try
 
@@ -62,7 +62,7 @@ You do not need to report these. Each is in the notes' Known issues.
 
 ## How to report what you find
 
-Open an issue at <https://github.com/Micrurus-Ai/Corvid-lang/issues/new/choose> and choose **Something does not work**. One finding per issue. Put `0.2.7-beta.1` at the start of the title. Include:
+Open an issue at <https://github.com/Micrurus-Ai/Corvid-lang/issues/new/choose> and choose **Something does not work**. One finding per issue. Put `0.2.7-beta.2` at the start of the title. Include:
 
 - **What you ran:** the program, as small as you can make it, and the exact command or request.
 - **What you expected**, and **what happened instead**: the exact message, status code or page, copied, not described.
