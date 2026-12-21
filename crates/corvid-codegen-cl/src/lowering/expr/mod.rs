@@ -1845,7 +1845,12 @@ pub(super) fn lower_expr(
             // (GR-1): they are gathered from the record before its pointer
             // is released and attached to the field. A number or boolean
             // field becomes a grounded number (GM-4a).
-            let field_val = if matches!(target.ty, Type::Grounded(_)) {
+            // A field that is a grounded number has sources of its own:
+            // the new number carries them, then the record's, at the
+            // lower confidence, as the interpreter merges them.
+            let field_val = if matches!(target.ty, Type::Grounded(_)) && crate::grounded_scalar(&field_meta.ty) {
+                grounded_number::merge_field_sources(builder, module, runtime, struct_ptr, field_val, ungrounded(&field_meta.ty))?
+            } else if matches!(target.ty, Type::Grounded(_)) {
                 give_sources(builder, module, runtime, struct_ptr, field_val, &field_meta.ty)?
             } else {
                 field_val

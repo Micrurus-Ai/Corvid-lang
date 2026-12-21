@@ -109,6 +109,28 @@ pub(in crate::lowering) fn give_sources(
     attach_gathered_sources(builder, module, runtime, value, plain)
 }
 
+/// A grounded number read from a field of the grounded record at
+/// `record`: a new grounded number, with one reference, holding the
+/// field's number, with the field's own sources first and the record's
+/// after, at the lower of the two confidences, as the interpreter reads
+/// it (`read_field`). `field`, owned by the caller, is released.
+pub(in crate::lowering) fn merge_field_sources(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    record: ClValue,
+    field: ClValue,
+    plain: &Type,
+) -> Result<ClValue, CodegenError> {
+    let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+    builder.ins().call(begin, &[]);
+    let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+    builder.ins().call(add, &[field]);
+    builder.ins().call(add, &[record]);
+    let number = take_grounded_number(builder, module, runtime, field, plain);
+    attach_gathered_sources(builder, module, runtime, number, plain)
+}
+
 /// An operator whose result is a grounded number, by the contagion law:
 /// `first + second`, `count > 3`, `not found`, `row.text == label`. Each
 /// grounded operand is a name the expansion bound, so its sources are
