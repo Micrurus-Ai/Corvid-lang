@@ -719,8 +719,9 @@ struct BrowserEnvelope {{
 
 /// A person's browser is answered with a page, as under `corvid serve`: a
 /// failure as a small page saying what the JSON said, where to sign in when
-/// nobody is signed in, and, for a form posted to an action, the way back
-/// or what happened. This server holds no page of its own: it asks the
+/// nobody is signed in, for a form posted to an action, the way back or
+/// what happened, and for a route's form that waits for approval, where it
+/// stands. This server holds no page of its own: it asks the
 /// runner, which answers from `corvid_runtime::browser_answers`, and sends
 /// its own answer unchanged when the runner says to or cannot be asked.
 /// Only a request that lists `text/html` and did not simply succeed starts
@@ -757,7 +758,10 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     let status = response.status().as_u16();
     let action = response.extensions().get::<AnsweredAction>().cloned();
     let form_route = response.extensions().get::<AnsweredFormRoute>().map(|route| route.0);
-    if action.is_none() && status < 400 {{
+    // A route's form that waits for approval is shown the page an action's
+    // form is, so its `202` is asked about too.
+    let route_form_waits = status == 202 && form_route.is_some() && is_form;
+    if action.is_none() && status < 400 && !route_form_waits {{
         return response;
     }}
     let (parts, body) = response.into_parts();

@@ -9,7 +9,9 @@
 //!   send the browser elsewhere. Otherwise it goes to `/`.
 //! - a small HTML page naming what went wrong, with a link back, when the
 //!   input was refused or the action failed;
-//! - a page with the approval's id when the action is waiting for one.
+//! - a page saying it was sent for approval, with a link to where it
+//!   stands, when the action is waiting for one. A form posted to a route
+//!   that waits is shown the same page ([`failures_as_pages`]).
 //!
 //! JSON callers, and forms submitted by the page script with `fetch`, get
 //! the action's ordinary answer.
@@ -53,11 +55,12 @@ pub(super) fn accepts_page(headers: &HeaderMap) -> bool {
     browser_answers::accepts_page(text(headers, header::ACCEPT))
 }
 
-/// The mark on a route's refusal of a form it reads: the route's record
-/// and the form as it was posted, so [`failures_as_pages`] can bring the
-/// form back holding what was typed, as an action's form comes back.
+/// The mark on the answer of a route that reads a form: the route's record
+/// and the form as it was posted, so [`failures_as_pages`] can bring a
+/// refused form back holding what was typed, as an action's form comes
+/// back, and name a form sent for approval as its page names it.
 #[derive(Clone)]
-pub(super) struct RefusedRouteForm {
+pub(super) struct PostedRouteForm {
     pub(super) record: corvid_types::Type,
     pub(super) posted: Bytes,
 }
@@ -93,7 +96,10 @@ pub(super) async fn failures_as_pages(
     let answer = next.run(request).await;
     let status = answer.status();
     let is_json = browser_answers::is_json(text(answer.headers(), header::CONTENT_TYPE));
-    if !(status.is_client_error() || status.is_server_error()) || !is_json {
+    // A route's form that waits for approval is shown the page an action's
+    // form is; its `202` is read here too.
+    let route_form_waits = status == StatusCode::ACCEPTED && is_form(&asked) && answer.extensions().get::<PostedRouteForm>().is_some();
+    if !(status.is_client_error() || status.is_server_error() || route_form_waits) || !is_json {
         return answer;
     }
     let (parts, body) = answer.into_parts();
@@ -101,23 +107,26 @@ pub(super) async fn failures_as_pages(
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     let base = state.auth_context.as_ref().and_then(|ctx| ctx.public_base_url.as_deref());
     let single = |name: &str| super::own_origin::single_header(&asked, name);
+    let types = || -> std::collections::HashMap<_, _> { state.ir.types.iter().map(|declared| (declared.id, declared)).collect() };
+    if route_form_waits {
+        let posted = parts.extensions.get::<PostedRouteForm>().expect("checked above");
+        let name = corvid_runtime::refused_form::route_form_name(&state.ir.forms, &target, &posted.record, std::str::from_utf8(&posted.posted).unwrap_or(""), &types());
+        let back = browser_answers::back_path(single("referer"), single("host"), base);
+        return match browser_answers::route_form(status.as_u16(), &json, &name, back) {
+            Some(answer) => keeping_headers(response(answer), &parts.headers),
+            None => Response::from_parts(parts, axum::body::Body::from(body)),
+        };
+    }
     // A browser's form a route refused comes back holding what was typed,
     // drawn by the one answer a built server draws too.
-    if let (Some(refused), true) = (parts.extensions.get::<RefusedRouteForm>(), is_form(&asked) && status == StatusCode::BAD_REQUEST) {
-        let types: std::collections::HashMap<_, _> = state.ir.types.iter().map(|declared| (declared.id, declared)).collect();
+    if let (Some(refused), true) = (parts.extensions.get::<PostedRouteForm>(), is_form(&asked) && status == StatusCode::BAD_REQUEST) {
         let back = browser_answers::back_path(single("referer"), single("host"), base);
         let drawn = std::str::from_utf8(&refused.posted)
             .ok()
             // The program's forms say what the button of this one said.
-            .and_then(|posted| corvid_runtime::refused_form::refused_route_form_page_among(&state.ir.forms, &target, &refused.record, posted, &json, &back, &types));
+            .and_then(|posted| corvid_runtime::refused_form::refused_route_form_page_among(&state.ir.forms, &target, &refused.record, posted, &json, &back, &types()));
         if let Some(form) = drawn {
-            let mut page = (status, Html(form)).into_response();
-            for (name, value) in &parts.headers {
-                if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
-                    page.headers_mut().append(name.clone(), value.clone());
-                }
-            }
-            return page;
+            return keeping_headers((status, Html(form)).into_response(), &parts.headers);
         }
     }
     let request = browser_answers::Asked { loading_a_page, referer: single("referer"), host: single("host"), path: Some(&path), ..Default::default() };
@@ -130,8 +139,15 @@ pub(super) async fn failures_as_pages(
     }
     let back = browser_answers::way_back(&request, base);
     let ways = ways_to_sign_in(&state);
-    let mut page = (status, Html(browser_answers::failure_page(status.as_u16(), &json, loading_a_page, &ways, back.as_deref(), next.as_deref()))).into_response();
-    for (name, value) in &parts.headers {
+    let page = (status, Html(browser_answers::failure_page(status.as_u16(), &json, loading_a_page, &ways, back.as_deref(), next.as_deref()))).into_response();
+    keeping_headers(page, &parts.headers)
+}
+
+/// `page`, with the headers the answer it replaces carried besides its body
+/// (a cookie, a trace id, where to read an approval), as a built server
+/// keeps them.
+fn keeping_headers(mut page: Response, headers: &HeaderMap) -> Response {
+    for (name, value) in headers {
         if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
             page.headers_mut().append(name.clone(), value.clone());
         }

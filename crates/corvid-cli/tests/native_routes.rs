@@ -2264,3 +2264,89 @@ fn a_built_server_shows_the_approval_pages_as_corvid_serve_does() {
     assert!(page("nothing waits").3.contains("Nothing is waiting for approval."), "{:?}", page("nothing waits"));
     assert!(page("the reviewer's page").2.starts_with("text/html"), "{:?}", page("the reviewer's page"));
 }
+
+const REFUND_FORM: &str = r#"identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        helper: "tickets.use"
+        manager: "approvals.decide"
+
+type RefundRequest:
+    ticket: Int
+    reason: String
+
+agent close_as_refunded(ticket: Int, reason: String, by: String) -> String:
+    approve CloseAsRefunded(ticket, reason)
+    return "Ticket " + ticket.to_string() + " refunded for " + by
+
+traces: none
+
+server helpdesk:
+    route GET "/" -> html:
+        return form_for("POST /refunds", "Ask for a refund")
+
+    @approval(role: "manager", risk: "refund", data: "ticket", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+    route POST "/refunds" form RefundRequest -> json String requires authenticated:
+        return close_as_refunded(body.ticket, body.reason, actor.id)
+"#;
+
+/// A browser's form posted to a route behind `@approval` was shown the
+/// `202` receipt as raw JSON (market readiness, item 252). It is shown the
+/// page an action's form is shown: **Sent for approval**, the form named
+/// as its button names it, and **See where it stands** leading to the
+/// approval. Both servers answer alike; a program keeps the receipt.
+#[test]
+fn a_routes_form_sent_for_approval_is_shown_a_page_by_both_servers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = write_program(dir.path(), REFUND_FORM);
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let hana = serve_support::seed_actor(&data, "hana", "helper");
+    let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
+
+    const FORM: &str = "application/x-www-form-urlencoded";
+    let browser = [
+        &[("Accept".to_string(), "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".to_string()), ("Referer".to_string(), "http://localhost/".to_string())][..],
+        &hana[..],
+    ]
+    .concat();
+    let script = [&[("Accept".to_string(), "*/*".to_string())][..], &hana[..]].concat();
+    // The answer with the approval's address, which differs between any
+    // two requests, written over; and that address.
+    let waited = |addr: &str, form: &str, headers: &[(String, String)]| -> (Answer, String) {
+        let mut answer = send_typed_as(addr, "POST", "/refunds", FORM, form, headers);
+        let poll = answer.location.clone().unwrap_or_else(|| panic!("{addr} {form}: an address to read it at: {answer:?}"));
+        assert!(poll.starts_with("/__approvals/"), "{answer:?}");
+        answer.body = answer.body.replace(&poll, "/__approvals/<id>");
+        answer.location = Some("/__approvals/<id>".into());
+        (answer, poll)
+    };
+
+    for (form, name) in [("corvid_form=1&ticket=7&reason=charged+twice", "Ask for a refund"), ("ticket=8&reason=never+arrived", "Refund request")] {
+        let (served, poll) = waited(&served_addr, form, &browser);
+        let (built, _) = waited(&built_addr, form, &browser);
+        assert_eq!(served.status, 202, "{served:?}");
+        assert!(served.content_type.starts_with("text/html"), "a page, not JSON: {served:?}");
+        assert!(served.body.contains("<h1>Sent for approval</h1>"), "{served:?}");
+        assert!(served.body.contains(&format!("{name} is waiting for someone to approve it.")), "{served:?}");
+        assert!(served.body.contains("<a href=\"/__approvals/<id>\">See where it stands</a>") && served.body.contains("<a href=\"/\">Back</a>"), "{served:?}");
+        assert!(!served.body.contains("approval_id") && !served.body.contains("Open approvals"), "{served:?}");
+        assert_eq!(built, served, "{form}: corvid serve and the built server answered differently");
+        // The link leads to a page that says where the request stands.
+        let stands = send_as(&served_addr, "GET", &poll, "", &browser);
+        assert_eq!(stands.status, 200, "{stands:?}");
+        assert!(stands.body.contains("<h1>Waiting for approval</h1>"), "{stands:?}");
+    }
+
+    // A program, whether it posts the form or JSON, keeps the receipt.
+    for addr in [&served_addr, &built_addr] {
+        let answer = send_typed_as(addr, "POST", "/refunds", FORM, "ticket=9&reason=late", &script);
+        assert_eq!(answer.status, 202, "{answer:?}");
+        let receipt: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("JSON, not {answer:?}"));
+        let id = receipt["approval_id"].as_str().expect("an approval id");
+        assert_eq!(receipt, corvid_runtime::approval_answers::queued(id), "{addr}");
+    }
+}

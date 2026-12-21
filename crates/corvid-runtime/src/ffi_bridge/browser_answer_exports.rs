@@ -3,7 +3,7 @@
 //!
 //! The server holds no page of its own. When it is about to answer a
 //! request that asked for a page with a failure, or has answered a form
-//! posted to an action, it runs the runner once more with
+//! posted to an action or sent a route's form for approval, it runs the runner once more with
 //! `CORVID_BROWSER_ANSWER=1` and one line on standard input: what the
 //! request's headers said, and the answer it was about to send
 //! ([`BrowserRequest`]). The runner decides through
@@ -87,6 +87,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         host: request.host.as_deref(),
         path: request.path.as_deref(),
     };
+    let route_form = route_form_name(table, &request);
     let answered = Answered {
         status: request.status,
         content_type: request.answer_content_type.as_deref(),
@@ -95,6 +96,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         // What the action names in `requires`, from the route table, as
         // `corvid serve` reads it from the program.
         permissions: request.action.as_deref().map_or(&[], |action| table.action_permissions(action)),
+        route_form: route_form.as_deref(),
     };
     let answer = refused_form_again(table, &request, &asked, public_base.as_deref())
         .or_else(|| browser_answers::for_browser(&asked, &answered, &ways, public_base.as_deref()));
@@ -107,6 +109,20 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     let _ = out.write_all(line.as_bytes());
     let _ = out.flush();
     std::process::exit(ANSWER_EXIT)
+}
+
+/// What a page calls the form a route read, as `corvid serve` calls it
+/// (`crate::refused_form::route_form_name`): `None` when an action, or a
+/// route that reads no form, answered, or the form posted is not kept.
+/// Read only for an answer that may show it: a `202`.
+fn route_form_name(table: &RouteTable, request: &BrowserRequest) -> Option<String> {
+    let (None, Some(index), 202) = (request.action.as_deref(), request.form_route, request.status) else { return None };
+    let plan = corvid_public_json::DecodePlan::from_text(table.form_plan(index)?)
+        .unwrap_or_else(|reason| stop(format!("internal compiler error: a form does not read: {reason}")));
+    let types = plan.types.iter().map(|ty| (ty.id, ty)).collect();
+    let path = request.path.as_deref()?.split('?').next()?;
+    let target = format!("{} {path}", request.method);
+    Some(crate::refused_form::route_form_name(&table.forms(), &target, &plan.root, request.posted.as_deref().unwrap_or(""), &types))
 }
 
 /// A browser's form an action refused, drawn again holding what was typed,
