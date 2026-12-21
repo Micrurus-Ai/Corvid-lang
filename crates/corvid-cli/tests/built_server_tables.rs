@@ -327,7 +327,10 @@ fn both_servers_refuse_a_database_changed_by_hand_in_the_same_words() {
     };
     let served_sentence = sentence(&served, "corvid serve");
     assert!(served_sentence.starts_with("database `desk` is not stored as declared: "), "{served}");
-    assert!(served_sentence.contains("`Note`") && served_sentence.contains("`text`"), "names the table and the column: {served}");
+    assert!(
+        served_sentence.contains("table `Note`: column `text` is stored as `Int`; the program declares `String`"),
+        "says what is stored against what is declared: {served}"
+    );
     assert!(served_sentence.ends_with("the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`"), "{served}");
     assert_eq!(sentence(&built, "main_server"), served_sentence, "the built server says what corvid serve says:\n{built}");
 
@@ -396,7 +399,10 @@ fn both_servers_refuse_a_postgres_database_changed_by_hand_in_the_same_words() {
     };
     let served_sentence = sentence(&served, "corvid serve");
     assert!(served_sentence.starts_with("database `desk` is not stored as declared: "), "{served}");
-    assert!(served_sentence.contains("`Note`") && served_sentence.contains("`text`"), "names the table and the column: {served}");
+    assert!(
+        served_sentence.contains("table `Note`: column `text` is stored as an optional `String`; the program declares `String`"),
+        "says what is stored against what is declared: {served}"
+    );
     assert_eq!(sentence(&built, "main_server"), served_sentence, "the built server says what corvid serve says:\n{built}");
 
     admin.batch_execute(&format!("ALTER TABLE {schema}.\"Note\" ALTER COLUMN \"text\" SET NOT NULL")).unwrap();

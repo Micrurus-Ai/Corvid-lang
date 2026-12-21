@@ -48,11 +48,25 @@ pub struct StoredColumn {
 pub struct PlanRefusal {
     pub difference: String,
     pub fix: String,
+    /// The difference as what is stored against what is declared, for a
+    /// database that is meant to be as declared already; the same as
+    /// `difference` where that already says it so.
+    pub stored: String,
 }
 
 impl PlanRefusal {
     fn new(difference: String, fix: &str) -> Self {
-        Self { difference, fix: fix.to_string() }
+        Self { stored: difference.clone(), difference, fix: fix.to_string() }
+    }
+
+    /// A refusal whose difference is worded as stored against declared.
+    pub fn stated(difference: String) -> Self {
+        Self::new(difference, "")
+    }
+
+    fn stored_as(mut self, stored: String) -> Self {
+        self.stored = stored;
+        self
     }
 }
 
@@ -71,7 +85,12 @@ impl std::fmt::Display for PlanRefusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableChange {
     pub statements: Vec<String>,
+    /// Each change, as the migration makes it ("rename `title` to `name`").
     pub summary: Vec<String>,
+    /// The same changes, as what is stored against what is declared
+    /// ("column `name` is still stored as `title`"), for a database that
+    /// is meant to be as declared already.
+    pub differences: Vec<String>,
 }
 
 /// Where a declared column's values come from.
@@ -114,7 +133,8 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
             refusals.push(PlanRefusal::new(
                 format!("table `{}` stores column `{}`, which it no longer declares", table.name, column.name),
                 &format!("declare it again, name it in `renamed from` on the field it became, or write `retired {}` to drop it and its data", column.name),
-            ));
+            )
+            .stored_as(format!("table `{}` stores column `{}`, which the program does not declare", table.name, column.name)));
         }
     }
 
@@ -127,12 +147,18 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
         match source {
             Source::New => {
                 if is_key {
-                    refusals.push(PlanRefusal::new(format!("table `{}` gains the key `{name}`", table.name), "changing a table's key is not planned, so create a new table"));
+                    refusals.push(
+                        PlanRefusal::new(format!("table `{}` gains the key `{name}`", table.name), "changing a table's key is not planned, so create a new table")
+                            .stored_as(format!("table `{}`: key `{name}` is declared but not stored", table.name)),
+                    );
                 } else if !nullable {
-                    refusals.push(PlanRefusal::new(
-                        format!("table `{}` gains the required column `{name}`, and existing rows have no value for it", table.name),
-                        "declare it as an `Option` first, fill it, then make it required",
-                    ));
+                    refusals.push(
+                        PlanRefusal::new(
+                            format!("table `{}` gains the required column `{name}`, and existing rows have no value for it", table.name),
+                            "declare it as an `Option` first, fill it, then make it required",
+                        )
+                        .stored_as(format!("table `{}`: column `{name}` is declared but not stored", table.name)),
+                    );
                 } else {
                     added.push((*name, kind));
                 }
@@ -149,7 +175,12 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                             if is_key { "is declared the key but is not" } else { "is no longer the key but is" }
                         ),
                         "changing a table's key is not planned, so create a new table",
-                    ));
+                    )
+                    .stored_as(format!(
+                        "table `{}`: `{name}` {}",
+                        table.name,
+                        if is_key { "is declared the key but is not stored as the key" } else { "is stored as the key but is not declared the key" }
+                    )));
                     continue;
                 }
                 let Some(stored_kind) = table.engine.kind_of(&column.sql_type) else {
@@ -176,7 +207,8 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                             kind_label(kind)
                         ),
                         "add a new column, embed the text into it, then retire this one",
-                    ));
+                    )
+                    .stored_as(stored_label(&table.name, name, stored_kind, column.not_null, kind, nullable)));
                 } else if kind_changes && !(stored_kind == ColumnKind::Integer && kind == ColumnKind::Real) {
                     refusals.push(PlanRefusal::new(
                         format!(
@@ -186,11 +218,13 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                             kind_label(kind)
                         ),
                         "add a new column, fill it from this one, then retire this one",
-                    ));
+                    )
+                    .stored_as(stored_label(&table.name, name, stored_kind, column.not_null, kind, nullable)));
                 } else if kind_changes || null_changes {
                     altered.push(Alteration {
                         name,
                         label: change_label(name, stored_kind, column.not_null, kind, nullable),
+                        stored: column_stored_label(name, stored_kind, column.not_null, kind, nullable),
                         new_type: kind_changes.then_some(kind),
                         nullable: null_changes.then_some(nullable),
                     });
@@ -210,6 +244,11 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
     summary.extend(added.iter().map(|(name, _)| format!("add `{name}`")));
     summary.extend(retired.iter().map(|name| format!("drop retired `{name}` and its data")));
     summary.extend(altered.iter().map(|a| a.label.clone()));
+    let mut differences = Vec::new();
+    differences.extend(renames.iter().map(|(old, new)| format!("column `{new}` is still stored as `{old}`")));
+    differences.extend(added.iter().map(|(name, _)| format!("column `{name}` is declared but not stored")));
+    differences.extend(retired.iter().map(|name| format!("column `{name}` is retired but still stored")));
+    differences.extend(altered.iter().map(|a| a.stored.clone()));
 
     let table_name = quote(&table.name);
     let statements = if altered.is_empty() || !table.engine.rebuilds_to_alter() {
@@ -247,13 +286,15 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
     } else {
         rebuild_statements(table, &columns)
     };
-    Ok(Some(TableChange { statements, summary }))
+    Ok(Some(TableChange { statements, summary, differences }))
 }
 
 /// A stored column whose type or nullability changes.
 struct Alteration<'a> {
     name: &'a str,
     label: String,
+    /// The same change, as stored against declared.
+    stored: String,
     /// The new storage kind, when it changes.
     new_type: Option<ColumnKind>,
     /// Whether the column now admits no value, when that changes.
@@ -299,10 +340,23 @@ fn kind_label(kind: ColumnKind) -> String {
     }
 }
 
+/// A column's kind, with "an optional" before it when it may hold no value.
+fn describe(kind: ColumnKind, optional: bool) -> String {
+    if optional { format!("an optional {}", kind_label(kind)) } else { kind_label(kind) }
+}
+
+/// A stored column whose type or nullability is not as declared, as what
+/// is stored against what is declared.
+fn stored_label(table: &str, name: &str, from: ColumnKind, from_not_null: bool, to: ColumnKind, to_nullable: bool) -> String {
+    format!("table `{table}`: {}", column_stored_label(name, from, from_not_null, to, to_nullable))
+}
+
+/// [`stored_label`] without the table, for a line the table already heads.
+fn column_stored_label(name: &str, from: ColumnKind, from_not_null: bool, to: ColumnKind, to_nullable: bool) -> String {
+    format!("column `{name}` is stored as {}; the program declares {}", describe(from, !from_not_null), describe(to, to_nullable))
+}
+
 fn change_label(name: &str, from: ColumnKind, from_not_null: bool, to: ColumnKind, to_nullable: bool) -> String {
-    let describe = |kind, optional: bool| {
-        if optional { format!("an optional {}", kind_label(kind)) } else { kind_label(kind).to_string() }
-    };
     let mut label = format!("change `{name}` from {} to {}", describe(from, !from_not_null), describe(to, to_nullable));
     if from_not_null == to_nullable && !to_nullable {
         label.push_str("; the migration fails, changing nothing, while any row has no value");
@@ -371,6 +425,41 @@ mod tests {
                 "ALTER TABLE \"Shelf\" DROP COLUMN \"legacy\";",
             ]
         );
+    }
+
+    #[test]
+    fn each_change_is_also_worded_as_stored_against_declared() {
+        let declared = table(
+            vec![
+                ("id", Type::Int),
+                ("title", Type::String),
+                ("count", optional(Type::Int)),
+                ("note", optional(Type::String)),
+                ("revision", Type::Int),
+            ],
+            &[("title", "name")],
+            &["legacy"],
+        );
+        let change = plan_table_change(&declared, &stored()).unwrap().expect("a change");
+        assert_eq!(
+            change.differences,
+            vec![
+                "column `title` is still stored as `name`",
+                "column `note` is declared but not stored",
+                "column `legacy` is retired but still stored",
+                "column `count` is stored as `Int`; the program declares an optional `Int`",
+            ]
+        );
+        assert_eq!(change.differences.len(), change.summary.len(), "one wording of each change: {:#?}", change.summary);
+    }
+
+    #[test]
+    fn a_refused_change_is_also_worded_as_stored_against_declared() {
+        let narrowed = table(vec![("id", Type::Int), ("name", Type::Int), ("count", Type::Int), ("revision", Type::Int)], &[], &["legacy"]);
+        let refusals = plan_table_change(&narrowed, &stored()).unwrap_err();
+        let stored: Vec<&str> = refusals.iter().map(|refusal| refusal.stored.as_str()).collect();
+        assert_eq!(stored, vec!["table `Shelf`: column `name` is stored as `String`; the program declares `Int`"]);
+        assert!(refusals[0].difference.contains("changes from `String` to `Int`"), "the planner keeps its own words: {refusals:#?}");
     }
 
     #[test]

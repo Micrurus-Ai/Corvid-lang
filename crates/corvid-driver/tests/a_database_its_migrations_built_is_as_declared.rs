@@ -39,7 +39,7 @@ fn described(diff: Differences<'_>) -> Vec<String> {
     found.extend(diff.created.iter().map(|table| format!("create `{}`", table.name)));
     found.extend(diff.changed.iter().flat_map(|(table, change)| change.summary.iter().map(move |line| format!("`{}`: {line}", table.name))));
     found.extend(diff.recorded_tables.iter().map(|table| format!("records for `{}`", table.name)));
-    found.extend(diff.index_changes);
+    found.extend(diff.index_changes.into_iter().map(|change| change.difference));
     found
 }
 

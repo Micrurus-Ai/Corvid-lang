@@ -3,7 +3,7 @@
 When a SQLite table is not stored the way the program declares it, `corvid serve`, `corvid jobs run`, a built server and a built job runner refuse to start. This covers a column's type or nullability changed, or an index dropped, after the migrations ran. The refusal names the table, the column and what differs:
 
 ```text
-`corvid serve` did not start: database `desk` is not stored as declared: table `Note`: column `text` changes from `Int` to `String`, which does not convert every stored value exactly; the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`
+`corvid serve` did not start: database `desk` is not stored as declared: table `Note`: column `text` is stored as `Int`; the program declares `String`; the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`
 ```
 
 What to know:

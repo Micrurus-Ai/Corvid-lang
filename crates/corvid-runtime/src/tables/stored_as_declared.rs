@@ -11,7 +11,7 @@
 //! PostgreSQL, neither of which writes. Every server asks here
 //! and refuses in the same words.
 
-use super::migration_history::{difference_lines, Refused};
+use super::migration_history::{difference_lines, Worded};
 use super::{stored_differences, DeclaredSchemas, DeclaredTable, LiveSqliteHistory, Rehearse, TableEngine};
 use crate::Runtime;
 
@@ -55,7 +55,7 @@ pub async fn hand_edit_refusal(runtime: &Runtime, tables: &[DeclaredTable], decl
             },
         }
         .map_err(|e| format!("{e:#}"))?;
-        let lines = difference_lines(diff, Refused::DifferenceOnly);
+        let lines = difference_lines(diff, Worded::AsStored);
         if !lines.is_empty() {
             found.push(format!("database `{database}` is not stored as declared: {}", lines.join("; ")));
         }
