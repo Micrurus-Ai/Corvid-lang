@@ -137,6 +137,8 @@ A program with an `identity` block needs each provider's client id and secret to
 corvid serve main.cor --dev-sign-in
 ```
 
+A server built with `corvid build main.cor --target=server` takes the same flag, with the same rules below: `./target/server/main_server --dev-sign-in`. It listens where `CORVID_HOST` says, and keeps the people it signs in under `CORVID_SERVE_DATA_DIR`, which a built server that signs people in always has.
+
 Open `/auth/dev` (the app's own sign-in link leads there too), type a name, tick the roles you want from the ones the `identity` block declares, and you are signed in with an ordinary session. Sign in under a second name to be a second person, for example to review an approval the first one asked for.
 
 The page signs anyone in as any role, so:

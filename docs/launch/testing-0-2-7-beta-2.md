@@ -24,7 +24,7 @@ Then check:
 corvid --version
 ```
 
-It should print `0.2.7-beta.2`. Read the documentation at the release's own tag, `v0.2.7-beta.2`, so what you read matches what you run: on GitHub, choose the tag in the branch list. Everything else, `corvid new` included, works as the [quickstart](../book/02-quickstart.md) says.
+It prints the version, then the commit and the date it was built from: `corvid 0.2.7-beta.2 (66fbf0b, 2026-12-21)`. Read the documentation at the release's own tag, `v0.2.7-beta.2`, so what you read matches what you run: on GitHub, choose the tag in the branch list. Everything else, `corvid new` included, works as the [quickstart](../book/02-quickstart.md) says.
 
 ## What is new to try
 

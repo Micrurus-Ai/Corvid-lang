@@ -358,6 +358,10 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         super::state::not_a_run();
         check_sign_in(&table);
     }
+    if std::env::var("CORVID_DEV_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
+        super::state::not_a_run();
+        check_dev_sign_in(&table);
+    }
     if std::env::var("CORVID_TABLES_CHECK").ok().as_deref() == Some("1") {
         super::state::not_a_run();
         check_tables(&table);
@@ -465,11 +469,19 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
 }
 
 /// What a sign-in request is, as the server hands it to the runner on one
-/// line of standard input: the route, its provider, its raw query, and the
-/// `Host` and `Cookie` headers.
+/// line of standard input: the route, its provider, its raw query, the
+/// `Host`, `Origin` and `Cookie` headers, and for the development sign-in
+/// page its method and the form posted to it.
 #[derive(Deserialize)]
 struct SignInRequest {
     route: String,
+    #[serde(default)]
+    method: String,
+    #[serde(default)]
+    origin: Option<String>,
+    /// The form posted to `/auth/dev`, as it was sent.
+    #[serde(default)]
+    body: Option<String>,
     #[serde(default)]
     provider: String,
     /// The raw query string, read as any route's query is.
@@ -493,7 +505,31 @@ pub(super) fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::cont
         .ok_or_else(|| "this program declares no `identity` block, so it signs no one in".to_string())?;
     let data_dir = crate::data_dir::from_environment()?
         .ok_or_else(|| "signing in keeps sessions under CORVID_SERVE_DATA_DIR, which is not set".to_string())?;
-    crate::sign_in::context::AuthContext::from_identity(identity, Some(&data_dir), false)
+    crate::sign_in::context::AuthContext::from_identity(identity, Some(&data_dir), crate::sign_in::dev::asked_by_the_server())
+}
+
+/// The server's check as it starts with `--dev-sign-in`: refused, with
+/// `corvid serve`'s sentence and exit 1, unless the server listens on this
+/// computer only (`CORVID_DEV_SIGN_IN_LISTEN`, the address it was told to
+/// listen on) and `CORVID_PUBLIC_URL` names this computer. Otherwise the
+/// warning a server prints, for the address it listens on
+/// (`CORVID_DEV_SIGN_IN_BOUND`), on standard output, and exit 0. A program
+/// that signs no one in prints nothing.
+fn check_dev_sign_in(table: &RouteTable) -> ! {
+    let env = |key: &str| std::env::var(key).ok();
+    let listen = env("CORVID_DEV_SIGN_IN_LISTEN").unwrap_or_default();
+    if let Some(reason) = crate::sign_in::dev::refusal(&listen, env("CORVID_PUBLIC_URL").as_deref()) {
+        eprintln!("{reason}");
+        std::process::exit(1)
+    }
+    if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
+        let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
+        // A server that keeps nothing removes its directory when it stops,
+        // so what the page makes ends with it, as if kept in memory.
+        let store = ctx.dev_sign_in.as_ref().and_then(|dev| dev.store.clone()).filter(|_| !crate::data_dir::keeps_nothing());
+        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), store.as_deref()));
+    }
+    std::process::exit(0)
 }
 
 /// Build the sign-in context and end the run: 0 when the deployment can sign
@@ -508,7 +544,10 @@ fn check_sign_in(table: &RouteTable) -> ! {
     if env("CORVID_SERVE_DATA_DIR").map_or(true, |dir| dir.trim().is_empty()) {
         unset.push(("CORVID_SERVE_DATA_DIR".into(), crate::data_dir::STATE_NOT_DECLARED.into()));
     }
-    if let Some(identity) = table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()) {
+    // Under `--dev-sign-in` a provider with no credentials is the
+    // development sign-in page, as under `corvid serve`.
+    let identity = table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).filter(|_| !crate::sign_in::dev::asked_by_the_server());
+    if let Some(identity) = identity {
         for provider in &identity.providers {
             unset.extend(crate::sign_in::provider::missing_credentials(provider, &env));
         }
@@ -563,7 +602,21 @@ fn answer_sign_in(table: &RouteTable) -> ! {
     let answer = match request.route.as_str() {
         // `next`, the page to return to once signed in, as `corvid serve`
         // keeps it.
-        "login" => answers::remembering_return(&ctx, answers::login(&ctx, &request.provider, host), take("next").as_deref()),
+        "login" => crate::sign_in::dev::login(&ctx, &request.provider, host, take("next").as_deref()),
+        "dev" if request.method == "POST" => {
+            let posted = request.body.as_deref().unwrap_or_default();
+            let fields: Vec<(String, String)> = corvid_text::form_values(posted)
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|(name, values)| values.into_iter().map(move |value| (name.clone(), value)))
+                .collect();
+            let signed_in = crate::sign_in::dev::sign_in(&ctx, host, request.origin.as_deref(), cookie, &fields);
+            if let Some(said) = signed_in.said {
+                eprintln!("corvid server: {said}");
+            }
+            signed_in.answer
+        }
+        "dev" => crate::sign_in::dev::page(&ctx, take("next").as_deref(), host, request.origin.as_deref()),
         "callback" => {
             let query = answers::CallbackQuery { code: take("code"), state: take("state"), error: take("error") };
             answers::callback(&ctx, &request.provider, query, host, cookie)
@@ -657,12 +710,14 @@ fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, cre
     }
 }
 
-/// The program's durable session store, under `CORVID_SERVE_DATA_DIR`.
+/// The program's session store, under `CORVID_SERVE_DATA_DIR`: the one
+/// its sign-ins were kept in, the development one for a server started
+/// with `--dev-sign-in`.
 pub(super) fn session_store() -> crate::SessionAuthRuntime {
     let data_dir = crate::data_dir::from_environment()
         .unwrap_or_else(|error| stop(error))
         .unwrap_or_else(|| stop("a signed-in route reads its sessions from CORVID_SERVE_DATA_DIR, which is not set".into()));
-    crate::SessionAuthRuntime::open(crate::route_policy::auth_store_in(&data_dir)).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")))
+    crate::SessionAuthRuntime::open(crate::route_policy::sessions_store_in(&data_dir, crate::sign_in::dev::asked_by_the_server())).unwrap_or_else(|error| stop(format!("the session store could not be opened: {error}")))
 }
 
 /// The name one authorization decision is audited under.
