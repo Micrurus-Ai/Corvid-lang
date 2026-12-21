@@ -37,9 +37,9 @@ pub(crate) struct ActionEndpoint {
     pub(crate) params: Vec<(String, Type)>,
     /// Each input parameter's own `where` rule, in the order of `params`:
     /// a parameter is read holding it, so a value that breaks it is a
-    /// refused input and never a call that fails when it starts. Beside
-    /// `params` and not inside it, because a refused form is drawn from
-    /// `params` as they are (`corvid_runtime::refused_form::FormInput`).
+    /// refused input and never a call that fails when it starts, and a
+    /// refused form draws each parameter's control holding it
+    /// (`corvid_runtime::refused_form::FormInput::Parameters`).
     pub(crate) rules: Vec<Option<corvid_ast::Refinement>>,
     pub(crate) whole_input: Option<Type>,
     /// For each declared parameter, in order: whether it is the caller.

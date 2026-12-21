@@ -20,6 +20,7 @@ use axum::body::{Body, Bytes};
 use axum::response::{Html, IntoResponse, Response};
 use corvid_ir::IrType;
 use corvid_resolve::DefId;
+use corvid_runtime::browser_forms::FormField;
 use corvid_runtime::refused_form::{refused_form_page_among, FormInput};
 
 use crate::action_calls::ActionEndpoint;
@@ -38,7 +39,11 @@ pub(super) fn page(
     let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|declared| (declared.id, declared)).collect();
     let input = match &endpoint.whole_input {
         Some(record) => FormInput::Record(record),
-        None => FormInput::Parameters(&endpoint.params),
+        // Each parameter with the rule it is read holding, so the form
+        // draws what the server checks.
+        None => FormInput::Parameters(
+            endpoint.params.iter().zip(&endpoint.rules).map(|((name, ty), rule)| FormField::parameter(name, ty, rule.as_ref())).collect(),
+        ),
     };
     refused_form_page_among(&ir.forms, &endpoint.name, &endpoint.path, input, std::str::from_utf8(body).ok()?, json, back, &types_by_id)
 }

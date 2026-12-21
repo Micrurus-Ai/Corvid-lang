@@ -133,15 +133,19 @@ fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Aske
         return Some(browser_answers::BrowserAnswer { status: 400, location: None, page: Some(page) });
     }
     let name = request.action.as_deref()?;
-    let (plans, input): (Vec<DecodePlan>, Option<Vec<String>>) = match table.action(name)?.form()? {
+    let action = table.action(name)?;
+    let (plans, input): (Vec<DecodePlan>, Option<Vec<&str>>) = match action.form()? {
         ActionForm::Record(plan) => (vec![read(plan)], None),
-        ActionForm::Parameters(params) => (params.iter().map(|param| read(&param.plan)).collect(), Some(params.iter().map(|param| param.name.clone()).collect())),
+        ActionForm::Parameters(params) => (params.iter().map(|param| read(&param.plan)).collect(), Some(params.iter().map(|param| param.name.as_str()).collect())),
     };
     let types = plans.iter().flat_map(|plan| plan.types.iter()).map(|ty| (ty.id, ty)).collect();
-    let parameters: Vec<(String, corvid_types::Type)> = input.iter().flatten().cloned().zip(plans.iter().map(|plan| plan.root.clone())).collect();
     let input = match input {
         None => FormInput::Record(&plans[0].root),
-        Some(_) => FormInput::Parameters(&parameters),
+        // Each parameter with the rule it is read holding, from the same
+        // entry of the table, so the form draws what the server checks.
+        Some(names) => FormInput::Parameters(
+            names.into_iter().zip(&plans).map(|(param, plan)| crate::browser_forms::FormField::parameter(param, &plan.root, action.parameter_rule(param))).collect(),
+        ),
     };
     let path = format!("{}{name}", corvid_types::action_input::ACTIONS_PATH);
     let page = refused_form_page_among(&table.forms(), name, &path, input, request.posted.as_deref()?, &refusal, &back, &types)?;

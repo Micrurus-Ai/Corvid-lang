@@ -203,6 +203,16 @@ impl<'a> From<&'a corvid_ir::IrField> for FormField<'a> {
     }
 }
 
+impl<'a> FormField<'a> {
+    /// An action's own input parameter as a field of its form: its name,
+    /// its type and the `where` rule written on it, so its control is drawn
+    /// as a record's field with the same rule is. A parameter has no
+    /// `shown as`, so its label is made from its name.
+    pub fn parameter(name: &'a str, ty: &'a Type, rule: Option<&'a corvid_ast::Refinement>) -> Self {
+        Self { name, label: None, ty, rule }
+    }
+}
+
 /// A form posted to the action at `path` and refused, drawn again
 /// (docs/proposals/a-refused-form-comes-back.md, slice 2): the same
 /// controls `form_for` draws, each holding the text that was sent in

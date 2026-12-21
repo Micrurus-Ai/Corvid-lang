@@ -667,6 +667,8 @@ When a route refuses a form's values (a value its types or rules refuse, a missi
 
 The button of a form drawn again says the words you gave `form_for`: `form_for(place_hold, "Hold this book")` comes back with a button that says "Hold this book", from `corvid serve` and from a built server alike. Each `form_for` call has a number, and a form that posts carries it in a hidden `corvid_form` field. The server looks the number up in the program, and when that form posts to the address the request came to, draws the button with that form's label; the words are always the program's own, never anything the request carried. A `GET` form carries no number, because its fields go in the address and a refused query is answered in JSON. A label that is worked out as the program runs, such as a variable, is not kept: that button says the action's name as words ("Place hold"), or "Send" for a route's form.
 
+A form an action refuses comes back the same way, and so does one written by hand for an action that takes one field per parameter, such as `print_copies(copies: Int where between(1, 9), note: String where not_blank)`. A rule written on a parameter reaches its control as the same rule on a record's field does: `copies` comes back as a number control with its `min` and `max`, and `note` as a `required` field that refuses text that is only white space, on `corvid serve` and in a built server alike.
+
 A form can call an action in place of a route. The action is named, and the compiler checks the initial record against its input, so renaming a field of `MoveCard` is an error at the form:
 
 ```corvid-fragment

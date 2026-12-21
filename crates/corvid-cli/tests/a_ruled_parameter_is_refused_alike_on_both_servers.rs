@@ -28,6 +28,16 @@ action archive(card: Int where between(1, 9)) -> Int requires anyone:
 
 action pick(tags: List<String> where len_between(1, 2), note: String) -> String requires anyone:
     return note + ": " + tags.join(", ")
+
+action print_copies(copies: Int where between(1, 9), note: String where not_blank) -> String requires anyone:
+    return note + " x" + copies.to_string()
+
+type CopiesOrder:
+    copies: Int where between(1, 9)
+    note: String where not_blank
+
+action print_order(order: CopiesOrder) -> String requires anyone:
+    return order.note
 "#;
 
 /// A server, its port, and the folder it runs in, removed only once the
@@ -105,4 +115,44 @@ fn a_ruled_parameter_is_refused_alike_on_both_servers() {
         assert_eq!(from_serve.0, *status, "`corvid serve` on {action} {body}: {}", from_serve.1);
         assert_eq!(from_built, from_serve, "the built server answers {action} {body} as `corvid serve` does");
     }
+}
+
+/// The controls of a form page, from the first label to the button: what
+/// is drawn for the fields, without the address, heading or button words.
+fn controls(page: &str) -> &str {
+    let start = page.find("<label>").unwrap_or_else(|| panic!("a control: {page}"));
+    let end = page[start..].find("<button").map(|end| start + end).unwrap_or_else(|| panic!("a button: {page}"));
+    &page[start..end]
+}
+
+/// A browser's form to an action that takes one field per parameter,
+/// refused, comes back with each control drawn holding the parameter's
+/// rule, as a record's field with the same rule is drawn: an `Int` held
+/// `between(1, 9)` has its `min` and `max`, and text held `not_blank` is
+/// `required`. Before, a parameter's control was drawn from its type
+/// alone. Both servers draw the same page.
+#[test]
+fn a_form_brought_back_draws_each_parameters_rule_on_both_servers() {
+    let (served, built) = (served(), built());
+    const FORM: &str = "application/x-www-form-urlencoded";
+    let browser = [("Accept".to_string(), "text/html".to_string()), ("Referer".to_string(), "http://localhost/".to_string())];
+    let page = |port: u16, action: &str| {
+        let (status, _, value) = serve_support::request_as(port, "POST", &format!("/actions/{action}"), FORM, "copies=30&note=++", &browser).expect("the server answers");
+        assert_eq!(status, 400, "{action}: {value}");
+        value.as_str().unwrap_or_else(|| panic!("{action}: a page, not {value}")).to_string()
+    };
+    let (from_serve, from_built) = (page(served.1, "print_copies"), page(built.1, "print_copies"));
+    assert_eq!(from_built, from_serve, "the two servers draw the same page");
+    let drawn = controls(&from_serve);
+    let copies = drawn.find("name=\"copies\"").map(|end| &drawn[..end]).unwrap_or_else(|| panic!("a `copies` control: {drawn}"));
+    assert!(copies.contains("type=\"number\" step=\"1\" min=\"1\" max=\"9\""), "`copies` holds its range: {drawn}");
+    assert!(drawn.contains("<input required minlength=\"1\" pattern="), "`note` holds `not_blank`: {drawn}");
+    // Each sentence still stands under its field.
+    for field in ["copies", "note"] {
+        assert!(drawn.contains(&format!("<p id=\"corvid-refused-{field}\" class=\"corvid-refused\">")), "under `{field}`: {drawn}");
+    }
+    // The same rules on a record's fields draw the same controls.
+    let record = page(served.1, "print_order");
+    assert_eq!(page(built.1, "print_order"), record, "the two servers draw the record's page alike");
+    assert_eq!(drawn, controls(&record), "a parameter's control is drawn as a field's with the same rule is");
 }
