@@ -152,43 +152,62 @@ impl MigrationHistory for SqliteHistory {
     }
 
     fn stored_columns(&mut self, table: &str) -> Result<Vec<StoredColumn>> {
-        let mut statement = self.0.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")?;
-        let columns = statement.query_map([table], |row| {
-            Ok(StoredColumn {
-                name: row.get(0)?,
-                sql_type: row.get(1)?,
-                not_null: row.get::<_, i64>(2)? != 0,
-                primary_key: row.get::<_, i64>(3)? != 0,
-            })
-        })?;
-        let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
-        mark_sqlite_rowid_key_not_null(&mut columns);
-        Ok(columns)
+        sqlite_stored_columns(&self.0, table)
     }
 
     fn recorded_models(&mut self, table: &str) -> Result<Vec<(String, String)>> {
-        let exists: i64 = self.0.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [EMBEDDING_RECORD_TABLE],
-            |row| row.get(0),
-        )?;
-        if exists == 0 {
-            return Ok(Vec::new());
-        }
-        let mut statement = self.0.prepare(&format!(
-            "SELECT \"column_name\", \"model_identity\" FROM \"{EMBEDDING_RECORD_TABLE}\" WHERE \"table_name\" = ?1"
-        ))?;
-        let rows = statement.query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        sqlite_recorded_models(&self.0, table)
     }
 
     fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
-        let mut statement = self.0.prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
-        )?;
-        let names = statement.query_map([table], |row| row.get(0))?;
-        Ok(names.collect::<rusqlite::Result<_>>()?)
+        sqlite_stored_indexes(&self.0, table)
     }
+}
+
+/// A SQLite table's columns as its catalog holds them, with the rowid
+/// rule ([`mark_sqlite_rowid_key_not_null`]); empty when there is no such
+/// table. The one reader of a SQLite table's columns, for a replay and a
+/// live database alike.
+pub(crate) fn sqlite_stored_columns(connection: &Connection, table: &str) -> Result<Vec<StoredColumn>> {
+    let mut statement = connection.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")?;
+    let columns = statement.query_map([table], |row| {
+        Ok(StoredColumn {
+            name: row.get(0)?,
+            sql_type: row.get(1)?,
+            not_null: row.get::<_, i64>(2)? != 0,
+            primary_key: row.get::<_, i64>(3)? != 0,
+        })
+    })?;
+    let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
+    mark_sqlite_rowid_key_not_null(&mut columns);
+    Ok(columns)
+}
+
+/// Each `(column, model identity)` a SQLite database records for `table`.
+pub(crate) fn sqlite_recorded_models(connection: &Connection, table: &str) -> Result<Vec<(String, String)>> {
+    let exists: i64 = connection.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [EMBEDDING_RECORD_TABLE],
+        |row| row.get(0),
+    )?;
+    if exists == 0 {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare(&format!(
+        "SELECT \"column_name\", \"model_identity\" FROM \"{EMBEDDING_RECORD_TABLE}\" WHERE \"table_name\" = ?1"
+    ))?;
+    let rows = statement.query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The names of a SQLite table's indexes, not counting the one SQLite
+/// makes for a key.
+pub(crate) fn sqlite_stored_indexes(connection: &Connection, table: &str) -> Result<Vec<String>> {
+    let mut statement = connection.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
+    )?;
+    let names = statement.query_map([table], |row| row.get(0))?;
+    Ok(names.collect::<rusqlite::Result<_>>()?)
 }
 
 /// What the declared tables need that the history does not hold. The
