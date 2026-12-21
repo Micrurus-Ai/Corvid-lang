@@ -288,6 +288,13 @@ mkdir "$7"''',
             package("v1")
             output = run()
             assert "warning" not in output.lower(), output
+            if login_shell is None:
+                # bash fills an unset SHELL from the account's login shell
+                # (macOS runners: /bin/bash, so .bash_profile); dash leaves
+                # it empty, so .profile. Either way one startup file is made.
+                made = [p.name for p in fresh.iterdir() if p.name != ".corvid"]
+                assert len(made) == 1 and made[0] in (".profile", ".bashrc", ".bash_profile", ".zshrc"), made
+                startup = made[0]
             created = fresh / startup
             assert sorted(p.name for p in fresh.iterdir() if p.name != ".corvid") == [startup], list(fresh.iterdir())
             probe = subprocess.check_output([shell, "-c", '. "$HOME/' + startup + '"; corvid --version'],
