@@ -759,6 +759,10 @@ jobs:
       # corvid-lang.org's docs are built from a release tag, never from main.
       - name: The site's docs follow releases
         run: python3 scripts/test_release_site_docs.py
+      # A scheduled release build that fails, or publishes nothing on a
+      # day main moved, opens an issue; the next one that publishes closes it.
+      - name: A failing nightly says so in an issue
+        run: python3 scripts/test_failing_nightly_issue.py
       - name: The measure runs both arms on a served board, scripted
         run: |
           python3 -m pip install --quiet playwright
