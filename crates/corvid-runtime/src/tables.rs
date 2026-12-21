@@ -39,6 +39,8 @@ pub use live_recheck::written_keys_filter;
 pub mod exact_columns;
 mod indexes;
 mod migration;
+mod migration_history;
+pub use migration_history::{compare, scan_migration_files, unplanned_sqlite, Differences, MigrationFile, MigrationHistory, SqliteHistory};
 mod pool;
 mod presence;
 mod postgres;

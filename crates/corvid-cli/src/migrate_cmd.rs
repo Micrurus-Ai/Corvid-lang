@@ -22,7 +22,7 @@ use crate::migrate_sqlite::{
 use anyhow::{Context, Result};
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+pub(crate) use corvid_runtime::tables::{scan_migration_files, MigrationFile};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn cmd_migrate(
@@ -57,7 +57,7 @@ pub(crate) fn cmd_migrate(
     }
     // A changed file already has its own refusal. Do not replay it.
     if !outcome.drifted {
-        if let Some(reason) = crate::migrate_plan_cmd::unplanned_sqlite(&migrations, schemas)? {
+        if let Some(reason) = corvid_runtime::tables::unplanned_sqlite(&migrations, schemas)? {
             if outcome.applies() && !outcome.pending.is_empty() {
                 println!("{}", outcome.sentence());
             }
@@ -385,11 +385,6 @@ pub(crate) fn cmd_migrate_down(
     rollback.finish(&label, details, result)
 }
 
-pub(crate) struct MigrationFile {
-    pub(crate) name: String,
-    pub(crate) sha256: String,
-    pub(crate) path: PathBuf,
-}
 
 pub(crate) struct MigrationDrift {
     pub(crate) kind: &'static str,
@@ -408,33 +403,6 @@ pub(crate) struct AppliedMigration {
     pub(crate) applied_at: u64,
 }
 
-pub(crate) fn scan_migration_files(dir: &Path) -> Result<Vec<MigrationFile>> {
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(dir)
-        .with_context(|| format!("cannot read migrations directory `{}`", dir.display()))?
-    {
-        let entry =
-            entry.with_context(|| format!("cannot read entry under `{}`", dir.display()))?;
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("sql") {
-            continue;
-        }
-        let bytes = std::fs::read(&path)
-            .with_context(|| format!("cannot read migration `{}`", path.display()))?;
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("<invalid>")
-            .to_string();
-        let sha256 = corvid_hex::encode(&Sha256::digest(&bytes));
-        files.push(MigrationFile { name, sha256, path });
-    }
-    files.sort_by(|left, right| left.name.cmp(&right.name));
-    Ok(files)
-}
 
 pub(crate) fn detect_migration_drift(
     migrations: &[MigrationFile],
