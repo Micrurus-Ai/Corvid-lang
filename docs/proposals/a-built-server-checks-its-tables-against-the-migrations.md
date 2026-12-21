@@ -65,9 +65,17 @@ A built server that starts today can be refused after this change. That happens 
 ## Slices
 
 1. Move the comparison into `corvid_runtime::tables`, with the history trait, in commits that only move code. The folder rule moves in slice 2, where a built server first needs it. `corvid serve`, `corvid migrate plan` and `corvid migrate up` call the moved functions. Their tests are unchanged and must pass unchanged.
-2. A built server calls the moved check at start. One test holds both servers: the same program and the same migrations folder, refused by `corvid serve` and by the built server with the same sentence, and both started once the migration is written.
+2. A built server calls the moved check at start, in three steps:
+   1. **The declared tables become plain runtime data.** A `TableSchema` column holds the checker's `Type` today, and every reader takes only its storage kind and whether it can be empty (`column_kind`). The column becomes a name, a `ColumnKind` and a `bool`. The driver computes those when it builds the schema. This is a refactor with no change in behaviour, and the runtime reads one compiler type fewer.
+   2. **The build embeds the declared tables.** `TableSchema`, now plain data, is written beside the presence check's tables in the facts a built server's runner reads (`RunnerFacts`). It holds the program's declarations, fixed at build time. The migrations are still read at every start.
+   3. **The check returns a typed refusal.** It names the database and each table with what differs, not a ready-made string. One runtime function words it, and both servers call that function, so they say the same sentence. `corvid-cli` keeps `anyhow` for its own context around it. `anyhow` goes no further into the runtime than the moved comparison.
+
+   A built job runner asks too, before it reads its job, because `corvid jobs run` asks the same question at start: the runner is the job workers' native half, as the built server is `corvid serve`'s.
+
+   One test holds both servers: the same program and the same migrations folder, refused by `corvid serve` and by the built server with the same sentence, and both started once the migration is written.
 
 ## Out of scope
 
 - Postgres: `corvid serve` does not run this check on Postgres, which needs a scratch database, so a built server does not either.
+- When the migrations folder cannot be read, or a program with several databases keeps its migrations directly in `migrations/`, `corvid serve` stops with that error as an error, and a built program prints the same words after "`<name>` did not start:". The sentences that refuse a change no migration holds are the same on both.
 - Where `migrations/` is found when a built server is started from another directory. It reads the directory it runs in, as `corvid serve` reads the one it is started in.

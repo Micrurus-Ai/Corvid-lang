@@ -61,6 +61,34 @@ pub fn scan_migration_files(dir: &Path) -> Result<Vec<MigrationFile>> {
     Ok(files)
 }
 
+/// The folder holding each database's migrations, under `root`: `root`
+/// itself when the program declares one database, and `root/<database>`
+/// for each when it declares several. Migration files directly in `root`
+/// belonged to the single database the program had before; running them
+/// against any one of several would be a guess, so they must be moved
+/// first, and several databases refuse such a `root`.
+/// `databases` is every database the program declares, with tables or
+/// not, so plan, serve, the migration runner and a built server agree
+/// on each folder.
+pub fn migration_folders<'a>(root: &Path, databases: &[&'a str]) -> Result<Vec<(&'a str, PathBuf)>> {
+    if let [one] = databases {
+        return Ok(vec![(*one, root.to_path_buf())]);
+    }
+    let flat = std::fs::read_dir(root)
+        .map(|entries| entries.flatten().any(|e| e.path().extension().is_some_and(|x| x == "sql")))
+        .unwrap_or(false);
+    if flat {
+        anyhow::bail!(
+            "this program uses {} databases ({}), so each keeps its migrations in `{}/<database>/`, but `{}` holds migrations directly; move them into the folder of the database they belong to",
+            databases.len(),
+            databases.iter().map(|d| format!("`{d}`")).collect::<Vec<_>>().join(", "),
+            root.display(),
+            root.display(),
+        );
+    }
+    Ok(databases.iter().map(|name| (*name, root.join(name))).collect())
+}
+
 /// Where the migrations are applied while comparing.
 pub trait MigrationHistory {
     /// Run one migration's SQL.
@@ -266,17 +294,94 @@ pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], his
     Ok(differences)
 }
 
+/// What a SQLite database's declared tables need that its migrations do
+/// not hold: the database, each difference, and whether the planner
+/// refuses one of them, which changes the fix.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnplannedChanges {
+    pub database: String,
+    pub reasons: Vec<String>,
+    pub refused: bool,
+}
+
+impl UnplannedChanges {
+    /// The one sentence every server and `corvid migrate up` says for it.
+    pub fn sentence(&self) -> String {
+        let fix = if self.refused {
+            "change the declarations as directed, then run `corvid migrate plan`"
+        } else {
+            "run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"
+        };
+        format!("the program declares changes no migration holds yet: database `{}`: {}; {fix}", self.database, self.reasons.join("; "))
+    }
+}
+
 /// Why a SQLite database's declared tables are not what its migrations
 /// leave, as one sentence with the fix; `None` when they are. A program
 /// check never writes a migration or replays SQL on the live database.
 pub fn unplanned_sqlite(migrations: &[MigrationFile], schemas: &[TableSchema]) -> Result<Option<String>> {
+    Ok(unplanned_changes(migrations, schemas)?.map(|changes| changes.sentence()))
+}
+
+/// What a program declares that its migrations must hold: every database
+/// it names, with tables or not, and every table's shape. `corvid serve`
+/// and `corvid jobs run` read these from the source; a build carries them
+/// into the built server and job runner, so the migrations a program is
+/// started next to are checked the same way wherever it runs. The
+/// migrations themselves are read at each start, never at build time,
+/// since one written after the build must count.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct DeclaredSchemas {
+    pub databases: Vec<String>,
+    pub tables: Vec<TableSchema>,
+}
+
+impl DeclaredSchemas {
+    /// The refusal `program` starts with when a SQLite database declares
+    /// a change its migrations under `root` do not hold; `None` when every
+    /// one is planned, or no table is on SQLite.
+    pub fn start_refusal(&self, program: &str, root: &Path) -> Result<Option<String>> {
+        if !self.tables.iter().any(|table| table.engine == super::TableEngine::Sqlite) {
+            return Ok(None);
+        }
+        let names: Vec<&str> = self.databases.iter().map(String::as_str).collect();
+        let found = unplanned_at_start(root, &names, &self.tables)?;
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let reasons: Vec<String> = found.iter().map(UnplannedChanges::sentence).collect();
+        Ok(Some(format!("`{program}` did not start: {}", reasons.join("\n"))))
+    }
+}
+
+/// The SQLite databases among `databases` whose declared tables need a
+/// change their folder under `root` does not hold ([`migration_folders`]).
+/// A Postgres database is not asked: replaying its migrations needs a
+/// scratch database, which a server does not have.
+pub fn unplanned_at_start(root: &Path, databases: &[&str], schemas: &[TableSchema]) -> Result<Vec<UnplannedChanges>> {
+    let folders = migration_folders(root, databases)?;
+    let mut found = Vec::new();
+    for (database, folder) in &folders {
+        let tables: Vec<TableSchema> = if folders.len() == 1 {
+            schemas.to_vec()
+        } else {
+            schemas.iter().filter(|table| table.database == *database).cloned().collect()
+        };
+        if tables.is_empty() || tables[0].engine != super::TableEngine::Sqlite {
+            continue;
+        }
+        if let Some(changes) = unplanned_changes(&scan_migration_files(folder)?, &tables)? {
+            found.push(changes);
+        }
+    }
+    Ok(found)
+}
+
+/// [`unplanned_sqlite`]'s finding, before it is worded.
+pub fn unplanned_changes(migrations: &[MigrationFile], schemas: &[TableSchema]) -> Result<Option<UnplannedChanges>> {
     let Some(first) = schemas.first() else { return Ok(None) };
     let diff = compare(migrations, schemas, &mut SqliteHistory::new()?)?;
-    let fix = if diff.refusals.is_empty() {
-        "run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"
-    } else {
-        "change the declarations as directed, then run `corvid migrate plan`"
-    };
+    let refused = !diff.refusals.is_empty();
     let mut reasons = diff.refusals;
     for table in diff.created {
         reasons.push(format!("create table `{}`", table.name));
@@ -290,8 +395,5 @@ pub fn unplanned_sqlite(migrations: &[MigrationFile], schemas: &[TableSchema]) -
         reasons.push(format!("record the embedding models for table `{}`", table.name));
     }
     reasons.extend(diff.index_changes);
-    Ok((!reasons.is_empty()).then(|| format!(
-        "the program declares changes no migration holds yet: database `{}`: {}; {fix}",
-        first.database, reasons.join("; ")
-    )))
+    Ok((!reasons.is_empty()).then(|| UnplannedChanges { database: first.database.clone(), reasons, refused }))
 }

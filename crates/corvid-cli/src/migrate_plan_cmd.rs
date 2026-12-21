@@ -19,7 +19,7 @@ use crate::migrate_postgres;
 use crate::migrate_target::{each_history, program_databases};
 use anyhow::{bail, Context, Result};
 use corvid_runtime::tables::{
-    compare, plan_index_changes, plan_table_change, unplanned_sqlite, Differences, MigrationHistory, SqliteHistory, StoredColumn, TableEngine,
+    compare, plan_index_changes, plan_table_change, Differences, MigrationHistory, SqliteHistory, StoredColumn, TableEngine,
     TableSchema,
 };
 use std::collections::HashMap;
@@ -64,21 +64,14 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
     })
 }
 
-/// Serve has no Postgres scratch database. Never use a live connection
-/// for the planner's replay, even in a mixed-engine program.
-pub(crate) fn startup_refusal(text: &str, source: &Path) -> Result<Option<String>> {
-    let schemas = program_schemas(text, source)?;
-    let mut problems = Vec::new();
-    let databases = program_databases(text, source)?;
-    each_history(Path::new("migrations"), &databases, &schemas, |dir, db, tables| {
-        if db.engine == TableEngine::Sqlite && !tables.is_empty() {
-            if let Some(reason) = unplanned_sqlite(&scan_migration_files(dir)?, tables)? {
-                problems.push(reason);
-            }
-        }
-        Ok(0)
-    })?;
-    Ok((!problems.is_empty()).then(|| problems.join("\n")))
+/// The refusal `command` starts with when the program declares a SQLite
+/// change no migration holds. Serve has no Postgres scratch database, so a
+/// Postgres database is not asked. A built server asks the same question
+/// with the same words ([`corvid_runtime::tables::DeclaredSchemas`]).
+pub(crate) fn startup_refusal(command: &str, text: &str, source: &Path) -> Result<Option<String>> {
+    let declared = corvid_driver::declared_schemas(text, source)
+        .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, source, text)))?;
+    declared.start_refusal(command, Path::new("migrations"))
 }
 
 /// Plan one database's tables into `dir`, its migration history.
@@ -263,16 +256,17 @@ mod tests {
     }
 
     fn schema() -> TableSchema {
+        use corvid_runtime::tables::TableColumn;
         use corvid_types::Type;
         TableSchema {
             name: "Shelf".into(),
             keys: vec!["shelf".into()],
             columns: vec![
-                ("shelf".into(), Type::Int),
-                ("title".into(), Type::String),
-                ("note".into(), Type::Option(Box::new(Type::String))),
-                ("tags".into(), Type::List(Box::new(Type::String))),
-                ("revision".into(), Type::Int),
+                TableColumn::of("shelf", &Type::Int),
+                TableColumn::of("title", &Type::String),
+                TableColumn::of("note", &Type::Option(Box::new(Type::String))),
+                TableColumn::of("tags", &Type::List(Box::new(Type::String))),
+                TableColumn::of("revision", &Type::Int),
             ],
             renamed: Vec::new(),
             retired: Vec::new(),

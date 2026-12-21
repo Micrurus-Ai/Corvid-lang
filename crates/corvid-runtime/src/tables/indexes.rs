@@ -26,7 +26,7 @@ pub struct QueryShape {
 }
 
 /// An index a table's queries need, or one of its `unique` rules.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TableIndex {
     pub name: String,
     pub columns: Vec<String>,

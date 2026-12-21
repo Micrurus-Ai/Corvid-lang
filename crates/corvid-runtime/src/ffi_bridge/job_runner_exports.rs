@@ -29,6 +29,8 @@ struct RunnerTable {
     actions: Vec<String>,
     unsupported: Vec<UnsupportedAgent>,
     checked_tables: Vec<crate::tables::DeclaredTable>,
+    #[serde(default)]
+    declared_schemas: crate::tables::DeclaredSchemas,
 }
 
 #[derive(Deserialize)]
@@ -110,7 +112,7 @@ pub unsafe extern "C" fn corvid_job_select(table: CorvidString) -> i64 {
         Ok(table) => table,
         Err(error) => stop(format!("internal compiler error: the job runner's agent table does not read: {error}")),
     };
-    if let Some(refusal) = super::start_tables::refusal(&table.checked_tables, &runner_name()) {
+    if let Some(refusal) = super::start_tables::refusal(&table.checked_tables, &table.declared_schemas, &runner_name()) {
         stop_with(refusal);
     }
     let runtime = super::state::bridge().corvid_runtime();

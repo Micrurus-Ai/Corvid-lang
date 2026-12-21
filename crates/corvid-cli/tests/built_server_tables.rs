@@ -92,8 +92,22 @@ fn start_built(dir: &Path) -> (Guard, String) {
 
 /// Start the built server where it must refuse, and return what it said.
 fn refused_built_start(dir: &Path) -> String {
-    let mut child = Command::new(server_binary(dir))
-        .env("CORVID_PORT", "0")
+    let mut command = Command::new(server_binary(dir));
+    command.env("CORVID_PORT", "0");
+    refused_start(command, dir)
+}
+
+/// `corvid serve` on `dir` where it must refuse, and what it said.
+fn refused_served_start(dir: &Path) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]);
+    refused_start(command, dir)
+}
+
+/// Run `command` in `dir`, which must stop with a failure within 20
+/// seconds, and return what it said.
+fn refused_start(mut command: Command, dir: &Path) -> String {
+    let mut child = command
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .current_dir(dir)
         .stdout(Stdio::piped())
@@ -113,7 +127,7 @@ fn refused_built_start(dir: &Path) -> String {
     };
     let out = child.wait_with_output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(stopped, "the built server started, and was still running after 20 seconds: {said}");
+    assert!(stopped, "the server started, and was still running after 20 seconds: {said}");
     assert!(!out.status.success(), "{said}");
     said
 }
@@ -246,4 +260,42 @@ fn a_route_whose_table_fails_is_answered_as_corvid_serve_answers_it() {
     let failed = (500, serde_json::json!({"error": "handler_failed", "detail": "the request handler failed; the server log has the details"}));
     assert_eq!(served, &vec![failed.clone(), failed], "corvid serve's answers");
     assert_eq!(built, served, "the built server answers as corvid serve does");
+}
+
+/// Every table is in the database as far as its columns go, but the
+/// source made a column optional and no migration holds the change. The
+/// tables-are-there check passes, so this is the migrations' check: both
+/// servers refuse with the same sentence, each with its own name, and both
+/// start once the migration is planned and applied. The built server reads
+/// the migrations at start, so the migration written after its build
+/// counts, without building again.
+#[test]
+fn both_servers_refuse_a_change_no_migration_holds_in_the_same_words() {
+    let dir = project(DESK);
+    migrate(dir.path());
+    let changed = DESK.replace("    text: String\n", "    text: Option<String>\n");
+    assert_ne!(changed, DESK);
+    std::fs::write(dir.path().join("main.cor"), &changed).unwrap();
+    build(dir.path());
+
+    let served = refused_served_start(dir.path());
+    let built = refused_built_start(dir.path());
+    let sentence = |said: &str, program: &str| -> String {
+        let prefix = format!("`{program}` did not start: ");
+        let at = said.find(&prefix).unwrap_or_else(|| panic!("`{program}` did not refuse with its name: {said}"));
+        said[at + prefix.len()..].lines().next().unwrap().to_string()
+    };
+    let served_sentence = sentence(&served, "corvid serve");
+    assert!(served_sentence.starts_with("the program declares changes no migration holds yet: database `desk`: table `Note`"), "{served}");
+    assert!(served_sentence.contains("run `corvid migrate plan`"), "{served}");
+    assert_eq!(sentence(&built, "main_server"), served_sentence, "the built server says what corvid serve says:\n{built}");
+    assert!(!built.contains("listening"), "{built}");
+
+    migrate(dir.path());
+    {
+        let (_served, addr) = start_served(dir.path());
+        assert_eq!(send(&addr, "GET", "/tickets/1", ""), (200, serde_json::json!("no ticket 1")));
+    }
+    let (_built, addr) = start_built(dir.path());
+    assert_eq!(send(&addr, "GET", "/tickets/1", ""), (200, serde_json::json!("no ticket 1")));
 }
