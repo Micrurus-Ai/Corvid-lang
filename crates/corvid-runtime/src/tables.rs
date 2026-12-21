@@ -70,7 +70,10 @@ pub use dialect::TableEngine;
 pub use sealed::{open_sealed, seal_secret, sealed_context};
 pub(crate) use sealed::{Sealing, DECODED_KEY_MARKER};
 pub(crate) use row_json::{sealed_json_from_row, sealed_row_from_json};
-pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, IndexChange, unique_prefix, QueryShape, TableIndex};
+pub use indexes::{
+    approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, unique_prefix, IndexChange, QueryShape, StoredIndex, TableIndex,
+    APPROXIMATE_METHOD, APPROXIMATE_OPERATOR_CLASS, ORDERED_METHOD,
+};
 pub use exact_columns::{parse_zoned_time_column_text, register_sqlite_collations, zoned_time_column_text};
 pub use transaction::TableTransaction;
 pub use undo::{undo_changes, UndoOutcome};

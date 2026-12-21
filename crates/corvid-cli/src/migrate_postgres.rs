@@ -207,8 +207,8 @@ pub(crate) fn comment_identity(tx: &mut Transaction<'_>, table: &str, column: &s
     Ok(catalog::comment_identity(&tx.query(catalog::COLUMN_COMMENT_SQL, &[&table, &column])?))
 }
 
-/// The names of a table's indexes in the current schema.
-pub(crate) fn stored_indexes(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<String>> {
+/// A table's indexes in the current schema, with their shapes.
+pub(crate) fn stored_indexes(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<corvid_runtime::tables::StoredIndex>> {
     Ok(tx.query(catalog::STORED_INDEXES_SQL, &[&table])?.iter().map(catalog::stored_index).collect())
 }
 

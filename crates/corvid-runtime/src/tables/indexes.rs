@@ -167,10 +167,10 @@ fn index_name(table: &str, kind: &str, columns: &[String]) -> Result<String, Str
 /// as the database has them) to the indexes `table` needs, each with the
 /// comment the migration shows: indexes Corvid made that no query needs
 /// are dropped, and missing ones are created.
-pub fn plan_index_changes(table: &TableSchema, stored: &[String]) -> Vec<IndexChange> {
+pub fn plan_index_changes(table: &TableSchema, stored: &[StoredIndex]) -> Vec<IndexChange> {
     let (lookup, unique, near) = (managed_prefix(&table.name), unique_prefix(&table.name), approximate_prefix(&table.name));
     let mut changes = Vec::new();
-    for name in stored.iter().filter(|name| name.starts_with(&lookup) || name.starts_with(&unique) || name.starts_with(&near)) {
+    for name in stored.iter().map(|index| &index.name).filter(|name| name.starts_with(&lookup) || name.starts_with(&unique) || name.starts_with(&near)) {
         if !table.indexes.iter().any(|index| &index.name == name) {
             changes.push(IndexChange {
                 comment: format!("`{}`: drop index `{name}`, which no query, `unique` line or `searched approximately` needs any more", table.name),
@@ -179,7 +179,7 @@ pub fn plan_index_changes(table: &TableSchema, stored: &[String]) -> Vec<IndexCh
             });
         }
     }
-    for index in table.indexes.iter().filter(|index| !stored.contains(&index.name)) {
+    for index in table.indexes.iter().filter(|index| !stored.iter().any(|candidate| candidate.serves(index))) {
         let columns = index.columns.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
         let listed = index.columns.join(", ");
         if index.approximate {
@@ -188,7 +188,11 @@ pub fn plan_index_changes(table: &TableSchema, stored: &[String]) -> Vec<IndexCh
                     "`{}`: approximate index on `{}`, declared `searched approximately`: faster on a large table, and can return different rows from an exact search at the margin",
                     table.name, columns
                 ),
-                statement: format!("CREATE INDEX IF NOT EXISTS {} ON {} USING hnsw ({columns} vector_cosine_ops);", quote(&index.name), quote(&table.name)),
+                statement: format!(
+                    "CREATE INDEX IF NOT EXISTS {} ON {} USING {APPROXIMATE_METHOD} ({columns} {APPROXIMATE_OPERATOR_CLASS});",
+                    quote(&index.name),
+                    quote(&table.name)
+                ),
                 difference: format!("table `{}` has no approximate index on ({listed}), which `searched approximately` declares", table.name),
             });
             continue;
@@ -209,6 +213,68 @@ pub fn plan_index_changes(table: &TableSchema, stored: &[String]) -> Vec<IndexCh
         changes.push(IndexChange { comment, statement: format!("{create} IF NOT EXISTS {} ON {} ({columns});", quote(&index.name), quote(&table.name)), difference });
     }
     changes
+}
+
+/// The index method of the approximate index `searched approximately`
+/// makes: pgvector's HNSW.
+pub const APPROXIMATE_METHOD: &str = "hnsw";
+
+/// The operator class the approximate index is built with: cosine
+/// distance, the distance `nearest` ranks by.
+pub const APPROXIMATE_OPERATOR_CLASS: &str = "vector_cosine_ops";
+
+/// The index method that answers lookups and holds `unique` lines: the
+/// B-tree, the only kind SQLite has and PostgreSQL's default.
+pub const ORDERED_METHOD: &str = "btree";
+
+/// An index as a table stores it: its name and its shape, read from the
+/// engine's catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredIndex {
+    pub name: String,
+    /// The key columns in order; empty when any key is an expression.
+    pub columns: Vec<String>,
+    pub unique: bool,
+    /// Whether it covers only the rows a `WHERE` picks.
+    pub partial: bool,
+    /// Its index method: [`ORDERED_METHOD`] on SQLite; on PostgreSQL also
+    /// `hash`, `gin`, [`APPROXIMATE_METHOD`] and others.
+    pub method: String,
+    /// Each key's operator class, in order; empty on SQLite, which has none.
+    pub operator_classes: Vec<String>,
+    /// Whether every key compares as its column does: with its type's
+    /// default operator class and the column's own collation.
+    pub plain_keys: bool,
+}
+
+impl StoredIndex {
+    /// Whether this stored index does what `declared` asks, whatever its
+    /// name. A lookup is answered by any full B-tree whose keys compare as
+    /// their columns do and whose columns begin with the declared ones; a
+    /// `unique` line needs a unique one on exactly its columns, since one
+    /// on more columns lets two rows share these; an approximate index
+    /// needs HNSW with cosine distance on exactly its column.
+    pub fn serves(&self, declared: &TableIndex) -> bool {
+        if self.name == declared.name {
+            return true;
+        }
+        if self.partial || self.columns.is_empty() {
+            return false;
+        }
+        if declared.approximate {
+            return self.method == APPROXIMATE_METHOD
+                && self.columns == declared.columns
+                && self.operator_classes.iter().map(String::as_str).eq(declared.columns.iter().map(|_| APPROXIMATE_OPERATOR_CLASS));
+        }
+        if self.method != ORDERED_METHOD || !self.plain_keys {
+            return false;
+        }
+        if declared.unique {
+            self.unique && self.columns == declared.columns
+        } else {
+            self.columns.starts_with(&declared.columns)
+        }
+    }
 }
 
 /// One index to create or drop.
@@ -247,6 +313,96 @@ mod tests {
             .into_iter()
             .map(|i| (i.name, i.columns, i.agents))
             .collect()
+    }
+
+    fn declared(columns: &[&str], unique: bool) -> TableIndex {
+        TableIndex { name: "Job_by_planned".into(), columns: strings(columns), agents: strings(&["latest"]), unique, approximate: false }
+    }
+
+    fn stored(name: &str, columns: &[&str], unique: bool, partial: bool) -> StoredIndex {
+        StoredIndex {
+            name: name.into(),
+            columns: strings(columns),
+            unique,
+            partial,
+            method: ORDERED_METHOD.into(),
+            operator_classes: Vec::new(),
+            plain_keys: true,
+        }
+    }
+
+    fn approximate_on(name: &str, column: &str, method: &str, class: &str) -> StoredIndex {
+        StoredIndex {
+            name: name.into(),
+            columns: strings(&[column]),
+            unique: false,
+            partial: false,
+            method: method.into(),
+            operator_classes: strings(&[class]),
+            plain_keys: false,
+        }
+    }
+
+    #[test]
+    fn an_approximate_index_serves_by_its_method_and_distance_whatever_its_name() {
+        let near = approximate_index("Note", "body").unwrap();
+        assert!(approximate_on("note_body_hnsw", "body", "hnsw", "vector_cosine_ops").serves(&near), "HNSW with cosine distance");
+        assert!(!approximate_on("by_l2", "body", "hnsw", "vector_l2_ops").serves(&near), "another distance ranks other rows first");
+        assert!(!approximate_on("flat", "body", "ivfflat", "vector_cosine_ops").serves(&near), "another method");
+        assert!(!approximate_on("other_column", "title", "hnsw", "vector_cosine_ops").serves(&near), "another column");
+        assert!(!stored("btree_on_body", &["body"], false, false).serves(&near), "a B-tree finds no nearest rows");
+        let mut partial = approximate_on("some_rows", "body", "hnsw", "vector_cosine_ops");
+        partial.partial = true;
+        assert!(!partial.serves(&near), "a partial index answers only some rows");
+        assert!(approximate_on("Note_near_body", "body", "ivfflat", "vector_l2_ops").serves(&near), "the planner's own name, as before");
+    }
+
+    #[test]
+    fn a_lookup_needs_a_b_tree_that_compares_as_its_columns_do() {
+        let lookup = declared(&["owner", "job"], false);
+        let mut hash = stored("owner_hash", &["owner", "job"], false, false);
+        hash.method = "hash".into();
+        assert!(!hash.serves(&lookup), "a hash index answers no range and no order");
+        let mut collated = stored("owner_collated", &["owner", "job"], false, false);
+        collated.plain_keys = false;
+        assert!(!collated.serves(&lookup), "keys in another collation or operator class order rows otherwise");
+        assert!(!collated.serves(&declared(&["owner", "job"], true)), "and do not hold the rule as the column compares");
+    }
+
+    #[test]
+    fn a_stored_index_serves_by_its_shape_whatever_its_name() {
+        let lookup = declared(&["owner", "job"], false);
+        assert!(stored("owner_hand_written", &["owner", "job"], false, false).serves(&lookup), "the same columns");
+        assert!(stored("wider", &["owner", "job", "budget"], false, false).serves(&lookup), "more columns that begin with them");
+        assert!(stored("unique_too", &["owner", "job"], true, false).serves(&lookup), "a unique index answers lookups too");
+        assert!(!stored("other_order", &["job", "owner"], false, false).serves(&lookup), "another order");
+        assert!(!stored("partial", &["owner", "job"], false, true).serves(&lookup), "a partial index answers only some rows");
+        assert!(!stored("expression", &[], false, false).serves(&lookup), "an expression index");
+        assert!(stored("Job_by_planned", &[], false, true).serves(&lookup), "the planner's own name, as before");
+
+        let rule = declared(&["owner", "paused"], true);
+        assert!(stored("hand_unique", &["owner", "paused"], true, false).serves(&rule));
+        assert!(!stored("not_unique", &["owner", "paused"], false, false).serves(&rule), "a lookup index holds no rule");
+        assert!(!stored("wider_unique", &["owner", "paused", "job"], true, false).serves(&rule), "lets two rows share (owner, paused)");
+    }
+
+    #[test]
+    fn no_duplicate_is_planned_beside_a_hand_written_index() {
+        let table = TableSchema {
+            name: "Job".into(),
+            keys: strings(&["job"]),
+            columns: Vec::new(),
+            renamed: Vec::new(),
+            retired: Vec::new(),
+            engine: crate::tables::TableEngine::Sqlite,
+            database: "jobs".into(),
+            unique: Vec::new(),
+            indexes: vec![declared(&["owner", "job"], false)],
+            embedding_models: Vec::new(),
+            numbered: false,
+        };
+        assert!(plan_index_changes(&table, &[stored("owner_hand_written", &["owner", "job"], false, false)]).is_empty());
+        assert_eq!(plan_index_changes(&table, &[stored("owner_only", &["owner"], false, false)]).len(), 1, "a shorter index does not serve");
     }
 
     #[test]

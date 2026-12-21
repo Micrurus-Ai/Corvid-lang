@@ -14,6 +14,10 @@ use corvid_runtime::tables::{migration_folders, Differences, PostgresTables, reg
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+#[path = "support/table_engines.rs"]
+mod table_engines;
+use table_engines::{keep_extensions_apart, EXTENSIONS};
+
 /// What the third question finds in a fresh SQLite database built by
 /// running `folder`'s migrations in order: empty when it is as declared.
 fn found_after_migrating(folder: &Path, schemas: &[TableSchema]) -> Vec<String> {
@@ -96,8 +100,8 @@ fn every_examples_kept_migrations_build_a_database_the_start_check_accepts() {
 }
 
 /// Hand-written migrations in the forms people write: lowercase types,
-/// `VARCHAR`, an `INT` key, a key without `NOT NULL`. Wherever the replay
-/// holds the declaration, the live database does too.
+/// `VARCHAR`, `INT` and `BIGINT`, a key without `NOT NULL`. Each form is
+/// held as it should be, by the replay and the live database alike.
 #[test]
 fn a_hand_written_migration_the_replay_accepts_builds_a_database_the_start_check_accepts() {
     let program = r#"database desk:
@@ -118,21 +122,48 @@ table Tag:
     let path = dir.path().join("main.cor");
     std::fs::write(&path, program).unwrap();
     let schemas = corvid_driver::table_schemas(program, &path).expect("program compiles");
-    let forms = [
-        "CREATE TABLE \"Ticket\" (\"id\" integer primary key, \"subject\" text not null, \"note\" text, \"priority\" integer not null, \"revision\" integer not null);\nCREATE TABLE \"Tag\" (\"name\" text primary key not null, \"weight\" integer not null, \"revision\" integer not null);",
-        "CREATE TABLE \"Ticket\" (\"id\" INTEGER PRIMARY KEY NOT NULL, \"subject\" VARCHAR(80) NOT NULL, \"note\" VARCHAR(200), \"priority\" INT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" VARCHAR(40) PRIMARY KEY, \"weight\" INT NOT NULL, \"revision\" INT NOT NULL);",
-        "CREATE TABLE \"Ticket\" (\"id\" INT PRIMARY KEY, \"subject\" TEXT NOT NULL, \"note\" TEXT, \"priority\" BIGINT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" TEXT NOT NULL PRIMARY KEY, \"weight\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);",
+    // Each form, and what both questions say of it: nothing, or the one
+    // difference it has. SQLite reads `INT`, `BIGINT` and `VARCHAR` by
+    // its own affinity rules; a key that is not exactly `INTEGER` is not
+    // the rowid and can hold NULL unless it says `NOT NULL`.
+    let forms: [(&str, Option<&str>); 5] = [
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" integer primary key, \"subject\" text not null, \"note\" text, \"priority\" integer not null, \"revision\" integer not null);\nCREATE TABLE \"Tag\" (\"name\" text primary key not null, \"weight\" integer not null, \"revision\" integer not null);",
+            None,
+        ),
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" INTEGER PRIMARY KEY NOT NULL, \"subject\" VARCHAR(80) NOT NULL, \"note\" VARCHAR(200), \"priority\" INT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" VARCHAR(40) PRIMARY KEY NOT NULL, \"weight\" INT NOT NULL, \"revision\" INT NOT NULL);",
+            None,
+        ),
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" BIGINT PRIMARY KEY NOT NULL, \"subject\" TEXT NOT NULL, \"note\" TEXT, \"priority\" BIGINT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" TEXT NOT NULL PRIMARY KEY, \"weight\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);",
+            None,
+        ),
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" INTEGER PRIMARY KEY NOT NULL, \"subject\" TEXT NOT NULL, \"note\" TEXT, \"priority\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" VARCHAR(40) PRIMARY KEY, \"weight\" INT NOT NULL, \"revision\" INT NOT NULL);",
+            Some("`Tag`: change `name` from an optional `String` to `String`"),
+        ),
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" INT PRIMARY KEY, \"subject\" TEXT NOT NULL, \"note\" TEXT, \"priority\" BIGINT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" TEXT NOT NULL PRIMARY KEY, \"weight\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);",
+            Some("`Ticket`: change `id` from an optional `Int` to `Int`"),
+        ),
     ];
-    let mut accepted = 0;
-    for form in forms {
+    for (form, difference) in forms {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("001_hand_written.sql"), form).unwrap();
-        if replay_holds(folder.path(), &schemas) {
-            accepted += 1;
-            assert_eq!(found_after_migrating(folder.path(), &schemas), Vec::<String>::new(), "{form}");
+        let found = found_after_migrating(folder.path(), &schemas);
+        match difference {
+            None => {
+                assert!(replay_holds(folder.path(), &schemas), "the replay holds: {form}");
+                assert_eq!(found, Vec::<String>::new(), "{form}");
+            }
+            Some(difference) => {
+                assert!(!replay_holds(folder.path(), &schemas), "the replay finds it too: {form}");
+                assert_eq!(found.len(), 1, "{form}: {found:#?}");
+                assert!(found[0].starts_with(difference), "{form}: {found:#?}");
+            }
         }
     }
-    assert!(accepted >= 1, "at least one hand-written form is held by the replay");
 }
 
 /// An index dropped by hand from a database its migrations built is found,
@@ -168,12 +199,15 @@ fn found_on_postgres(folder: &Path, schemas: &[TableSchema], by_hand: &str) -> O
     };
     let schema = format!("corvid_as_declared_{}_{}", std::process::id(), NEXT_SCHEMA.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let separator = if base.contains('?') { '&' } else { '?' };
-    let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
+    // pgvector is kept in its own schema, which the test's path reaches
+    // after its own, as every table test's does.
+    let url = format!("{base}{separator}options=-csearch_path%3D{schema}%2C{EXTENSIONS}");
     let schemas: Vec<TableSchema> = schemas.iter().cloned().map(|table| TableSchema { engine: TableEngine::Postgres { tls: false, connections: 1 }, ..table }).collect();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     Some(runtime.block_on(async {
         let (admin, driver) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.expect("connect to the test database");
         tokio::spawn(driver);
+        keep_extensions_apart(&admin).await;
         admin.batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}")).await.unwrap();
         for migration in scan_migration_files(folder).unwrap() {
             let sql = std::fs::read_to_string(&migration.path).unwrap();
@@ -209,4 +243,112 @@ fn the_reading_lists_postgres_migrations_build_a_database_the_start_check_accept
     }
     let found = found_on_postgres(&folder, &schemas, "ALTER TABLE shelves ALTER COLUMN title DROP NOT NULL").unwrap();
     assert!(found.iter().any(|line| line.contains("`shelves`") && line.contains("`title`")), "the column changed by hand is found and named: {found:#?}");
+}
+
+/// An index a person wrote under their own name serves the query it
+/// fits, on both engines: a database holding it is accepted, and one whose
+/// index is on another column is still found.
+#[test]
+fn a_hand_written_index_under_its_own_name_serves_its_query() {
+    let program = r#"database desk:
+    engine: sqlite
+    location: "desk.sqlite"
+
+table Ticket:
+    key id: Int
+    owner: String
+    subject: String
+
+agent mine(owner: String) -> List<Ticket>:
+    return Ticket.where(fn (t) -> t.owner == owner)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, program).unwrap();
+    let schemas = corvid_driver::table_schemas(program, &path).expect("program compiles");
+    assert!(schemas[0].indexes.iter().any(|index| index.columns == ["owner"]), "the query asks for an index on `owner`: {:#?}", schemas[0].indexes);
+    // Each engine's own integer type, as a person writes it there.
+    let migrations = |index_on: &str, integer: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("001_hand_written.sql"),
+            format!("CREATE TABLE \"Ticket\" (\"id\" {integer} PRIMARY KEY NOT NULL, \"owner\" TEXT NOT NULL, \"subject\" TEXT NOT NULL, \"revision\" {integer} NOT NULL);\nCREATE INDEX tickets_of_an_owner ON \"Ticket\" ({index_on});"),
+        )
+        .unwrap();
+        folder
+    };
+    let (fits, misses) = (migrations("\"owner\"", "INTEGER"), migrations("\"subject\"", "INTEGER"));
+    assert_eq!(found_after_migrating(fits.path(), &schemas), Vec::<String>::new(), "on SQLite");
+    assert!(found_after_migrating(misses.path(), &schemas).iter().any(|line| line.contains("(owner)")), "on SQLite, an index on another column is found");
+    let (fits, misses) = (migrations("\"owner\"", "BIGINT"), migrations("\"subject\"", "BIGINT"));
+    if let Some(found) = found_on_postgres(fits.path(), &schemas, "") {
+        assert_eq!(found, Vec::<String>::new(), "on PostgreSQL");
+        let found = found_on_postgres(misses.path(), &schemas, "").unwrap();
+        assert!(found.iter().any(|line| line.contains("(owner)")), "on PostgreSQL, an index on another column is found: {found:#?}");
+    }
+}
+
+/// On PostgreSQL an index serves by what it is as well as by its columns:
+/// a hand-written HNSW index with cosine distance serves `searched
+/// approximately` under its own name, and one with another distance, or a
+/// hash index for a lookup, is found as missing.
+#[test]
+fn on_postgres_an_index_serves_by_its_method_and_distance() {
+    let program = r#"effect embedding_call:
+    cost: $0.00002
+
+model text_small:
+    provider: openai
+    name: "text-embedding-3-small"
+    embeds: 2
+    effects: embedding_call
+
+database notes:
+    engine: postgres
+    location: env("CORVID_TEST_NOTES_URL")
+    tls: disabled
+    connections: 1
+
+table Passage:
+    key id: String
+    topic: String
+    meaning: Embedding<text_small> searched approximately
+
+agent about(topic: String) -> List<Passage>:
+    return Passage.where(fn (p) -> p.topic == topic)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, program).unwrap();
+    let schemas = corvid_driver::table_schemas(program, &path).expect("program compiles");
+    let table = &schemas[0];
+    // The table and its record as the planner writes them; only the
+    // indexes are a person's.
+    let migrations = |indexes: &str| {
+        let records = corvid_runtime::tables::plan_embedding_records(table, &[], &|_| None).expect("a new column is recorded");
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("001_hand_written.sql"),
+            format!(
+                "{}\n{}\n{}\n{indexes}",
+                corvid_runtime::tables::create_table_sql_on(table, table.engine),
+                corvid_runtime::tables::create_record_table_sql(),
+                records.join("\n"),
+            ),
+        )
+        .unwrap();
+        folder
+    };
+    let topic = "CREATE INDEX passages_of_a_topic ON \"Passage\" (\"topic\");";
+    let fits = migrations(&format!("{topic}\nCREATE INDEX passages_by_meaning ON \"Passage\" USING hnsw (\"meaning\" vector_cosine_ops);"));
+    let Some(found) = found_on_postgres(fits.path(), &schemas, "") else { return };
+    assert_eq!(found, Vec::<String>::new(), "HNSW with cosine distance under its own name");
+
+    let l2 = migrations(&format!("{topic}\nCREATE INDEX passages_by_meaning ON \"Passage\" USING hnsw (\"meaning\" vector_l2_ops);"));
+    let found = found_on_postgres(l2.path(), &schemas, "").unwrap();
+    assert!(found.iter().any(|line| line.contains("no approximate index on (meaning)")), "another distance is found: {found:#?}");
+
+    let hash = migrations("CREATE INDEX passages_of_a_topic ON \"Passage\" USING hash (\"topic\");\nCREATE INDEX passages_by_meaning ON \"Passage\" USING hnsw (\"meaning\" vector_cosine_ops);");
+    let found = found_on_postgres(hash.path(), &schemas, "").unwrap();
+    assert!(found.iter().any(|line| line.contains("no index on (topic)")), "a hash index answers no range or order: {found:#?}");
 }
