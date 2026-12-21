@@ -15,7 +15,7 @@
 
 use super::{
     create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, plan_table_change, register_sqlite_collations,
-    StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE,
+    PlanRefusal, StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE,
 };
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -152,43 +152,92 @@ impl MigrationHistory for SqliteHistory {
     }
 
     fn stored_columns(&mut self, table: &str) -> Result<Vec<StoredColumn>> {
-        let mut statement = self.0.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")?;
-        let columns = statement.query_map([table], |row| {
-            Ok(StoredColumn {
-                name: row.get(0)?,
-                sql_type: row.get(1)?,
-                not_null: row.get::<_, i64>(2)? != 0,
-                primary_key: row.get::<_, i64>(3)? != 0,
-            })
-        })?;
-        let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
-        mark_sqlite_rowid_key_not_null(&mut columns);
-        Ok(columns)
+        sqlite_stored_columns(&self.0, table)
     }
 
     fn recorded_models(&mut self, table: &str) -> Result<Vec<(String, String)>> {
-        let exists: i64 = self.0.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [EMBEDDING_RECORD_TABLE],
-            |row| row.get(0),
-        )?;
-        if exists == 0 {
-            return Ok(Vec::new());
-        }
-        let mut statement = self.0.prepare(&format!(
-            "SELECT \"column_name\", \"model_identity\" FROM \"{EMBEDDING_RECORD_TABLE}\" WHERE \"table_name\" = ?1"
-        ))?;
-        let rows = statement.query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        sqlite_recorded_models(&self.0, table)
     }
 
     fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
-        let mut statement = self.0.prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
-        )?;
-        let names = statement.query_map([table], |row| row.get(0))?;
-        Ok(names.collect::<rusqlite::Result<_>>()?)
+        sqlite_stored_indexes(&self.0, table)
     }
+}
+
+/// A live SQLite database, read for the start check: its catalog is read
+/// through the same functions as a replay's, on the connection the program
+/// itself uses. It never runs SQL; the start check must not change a
+/// database.
+pub struct LiveSqliteHistory(pub std::sync::Arc<std::sync::Mutex<Connection>>);
+
+impl LiveSqliteHistory {
+    fn connection(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.0.lock().map_err(|_| anyhow::anyhow!("the database's connection is poisoned by an earlier failure"))
+    }
+}
+
+impl MigrationHistory for LiveSqliteHistory {
+    fn run(&mut self, _sql: &str) -> Result<()> {
+        anyhow::bail!("internal error: the start check asked to change a live database")
+    }
+
+    fn stored_columns(&mut self, table: &str) -> Result<Vec<StoredColumn>> {
+        sqlite_stored_columns(&*self.connection()?, table)
+    }
+
+    fn recorded_models(&mut self, table: &str) -> Result<Vec<(String, String)>> {
+        sqlite_recorded_models(&*self.connection()?, table)
+    }
+
+    fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
+        sqlite_stored_indexes(&*self.connection()?, table)
+    }
+}
+
+/// A SQLite table's columns as its catalog holds them, with the rowid
+/// rule ([`mark_sqlite_rowid_key_not_null`]); empty when there is no such
+/// table. The one reader of a SQLite table's columns, for a replay and a
+/// live database alike.
+pub(crate) fn sqlite_stored_columns(connection: &Connection, table: &str) -> Result<Vec<StoredColumn>> {
+    let mut statement = connection.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")?;
+    let columns = statement.query_map([table], |row| {
+        Ok(StoredColumn {
+            name: row.get(0)?,
+            sql_type: row.get(1)?,
+            not_null: row.get::<_, i64>(2)? != 0,
+            primary_key: row.get::<_, i64>(3)? != 0,
+        })
+    })?;
+    let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
+    mark_sqlite_rowid_key_not_null(&mut columns);
+    Ok(columns)
+}
+
+/// Each `(column, model identity)` a SQLite database records for `table`.
+pub(crate) fn sqlite_recorded_models(connection: &Connection, table: &str) -> Result<Vec<(String, String)>> {
+    let exists: i64 = connection.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [EMBEDDING_RECORD_TABLE],
+        |row| row.get(0),
+    )?;
+    if exists == 0 {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare(&format!(
+        "SELECT \"column_name\", \"model_identity\" FROM \"{EMBEDDING_RECORD_TABLE}\" WHERE \"table_name\" = ?1"
+    ))?;
+    let rows = statement.query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The names of a SQLite table's indexes, not counting the one SQLite
+/// makes for a key.
+pub(crate) fn sqlite_stored_indexes(connection: &Connection, table: &str) -> Result<Vec<String>> {
+    let mut statement = connection.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
+    )?;
+    let names = statement.query_map([table], |row| row.get(0))?;
+    Ok(names.collect::<rusqlite::Result<_>>()?)
 }
 
 /// What the declared tables need that the history does not hold. The
@@ -197,7 +246,7 @@ impl MigrationHistory for SqliteHistory {
 pub struct Differences<'a> {
     pub created: Vec<&'a TableSchema>,
     pub changed: Vec<(&'a TableSchema, TableChange)>,
-    pub refusals: Vec<String>,
+    pub refusals: Vec<PlanRefusal>,
     pub recorded_tables: Vec<&'a TableSchema>,
     pub indexed: Vec<&'a TableSchema>,
     pub index_changes: Vec<String>,
@@ -209,6 +258,12 @@ pub struct Differences<'a> {
 /// declared `schemas` with what that leaves. Rebuilding a table can drop
 /// indexes, so indexes are checked after rehearsing the table changes.
 pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], history: &mut dyn MigrationHistory) -> Result<Differences<'a>> {
+    replay(migrations, history)?;
+    stored_differences(schemas, history, Rehearse::Yes)
+}
+
+/// Run `migrations` on `history`, in order.
+pub fn replay(migrations: &[MigrationFile], history: &mut dyn MigrationHistory) -> Result<()> {
     for migration in migrations {
         let sql = std::fs::read_to_string(&migration.path)
             .with_context(|| format!("cannot read migration `{}`", migration.path.display()))?;
@@ -216,7 +271,20 @@ pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], his
             .run(&sql)
             .with_context(|| format!("migration `{}` does not apply in order to an empty database", migration.name))?;
     }
+    Ok(())
+}
 
+/// Whether [`stored_differences`] runs the planned table changes on the
+/// history before it compares indexes, as a planner does on a copy, so a
+/// rebuilt table's lost indexes are seen. Never on a live database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rehearse {
+    Yes,
+    No,
+}
+
+/// Compare the declared `schemas` with what `history` holds now.
+pub fn stored_differences<'a>(schemas: &'a [TableSchema], history: &mut dyn MigrationHistory, rehearse: Rehearse) -> Result<Differences<'a>> {
     let mut differences = Differences::default();
     let Differences { created, changed, refusals, recorded_tables, indexed, index_changes, sql, index_sql } = &mut differences;
     for schema in schemas {
@@ -245,7 +313,7 @@ pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], his
                 }
                 recorded_tables.push(schema);
             }
-            Err(reasons) => refusals.extend(reasons),
+            Err(reasons) => refusals.extend(reasons.into_iter().map(|difference| PlanRefusal { difference, fix: String::new() })),
         }
     }
     for table in created.iter() {
@@ -275,7 +343,7 @@ pub fn compare<'a>(migrations: &[MigrationFile], schemas: &'a [TableSchema], his
     // its index under the old name.
     // With a refusal there is no safe migration to rehearse. Still
     // report indexes missing from the existing history.
-    if refusals.is_empty() {
+    if refusals.is_empty() && rehearse == Rehearse::Yes {
         history.run(sql).context("the planned migration does not run on the migrated schema")?;
     }
     for schema in schemas {
@@ -382,18 +450,44 @@ pub fn unplanned_changes(migrations: &[MigrationFile], schemas: &[TableSchema]) 
     let Some(first) = schemas.first() else { return Ok(None) };
     let diff = compare(migrations, schemas, &mut SqliteHistory::new()?)?;
     let refused = !diff.refusals.is_empty();
-    let mut reasons = diff.refusals;
+    let reasons = difference_lines(diff, Refused::WithFix);
+    Ok((!reasons.is_empty()).then(|| UnplannedChanges { database: first.database.clone(), reasons, refused }))
+}
+
+/// How [`difference_lines`] says a refusal of the planner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// With the planner's fix, for changes a migration is still to make.
+    WithFix,
+    /// The difference alone, for a database changed by hand, where the
+    /// planner's fix is not the fix.
+    DifferenceOnly,
+}
+
+/// Each difference in `diff`, as one line: the planner's refusals first,
+/// then each table to create, each table change, each embedding record and
+/// each index. The unplanned-changes check and the stored-as-declared
+/// check both say a difference in these words.
+pub(crate) fn difference_lines(diff: Differences<'_>, refused: Refused) -> Vec<String> {
+    let mut lines: Vec<String> = diff
+        .refusals
+        .into_iter()
+        .map(|refusal| match refused {
+            Refused::WithFix => refusal.to_string(),
+            Refused::DifferenceOnly => refusal.difference,
+        })
+        .collect();
     for table in diff.created {
-        reasons.push(format!("create table `{}`", table.name));
+        lines.push(format!("create table `{}`", table.name));
     }
     for (table, change) in diff.changed {
         for line in change.summary {
-            reasons.push(format!("table `{}`: {line}", table.name));
+            lines.push(format!("table `{}`: {line}", table.name));
         }
     }
     for table in diff.recorded_tables {
-        reasons.push(format!("record the embedding models for table `{}`", table.name));
+        lines.push(format!("record the embedding models for table `{}`", table.name));
     }
-    reasons.extend(diff.index_changes);
-    Ok((!reasons.is_empty()).then(|| UnplannedChanges { database: first.database.clone(), reasons, refused }))
+    lines.extend(diff.index_changes);
+    lines
 }

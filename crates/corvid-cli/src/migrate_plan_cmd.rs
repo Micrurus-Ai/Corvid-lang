@@ -64,14 +64,12 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
     })
 }
 
-/// The refusal `command` starts with when the program declares a SQLite
-/// change no migration holds. Serve has no Postgres scratch database, so a
-/// Postgres database is not asked. A built server asks the same question
-/// with the same words ([`corvid_runtime::tables::DeclaredSchemas`]).
-pub(crate) fn startup_refusal(command: &str, text: &str, source: &Path) -> Result<Option<String>> {
-    let declared = corvid_driver::declared_schemas(text, source)
-        .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, source, text)))?;
-    declared.start_refusal(command, Path::new("migrations"))
+/// What the program's migrations and stored tables must hold
+/// ([`corvid_runtime::tables::DeclaredSchemas`]), as a built server
+/// carries it.
+pub(crate) fn program_declared_schemas(text: &str, source: &Path) -> Result<corvid_runtime::tables::DeclaredSchemas> {
+    corvid_driver::declared_schemas(text, source)
+        .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, source, text)))
 }
 
 /// Plan one database's tables into `dir`, its migration history.

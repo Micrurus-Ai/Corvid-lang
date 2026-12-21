@@ -224,7 +224,7 @@ fn build_native_entry(
             // A job runner checks them before it reads its job, as `corvid
             // jobs run` checks them before it takes work.
             let checks_at_start = matches!(product, NativeProduct::JobRunner) || (matches!(product, NativeProduct::ServerEntry) && serves_routes);
-            let checked = if checks_at_start { checked_tables(&ir, &source, source_path) } else { Vec::new() };
+            let checked = if checks_at_start { declared_tables(&ir, &source, source_path) } else { Vec::new() };
             // What the migrations beside the built program must hold, from
             // the same function `corvid serve` asks. The program compiled
             // above, so this reads; if it does not, the build stops, never
@@ -572,7 +572,7 @@ pub fn build_wasm_with_component_locations(
 /// tables `corvid serve` checks before it listens
 /// (`serve_cmd::missing_tables`), and a built server's runner and a job
 /// runner check the same.
-fn checked_tables(ir: &corvid_ir::IrFile, source: &str, source_path: &Path) -> Vec<corvid_runtime::tables::DeclaredTable> {
+pub fn declared_tables(ir: &corvid_ir::IrFile, source: &str, source_path: &Path) -> Vec<corvid_runtime::tables::DeclaredTable> {
     crate::program_tables(ir, source, source_path)
         .iter()
         .filter_map(|table| {

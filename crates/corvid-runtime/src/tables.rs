@@ -40,7 +40,7 @@ pub mod exact_columns;
 mod indexes;
 mod migration;
 mod migration_history;
-pub use migration_history::{compare, migration_folders, scan_migration_files, unplanned_at_start, unplanned_changes, unplanned_sqlite, DeclaredSchemas, Differences, UnplannedChanges, MigrationFile, MigrationHistory, SqliteHistory};
+pub use migration_history::{compare, migration_folders, replay, scan_migration_files, stored_differences, Rehearse, unplanned_at_start, unplanned_changes, unplanned_sqlite, DeclaredSchemas, LiveSqliteHistory, Differences, UnplannedChanges, MigrationFile, MigrationHistory, SqliteHistory};
 mod pool;
 mod presence;
 mod postgres;
@@ -51,6 +51,8 @@ mod row_json;
 mod schema;
 mod sealed;
 mod shared_commits;
+mod stored_as_declared;
+pub use stored_as_declared::hand_edit_refusal;
 pub(crate) mod timing;
 mod transaction;
 mod undo;
@@ -73,7 +75,7 @@ pub use transaction::TableTransaction;
 pub use undo::{undo_changes, UndoOutcome};
 pub use test_databases::statements_for_an_empty_database;
 pub use embedding_record::{create_record_table_sql, plan_embedding_records, RECORD_TABLE as EMBEDDING_RECORD_TABLE};
-pub use migration::{plan_table_change, StoredColumn, TableChange};
+pub use migration::{plan_table_change, PlanRefusal, StoredColumn, TableChange};
 pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, NearestOrder, TableAggregate, TableFilter, TableQuery, MOST_LIST_VALUES};
 pub use nearest::{cosine_similarity, rank_nearest};
 pub use schema::{column_kind, create_table_sql, create_table_sql_on, is_sealed_column, untainted, ColumnKind, TableColumn, TableSchema};
@@ -151,6 +153,15 @@ pub fn resolve_location(location: &DatabaseLocation) -> Result<String, RuntimeEr
 }
 
 impl Runtime {
+    /// The live SQLite connection `table` is stored in, for reading its
+    /// catalog; `None` for a table on another engine.
+    pub(crate) async fn sqlite_catalog_connection(&self, table: &TableRef<'_>) -> Result<Option<Arc<Mutex<rusqlite::Connection>>>, RuntimeError> {
+        match self.table_connection(table).await? {
+            TableConnection::Sqlite(handle) => self.db_registry().connection(handle.handle_id).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     async fn table_connection(&self, table: &TableRef<'_>) -> Result<TableConnection, RuntimeError> {
         let location = self.located(table.database, table.location, table.engine)?;
         let id = format!("{}:{location}", table.engine.name());

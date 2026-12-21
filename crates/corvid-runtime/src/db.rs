@@ -435,6 +435,13 @@ impl DbHandleRegistry {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// The live connection behind `handle_id`, with any encryption key
+    /// applied, for reading its catalog (the start check's
+    /// `LiveSqliteHistory`).
+    pub(crate) fn connection(&self, handle_id: u64) -> Result<std::sync::Arc<Mutex<Connection>>, RuntimeError> {
+        self.lookup(handle_id)
+    }
+
     fn lookup(
         &self,
         handle_id: u64,

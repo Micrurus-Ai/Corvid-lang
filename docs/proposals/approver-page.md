@@ -1,6 +1,6 @@
 # A page for the person who approves
 
-Market readiness, item 66. Status: decided, to build.
+Market readiness, items 66 and 66a. Status: the pages are built on both servers; telling the approver and the component are open (see "The rest of the page").
 
 ## The problem
 
@@ -89,8 +89,55 @@ The start-up list names the page:
 3. The same list as a component for the author's own page.
 4. The standard library comment corrected when slice 1 lands, since it then becomes true.
 
+## The rest of the page (readiness 66a, 2026-12-21)
+
+Where each part the readiness list names stands:
+
+| Part | State |
+|---|---|
+| The person who asked sees only a notice with the approval's id | Done for an action's form: **Sent for approval** and **See where it stands**, a page in words (#779, #915). A form posted to a *route* that waits is still shown the `202` JSON; filed as readiness 252. |
+| A signed-out browser is refused | Done: sent to sign in and back (#852). Held on a built server too by `a_built_server_shows_the_approval_pages_as_corvid_serve_does`, from this slice. |
+| Arguments shown as JSON | Done in this slice: see "Arguments in words". |
+| The approver is not told something waits | Open. Decided below; it waits on the component. |
+| The list as a component for the author's page | Open. Designed below. |
+| "asked by dev:hana" | Done: the name the person signed in with (#832). |
+| "0 seconds ago" | Done in this slice: under a minute reads "just now". |
+
+### Arguments in words
+
+One function, `corvid_runtime::approval_call::call_text`, writes what an approval asks wherever a person reads it: the approver's page, the page after a decision, and every sentence that names the call (a step's "now asks for", "did not run as shown"). Both servers call it.
+
+- A plain value is written as the source writes it: `7`, `"charged twice"`, `true`, `none`.
+- A record is written as its fields, each by the label its form shows: `Refund(7, (Amount: "12.50", Reason: "charged twice"))`. A list is its items in brackets.
+- A value that holds a secret was kept as `<redacted>` and is written `hidden`. Its text was never kept, so it cannot be shown.
+
+Alternatives considered. *A definition list under the heading, one row per argument*: reads well for a record, but an `approve`'s arguments have no names in what is kept, so plain values would be listed as "1", "2". *The record's type name, `CloseRequest { reason: … }`*: the source's own spelling, but the kept value does not carry its type, and braces read as code to an approver. *Rendering through the form's typed rendering*: what the design first said; the kept arguments carry no types, so this waits on the queue keeping each argument's type, which is not needed for what this slice fixes. Fields are listed in name order, since the kept record does not carry its declared order.
+
+### Telling the approver (decided, not built)
+
+"Told" could be a count on a page, a notice on the app's own pages, or a message sent outside the app.
+
+- **First, in the app.** The component below shows how many requests wait for the person viewing it ("2 requests wait for your approval"), linking to `/__approvals`. Every page the author places it on tells the approver, with no service to choose and nothing sent outside the app. This is the part to build, with the component.
+- **Then, a message.** Email or chat sends a request's details out of the app through a service someone pays for. That is a consequential choice (what leaves, to whom) and a business one (which service), so it is a declared policy in source, `notify:` on `@approval` naming a declared channel, never a default; and the channel itself needs the owner's word. It is not designed further here.
+- **Not a push to the browser.** It would need a page left open; the count on the author's pages covers the same case without a connection per approver.
+
+### The list as a component (designed, not built)
+
+```corvid
+route GET "/desk" -> html requires permission("approvals.decide"):
+    return ui.page("Desk", [ui.approvals_waiting(), ticket_table()])
+```
+
+`ui.approvals_waiting()` draws, for the person viewing the page, the same rows `/__approvals` lists (`approval_pages::waiting_rows`), with the same Approve and Deny forms posting to the same endpoints, inside the author's page and look. With nothing waiting it draws one line. It needs:
+
+1. A `std:ui` element that is filled at render time with the viewer's own approvals, so a page rendered for one person never carries another's. The checker refuses it on a route that signs nobody in.
+2. The render step of both servers handing the element the viewer and the queue. On a built server that is the page render in generated code, which is the native session's area; it is built with that session.
+3. The accessibility check in a browser, as for every new control.
+
+It is a new piece of `std:ui` and touches both servers' page rendering, so it is a slice of its own, readiness 253.
+
 ## Not in this proposal
 
 - Notifying the approver (email, chat). See above.
-- A built server. Its routes with `@approval` are refused by name today; the page comes with them.
+- A built server. Its routes with `@approval` were refused by name when this was written; it has since shown the same pages (#1037).
 - Approving several requests at once, comments, and delegation in the page. The command line has them (`corvid approvals batch`, `comment`, `delegate`).
