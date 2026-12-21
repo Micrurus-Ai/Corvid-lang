@@ -96,8 +96,8 @@ fn every_examples_kept_migrations_build_a_database_the_start_check_accepts() {
 }
 
 /// Hand-written migrations in the forms people write: lowercase types,
-/// `VARCHAR`, an `INT` key, a key without `NOT NULL`. Wherever the replay
-/// holds the declaration, the live database does too.
+/// `VARCHAR`, `INT` and `BIGINT`, a key without `NOT NULL`. Each form is
+/// held as it should be, by the replay and the live database alike.
 #[test]
 fn a_hand_written_migration_the_replay_accepts_builds_a_database_the_start_check_accepts() {
     let program = r#"database desk:
@@ -118,21 +118,48 @@ table Tag:
     let path = dir.path().join("main.cor");
     std::fs::write(&path, program).unwrap();
     let schemas = corvid_driver::table_schemas(program, &path).expect("program compiles");
-    let forms = [
-        "CREATE TABLE \"Ticket\" (\"id\" integer primary key, \"subject\" text not null, \"note\" text, \"priority\" integer not null, \"revision\" integer not null);\nCREATE TABLE \"Tag\" (\"name\" text primary key not null, \"weight\" integer not null, \"revision\" integer not null);",
-        "CREATE TABLE \"Ticket\" (\"id\" INTEGER PRIMARY KEY NOT NULL, \"subject\" VARCHAR(80) NOT NULL, \"note\" VARCHAR(200), \"priority\" INT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" VARCHAR(40) PRIMARY KEY, \"weight\" INT NOT NULL, \"revision\" INT NOT NULL);",
-        "CREATE TABLE \"Ticket\" (\"id\" INT PRIMARY KEY, \"subject\" TEXT NOT NULL, \"note\" TEXT, \"priority\" BIGINT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" TEXT NOT NULL PRIMARY KEY, \"weight\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);",
+    // Each form, and what both questions say of it: nothing, or the one
+    // difference it has. SQLite reads `INT`, `BIGINT` and `VARCHAR` by
+    // its own affinity rules; a key that is not exactly `INTEGER` is not
+    // the rowid and can hold NULL unless it says `NOT NULL`.
+    let forms: [(&str, Option<&str>); 5] = [
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" integer primary key, \"subject\" text not null, \"note\" text, \"priority\" integer not null, \"revision\" integer not null);\nCREATE TABLE \"Tag\" (\"name\" text primary key not null, \"weight\" integer not null, \"revision\" integer not null);",
+            None,
+        ),
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" INTEGER PRIMARY KEY NOT NULL, \"subject\" VARCHAR(80) NOT NULL, \"note\" VARCHAR(200), \"priority\" INT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" VARCHAR(40) PRIMARY KEY NOT NULL, \"weight\" INT NOT NULL, \"revision\" INT NOT NULL);",
+            None,
+        ),
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" BIGINT PRIMARY KEY NOT NULL, \"subject\" TEXT NOT NULL, \"note\" TEXT, \"priority\" BIGINT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" TEXT NOT NULL PRIMARY KEY, \"weight\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);",
+            None,
+        ),
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" INTEGER PRIMARY KEY NOT NULL, \"subject\" TEXT NOT NULL, \"note\" TEXT, \"priority\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" VARCHAR(40) PRIMARY KEY, \"weight\" INT NOT NULL, \"revision\" INT NOT NULL);",
+            Some("`Tag`: change `name` from an optional `String` to `String`"),
+        ),
+        (
+            "CREATE TABLE \"Ticket\" (\"id\" INT PRIMARY KEY, \"subject\" TEXT NOT NULL, \"note\" TEXT, \"priority\" BIGINT NOT NULL, \"revision\" INTEGER NOT NULL);\nCREATE TABLE \"Tag\" (\"name\" TEXT NOT NULL PRIMARY KEY, \"weight\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);",
+            Some("`Ticket`: change `id` from an optional `Int` to `Int`"),
+        ),
     ];
-    let mut accepted = 0;
-    for form in forms {
+    for (form, difference) in forms {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("001_hand_written.sql"), form).unwrap();
-        if replay_holds(folder.path(), &schemas) {
-            accepted += 1;
-            assert_eq!(found_after_migrating(folder.path(), &schemas), Vec::<String>::new(), "{form}");
+        let found = found_after_migrating(folder.path(), &schemas);
+        match difference {
+            None => {
+                assert!(replay_holds(folder.path(), &schemas), "the replay holds: {form}");
+                assert_eq!(found, Vec::<String>::new(), "{form}");
+            }
+            Some(difference) => {
+                assert!(!replay_holds(folder.path(), &schemas), "the replay finds it too: {form}");
+                assert_eq!(found.len(), 1, "{form}: {found:#?}");
+                assert!(found[0].starts_with(difference), "{form}: {found:#?}");
+            }
         }
     }
-    assert!(accepted >= 1, "at least one hand-written form is held by the replay");
 }
 
 /// An index dropped by hand from a database its migrations built is found,
