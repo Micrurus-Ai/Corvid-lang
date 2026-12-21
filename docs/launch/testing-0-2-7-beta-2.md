@@ -55,7 +55,6 @@ You do not need to report these. Each is in the notes' Known issues.
 
 - A live page's form (`browser_fields`) refuses a record with an optional field; a form drawn with `form_for` takes one.
 - A field cannot be a calendar date; a date is text with a rule of your own.
-- A form posted to a route that waits for approval is shown its receipt as JSON.
 - A route declared `-> json Result<T, E>` answers `200` for an `Err`.
 - Rarely, a stream left before its end is recorded in a trace after the run completes.
 
