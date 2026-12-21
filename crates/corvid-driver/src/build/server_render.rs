@@ -1410,6 +1410,7 @@ async fn handle_app(
             }}
         }},
         Ok(out) if matched.is_some() && refusal_status(out.code).is_some() => {{
+            pass_on(&out.stderr);
             let status = refusal_status(out.code).unwrap_or(400);
             complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started)
         }}
@@ -1601,8 +1602,8 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             log_failure(&log_id, &log_method, &log_path, "handler_failed", &format!("the stream ended without completing ({{:?}}): {{}}", status.and_then(|status| status.code()), log.trim()));
             let failed = format!("event: {{}}\ndata: {{}}\n\n", STREAM_FAILED, failure_body("handler_failed", HANDLER_FAILED_DETAIL));
             let _ = frames_tx.blocking_send(Ok(failed.into_bytes()));
-        }} else if !log.trim().is_empty() {{
-            eprintln!("{{}}", log.trim_end());
+        }} else {{
+            pass_on(&log);
         }}
         if let Some(opened) = opened.take() {{
             let _ = opened.send(None);
@@ -1758,6 +1759,7 @@ async fn runner_answer(state: AppState, method_text: String, path: String, reque
     let envelope = match output {{
         Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<SignInEnvelope>(out.stdout.trim()).map_err(|error| error.to_string()),
         Ok(out) if refusal_status(out.code).is_some() => {{
+            pass_on(&out.stderr);
             let status = refusal_status(out.code).unwrap_or(400);
             return complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started);
         }}
@@ -1859,9 +1861,7 @@ fn check_tables() -> std::io::Result<()> {{
         .output()?;
     let said = String::from_utf8_lossy(&out.stderr);
     if out.status.success() {{
-        if !said.trim().is_empty() {{
-            eprintln!("{{}}", said.trim_end());
-        }}
+        pass_on(&said);
         return Ok(());
     }}
     eprintln!("{{}}", said.trim_end());
@@ -1938,6 +1938,17 @@ fn maybe_shutdown(state: &AppState) {{
         if let Some(sender) = state.shutdown.lock().unwrap().take() {{
             let _ = sender.send(());
         }}
+    }}
+}}
+
+/// What a runner said that this server does not read itself, such as a
+/// run it could not send to its collector, passed on to the server's log
+/// as `corvid serve`'s runtime writes it there. A run that failed is logged
+/// by [`log_failure`] instead, with its request.
+fn pass_on(said: &str) {{
+    let said = said.trim();
+    if !said.is_empty() {{
+        eprintln!("{{said}}");
     }}
 }}
 
@@ -2188,6 +2199,11 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                 let _ = stderr_reader.join();
                 let stdout = String::from_utf8_lossy(&stdout_seen.lock().unwrap()).into_owned();
                 let (run, stderr) = announced_run(stderr_seen.lock().unwrap().clone());
+                // A run that answered passes on what it said; a run that
+                // did not is logged as a failure by the request it served.
+                if status.success() || status.code() == Some(ANSWER_EXIT) {{
+                    pass_on(&stderr);
+                }}
                 // A run that ended without answering leaves its call's
                 // entry to this server to end.
                 if !status.success() && status.code() != Some(ANSWER_EXIT) {{
@@ -2211,6 +2227,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                 if let Some(length) = complete.filter(|length| stdout_seen.lock().unwrap().len() >= *length) {{
                     let stdout = String::from_utf8_lossy(&stdout_seen.lock().unwrap()[..length]).into_owned();
                     let (run, stderr) = announced_run(stderr_seen.lock().unwrap().clone());
+                    pass_on(&stderr);
                     let logged = stderr_seen.lock().unwrap().len();
                     let ending = (child, stderr_reader, stderr_seen, logged);
                     if reserve_export() {{
@@ -2286,10 +2303,7 @@ fn finish_after_answer((mut child, stderr_reader, stderr_seen, logged): (std::pr
     }}
     let _ = stderr_reader.join();
     let after = stderr_seen.lock().unwrap();
-    let after = after.get(logged..).unwrap_or("").trim();
-    if !after.is_empty() {{
-        eprintln!("{{after}}");
-    }}
+    pass_on(after.get(logged..).unwrap_or(""));
 }}
 
 fn handler_timeout() -> Duration {{
