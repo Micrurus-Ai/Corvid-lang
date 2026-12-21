@@ -20,18 +20,8 @@ runtime="target/$target/native-runtime"
 # to every supported editor CLI it finds, so highlighting is automatic and
 # version-matched with Corvid.
 mkdir -p dist
-# The extension is "version-matched with Corvid": its version is the
-# workspace's, or packaging stops (first-hour audit, macOS run 9: it said
-# 0.0.1 in a 0.2.0 release).
-workspace_version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
-extension_version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' extensions/vscode-corvid/package.json)"
-# A test release (0.2.6-beta.1) carries the extension of the release it
-# tests (0.2.6): an extension's version cannot hold a prerelease part.
-release_version="${workspace_version%%-*}"
-if [ "$extension_version" != "$release_version" ]; then
-  echo "the editor extension is $extension_version but Corvid is $workspace_version; set \"version\" in extensions/vscode-corvid/package.json to $release_version" >&2
-  exit 1
-fi
+# The extension is version-matched with Corvid, or packaging stops.
+bash install/check_extension_version.sh
 # Node on Windows needs the Windows form of the path, which Git Bash's
 # `pwd -W` gives; elsewhere `pwd -W` fails and the plain path is right.
 root="$(pwd -W 2>/dev/null || pwd)"
