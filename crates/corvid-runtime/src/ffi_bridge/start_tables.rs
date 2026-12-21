@@ -22,8 +22,8 @@ pub(super) fn refusal(tables: &[DeclaredTable], declared: &DeclaredSchemas, prog
     }
     let state = super::bridge();
     let runtime = state.corvid_runtime();
-    let tables = tables.to_vec();
-    let found = super::wait(&state.tokio_handle(), async move { TablePresence::of_tables(&runtime, &tables).await });
+    let asked = tables.to_vec();
+    let found = super::wait(&state.tokio_handle(), async move { TablePresence::of_tables(&runtime, &asked).await });
     for warning in found.warnings() {
         eprintln!("{warning}");
     }
@@ -31,7 +31,16 @@ pub(super) fn refusal(tables: &[DeclaredTable], declared: &DeclaredSchemas, prog
         return Some(refusal);
     }
     match declared.start_refusal(program, std::path::Path::new("migrations")) {
+        Ok(Some(refusal)) => return Some(refusal),
+        Ok(None) => {}
+        Err(error) => return Some(format!("`{program}` did not start: {error:#}")),
+    }
+    // Then whether each stored table is as declared: a hand edit to the
+    // database passes the two questions above.
+    let runtime = state.corvid_runtime();
+    let (tables, declared, name) = (tables.to_vec(), declared.clone(), program.to_string());
+    match super::wait(&state.tokio_handle(), async move { crate::tables::hand_edit_refusal(&runtime, &tables, &declared, &name).await }) {
         Ok(refusal) => refusal,
-        Err(error) => Some(format!("`{program}` did not start: {error:#}")),
+        Err(reason) => Some(format!("`{program}` did not start: {reason}")),
     }
 }

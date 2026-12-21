@@ -38,9 +38,20 @@ pub(crate) async fn refuse_missing_tables(
     if let Some(refusal) = found.refusal(command) {
         anyhow::bail!(refusal);
     }
+    // Then whether the migrations hold every SQLite declaration, and
+    // whether each stored table is as declared: the questions a built
+    // server asks, through the same runtime functions. Serve has no
+    // Postgres scratch database, so a Postgres database is not asked.
     if tables.iter().any(|table| table.database.engine == corvid_runtime::tables::TableEngine::Sqlite.name()) {
-        if let Some(refusal) = crate::migrate_plan_cmd::startup_refusal(command, source, file)? {
+        let declared = crate::migrate_plan_cmd::program_declared_schemas(source, file)?;
+        if let Some(refusal) = declared.start_refusal(command, std::path::Path::new("migrations"))? {
             anyhow::bail!(refusal);
+        }
+        let stored = corvid_driver::declared_tables(ir, source, file);
+        match corvid_runtime::tables::hand_edit_refusal(runtime, &stored, &declared, command).await {
+            Ok(None) => {}
+            Ok(Some(refusal)) => anyhow::bail!(refusal),
+            Err(reason) => anyhow::bail!("`{command}` did not start: {reason}"),
         }
     }
     Ok(!tables.is_empty())
