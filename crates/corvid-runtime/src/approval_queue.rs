@@ -13,6 +13,7 @@ mod audit;
 mod decision_in_progress;
 mod records;
 mod sqlite;
+mod steps;
 mod whether_it_ran;
 
 pub use whether_it_ran::{WhetherItRan, NOT_NEEDED_REASON};
@@ -65,6 +66,22 @@ impl ApprovalQueueRuntime {
         input: ApprovalCreate,
         arguments: &[serde_json::Value],
         request: Option<&str>,
+    ) -> Result<(ApprovalQueueRecord, bool), RuntimeError> {
+        self.create_in(input, arguments, request, None)
+    }
+
+    /// Queue `input` as the step of a request after approval `follows`,
+    /// linked to it in the same transaction ([`Self::queue_next_step`]).
+    fn create_following(&self, input: ApprovalCreate, arguments: &[serde_json::Value], follows: &str) -> Result<ApprovalQueueRecord, RuntimeError> {
+        self.create_in(input, arguments, None, Some(follows)).map(|(record, _)| record)
+    }
+
+    fn create_in(
+        &self,
+        input: ApprovalCreate,
+        arguments: &[serde_json::Value],
+        request: Option<&str>,
+        follows: Option<&str>,
     ) -> Result<(ApprovalQueueRecord, bool), RuntimeError> {
         validate_create(&input)?;
         if input.tenant_id != input.contract.tenant_id {
@@ -196,6 +213,9 @@ impl ApprovalQueueRuntime {
                 params![input.id, input.tenant_id, request],
             )
             .map_err(sqlite_error)?;
+        }
+        if let Some(follows) = follows {
+            steps::link_tx(&tx, &input.id, follows, &input.tenant_id)?;
         }
         tx.commit().map_err(sqlite_error)?;
         drop(conn);

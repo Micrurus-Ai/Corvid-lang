@@ -1,15 +1,24 @@
 //! The approver a held request re-runs under once a reviewer has approved
-//! it: it answers yes to the one call the reviewer was shown, once, and
-//! to nothing else.
+//! it: it answers yes to the calls reviewers were shown, each once, in the
+//! order they were approved, and to nothing else.
 //!
 //! A reviewer approves what the queue showed them: `CloseAsRefunded(7,
 //! "charged twice")`. The held request then runs again from its start,
 //! and reaches its `approve` statements again. Data can have changed
-//! since the request was held, so it can reach one with other arguments,
-//! or reach another `approve` altogether. The re-run used to answer yes
-//! to every one of them. Under this approver, anything but the approved
-//! call is refused and remembered, and the server reports that the
-//! request did not run as shown.
+//! since the request was held, so it can reach one with other arguments.
+//! Under this approver, anything but the next approved call is refused and
+//! remembered, and the server reports that the request did not run as
+//! shown.
+//!
+//! A request can reach more than one `approve`
+//! (`docs/proposals/several-approvals-in-one-request.md`). Each is a step,
+//! shown to a reviewer in turn. The approver is given every step approved
+//! so far, the earlier ones read from the approval queue and the last the
+//! one this reviewer approved. When the run has been answered yes to all
+//! of them and reaches another `approve`, that is the next step: the
+//! approver keeps it and stops the run there, as a request that reaches
+//! its first `approve` is stopped, so nothing after it runs. The server
+//! then queues it for a reviewer.
 //!
 //! Both servers re-run a held request under it: `corvid serve` through the
 //! interpreter, and a built server's runner through the handler it was
@@ -21,73 +30,116 @@ use futures::future::BoxFuture;
 use futures::FutureExt;
 use std::sync::Mutex;
 
-/// What the re-run asked for that the reviewer did not approve.
+/// One approved call: the `approve` label and its arguments.
+pub type Call = (String, Vec<serde_json::Value>);
+
+/// What the re-run asked for that no reviewer approved.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotGranted {
-    /// An `approve` with another name or other arguments.
-    Other { label: String, arguments: Vec<serde_json::Value> },
-    /// The approved call again, after it was already answered once.
-    Again,
+    /// An `approve` with another name or other arguments than the step it
+    /// had reached, which was `expected`.
+    Other { label: String, arguments: Vec<serde_json::Value>, expected: Call },
 }
 
 pub struct GrantedApprover {
-    label: String,
-    arguments: Vec<serde_json::Value>,
+    calls: Vec<Call>,
+    /// The id the next step will be queued under, which the run's stop
+    /// names.
+    next_id: String,
     state: Mutex<Grant>,
 }
 
 #[derive(Default)]
 struct Grant {
-    used: bool,
+    answered: usize,
     not_granted: Option<NotGranted>,
+    next: Option<Call>,
 }
 
 impl GrantedApprover {
     /// Grant the one call `label(arguments)`, as the queue stored it.
     pub fn new(label: String, arguments: Vec<serde_json::Value>) -> Self {
-        Self { label, arguments, state: Mutex::new(Grant::default()) }
+        Self::steps(vec![(label, arguments)], String::new())
+    }
+
+    /// Grant `calls`, each once and in this order: the steps of one
+    /// request approved so far, the last the one just approved. Another
+    /// `approve` reached after them all is the next step, to be queued as
+    /// `next_id`.
+    pub fn steps(calls: Vec<Call>, next_id: String) -> Self {
+        Self { calls, next_id, state: Mutex::new(Grant::default()) }
     }
 
     /// The first thing the re-run asked for that was not granted.
     pub fn not_granted(&self) -> Option<NotGranted> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).not_granted.clone()
+        self.lock().not_granted.clone()
     }
 
-    /// Whether the approved call was reached and answered.
+    /// Whether every granted call was reached and answered.
     pub fn used(&self) -> bool {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).used
+        self.lock().answered == self.calls.len()
     }
 
-    /// The one call granted: its label and arguments.
+    /// How many of the granted calls were reached and answered.
+    pub fn answered(&self) -> usize {
+        self.lock().answered
+    }
+
+    /// The `approve` the run reached after every granted call: the next
+    /// step, which no reviewer has been shown yet.
+    pub fn next_step(&self) -> Option<Call> {
+        self.lock().next.clone()
+    }
+
+    /// The call just approved: the last granted, as `(label, arguments)`.
     pub fn call(&self) -> (&str, &[serde_json::Value]) {
-        (&self.label, &self.arguments)
+        self.calls.last().map(|(label, arguments)| (label.as_str(), arguments.as_slice())).unwrap_or(("", &[]))
+    }
+
+    /// Every granted call, in order.
+    pub fn calls(&self) -> &[Call] {
+        &self.calls
+    }
+
+    /// The id the next step will be queued under.
+    pub fn next_id(&self) -> &str {
+        &self.next_id
     }
 
     /// Take what another process's copy of this approver saw: a built
     /// server's runner runs the held request in a run of its own, which
     /// says what its approver saw when it ends.
-    pub fn settle(&self, used: bool, not_granted: Option<NotGranted>) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.used = used;
+    pub fn settle(&self, answered: usize, not_granted: Option<NotGranted>, next: Option<Call>) {
+        let mut state = self.lock();
+        state.answered = answered.min(self.calls.len());
         state.not_granted = not_granted;
+        state.next = next;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Grant> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
 impl Approver for GrantedApprover {
     fn approve<'a>(&'a self, req: &'a ApprovalRequest) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
         async move {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let the_approved_call = req.label == self.label && req.args == self.arguments;
-            let refused = match (the_approved_call, state.used) {
-                (true, false) => {
-                    state.used = true;
-                    return Ok(ApprovalDecision::Approve);
-                }
-                (true, true) => NotGranted::Again,
-                (false, _) => NotGranted::Other { label: req.label.clone(), arguments: req.args.clone() },
+            let mut state = self.lock();
+            // The run was stopped already; nothing further is approved.
+            if state.not_granted.is_some() || state.next.is_some() {
+                return Ok(ApprovalDecision::Deny);
+            }
+            let Some(expected) = self.calls.get(state.answered) else {
+                // Every granted step was answered: this `approve` is the
+                // next step. The run stops here, as at a first `approve`.
+                state.next = Some((req.label.clone(), req.args.clone()));
+                return Err(RuntimeError::ApprovalQueued { approval_id: self.next_id.clone() });
             };
-            // Only the first is kept: it is what the reviewer must be told.
-            state.not_granted.get_or_insert(refused);
+            if req.label == expected.0 && req.args == expected.1 {
+                state.answered += 1;
+                return Ok(ApprovalDecision::Approve);
+            }
+            state.not_granted = Some(NotGranted::Other { label: req.label.clone(), arguments: req.args.clone(), expected: expected.clone() });
             Ok(ApprovalDecision::Deny)
         }
         .boxed()
@@ -99,34 +151,68 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn ask(approver: &GrantedApprover, label: &str, arguments: Vec<serde_json::Value>) -> ApprovalDecision {
+    fn ask(approver: &GrantedApprover, label: &str, arguments: Vec<serde_json::Value>) -> Result<ApprovalDecision, RuntimeError> {
         let request = ApprovalRequest { label: label.to_string(), args: arguments };
-        futures::executor::block_on(approver.approve(&request)).unwrap()
+        futures::executor::block_on(approver.approve(&request))
+    }
+
+    fn refund() -> Call {
+        ("CloseAsRefunded".into(), vec![json!(7), json!("charged twice")])
     }
 
     #[test]
-    fn only_the_approved_call_is_answered_yes_and_only_once() {
-        let granted = || GrantedApprover::new("CloseAsRefunded".into(), vec![json!(7), json!("charged twice")]);
+    fn only_the_approved_call_is_answered_yes() {
+        let granted = || GrantedApprover::new(refund().0, refund().1);
 
         let approver = granted();
         assert!(!approver.used());
-        assert_eq!(ask(&approver, "CloseAsRefunded", vec![json!(7), json!("charged twice")]), ApprovalDecision::Approve);
-        assert!(approver.used() && approver.not_granted().is_none());
-        // The same call a second time was not approved twice.
-        assert_eq!(ask(&approver, "CloseAsRefunded", vec![json!(7), json!("charged twice")]), ApprovalDecision::Deny);
-        assert_eq!(approver.not_granted(), Some(NotGranted::Again));
+        assert_eq!(ask(&approver, "CloseAsRefunded", vec![json!(7), json!("charged twice")]).unwrap(), ApprovalDecision::Approve);
+        assert!(approver.used() && approver.not_granted().is_none() && approver.next_step().is_none());
 
         // Other arguments.
         let approver = granted();
-        assert_eq!(ask(&approver, "CloseAsRefunded", vec![json!(8), json!("charged twice")]), ApprovalDecision::Deny);
-        assert_eq!(approver.not_granted(), Some(NotGranted::Other { label: "CloseAsRefunded".into(), arguments: vec![json!(8), json!("charged twice")] }));
+        assert_eq!(ask(&approver, "CloseAsRefunded", vec![json!(8), json!("charged twice")]).unwrap(), ApprovalDecision::Deny);
+        assert_eq!(
+            approver.not_granted(),
+            Some(NotGranted::Other { label: "CloseAsRefunded".into(), arguments: vec![json!(8), json!("charged twice")], expected: refund() })
+        );
         assert!(!approver.used());
+    }
 
-        // Another `approve`, after the approved one: the first refusal is kept.
-        let approver = granted();
-        assert_eq!(ask(&approver, "CloseAsRefunded", vec![json!(7), json!("charged twice")]), ApprovalDecision::Approve);
-        assert_eq!(ask(&approver, "NotifyCustomer", vec![json!(7)]), ApprovalDecision::Deny);
-        assert_eq!(ask(&approver, "Escalate", vec![]), ApprovalDecision::Deny);
-        assert_eq!(approver.not_granted(), Some(NotGranted::Other { label: "NotifyCustomer".into(), arguments: vec![json!(7)] }));
+    #[test]
+    fn an_approve_after_every_granted_step_is_the_next_step_and_stops_the_run() {
+        let approver = GrantedApprover::steps(vec![refund()], "apr-1-step-2".into());
+        assert_eq!(ask(&approver, "CloseAsRefunded", vec![json!(7), json!("charged twice")]).unwrap(), ApprovalDecision::Approve);
+        match ask(&approver, "NotifyCustomer", vec![json!(7)]) {
+            Err(RuntimeError::ApprovalQueued { approval_id }) => assert_eq!(approval_id, "apr-1-step-2"),
+            other => panic!("the run stops for the next step, not {other:?}"),
+        }
+        assert_eq!(approver.next_step(), Some(("NotifyCustomer".into(), vec![json!(7)])));
+        assert!(approver.used() && approver.not_granted().is_none());
+        // The same call again is a step of its own: it was approved once.
+        let approver = GrantedApprover::steps(vec![refund()], "next".into());
+        assert!(ask(&approver, "CloseAsRefunded", vec![json!(7), json!("charged twice")]).is_ok());
+        assert!(ask(&approver, "CloseAsRefunded", vec![json!(7), json!("charged twice")]).is_err());
+        assert_eq!(approver.next_step(), Some(refund()));
+    }
+
+    #[test]
+    fn steps_are_answered_in_order_and_each_once() {
+        let steps = vec![("First".to_string(), vec![json!(4)]), ("Second".to_string(), vec![json!(4)])];
+        let approver = GrantedApprover::steps(steps.clone(), "next".into());
+        assert_eq!(ask(&approver, "First", vec![json!(4)]).unwrap(), ApprovalDecision::Approve);
+        assert_eq!(ask(&approver, "Second", vec![json!(4)]).unwrap(), ApprovalDecision::Approve);
+        assert!(approver.used() && approver.next_step().is_none());
+
+        // Out of order: the second asked where the first was expected.
+        let approver = GrantedApprover::steps(steps.clone(), "next".into());
+        assert_eq!(ask(&approver, "Second", vec![json!(4)]).unwrap(), ApprovalDecision::Deny);
+        assert_eq!(approver.not_granted(), Some(NotGranted::Other { label: "Second".into(), arguments: vec![json!(4)], expected: steps[0].clone() }));
+        assert_eq!(approver.answered(), 0);
+
+        // An earlier step whose data changed is refused, naming that step.
+        let approver = GrantedApprover::steps(steps.clone(), "next".into());
+        assert_eq!(ask(&approver, "First", vec![json!(5)]).unwrap(), ApprovalDecision::Deny);
+        assert_eq!(approver.not_granted(), Some(NotGranted::Other { label: "First".into(), arguments: vec![json!(5)], expected: steps[0].clone() }));
     }
 }

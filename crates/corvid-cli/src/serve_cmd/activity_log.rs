@@ -161,6 +161,11 @@ pub(super) fn reviewed(state: &ServeState, approval_id: &str, reviewer: &str, ap
     logged(corvid_runtime::approval_activity::reviewed(&state.activity, approval_id, reviewer, approved, super::epoch_ms()));
 }
 
+/// The call an approval held now waits for its request's next step.
+pub(super) fn waits_for_next_step(state: &ServeState, approval_id: &str, next_id: &str) {
+    logged(corvid_runtime::approval_activity::waits_for_next_step(&state.activity, approval_id, next_id));
+}
+
 /// The run an approval released: its execution, apart from the approval.
 pub(super) fn ran_after_approval(state: &ServeState, approval_id: &str, ran: &corvid_runtime::approval_decisions::Ran) {
     logged(corvid_runtime::approval_activity::ran_after_approval(&state.activity, approval_id, ran, super::epoch_ms()));

@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::route_runner_exports::{stop, RouteTable};
-use crate::granted_approval::{GrantedApprover, NotGranted};
+use crate::granted_approval::{Call, GrantedApprover, NotGranted};
 
 /// Set, to `1`, on a runner started to run a held request.
 pub const HELD_RUN_ENV: &str = "CORVID_HELD_RUN";
@@ -44,9 +44,14 @@ pub struct HeldRun {
     pub handler: String,
     /// Its arguments, in order, as public JSON.
     pub arguments: Vec<Value>,
-    /// The one call the reviewer was shown, as `(label, arguments)`.
+    /// The calls reviewers approved, as `(label, arguments)`, in order:
+    /// the steps of the request approved so far, the last the one just
+    /// approved. Empty for a run that only checks the arguments.
     #[serde(default)]
-    pub granted: Option<(String, Vec<Value>)>,
+    pub granted: Vec<Call>,
+    /// The id a next step the run reaches is queued under.
+    #[serde(default)]
+    pub next_id: String,
     /// Only check that every argument still reads, then end.
     #[serde(default)]
     pub check: bool,
@@ -68,30 +73,28 @@ pub struct HeldCheck {
     pub changed: Option<String>,
 }
 
-/// What the one-call approver saw, on a [`GRANT_LINE`].
+/// What the approver of granted steps saw, on a [`GRANT_LINE`].
 #[derive(Serialize, Deserialize, Default)]
 pub struct GrantSeen {
-    pub used: bool,
-    pub not_granted: Option<(String, Vec<Value>)>,
-    pub asked_again: bool,
+    /// How many of the granted steps were reached and answered.
+    pub answered: usize,
+    /// An `approve` that was not the step expected: `(label, arguments)`,
+    /// and the step that was expected.
+    pub not_granted: Option<(Call, Call)>,
+    /// The `approve` reached after every granted step: the next step.
+    pub next: Option<Call>,
 }
 
 impl GrantSeen {
     fn of(granted: &GrantedApprover) -> Self {
-        match granted.not_granted() {
-            None => Self { used: granted.used(), not_granted: None, asked_again: false },
-            Some(NotGranted::Again) => Self { used: granted.used(), not_granted: None, asked_again: true },
-            Some(NotGranted::Other { label, arguments }) => Self { used: granted.used(), not_granted: Some((label, arguments)), asked_again: false },
-        }
+        let not_granted = granted.not_granted().map(|NotGranted::Other { label, arguments, expected }| ((label, arguments), expected));
+        Self { answered: granted.answered(), not_granted, next: granted.next_step() }
     }
 
     /// The same as the approver the run saw, for the decision.
     pub fn onto(&self, granted: &GrantedApprover) {
-        granted.settle(self.used, match (&self.not_granted, self.asked_again) {
-            (Some((label, arguments)), _) => Some(NotGranted::Other { label: label.clone(), arguments: arguments.clone() }),
-            (None, true) => Some(NotGranted::Again),
-            (None, false) => None,
-        });
+        let not_granted = self.not_granted.clone().map(|((label, arguments), expected)| NotGranted::Other { label, arguments, expected });
+        granted.settle(self.answered, not_granted, self.next.clone());
     }
 }
 
@@ -141,7 +144,7 @@ pub(super) fn select(table: &RouteTable) -> Option<usize> {
         print_line(&HeldCheck { changed: None });
         std::process::exit(0);
     }
-    let granted = held.granted.map(|(label, arguments)| Arc::new(GrantedApprover::new(label, arguments)));
+    let granted = (!held.granted.is_empty()).then(|| Arc::new(GrantedApprover::steps(held.granted, held.next_id)));
     if RUNNING.set(Running { arguments: Mutex::new(held.arguments.into()), granted, check }).is_err() {
         stop("internal compiler error: a held request was read twice".into());
     }

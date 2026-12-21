@@ -386,7 +386,38 @@ A person whose button sent a request for approval is shown **Sent for approval**
 
 That JSON also says whether the request ran, in `ran`: `"yes"`, `"no"` or `"unknown"`. The status alone does not say it. A request that no longer reaches its `approve` when it is run on approval does its work and is closed as `denied`, because it did not need the approval, and a request whose server stopped while deciding it is closed as `denied` too. The first has `ran: "yes"`, and its page says it has run and need not be sent again; the second has `ran: "unknown"`, and its page says to check before sending it again.
 
-Not yet: the approver is not told that something is waiting; they open `/__approvals` to see it. A built server answers a program asking about approvals, as JSON, and does not draw these pages yet: a browser asking it for one is answered `501`.
+### More than one approval in one request
+
+A request can reach more than one `approve`. Each is shown to a reviewer in turn, and the request waits between them:
+
+```corvid-fragment
+agent pay_out(id: Int) -> String:
+    approve CheckAccount(id)
+    approve SendMoney(id)
+    return match Payout.insert(Payout(id, "paid")):
+        Ok(saved) -> "paid " + saved.id.to_string()
+        Err(_) -> "already paid"
+```
+
+The request waits at `CheckAccount(1)`. When a reviewer approves it, the request runs again from its start and reaches `SendMoney(1)`, which nobody has been shown yet. It stops there, and `SendMoney(1)` waits on `/__approvals` as an approval of its own. The reviewer is answered `202`:
+
+```text
+HTTP/1.1 202 Accepted
+
+{"status":"approved","detail":"Approved `CheckAccount(1)`. The request now asks for `SendMoney(1)`, which waits for a reviewer.","next_approval":{"action":"SendMoney","arguments":[1],"poll":"/__approvals/...", ...}, ...}
+```
+
+When `SendMoney(1)` is approved, the request runs from its start once more. `CheckAccount(1)` is not asked again, because it was approved, and the request runs to its end. If `SendMoney(1)` is denied, nothing after it runs: no payout is written.
+
+The person who asked keeps reading the address they were given. While a later step waits, it says where the whole request stands: the step it waits on, and `steps`, each step's action and status. Their page says "Check account was approved. Send money is waiting for someone to approve it."
+
+Every step follows the same rules as one approval. Each takes the route's or action's `@approval` policy and waits as long as it allows, counted from when that step was asked. The person who asked can never approve any step of their own. If the data changed and the request now reaches an earlier step with other values than were approved, it does not run, and the reviewer is told which step changed.
+
+Each approval runs the request again from its start, so what comes before an `approve` runs again each time. Do the reading and checking before your approvals and the changes after the last one, as `pay_out` does.
+
+A server built with `corvid build --target=server` answers every address here as `corvid serve` does, its pages and its JSON, steps and all.
+
+Not yet: the approver is not told that something is waiting; they open `/__approvals` to see it.
 
 ## Adversarial coverage
 
