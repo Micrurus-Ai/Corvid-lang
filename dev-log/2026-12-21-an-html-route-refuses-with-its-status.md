@@ -25,7 +25,12 @@ Market readiness item 98, built as [the proposal](../docs/proposals/html-refusal
 
 **Found and filed.** 250 (above). 251: a `ui.redirect_page` call written straight after the number could be a compile error; today both servers refuse it when sent.
 
-**Tested.** On Linux (WSL), 2026-12-20/21. See the list below for counts.
+**Tested.** On Linux (WSL), 2026-12-20/21, `cargo test`, every result passing:
+
+- Libraries: corvid-syntax all targets (285 in the library, grammar drift, and the new `a_page_refuses_with_its_status`, 3), corvid-types 646, corvid-ir 50, corvid-vm 334, corvid-runtime 871 (2 ignored, as before), corvid-codegen-cl 72 and `pair_elim` 2, corvid-driver 294 (the error reference regenerated with `CORVID_UPDATE_SNAPSHOTS=1`), `book_snippets_compile` 7.
+- Both servers: the new `an_html_route_refuses_with_its_status_on_both_servers` 1 (four and five seats by a program and a browser, twelve requests at once and six in turn on each server, the look, a redirect, a refusal that moves on, an unreadable form, and approved refusals on each server); `native_routes` 29; `serve_smoke` 35; `a_refused_form_keeps_its_button_on_both_servers` 1; `a_refused_entry_names_its_field_alike_on_both_servers` 1; `a_built_server_sends_every_page_script` 3; `two_servers_run_an_approved_request_once` 3.
+- `corvid serve`: `browser_views` 5, `the_books_saved_form_is_not_sent_twice` 1, `an_approved_page_is_shown_as_a_page` 1, `serve_approver_page` 3, `pages_look_good_by_default` 2, `serve_held_requests` 4, `the_requester_reads_what_their_request_returned` 1, `messages_name_no_internal_tasks` 5, `fmt` 5.
+- `cargo check --workspace --tests`, and `python3 scripts/launch_check.py --on-a-pull-request`: every gate passes.
 
 **Seen failing first.**
 
