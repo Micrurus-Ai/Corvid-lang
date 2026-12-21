@@ -112,9 +112,10 @@ fn plan_database(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>
 }
 
 /// A Postgres history: a scratch database inside a transaction the
-/// planner never commits. SQLite's is the runtime's
+/// planner never commits, or, for `corvid migrate up` and `status`, the
+/// live database inside one that only reads. SQLite's is the runtime's
 /// ([`corvid_runtime::tables::SqliteHistory`]).
-struct PostgresHistory<'a, 'c>(&'a mut postgres::Transaction<'c>);
+pub(crate) struct PostgresHistory<'a, 'c>(pub(crate) &'a mut postgres::Transaction<'c>);
 
 impl MigrationHistory for PostgresHistory<'_, '_> {
     fn run(&mut self, sql: &str) -> Result<()> {

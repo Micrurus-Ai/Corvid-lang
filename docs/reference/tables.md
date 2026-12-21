@@ -963,12 +963,22 @@ The check includes indexes and embedding models. It writes no files.
 When a change has no migration, status and up exit 1. Up first applies
 pending files, and those changes stay applied. Serve looks in
 `migrations/` under the working directory and stops before listening.
-This comparison checks the files. It cannot catch every manual edit to
-the database. With `--database` alone there is no program to compare.
+With `--database` alone there is no program to compare.
 
-For Postgres only `plan` replays the files. The other commands have no
-scratch database. Up and status still check the migration history, and
-serve still checks the live tables and column names.
+A database changed by hand after its migrations ran is caught at start.
+`serve`, `jobs run`, a built server and a built job runner compare each
+stored table with its declaration, on SQLite and Postgres, and refuse
+with what is stored and what is declared:
+
+```text
+error: `corvid serve` did not start: database `desk` is not stored as declared: table `Note`: column `text` is stored as an optional `String`; the program declares `String`; the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`
+```
+
+For Postgres only `plan` replays the files, because the other commands
+have no scratch database. Instead, once every migration is applied,
+`up` and `status` compare the live database with the declarations, and
+exit 1 naming what no migration makes. Status skips the comparison
+while migrations are pending, since they may make it.
 
 On SQLite the planner's database is in memory. On Postgres it is a scratch
 database you name, and `migrate up` reads the database from the program:

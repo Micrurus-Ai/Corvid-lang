@@ -500,3 +500,46 @@ fn planned_migrations_follow_a_postgres_table_through_its_changes() {
     assert!(stderr.contains("is not empty"), "{stderr}");
     admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
 }
+
+/// On PostgreSQL, `corvid migrate up` and `status` compare the live
+/// database with the declarations once every migration is applied, as
+/// SQLite replays its migrations to compare them. A hand-written migration
+/// that leaves a required column optional is applied and then refused,
+/// naming the column; the migration the planner writes for it is accepted.
+#[test]
+fn on_postgres_up_refuses_migrations_that_do_not_make_the_declarations() {
+    let (Ok(base), Ok(_)) = (std::env::var("CORVID_TEST_POSTGRES_URL"), std::env::var(SCRATCH_ENV)) else {
+        eprintln!("skipping: set CORVID_TEST_POSTGRES_URL and {SCRATCH_ENV} to run `corvid migrate up` on Postgres");
+        return;
+    };
+    let mut admin = postgres::Client::connect(&base, postgres::NoTls).expect("connect to the test database");
+    let schema = format!("corvid_migrate_declared_{}", std::process::id());
+    admin.batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}")).unwrap();
+    let separator = if base.contains('?') { '&' } else { '?' };
+    let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
+    let engine = Engine::Postgres { admin, env: "CORVID_TEST_LIBRARY_URL".into(), url };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("migrations")).unwrap();
+    std::fs::write(root.join("src/main.cor"), source(&engine.settings(), "    title: String", "    return \"x\"")).unwrap();
+    std::fs::write(
+        root.join("migrations/001_hand_written.sql"),
+        "CREATE TABLE \"Shelf\" (\"shelf\" BIGINT PRIMARY KEY, \"title\" TEXT, \"revision\" BIGINT NOT NULL);",
+    )
+    .unwrap();
+    let up = || corvid(&["migrate", "up", "--program", "src/main.cor", "--state", "target/state.json"], root, &engine);
+
+    let stderr = refused(&up());
+    assert!(stderr.contains("does not hold what the program declares, after every migration"), "{stderr}");
+    assert!(stderr.contains("database `library`") && stderr.contains("`title`"), "names the database and the column: {stderr}");
+    let stderr = refused(&corvid(&["migrate", "status", "--program", "src/main.cor", "--state", "target/state.json"], root, &engine));
+    assert!(stderr.contains("`title`"), "status asks the same: {stderr}");
+
+    ok(&corvid(&["migrate", "plan", "src/main.cor", "--scratch", SCRATCH_ENV], root, &engine));
+    let planned = ok(&up());
+    assert!(planned.contains("applied 1 migration"), "{planned}");
+
+    let Engine::Postgres { mut admin, .. } = engine else { unreachable!() };
+    admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
+}
