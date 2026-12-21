@@ -150,10 +150,13 @@ fn a_loop_over_a_length_refined_list_is_bounded_by_its_refinement() {
     assert!(unbounded(&unrefined), "an unrefined list has no bound: {:?}", unrefined.warnings);
 }
 
+/// A length fits a list, and an `Option` of text, whose value it holds
+/// when there is one (`docs/proposals/a-rule-on-an-optional-field.md`).
+/// One `Option` is opened, never two.
 #[test]
-fn a_length_refinement_fits_a_list_but_not_an_option() {
+fn a_length_refinement_fits_a_list_and_an_option_but_not_two_options() {
     let errors = kinds(
-        "agent ok(names: List<String> where len_between(1, 5)) -> Int:\n    return names.length()\n\nagent bad(name: Option<String> where len_between(1, 5)) -> Int:\n    return 0\n",
+        "agent ok(names: List<String> where len_between(1, 5)) -> Int:\n    return names.length()\n\nagent also_ok(name: Option<String> where len_between(1, 5)) -> Int:\n    return 0\n\nagent bad(name: Option<Option<String>> where len_between(1, 5)) -> Int:\n    return 0\n",
     );
     let invalid: Vec<&str> = errors
         .iter()

@@ -3991,6 +3991,50 @@ table Payment:
     assert!(rule.admits_decimal(&decimal("12.5")) && !rule.admits_decimal(&decimal("1.005")) && !rule.admits_decimal(&decimal("1.500")));
 }
 
+/// A rule on an `Option` is written as on its type, with no new syntax:
+/// on a field, a parameter and a column, with the author's own words. The
+/// parser does not look at the type; the checker says the rule is of the
+/// value the `Option` holds.
+#[test]
+fn parses_a_rule_on_an_optional_field_as_on_its_type() {
+    let src = "\
+type Contact:
+    note: Option<String> where len_between(1, 80) else \"Keep the note to 80 characters\"
+    age: Option<Int> where between(0, 150)
+    tip: Option<Decimal> where between(0, 100) and at_most_places(2)
+
+agent greet(nickname: Option<String> where len_between(2, 8) and not_blank) -> String:
+    return \"hi\"
+
+table Entry:
+    key id: Int
+    phone: Option<String> where len_between(3, 15)
+";
+    let file = parse_file_src(src);
+    let rules: Vec<(String, Option<String>)> = file
+        .decls
+        .iter()
+        .flat_map(|d| match d {
+            Decl::Type(t) => t.fields.iter().map(|f| f.refinement.clone()).collect::<Vec<_>>(),
+            Decl::Agent(a) => a.params.iter().map(|p| p.refinement.clone()).collect(),
+            Decl::Table(t) => t.record.fields.iter().map(|f| f.refinement.clone()).collect(),
+            _ => Vec::new(),
+        })
+        .flatten()
+        .map(|rule| (rule.describe(), rule.message().map(str::to_string)))
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            ("len_between(1, 80)".to_string(), Some("Keep the note to 80 characters".to_string())),
+            ("between(0, 150)".to_string(), None),
+            ("between(0, 100) and at_most_places(2)".to_string(), None),
+            ("len_between(2, 8) and not_blank".to_string(), None),
+            ("len_between(3, 15)".to_string(), None),
+        ]
+    );
+}
+
 /// The number of places is a whole number from 0 to the 28 a `Decimal`
 /// holds, and no other pair of rules is joined: each is refused where it
 /// is written, and never read as the first rule alone.

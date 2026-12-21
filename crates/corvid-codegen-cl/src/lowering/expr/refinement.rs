@@ -92,6 +92,30 @@ fn emit_refinement_check(
     span: Span,
 ) -> Result<(), CodegenError> {
     use corvid_ast::Refinement;
+    // A built-in rule on an `Option<T>` holds the value it holds, and
+    // `None`, the empty pointer, always passes (`Type::ruled`). The value
+    // is the `T` itself, or for an `Option` of a number the payload of
+    // its box, and the check is `T`'s, with the same sentence.
+    if let option @ Type::Option(_) = untainted(ty) {
+        if refinement.calc().is_none() {
+            let inner = option.ruled();
+            let present = builder.create_block();
+            let after = builder.create_block();
+            builder.ins().brif(value, present, &[], after, &[]);
+            builder.switch_to_block(present);
+            builder.seal_block(present);
+            let held = if is_native_wide_option_type(option) {
+                builder.ins().load(cl_type_for(inner, span)?, MemFlags::trusted(), value, OPTION_PAYLOAD_OFFSET)
+            } else {
+                value
+            };
+            emit_refinement_check(builder, module, runtime, refinement, inner, held, prefix, suffix, holds, span)?;
+            builder.ins().jump(after, &[]);
+            builder.switch_to_block(after);
+            builder.seal_block(after);
+            return Ok(());
+        }
+    }
     let mut prefix = prefix.to_string();
     let mut suffix = suffix.to_string();
     // `blank`, when the rule refuses blank text: 1 when this text is.

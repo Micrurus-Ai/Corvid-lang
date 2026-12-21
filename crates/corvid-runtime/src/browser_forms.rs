@@ -172,7 +172,12 @@ fn record_id(ty: &Type) -> Option<DefId> {
 /// `text_parameters::query_field_shape` decodes. Only a type a control
 /// holds has one; any other (a record, a list, a secret) refuses.
 fn field_text(ty: &Type, value: &J, types: &Types<'_>) -> Result<String, String> {
-    kind(ty, types)?;
+    kind(ty.ruled(), types)?;
+    // An `Option` that holds nothing is an empty control, which the server
+    // reads back as `None` (`request_text::field_texts`).
+    if matches!(ty, Type::Option(_)) && value.is_null() {
+        return Ok(String::new());
+    }
     json_request_text(value).ok_or_else(invalid)
 }
 
@@ -390,6 +395,13 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
 /// A `Decimal`'s places are part of that shape, so `at_most_places(n)`
 /// is drawn: the control's `pattern` takes no more digits after the point.
 /// The server checks every value again.
+///
+/// An `Option` of a type is that type's control, never `required`, as it
+/// may be left empty, which the server reads as `None`. Its rule is drawn
+/// as the type's is: a browser checks `minlength`, `min`, `max` and
+/// `pattern` only on a control that holds something, which is exactly a
+/// rule on an `Option` (`Type::ruled`). A choice opens on an empty option
+/// that can be chosen.
 fn control(
     html: &mut String,
     declared: &FormField<'_>,
@@ -398,7 +410,9 @@ fn control(
     types: &Types<'_>,
 ) -> Result<(), String> {
     let FormField { name: field, label, ty, rule } = *declared;
-    let kind = kind(ty, types)?;
+    let optional = matches!(ty, Type::Option(_));
+    let required = if optional { "" } else { " required" };
+    let kind = kind(ty.ruled(), types)?;
     let name = escape(field);
     write!(html, "<label>{}", escape(&label.map(str::to_owned).unwrap_or_else(|| readable_label(field)))).unwrap();
     // No `maxlength`: a browser counts UTF-16 units where Corvid counts
@@ -410,14 +424,14 @@ fn control(
     // either way.
     let (text_rule, one_line_pattern) = match rule {
         Some(rule) if rule.refuses_blank() => (
-            format!(" required minlength=\"{}\"", rule.length_bounds().map_or(1, |(min, _)| min.max(1))),
+            format!("{required} minlength=\"{}\"", rule.length_bounds().map_or(1, |(min, _)| min.max(1))),
             format!(" pattern=\"[\\s\\S]*{}[\\s\\S]*\"", corvid_ast::NOT_BLANK_PATTERN),
         ),
-        Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => (format!(" required minlength=\"{min}\""), String::new()),
+        Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => (format!("{required} minlength=\"{min}\""), String::new()),
         // A rule of the program's own that refuses empty text, as the
         // compiler found by running it: the browser refuses that text too.
         // Nothing else the rule refuses is checked here.
-        Some(rule) if rule.refuses_empty_text() => (" required".to_string(), String::new()),
+        Some(rule) if rule.refuses_empty_text() => (required.to_string(), String::new()),
         _ => (String::new(), String::new()),
     };
     // An `Int`'s range, for the number control an `Int` is drawn as. A
@@ -449,10 +463,10 @@ fn control(
             write!(html, "<textarea rows=\"1\" {GROWS}{text_rule}{marks} name=\"{name}\">\n{}</textarea>", escape(held.unwrap_or_default())).unwrap()
         }
         Kind::Text => write!(html, "<input{text_rule}{one_line_pattern}{marks} name=\"{name}\"{value}>").unwrap(),
-        Kind::Int => write!(html, "<input required type=\"number\" step=\"1\"{number_rule}{marks} name=\"{name}\"{value}>").unwrap(),
-        Kind::Float => write!(html, "<input required type=\"number\" step=\"any\"{marks} name=\"{name}\"{value}>").unwrap(),
-        Kind::Truth => choice(html, &name, &["true".to_string(), "false".to_string()], held, &marks),
-        Kind::Choice(options) => choice(html, &name, &options, held, &marks),
+        Kind::Int => write!(html, "<input{required} type=\"number\" step=\"1\"{number_rule}{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Float => write!(html, "<input{required} type=\"number\" step=\"any\"{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Truth => choice(html, &name, &["true".to_string(), "false".to_string()], held, &marks, optional),
+        Kind::Choice(options) => choice(html, &name, &options, held, &marks, optional),
         // Exact text. A `Decimal` is not a `type="number"` control, which
         // may rewrite what was typed; the pattern only saves a round trip,
         // and the server reads the text with the `Decimal` parser. A
@@ -460,11 +474,11 @@ fn control(
         // the point than that, by the one pattern its schema carries.
         Kind::Decimal => {
             let pattern = decimal_pattern(rule.and_then(corvid_ast::Refinement::decimal_places));
-            write!(html, "<input required inputmode=\"decimal\" pattern=\"{pattern}\"{marks} name=\"{name}\"{value}>").unwrap()
+            write!(html, "<input{required} inputmode=\"decimal\" pattern=\"{pattern}\"{marks} name=\"{name}\"{value}>").unwrap()
         }
         // An `Instant` is written with its offset, so the form never
         // guesses a time zone for the person.
-        Kind::Instant => write!(html, "<input required {INSTANT_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Instant => write!(html, "<input{required} {INSTANT_CONTROL}{marks} name=\"{name}\"{value}>").unwrap(),
     }
     html.push_str("</label>");
     if let Some(refused) = refused {
@@ -480,12 +494,16 @@ const INSTANT_CONTROL: &str = "placeholder=\"2026-01-31T09:30:00Z\"";
 /// first option that cannot be chosen, in a control that must be. Text
 /// that names no option (a refused value sent back) opens on nothing, so
 /// no option is picked on the person's behalf. `marks` are a refused
-/// field's attributes.
-fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str>, marks: &str) {
+/// field's attributes. An `optional` choice, an `Option` of one, may be
+/// left with nothing chosen: its empty option can be chosen, and it is
+/// never `required`.
+fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str>, marks: &str, optional: bool) {
     let chosen = chosen.filter(|chosen| options.iter().any(|option| option == chosen));
-    match chosen {
-        Some(_) => write!(html, "<select{marks} name=\"{name}\">").unwrap(),
-        None => write!(html, "<select required{marks} name=\"{name}\"><option value=\"\" selected disabled></option>").unwrap(),
+    match (chosen, optional) {
+        (Some(_), false) => write!(html, "<select{marks} name=\"{name}\">").unwrap(),
+        (None, false) => write!(html, "<select required{marks} name=\"{name}\"><option value=\"\" selected disabled></option>").unwrap(),
+        (Some(_), true) => write!(html, "<select{marks} name=\"{name}\"><option value=\"\"></option>").unwrap(),
+        (None, true) => write!(html, "<select{marks} name=\"{name}\"><option value=\"\" selected></option>").unwrap(),
     }
     for option in options {
         let selected = if chosen == Some(option.as_str()) { " selected" } else { "" };

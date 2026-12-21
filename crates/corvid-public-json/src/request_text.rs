@@ -151,7 +151,13 @@ pub fn field_texts<'a>(given: &'a [String], shape: corvid_types::text_parameters
     };
     Ok(match shape {
         QueryFieldShape::One(_) => FieldTexts::One(once()?.ok_or(Why::Missing)?),
-        QueryFieldShape::Optional(_) => once()?.map_or(FieldTexts::Absent, FieldTexts::One),
+        // Empty text is an optional field left empty: a form sends every
+        // control it draws, a blank one as empty text, and a person who
+        // leaves an optional field blank has given no value. So it is
+        // `None`, as a field left out is, whatever the type: `note=` is no
+        // note, and `count=` is no count rather than text that is not a
+        // number.
+        QueryFieldShape::Optional(_) => once()?.filter(|text| !text.is_empty()).map_or(FieldTexts::Absent, FieldTexts::One),
         QueryFieldShape::Repeated(_) => FieldTexts::Many(given),
     })
 }
@@ -178,5 +184,19 @@ mod field_texts_tests {
         assert_eq!(field_texts(&two, QueryFieldShape::Optional(TextShape::String)), Err(Why::GivenMoreThanOnce));
         assert_eq!(field_texts(&two, QueryFieldShape::One(TextShape::String)), Err(Why::GivenMoreThanOnce));
         assert_eq!(field_texts(&two, QueryFieldShape::Repeated(TextShape::String)), Ok(FieldTexts::Many(&two)));
+    }
+
+    /// A browser sends a blank control as empty text: under an optional
+    /// field that is no value, as a field left out is, whatever its type.
+    /// A required text field keeps empty text as text.
+    #[test]
+    fn empty_text_under_an_optional_field_is_left_out() {
+        let empty = vec![String::new()];
+        for text in [TextShape::String, TextShape::Int, TextShape::Exact, TextShape::PlainVariant] {
+            assert_eq!(field_texts(&empty, QueryFieldShape::Optional(text)), Ok(FieldTexts::Absent), "{text:?}");
+        }
+        assert_eq!(field_texts(&empty, QueryFieldShape::One(TextShape::String)), Ok(FieldTexts::One("")));
+        let spaces = vec![" ".to_string()];
+        assert_eq!(field_texts(&spaces, QueryFieldShape::Optional(TextShape::String)), Ok(FieldTexts::One(" ")));
     }
 }

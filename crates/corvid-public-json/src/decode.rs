@@ -837,6 +837,10 @@ fn rule_refuses(path: &str, ty: &Type, refinement: &corvid_ast::Refinement, raw:
         JsonDecodeError::new(path, expected(measured), found).by_rule(refinement.describe()).because(Why::rule(refinement, measured))
     };
     match (untainted(ty), raw) {
+        // A rule on an `Option<T>` holds the value it holds, and `None`,
+        // sent as `null` or left out, always passes (`Type::ruled`).
+        (Type::Option(_), J::Null) => None,
+        (option @ Type::Option(_), raw) => rule_refuses(path, option.ruled(), refinement, raw),
         (Type::Int, J::Number(n)) => n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| refused(Measured::Number, raw.to_string())),
         (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| refused(Measured::Characters, raw.to_string())),
         // A `Decimal` arrives as its text, and is compared by the digits
