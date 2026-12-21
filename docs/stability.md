@@ -21,6 +21,8 @@ This is how `fn` became `calc` and `fn (x) -> ...` became `x -> ...`: both compi
 
 **Meaning.** A change to what a correct program computes or does is the rarest kind and gets the most notice: its own heading in the release notes, the old and new behaviour side by side, and a warning in the release before wherever the compiler can see the affected code.
 
+**What a server answers.** The status a route or an action is answered with is part of what a program does, because its callers read it. A change to the status a correct program is answered with is a change of meaning, with its own heading. A route or an action that returns `Err(...)` is answered `422`, or `409` for a conflict, and the body is the value it returned.
+
 ## Tools
 
 **Commands and flags.** A command or flag that is renamed keeps its old name for the same period as old syntax, and says so when used. Output meant for people may be reworded at any time. Output meant for programs (`name: value` fields, JSON) keeps its field names; fields may be added.
