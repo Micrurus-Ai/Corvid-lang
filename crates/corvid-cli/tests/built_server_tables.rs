@@ -339,3 +339,74 @@ fn both_servers_refuse_a_database_changed_by_hand_in_the_same_words() {
     let (_built, addr) = start_built(dir.path());
     assert_eq!(send(&addr, "GET", "/tickets/1", ""), (200, serde_json::json!("no ticket 1")));
 }
+
+/// A desk on PostgreSQL. A numbered key is not built there yet, so it
+/// keeps notes by name.
+const POSTGRES_DESK: &str = r#"database desk:
+    engine: postgres
+    location: env("CORVID_TEST_DESK_URL")
+    tls: disabled
+    connections: 2
+
+table Note:
+    key id: String
+    text: String
+
+traces: none
+
+server desk_api:
+    route GET "/notes/{id}" -> json String:
+        return match Note.get(path.id):
+            Some(note) -> note.text
+            None -> "no note " + path.id
+"#;
+
+/// The same refusal on PostgreSQL, when `CORVID_TEST_POSTGRES_URL` and
+/// `CORVID_TEST_POSTGRES_SCRATCH_URL` are set: the desk's tables are
+/// planned on the scratch database and applied to a schema of their own,
+/// a column is changed by hand, and both servers refuse in the same words,
+/// read from the live catalog; put back, both start.
+#[test]
+fn both_servers_refuse_a_postgres_database_changed_by_hand_in_the_same_words() {
+    let (Ok(base), Ok(_)) = (std::env::var("CORVID_TEST_POSTGRES_URL"), std::env::var("CORVID_TEST_POSTGRES_SCRATCH_URL")) else {
+        eprintln!("skipping: set CORVID_TEST_POSTGRES_URL and CORVID_TEST_POSTGRES_SCRATCH_URL to run the start check on PostgreSQL");
+        return;
+    };
+    let schema = format!("corvid_built_desk_{}", std::process::id());
+    let mut admin = postgres::Client::connect(&base, postgres::NoTls).expect("connect to the test database");
+    admin.batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}")).unwrap();
+    let separator = if base.contains('?') { '&' } else { '?' };
+    // Every process this test starts inherits the desk's location; the
+    // other tests here name none.
+    std::env::set_var("CORVID_TEST_DESK_URL", format!("{base}{separator}options=-csearch_path%3D{schema}"));
+    let dir = project(POSTGRES_DESK);
+    let (planned, said) = corvid(dir.path(), &["migrate", "plan", "main.cor", "--scratch", "CORVID_TEST_POSTGRES_SCRATCH_URL"]);
+    assert!(planned, "{said}");
+    let (applied, said) = corvid(dir.path(), &["migrate", "up", "--program", "main.cor"]);
+    assert!(applied, "{said}");
+    build(dir.path());
+    admin.batch_execute(&format!("ALTER TABLE {schema}.\"Note\" ALTER COLUMN \"text\" DROP NOT NULL")).unwrap();
+
+    let served = refused_served_start(dir.path());
+    let built = refused_built_start(dir.path());
+    let sentence = |said: &str, program: &str| -> String {
+        let prefix = format!("`{program}` did not start: ");
+        let at = said.find(&prefix).unwrap_or_else(|| panic!("`{program}` did not refuse with its name: {said}"));
+        said[at + prefix.len()..].lines().next().unwrap().to_string()
+    };
+    let served_sentence = sentence(&served, "corvid serve");
+    assert!(served_sentence.starts_with("database `desk` is not stored as declared: "), "{served}");
+    assert!(served_sentence.contains("`Note`") && served_sentence.contains("`text`"), "names the table and the column: {served}");
+    assert_eq!(sentence(&built, "main_server"), served_sentence, "the built server says what corvid serve says:\n{built}");
+
+    admin.batch_execute(&format!("ALTER TABLE {schema}.\"Note\" ALTER COLUMN \"text\" SET NOT NULL")).unwrap();
+    {
+        let (_served, addr) = start_served(dir.path());
+        assert_eq!(send(&addr, "GET", "/notes/a", ""), (200, serde_json::json!("no note a")));
+    }
+    {
+        let (_built, addr) = start_built(dir.path());
+        assert_eq!(send(&addr, "GET", "/notes/a", ""), (200, serde_json::json!("no note a")));
+    }
+    admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
+}

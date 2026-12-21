@@ -11,4 +11,4 @@ What to know:
 - **A database your migrations built always starts,** including one built from migrations you wrote by hand or that an earlier release wrote. The check compares the way `corvid migrate plan` does.
 - **The check only reads.** It never changes the database.
 - **To keep a change you made by hand,** declare it in the program, then run `corvid migrate plan` and `corvid migrate up`, so the migrations and the program agree with the database.
-- **SQLite only for now.** A PostgreSQL database is not checked this way yet.
+- **PostgreSQL is checked too,** from its live catalog: see [the PostgreSQL entry](2026-12-21-the-postgres-start-check-sees-a-hand-edited-database.md).

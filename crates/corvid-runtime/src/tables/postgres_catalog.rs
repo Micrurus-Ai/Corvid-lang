@@ -4,10 +4,14 @@
 //!
 //! The one copy of each query and of how its rows are read. `corvid
 //! migrate` asks them on a blocking connection inside its transaction;
-//! the start check asks them on the program's own pool. `postgres::Row` is
-//! `tokio_postgres::Row`, so both read the rows here.
+//! the start check asks them on the program's own pool, all at once, into
+//! a [`CatalogSnapshot`] the planner's comparison then reads.
+//! `postgres::Row` is `tokio_postgres::Row`, so both read the rows here.
 
-use super::{StoredColumn, TableSchema, EMBEDDING_RECORD_TABLE};
+use super::postgres::PostgresTables;
+use super::{MigrationHistory, StoredColumn, TableSchema, EMBEDDING_RECORD_TABLE};
+use crate::errors::RuntimeError;
+use std::collections::HashMap;
 use tokio_postgres::Row;
 
 /// A table's columns in the current schema, in order; no rows when there
@@ -90,4 +94,84 @@ pub fn legacy_comment_columns(schema: &TableSchema) -> Vec<&str> {
         names.extend(schema.renamed.iter().filter(|(field, _)| field == column).map(|(_, old)| old.as_str()));
     }
     names
+}
+
+/// A live PostgreSQL database's catalog for the declared tables, read once
+/// on the program's own connection, for the start check.
+///
+/// The planner's comparison (`stored_differences`) asks a history one
+/// table at a time and does not wait; the program's connection answers
+/// asynchronously. So every answer the comparison can ask for is read
+/// first, and the comparison then reads them here. Like
+/// `LiveSqliteHistory`, it never runs SQL: the start check must not
+/// change a database.
+#[derive(Debug, Default)]
+pub struct CatalogSnapshot {
+    tables: HashMap<String, TableCatalog>,
+}
+
+#[derive(Debug, Default)]
+struct TableCatalog {
+    columns: Vec<StoredColumn>,
+    indexes: Vec<String>,
+    recorded: Vec<(String, String)>,
+    comments: HashMap<String, String>,
+}
+
+impl CatalogSnapshot {
+    /// Read what the comparison asks of each of `schemas`.
+    pub async fn read(connection: &PostgresTables, schemas: &[TableSchema]) -> Result<Self, RuntimeError> {
+        let has_records: bool = connection
+            .catalog_rows(RECORD_TABLE_EXISTS_SQL, &[&EMBEDDING_RECORD_TABLE])
+            .await?
+            .first()
+            .is_some_and(|row| row.get(0));
+        let mut snapshot = Self::default();
+        for schema in schemas {
+            let table = schema.name.as_str();
+            let mut read = TableCatalog {
+                columns: connection.catalog_rows(STORED_COLUMNS_SQL, &[&table]).await?.iter().map(stored_column).collect(),
+                indexes: connection.catalog_rows(STORED_INDEXES_SQL, &[&table]).await?.iter().map(stored_index).collect(),
+                ..TableCatalog::default()
+            };
+            if has_records {
+                read.recorded = connection.catalog_rows(&recorded_models_sql(), &[&table]).await?.iter().map(recorded_model).collect();
+            }
+            for column in legacy_comment_columns(schema) {
+                if let Some(identity) = comment_identity(&connection.catalog_rows(COLUMN_COMMENT_SQL, &[&table, &column]).await?) {
+                    read.comments.insert(column.to_string(), identity);
+                }
+            }
+            snapshot.tables.insert(schema.name.clone(), read);
+        }
+        Ok(snapshot)
+    }
+
+    fn table(&self, table: &str) -> anyhow::Result<&TableCatalog> {
+        self.tables
+            .get(table)
+            .ok_or_else(|| anyhow::anyhow!("internal error: the start check asked about table `{table}`, whose catalog it did not read"))
+    }
+}
+
+impl MigrationHistory for CatalogSnapshot {
+    fn run(&mut self, _sql: &str) -> anyhow::Result<()> {
+        anyhow::bail!("internal error: the start check asked to change a live database")
+    }
+
+    fn stored_columns(&mut self, table: &str) -> anyhow::Result<Vec<StoredColumn>> {
+        Ok(self.table(table)?.columns.clone())
+    }
+
+    fn recorded_models(&mut self, table: &str) -> anyhow::Result<Vec<(String, String)>> {
+        Ok(self.table(table)?.recorded.clone())
+    }
+
+    fn legacy_comments(&mut self, schema: &TableSchema) -> anyhow::Result<HashMap<String, String>> {
+        Ok(self.table(&schema.name)?.comments.clone())
+    }
+
+    fn stored_indexes(&mut self, table: &str) -> anyhow::Result<Vec<String>> {
+        Ok(self.table(table)?.indexes.clone())
+    }
 }

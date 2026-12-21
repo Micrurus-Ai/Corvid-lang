@@ -7,7 +7,8 @@
 //! dropped by hand, passes the first two: the table and column are there,
 //! and the migration files are unchanged. The planner's own comparison
 //! (`stored_differences`) is run on the live database as it stands, read
-//! through `LiveSqliteHistory`, which never writes. Every server asks here
+//! through `LiveSqliteHistory` on SQLite and a `CatalogSnapshot` on
+//! PostgreSQL, neither of which writes. Every server asks here
 //! and refuses in the same words.
 
 use super::migration_history::{difference_lines, Refused};
@@ -18,10 +19,12 @@ use crate::Runtime;
 const HAND_EDIT_FIX: &str =
     "the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`";
 
-/// The refusal `program` starts with when a SQLite database's stored
-/// tables are not as `declared`, or `None` when each is. `tables` are the
-/// program's tables as the runtime finds them, which say where each is
-/// stored. A database on another engine is not asked yet. A database that
+/// The refusal `program` starts with when a database's stored tables are
+/// not as `declared`, or `None` when each is. `tables` are the program's
+/// tables as the runtime finds them, which say where each is stored. A
+/// SQLite database is read on the program's own connection, a PostgreSQL
+/// one through a [`CatalogSnapshot`](super::postgres_catalog::CatalogSnapshot)
+/// read on a connection from its pool. A database that
 /// cannot be reached is passed over, as the presence check passes it over
 /// with a warning; one whose catalog cannot be read is answered as the
 /// reason, for the caller to word.
@@ -34,20 +37,24 @@ pub async fn hand_edit_refusal(runtime: &Runtime, tables: &[DeclaredTable], decl
             continue;
         }
         asked.push(database);
-        let schemas: Vec<_> = declared
-            .tables
-            .iter()
-            .filter(|schema| schema.database == database && schema.engine == TableEngine::Sqlite)
-            .cloned()
-            .collect();
+        let schemas: Vec<_> = declared.tables.iter().filter(|schema| schema.database == database).cloned().collect();
         if schemas.is_empty() {
             continue;
         }
         let Ok(target) = table.target(None) else { continue };
-        let Ok(Some(connection)) = runtime.sqlite_catalog_connection(&target).await else {
-            continue;
-        };
-        let diff = stored_differences(&schemas, &mut LiveSqliteHistory(connection), Rehearse::No).map_err(|e| format!("{e:#}"))?;
+        let diff = match schemas[0].engine {
+            TableEngine::Sqlite => {
+                let Ok(Some(connection)) = runtime.sqlite_catalog_connection(&target).await else {
+                    continue;
+                };
+                stored_differences(&schemas, &mut LiveSqliteHistory(connection), Rehearse::No)
+            }
+            TableEngine::Postgres { .. } => match runtime.postgres_catalog(&target, &schemas).await.map_err(|e| e.to_string())? {
+                Some(mut catalog) => stored_differences(&schemas, &mut catalog, Rehearse::No),
+                None => continue,
+            },
+        }
+        .map_err(|e| format!("{e:#}"))?;
         let lines = difference_lines(diff, Refused::DifferenceOnly);
         if !lines.is_empty() {
             found.push(format!("database `{database}` is not stored as declared: {}", lines.join("; ")));

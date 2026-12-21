@@ -12,7 +12,8 @@
 //! What is asked and the words of the refusal are the runtime's
 //! (`corvid_runtime::tables::TablePresence`), shared with any other
 //! server. Then ask the planner about SQLite declarations that no
-//! migration holds, including changes to an existing column's type.
+//! migration holds, including changes to an existing column's type, and
+//! whether each stored table, on SQLite or PostgreSQL, is as declared.
 
 use corvid_ir::IrFile;
 use corvid_runtime::Runtime;
@@ -39,10 +40,11 @@ pub(crate) async fn refuse_missing_tables(
         anyhow::bail!(refusal);
     }
     // Then whether the migrations hold every SQLite declaration, and
-    // whether each stored table is as declared: the questions a built
-    // server asks, through the same runtime functions. Serve has no
-    // Postgres scratch database, so a Postgres database is not asked.
-    if tables.iter().any(|table| table.database.engine == corvid_runtime::tables::TableEngine::Sqlite.name()) {
+    // whether each stored table, on either engine, is as declared: the
+    // questions a built server asks, through the same runtime functions.
+    // Serve has no Postgres scratch database to replay migrations on, so
+    // the first is asked of SQLite only; the second reads the live catalog.
+    if !tables.is_empty() {
         let declared = crate::migrate_plan_cmd::program_declared_schemas(source, file)?;
         if let Some(refusal) = declared.start_refusal(command, std::path::Path::new("migrations"))? {
             anyhow::bail!(refusal);

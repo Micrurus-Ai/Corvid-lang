@@ -65,7 +65,21 @@ A server that starts today can be refused afterwards, and only when its database
 
 1. **Refactor**, two commits that only move code: split `compare` into `replay` and `stored_differences`; and turn `SqliteHistory`'s catalog reads into functions over a `&Connection`. The planner's and the start check's tests pass unchanged.
 2. **SQLite:** `LiveSqliteHistory`; `TablePresence` gains `differs`; the refusal sentence; one test that starts both servers on a hand-edited database (a column's type changed, then an index dropped) and compares their sentences, and both start once the database is put back.
-3. **PostgreSQL** (readiness 205): a live history over the runtime's pool. The runtime's Postgres connection is async and `MigrationHistory` is sync, so this slice decides how to bridge them, either an async history trait or a blocking read on the runtime's handle, and is designed then. Until it ships, a Postgres database is not asked this question. The reference page says so, and 205 stays open.
+3. **PostgreSQL** (readiness 205): the catalog of a live PostgreSQL database, read on the program's own pool. Designed 2026-12-21, below.
+
+## PostgreSQL: read the catalog first, then compare
+
+The runtime's PostgreSQL connection is async, and the planner's comparison asks a `MigrationHistory` one synchronous question at a time. Three ways to bridge them were weighed:
+
+- **An async history trait.** Every history, the planner's two replays included, would become async, and `corvid migrate plan` would need a runtime to plan. A large change to code that works, for one caller.
+- **A blocking read on the runtime's handle.** The start check runs inside the runtime; blocking one of its threads on a query that the same runtime must drive deadlocks whenever no other thread is free to drive it, and tokio refuses `block_on` inside a runtime outright.
+- **Read every answer first.** The comparison asks only about the declared tables, and only four things of each: its columns, its indexes, the embedding models recorded for it, and the models an older migration left in a column's comment. All of them are read on one borrowed connection into a `CatalogSnapshot`, and the unchanged comparison reads the snapshot. The snapshot runs no SQL, as `LiveSqliteHistory` runs none.
+
+The third wins: nothing about the comparison changes, nothing blocks, and the start check reads a handful of catalog rows per table. A snapshot asked about a table it did not read says so as an internal error, so a future question the comparison learns to ask cannot be answered wrongly by omission.
+
+The queries themselves are `corvid migrate`'s. They lived in the CLI, beside its blocking connection, so a refactor commit moves each query and the reading of its rows to `corvid_runtime::tables::postgres_catalog`, where `corvid migrate` and the start check both use them. `postgres::Row` is `tokio_postgres::Row`, so one reader serves both connections.
+
+The second question, whether the migrations hold every declaration, still needs a scratch database on PostgreSQL, which a server does not have, so a server asks it of SQLite only. On PostgreSQL the third question covers the same ground from the live side: a declared column or index the migrations never made is a difference in the live catalog.
 
 ## Out of scope
 
