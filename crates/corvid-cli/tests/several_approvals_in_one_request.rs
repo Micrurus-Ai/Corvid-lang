@@ -69,6 +69,8 @@ struct Desk {
     port: u16,
     helper: Vec<(String, String)>,
     manager: Vec<(String, String)>,
+    log: std::path::PathBuf,
+    data: std::path::PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -84,6 +86,8 @@ fn desk(built: bool) -> Desk {
     corvid(dir.path(), &["migrate", "up", "--database", "desk.sqlite"]);
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
+    // What the server logs, for a test to read.
+    let log = dir.path().join("server.log");
     let helper = serve_support::seed_actor(&data, "hana", "helper");
     let manager = serve_support::seed_actor(&data, "mo", "manager");
     let mut command = if built {
@@ -98,15 +102,20 @@ fn desk(built: bool) -> Desk {
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .stderr(Stdio::inherit());
+        .stderr(Stdio::from(std::fs::File::create(&log).unwrap()));
     let (child, port) = serve_support::serve_on_its_own_port(&mut command);
-    Desk { _server: Guard(child), port, helper, manager, _dir: dir }
+    Desk { _server: Guard(child), port, helper, manager, log, data, _dir: dir }
 }
 
 impl Desk {
     fn send(&self, method: &str, path: &str, body: &str, who: &[(String, String)]) -> (u16, Value) {
         let (status, _, answer) = serve_support::request(self.port, method, path, body, who).expect("the server answers");
         (status, answer)
+    }
+
+    /// What the server has logged so far.
+    fn logged(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
     }
 }
 
@@ -235,4 +244,71 @@ fn the_requesters_page_says_which_steps_are_approved() {
     let page = page.as_str().unwrap_or_else(|| panic!("a page, not {page}")).to_string();
     assert!(page.contains("<h1>Waiting for approval</h1>"), "{page}");
     assert!(page.contains("Check account was approved.") && page.contains("Send money is waiting for someone to approve it."), "{page}");
+}
+
+/// A request held at its next step has not failed, so neither server logs
+/// a failed approval as the request steps through its two approvals.
+#[test]
+fn a_stop_at_the_next_step_is_not_logged_as_a_failure_on_either_server() {
+    for built in [false, true] {
+        let desk = desk(built);
+        let (_, asked) = desk.send("POST", "/payouts", r#"{"id":7}"#, &desk.helper);
+        let first = asked["approval_id"].as_str().expect("an approval id").to_string();
+        let (status, approved) = desk.send("POST", &format!("/__approvals/{first}/approve"), "", &desk.manager);
+        assert_eq!(status, 202, "{approved}");
+        let second = approved["next_approval"]["id"].as_str().expect("the next step's id").to_string();
+        let (status, done) = desk.send("POST", &format!("/__approvals/{second}/approve"), "", &desk.manager);
+        assert_eq!(status, 200, "{done}");
+        let logged = desk.logged();
+        let failures: Vec<&str> = logged.lines().filter(|line| line.contains("approval `") && line.contains("failed")).collect();
+        let server = if built { "the built server" } else { "corvid serve" };
+        assert!(failures.is_empty(), "{server} logged a failed approval where nothing failed: {failures:#?}");
+    }
+}
+
+/// A built server decides a step by running the held request again in a
+/// run of its own. That run stops at the request's next `approve` and
+/// says so on its grant line, which the runner decides by: nothing failed,
+/// so it says nothing else, where it once said the approval had failed.
+#[test]
+fn a_held_run_that_stops_at_the_next_step_says_only_that() {
+    use corvid_runtime::ffi_bridge::held_run_exports::{GrantSeen, HeldRun, GRANT_LINE, HELD_RUN_ENV};
+    let desk = desk(true);
+    let (_, asked) = desk.send("POST", "/payouts", r#"{"id":7}"#, &desk.helper);
+    let id = asked["approval_id"].as_str().expect("an approval id");
+    let held = corvid_runtime::held_requests::HeldRequestStore::open(&desk.data).unwrap().get(id).unwrap().expect("the request is held");
+    // The handlers `corvid build` made, which the server starts.
+    let runner = desk._dir.path().join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" });
+    let run = HeldRun {
+        handler: held.agent,
+        arguments: held.arguments,
+        granted: vec![("CheckAccount".into(), vec![json!(7)])],
+        next_id: format!("{id}-step-2"),
+        check: false,
+    };
+    let mut child = Command::new(&runner)
+        .env(HELD_RUN_ENV, "1")
+        .env("CORVID_SERVE_DATA_DIR", &desk.data)
+        .current_dir(desk._dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        writeln!(child.stdin.take().unwrap(), "{}", serde_json::to_string(&run).unwrap()).unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    // One line after each `approve`; the runner decides by the last.
+    let seen: GrantSeen = said
+        .lines()
+        .filter_map(|line| line.strip_prefix(GRANT_LINE))
+        .last()
+        .map(|seen| serde_json::from_str(seen).unwrap())
+        .unwrap_or_else(|| panic!("the run says what its approver saw: {said}"));
+    assert_eq!((seen.answered, seen.next), (1, Some(("SendMoney".into(), vec![json!(7)]))), "{said}");
+    let other: Vec<&str> = said.lines().filter(|line| !line.starts_with(GRANT_LINE)).collect();
+    assert!(other.is_empty(), "the run says nothing but what its approver saw: {other:#?}");
 }
