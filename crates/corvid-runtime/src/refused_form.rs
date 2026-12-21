@@ -21,8 +21,10 @@ use serde_json::Value as J;
 pub enum FormInput<'a> {
     /// The action takes one record, the whole input.
     Record(&'a Type),
-    /// The action's input parameters, by name, in order.
-    Parameters(&'a [(String, Type)]),
+    /// The action's input parameters, in order, each with the `where` rule
+    /// written on it ([`FormField::parameter`]), so a ruled parameter's
+    /// control is drawn as a record's field with that rule is.
+    Parameters(Vec<FormField<'a>>),
 }
 
 /// One refused value of a refusal's JSON, as its entry says it. A page
@@ -161,7 +163,7 @@ fn refused_page(
     let button = own.and_then(|form| form.label.as_deref()).unwrap_or(button);
     let fields: Vec<FormField<'_>> = match input {
         FormInput::Record(record) => types.get(record_id(record)?)?.fields.iter().map(FormField::from).collect(),
-        FormInput::Parameters(params) => params.iter().map(|(name, ty)| FormField { name, label: None, ty, rule: None }).collect(),
+        FormInput::Parameters(params) => params,
     };
     // Under a field, the sentence alone: the label is drawn just above it.
     let under: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.message.clone())).collect();

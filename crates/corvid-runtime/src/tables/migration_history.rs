@@ -14,7 +14,7 @@
 //! on a scratch database through its own [`MigrationHistory`].
 
 use super::{
-    create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, plan_table_change, register_sqlite_collations,
+    create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, IndexChange, plan_table_change, register_sqlite_collations,
     PlanRefusal, StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE,
 };
 use anyhow::{Context, Result};
@@ -249,7 +249,7 @@ pub struct Differences<'a> {
     pub refusals: Vec<PlanRefusal>,
     pub recorded_tables: Vec<&'a TableSchema>,
     pub indexed: Vec<&'a TableSchema>,
-    pub index_changes: Vec<String>,
+    pub index_changes: Vec<IndexChange>,
     pub sql: String,
     pub index_sql: String,
 }
@@ -313,7 +313,7 @@ pub fn stored_differences<'a>(schemas: &'a [TableSchema], history: &mut dyn Migr
                 }
                 recorded_tables.push(schema);
             }
-            Err(reasons) => refusals.extend(reasons.into_iter().map(|difference| PlanRefusal { difference, fix: String::new() })),
+            Err(reasons) => refusals.extend(reasons.into_iter().map(PlanRefusal::stated)),
         }
     }
     for table in created.iter() {
@@ -348,13 +348,13 @@ pub fn stored_differences<'a>(schemas: &'a [TableSchema], history: &mut dyn Migr
     }
     for schema in schemas {
         let stored = history.stored_indexes(&schema.name)?;
-        let statements = plan_index_changes(schema, &stored);
-        if statements.is_empty() {
+        let changes = plan_index_changes(schema, &stored);
+        if changes.is_empty() {
             continue;
         }
-        for (comment, statement) in statements {
-            index_changes.push(comment.clone());
-            index_sql.push_str(&format!("-- {comment}.\n{statement}\n"));
+        for change in changes {
+            index_sql.push_str(&format!("-- {}.\n{}\n", change.comment, change.statement));
+            index_changes.push(change);
         }
         index_sql.push('\n');
         indexed.push(schema);
@@ -450,44 +450,59 @@ pub fn unplanned_changes(migrations: &[MigrationFile], schemas: &[TableSchema]) 
     let Some(first) = schemas.first() else { return Ok(None) };
     let diff = compare(migrations, schemas, &mut SqliteHistory::new()?)?;
     let refused = !diff.refusals.is_empty();
-    let reasons = difference_lines(diff, Refused::WithFix);
+    let reasons = difference_lines(diff, Worded::AsPlanned);
     Ok((!reasons.is_empty()).then(|| UnplannedChanges { database: first.database.clone(), reasons, refused }))
 }
 
-/// How [`difference_lines`] says a refusal of the planner's.
+/// How [`difference_lines`] words each difference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refused {
-    /// With the planner's fix, for changes a migration is still to make.
-    WithFix,
-    /// The difference alone, for a database changed by hand, where the
-    /// planner's fix is not the fix.
-    DifferenceOnly,
+pub(crate) enum Worded {
+    /// As the migration still to be written would make it, with the
+    /// planner's fix for what it refuses.
+    AsPlanned,
+    /// As what is stored against what is declared, for a database changed
+    /// by hand: the difference alone, since the planner's fix is not the
+    /// fix there.
+    AsStored,
 }
 
 /// Each difference in `diff`, as one line: the planner's refusals first,
 /// then each table to create, each table change, each embedding record and
 /// each index. The unplanned-changes check and the stored-as-declared
 /// check both say a difference in these words.
-pub(crate) fn difference_lines(diff: Differences<'_>, refused: Refused) -> Vec<String> {
+pub(crate) fn difference_lines(diff: Differences<'_>, worded: Worded) -> Vec<String> {
     let mut lines: Vec<String> = diff
         .refusals
         .into_iter()
-        .map(|refusal| match refused {
-            Refused::WithFix => refusal.to_string(),
-            Refused::DifferenceOnly => refusal.difference,
+        .map(|refusal| match worded {
+            Worded::AsPlanned => refusal.to_string(),
+            Worded::AsStored => refusal.stored,
         })
         .collect();
     for table in diff.created {
-        lines.push(format!("create table `{}`", table.name));
+        lines.push(match worded {
+            Worded::AsPlanned => format!("create table `{}`", table.name),
+            Worded::AsStored => format!("table `{}` is declared but not stored", table.name),
+        });
     }
     for (table, change) in diff.changed {
-        for line in change.summary {
+        let said = match worded {
+            Worded::AsPlanned => change.summary,
+            Worded::AsStored => change.differences,
+        };
+        for line in said {
             lines.push(format!("table `{}`: {line}", table.name));
         }
     }
     for table in diff.recorded_tables {
-        lines.push(format!("record the embedding models for table `{}`", table.name));
+        lines.push(match worded {
+            Worded::AsPlanned => format!("record the embedding models for table `{}`", table.name),
+            Worded::AsStored => format!("the embedding models of table `{}` are not recorded as declared", table.name),
+        });
     }
-    lines.extend(diff.index_changes);
+    lines.extend(diff.index_changes.into_iter().map(|change| match worded {
+        Worded::AsPlanned => change.comment,
+        Worded::AsStored => change.difference,
+    }));
     lines
 }
