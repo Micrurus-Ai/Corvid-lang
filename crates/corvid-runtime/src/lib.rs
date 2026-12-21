@@ -60,6 +60,7 @@ pub mod held_requests;
 pub mod queue_approver;
 pub mod approval_policy;
 pub mod approval_queue;
+pub mod approval_call;
 pub mod approval_pages;
 pub mod data_dir;
 pub mod kept_state_line;

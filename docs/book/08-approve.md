@@ -376,7 +376,9 @@ A helper who presses the button is told the request is waiting for approval, and
 
 Pending approvals are kept in memory unless `CORVID_SERVE_DATA_DIR` names a directory. Without it a restart loses them, and the server says so when it starts.
 
-Write the `approve` with the values a reviewer needs to decide: which record, how much, why. They are what the page shows.
+Write the `approve` with the values a reviewer needs to decide: which record, how much, why. They are what the page shows. A plain value is shown as you wrote it: `CloseAsRefunded(1, "charged twice")`. A record is shown as its fields, each by its label: `Refund(1, (Amount: "12.50", Reason: "charged twice"))`. A secret is shown as `hidden`; its text is never on the page. The page names who asked by the name they signed in with, and a request asked under a minute ago as asked "just now".
+
+A browser that opens `/__approvals` with nobody signed in is sent to sign in, and comes back to the list afterwards.
 
 An approved request runs once. While one approval is running it, a second decision on the same approval, at this server or at another one sharing the data directory, is answered `409 decision_in_progress`. If a server stops while it is deciding, nobody can tell whether the request ran. The approval is then not pending again: approving it is refused with `409 decision_interrupted`, and a denial closes it. Check whether the request ran, deny the approval, and send the request again if it did not.
 
@@ -417,7 +419,7 @@ Each approval runs the request again from its start, so what comes before an `ap
 
 A server built with `corvid build --target=server` answers every address here as `corvid serve` does, its pages and its JSON, steps and all.
 
-Not yet: the approver is not told that something is waiting; they open `/__approvals` to see it.
+Not yet: the approver is not told that something is waiting, and the list cannot be placed on a page of your own; they open `/__approvals` to see it. Both are planned.
 
 ## Adversarial coverage
 
