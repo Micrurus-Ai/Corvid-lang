@@ -287,6 +287,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The comparison a release makes before it packages, run on every
+      # pull request so a version bump that leaves the editor extension
+      # behind cannot merge: the v0.2.7-beta.1 release failed to package
+      # on every platform for it (2026-12-21). One script, the one
+      # install/package_release.sh calls.
+      - name: The editor extension carries the release's version
+        run: |
+          set -euo pipefail
+          bash install/check_extension_version.sh
+          python3 -m unittest install/test_extension_version.py
+
       # The same space the shards free, for the same reason: a whole
       # workspace's debug artifacts fill the runner's root partition.
       - name: Free disk space on runner
