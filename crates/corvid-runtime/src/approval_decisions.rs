@@ -145,6 +145,7 @@ fn with_refusal(mut answer: serde_json::Value, page_status: Option<u16>) -> serd
     }
     answer
 }
+
 /// What is asked, written for a person: `CloseAsRefunded(7, "charged
 /// twice")`, a record as its fields by label, a secret as `hidden`.
 pub use crate::approval_call::call_text;
