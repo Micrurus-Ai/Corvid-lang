@@ -178,6 +178,7 @@ pub(super) fn render_axum_server_source(
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
+    let dev_sign_in_env = format!("{:?}", corvid_runtime::sign_in::dev::DEV_SIGN_IN_ENV);
     // Corvid's look for a page, sent at the address every built-in page links.
     let look_path = format!("{:?}", corvid_runtime::page_look::LOOK_PATH);
     let look_css = format!("{:?}", corvid_runtime::page_look::LOOK_CSS);
@@ -320,6 +321,8 @@ const ANSWER_EXIT: i32 = {answer_exit};
 // The start of the route runner's first line on standard error when it
 // records its run: the run's id follows, returned in `Corvid-Run`.
 const RUN_LINE: &str = {run_line};
+// How this server tells its runners it was started with `--dev-sign-in`.
+const DEV_SIGN_IN_ENV: &str = {dev_sign_in_env};
 // The start of the route runner's line on standard error that says its
 // answer is complete, with the answer's length.
 const ANSWER_LINE: &str = {answer_line};
@@ -430,6 +433,25 @@ const STATE_NOT_DECLARED: &str = {state_not_declared};
 static KEPT_NOTHING: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 fn main() {{
+    // `--dev-sign-in` is read from this command alone, and handed to every
+    // runner; a value left in the environment never turns the page on. An
+    // argument this server does not take stops it, naming it, so a flag
+    // typed wrong is never quietly ignored.
+    let mut dev_sign_in = false;
+    for arg in std::env::args().skip(1) {{
+        match arg.as_str() {{
+            "--dev-sign-in" => dev_sign_in = true,
+            other => {{
+                eprintln!("corvid: this server does not take `{{other}}`; the one argument it takes is `--dev-sign-in`, and everything else is set in its environment");
+                std::process::exit(2);
+            }}
+        }}
+    }}
+    if dev_sign_in {{
+        std::env::set_var(DEV_SIGN_IN_ENV, "1");
+    }} else {{
+        std::env::remove_var(DEV_SIGN_IN_ENV);
+    }}
     // A refusal at start is said in plain words, never as a debug value.
     // What is kept is settled before any thread starts, so every runner
     // inherits it.
@@ -592,6 +614,7 @@ async fn serve() -> std::io::Result<()> {{
         .await
         .map_err(|error| std::io::Error::new(error.kind(), format!("bind {{address}}: {{error}}")))?;
     let addr = listener.local_addr()?;
+    let dev_sign_in = dev_sign_in_check(&address, &addr.to_string())?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let started_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -629,6 +652,9 @@ async fn serve() -> std::io::Result<()> {{
     let stop_signals = stop_signals();
     println!("listening: http://{{addr}}");
     print_start_lines();
+    if let Some(line) = dev_sign_in {{
+        println!("{{line}}");
+    }}
     axum::serve(listener, app)
         .with_graceful_shutdown(async {{
             tokio::select! {{
@@ -639,6 +665,31 @@ async fn serve() -> std::io::Result<()> {{
         .await
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err.to_string()))?;
     Ok(())
+}}
+
+/// Under `--dev-sign-in`, whether this server may serve the development
+/// sign-in page: its runner decides by `corvid serve`'s rule
+/// (`corvid_runtime::sign_in::dev::refusal`), for the address it was told
+/// to listen on, before anything is served. The warning to say as it
+/// starts, when it may.
+fn dev_sign_in_check(listen: &str, bound: &str) -> std::io::Result<Option<String>> {{
+    if std::env::var(DEV_SIGN_IN_ENV).ok().as_deref() != Some("1") {{
+        return Ok(None);
+    }}
+    if !SIGNS_IN {{
+        return Ok(Some("corvid server: `--dev-sign-in` has nothing to do: this program declares no `identity` block".to_string()));
+    }}
+    let out = Command::new(HANDLER)
+        .env("CORVID_DEV_SIGN_IN_CHECK", "1")
+        .env("CORVID_DEV_SIGN_IN_LISTEN", listen)
+        .env("CORVID_DEV_SIGN_IN_BOUND", bound)
+        .stdin(Stdio::null())
+        .output()?;
+    if !out.status.success() {{
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, String::from_utf8_lossy(&out.stderr).trim().to_string()));
+    }}
+    let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Ok((!said.is_empty()).then(|| format!("corvid server: {{said}}")))
 }}
 
 /// Corvid's look, which every page this server makes itself links.
@@ -1144,22 +1195,32 @@ async fn handle_app(
     // serve` answers them.
     if SIGNS_IN {{
         if let Some((route, provider, allowed)) = sign_in_route(&path) {{
-            if method != allowed {{
-                return method_not_allowed(state, &method_text, &path, &[allowed.as_str()], request_id, started);
+            if !allowed.contains(&method) {{
+                let names: Vec<&str> = allowed.iter().map(Method::as_str).collect();
+                return method_not_allowed(state, &method_text, &path, &names, request_id, started);
             }}
             // Built whole before the answer is awaited, so no borrow of the
             // request is held across it.
-            let payload = {{
+            let mut sign_in = {{
                 let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
-                let sign_in = serde_json::json!({{
+                serde_json::json!({{
                     "route": route,
                     "provider": provider,
+                    "method": method_text,
                     "query_string": query,
                     "host": header("host"),
+                    "origin": header("origin"),
                     "cookie": header("cookie"),
-                }});
-                format!("{{sign_in}}\n").into_bytes()
+                }})
             }};
+            // The form posted to the development sign-in page.
+            if route == "dev" && method == Method::POST {{
+                match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+                    Ok(bytes) => sign_in["body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+                    Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                }}
+            }}
+            let payload = format!("{{sign_in}}\n").into_bytes();
             return runner_answer(state, method_text, path, request_id, started, Run::SignIn(payload), false).await;
         }}
     }}
@@ -1624,15 +1685,18 @@ fn failure_body(error: &str, detail: &str) -> String {{
     format!("{{{{\"detail\":{{}},\"error\":{{}}}}}}", json_string(detail), json_string(error))
 }}
 
-/// The sign-in route `path` names, its provider, and the one method it
-/// answers, as `corvid serve`'s login router declares them.
-fn sign_in_route(path: &str) -> Option<(&'static str, String, Method)> {{
+/// The sign-in route `path` names, its provider, and the methods it
+/// answers, as `corvid serve`'s login router declares them. The
+/// development sign-in page is answered by the runner, which serves it only
+/// for a server started with `--dev-sign-in`.
+fn sign_in_route(path: &str) -> Option<(&'static str, String, Vec<Method>)> {{
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     match parts.as_slice() {{
-        ["auth", "session"] => Some(("session", String::new(), Method::GET)),
-        ["auth", "logout"] => Some(("logout", String::new(), Method::POST)),
-        ["auth", provider, "login"] => Some(("login", provider.to_string(), Method::GET)),
-        ["auth", provider, "callback"] => Some(("callback", provider.to_string(), Method::GET)),
+        ["auth", "session"] => Some(("session", String::new(), vec![Method::GET])),
+        ["auth", "logout"] => Some(("logout", String::new(), vec![Method::POST])),
+        ["auth", "dev"] => Some(("dev", String::new(), vec![Method::GET, Method::POST])),
+        ["auth", provider, "login"] => Some(("login", provider.to_string(), vec![Method::GET])),
+        ["auth", provider, "callback"] => Some(("callback", provider.to_string(), vec![Method::GET])),
         _ => None,
     }}
 }}

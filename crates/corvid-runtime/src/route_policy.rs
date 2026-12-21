@@ -41,6 +41,18 @@ pub fn dev_sign_in_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("dev-sign-in.sqlite")
 }
 
+/// The store a server's sign-ins and sessions are in: the development
+/// one ([`dev_sign_in_store_in`]) for a server started with
+/// `--dev-sign-in`, else the durable one ([`auth_store_in`]). Signing in
+/// and checking a session read the same file through this.
+pub fn sessions_store_in(data_dir: &std::path::Path, dev_sign_in: bool) -> std::path::PathBuf {
+    if dev_sign_in {
+        dev_sign_in_store_in(data_dir)
+    } else {
+        auth_store_in(data_dir)
+    }
+}
+
 /// The value of cookie `name` in a request's `Cookie` header, when set and
 /// not empty.
 pub fn cookie_value(cookie_header: &str, name: &str) -> Option<String> {

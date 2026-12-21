@@ -98,7 +98,6 @@ use caller::{
     stub_actor_value, EnforcedRouteActor,
 };
 use durable_settings::durable_run_settings;
-pub(crate) use browser_asset::with_look;
 use plain_answers::{auth_error, bad_request, no_route};
 use reply::{
     approval_queued_id, capture_pending_invocation_if_queued, finish, reply_encoding, ReplyEncoding,
@@ -1017,7 +1016,7 @@ pub(crate) fn cmd_serve(
         }
         if dev_sign_in_served {
             println!("  GET    /auth/dev                   -> development sign-in page");
-            println!("corvid serve: WARNING: development sign-in is on. Anyone who can open http://{bound}/auth/dev is signed in as any role; {}.", crate::serve_auth::dev_sign_in::kept_where(dev_sign_in_store.as_deref()));
+            println!("corvid serve: {}", corvid_runtime::sign_in::dev::warning(&bound.to_string(), dev_sign_in_store.as_deref()));
         }
         let (shutdown, requested) = tokio::sync::oneshot::channel();
         let server = std::future::IntoFuture::into_future(
