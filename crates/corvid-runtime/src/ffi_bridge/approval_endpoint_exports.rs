@@ -301,6 +301,10 @@ impl DecisionServer for Deciding<'_> {
         }
     }
 
+    fn hold_for_next(&self, id: &str, next_id: &str) -> Result<(), String> {
+        self.held.as_ref().ok_or_else(|| "no data directory holds requests".to_string())?.carry(id, next_id)
+    }
+
     fn last_held_error(&self, id: &str) -> Option<String> {
         self.held.as_ref()?.last_error(id)
     }
@@ -321,8 +325,13 @@ impl DecisionServer for Deciding<'_> {
     }
 
     async fn run(&self, held: Held, approver: Arc<GrantedApprover>) -> Ran {
-        let (label, arguments) = approver.call();
-        let run = HeldRun { handler: held.agent.clone(), arguments: held.arguments, granted: Some((label.to_string(), arguments.to_vec())), check: false };
+        let run = HeldRun {
+            handler: held.agent.clone(),
+            arguments: held.arguments,
+            granted: approver.calls().to_vec(),
+            next_id: approver.next_id().to_string(),
+            check: false,
+        };
         let (status, stdout, grants) = match self.run_held(&run) {
             Ok(ran) => ran,
             Err(cause) => {
@@ -361,6 +370,14 @@ impl DecisionServer for Deciding<'_> {
         }
     }
 
+    fn waits_for_next_step(&self, id: &str, next_id: &str) {
+        if let Err(error) = super::action_endpoint_exports::activity_store()
+            .and_then(|store| crate::approval_activity::waits_for_next_step(&store, id, next_id).map_err(|error| error.to_string()))
+        {
+            eprintln!("corvid: the activity store failed: {error}");
+        }
+    }
+
     fn ran_after_approval(&self, id: &str, _handler: &str, ran: &Ran) {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::ran_after_approval(&store, id, ran, now_ms()).map_err(|error| error.to_string()))
@@ -386,7 +403,7 @@ impl Deciding<'_> {
         if takes != held.arguments.len() {
             return Err(changed(format!("`{agent}` now takes {takes} arguments, not {}", held.arguments.len())));
         }
-        let run = HeldRun { handler: agent.clone(), arguments: held.arguments.clone(), granted: None, check: true };
+        let run = HeldRun { handler: agent.clone(), arguments: held.arguments.clone(), granted: Vec::new(), next_id: String::new(), check: true };
         let (_, stdout, _) = self.run_held(&run).map_err(CannotRestore::Store)?;
         match stdout.lines().find_map(|line| serde_json::from_str::<HeldCheck>(line).ok()) {
             Some(HeldCheck { changed: None }) => Ok(()),

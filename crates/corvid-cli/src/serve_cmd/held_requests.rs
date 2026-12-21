@@ -135,6 +135,20 @@ impl HeldRequests {
         }
     }
 
+    /// Hold the request held under `approval_id` under `next_id` too, for
+    /// the request's next step (`HeldRequestStore::carry`).
+    pub(super) fn carry(&self, approval_id: &str, next_id: &str) -> Result<(), String> {
+        match &self.disk {
+            None => {
+                let mut memory = self.memory.lock().unwrap();
+                let held = memory.get(approval_id).cloned().ok_or_else(|| format!("no request is held for approval `{approval_id}`"))?;
+                memory.insert(next_id.to_string(), HeldRequest { last_handler_error: None, ..held });
+                Ok(())
+            }
+            Some(disk) => disk.carry(approval_id, next_id),
+        }
+    }
+
     /// The last failure recorded for `approval_id`, without reading its
     /// arguments back.
     pub(super) fn last_error(&self, approval_id: &str) -> Option<String> {
