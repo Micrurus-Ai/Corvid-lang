@@ -106,6 +106,7 @@ pub(super) async fn run_route(
     // Request body → the declared body value. An `Upload<Format>` body
     // is parsed from the multipart request (slice 52c-2); every other
     // body type is typed JSON.
+    let mut posted_form = None;
     let body_value = match &meta.body_ty {
         Some(ty) if meta.form_encoded => {
             let media_type = headers.get(axum::http::header::CONTENT_TYPE)
@@ -123,11 +124,14 @@ pub(super) async fn run_route(
             let Ok(text) = std::str::from_utf8(&bytes) else {
                 return bad_request(error_code(Sent::Form, WhichRules::BuiltIn), "form body must be UTF-8");
             };
-            // A refused value is marked with the form that was posted, so
-            // a person's browser gets the form back holding what was typed
-            // (`browser_form::failures_as_pages`).
+            // The answer is marked with the form that was posted, so a
+            // person's browser gets a refused form back holding what was
+            // typed, and a form sent for approval named as its page names
+            // it (`browser_form::failures_as_pages`).
+            let posted = browser_form::PostedRouteForm { record: ty.clone(), posted: bytes.clone() };
+            posted_form = Some(posted.clone());
             let refused_form = |mut answer: Response| {
-                answer.extensions_mut().insert(browser_form::RefusedRouteForm { record: ty.clone(), posted: bytes.clone() });
+                answer.extensions_mut().insert(posted);
                 answer
             };
             match holding_rules(&state, Sent::Form, || urlencoded_record(text, ty, &types_by_id, Sent::Form)) {
@@ -245,7 +249,10 @@ pub(super) async fn run_route(
     };
     capture_pending_invocation_if_queued(&state, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
-    let response = finish(outcome, page_status, meta.response_kind, &state.page_scripts, reply_encoding(&state, &meta.handler_agent), route);
+    let mut response = finish(outcome, page_status, meta.response_kind, &state.page_scripts, reply_encoding(&state, &meta.handler_agent), route);
+    if let Some(posted) = posted_form {
+        response.extensions_mut().insert(posted);
+    }
     with_run_header(&state, &request_runtime, response)
 }
 
