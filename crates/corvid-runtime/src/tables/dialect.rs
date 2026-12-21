@@ -163,7 +163,7 @@ impl TableEngine {
     /// created it: the inverse of [`Self::column_type`].
     pub fn kind_of(self, sql_type: &str) -> Option<ColumnKind> {
         match self {
-            Self::Sqlite => ColumnKind::from_sql_type(sql_type),
+            Self::Sqlite => ColumnKind::from_sql_type(sql_type).or_else(|| sqlite_affinity_kind(sql_type)),
             Self::Postgres { .. } => {
                 let sql_type = sql_type.trim();
                 ColumnKind::ALL.into_iter().find(|kind| postgres_type(*kind).eq_ignore_ascii_case(sql_type)).or_else(|| {
@@ -300,5 +300,57 @@ mod embedding_column_tests {
         assert_eq!(crate::embedding_column::parse_vector_text(&text, "m", 3).unwrap(), values);
         assert!(crate::embedding_column::parse_vector_text(&text, "m", 4).unwrap_err().contains("`embeds: 4`"));
         assert!(crate::embedding_column::parse_vector_text("nope", "m", 3).is_err());
+    }
+}
+
+/// The kind a hand-written SQLite column holds by SQLite's own affinity
+/// rules, for the three kinds whose storage is plain: a type naming `INT`
+/// stores integers, one naming `CHAR`, `CLOB` or `TEXT` stores text, and
+/// one naming `REAL`, `FLOA` or `DOUB` stores reals, in that order of
+/// precedence, as SQLite decides it. So `BIGINT`, `VARCHAR(80)` and
+/// `DOUBLE` read as Corvid's `INTEGER`, `TEXT` and `REAL`. Asked only after
+/// the exact names Corvid writes, so `JSON TEXT` is still JSON; any other
+/// type (`NUMERIC`, `DATETIME`, `BOOL`) is not read, and the planner says so.
+fn sqlite_affinity_kind(sql_type: &str) -> Option<ColumnKind> {
+    let upper = sql_type.to_ascii_uppercase();
+    if upper.contains("INT") {
+        Some(ColumnKind::Integer)
+    } else if ["CHAR", "CLOB", "TEXT"].iter().any(|name| upper.contains(name)) {
+        Some(ColumnKind::Text)
+    } else if upper.contains("BLOB") {
+        None
+    } else if ["REAL", "FLOA", "DOUB"].iter().any(|name| upper.contains(name)) {
+        Some(ColumnKind::Real)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod sqlite_affinity_tests {
+    use super::*;
+
+    #[test]
+    fn a_hand_written_type_reads_by_sqlites_affinity() {
+        for (written, kind) in [
+            ("INT", Some(ColumnKind::Integer)),
+            ("bigint", Some(ColumnKind::Integer)),
+            ("TINYINT", Some(ColumnKind::Integer)),
+            ("VARCHAR(80)", Some(ColumnKind::Text)),
+            ("character varying", Some(ColumnKind::Text)),
+            ("CLOB", Some(ColumnKind::Text)),
+            ("DOUBLE PRECISION", Some(ColumnKind::Real)),
+            ("FLOAT", Some(ColumnKind::Real)),
+            ("NUMERIC", None),
+            ("DATETIME", None),
+            ("BOOL", None),
+            ("BLOB", Some(ColumnKind::Bytes)),
+        ] {
+            assert_eq!(TableEngine::Sqlite.kind_of(written), kind, "{written}");
+        }
+        // Corvid's own names keep their kinds.
+        assert_eq!(TableEngine::Sqlite.kind_of("JSON TEXT"), Some(ColumnKind::Json));
+        assert_eq!(TableEngine::Sqlite.kind_of("DECIMAL TEXT"), Some(ColumnKind::Decimal));
+        assert_eq!(TableEngine::Sqlite.kind_of("BOOLEAN"), Some(ColumnKind::Boolean));
     }
 }

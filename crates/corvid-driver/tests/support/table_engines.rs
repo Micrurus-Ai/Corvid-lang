@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// The schema pgvector is kept in on the test database.
-const EXTENSIONS: &str = "corvid_extensions";
+pub const EXTENSIONS: &str = "corvid_extensions";
 
 /// Keep pgvector in its own schema, installed or moved there once, under
 /// a transaction's advisory lock because many test processes start at
@@ -34,7 +34,7 @@ const EXTENSIONS: &str = "corvid_extensions";
 /// that moment (a deadlock, or a migration's own `CREATE EXTENSION`), so a
 /// failed attempt is rolled back and tried again, and the last failure is
 /// shown with the database's own words.
-async fn keep_extensions_apart(client: &tokio_postgres::Client) {
+pub async fn keep_extensions_apart(client: &tokio_postgres::Client) {
     let in_place = format!("SELECT 1 FROM pg_extension WHERE extname = 'vector' AND extnamespace::regnamespace::text = '{EXTENSIONS}'");
     let setup = format!(
         "BEGIN; SELECT pg_advisory_xact_lock(7303); \
