@@ -54,6 +54,12 @@ impl PostgresTables {
         self.client.execute(sql, &refs).await.map_err(statement_error)
     }
 
+    /// Run a catalog query; its rows as the driver reads them, for the
+    /// readers in `postgres_catalog`.
+    pub(crate) async fn catalog_rows(&self, sql: &str, params: &[&(dyn tokio_postgres::types::ToSql + Sync)]) -> Result<Vec<tokio_postgres::Row>, RuntimeError> {
+        self.client.query(sql, params).await.map_err(statement_error)
+    }
+
     /// Run a query; each row's values for `columns`, in order.
     pub async fn select(&self, sql: &str, params: &[DbValue], columns: &[String]) -> Result<Vec<Vec<DbValue>>, RuntimeError> {
         let params = params.iter().map(db_value_to_postgres_param).collect::<Vec<_>>();

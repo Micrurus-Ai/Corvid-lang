@@ -91,7 +91,7 @@ pub fn statements_for_an_empty_database(schemas: &[TableSchema], database: &str)
         statements.extend(plan_embedding_records(table, &[], &|_| None).map_err(|refusals| refusals.join("; "))?);
     }
     for table in &tables {
-        statements.extend(plan_index_changes(table, &[]).into_iter().map(|(_, statement)| statement));
+        statements.extend(plan_index_changes(table, &[]).into_iter().map(|change| change.statement));
     }
     Ok(statements)
 }

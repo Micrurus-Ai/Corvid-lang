@@ -5,9 +5,12 @@
 //! live database must too, under the same comparison. These tests hold
 //! that for every example's kept migrations, written by the planner as it
 //! stood in earlier releases, and for hand-written migrations in the forms
-//! people write.
+//! people write. On PostgreSQL, when `CORVID_TEST_POSTGRES_URL` is set,
+//! the reading list's hand-written PostgreSQL migrations are held the same
+//! way, read through the catalog snapshot the start check reads.
 
-use corvid_runtime::tables::{migration_folders, register_sqlite_collations, scan_migration_files, stored_differences, unplanned_changes, LiveSqliteHistory, Rehearse, TableEngine, TableSchema};
+use corvid_runtime::tables::postgres_catalog::CatalogSnapshot;
+use corvid_runtime::tables::{migration_folders, Differences, PostgresTables, register_sqlite_collations, scan_migration_files, stored_differences, unplanned_changes, LiveSqliteHistory, Rehearse, TableEngine, TableSchema};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -27,12 +30,16 @@ fn found_after_migrating_and(folder: &Path, schemas: &[TableSchema], by_hand: &s
     }
     connection.execute_batch(by_hand).unwrap();
     let mut live = LiveSqliteHistory(Arc::new(Mutex::new(connection)));
-    let diff = stored_differences(schemas, &mut live, Rehearse::No).unwrap();
+    described(stored_differences(schemas, &mut live, Rehearse::No).unwrap())
+}
+
+/// Each difference the comparison found, as a line.
+fn described(diff: Differences<'_>) -> Vec<String> {
     let mut found: Vec<String> = diff.refusals.iter().map(|refusal| refusal.to_string()).collect();
     found.extend(diff.created.iter().map(|table| format!("create `{}`", table.name)));
     found.extend(diff.changed.iter().flat_map(|(table, change)| change.summary.iter().map(move |line| format!("`{}`: {line}", table.name))));
     found.extend(diff.recorded_tables.iter().map(|table| format!("records for `{}`", table.name)));
-    found.extend(diff.index_changes);
+    found.extend(diff.index_changes.into_iter().map(|change| change.difference));
     found
 }
 
@@ -148,4 +155,58 @@ fn an_index_dropped_by_hand_is_found() {
         .expect("the example's migrations make an index");
     let found = found_after_migrating_and(&folder, &schemas, &format!("DROP INDEX \"{index}\";"));
     assert!(!found.is_empty() && found.iter().any(|line| line.contains("index")), "the dropped index `{index}` is found: {found:#?}");
+}
+
+/// What the third question finds in a fresh PostgreSQL schema built by
+/// running `folder`'s migrations in order and then `by_hand`, read through
+/// the same snapshot the start check reads; `None` without a test
+/// database.
+fn found_on_postgres(folder: &Path, schemas: &[TableSchema], by_hand: &str) -> Option<Vec<String>> {
+    let Ok(base) = std::env::var("CORVID_TEST_POSTGRES_URL") else {
+        eprintln!("skipping the PostgreSQL half: set CORVID_TEST_POSTGRES_URL");
+        return None;
+    };
+    let schema = format!("corvid_as_declared_{}_{}", std::process::id(), NEXT_SCHEMA.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let separator = if base.contains('?') { '&' } else { '?' };
+    let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
+    let schemas: Vec<TableSchema> = schemas.iter().cloned().map(|table| TableSchema { engine: TableEngine::Postgres { tls: false, connections: 1 }, ..table }).collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    Some(runtime.block_on(async {
+        let (admin, driver) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.expect("connect to the test database");
+        tokio::spawn(driver);
+        admin.batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}")).await.unwrap();
+        for migration in scan_migration_files(folder).unwrap() {
+            let sql = std::fs::read_to_string(&migration.path).unwrap();
+            admin.batch_execute(&sql).await.unwrap_or_else(|e| panic!("{}: {e}", migration.path.display()));
+        }
+        admin.batch_execute(by_hand).await.unwrap();
+        let connection = PostgresTables::connect(&url, false).await.expect("connect to the test schema");
+        let mut catalog = CatalogSnapshot::read(&connection, &schemas).await.expect("the catalog reads");
+        let found = described(stored_differences(&schemas, &mut catalog, Rehearse::No).unwrap());
+        admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        found
+    }))
+}
+
+static NEXT_SCHEMA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The reading list keeps hand-written PostgreSQL migrations beside its
+/// SQLite ones. A database they build is accepted, and a column changed by
+/// hand afterwards is found and named.
+#[test]
+fn the_reading_lists_postgres_migrations_build_a_database_the_start_check_accepts() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/reading_list");
+    let folder = project.join("postgres/migrations");
+    // The application, and the extraction it runs, whose queries ask for
+    // their own indexes.
+    let mut schemas = Vec::new();
+    for program in ["src/main.cor", "src/extract.cor"] {
+        let program = project.join(program);
+        let source = std::fs::read_to_string(&program).unwrap();
+        schemas = corvid_driver::table_schemas(&source, &program).expect("the example compiles");
+        let Some(found) = found_on_postgres(&folder, &schemas, "") else { return };
+        assert_eq!(found, Vec::<String>::new(), "{}", program.display());
+    }
+    let found = found_on_postgres(&folder, &schemas, "ALTER TABLE shelves ALTER COLUMN title DROP NOT NULL").unwrap();
+    assert!(found.iter().any(|line| line.contains("`shelves`") && line.contains("`title`")), "the column changed by hand is found and named: {found:#?}");
 }

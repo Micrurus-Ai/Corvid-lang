@@ -44,6 +44,7 @@ pub use migration_history::{compare, migration_folders, replay, scan_migration_f
 mod pool;
 mod presence;
 mod postgres;
+pub mod postgres_catalog;
 mod nearest;
 mod query;
 mod recorded;
@@ -69,7 +70,7 @@ pub use dialect::TableEngine;
 pub use sealed::{open_sealed, seal_secret, sealed_context};
 pub(crate) use sealed::{Sealing, DECODED_KEY_MARKER};
 pub(crate) use row_json::{sealed_json_from_row, sealed_row_from_json};
-pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, unique_prefix, QueryShape, TableIndex};
+pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, IndexChange, unique_prefix, QueryShape, TableIndex};
 pub use exact_columns::{parse_zoned_time_column_text, register_sqlite_collations, zoned_time_column_text};
 pub use transaction::TableTransaction;
 pub use undo::{undo_changes, UndoOutcome};
@@ -79,7 +80,7 @@ pub use migration::{plan_table_change, PlanRefusal, StoredColumn, TableChange};
 pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, NearestOrder, TableAggregate, TableFilter, TableQuery, MOST_LIST_VALUES};
 pub use nearest::{cosine_similarity, rank_nearest};
 pub use schema::{column_kind, create_table_sql, create_table_sql_on, is_sealed_column, untainted, ColumnKind, TableColumn, TableSchema};
-pub use postgres::{connection_config, VerifiedTls};
+pub use postgres::{connection_config, PostgresTables, VerifiedTls};
 pub use presence::TablePresence;
 use recorded::{call_name, json_row, row_json, value_json};
 use schema::{create_table_named, quote};
@@ -158,6 +159,20 @@ impl Runtime {
     pub(crate) async fn sqlite_catalog_connection(&self, table: &TableRef<'_>) -> Result<Option<Arc<Mutex<rusqlite::Connection>>>, RuntimeError> {
         match self.table_connection(table).await? {
             TableConnection::Sqlite(handle) => self.db_registry().connection(handle.handle_id).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// The catalog of the PostgreSQL database `table` is stored in, read
+    /// for `schemas` on a connection from the program's own pool; `None`
+    /// for a table on another engine, and for a database that cannot be
+    /// reached, which the presence check has already warned of.
+    pub(crate) async fn postgres_catalog(&self, table: &TableRef<'_>, schemas: &[TableSchema]) -> Result<Option<postgres_catalog::CatalogSnapshot>, RuntimeError> {
+        match self.table_connection(table).await? {
+            TableConnection::Postgres(pool) => {
+                let Ok(borrowed) = pool.borrow().await else { return Ok(None) };
+                postgres_catalog::CatalogSnapshot::read(borrowed.connection(), schemas).await.map(Some)
+            }
             _ => Ok(None),
         }
     }
