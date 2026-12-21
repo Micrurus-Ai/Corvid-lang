@@ -382,6 +382,18 @@ impl UnplannedChanges {
         };
         format!("the program declares changes no migration holds yet: database `{}`: {}; {fix}", self.database, self.reasons.join("; "))
     }
+
+    /// The sentence for a database whose migrations have all been applied
+    /// ([`unplanned_after_applying`]): either no migration makes these
+    /// changes, or the database was changed after its migrations ran.
+    pub fn applied_sentence(&self) -> String {
+        let fix = if self.refused {
+            "change the declarations as directed, then run `corvid migrate plan`"
+        } else {
+            "run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`; if the database was changed by hand, put it back as its migrations made it"
+        };
+        format!("the database does not hold what the program declares, after every migration: database `{}`: {}; {fix}", self.database, self.reasons.join("; "))
+    }
 }
 
 /// Why a SQLite database's declared tables are not what its migrations
@@ -449,6 +461,19 @@ pub fn unplanned_at_start(root: &Path, databases: &[&str], schemas: &[TableSchem
 pub fn unplanned_changes(migrations: &[MigrationFile], schemas: &[TableSchema]) -> Result<Option<UnplannedChanges>> {
     let Some(first) = schemas.first() else { return Ok(None) };
     let diff = compare(migrations, schemas, &mut SqliteHistory::new()?)?;
+    let refused = !diff.refusals.is_empty();
+    let reasons = difference_lines(diff, Worded::AsPlanned);
+    Ok((!reasons.is_empty()).then(|| UnplannedChanges { database: first.database.clone(), reasons, refused }))
+}
+
+/// What a database whose migrations have all been applied still lacks of
+/// its declarations, read from the live database through `history`, which
+/// is never written. On PostgreSQL, where replaying the migrations needs a
+/// scratch database, this is how `corvid migrate up` and `corvid migrate
+/// status` ask what [`unplanned_changes`] asks on SQLite.
+pub fn unplanned_after_applying(schemas: &[TableSchema], history: &mut dyn MigrationHistory) -> Result<Option<UnplannedChanges>> {
+    let Some(first) = schemas.first() else { return Ok(None) };
+    let diff = stored_differences(schemas, history, Rehearse::No)?;
     let refused = !diff.refusals.is_empty();
     let reasons = difference_lines(diff, Worded::AsPlanned);
     Ok((!reasons.is_empty()).then(|| UnplannedChanges { database: first.database.clone(), reasons, refused }))

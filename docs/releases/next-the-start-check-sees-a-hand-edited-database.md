@@ -21,3 +21,7 @@ On PostgreSQL, a server never checked its tables against the declarations before
 ## What to do
 
 Put the table back as the migrations made it. If the change should stay, declare it in the program and run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`.
+
+## On PostgreSQL, `corvid migrate up` and `status` check the declarations
+
+Once every migration is applied, `corvid migrate up` and `corvid migrate status` on a PostgreSQL database now compare the live database with the program's declarations. They exit 1, naming each table, column or index no migration makes, as they already did on SQLite. The migrations `up` applied stay applied. Run `corvid migrate plan --scratch` to write the missing migration.

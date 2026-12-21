@@ -43,7 +43,7 @@ pub(crate) fn run(request: MigrateRequest<'_>, database: Option<&Path>, program:
     if databases.is_empty() {
         bail!("`{}` declares no `database` block", program.display());
     }
-    let schemas = if request.down_dir.is_none() && databases.iter().any(|db| db.engine == TableEngine::Sqlite && !db.tables.is_empty()) {
+    let schemas = if request.down_dir.is_none() && databases.iter().any(|db| !db.tables.is_empty()) {
         crate::migrate_plan_cmd::program_schemas(&source, program)?
     } else {
         Vec::new()
@@ -126,7 +126,7 @@ fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::Declared
                     request.dry_run,
                     request.details,
                 ),
-                None => migrate_postgres::cmd_migrate(request.action, request.dir, request.state, &label, &mut client, request.dry_run, request.details),
+                None => migrate_postgres::cmd_migrate(request.action, request.dir, request.state, &label, &mut client, request.dry_run, request.details, schemas),
             }
         }
     }

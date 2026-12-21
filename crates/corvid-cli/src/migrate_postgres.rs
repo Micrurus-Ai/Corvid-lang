@@ -19,7 +19,8 @@ use crate::migrate_cmd::{
 };
 use anyhow::{bail, Context, Result};
 use corvid_runtime::tables::postgres_catalog as catalog;
-use corvid_runtime::tables::{StoredColumn, TableEngine, VerifiedTls};
+use corvid_runtime::tables::{unplanned_after_applying, StoredColumn, TableEngine, TableSchema, VerifiedTls};
+use crate::migrate_plan_cmd::PostgresHistory;
 use postgres::{Client, Transaction};
 use std::path::Path;
 
@@ -41,8 +42,21 @@ pub(crate) fn connect(url: &str, engine: TableEngine) -> Result<Client> {
     })
 }
 
-/// `corvid migrate status` and `up` against a Postgres database.
-pub(crate) fn cmd_migrate(action: &str, dir: &Path, state: &Path, label: &str, client: &mut Client, dry_run: bool, details: bool) -> Result<u8> {
+/// `corvid migrate status` and `up` against a Postgres database. Once
+/// every migration is applied, the live catalog is compared with the
+/// program's declarations, as SQLite replays its migrations to compare
+/// them: a declared column or index no migration makes is refused.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cmd_migrate(
+    action: &str,
+    dir: &Path,
+    state: &Path,
+    label: &str,
+    client: &mut Client,
+    dry_run: bool,
+    details: bool,
+    schemas: &[TableSchema],
+) -> Result<u8> {
     let migrations = scan_migration_files(dir)?;
     let mut tx = client.transaction()?;
     tx.execute("SELECT pg_advisory_xact_lock($1)", &[&MIGRATION_LOCK])?;
@@ -52,6 +66,15 @@ pub(crate) fn cmd_migrate(action: &str, dir: &Path, state: &Path, label: &str, c
     if outcome.applies() {
         apply_pending(&mut tx, &migrations, &mut migration_state)?;
         commit_history(tx, &migration_state, state)?;
+    } else {
+        drop(tx);
+    }
+    if outcome.leaves_every_migration_applied() {
+        // Read only; the transaction is never committed.
+        let mut tx = client.transaction()?;
+        if let Some(changes) = unplanned_after_applying(schemas, &mut PostgresHistory(&mut tx))? {
+            return Ok(outcome.refuse(&changes.applied_sentence(), details, state, &migrations, &migration_state));
+        }
     }
     Ok(outcome.report(details, state, &migrations, &migration_state))
 }

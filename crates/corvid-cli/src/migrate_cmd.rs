@@ -58,14 +58,7 @@ pub(crate) fn cmd_migrate(
     // A changed file already has its own refusal. Do not replay it.
     if !outcome.drifted {
         if let Some(reason) = corvid_runtime::tables::unplanned_sqlite(&migrations, schemas)? {
-            if outcome.applies() && !outcome.pending.is_empty() {
-                println!("{}", outcome.sentence());
-            }
-            eprintln!("{reason}");
-            if details {
-                outcome.report_details(state, &migrations, &migration_state);
-            }
-            return Ok(1);
+            return Ok(outcome.refuse(&reason, details, state, &migrations, &migration_state));
         }
     }
     Ok(outcome.report(details, state, &migrations, &migration_state))
@@ -150,6 +143,27 @@ impl<'a> Outcome<'a> {
             return Ok(Break(0));
         }
         Ok(Continue(rollback))
+    }
+
+    /// Whether the live database is what every migration makes, so it can
+    /// be compared with the declarations: no file disagrees with the
+    /// history, and nothing is left pending once the command is done.
+    pub(crate) fn leaves_every_migration_applied(&self) -> bool {
+        !self.drifted && (self.pending.is_empty() || self.applies())
+    }
+
+    /// Refuse over `reason`, a difference between the declarations and
+    /// what the migrations make: what was applied is said first, then the
+    /// reason, then the fields with `details`. The exit code is `1`.
+    pub(crate) fn refuse(&self, reason: &str, details: bool, state_path: &Path, migrations: &[MigrationFile], state: &MigrationState) -> u8 {
+        if self.applies() && !self.pending.is_empty() {
+            println!("{}", self.sentence());
+        }
+        eprintln!("{reason}");
+        if details {
+            self.report_details(state_path, migrations, state);
+        }
+        1
     }
 
     /// Whether this command applies the pending migrations.
